@@ -317,7 +317,8 @@ class DashboardPageService:
             # Match exact month for the selected period
             kpi_join = f'''
             LEFT JOIN LATERAL (
-                SELECT "delinquency"
+                SELECT "delinquency",
+                       "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
                 WHERE "property_number" = olt."property_number"
                     AND "enddateofmonth" = '{period_month}'::date
@@ -328,7 +329,8 @@ class DashboardPageService:
             # No specific period selected, get most recent KPI data
             kpi_join = '''
             LEFT JOIN LATERAL (
-                SELECT "delinquency"
+                SELECT "delinquency",
+                       "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
                 WHERE "property_number" = olt."property_number"
                     AND "enddateofmonth" <= olt."snapshot_date"
@@ -357,7 +359,8 @@ class DashboardPageService:
             ) AS occupancy_pct,
             olt."effective_rent",
             olt."market_rent",
-            kpi_latest."delinquency"
+            kpi_latest."delinquency",
+            kpi_latest."total_rental_income"
         FROM web_ai.olympus_lease_trend_analysis olt
         {kpi_join}
         {where_sql}
@@ -431,12 +434,21 @@ class DashboardPageService:
                         occ_vals.append(float(occ))
                 except Exception:
                     pass
+                income_added = False
                 try:
-                    occ_units = float(row.get('occupied_units') or 0)
-                    if eff not in (None, ''):
-                        rev_sum += (float(eff) * occ_units)
+                    income_val = row.get('total_rental_income')
+                    if income_val not in (None, '', 'None'):
+                        rev_sum += float(income_val)
+                        income_added = True
                 except Exception:
-                    pass
+                    income_added = False
+                if not income_added:
+                    try:
+                        occ_units = float(row.get('occupied_units') or 0)
+                        if eff not in (None, ''):
+                            rev_sum += (float(eff) * occ_units)
+                    except Exception:
+                        pass
 
             eff_series.append(round(sum(eff_vals) / len(eff_vals), 2) if eff_vals else 0)
             mkt_series.append(round(sum(mkt_vals) / len(mkt_vals), 2) if mkt_vals else 0)

@@ -113,6 +113,7 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 	# Column name contains a percent sign in the DB; map to a safer Python attribute
 	rent_renewal_increase_pct = models.FloatField(db_column='rent_renewal_increase_%', blank=True, null=True)
 	non_controllable_expense = models.BigIntegerField(blank=True, null=True)
+	total_rental_income = models.BigIntegerField(blank=True, null=True)
 
 	class Meta:
 		managed = False
@@ -375,6 +376,7 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	regional_area_manager = models.TextField(blank=True, null=True)
 	regional_director = models.TextField(blank=True, null=True)
 	community = models.TextField(blank=True, null=True)
+	business_manager = models.TextField(blank=True, null=True)
 	
 	# Site identifier
 	site_unit_id = models.TextField(blank=True, null=True)
