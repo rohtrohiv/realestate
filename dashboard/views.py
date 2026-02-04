@@ -70,6 +70,75 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str]) -> Dict[str
 	return resolved
 
 
+def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, Dict[str, str]]:
+	"""Populate SSO profile and group display names for the current request."""
+	sso_claims = request.session.get('sso_claims') or {}
+	sso_groups = sso_claims.get('groups') or []
+	if isinstance(sso_groups, str):
+		sso_groups = [sso_groups]
+	sso_profile = {
+		'object_id': sso_claims.get('oid'),
+		'tenant_id': sso_claims.get('tid'),
+		'upn': sso_claims.get('upn') or sso_claims.get('unique_name'),
+		'email': sso_claims.get('email') or sso_claims.get('preferred_username') or sso_claims.get('upn'),
+		'name': sso_claims.get('name'),
+		'given_name': sso_claims.get('given_name'),
+		'family_name': sso_claims.get('family_name'),
+		'groups': sso_groups,
+	}
+	# Preserve previously resolved names so a failed refresh does not drop display names.
+	existing_names = request.session.get('sso_group_names') or {}
+	group_names = dict(existing_names) if isinstance(existing_names, dict) else {}
+	adfs_session = request.session.get('sso_adfs') or {}
+	access_token = adfs_session.get('access_token')
+	group_ids_to_fetch: List[str] = []
+	if access_token and sso_groups:
+		if refresh_graph:
+			group_ids_to_fetch = [gid for gid in sso_groups if gid]
+		else:
+			group_ids_to_fetch = [gid for gid in sso_groups if gid and gid not in group_names]
+	if group_ids_to_fetch:
+		try:
+			backend = AdfsBaseBackend()
+			graph_token = backend.get_obo_access_token(access_token)
+			fetched_names = _fetch_graph_group_names(graph_token, group_ids_to_fetch)
+			if fetched_names:
+				group_names.update(fetched_names)
+				request.session['sso_group_names'] = group_names
+				logger.info("Resolved %s group display names via Microsoft Graph", len(fetched_names))
+			elif refresh_graph and existing_names:
+				request.session['sso_group_names'] = existing_names
+		except PermissionDenied:
+			logger.warning(
+				"Graph access denied for user %s when resolving groups",
+				getattr(getattr(request, 'user', None), 'username', None),
+			)
+		except Exception:
+			logger.exception(
+				"Unexpected error resolving Graph group names for user %s",
+				getattr(getattr(request, 'user', None), 'username', None),
+			)
+	elif refresh_graph and isinstance(existing_names, dict):
+		request.session['sso_group_names'] = existing_names
+	# Expose on request for downstream code and template compatibility.
+	request.sso_claims = sso_claims
+	request.sso_groups = sso_groups
+	request.sso_profile = sso_profile
+	request.sso_group_names = group_names
+	return {'sso_profile': sso_profile, 'sso_group_names': group_names}
+
+
+def _apply_sso_context(context: Dict, request, refresh_graph: bool = False) -> Dict:
+	data = _resolve_sso_context(request, refresh_graph=refresh_graph)
+	if context is None:
+		context = {}
+	context.setdefault('sso_claims', request.sso_claims)
+	context.setdefault('sso_groups', request.sso_groups)
+	context.setdefault('sso_profile', data['sso_profile'])
+	context.setdefault('sso_group_names', data['sso_group_names'])
+	return context
+
+
 def sample_page(request):
 	"""Simple page to test the shared base layout."""
 	return render(request, 'sample.html', { 'page_title': 'Sample — Layout Test' })
@@ -2751,6 +2820,7 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 @login_required
 def total_units_drillthrough(request):
 	context = _build_total_unit_drill_context(request)
+	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in TOTAL_UNIT_FILTER_FIELDS]
 	context['page_title'] = 'Total Unit Drill-Through'
 	context['row_limit'] = TOTAL_UNIT_DRILL_PAGE_SIZE
@@ -4735,6 +4805,7 @@ def _fetch_occupancy_chart_data(filter_clauses, filter_params, columns):
 def occupancy_drillthrough(request):
 	"""Main occupancy drill-through view."""
 	context = _build_occupancy_drill_context(request)
+	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in OCCUPANCY_FILTER_FIELDS]
 	context['page_title'] = 'Occupancy Drill-Through'
 	context['row_limit'] = OCCUPANCY_DRILL_PAGE_SIZE
@@ -5080,6 +5151,7 @@ def move_out_reasons_drillthrough(request):
 		'drill_reset_url': base_drill_url,
 	}
 
+	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/move_out_reasons_drillthrough.html', context)
 
 
@@ -5870,6 +5942,7 @@ def _build_exposure_drill_context(request):
 def exposure_drillthrough(request):
 	"""Main exposure drill-through view."""
 	context = _build_exposure_drill_context(request)
+	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in EXPOSURE_FILTER_FIELDS]
 	context['page_title'] = 'Exposure Drill-Through'
 	context['row_limit'] = EXPOSURE_DRILL_PAGE_SIZE
@@ -6757,6 +6830,7 @@ def _build_delinquency_drill_context(request):
 def delinquency_drillthrough(request):
 	"""Main delinquency drill-through view."""
 	context = _build_delinquency_drill_context(request)
+	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in DELINQUENCY_FILTER_FIELDS]
 	context['page_title'] = 'Delinquency Drill-Through'
 	context['row_limit'] = DELINQUENCY_DRILL_PAGE_SIZE
@@ -7491,6 +7565,7 @@ def _build_service_request_drill_context(request):
 def service_request_drillthrough(request):
 	"""Main service request drill-through view."""
 	context = _build_service_request_drill_context(request)
+	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in SERVICE_REQUEST_FILTER_FIELDS]
 	context['page_title'] = 'Service Request Drill-Through'
 	context['row_limit'] = SERVICE_REQUEST_DRILL_PAGE_SIZE
@@ -8393,6 +8468,7 @@ def _build_avg_turn_time_drill_context(request):
 def avg_turn_time_drillthrough_view(request):
 	"""View for avg turn time drill-through page."""
 	context = _build_avg_turn_time_drill_context(request)
+	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -8829,7 +8905,8 @@ def trade_out_drillthrough_view(request):
 			},
 		],
 	}
-	
+
+	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/trade_out_drillthrough.html', context)
 
 
@@ -9030,23 +9107,10 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 @login_required
 def dashboard(request):
 	user = request.user
-	sso_claims = request.session.get('sso_claims') or {}
-	sso_groups = sso_claims.get('groups') or []
-	if isinstance(sso_groups, str):
-		sso_groups = [sso_groups]
-	sso_profile = {
-		'object_id': sso_claims.get('oid'),
-		'tenant_id': sso_claims.get('tid'),
-		'upn': sso_claims.get('upn') or sso_claims.get('unique_name'),
-		'email': sso_claims.get('email') or sso_claims.get('preferred_username') or sso_claims.get('upn'),
-		'name': sso_claims.get('name'),
-		'given_name': sso_claims.get('given_name'),
-		'family_name': sso_claims.get('family_name'),
-		'groups': sso_groups,
-	}
-	request.sso_claims = sso_claims
-	request.sso_groups = sso_groups
-	request.sso_profile = sso_profile
+	_apply_sso_context({}, request, refresh_graph=True)
+	sso_profile = request.sso_profile
+	sso_groups = request.sso_groups
+	sso_claims = request.sso_claims
 	logger.info(
 		"SSO profile resolved | user=%s | upn=%s | email=%s | groups=%s",
 		getattr(user, 'username', None),
@@ -9055,22 +9119,7 @@ def dashboard(request):
 		sso_groups,
 	)
 	logger.debug("SSO raw claims for user %s: %s", getattr(user, 'username', None), sso_claims)
-	group_names = {}
-	adfs_session = request.session.get('sso_adfs') or {}
-	access_token = adfs_session.get('access_token')
-	if access_token and sso_groups:
-		try:
-			backend = AdfsBaseBackend()
-			graph_token = backend.get_obo_access_token(access_token)
-			group_names = _fetch_graph_group_names(graph_token, sso_groups)
-			logger.info("Resolved %s group display names via Microsoft Graph", len(group_names))
-		except PermissionDenied:
-			logger.warning("Graph access denied for user %s when resolving groups", getattr(user, 'username', None))
-		except Exception:
-			logger.exception("Unexpected error resolving Graph group names for user %s", getattr(user, 'username', None))
-	request.sso_group_names = group_names
-	print("group names:------", group_names)
-	print("sso profile-------",sso_profile)
+	group_names = request.sso_group_names
 
 	# If the user didn't supply any period-related parameters, default to the
 	# PREVIOUS month (server-side) to ensure complete data is shown.
@@ -9881,7 +9930,7 @@ def dashboard(request):
 		'sso_profile': sso_profile,
 		'sso_groups': sso_groups,
 		'sso_group_names': request.sso_group_names,
-	'period_options': svc_ctx.get('periods'),
+		'period_options': svc_ctx.get('periods'),
 	# Ensure templates see a concrete selected_period so client UI (filter pane)
 	# can initialize correctly. Prefer svc_ctx.selected_period, otherwise
 	# fall back to the explicit period_month/period_quarter/period_year values
@@ -10206,7 +10255,8 @@ def occupancy_eom_drillthrough_view(request):
 		'total_periods': len(sorted_periods),
 		'dashboard_return_url': reverse('dashboard')
 	}
-	
+
+	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/occupancy_eom_drillthrough.html', context)
 
 

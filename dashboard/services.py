@@ -256,6 +256,11 @@ class DashboardService:
 
         # Build base queryset and apply simple filters from params
         qs = OlympusLeaseTrendAnalysis.objects.all()
+        income_subquery = (OlympusLeaseKpisTrendMonthly.objects
+            .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
+            .order_by('-enddateofmonth')
+            .values('total_rental_income')[:1])
+        qs = qs.annotate(total_rental_income=Subquery(income_subquery))
         # Support multi-select: params may contain arrays or single strings
         selected_investor = self.params.getlist('investor') if hasattr(self.params, 'getlist') else (
             self.params.get('investor', []) if isinstance(self.params.get('investor', ''), list) else 
@@ -576,7 +581,8 @@ class DashboardService:
                     'applications': int(row['applications'] or 0),
                     'avg_amount_per_sqft': round(row['avg_amount_per_sqft'] or 0, 2),
                     'snapshotdate': row['snapshotdate'],  # Reference date
-                    'period_label': period_label  # Add period label for display
+                    'period_label': period_label,  # Add period label for display
+                    'total_rental_income': None
                 })
         else:
             # Single period or non-month mode: use snapshot data as before
@@ -584,7 +590,7 @@ class DashboardService:
                 'property_number', 'property_name', 'total_units', 'investor', 'regional_area_manager',
                 'regional_director', 'asst_manager', 'occupied_units',
                 'snapshotdate', 'percentage_occupacy', 'effective_rent', 'market_rent',
-                'total_move_ins', 'total_move_outs', 'applications', 'avg_amount_per_sqft'
+                'total_move_ins', 'total_move_outs', 'applications', 'avg_amount_per_sqft', 'total_rental_income'
             ).distinct()
             prop_values = list(prop_values)
         
@@ -729,6 +735,7 @@ class DashboardService:
                     'total_move_outs': (mo_map.get(r.get('property_number')) if mo_map.get(r.get('property_number')) is not None else (r.get('total_move_outs') or 0)),
                     'applications': r.get('applications') or 0,
                     'avg_amount_per_sqft': r.get('avg_amount_per_sqft'),
+                    'total_rental_income': r.get('total_rental_income'),
                     # Add delinquency and exposure data for the selected period (already in percentage form)
                     'delinquency': delinq_map.get(r.get('property_number')),
                     'exposure': exposure_map.get(r.get('property_number'))
@@ -746,6 +753,11 @@ class DashboardService:
         if use_summary:
             # Query the summary view: one row per property-year (deduped in SQL)
             qs_summary = LeaseTrendSummary.objects.all()
+            summary_income_subquery = (OlympusLeaseKpisTrendMonthly.objects
+                .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
+                .order_by('-enddateofmonth')
+                .values('total_rental_income')[:1])
+            qs_summary = qs_summary.annotate(total_rental_income=Subquery(summary_income_subquery))
             if selected_investor:
                 qs_summary = qs_summary.filter(investor=selected_investor)
             if selected_regional_manager:
@@ -756,7 +768,7 @@ class DashboardService:
             # Pull into a small list of dicts compatible with original downstream code
             rows = list(qs_summary.values(
                 'property_number', 'property_name', 'snapshotdate',
-                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units'
+                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
             ))
             # Normalize keys to match previous names expected by the chart building
             normalized_rows = []
@@ -769,13 +781,14 @@ class DashboardService:
                     'market_rent': r.get('market_rent'),
                     'occupied_units': r.get('occupied_units'),
                     'percentage_occupacy': r.get('percentage_occupacy'),
-                    'total_units': r.get('total_units')
+                    'total_units': r.get('total_units'),
+                    'total_rental_income': r.get('total_rental_income')
                 })
             rows = normalized_rows
         else:
             rows = list(period_qs.values(
                 'property_number', 'property_name', 'snapshotdate',
-                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units'
+                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
             ))
 
         # Helper: build bucket key depending on mode
@@ -908,13 +921,22 @@ class DashboardService:
                         pass
                 if occ_n is not None:
                     occ_vals.append(occ_n)
-                # revenue estimate: effective_rent * occupied_units
+                # revenue estimate: prefer total_rental_income when available, otherwise fall back to effective_rent * occupied_units
+                income_added = False
                 try:
-                    occ_units = float(row.get('occupied_units') or 0)
-                    if eff not in (None, ''):
-                        rev_sum += (float(eff) * occ_units)
+                    income_val = row.get('total_rental_income')
+                    if income_val not in (None, '', 'None'):
+                        rev_sum += float(income_val)
+                        income_added = True
                 except Exception:
-                    pass
+                    income_added = False
+                if not income_added:
+                    try:
+                        occ_units = float(row.get('occupied_units') or 0)
+                        if eff not in (None, ''):
+                            rev_sum += (float(eff) * occ_units)
+                    except Exception:
+                        pass
                 # accumulate total units for this property
                 try:
                     units_sum += int(row.get('total_units') or 0)
