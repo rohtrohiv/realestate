@@ -9,49 +9,49 @@
         <div class="label">Total Units</div>
         <div class="value">{{ kpi.total_units|intcomma }}</div>
         <a href="#" onclick="openUnitsChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{{ total_unit_drill_url }}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{{ total_unit_drill_url }}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="occupancy-card" style="cursor:pointer;">
         <div class="label">Occupancy</div>
         <div class="value">{{ kpi.occupancy }}</div>
         <a href="#" onclick="openOccupancyChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{{ occupancy_drill_url }}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{{ occupancy_drill_url }}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="exposure-card" style="cursor:pointer;">
         <div class="label">Exposure (8 wks)</div>
         <div class="value">{{ kpi.exposure|floatformat:2 }}%</div>
         <a href="#" onclick="openExposureChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'exposure_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{% url 'exposure_drillthrough' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="delinquency-card" style="cursor:pointer;">
         <div class="label">Delinquency</div>
         <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
         <a href="#" onclick="openDelinquencyChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'delinquency_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{% url 'delinquency_drillthrough' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="avg-turn-time-card" style="cursor:pointer;">
         <div class="label">Avg Turn Time</div>
         <div class="value">{{ kpi.avg_turn_time }}</div>
         <a href="#" onclick="openAvgTurnTimeChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'avg_turn_time_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{% url 'avg_turn_time_drillthrough' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="service-requests-card" style="cursor:pointer;">
         <div class="label">Service Requests</div>
         <div class="value">{{ kpi.service_requests|intcomma }}</div>
         <a href="#" onclick="openServiceRequestsChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'service_request_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{% url 'service_request_drillthrough' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="trade-out-card" style="cursor:pointer;">
         <div class="label">Trade Out Analysis</div>
         <div class="value" style="font-size:14px;">Renewal vs New</div>
-        <a href="{% url 'trade_out_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
+        <a href="{% url 'trade_out_drillthrough' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <!-- <div class="card kpi"><div class="label">Google Stars</div><div class="value">{{ kpi.google_stars }}</div></div> -->
     <div class="card kpi" id="renewal-conversion-card" style="cursor:pointer;"><div class="label">Renewal Conversion</div><div class="value">{{ kpi.renewal_conversion }}%</div><a href="#" onclick="openRenewalConversionChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a></div>
     <div class="card kpi" id="operating-revenue-yoy-card">
         <div class="label">YoY Operating Revenue</div>
         <div class="value">{{ finance_kpi.yoy_change_operating_revenue }}</div>
-            <a href="{% url 'financial_reporting' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
+            <a href="{% url 'financial_reporting' %}" onclick="event.stopPropagation(); openDrillThrough(event,this.href); return false;" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
     </div>
     <div class="card kpi" id="expense-yoy-card">
         <div class="label">YoY Expense</div>

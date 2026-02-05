@@ -139,9 +139,135 @@ def _apply_sso_context(context: Dict, request, refresh_graph: bool = False) -> D
 	return context
 
 
+def _get_user_scoped_communities(request):
+	"""Return a list of property_name values scoped to the current user.
+
+	Uses (in order): debug GET overrides, resolved SSO group names, or
+	the TotalUnitOccupancyDrillThrough mapping columns.
+	"""
+	try:
+		from django.conf import settings
+		from dashboard.models import TotalUnitOccupancyDrillThrough
+		debug_name = request.GET.get('debug_user_name')
+		debug_role = request.GET.get('debug_role')
+		use_debug = bool(debug_name) and (getattr(request.user, 'is_staff', False) or getattr(settings, 'DEBUG', False))
+		if use_debug:
+			user_name = debug_name.strip()
+			applied_role = (debug_role.strip().lower() if debug_role else None)
+		else:
+			user_name = (getattr(request, 'sso_profile', {}) or {}).get('name') or (getattr(request.user, 'get_full_name', lambda: '')() or getattr(request.user, 'username', '') )
+			user_name = (user_name or '').strip()
+			applied_role = None
+
+		role = None
+		group_vals = []
+		if hasattr(request, 'sso_group_names') and isinstance(request.sso_group_names, dict):
+			group_vals = list(request.sso_group_names.values())
+		for g in group_vals:
+			g_l = (g or '').lower()
+			if 'spbusinessmanager' in g_l:
+				role = 'business'
+				break
+			if 'spregionalmanager' in g_l:
+				role = 'regional'
+				break
+			if 'spcorporate' in g_l:
+				role = 'corporate'
+				break
+
+		if applied_role:
+			if 'business' in applied_role:
+				role = 'business'
+			elif 'regional' in applied_role:
+				role = 'regional'
+			elif 'corporate' in applied_role:
+				role = 'corporate'
+
+		# If no role yet, infer from mapping columns
+		if not role and user_name:
+			try:
+				if TotalUnitOccupancyDrillThrough.objects.filter(business_manager__iexact=user_name).exists():
+					role = 'business'
+				elif TotalUnitOccupancyDrillThrough.objects.filter(
+						Q(regional_vp__iexact=user_name) |
+						Q(regional_manager__iexact=user_name) |
+						Q(regional_area_manager__iexact=user_name) |
+						Q(regional_director__iexact=user_name)).exists():
+					role = 'regional'
+			except Exception:
+				role = None
+
+		user_communities = []
+		if user_name and role:
+			try:
+				if role == 'business':
+					qs = TotalUnitOccupancyDrillThrough.objects.filter(business_manager__iexact=user_name)
+					user_communities = list(qs.values_list('property_name', flat=True).distinct())
+				elif role == 'regional':
+					qs = TotalUnitOccupancyDrillThrough.objects.filter(
+						Q(regional_vp__iexact=user_name) |
+						Q(regional_manager__iexact=user_name) |
+						Q(regional_area_manager__iexact=user_name) |
+						Q(regional_director__iexact=user_name)
+					)
+					user_communities = list(qs.values_list('property_name', flat=True).distinct())
+			except Exception:
+				user_communities = []
+
+		return [c for c in user_communities if c]
+	except Exception:
+		return []
+
+
 def sample_page(request):
 	"""Simple page to test the shared base layout."""
 	return render(request, 'sample.html', { 'page_title': 'Sample — Layout Test' })
+
+
+@login_required
+def dev_set_debug_user(request):
+	"""Dev helper: redirect to dashboard with debug_user_name/debug_role in querystring.
+
+	Guarded: only staff or when settings.DEBUG is True.
+	Use: /dev-set-debug-user/?name=Jessica%20Jackson&role=business
+	"""
+	from django.conf import settings
+	if not (getattr(request.user, 'is_staff', False) or getattr(settings, 'DEBUG', False)):
+		raise PermissionDenied
+	name = request.GET.get('name') or request.GET.get('debug_user_name')
+	role = request.GET.get('role') or request.GET.get('debug_role') or ''
+	if name:
+		qs = f"debug_user_name={name}"
+		if role:
+			qs += f"&debug_role={role}"
+		return redirect(f"/dashboard?{qs}")
+	return redirect('/dashboard')
+
+
+@login_required
+def dev_set_session_user(request):
+	"""Dev helper: inject `sso_claims` into session for testing.
+
+	Guarded: only staff or when settings.DEBUG is True.
+	Use: /dev-set-session-user/?name=Jessica%20Jackson&groups=Spbusinessmanager
+	This sets request.session['sso_claims'] = {'name': name, 'groups': [..]}
+	and clears any cached sso_group_names so names will be re-resolved.
+	"""
+	from django.conf import settings
+	if not (getattr(request.user, 'is_staff', False) or getattr(settings, 'DEBUG', False)):
+		raise PermissionDenied
+	name = request.GET.get('name')
+	groups = request.GET.get('groups')
+	if name:
+		claims = request.session.get('sso_claims') or {}
+		claims['name'] = name
+		if groups:
+			# accept comma-separated values
+			claims['groups'] = [g.strip() for g in groups.split(',') if g.strip()]
+		request.session['sso_claims'] = claims
+		# remove resolved names so next page load will attempt resolution
+		request.session.pop('sso_group_names', None)
+	return redirect('/dashboard')
 
 
 @login_required
@@ -2411,6 +2537,38 @@ def _build_total_unit_drill_context(request):
 			metric_columns[key] = _find_column_by_keywords(columns, keywords)
 
 	summary = _fetch_total_unit_summary(filter_clauses, filter_params, metric_columns)
+
+	# If the current user is mapped as a business manager in the occupancy mapping
+	# and the request did not explicitly filter by business_manager, restrict
+	# the drill-through to rows where business_manager matches the user's name.
+	try:
+		from dashboard.models import TotalUnitOccupancyDrillThrough
+		# Respect explicit business_manager filter in the querystring
+		has_bm_filter = False
+		if hasattr(request.GET, 'getlist'):
+			has_bm_filter = bool(request.GET.getlist('business_manager'))
+		else:
+			has_bm_filter = bool(request.GET.get('business_manager'))
+		# determine effective user name (allow debug override)
+		dbg_name = request.GET.get('debug_user_name')
+		use_debug = bool(dbg_name) and (getattr(request.user, 'is_staff', False) or getattr(__import__('django.conf').conf, 'settings').DEBUG)
+		if use_debug:
+			user_name = dbg_name.strip()
+		else:
+			user_name = (getattr(request, 'sso_profile', {}) or {}).get('name') or (getattr(request.user, 'get_full_name', lambda: '')() or getattr(request.user, 'username', ''))
+		user_name = (user_name or '').strip()
+		if user_name and not has_bm_filter:
+			try:
+				if TotalUnitOccupancyDrillThrough.objects.filter(business_manager__iexact=user_name).exists():
+					filter_clauses = list(filter_clauses) if filter_clauses else []
+					filter_clauses.append("business_manager ILIKE %s")
+					filter_params = list(filter_params) if filter_params else []
+					filter_params.append(user_name)
+			except Exception:
+				pass
+	except Exception:
+		# swallow errors to avoid breaking drillthrough
+			pass
 	total_units = summary.get('unit_count') or 0
 	page_size = TOTAL_UNIT_DRILL_PAGE_SIZE
 	page_param = request.GET.get('page') if hasattr(request, 'GET') else None
@@ -2821,6 +2979,33 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 def total_units_drillthrough(request):
 	context = _build_total_unit_drill_context(request)
 	context = _apply_sso_context(context, request)
+
+	# If caller navigated from dashboard with debug overrides encoded in the
+	# `return_url`, surface those debug values so the profile panel shows
+	# Developer Debug on drill-through pages too.
+	try:
+		from urllib.parse import urlparse, parse_qs, unquote
+		ret = request.GET.get('return_url')
+		if ret:
+			# return_url may be URL-encoded; ensure it's a proper string
+			ret_u = unquote(ret)
+			# Extract query params if present
+			parts = urlparse(ret_u)
+			qs = parse_qs(parts.query)
+			dbg_name = (qs.get('debug_user_name') or [None])[0]
+			dbg_role = (qs.get('debug_role') or [None])[0]
+			if dbg_name:
+				context['developer_debug_user_name'] = dbg_name
+				context['developer_debug_role'] = dbg_role
+				context['developer_debug_applied'] = True
+			# If not present, ensure keys exist for template compatibility
+			else:
+				context.setdefault('developer_debug_user_name', None)
+				context.setdefault('developer_debug_role', None)
+				context.setdefault('developer_debug_applied', False)
+	except Exception:
+		# don't fail drill-through on parsing errors
+		pass
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in TOTAL_UNIT_FILTER_FIELDS]
 	context['page_title'] = 'Total Unit Drill-Through'
 	context['row_limit'] = TOTAL_UNIT_DRILL_PAGE_SIZE
@@ -9205,6 +9390,47 @@ def dashboard(request):
 		# pass through user-supplied GET parameters
 		params = request.GET
 
+	# If we inferred scoped communities for this user, inject them into the
+	# params BEFORE constructing the DashboardPageService so data is fetched
+	# already filtered server-side (this avoids requiring the user to click
+	# Apply when the filter pane was auto-populated).
+	try:
+		scoped_comms = _get_user_scoped_communities(request)
+		from django.http import QueryDict
+		if scoped_comms:
+			# only set when user didn't explicitly choose communities in the URL
+			has_community_in_url = False
+			if hasattr(request.GET, 'getlist'):
+				has_community_in_url = bool(request.GET.getlist('community'))
+			else:
+				has_community_in_url = bool(request.GET.get('community'))
+
+			if not has_community_in_url:
+				# Build/modify a QueryDict to pass into the PageService
+				# If params is a plain dict, inject the list directly so
+				# DashboardPageService sees a list via params.get('community')
+				if isinstance(params, dict):
+					p = dict(params)
+					p['community'] = list(scoped_comms)
+					params = p
+				elif hasattr(params, 'setlist'):
+					# QueryDict-like: use setlist to preserve multiple values
+					qparams = params.copy()
+					qparams.setlist('community', scoped_comms)
+					params = qparams
+				else:
+					# Fallback: build a mutable QueryDict from params
+					qparams = QueryDict('', mutable=True)
+					for k, v in dict(params).items():
+						if isinstance(v, (list, tuple)):
+							qparams.setlist(k, list(v))
+						else:
+							qparams[k] = v
+					qparams.setlist('community', scoped_comms)
+					params = qparams
+	except Exception:
+		pass
+
 	svc = DashboardPageService(params)
 	svc_ctx = svc.get_context()
 
@@ -9971,17 +10197,69 @@ def dashboard(request):
 	}
 
 	# Build drill-through URL that preserves compatible filters from the main dashboard.
+	# Prefer values present in `request.GET`, but fall back to the effective `params`
+	# that may have been injected earlier (scoped communities).
 	drill_filter_keys = {field['key'] for field in TOTAL_UNIT_FILTER_FIELDS}
 	drill_pairs = []
+	seen_keys = set()
 	if hasattr(request.GET, 'lists'):
 		for key, values in request.GET.lists():
 			if key in drill_filter_keys:
 				for val in values:
 					if val:
 						drill_pairs.append((key, val))
-	return_target = request.get_full_path()
-	if return_target:
-		drill_pairs.append(('return_url', return_target))
+			seen_keys.add(key)
+
+	# fallback to params (could be QueryDict or dict) for missing filter keys
+	try:
+		for key in drill_filter_keys:
+			if key in seen_keys:
+				continue
+			vals = []
+			if hasattr(params, 'getlist'):
+				vals = params.getlist(key)
+			else:
+				v = params.get(key) if isinstance(params, dict) else None
+				if v is None:
+					vals = []
+				elif isinstance(v, (list, tuple)):
+					vals = list(v)
+				else:
+					vals = [v]
+			for val in (vals or []):
+				if val:
+					drill_pairs.append((key, val))
+	except Exception:
+		pass
+
+	# Build return_url from the effective params (so back-navigation preserves injected scopes)
+	try:
+		from urllib.parse import urlencode
+		dashboard_path = reverse('dashboard')
+		return_qs = []
+		if hasattr(params, 'lists'):
+			for k, vals in params.lists():
+				for v in vals:
+					if v:
+						return_qs.append((k, v))
+		elif isinstance(params, dict):
+			for k, v in params.items():
+				if v is None:
+					continue
+				if isinstance(v, (list, tuple)):
+					for item in v:
+						if item:
+							return_qs.append((k, item))
+				else:
+					return_qs.append((k, v))
+		return_target = f"{dashboard_path}?{urlencode(return_qs, doseq=True)}" if return_qs else dashboard_path
+		if return_target:
+			drill_pairs.append(('return_url', return_target))
+	except Exception:
+		# fallback to the raw request path
+		return_target = request.get_full_path()
+		if return_target:
+			drill_pairs.append(('return_url', return_target))
 	base_drill_url = reverse('total_units_drillthrough')
 	if drill_pairs:
 		context['total_unit_drill_url'] = f"{base_drill_url}?{urlencode(drill_pairs, doseq=True)}"
@@ -10022,15 +10300,144 @@ def dashboard(request):
 
 	context['chart_properties_json'] = json.dumps(chart_props)
 	# Support multi-select: pass arrays instead of single values
-	context['selected_investor'] = request.GET.getlist('investor') or [request.GET.get('investor', '')]
-	context['selected_regional_manager'] = request.GET.getlist('regional_manager') or [request.GET.get('regional_manager', '')]
-	context['selected_community'] = request.GET.getlist('community') or [request.GET.get('community', '')]
-	context['selected_month'] = request.GET.getlist('period_month') or [request.GET.get('period_month', '')]
+	# Prefer values from the effective `params` (which may have been injected
+	# with scoped communities) otherwise fall back to request.GET
+	def _get_param_list(p, key):
+		try:
+			if hasattr(p, 'getlist'):
+				vals = p.getlist(key)
+			else:
+				vals = p.get(key)
+				if vals is None:
+					vals = []
+				elif isinstance(vals, str):
+					vals = [vals]
+			return [v for v in (vals or []) if v]
+		except Exception:
+			return []
+
+	context['selected_investor'] = _get_param_list(params, 'investor') or _get_param_list(request.GET, 'investor')
+	context['selected_regional_manager'] = _get_param_list(params, 'regional_manager') or _get_param_list(request.GET, 'regional_manager')
+	context['selected_community'] = _get_param_list(params, 'community') or _get_param_list(request.GET, 'community')
+	context['selected_month'] = _get_param_list(params, 'period_month') or _get_param_list(request.GET, 'period_month')
 	# Filter out empty strings
 	context['selected_investor'] = [i for i in context['selected_investor'] if i]
 	context['selected_regional_manager'] = [rm for rm in context['selected_regional_manager'] if rm]
 	context['selected_community'] = [c for c in context['selected_community'] if c]
 	context['selected_month'] = [m for m in context['selected_month'] if m]
+
+	# ----- Auto-fill community filter based on user's mapped properties -----
+	# Behavior:
+	# - If user belongs to 'Spbusinessmanager' -> preselect communities where
+	#   TotalUnitOccupancyDrillThrough.business_manager matches the user name.
+	# - If user belongs to 'Spregionalmanager' or is mapped as a regional role
+	#   (regional_vp, regional_manager, regional_area_manager, regional_director)
+	#   -> preselect communities where any of those columns match the user name.
+	# - 'Spcorporate' users keep no automatic restriction (see fallback below).
+	# Developer debug: pass `debug_user_name` and optional `debug_role` in GET
+	# and the override will be applied only when the current user is staff or
+	# when Django `DEBUG` is True.
+	try:
+		from django.conf import settings
+		from dashboard.models import TotalUnitOccupancyDrillThrough
+		# developer debug overrides (guarded)
+		debug_name = request.GET.get('debug_user_name')
+		debug_role = request.GET.get('debug_role')
+		use_debug = bool(debug_name) and (getattr(request.user, 'is_staff', False) or getattr(settings, 'DEBUG', False))
+		user_name = None
+		if use_debug:
+			user_name = debug_name.strip()
+			applied_debug = True
+			applied_role = (debug_role.strip().lower() if debug_role else None)
+		else:
+			user_name = (request.sso_profile.get('name') or request.user.get_full_name() or request.user.username or '').strip()
+			applied_debug = False
+			applied_role = None
+
+		# determine role from resolved group display names (if available)
+		role = None
+		group_vals = []
+		if isinstance(request.sso_group_names, dict):
+			group_vals = list(request.sso_group_names.values())
+		for g in group_vals:
+			g_l = (g or '').lower()
+			if 'spbusinessmanager' in g_l:
+				role = 'business'
+				break
+			if 'spregionalmanager' in g_l:
+				role = 'regional'
+				break
+			if 'spcorporate' in g_l:
+				role = 'corporate'
+				break
+
+		# If group names aren't available, try to infer role by checking the
+		# occupancy drill-through mapping columns for the user's name. This
+		# allows `dev_set_session_user` (which sets sso_claims but not groups)
+		# to still be scoped correctly.
+		if not role and user_name:
+			try:
+				from dashboard.models import TotalUnitOccupancyDrillThrough
+				# business manager match
+				if TotalUnitOccupancyDrillThrough.objects.filter(business_manager__iexact=user_name).exists():
+					role = 'business'
+				elif TotalUnitOccupancyDrillThrough.objects.filter(
+					Q(regional_vp__iexact=user_name) |
+					Q(regional_manager__iexact=user_name) |
+					Q(regional_area_manager__iexact=user_name) |
+					Q(regional_director__iexact=user_name)
+				).exists():
+					role = 'regional'
+			except Exception:
+				# if model lookup fails, keep role as None
+				pass
+		# allow debug_role override
+		if applied_role:
+			if 'business' in applied_role:
+				role = 'business'
+			elif 'regional' in applied_role:
+				role = 'regional'
+			elif 'corporate' in applied_role:
+				role = 'corporate'
+
+		user_communities = []
+		if user_name and role:
+			# Only restrict when role implies scoping (business/regional)
+			if role == 'business':
+				qs = TotalUnitOccupancyDrillThrough.objects.filter(business_manager__iexact=user_name)
+				user_communities = list(qs.values_list('property_name', flat=True).distinct())
+			elif role == 'regional':
+				qs = TotalUnitOccupancyDrillThrough.objects.filter(
+					Q(regional_vp__iexact=user_name) |
+					Q(regional_manager__iexact=user_name) |
+					Q(regional_area_manager__iexact=user_name) |
+					Q(regional_director__iexact=user_name)
+				)
+				user_communities = list(qs.values_list('property_name', flat=True).distinct())
+
+		# If we found mapped communities and the user hasn't explicitly chosen communities
+		# then pre-select them in the filter pane so the UI shows only relevant properties.
+		if user_communities and not context.get('selected_community'):
+			context['selected_community'] = user_communities
+
+		# If user_communities were found, prefer showing only those in the
+		# Community dropdown so users can't pick outside their mapped set.
+		if user_communities:
+			try:
+				# Replace the communities list with the mapped property names (strings)
+				context['communities'] = sorted(list({c.strip() for c in user_communities if c and c.strip()}))
+			except Exception:
+				# If anything fails, keep existing communities list
+				pass
+		# expose debug info to template for verification. Show the effective user
+		# name and role used for scoping so dev_set_session_user cases are visible.
+		context['developer_debug_user_name'] = (debug_name if use_debug else user_name)
+		context['developer_debug_role'] = (applied_role or role)
+		context['developer_debug_applied'] = bool(user_communities)
+	except Exception:
+		# Do not fail dashboard on scoping errors; log and continue
+		import logging
+		logging.getLogger(__name__).exception('Failed computing user community scoping')
 
 	# Build conditional investors list: start from unfiltered set provided by PageService
 	try:

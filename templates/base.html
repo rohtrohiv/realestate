@@ -297,6 +297,19 @@
                       <div class="profile-panel-empty">No group memberships</div>
                     {% endif %}
                   </div>
+                  {% if developer_debug_user_name or developer_debug_applied %}
+                    <hr style="margin:8px 0;border:none;border-top:1px solid rgba(15,23,42,0.06)"/>
+                    <div class="profile-section-label">Developer Debug</div>
+                    <ul>
+                      {% if developer_debug_user_name %}
+                        <li>Override user: {{ developer_debug_user_name }}</li>
+                      {% endif %}
+                      {% if developer_debug_role %}
+                        <li>Applied role: {{ developer_debug_role }}</li>
+                      {% endif %}
+                      <li>Auto-filter applied: {{ developer_debug_applied|default:False }}</li>
+                    </ul>
+                  {% endif %}
                 </div>
               </div>
             {% else %}

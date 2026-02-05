@@ -5899,3 +5899,31 @@ function renderRenewalConversionChartInModal(customData = null) {
 </script>
 
 {% endblock %}
+
+<script>
+// Preserve selected community filters when navigating to drill-through URLs.
+function openDrillThrough(e, baseHref) {
+    try { if (e && typeof e.preventDefault === 'function') e.preventDefault(); } catch(_){}
+    // collect selected communities from the community checkbox list or hidden select
+    var checked = Array.from(document.querySelectorAll('#communityDropdownItems input[type="checkbox"]:checked')).map(function(i){return i.value;});
+    if (!checked.length) {
+        var sel = document.getElementById('filterCommunity');
+        if (sel) checked = Array.from(sel.selectedOptions).map(function(o){return o.value;});
+    }
+
+    // Build URL preserving existing non-community query params
+    var target = new URL(baseHref, window.location.origin);
+    // Append current non-community params from current location
+    var current = new URL(window.location.href);
+    current.searchParams.forEach(function(val, key){
+        if (key === 'community') return;
+        // don't overwrite existing params on target
+        if (!target.searchParams.has(key)) target.searchParams.append(key, val);
+    });
+
+    // Append selected communities
+    checked.forEach(function(c){ if (c) target.searchParams.append('community', c); });
+
+    window.location.href = target.toString();
+}
+</script>
