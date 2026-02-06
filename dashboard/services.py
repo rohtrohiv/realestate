@@ -10,7 +10,7 @@ from django.db.models import IntegerField, Max, Avg, Q, Sum, F, OuterRef, Subque
 from django.db.models.functions import ExtractYear, ExtractMonth
 from django.db import connection
 
-from .models import OlympusLeaseTrendAnalysis, LeaseTrendSummary, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
+from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
 
 
 class DashboardService:
@@ -20,8 +20,16 @@ class DashboardService:
     to receive the final context dict for rendering.
     """
 
-    def __init__(self, params):
+    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None):
         self.params = params or {}
+        if allowed_property_numbers is not None:
+            self.allowed_property_numbers = sorted({int(p) for p in allowed_property_numbers if p is not None})
+        else:
+            self.allowed_property_numbers = None
+        if allowed_property_names is not None:
+            self.allowed_property_names = sorted({str(p).strip() for p in allowed_property_names if p})
+        else:
+            self.allowed_property_names = None
 
     @staticmethod
     def infer_period_from_legacy(legacy_period):
@@ -41,8 +49,10 @@ class DashboardService:
         This encapsulates the DB query that extracts distinct year/month pairs.
         """
         periods = {}
+        base_qs = OlympusLeaseTrendAnalysis.objects.all()
+        base_qs = self._filter_queryset(base_qs)
         year_month_qs = (
-            OlympusLeaseTrendAnalysis.objects
+            base_qs
             .filter(snapshotdate__isnull=False)
             .annotate(
                 year=ExtractYear('snapshotdate', output_field=IntegerField()),
@@ -71,6 +81,18 @@ class DashboardService:
                 "quarters": {q: sorted(periods[year]["quarters"][q], key=lambda m: datetime.strptime(m, "%b")) for q in sorted(periods[year]["quarters"].keys())}
             }
         return sorted_periods
+
+    def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
+        """Restrict a queryset to accessible properties."""
+        if self.allowed_property_numbers is not None:
+            if not self.allowed_property_numbers:
+                return queryset.none()
+            return queryset.filter(**{f"{number_field}__in": self.allowed_property_numbers})
+        if self.allowed_property_names is not None and name_field:
+            if not self.allowed_property_names:
+                return queryset.none()
+            return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
+        return queryset
 
     def _get_previous_month_period(self, sorted_periods):
         """Calculate the previous month's period string from available data.
@@ -256,6 +278,7 @@ class DashboardService:
 
         # Build base queryset and apply simple filters from params
         qs = OlympusLeaseTrendAnalysis.objects.all()
+        qs = self._filter_queryset(qs)
         income_subquery = (OlympusLeaseKpisTrendMonthly.objects
             .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
             .order_by('-enddateofmonth')
@@ -395,61 +418,41 @@ class DashboardService:
                     period_qs = qs.filter(Q(snapshotdate__startswith=f"{year}-") | Q(snapshotdate__endswith=f"-{year}"))
 
         # Narrow to last-day snapshot within selected period for KPI cards (dedupe per property)
-        # If using the summary MV, compute KPI directly from it to avoid scanning large raw table
-        use_summary = (period_mode == 'year' and str(period_year).lower() == 'all')
-        
-        # Check if multiple periods are selected
         has_multiple_periods = False
         if period_mode == 'month' and hasattr(self.params, 'getlist'):
             period_months_list = self.params.getlist('period_month')
-            has_multiple_periods = len(period_months_list) > 1
+            has_multiple_periods = len([m for m in period_months_list if m]) > 1
         elif period_mode == 'quarter' and len(period_quarters) > 1:
             has_multiple_periods = True
         elif period_mode == 'year' and len(period_years) > 1:
             has_multiple_periods = True
-        
-        if use_summary:
-            # Build a summary queryset filtered by any active filters
-            summary_qs = LeaseTrendSummary.objects.all()
-            if selected_investor:
-                summary_qs = summary_qs.filter(investor=selected_investor)
-            if selected_regional_manager:
-                summary_qs = summary_qs.filter(regional_area_manager=selected_regional_manager)
-            if selected_community:
-                summary_qs = summary_qs.filter(property_name=selected_community)
-            # Use the summary queryset as the source for KPI/table/chart generation
-            last_day_qs = summary_qs
+
+        # When multiple periods are selected, we want to show ALL data from all periods
+        # not just the latest per property. This allows users to see data across time.
+        # For each period, we pick the last day snapshot, then combine all of them.
+        if has_multiple_periods:
+            distinct_dates = period_qs.values_list('snapshotdate', flat=True).distinct().order_by('snapshotdate')
+
+            from collections import defaultdict
+            dates_by_month = defaultdict(list)
+            for d in distinct_dates:
+                if d:
+                    dates_by_month[(d.year, d.month)].append(d)
+
+            q_filter = Q()
+            for dates in dates_by_month.values():
+                latest_date = max(dates)
+                q_filter |= Q(snapshotdate=latest_date)
+
+            last_day_qs = period_qs.filter(q_filter) if q_filter else period_qs.none()
         else:
-            # When multiple periods are selected, we want to show ALL data from all periods
-            # not just the latest per property. This allows users to see data across time.
-            # For each period, we pick the last day snapshot, then combine all of them.
-            if has_multiple_periods:
-                # Get unique snapshot dates in the filtered data and group by month
-                distinct_dates = period_qs.values_list('snapshotdate', flat=True).distinct().order_by('snapshotdate')
-                
-                # Group dates by year-month to get the last day of each month
-                from collections import defaultdict
-                dates_by_month = defaultdict(list)
-                for d in distinct_dates:
-                    if d:
-                        key = (d.year, d.month)
-                        dates_by_month[key].append(d)
-                
-                # Build Q filter for the latest date in each month
-                q_filter = Q()
-                for month_key, dates in dates_by_month.items():
-                    latest_date = max(dates)
-                    q_filter |= Q(snapshotdate=latest_date)
-                
-                last_day_qs = period_qs.filter(q_filter) if q_filter else period_qs.none()
-            else:
-                last_day_qs = self._pick_last_day_from_qs(period_qs)
-            
-            if not last_day_qs.exists():
-                # fallback: limit to latest 30 days
-                today = datetime.now().date()
-                thirty_days_ago = today - timedelta(days=30)
-                last_day_qs = qs.filter(snapshotdate__gte=thirty_days_ago)
+            last_day_qs = self._pick_last_day_from_qs(period_qs)
+
+        if not last_day_qs.exists():
+            # fallback: limit to latest 30 days in the fully filtered dataset
+            today = datetime.now().date()
+            thirty_days_ago = today - timedelta(days=30)
+            last_day_qs = qs.filter(snapshotdate__gte=thirty_days_ago)
 
         # Compute KPI summary from last_day_qs (dedup per property using latest snapshot)
         total_properties = 0
@@ -457,57 +460,15 @@ class DashboardService:
         occupied_units = 0
         avg_occupancy = 0
 
-        if use_summary:
-            # Use raw SQL: pick latest snapshot per property from the summary view (DISTINCT ON)
-            where_clauses = []
-            params = []
-            if selected_investor:
-                where_clauses.append("investor = %s")
-                params.append(selected_investor)
-            if selected_regional_manager:
-                where_clauses.append("regional_area_manager = %s")
-                params.append(selected_regional_manager)
-            if selected_community:
-                where_clauses.append("property_name = %s")
-                params.append(selected_community)
-            where_sql = ('WHERE ' + ' AND '.join(where_clauses)) if where_clauses else ''
-
-            kpi_sql = f"""
-            SELECT
-              COUNT(*) AS total_properties,
-              COALESCE(SUM(total_units),0) AS total_units,
-              COALESCE(SUM(occupied_units),0) AS occupied_units
-            FROM (
-              SELECT DISTINCT ON (property_number) property_number, total_units, occupied_units, snapshotdate
-              FROM web_ai.lease_trend_summary
-              {where_sql}
-              ORDER BY property_number, snapshotdate DESC
-            ) t;
-            """
-            with connection.cursor() as cur:
-                cur.execute(kpi_sql, params)
-                row = cur.fetchone()
-                if row:
-                    total_properties = int(row[0] or 0)
-                    total_units = int(row[1] or 0)
-                    occupied_units = int(row[2] or 0)
-                    # compute portfolio-weighted occupancy (occupied / total * 100)
-                    if total_units:
-                        avg_occupancy = round((occupied_units / total_units) * 100.0, 2)
-                    else:
-                        avg_occupancy = 0.0
-        else:
-            if last_day_qs.exists():
-                # compute portfolio-weighted occupancy using sums of units
-                agg = last_day_qs.aggregate(total_units_sum=Sum('total_units'), occupied_units_sum=Sum('occupied_units'))
-                total_units = int(agg.get('total_units_sum') or 0)
-                occupied_units = int(agg.get('occupied_units_sum') or 0)
-                unique_props = last_day_qs.values('property_number', 'property_name').distinct()
-                total_properties = unique_props.count()
-                if total_units:
-                    avg_occupancy = round((occupied_units / total_units) * 100.0, 2)
-                else:
-                    avg_occupancy = 0.0
+        if last_day_qs.exists():
+            agg = last_day_qs.aggregate(total_units_sum=Sum('total_units'), occupied_units_sum=Sum('occupied_units'))
+            total_units = int(agg.get('total_units_sum') or 0)
+            occupied_units = int(agg.get('occupied_units_sum') or 0)
+            total_properties = last_day_qs.values('property_number', 'property_name').distinct().count()
+            if total_units:
+                avg_occupancy = round((occupied_units / total_units) * 100.0, 2)
+            else:
+                avg_occupancy = 0.0
 
         kpi = {
             'total_properties': total_properties,
@@ -612,13 +573,14 @@ class DashboardService:
                 sel_period = selected_period or (period_month or period_quarter or period_year)
                 sel_mode = period_mode
                 mo_qs = OlympusLeaseMoveoutReasonsTrendMonthly.objects.all()
+                mo_qs = self._filter_queryset(mo_qs)
                 # Apply same filters as for properties
                 if selected_investor:
-                    mo_qs = mo_qs.filter(investor=selected_investor)
+                    mo_qs = mo_qs.filter(investor__in=selected_investor)
                 if selected_regional_manager:
-                    mo_qs = mo_qs.filter(regional_area_manager=selected_regional_manager)
+                    mo_qs = mo_qs.filter(regional_area_manager__in=selected_regional_manager)
                 if selected_community:
-                    mo_qs = mo_qs.filter(property_name=selected_community)
+                    mo_qs = mo_qs.filter(property_name__in=selected_community)
 
                 # Narrow by selected period: if month(s) available, filter by those month numbers and year
                 def _period_to_year_months(mode, month_val, quarter_val, year_val):
@@ -660,29 +622,72 @@ class DashboardService:
             kpi_delinquency = None
             kpi_exposure = None
             try:
-                # Parse the selected period to determine which month's KPI data to fetch
                 kpi_qs = OlympusLeaseKpisTrendMonthly.objects.all()
-                
-                # Determine the target month based on period selection
-                if period_mode == 'month' and period_month:
-                    # Parse "Oct-2025" format
-                    mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', period_month)
-                    if mm:
-                        mon_abbr, yr = mm.groups()
-                        try:
-                            mon_num = list(calendar.month_abbr).index(mon_abbr)
-                            yr = int(yr)
-                            # Get the last day of the selected month
-                            last_day = calendar.monthrange(yr, mon_num)[1]
-                            target_date = date(yr, mon_num, last_day)
-                            kpi_qs = kpi_qs.filter(enddateofmonth=target_date)
-                        except (ValueError, IndexError):
-                            pass
-                
-                # Apply community filter if present
+                kpi_qs = self._filter_queryset(kpi_qs)
+
+                # Apply filter-pane selections to monthly KPI source
+                if selected_investor:
+                    kpi_qs = kpi_qs.filter(investor__in=selected_investor)
+                if selected_regional_manager:
+                    kpi_qs = kpi_qs.filter(regional_area_manager__in=selected_regional_manager)
                 if selected_community:
                     kpi_qs = kpi_qs.filter(property_name__in=selected_community)
-                
+
+                # Determine targeted KPI months based on the active period selection
+                month_targets = set()
+                if period_mode == 'month':
+                    selected_months = []
+                    if hasattr(self.params, 'getlist'):
+                        selected_months = self.params.getlist('period_month')
+                    if not selected_months and period_month:
+                        selected_months = [period_month]
+                    for pm in selected_months:
+                        mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+                        if mm:
+                            mon_abbr, yr = mm.groups()
+                            try:
+                                mon_num = list(calendar.month_abbr).index(mon_abbr)
+                                year_num = int(yr)
+                                last_day = calendar.monthrange(year_num, mon_num)[1]
+                                month_targets.add(date(year_num, mon_num, last_day))
+                            except (ValueError, IndexError):
+                                continue
+                elif period_mode == 'quarter':
+                    selected_quarters_local = list(period_quarters) if period_quarters else []
+                    if not selected_quarters_local and period_quarter:
+                        selected_quarters_local = [period_quarter]
+                    for pq in selected_quarters_local:
+                        match_q = re.search(r'Q(\d)', pq, re.I)
+                        parts = re.split('[-_]', pq)
+                        year_part = parts[-1] if parts else ''
+                        if not match_q:
+                            continue
+                        try:
+                            quarter_num = int(match_q.group(1))
+                            year_num = int(re.sub('[^0-9]', '', year_part))
+                        except (TypeError, ValueError):
+                            continue
+                        start_month = (quarter_num - 1) * 3 + 1
+                        for offset in range(3):
+                            mon_num = start_month + offset
+                            if 1 <= mon_num <= 12:
+                                last_day = calendar.monthrange(year_num, mon_num)[1]
+                                month_targets.add(date(year_num, mon_num, last_day))
+                elif period_mode == 'year':
+                    selected_years_local = list(period_years) if period_years else []
+                    if not selected_years_local and period_year:
+                        selected_years_local = [period_year]
+                    year_filter = [int(y) for y in selected_years_local if str(y).isdigit()]
+                    if year_filter:
+                        kpi_qs = kpi_qs.filter(enddateofmonth__year__in=year_filter)
+                    elif period_year and str(period_year).isdigit():
+                        kpi_qs = kpi_qs.filter(enddateofmonth__year=int(period_year))
+
+                if month_targets:
+                    kpi_qs = kpi_qs.filter(enddateofmonth__in=list(month_targets))
+
+                kpi_qs = kpi_qs.order_by('-enddateofmonth')
+
                 # Aggregate delinquency and exposure per property
                 kpi_agg = kpi_qs.values('property_number', 'delinquency', 'exposure')
                 for r in kpi_agg:
@@ -746,50 +751,14 @@ class DashboardService:
 
         # --- Time series charts: chartRent and chartOccRev ---
         # Prepare rows for the selected period (period_qs already filtered to the period)
-        # If user requested all years in year-mode, read from the pre-aggregated
-        # materialized view via LeaseTrendSummary to avoid scanning the raw table.
-        rows = []
-        use_summary = (period_mode == 'year' and str(period_year).lower() == 'all')
-        if use_summary:
-            # Query the summary view: one row per property-year (deduped in SQL)
-            qs_summary = LeaseTrendSummary.objects.all()
-            summary_income_subquery = (OlympusLeaseKpisTrendMonthly.objects
-                .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
-                .order_by('-enddateofmonth')
-                .values('total_rental_income')[:1])
-            qs_summary = qs_summary.annotate(total_rental_income=Subquery(summary_income_subquery))
-            if selected_investor:
-                qs_summary = qs_summary.filter(investor=selected_investor)
-            if selected_regional_manager:
-                qs_summary = qs_summary.filter(regional_area_manager=selected_regional_manager)
-            if selected_community:
-                qs_summary = qs_summary.filter(property_name=selected_community)
-
-            # Pull into a small list of dicts compatible with original downstream code
-            rows = list(qs_summary.values(
+        rows = list(
+            period_qs
+            .order_by('snapshotdate', 'property_number')
+            .values(
                 'property_number', 'property_name', 'snapshotdate',
                 'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
-            ))
-            # Normalize keys to match previous names expected by the chart building
-            normalized_rows = []
-            for r in rows:
-                normalized_rows.append({
-                    'property_number': r.get('property_number'),
-                    'property_name': r.get('property_name'),
-                    'snapshotdate': r.get('snapshotdate'),
-                    'effective_rent': r.get('effective_rent'),
-                    'market_rent': r.get('market_rent'),
-                    'occupied_units': r.get('occupied_units'),
-                    'percentage_occupacy': r.get('percentage_occupacy'),
-                    'total_units': r.get('total_units'),
-                    'total_rental_income': r.get('total_rental_income')
-                })
-            rows = normalized_rows
-        else:
-            rows = list(period_qs.values(
-                'property_number', 'property_name', 'snapshotdate',
-                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
-            ))
+            )
+        )
 
         # Helper: build bucket key depending on mode
         buckets = {}  # bucket_key -> { prop_key -> (snap_date, row) }
@@ -1056,7 +1025,9 @@ class DashboardService:
         }
 
         # Filters: build lists/maps used by UI
-        distinct_rows = list(OlympusLeaseTrendAnalysis.objects.values('investor','regional_area_manager','property_name').distinct())
+        distinct_base = OlympusLeaseTrendAnalysis.objects.all()
+        distinct_base = self._filter_queryset(distinct_base)
+        distinct_rows = list(distinct_base.values('investor','regional_area_manager','property_name').distinct())
         prop_set = set(); inv_set = set(); mgr_set = set()
         investor_properties = {}; investor_managers = {}; property_managers = {}
         for row in distinct_rows:
@@ -1118,6 +1089,640 @@ class DashboardService:
             'chart_properties': chart_properties,
             'chart_correlation': chart_correlation,
             'kpi_snapshot_date': kpi_snapshot_date,
+        }
+
+
+class DashboardPageService:
+    """Page-focused service for `dashboard.html`.
+
+    Behavior:
+    - For period_mode='year' and period_year='all' uses SQL against
+      `web_ai.lease_trend_summary` to fetch latest-per-property rows and KPIs.
+    - For other period selections delegates to the existing DashboardService
+      to preserve current behavior.
+    """
+
+    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None):
+        self.params = params or {}
+        if allowed_property_numbers is not None:
+            self.allowed_property_numbers = sorted({int(p) for p in allowed_property_numbers if p is not None})
+        else:
+            self.allowed_property_numbers = None
+        if allowed_property_names is not None:
+            self.allowed_property_names = sorted({str(p).strip() for p in allowed_property_names if p})
+        else:
+            self.allowed_property_names = None
+
+    def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
+        if self.allowed_property_numbers is not None:
+            if not self.allowed_property_numbers:
+                return queryset.none()
+            return queryset.filter(**{f"{number_field}__in": self.allowed_property_numbers})
+        if self.allowed_property_names is not None and name_field:
+            if not self.allowed_property_names:
+                return queryset.none()
+            return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
+        return queryset
+
+    def _build_where(self):
+        where = []
+        params = []
+        sel_inv = self.params.getlist('investor') if hasattr(self.params, 'getlist') else (
+            self.params.get('investor', []) if isinstance(self.params.get('investor', ''), list) else
+            [self.params.get('investor', '')] if self.params.get('investor', '') else []
+        )
+        sel_mgr = self.params.getlist('regional_manager') if hasattr(self.params, 'getlist') else (
+            self.params.get('regional_manager', []) if isinstance(self.params.get('regional_manager', ''), list) else
+            [self.params.get('regional_manager', '')] if self.params.get('regional_manager', '') else []
+        )
+        sel_comm = self.params.getlist('community') if hasattr(self.params, 'getlist') else (
+            self.params.get('community', []) if isinstance(self.params.get('community', ''), list) else
+            [self.params.get('community', '')] if self.params.get('community', '') else []
+        )
+        sel_inv = [i for i in sel_inv if i]
+        sel_mgr = [m for m in sel_mgr if m]
+        sel_comm = [c for c in sel_comm if c]
+
+        if sel_inv:
+            placeholders = ','.join(['%s'] * len(sel_inv))
+            where.append(f'investor IN ({placeholders})')
+            params.extend(sel_inv)
+        if sel_mgr:
+            placeholders = ','.join(['%s'] * len(sel_mgr))
+            where.append(f'regional_area_manager IN ({placeholders})')
+            params.extend(sel_mgr)
+        if sel_comm:
+            placeholders = ','.join(['%s'] * len(sel_comm))
+            where.append(f'property_name IN ({placeholders})')
+            params.extend(sel_comm)
+
+        if self.allowed_property_numbers is not None:
+            if not self.allowed_property_numbers:
+                where.append('1=0')
+            else:
+                placeholders = ','.join(['%s'] * len(self.allowed_property_numbers))
+                where.append(f'property_number IN ({placeholders})')
+                params.extend(self.allowed_property_numbers)
+        elif self.allowed_property_names is not None:
+            if not self.allowed_property_names:
+                where.append('1=0')
+            else:
+                placeholders = ','.join(['%s'] * len(self.allowed_property_names))
+                where.append(f'property_name IN ({placeholders})')
+                params.extend(self.allowed_property_names)
+
+        try:
+            period_months = []
+            if hasattr(self.params, 'getlist'):
+                period_months = self.params.getlist('period_month')
+            if not period_months:
+                pm_single = self.params.get('period_month') or self.params.get('period')
+                if pm_single:
+                    period_months = [pm_single]
+            period_month = period_months[0] if period_months else None
+            period_quarter = self.params.get('period_quarter')
+            period_year = self.params.get('period_year')
+
+            def _period_after_jun_2025_p(period_mode, y, m, q):
+                import re
+                import calendar
+                try:
+                    if period_mode == 'month' and m:
+                        mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', m)
+                        if mm:
+                            mon_abbr, yr = mm.groups()
+                            mon_num = list(calendar.month_abbr).index(mon_abbr)
+                            yr = int(yr)
+                            return (yr > 2025) or (yr == 2025 and mon_num > 6)
+                    if period_mode == 'quarter' and q:
+                        mm = re.search(r'Q(\d)', q, re.I)
+                        yy = re.search(r'(\d{4})', q)
+                        if mm and yy:
+                            qnum = int(mm.group(1))
+                            yr = int(yy.group(1))
+                            return (yr > 2025) or (yr == 2025 and qnum >= 3)
+                    if period_mode == 'year' and y and str(y).isdigit():
+                        return int(y) > 2025
+                except Exception:
+                    return False
+                return False
+
+            period_mode = self.params.get('period_mode') or ''
+            sel_up = [s.upper() for s in sel_inv] if sel_inv else []
+            livcor_selected = any(x in sel_up for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
+            if _period_after_jun_2025_p(period_mode, period_year, period_month, period_quarter) and not livcor_selected:
+                where = where + ["(investor <> %s AND investor <> %s)"]
+                params = params + ['BLACKSTONE/LIVCOR', 'Livcor']
+        except Exception:
+            pass
+
+        where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
+        return where_sql, params
+
+    def _fetch_latest_rows(self, where_sql, params):
+        rows_sql = f"""
+        SELECT property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+               effective_rent, market_rent, investor, regional_area_manager
+        FROM (
+          SELECT DISTINCT ON (property_number) property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+                 effective_rent, market_rent, investor, regional_area_manager
+          FROM web_ai.lease_trend_summary
+          {where_sql}
+          ORDER BY property_number, snapshotdate DESC
+        ) t
+        ORDER BY property_name
+        ;
+        """
+        with connection.cursor() as cur:
+            cur.execute(rows_sql, params)
+            cols = [c[0] for c in cur.description]
+            results = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return results
+
+    def _fetch_kpi(self, where_sql, params):
+        kpi_sql = f"""
+        SELECT
+          COUNT(*) AS total_properties,
+          COALESCE(SUM(total_units),0) AS total_units,
+          COALESCE(SUM(occupied_units),0) AS occupied_units,
+          COALESCE(AVG(percentage_occupacy),0) AS avg_occupancy
+        FROM (
+          SELECT DISTINCT ON (property_number) property_number, total_units, occupied_units, percentage_occupacy, snapshotdate
+          FROM web_ai.lease_trend_summary
+          {where_sql}
+          ORDER BY property_number, snapshotdate DESC
+        ) t;
+        """
+        with connection.cursor() as cur:
+            cur.execute(kpi_sql, params)
+            row = cur.fetchone()
+        if row:
+            return {
+                'total_properties': int(row[0] or 0),
+                'total_units': int(row[1] or 0),
+                'occupied_units': int(row[2] or 0),
+                'avg_occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
+                'occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
+            }
+        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.00%', 'occupancy': '0.00%'}
+
+    def _get_snapshot_range(self, where_sql, params):
+        range_sql = f"SELECT MIN(snapshot_date), MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis {where_sql};"
+        with connection.cursor() as cur:
+            cur.execute(range_sql, params)
+            row = cur.fetchone()
+        if row and row[0] and row[1]:
+            return (row[0].strftime('%Y-%m-%d') if hasattr(row[0], 'strftime') else str(row[0]),
+                    row[1].strftime('%Y-%m-%d') if hasattr(row[1], 'strftime') else str(row[1]))
+        return ('1970-01-01', datetime.now().strftime('%Y-%m-%d'))
+
+    def _fetch_yearly_portfolio_summary(self, where_sql, params, start_date, end_date):
+        base_where = f'"snapshot_date" BETWEEN %s AND %s'
+        where_pred = ''
+        extra_params = []
+        if where_sql:
+            where_pred = ' AND ' + where_sql[6:]
+
+        has_investor_param = any((isinstance(p, str) and p.upper() in ['BLACKSTONE/LIVCOR', 'LIVCOR']) for p in params)
+        if not has_investor_param:
+            where_pred += " AND NOT ((investor = %s OR investor = %s) AND EXTRACT(YEAR FROM snapshot_date) = 2025 AND EXTRACT(MONTH FROM snapshot_date) > 6)"
+            extra_params.extend(['BLACKSTONE/LIVCOR', 'Livcor'])
+
+        yearly_sql = f"""
+        WITH property_yearly_latest AS (
+            SELECT DISTINCT ON ("property_number", DATE_TRUNC('year', "snapshot_date"))
+                DATE_TRUNC('year', "snapshot_date") AS year,
+                "snapshot_date" AS last_snapshot_date,
+                "property_number",
+                "property_name",
+                "investor",
+                "regional_area_manager",
+                "regional_director",
+                "senior_regional",
+                "asst_manager",
+                "total_units",
+                "occupied_units",
+                "percentage_occupacy",
+                "total_move_ins",
+                "total_move_outs",
+                "avg_amount_per_sqft",
+                "average_rent_move_ins",
+                "average_rent_move_outs",
+                "effective_rent",
+                "market_rent",
+                "eff_rent_modified_date",
+                "visit",
+                "applications",
+                "cancelled",
+                "denied",
+                "vacant_pre_leased",
+                "occupied_pre_leased",
+                "NTV",
+                "make_ready",
+                "MTM",
+                "current_month_expiring",
+                "next_month_expiring",
+                "month_after_next_expiring",
+                "tbd_90_days",
+                "down",
+                "vacant_units_without_down_admin"
+            FROM web_ai.olympus_lease_trend_analysis
+            WHERE {base_where}{where_pred}
+            ORDER BY
+                "property_number",
+                DATE_TRUNC('year', "snapshot_date"),
+                "snapshot_date" DESC,
+                COALESCE("eff_rent_modified_date", "snapshot_date") DESC
+        ),
+
+        yearly_portfolio_summary AS (
+            SELECT
+                year,
+                COUNT(DISTINCT "property_number") AS total_properties,
+                MAX(last_snapshot_date) AS last_data_date,
+                SUM("total_units") AS total_units_sum,
+                SUM("occupied_units") AS total_occupied_units,
+                ROUND(
+                    CASE
+                        WHEN SUM("total_units") > 0 THEN (SUM("occupied_units")::numeric / SUM("total_units")) * 100
+                        ELSE NULL
+                    END, 2
+                ) AS weighted_occupancy_pct,
+                SUM("total_move_ins") AS total_move_ins_sum,
+                SUM("total_move_outs") AS total_move_outs_sum,
+                ROUND(AVG("avg_amount_per_sqft")::numeric, 2) AS avg_rent_per_sqft,
+                ROUND(AVG("effective_rent")::numeric, 2) AS avg_effective_rent,
+                ROUND(AVG("market_rent")::numeric, 2) AS avg_market_rent,
+                SUM("applications") AS total_applications,
+                SUM("cancelled") AS total_cancelled,
+                SUM("denied") AS total_denied,
+                SUM("make_ready") AS total_make_ready,
+                SUM("MTM") AS total_mtm,
+                SUM("current_month_expiring") AS current_month_expiring_sum,
+                SUM("next_month_expiring") AS next_month_expiring_sum
+            FROM property_yearly_latest
+            GROUP BY year
+        )
+
+        SELECT * FROM yearly_portfolio_summary ORDER BY year DESC;
+        """
+        exec_params = [start_date, end_date] + params + extra_params
+        with connection.cursor() as cur:
+            cur.execute(yearly_sql, exec_params)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return rows
+
+    def _fetch_unique_properties_raw(self, where_sql, params):
+        import re
+        import calendar
+
+        period_month = None
+        period_months = []
+        if hasattr(self.params, 'getlist'):
+            period_months = self.params.getlist('period_month')
+        if not period_months:
+            pm_single = self.params.get('period_month') or self.params.get('period')
+            if pm_single:
+                period_months = [pm_single]
+
+        if period_months and period_months[0]:
+            period_str = period_months[0]
+            mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', period_str)
+            if mm:
+                mon_abbr, yr = mm.groups()
+                try:
+                    mon_num = list(calendar.month_abbr).index(mon_abbr)
+                    yr = int(yr)
+                    last_day = calendar.monthrange(yr, mon_num)[1]
+                    period_month = f"{yr}-{mon_num:02d}-{last_day:02d}"
+                except (ValueError, IndexError):
+                    pass
+
+        if period_month:
+            kpi_join = f'''
+            LEFT JOIN LATERAL (
+                SELECT "delinquency",
+                       "total_rental_income"
+                FROM web_ai.olympus_lease_kpis_trend_monthly
+                WHERE "property_number" = olt."property_number"
+                    AND "enddateofmonth" = '{period_month}'::date
+                LIMIT 1
+            ) kpi_latest ON true
+            '''
+        else:
+            kpi_join = '''
+            LEFT JOIN LATERAL (
+                SELECT "delinquency",
+                       "total_rental_income"
+                FROM web_ai.olympus_lease_kpis_trend_monthly
+                WHERE "property_number" = olt."property_number"
+                    AND "enddateofmonth" <= olt."snapshot_date"
+                ORDER BY "enddateofmonth" DESC
+                LIMIT 1
+            ) kpi_latest ON true
+            '''
+
+        rows_sql = f'''
+        SELECT DISTINCT ON (olt."property_number")
+            olt."property_number",
+            olt."property_name",
+            olt."investor",
+            olt."regional_area_manager",
+            olt."regional_director",
+            olt."senior_regional",
+            olt."asst_manager",
+            olt."snapshot_date" AS latest_snapshot_date,
+            olt."total_units",
+            olt."occupied_units",
+            ROUND(
+                CASE 
+                    WHEN olt."total_units" > 0 THEN (olt."occupied_units"::numeric / olt."total_units") * 100
+                    ELSE NULL
+                END, 2
+            ) AS occupancy_pct,
+            olt."effective_rent",
+            olt."market_rent",
+            kpi_latest."delinquency",
+            kpi_latest."total_rental_income"
+        FROM web_ai.olympus_lease_trend_analysis olt
+        {kpi_join}
+        {where_sql}
+        ORDER BY 
+            olt."property_number", 
+            olt."snapshot_date" DESC,
+            COALESCE(olt."eff_rent_modified_date", olt."snapshot_date") DESC;
+        '''
+        with connection.cursor() as cur:
+            cur.execute(rows_sql, params)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return rows
+
+    def _build_charts_from_rows(self, rows, period_mode, period_year, period_month):
+        buckets = {}
+        group_by_year = (period_mode == 'year' and str(period_year).lower() == 'all')
+        for r in rows:
+            try:
+                sd = r.get('snapshotdate')
+                if isinstance(sd, str):
+                    try:
+                        sd = datetime.strptime(sd, '%Y-%m-%d').date()
+                    except Exception:
+                        sd = None
+                if not sd:
+                    continue
+                key = sd.year if group_by_year else date(sd.year, sd.month, 1)
+                prop = r.get('property_number') or r.get('property_name')
+                prop_key = str(prop)
+                bucket = buckets.setdefault(key, {})
+                cur = bucket.get(prop_key)
+                if cur is None or sd > cur[0]:
+                    bucket[prop_key] = (sd, r)
+            except Exception:
+                continue
+
+        labels = []
+        eff_series = []
+        mkt_series = []
+        occ_series = []
+        rev_series = []
+        for key in sorted(buckets.keys()):
+            bucket = buckets[key]
+            if isinstance(key, date):
+                label = key.strftime('%b-%Y')
+            else:
+                label = str(key)
+            labels.append(label)
+
+            eff_vals = []
+            mkt_vals = []
+            occ_vals = []
+            rev_sum = 0.0
+            for prop_key, (sd, row) in bucket.items():
+                eff = row.get('effective_rent')
+                mkt = row.get('market_rent')
+                occ = row.get('percentage_occupacy')
+                if eff not in (None, ''):
+                    try:
+                        eff_vals.append(float(eff))
+                    except Exception:
+                        pass
+                if mkt not in (None, ''):
+                    try:
+                        mkt_vals.append(float(mkt))
+                    except Exception:
+                        pass
+                try:
+                    if occ not in (None, '', 'None'):
+                        occ_vals.append(float(occ))
+                except Exception:
+                    pass
+                income_added = False
+                try:
+                    income_val = row.get('total_rental_income')
+                    if income_val not in (None, '', 'None'):
+                        rev_sum += float(income_val)
+                        income_added = True
+                except Exception:
+                    income_added = False
+                if not income_added:
+                    try:
+                        occ_units = float(row.get('occupied_units') or 0)
+                        if eff not in (None, ''):
+                            rev_sum += (float(eff) * occ_units)
+                    except Exception:
+                        pass
+
+            eff_series.append(round(sum(eff_vals) / len(eff_vals), 2) if eff_vals else 0)
+            mkt_series.append(round(sum(mkt_vals) / len(mkt_vals), 2) if mkt_vals else 0)
+            occ_series.append(round(sum(occ_vals) / len(occ_vals), 2) if occ_vals else 0)
+            rev_series.append(round(rev_sum / 1000.0, 2))
+
+        chart_rent = {
+            'labels': labels,
+            'datasets': [
+                {'label': 'Effective', 'data': eff_series, 'borderColor': '#0E555A', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+                {'label': 'Market', 'data': mkt_series, 'borderColor': '#59E6F6', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+            ]
+        }
+
+        chart_occrev = {
+            'labels': labels,
+            'datasets': [
+                {'type': 'line', 'label': 'Occupancy %', 'yAxisID': 'yL', 'data': occ_series, 'borderColor': '#59E6F6', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+                {'label': 'Total Revenue (k$)', 'yAxisID': 'yR', 'data': rev_series, 'backgroundColor': '#C69A58'},
+            ]
+        }
+
+        properties_count = [len(buckets[k]) for k in sorted(buckets.keys())]
+        units_data = []
+        occ_data = []
+        for key in sorted(buckets.keys()):
+            bucket = buckets[key]
+            total_units_sum = 0
+            occ_vals = []
+            for prop_key, (sd, row) in bucket.items():
+                try:
+                    total_units_sum += int(row.get('total_units') or 0)
+                except Exception:
+                    try:
+                        total_units_sum += int(float(row.get('total_units') or 0))
+                    except Exception:
+                        pass
+                try:
+                    occ_val = row.get('percentage_occupacy')
+                    if occ_val not in (None, '', 'None'):
+                        occ_vals.append(float(occ_val))
+                except Exception:
+                    pass
+            units_data.append(total_units_sum)
+            occ_data.append(round(sum(occ_vals) / len(occ_vals), 2) if occ_vals else 0)
+
+        chart_properties = {
+            'years': labels,
+            'propertiesData': properties_count,
+            'unitsData': units_data,
+            'occupancyData': occ_data,
+        }
+
+        return chart_rent, chart_occrev, chart_properties
+
+    def get_context(self):
+        svc = DashboardService(
+            self.params,
+            allowed_property_numbers=self.allowed_property_numbers,
+            allowed_property_names=self.allowed_property_names,
+        )
+        sorted_periods = svc.build_periods()
+
+        period_mode = self.params.get('period_mode') or ''
+        period_year = self.params.get('period_year') or ''
+        period_quarter = self.params.get('period_quarter') or ''
+        period_month = self.params.get('period_month') or ''
+        selected_period = self.params.get('period')
+        if period_mode == 'year' and str(period_year).lower() == 'all':
+            selected_period = 'All time'
+
+        use_sql_summary = (period_mode == 'year' and str(period_year).lower() == 'all')
+        if not use_sql_summary:
+            return svc.get_context()
+
+        where_sql, params = self._build_where()
+        rows = self._fetch_unique_properties_raw(where_sql, params)
+
+        for r in rows:
+            if 'latest_snapshot_date' in r and 'snapshotdate' not in r:
+                r['snapshotdate'] = r.get('latest_snapshot_date')
+            if 'occupancy_pct' in r and 'percentage_occupacy' not in r:
+                r['percentage_occupacy'] = r.get('occupancy_pct')
+
+        start_date, end_date = self._get_snapshot_range(where_sql, params)
+        yearly_rows = self._fetch_yearly_portfolio_summary(where_sql, params, start_date, end_date)
+
+        if yearly_rows:
+            latest_year = yearly_rows[0]
+            kpi = {
+                'total_properties': int(latest_year.get('total_properties') or 0),
+                'total_units': int(latest_year.get('total_units_sum') or 0),
+                'occupied_units': int(latest_year.get('total_occupied_units') or 0),
+                'avg_occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
+                'occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
+            }
+        else:
+            kpi = self._fetch_kpi(where_sql, params)
+
+        prop_values = rows
+        paginator = Paginator(prop_values, 10)
+        page = int(self.params.get('page', 1)) if str(self.params.get('page','1')).isdigit() else 1
+        properties_page = paginator.get_page(page)
+
+        distinct_base = OlympusLeaseTrendAnalysis.objects.all()
+        distinct_base = self._filter_queryset(distinct_base)
+        distinct_rows = list(distinct_base.values('investor','regional_area_manager','property_name').distinct())
+        prop_set = set(); inv_set = set(); mgr_set = set()
+        investor_properties = {}; investor_managers = {}; property_managers = {}
+        for row in distinct_rows:
+            inv = (row.get('investor') or '').strip()
+            rm = (row.get('regional_area_manager') or '').strip()
+            prop = (row.get('property_name') or '').strip()
+            if prop: prop_set.add(prop)
+            if inv: inv_set.add(inv)
+            if rm: mgr_set.add(rm)
+            if inv: investor_properties.setdefault(inv, set()).add(prop); investor_managers.setdefault(inv, set()).add(rm)
+            if prop: property_managers.setdefault(prop, set()).add(rm)
+        properties = sorted([p for p in prop_set if p])
+        investors = sorted([i for i in inv_set if i])
+        managers = sorted([m for m in mgr_set if m])
+        investor_properties = {k: sorted([p for p in v if p]) for k, v in investor_properties.items()}
+        investor_managers = {k: sorted([m for m in v]) for k, v in investor_managers.items()}
+        property_managers = {k: sorted([m for m in v]) for k, v in property_managers.items()}
+
+        if yearly_rows:
+            labels = []
+            eff_series = []
+            mkt_series = []
+            occ_series = []
+            rev_series = []
+            props_count = []
+            units_data = []
+            for yr in sorted(yearly_rows, key=lambda x: x.get('year'), reverse=False):
+                y = yr.get('year')
+                if hasattr(y, 'year'):
+                    label = str(y.year)
+                else:
+                    label = str(y)
+                labels.append(label)
+                eff_series.append(float(yr.get('avg_effective_rent') or 0))
+                mkt_series.append(float(yr.get('avg_market_rent') or 0))
+                occ_series.append(float(yr.get('weighted_occupancy_pct') or 0))
+                rev_series.append(float(yr.get('total_move_ins_sum') or 0))
+                props_count.append(int(yr.get('total_properties') or 0))
+                units_data.append(int(yr.get('total_units_sum') or 0))
+
+            chart_rent = {
+                'labels': labels,
+                'datasets': [
+                    {'label': 'Effective', 'data': eff_series, 'borderColor': '#0E555A', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+                    {'label': 'Market', 'data': mkt_series, 'borderColor': '#59E6F6', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+                ]
+            }
+
+            chart_occrev = {
+                'labels': labels,
+                'datasets': [
+                    {'type': 'line', 'label': 'Occupancy %', 'yAxisID': 'yL', 'data': occ_series, 'borderColor': '#59E6F6', 'backgroundColor': 'transparent', 'borderWidth': 2, 'tension': 0.3},
+                    {'label': 'Total Move-Ins', 'yAxisID': 'yR', 'data': rev_series, 'backgroundColor': '#C69A58'},
+                ]
+            }
+
+            chart_properties = {
+                'years': labels,
+                'propertiesData': props_count,
+                'unitsData': units_data,
+                'occupancyData': occ_series,
+            }
+        else:
+            chart_rent, chart_occrev, chart_properties = self._build_charts_from_rows(rows, period_mode, period_year, period_month)
+
+        return {
+            'periods': sorted_periods,
+            'period_mode': period_mode,
+            'period_year': period_year,
+            'period_quarter': period_quarter,
+            'period_month': period_month,
+            'selected_period': selected_period,
+            'kpi': kpi,
+            'properties_page': properties_page,
+            'properties_list': prop_values,
+            'investors': investors,
+            'managers': managers,
+            'investor_properties': investor_properties,
+            'investor_managers': investor_managers,
+            'property_managers': property_managers,
+            'chart_rent': chart_rent,
+            'chart_occrev': chart_occrev,
+            'chart_properties': chart_properties,
         }
 
 

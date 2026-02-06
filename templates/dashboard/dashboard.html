@@ -656,12 +656,22 @@ select[multiple] option:checked {
                             </div>
                             <div id="yearDropdownItems">
                                 <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="year-all" value="all" {% if selected_year == 'all' %}checked{% endif %}>
+                                    <input type="checkbox" id="year-all" value="all"
+                                        {% if selected_years %}
+                                            {% if 'all' in selected_years %}checked{% endif %}
+                                        {% elif selected_year == 'all' %}
+                                            checked
+                                        {% endif %}>
                                     <label for="year-all">All Years</label>
                                 </div>
                                 {% for year, data in period_options.items %}
                                 <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="year-{{ year }}" value="{{ year }}" {% if year == selected_year %}checked{% endif %}>
+                                    <input type="checkbox" id="year-{{ year }}" value="{{ year }}"
+                                        {% if selected_years %}
+                                            {% if year|stringformat:"s" in selected_years %}checked{% endif %}
+                                        {% elif year|stringformat:"s" == selected_year|stringformat:"s" %}
+                                            checked
+                                        {% endif %}>
                                     <label for="year-{{ year }}">{{ year }}</label>
                                 </div>
                                 {% endfor %}
@@ -672,9 +682,19 @@ select[multiple] option:checked {
                             </div>
                         </div>
                         <select name="period_year" id="filterPeriodYear" multiple style="display:none;">
-                            <option value="all" {% if selected_year == 'all' %}selected{% endif %}>All Years</option>
+                            <option value="all"
+                                {% if selected_years %}
+                                    {% if 'all' in selected_years %}selected{% endif %}
+                                {% elif selected_year == 'all' %}
+                                    selected
+                                {% endif %}>All Years</option>
                             {% for year, data in period_options.items %}
-                                <option value="{{ year }}" {% if year == selected_year %}selected{% endif %}>{{ year }}</option>
+                                <option value="{{ year }}"
+                                    {% if selected_years %}
+                                        {% if year|stringformat:"s" in selected_years %}selected{% endif %}
+                                    {% elif year|stringformat:"s" == selected_year|stringformat:"s" %}
+                                        selected
+                                    {% endif %}>{{ year }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -693,8 +713,11 @@ select[multiple] option:checked {
                                 {% for year, data in period_options.items %}
                                     {% for quarter, months in data.quarters.items %}
                                     <div class="dropdown-menu-item">
-                                        <input type="checkbox" id="quarter-{{ quarter }}-{{ year }}" value="{{ quarter }}-{{ year }}" data-year="{{ year }}" data-quarter="{{ quarter }}">
+                                        {% with option_value=quarter|add:'-'|add:year %}
+                                        <input type="checkbox" id="quarter-{{ quarter }}-{{ year }}" value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
+                                            {% if selected_quarters and option_value in selected_quarters %}checked{% endif %}>
                                         <label for="quarter-{{ quarter }}-{{ year }}">{{ quarter }} {{ year }}</label>
+                                        {% endwith %}
                                     </div>
                                     {% endfor %}
                                 {% endfor %}
@@ -707,7 +730,10 @@ select[multiple] option:checked {
                         <select name="period_quarter" id="filterPeriodQuarter" multiple style="display:none;">
                             {% for year, data in period_options.items %}
                                 {% for quarter, months in data.quarters.items %}
-                                    <option value="{{ quarter }}-{{ year }}" data-year="{{ year }}" data-quarter="{{ quarter }}">{{ quarter }} {{ year }}</option>
+                                    {% with option_value=quarter|add:'-'|add:year %}
+                                    <option value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
+                                        {% if selected_quarters and option_value in selected_quarters %}selected{% endif %}>{{ quarter }} {{ year }}</option>
+                                    {% endwith %}
                                 {% endfor %}
                             {% endfor %}
                         </select>
@@ -728,8 +754,11 @@ select[multiple] option:checked {
                                     {% for quarter, months in data.quarters.items %}
                                         {% for month in months %}
                                         <div class="dropdown-menu-item">
-                                            <input type="checkbox" id="month-{{ month }}-{{ year }}" value="{{ month }}-{{ year }}" data-year="{{ year }}" data-quarter="{{ quarter }}">
-                                            <label for="month-{{ month }}-{{ year }}">{{ month }} {{ year }}</label>
+                                            {% with option_value=month|add:'-'|add:year %}
+                                            <input type="checkbox" id="month-{{ month }}-{{ year }}" value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
+                                                {% if selected_months and option_value in selected_months %}checked{% endif %}>
+                                                <label for="month-{{ month }}-{{ year }}">{{ month }} {{ year }}</label>
+                                            {% endwith %}
                                         </div>
                                         {% endfor %}
                                     {% endfor %}
@@ -744,7 +773,10 @@ select[multiple] option:checked {
                             {% for year, data in period_options.items %}
                                 {% for quarter, months in data.quarters.items %}
                                     {% for month in months %}
-                                        <option value="{{ month }}-{{ year }}" data-year="{{ year }}" data-quarter="{{ quarter }}">{{ month }} {{ year }}</option>
+                                        {% with option_value=month|add:'-'|add:year %}
+                                        <option value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
+                                            {% if selected_months and option_value in selected_months %}selected{% endif %}>{{ month }} {{ year }}</option>
+                                        {% endwith %}
                                     {% endfor %}
                                 {% endfor %}
                             {% endfor %}
@@ -767,7 +799,7 @@ select[multiple] option:checked {
                             <div id="investorDropdownItems">
                                 {% for inv in investors %}
                                 <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="investor-{{ forloop.counter }}" value="{{ inv }}" {% if inv in selected_investor %}checked{% endif %}>
+                                    <input type="checkbox" id="investor-{{ forloop.counter }}" value="{{ inv }}" {% if selected_investors and inv in selected_investors %}checked{% endif %}>
                                     <label for="investor-{{ forloop.counter }}">{{ inv }}</label>
                                 </div>
                                 {% endfor %}
@@ -779,7 +811,7 @@ select[multiple] option:checked {
                         </div>
                         <select name="investor" id="filterInvestor" multiple style="display:none;">
                             {% for inv in investors %}
-                                <option value="{{ inv }}" {% if inv in selected_investor %}selected{% endif %}>{{ inv }}</option>
+                                <option value="{{ inv }}" {% if selected_investors and inv in selected_investors %}selected{% endif %}>{{ inv }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -800,7 +832,7 @@ select[multiple] option:checked {
                             <div id="regionalDropdownItems">
                                 {% for rm in regional_managers %}
                                 <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="regional-{{ forloop.counter }}" value="{{ rm }}" {% if rm in selected_regional_manager %}checked{% endif %}>
+                                    <input type="checkbox" id="regional-{{ forloop.counter }}" value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}checked{% endif %}>
                                     <label for="regional-{{ forloop.counter }}">{{ rm }}</label>
                                 </div>
                                 {% endfor %}
@@ -812,7 +844,7 @@ select[multiple] option:checked {
                         </div>
                         <select name="regional_manager" id="filterRegional" multiple style="display:none;">
                             {% for rm in regional_managers %}
-                                <option value="{{ rm }}" {% if rm in selected_regional_manager %}selected{% endif %}>{{ rm }}</option>
+                                <option value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}selected{% endif %}>{{ rm }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -834,19 +866,19 @@ select[multiple] option:checked {
                                 {% for c in communities %}
                                 <div class="dropdown-menu-item">
                                     {% if c.community_name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community_name }}" {% if c.community_name in selected_community %}checked{% endif %}>
+                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}checked{% endif %}>
                                         <label for="community-{{ forloop.counter }}">{{ c.community_name }}</label>
                                     {% elif c.name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.name }}" {% if c.name in selected_community %}checked{% endif %}>
+                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}checked{% endif %}>
                                         <label for="community-{{ forloop.counter }}">{{ c.name }}</label>
                                     {% elif c.community %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community }}" {% if c.community in selected_community %}checked{% endif %}>
+                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}checked{% endif %}>
                                         <label for="community-{{ forloop.counter }}">{{ c.community }}</label>
                                     {% elif c.property_name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.property_name }}" {% if c.property_name in selected_community %}checked{% endif %}>
+                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}checked{% endif %}>
                                         <label for="community-{{ forloop.counter }}">{{ c.property_name }}</label>
                                     {% else %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c }}" {% if c in selected_community %}checked{% endif %}>
+                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c }}" {% if selected_communities and c in selected_communities %}checked{% endif %}>
                                         <label for="community-{{ forloop.counter }}">{{ c }}</label>
                                     {% endif %}
                                 </div>
@@ -860,15 +892,15 @@ select[multiple] option:checked {
                         <select name="community" id="filterCommunity" multiple style="display:none;">
                             {% for c in communities %}
                                 {% if c.community_name %}
-                                    <option value="{{ c.community_name }}" {% if c.community_name in selected_community %}selected{% endif %}>{{ c.community_name }}</option>
+                                    <option value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}selected{% endif %}>{{ c.community_name }}</option>
                                 {% elif c.name %}
-                                    <option value="{{ c.name }}" {% if c.name in selected_community %}selected{% endif %}>{{ c.name }}</option>
+                                    <option value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}selected{% endif %}>{{ c.name }}</option>
                                 {% elif c.community %}
-                                    <option value="{{ c.community }}" {% if c.community in selected_community %}selected{% endif %}>{{ c.community }}</option>
+                                    <option value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}selected{% endif %}>{{ c.community }}</option>
                                 {% elif c.property_name %}
-                                    <option value="{{ c.property_name }}" {% if c.property_name in selected_community %}selected{% endif %}>{{ c.property_name }}</option>
+                                    <option value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}selected{% endif %}>{{ c.property_name }}</option>
                                 {% else %}
-                                    <option value="{{ c }}" {% if c in selected_community %}selected{% endif %}>{{ c }}</option>
+                                    <option value="{{ c }}" {% if selected_communities and c in selected_communities %}selected{% endif %}>{{ c }}</option>
                                 {% endif %}
                             {% endfor %}
                         </select>

@@ -244,6 +244,7 @@
             <!-- topbar nav: mirror of drawer items for quick access (keeps hamburger intact) -->
             <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1">
                 <a href="/dashboard" class="topbar-link">Dashboard</a>
+                {% if has_full_access %}
                 <div class="nav-dropdown">
                   <a href="/analytics/" class="topbar-link">
                     Property Analytics
@@ -259,6 +260,7 @@
                 <a href="#" class="topbar-link">Shout Outs</a>
                 <a href="#" class="topbar-link">Reports</a>
                 <a href="#" class="topbar-link">Settings</a>
+                {% endif %}
                 <!-- Sign Out link removed: logout button already present in topbar -->
             </nav>
 
@@ -315,12 +317,14 @@
   <div class="overlay" id="overlay" aria-hidden="true">
     <nav class="drawer" id="drawer" aria-label="Main Menu">
   <a href="/dashboard" class="big-item">Dashboard</a>
+  {% if has_full_access %}
   <a href="/analytics/" class="big-item">Property Analytics</a>
   <a href="/card-transactions/" class="big-item">Corporate Card Spend</a>
   <a href="/financial-reporting/" class="big-item">Financial Reporting</a>
   <a href="#" class="big-item">Shout Outs</a>
   <a href="#" class="big-item">Reports</a>
   <a href="#" class="big-item">Settings</a>
+  {% endif %}
       <hr style="border:none;border-top:1px solid rgba(255,255,255,.15);margin:14px 8px;" />
       <a href="#" class="big-item">Help & Support</a>
       <a href="#" class="big-item">Sign Out</a>

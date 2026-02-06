@@ -189,6 +189,23 @@ class CardDrillthrough(models.Model):
 		db_table = '"web_ai"."card_drillthrough"'
 
 
+class UserRoles(models.Model):
+	"""Unmanaged view mapping for web_ai.user_roles.
+
+	Columns discovered via database inspection (2026-02-05):
+	- entity_id (integer)
+	- email (text)
+
+	This model is read-only (managed=False) and maps to the `web_ai.user_roles` view.
+	"""
+	entity_id = models.IntegerField(blank=True, null=True)
+	email = models.CharField(max_length=255, blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."user_roles"'
+
+
 class CardTransactions(models.Model):
 	"""Unmanaged model for web_ai.card_transactions materialized view."""
 	cardholder = models.TextField(blank=True, null=True)
