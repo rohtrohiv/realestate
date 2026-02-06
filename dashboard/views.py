@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional, Set, Tuple
 import requests
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import render, redirect
@@ -7,12 +7,18 @@ from django.contrib.auth.decorators import login_required
 from django.db import connection
 from django.db.models import Max, Sum, Avg, Count, Q, F, DateField
 from django.urls import reverse
-from .models import (OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, 
-					 FinanceKpiScorecard, DelinquencyDrillThrough, UnitLevelDrillThrough, CardTransactions)
+from .models import (
+	OlympusLeaseTrendAnalysis,
+	OlympusLeaseKpisTrendMonthly,
+	FinanceKpiScorecard,
+	DelinquencyDrillThrough,
+	UnitLevelDrillThrough,
+	CardTransactions,
+	UserRoles,
+)
 from datetime import datetime, date, timedelta
 from django.db.models.functions import ExtractYear, ExtractMonth, TruncMonth, Coalesce
-from .services import DashboardService
-from .dashboard_service import DashboardPageService
+from .services import DashboardService, DashboardPageService
 from django.core.cache import cache
 import threading
 import calendar
@@ -70,12 +76,22 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str]) -> Dict[str
 	return resolved
 
 
-def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, Dict[str, str]]:
+def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, object]:
 	"""Populate SSO profile and group display names for the current request."""
-	sso_claims = request.session.get('sso_claims') or {}
+	if request is None:
+		return {'profile': {}, 'groups': [], 'group_names': {}}
+
+	session = getattr(request, 'session', None)
+	sso_claims: Dict[str, str] = {}
+	if session is not None:
+		sso_claims = session.get('sso_claims') or {}
+	else:
+		sso_claims = getattr(request, 'sso_claims', {}) or {}
+
 	sso_groups = sso_claims.get('groups') or []
 	if isinstance(sso_groups, str):
 		sso_groups = [sso_groups]
+
 	sso_profile = {
 		'object_id': sso_claims.get('oid'),
 		'tenant_id': sso_claims.get('tid'),
@@ -86,17 +102,23 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, Dict
 		'family_name': sso_claims.get('family_name'),
 		'groups': sso_groups,
 	}
-	# Preserve previously resolved names so a failed refresh does not drop display names.
-	existing_names = request.session.get('sso_group_names') or {}
+
+	existing_names = {}
+	if session is not None:
+		existing_names = session.get('sso_group_names') or {}
+	else:
+		existing_names = getattr(request, 'sso_group_names', {}) or {}
 	group_names = dict(existing_names) if isinstance(existing_names, dict) else {}
-	adfs_session = request.session.get('sso_adfs') or {}
-	access_token = adfs_session.get('access_token')
+
+	adfs_session = session.get('sso_adfs') if session is not None else {}
+	access_token = (adfs_session or {}).get('access_token')
 	group_ids_to_fetch: List[str] = []
 	if access_token and sso_groups:
 		if refresh_graph:
 			group_ids_to_fetch = [gid for gid in sso_groups if gid]
 		else:
 			group_ids_to_fetch = [gid for gid in sso_groups if gid and gid not in group_names]
+
 	if group_ids_to_fetch:
 		try:
 			backend = AdfsBaseBackend()
@@ -104,47 +126,218 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, Dict
 			fetched_names = _fetch_graph_group_names(graph_token, group_ids_to_fetch)
 			if fetched_names:
 				group_names.update(fetched_names)
-				request.session['sso_group_names'] = group_names
+				if session is not None:
+					session['sso_group_names'] = group_names
 				logger.info("Resolved %s group display names via Microsoft Graph", len(fetched_names))
-			elif refresh_graph and existing_names:
-				request.session['sso_group_names'] = existing_names
+			elif refresh_graph and existing_names and session is not None:
+				session['sso_group_names'] = existing_names
 		except PermissionDenied:
 			logger.warning(
-				"Graph access denied for user %s when resolving groups",
-				getattr(getattr(request, 'user', None), 'username', None),
+				"Microsoft Graph refused group lookup for user %s",
+				getattr(request.user, 'username', 'unknown'),
 			)
 		except Exception:
 			logger.exception(
-				"Unexpected error resolving Graph group names for user %s",
-				getattr(getattr(request, 'user', None), 'username', None),
+				"Unexpected error resolving group display names for user %s",
+				getattr(request.user, 'username', 'unknown'),
 			)
-	elif refresh_graph and isinstance(existing_names, dict):
-		request.session['sso_group_names'] = existing_names
-	# Expose on request for downstream code and template compatibility.
+
 	request.sso_claims = sso_claims
 	request.sso_groups = sso_groups
 	request.sso_profile = sso_profile
 	request.sso_group_names = group_names
-	return {'sso_profile': sso_profile, 'sso_group_names': group_names}
+
+	return {
+		'profile': sso_profile,
+		'groups': sso_groups,
+		'group_names': group_names,
+		'claims': sso_claims,
+	}
 
 
-def _apply_sso_context(context: Dict, request, refresh_graph: bool = False) -> Dict:
-	data = _resolve_sso_context(request, refresh_graph=refresh_graph)
+def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_graph: bool = False) -> Dict[str, object]:
+	"""Attach SSO metadata to the provided context and request."""
 	if context is None:
 		context = {}
-	context.setdefault('sso_claims', request.sso_claims)
-	context.setdefault('sso_groups', request.sso_groups)
-	context.setdefault('sso_profile', data['sso_profile'])
-	context.setdefault('sso_group_names', data['sso_group_names'])
+	if request is None:
+		return context
+
+	resolved = _resolve_sso_context(request, refresh_graph=refresh_graph)
+	context['sso_profile'] = request.sso_profile
+	context['sso_groups'] = request.sso_groups
+	context['sso_group_names'] = request.sso_group_names
+	context['sso_claims'] = request.sso_claims
+	context['sso_context'] = resolved
+	context['sso_group_display_names'] = resolved.get('group_names', {})
 	return context
 
 
+def _split_community_label(label: str) -> Tuple[str, str]:
+	"""Split a community label like '1234 - Example' into numeric and name parts."""
+	if not label:
+		return '', ''
+	text = str(label).strip()
+	match = re.match(r'^\s*(\d+)[\s\-_:]+(.*)$', text)
+	if match:
+		return match.group(1), match.group(2).strip()
+	return text, ''
+
+
+def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[List[str]]]:
+	"""Resolve allowed property numbers and names for the requesting user."""
+	if request is None:
+		return [], []
+
+	_resolve_sso_context(request)
+	if _has_full_access(request):
+		return None, None
+
+	profile = getattr(request, 'sso_profile', {}) or {}
+	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
+	if not email:
+		email = getattr(getattr(request, 'user', None), 'email', '') or ''
+	email = email.strip()
+	if not email:
+		logger.info(
+			"_get_user_property_access: no email found for user %s",
+			getattr(request.user, 'username', 'unknown'),
+		)
+		return [], []
+
+	number_set: Set[int] = set()
+	property_numbers_qs = (
+		UserRoles.objects
+		.filter(email__iexact=email)
+		.values_list('entity_id', flat=True)
+	)
+	for pn in property_numbers_qs:
+		if pn is None:
+			continue
+		try:
+			number_set.add(int(pn))
+		except (TypeError, ValueError):
+			continue
+
+	property_numbers = sorted(number_set)
+	if not property_numbers:
+		print(f"_get_user_property_access: email={email} | property_numbers=[] | property_names=[]")
+		return [], []
+
+	property_names: Set[str] = set()
+	patterns = [f"{pn}-%" for pn in property_numbers]
+	sql = (
+		f"SELECT DISTINCT community FROM {TOTAL_UNIT_DRILL_VIEW} "
+		"WHERE community IS NOT NULL AND TRIM(community) <> ''"
+	)
+	params: List[str] = []
+	if patterns:
+		cleaned_expr = "REPLACE(TRIM(community), ' ', '')"
+		clauses = [f"{cleaned_expr} ILIKE %s" for _ in patterns]
+		sql += " AND (" + " OR ".join(clauses) + ")"
+		params.extend(patterns)
+
+	communities: List[str] = []
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, params)
+			communities = [row[0] for row in cur.fetchall()]
+	except Exception:
+		logger.exception("Failed to resolve property communities for user %s", email)
+
+	number_lookup = set(property_numbers)
+	for community in communities:
+		num_str, name = _split_community_label(community)
+		try:
+			num_val = int(num_str)
+		except (TypeError, ValueError):
+			num_val = None
+		if num_val is not None and num_val in number_lookup and name:
+			property_names.add(name)
+		elif community:
+			property_names.add(str(community).strip())
+
+	property_names_sorted = sorted(property_names)
+	print(
+		f"_get_user_property_access: email={email} | property_numbers={property_numbers} | property_names={property_names_sorted}"
+	)
+	return property_numbers, property_names_sorted
+
+
+def _get_user_role(request) -> str:
+	"""Determine user's role from SSO groups.
+	
+	Role hierarchy:
+	- Spcorporate: Full access (highest priority)
+	- Spregionalmanager: Full access
+	- Spbusinessmanager: Limited access (dashboard + drillthrough only)
+	- default: No role (will be handled by view decorators)
+	
+	Returns:
+		'corporate' | 'regional_manager' | 'business_manager' | None
+	"""
+	# Only resolve SSO context if not already set (allows testing)
+	if not hasattr(request, 'sso_groups'):
+		_resolve_sso_context(request)
+	sso_groups = getattr(request, 'sso_groups', [])
+	
+	if not sso_groups:
+		return None
+	
+	# Check groups (case-insensitive) in priority order
+	groups_lower = [g.lower() if g else '' for g in sso_groups]
+	
+	if 'spcorporate' in groups_lower:
+		return 'corporate'
+	if 'spregionalmanager' in groups_lower:
+		return 'regional_manager'
+	if 'spbusinessmanager' in groups_lower:
+		return 'business_manager'
+	
+	return None
+
+
+def _has_full_access(request) -> bool:
+	"""Check if user has full access (corporate or regional manager)."""
+	role = _get_user_role(request)
+	return role in ('corporate', 'regional_manager')
+
+
+def require_full_access(view_func):
+	"""Decorator to restrict view access to corporate and regional managers only.
+	
+	Business managers will receive a 403 Forbidden response.
+	"""
+	from functools import wraps
+	
+	@wraps(view_func)
+	def wrapper(request, *args, **kwargs):
+		if not _has_full_access(request):
+			role = _get_user_role(request)
+			logger.warning(
+				"Access denied to %s for user %s (role: %s)",
+				view_func.__name__,
+				getattr(request.user, 'username', 'unknown'),
+				role or 'none'
+			)
+			from django.http import HttpResponseForbidden
+			return HttpResponseForbidden(
+				"<h1>403 Forbidden</h1>"
+				"<p>You do not have permission to access this page.</p>"
+				"<p>This page is restricted to Corporate and Regional Manager roles.</p>"
+			)
+		return view_func(request, *args, **kwargs)
+	
+	return wrapper
+
+
+@require_full_access
 def sample_page(request):
 	"""Simple page to test the shared base layout."""
 	return render(request, 'sample.html', { 'page_title': 'Sample — Layout Test' })
 
 
 @login_required
+@require_full_access
 def financial_reporting(request):
 	"""Financial reporting page with expandable P&L breakdown.
 	
@@ -694,6 +887,7 @@ def financial_reporting(request):
 
 
 @login_required
+@require_full_access
 def property_analytics(request):
 	"""Simple property analytics placeholder page.
 
@@ -715,17 +909,23 @@ def property_analytics(request):
 
 
 @login_required
+@require_full_access
 def advanced_analytics(request):
 	"""Advanced analytics page with comprehensive data analysis tools.
 	
 	Provides filtering, grouping, charting, and export capabilities for 
 	property data analysis using all available columns from the model.
 	"""
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	allowed_name_set = set(allowed_property_names) if allowed_property_names is not None else None
+
 	# Load real filter options from the database
 	try:
 		# Try to reuse cached filter options/maps (single source of truth)
 		cache_ttl = 60 * 60  # 1 hour
-		cached_filters = cache.get('analytics_filter_options')
+		use_cached = allowed_name_set is None
+		cached_filters = cache.get('analytics_filter_options') if use_cached else None
 		if cached_filters:
 			properties = cached_filters.get('properties', [])
 			investors = cached_filters.get('investors', [])
@@ -766,15 +966,16 @@ def advanced_analytics(request):
 			investor_properties = {k: sorted([p for p in v if p]) for k, v in investor_properties.items()}
 			investor_managers = {k: sorted([m for m in v if m]) for k, v in investor_managers.items()}
 			property_managers = {k: sorted([m for m in v if m]) for k, v in property_managers.items()}
-			# Cache for faster subsequent page loads
-			cache.set('analytics_filter_options', {
-				'properties': properties,
-				'investors': investors,
-				'managers': managers,
-				'investor_properties': investor_properties,
-				'investor_managers': investor_managers,
-				'property_managers': property_managers
-			}, timeout=cache_ttl)
+			# Cache for faster subsequent page loads (only when unrestricted)
+			if use_cached:
+				cache.set('analytics_filter_options', {
+					'properties': properties,
+					'investors': investors,
+					'managers': managers,
+					'investor_properties': investor_properties,
+					'investor_managers': investor_managers,
+					'property_managers': property_managers
+				}, timeout=cache_ttl)
 		
 	except Exception as e:
 		# Fallback to empty lists if database query fails
@@ -784,12 +985,44 @@ def advanced_analytics(request):
 		investor_properties = {}
 		investor_managers = {}
 		property_managers = {}
+
+	# Apply RLS filtering to cached/computed options
+	if allowed_name_set is not None:
+		if not allowed_name_set:
+			properties = []
+			investors = []
+			managers = []
+			investor_properties = {}
+			investor_managers = {}
+			property_managers = {}
+		else:
+			property_managers = {
+				prop: sorted({rm for rm in (rms or []) if rm})
+				for prop, rms in property_managers.items()
+				if prop in allowed_name_set
+			}
+			properties = sorted(property_managers.keys())
+			investor_properties = {
+				inv: sorted([prop for prop in (props or []) if prop in allowed_name_set])
+				for inv, props in investor_properties.items()
+			}
+			investor_properties = {inv: props for inv, props in investor_properties.items() if props}
+			investor_managers = {
+				inv: sorted({rm for prop in props for rm in property_managers.get(prop, [])})
+				for inv, props in investor_properties.items()
+			}
+			investor_managers = {inv: rms for inv, rms in investor_managers.items() if rms}
+			investors = sorted(investor_properties.keys())
+			managers = sorted({rm for rms in property_managers.values() for rm in rms})
 	
 	# Get period options for filter panel (years with quarters and months)
 	# Use DashboardPageService to get properly formatted period options
-	from .dashboard_service import DashboardPageService
 	# Pass empty params to get all available periods
-	period_service = DashboardPageService({})
+	period_service = DashboardPageService(
+		{},
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 	period_context = period_service.get_context()
 	
 	# Serialize to JSON for JavaScript
@@ -815,11 +1048,13 @@ def advanced_analytics(request):
 		'communities': [{'property_name': p} for p in properties],  # For filter panel dropdown
 		'inv_to_regional_json': json.dumps(investor_managers),
 		'inv_reg_to_communities_json': json.dumps(investor_properties),
+		'no_property_access': allowed_name_set is not None and not allowed_name_set,
 	}
 	return render(request, 'property_analytics_advanced.html', context)
 
 
-@login_required 
+@login_required
+@require_full_access
 def analytics_query(request):
 	"""API endpoint for advanced analytics queries.
 	
@@ -835,6 +1070,15 @@ def analytics_query(request):
 		import logging
 		logger = logging.getLogger(__name__)
 		logger.info(f"Analytics query received - POST data: {dict(request.POST.lists())}")
+		_apply_sso_context({}, request)
+		allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+		rls_active = not (allowed_property_numbers is None and allowed_property_names is None)
+		if rls_active:
+			allowed_numbers_set = set(allowed_property_numbers or [])
+			allowed_names_set = set(allowed_property_names or [])
+		else:
+			allowed_numbers_set = None
+			allowed_names_set = None
 		
 		# Get filter parameters - support both filter panel and inline form
 		# Filter panel parameters
@@ -871,6 +1115,18 @@ def analytics_query(request):
 		
 		# Build base queryset
 		qs = OlympusLeaseTrendAnalysis.objects.all()
+		if allowed_numbers_set is not None:
+			if not allowed_numbers_set and not (allowed_names_set or set()):
+				qs = qs.none()
+			elif allowed_numbers_set:
+				qs = qs.filter(property_number__in=list(allowed_numbers_set))
+			elif allowed_names_set:
+				qs = qs.filter(property_name__in=list(allowed_names_set))
+		elif allowed_names_set is not None:
+			if not allowed_names_set:
+				qs = qs.none()
+			else:
+				qs = qs.filter(property_name__in=list(allowed_names_set))
 		
 		# Apply period filters from filter panel if present
 		if period_mode and (period_years or period_quarters or period_months):
@@ -1036,11 +1292,11 @@ def analytics_query(request):
 			except Exception:
 				return None
 		
-		# Prefer cached full dataset if available to avoid heavy DB queries
-		cached_full = cache.get('lease_trend_full_data')
-		use_cached = False
+		# Prefer cached full dataset only when the user is unrestricted
+		cached_full = cache.get('lease_trend_full_data') if not rls_active else None
+		use_cached = cached_full is not None
 		all_data = []
-		if cached_full is not None:
+		if use_cached:
 			# Filter cached rows in Python according to incoming filters to avoid DB round-trips
 			# compute date thresholds
 			now = datetime.now().date()
@@ -1129,7 +1385,6 @@ def analytics_query(request):
 					continue
 
 				all_data.append(item)
-			use_cached = True
 
 		# If cache was not used, pull data from DB into all_data
 		if not use_cached:
@@ -2060,7 +2315,37 @@ def _format_total_unit_value(alias, value):
 	return text or '--'
 
 
-def _fetch_total_unit_filter_options(columns):
+def _fetch_total_unit_filter_options(columns, property_number_col=None, property_name_col=None, community_col=None, allowed_numbers=None, allowed_names=None):
+	allowed_numbers = list(allowed_numbers or [])
+	allowed_names = [str(name).strip() for name in (allowed_names or []) if name]
+	restrict_clauses = []
+	restrict_params = []
+	if allowed_numbers and property_number_col:
+		number_params = [str(num) for num in allowed_numbers]
+		placeholders = ','.join(['%s'] * len(number_params))
+		restrict_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		restrict_params.extend(number_params)
+	elif allowed_numbers and community_col:
+		community_ident = _quote_ident(community_col)
+		number_params = [f"{num}-%" for num in allowed_numbers]
+		clause = ' OR '.join([f"TRIM({community_ident}::text) ILIKE %s" for _ in number_params])
+		restrict_clauses.append('(' + clause + ')')
+		restrict_params.extend(number_params)
+	if allowed_names and property_name_col:
+		name_params = [str(name) for name in allowed_names]
+		placeholders = ','.join(['%s'] * len(name_params))
+		restrict_clauses.append(f"TRIM({_quote_ident(property_name_col)}::text) IN ({placeholders})")
+		restrict_params.extend(name_params)
+	rls_active = bool(allowed_numbers or allowed_names)
+	if rls_active and not restrict_clauses:
+		restrict_clauses = ['1=0']
+	restrict_sql = ''
+	if restrict_clauses:
+		if restrict_clauses == ['1=0']:
+			restrict_sql = ' AND 1=0'
+		else:
+			restrict_sql = ' AND (' + ' OR '.join(restrict_clauses) + ')'
+
 	options = {}
 	for field in TOTAL_UNIT_FILTER_FIELDS:
 		col = _find_column_by_keywords(columns, field['keywords'])
@@ -2070,12 +2355,13 @@ def _fetch_total_unit_filter_options(columns):
 		ident = _quote_ident(col)
 		sql = (
 			f"SELECT DISTINCT {ident} FROM {TOTAL_UNIT_DRILL_VIEW} "
-			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> '' "
-			f"ORDER BY {ident} ASC LIMIT 400"
+			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''"
+			f"{restrict_sql} ORDER BY {ident} ASC LIMIT 400"
 		)
 		try:
 			with connection.cursor() as cur:
-				cur.execute(sql)
+				params = list(restrict_params)
+				cur.execute(sql, params)
 				vals = [row[0] for row in cur.fetchall()]
 		except Exception as exc:
 			print(f"Total unit drill filter options failed for {field['key']}:", exc)
@@ -2130,15 +2416,13 @@ def _fetch_total_unit_summary(filter_clauses, filter_params, metric_columns):
 		'exposure_units': None,
 	}
 
-	# Prefer counting distinct site/unit identifier to avoid duplicate rows
-	# and to match dashboard KPI expectations. Fall back to COUNT(DISTINCT unit)
-	# when no site identifier column is available.
+	# Count unit records directly so drill-through totals reflect every matching row.
 	cols_for_count = _get_total_unit_drill_columns()
 	site_id_col = _find_exact_column(cols_for_count, 'site_id_property_unit_number') or _find_exact_column(cols_for_count, 'OneSiteID-Property-Unit') or _find_column_by_keywords(cols_for_count, ['site', 'unit', 'id'])
 	if site_id_col:
-		sql_parts = [f"COUNT(DISTINCT {_quote_ident(site_id_col)}) AS total_units"]
+		sql_parts = [f"COUNT({_quote_ident(site_id_col)}) AS total_units"]
 	else:
-		sql_parts = ["COUNT(DISTINCT unit) AS total_units"]
+		sql_parts = ["COUNT(unit) AS total_units"]
 	resident_col = metric_columns.get('resident_name')
 	if resident_col:
 		ident = _quote_ident(resident_col)
@@ -2323,6 +2607,16 @@ def _prepare_total_unit_drill_query(request):
 				'error': 'The total unit drill-through view is currently unavailable.',
 			},
 		}
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	if allowed_property_numbers is None and allowed_property_names is None:
+		allowed_numbers = []
+		allowed_names = []
+		rls_active = False
+	else:
+		allowed_numbers = sorted({int(p) for p in (allowed_property_numbers or []) if p is not None})
+		allowed_names = sorted({str(name).strip() for name in (allowed_property_names or []) if name})
+		rls_active = True
 
 	select_parts = []
 	display_columns = []
@@ -2339,7 +2633,24 @@ def _prepare_total_unit_drill_query(request):
 		select_parts.append(f"{_quote_ident(col)} AS {alias}")
 
 	dedup_columns = list(alias_to_source.values())
-	filter_options = _fetch_total_unit_filter_options(columns)
+	property_number_col = (
+		_find_exact_column(columns, 'property_number')
+		or _find_column_by_keywords(columns, ['property', 'number'])
+	)
+	property_name_col = (
+		_find_exact_column(columns, 'property_name')
+		or _find_column_by_keywords(columns, ['property', 'name'])
+		or _find_column_by_keywords(columns, ['community'])
+	)
+	community_col = _find_column_by_keywords(columns, ['community'])
+	filter_options = _fetch_total_unit_filter_options(
+		columns,
+		property_number_col=property_number_col,
+		property_name_col=property_name_col,
+		community_col=community_col,
+		allowed_numbers=allowed_numbers,
+		allowed_names=allowed_names,
+	)
 
 	if not select_parts:
 		return {
@@ -2351,6 +2662,9 @@ def _prepare_total_unit_drill_query(request):
 				'filter_options': filter_options,
 				'filters': {},
 				'error': 'No recognizable columns were found for the total unit drill-through dataset.',
+				'rls_active': rls_active,
+				'allowed_numbers': allowed_numbers,
+				'allowed_names': allowed_names,
 			},
 		}
 
@@ -2373,6 +2687,31 @@ def _prepare_total_unit_drill_query(request):
 		if clause_parts:
 			filter_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 
+	property_filter_clauses = []
+	property_filter_params = []
+	if allowed_numbers and property_number_col:
+		number_params = [str(num) for num in allowed_numbers]
+		placeholders = ','.join(['%s'] * len(number_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(number_params)
+	elif allowed_numbers and community_col:
+		number_params = [f"{num}-%" for num in allowed_numbers]
+		community_ident = _quote_ident(community_col)
+		clause = ' OR '.join([f"TRIM({community_ident}::text) ILIKE %s" for _ in number_params])
+		property_filter_clauses.append('(' + clause + ')')
+		property_filter_params.extend(number_params)
+	if allowed_names and property_name_col:
+		name_params = [str(name) for name in allowed_names]
+		placeholders = ','.join(['%s'] * len(name_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_name_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(name_params)
+	if rls_active:
+		if property_filter_clauses:
+			filter_clauses.append('(' + ' OR '.join(property_filter_clauses) + ')')
+			filter_params.extend(property_filter_params)
+		else:
+			filter_clauses.append('1=0')
+
 	return {
 		'error': False,
 		'columns': columns,
@@ -2385,6 +2724,9 @@ def _prepare_total_unit_drill_query(request):
 		'filter_params': filter_params,
 		'active_filters': active_filters,
 		'filter_options': filter_options,
+		'rls_active': rls_active,
+		'allowed_numbers': allowed_numbers,
+		'allowed_names': allowed_names,
 	}
 
 
@@ -2510,6 +2852,10 @@ def _build_total_unit_drill_context(request):
 	export_query = urlencode(export_pairs, doseq=True)
 	export_url = f"{export_base}?{export_query}" if export_query else export_base
 
+	rls_active = query_info.get('rls_active', False)
+	allowed_numbers_info = query_info.get('allowed_numbers', [])
+	allowed_names_info = query_info.get('allowed_names', [])
+	no_access = rls_active and not (allowed_numbers_info or allowed_names_info)
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -2520,11 +2866,15 @@ def _build_total_unit_drill_context(request):
 		'row_count': len(rows),
 		'pagination': pagination,
 		'export_url': export_url,
+		'rls_active': rls_active,
+		'allowed_property_numbers': allowed_numbers_info,
+		'allowed_property_names': allowed_names_info,
+		'no_property_access': no_access,
 	}
 
 
 
-def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx):
+def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
 	"""Try fetching finance KPIs via the Django ORM."""
 	# Django's ORM struggles with identifiers that contain percent signs (e.g., "noi_as_%_of_revenue").
 	# When such columns exist, skip the ORM path altogether to avoid noisy errors and rely on SQL fallback.
@@ -2536,6 +2886,23 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx):
 	except Exception as exc:
 		print('Finance KPI ORM base query failed:', exc)
 		return {}
+
+	if allowed_property_numbers is not None:
+		if not allowed_property_numbers and not (allowed_property_names or []):
+			return {}
+		prop_filter = Q()
+		if allowed_property_numbers:
+			prop_filter |= Q(property_id__in=allowed_property_numbers)
+		if allowed_property_names:
+			prop_filter |= Q(community__in=allowed_property_names)
+		if prop_filter:
+			qs = qs.filter(prop_filter)
+		else:
+			return {}
+	elif allowed_property_names is not None:
+		if not allowed_property_names:
+			return {}
+		qs = qs.filter(community__in=allowed_property_names)
 
 	inv_values = _extract_filter_list(request, params, 'investor')
 	if inv_values:
@@ -2584,7 +2951,7 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx):
 		return {}
 
 
-def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx):
+def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
 	"""Fetch aggregated finance KPI metrics from the scorecard view via raw SQL."""
 	columns = _get_finance_scorecard_columns()
 	if not columns:
@@ -2619,6 +2986,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx):
 
 	investor_col = _find_exact_column(columns, 'investor') or _find_column_by_keywords(columns, ['investor'])
 	manager_col = _find_exact_column(columns, 'regional_area_manager') or _find_column_by_keywords(columns, ['regional', 'manager'])
+	property_id_col = _find_exact_column(columns, 'property_id') or _find_column_by_keywords(columns, ['property', 'id'])
 	community_col = (
 		_find_exact_column(columns, 'community')
 		or _find_exact_column(columns, 'property_name')
@@ -2677,6 +3045,36 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx):
 
 	where_clauses = list(filter_clauses)
 	sql_params = list(filter_params)
+
+	def _append_property_filters():
+		if allowed_property_numbers is not None:
+			if not allowed_property_numbers and not (allowed_property_names or []):
+				return 'abort'
+			if property_id_col and allowed_property_numbers:
+				placeholders = ','.join(['%s'] * len(allowed_property_numbers))
+				where_clauses.append(f"{_quote_ident(property_id_col)} IN ({placeholders})")
+				sql_params.extend(allowed_property_numbers)
+				return None
+			if allowed_property_names and community_col:
+				placeholders = ','.join(['%s'] * len(allowed_property_names))
+				where_clauses.append(f"{_quote_ident(community_col)} IN ({placeholders})")
+				sql_params.extend(allowed_property_names)
+				return None
+			return 'abort'
+		elif allowed_property_names is not None:
+			if not allowed_property_names:
+				return 'abort'
+			if community_col:
+				placeholders = ','.join(['%s'] * len(allowed_property_names))
+				where_clauses.append(f"{_quote_ident(community_col)} IN ({placeholders})")
+				sql_params.extend(allowed_property_names)
+				return None
+			return 'abort'
+		return None
+
+	property_filter_status = _append_property_filters()
+	if property_filter_status == 'abort':
+		return {}
 
 	def _latest_month_for_filters():
 		if not date_col:
@@ -2753,11 +3151,25 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx):
 	return metrics
 
 
-def fetch_finance_scorecard_metrics(request, params, svc_ctx):
-	metrics = _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx)
+def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+	if allowed_property_numbers is not None and not allowed_property_numbers and not (allowed_property_names or []):
+		return {}
+	metrics = _fetch_finance_scorecard_metrics_orm(
+		request,
+		params,
+		svc_ctx,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 	if metrics and any(value is not None for value in metrics.values()):
 		return metrics
-	return _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx)
+	return _fetch_finance_scorecard_metrics_sql(
+		request,
+		params,
+		svc_ctx,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 
 
 def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=None):
@@ -2821,6 +3233,8 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 def total_units_drillthrough(request):
 	context = _build_total_unit_drill_context(request)
 	context = _apply_sso_context(context, request)
+	context.setdefault('rls_active', False)
+	context.setdefault('no_property_access', False)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in TOTAL_UNIT_FILTER_FIELDS]
 	context['page_title'] = 'Total Unit Drill-Through'
 	context['row_limit'] = TOTAL_UNIT_DRILL_PAGE_SIZE
@@ -2896,6 +3310,7 @@ def total_units_drillthrough_export(request):
 
 
 @login_required
+@require_full_access
 def card_transactions_analytics(request):
 	"""Interactive analytics for corporate card spend."""
 	from decimal import Decimal
@@ -4153,20 +4568,59 @@ def _format_occupancy_value(alias, value):
 	return text or '--'
 
 
-def _fetch_occupancy_filter_options(columns):
+def _fetch_occupancy_filter_options(
+	columns,
+	property_number_col=None,
+	property_name_col=None,
+	community_col=None,
+	allowed_numbers=None,
+	allowed_names=None,
+):
 	"""Fetch distinct filter options for occupancy drill-through filters."""
 	options = {}
-	
+
+	allowed_numbers = list(allowed_numbers or [])
+	allowed_names = [str(name).strip() for name in (allowed_names or []) if name]
+	restrict_clauses = []
+	restrict_params = []
+	if allowed_numbers and property_number_col:
+		number_params = [str(num) for num in allowed_numbers]
+		placeholders = ','.join(['%s'] * len(number_params))
+		restrict_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		restrict_params.extend(number_params)
+	elif allowed_numbers and community_col:
+		community_ident = _quote_ident(community_col)
+		number_params = [f"{num}-%" for num in allowed_numbers]
+		clause = ' OR '.join([f"TRIM({community_ident}::text) ILIKE %s" for _ in number_params])
+		restrict_clauses.append('(' + clause + ')')
+		restrict_params.extend(number_params)
+	if allowed_names and property_name_col:
+		name_params = [str(name) for name in allowed_names]
+		placeholders = ','.join(['%s'] * len(name_params))
+		restrict_clauses.append(f"TRIM({_quote_ident(property_name_col)}::text) IN ({placeholders})")
+		restrict_params.extend(name_params)
+
+	rls_active = bool(allowed_numbers or allowed_names)
+	if rls_active and not restrict_clauses:
+		restrict_clauses = ['1=0']
+
+	restrict_sql = ''
+	if restrict_clauses:
+		if restrict_clauses == ['1=0']:
+			restrict_sql = ' AND 1=0'
+		else:
+			restrict_sql = ' AND (' + ' OR '.join(restrict_clauses) + ')'
+
 	# Find unit_condition (snake_case) column for base filtering
 	unit_condition_col = _find_exact_column(columns, 'unit_condition')
 	if not unit_condition_col:
 		unit_condition_col = _find_column_by_keywords(columns, ['unit', 'condition'])
-	
+
 	unit_condition_filter = ''
 	if unit_condition_col:
 		unit_condition_ident = _quote_ident(unit_condition_col)
 		unit_condition_filter = f" AND {unit_condition_ident} IS NOT NULL AND TRIM({unit_condition_ident}::text) <> ''"
-	
+
 	for field in OCCUPANCY_FILTER_FIELDS:
 		col = _find_column_by_keywords(columns, field['keywords'])
 		if not col:
@@ -4175,12 +4629,13 @@ def _fetch_occupancy_filter_options(columns):
 		ident = _quote_ident(col)
 		sql = (
 			f"SELECT DISTINCT {ident} FROM {OCCUPANCY_DRILL_VIEW} "
-			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{unit_condition_filter} "
+			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{unit_condition_filter}{restrict_sql} "
 			f"ORDER BY {ident} ASC LIMIT 400"
 		)
 		try:
 			with connection.cursor() as cur:
-				cur.execute(sql)
+				params = list(restrict_params)
+				cur.execute(sql, params)
 				vals = [row[0] for row in cur.fetchall()]
 		except Exception as exc:
 			print(f"Occupancy drill filter options failed for {field['key']}:", exc)
@@ -4394,6 +4849,17 @@ def _prepare_occupancy_drill_query(request):
 			},
 		}
 
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	if allowed_property_numbers is None and allowed_property_names is None:
+		allowed_numbers = []
+		allowed_names = []
+		rls_active = False
+	else:
+		allowed_numbers = sorted({int(p) for p in (allowed_property_numbers or []) if p is not None})
+		allowed_names = sorted({str(name).strip() for name in (allowed_property_names or []) if name})
+		rls_active = True
+
 	select_parts = []
 	display_columns = []
 	alias_order = []
@@ -4423,19 +4889,39 @@ def _prepare_occupancy_drill_query(request):
 		select_parts.append(f"{_quote_ident(onesite_token_col)} AS {alias}")
 
 	dedup_columns = list(alias_to_source.values())
-	filter_options = _fetch_occupancy_filter_options(columns)
+	property_number_col = (
+			_find_exact_column(columns, 'property_number')
+			or _find_column_by_keywords(columns, ['property', 'number'])
+	)
+	property_name_col = (
+			_find_exact_column(columns, 'property_name')
+			or _find_column_by_keywords(columns, ['property', 'name'])
+			or _find_column_by_keywords(columns, ['community'])
+	)
+	community_col = _find_column_by_keywords(columns, ['community'])
+	filter_options = _fetch_occupancy_filter_options(
+			columns,
+			property_number_col=property_number_col,
+			property_name_col=property_name_col,
+			community_col=community_col,
+			allowed_numbers=allowed_numbers,
+			allowed_names=allowed_names,
+	)
 
 	if not select_parts:
 		return {
-			'error': True,
-			'error_context': {
-				'table_columns': [],
-				'table_rows': [],
-				'metrics': {'unit_count': 0},
-				'filter_options': filter_options,
-				'filters': {},
-				'error': 'No recognizable columns were found for the occupancy drill-through dataset.',
-			},
+				'error': True,
+				'error_context': {
+						'table_columns': [],
+						'table_rows': [],
+						'metrics': {'unit_count': 0},
+						'filter_options': filter_options,
+						'filters': {},
+						'error': 'No recognizable columns were found for the occupancy drill-through dataset.',
+						'rls_active': rls_active,
+						'allowed_numbers': allowed_numbers,
+						'allowed_names': allowed_names,
+				},
 		}
 
 	filter_clauses = []
@@ -4462,19 +4948,47 @@ def _prepare_occupancy_drill_query(request):
 	if unit_condition_col:
 		filter_clauses.append(f"{_quote_ident(unit_condition_col)} IS NOT NULL")
 
+	property_filter_clauses = []
+	property_filter_params = []
+	if allowed_numbers and property_number_col:
+		number_params = [str(num) for num in allowed_numbers]
+		placeholders = ','.join(['%s'] * len(number_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(number_params)
+	elif allowed_numbers and community_col:
+		number_params = [f"{num}-%" for num in allowed_numbers]
+		community_ident = _quote_ident(community_col)
+		clause = ' OR '.join([f"TRIM({community_ident}::text) ILIKE %s" for _ in number_params])
+		property_filter_clauses.append('(' + clause + ')')
+		property_filter_params.extend(number_params)
+	if allowed_names and property_name_col:
+		name_params = [str(name) for name in allowed_names]
+		placeholders = ','.join(['%s'] * len(name_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_name_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(name_params)
+	if rls_active:
+		if property_filter_clauses:
+			filter_clauses.append('(' + ' OR '.join(property_filter_clauses) + ')')
+			filter_params.extend(property_filter_params)
+		else:
+			filter_clauses.append('1=0')
+
 	return {
-		'error': False,
-		'columns': columns,
-		'display_columns': display_columns,
-		'alias_order': alias_order,
-		'alias_to_source': alias_to_source,
-		'dedup_columns': dedup_columns,
-		'select_parts': select_parts,
-		'detail_aliases': detail_aliases,
-		'filter_clauses': filter_clauses,
-		'filter_params': filter_params,
-		'active_filters': active_filters,
-		'filter_options': filter_options,
+			'error': False,
+			'columns': columns,
+			'display_columns': display_columns,
+			'alias_order': alias_order,
+			'alias_to_source': alias_to_source,
+			'dedup_columns': dedup_columns,
+			'select_parts': select_parts,
+			'detail_aliases': detail_aliases,
+			'filter_clauses': filter_clauses,
+			'filter_params': filter_params,
+			'active_filters': active_filters,
+			'filter_options': filter_options,
+			'rls_active': rls_active,
+			'allowed_numbers': allowed_numbers,
+			'allowed_names': allowed_names,
 	}
 
 
@@ -4678,16 +5192,25 @@ def _build_occupancy_drill_context(request):
 	export_query = urlencode(export_pairs, doseq=True)
 	export_url = f"{export_base}?{export_query}" if export_query else export_base
 
+	rls_active = query_info.get('rls_active', False)
+	allowed_numbers_info = query_info.get('allowed_numbers', [])
+	allowed_names_info = query_info.get('allowed_names', [])
+	no_access = rls_active and not (allowed_numbers_info or allowed_names_info)
+
 	return {
-		'table_columns': display_columns,
-		'table_rows': rows,
-		'metrics': summary,
-		'filter_options': filter_options,
-		'filters': active_filters,
-		'limit_reached': bool(pagination['has_next'] or (pagination['start_index'] > 1)),
-		'row_count': len(rows),
-		'pagination': pagination,
-		'export_url': export_url,
+			'table_columns': display_columns,
+			'table_rows': rows,
+			'metrics': summary,
+			'filter_options': filter_options,
+			'filters': active_filters,
+			'limit_reached': bool(pagination['has_next'] or (pagination['start_index'] > 1)),
+			'row_count': len(rows),
+			'pagination': pagination,
+			'export_url': export_url,
+			'rls_active': rls_active,
+			'allowed_property_numbers': allowed_numbers_info,
+			'allowed_property_names': allowed_names_info,
+			'no_property_access': no_access,
 	}
 
 
@@ -9010,7 +9533,7 @@ def trade_out_drillthrough_export(request):
 	return response
 
 
-def _calculate_avg_turn_time_from_drill_through(request, params, selected_months):
+def _calculate_avg_turn_time_from_drill_through(request, params, selected_months, allowed_property_names=None):
 	"""
 	Calculate avg_turn_time KPI from unit-level drill-through data instead of
 	property-level aggregates. This fixes data quality issues in olympus_lease_kpis_trend_monthly
@@ -9031,6 +9554,13 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 	inv_list = request.GET.getlist('investor') if request.GET.getlist('investor') else ([params.get('investor')] if params.get('investor') else [])
 	regional_list = request.GET.getlist('regional_manager') if request.GET.getlist('regional_manager') else ([params.get('regional_manager')] if params.get('regional_manager') else [])
 	community_list = request.GET.getlist('community') if request.GET.getlist('community') else ([params.get('community')] if params.get('community') else [])
+	restricted_names = None
+	if allowed_property_names is not None:
+		allowed_set = {name for name in allowed_property_names if name}
+		if community_list:
+			community_list = [c for c in community_list if c in allowed_set]
+		if not community_list:
+			restricted_names = sorted(allowed_set)
 	
 	# Build WHERE clauses
 	where_clauses = []
@@ -9078,6 +9608,13 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 		placeholders = ','.join(['%s'] * len(community_list))
 		where_clauses.append(f'property_name IN ({placeholders})')
 		sql_params.extend(community_list)
+	elif restricted_names is not None:
+		if restricted_names:
+			placeholders = ','.join(['%s'] * len(restricted_names))
+			where_clauses.append(f'property_name IN ({placeholders})')
+			sql_params.extend(restricted_names)
+		else:
+			where_clauses.append('1=0')
 	
 	where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
 	
@@ -9121,6 +9658,8 @@ def dashboard(request):
 	logger.debug("SSO raw claims for user %s: %s", getattr(user, 'username', None), sso_claims)
 	group_names = request.sso_group_names
 
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
 	# If the user didn't supply any period-related parameters, default to the
 	# PREVIOUS month (server-side) to ensure complete data is shown.
 	# Current month data may be incomplete since it's still being collected.
@@ -9129,7 +9668,11 @@ def dashboard(request):
 	if not has_period_param:
 		# Inspect available periods via the DashboardPageService so the server picks
 		# the PREVIOUS month relative to current date.
-		svc_probe = DashboardPageService({})
+		svc_probe = DashboardPageService(
+			{},
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+		)
 		svc_periods = svc_probe.get_context().get('periods') or {}
 		# periods structure: { '2025': { 'months': [...], 'quarters': {...} }, ... }
 		if svc_periods:
@@ -9205,10 +9748,20 @@ def dashboard(request):
 		# pass through user-supplied GET parameters
 		params = request.GET
 
-	svc = DashboardPageService(params)
+	svc = DashboardPageService(
+		params,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 	svc_ctx = svc.get_context()
 
-	finance_kpi_raw = fetch_finance_scorecard_metrics(request, params, svc_ctx)
+	finance_kpi_raw = fetch_finance_scorecard_metrics(
+		request,
+		params,
+		svc_ctx,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 	finance_kpi_display = (
 		format_finance_kpi_values(finance_kpi_raw, request=request, params=params, svc_ctx=svc_ctx)
 		if finance_kpi_raw
@@ -9223,7 +9776,11 @@ def dashboard(request):
 	unfiltered_params = dict(params) if isinstance(params, dict) else dict(params.items())
 	for fk in ('investor', 'regional_manager', 'community'):
 		unfiltered_params.pop(fk, None)
-	svc_unfiltered = DashboardPageService(unfiltered_params)
+	svc_unfiltered = DashboardPageService(
+		unfiltered_params,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+	)
 	svc_unfiltered_ctx = svc_unfiltered.get_context()
 
 	# build inv_reg_to_communities mapping from service-provided maps (use unfiltered maps)
@@ -9247,6 +9804,16 @@ def dashboard(request):
 	try:
 		from django.db.models import Sum, Avg, Count
 		monthly_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+		if allowed_property_numbers is not None:
+			if allowed_property_numbers:
+				monthly_qs = monthly_qs.filter(property_number__in=allowed_property_numbers)
+			else:
+				monthly_qs = monthly_qs.none()
+		elif allowed_property_names is not None:
+			if allowed_property_names:
+				monthly_qs = monthly_qs.filter(property_name__in=allowed_property_names)
+			else:
+				monthly_qs = monthly_qs.none()
 		# Apply basic filters matching the UI (now supporting multi-select arrays)
 		inv_list = request.GET.getlist('investor') if request.GET.getlist('investor') else ([params.get('investor')] if params.get('investor') else [])
 		regional_list = request.GET.getlist('regional_manager') if request.GET.getlist('regional_manager') else ([params.get('regional_manager')] if params.get('regional_manager') else [])
@@ -10032,6 +10599,11 @@ def dashboard(request):
 	context['selected_community'] = [c for c in context['selected_community'] if c]
 	context['selected_month'] = [m for m in context['selected_month'] if m]
 
+	# Provide plural aliases expected by filter panel templates for chip rendering
+	context['selected_investors'] = list(context['selected_investor'])
+	context['selected_regional_managers'] = list(context['selected_regional_manager'])
+	context['selected_communities'] = list(context['selected_community'])
+
 	# Build conditional investors list: start from unfiltered set provided by PageService
 	try:
 		_unfiltered_investors = context.pop('unfiltered_investors', svc_unfiltered_ctx.get('investors') or [])
@@ -10371,6 +10943,7 @@ def occupancy_eom_drillthrough_csv(request):
 
 
 @login_required
+@require_full_access
 def demographics_analytics(request):
 	"""Demographics analytics page with professional insights.
 	
@@ -10605,6 +11178,7 @@ def demographics_analytics(request):
 
 
 @login_required
+@require_full_access
 def demographics_export_csv(request):
 	"""Export filtered demographics data to CSV."""
 	from dashboard.models import Demographics
