@@ -26,8 +26,18 @@
 </article>
 {% endblock %}
 
+{% block metrics_section %}
+{% if no_property_access %}
+<section class="metrics-grid" style="margin-top:8px;">
+  <div class="empty-state" style="grid-column:1 / -1;">You do not have access to service request data for the selected communities.</div>
+</section>
+{% else %}
+{{ block.super }}
+{% endif %}
+{% endblock %}
+
 {% block charts_section %}
-{% if chart_has_data %}
+{% if chart_has_data and not no_property_access %}
 <section class="charts-grid">
   <article class="chart-card">
     <h3>Top Request Types By Category</h3>
@@ -75,7 +85,7 @@
 
 {% block extra_drillthrough_scripts %}
 {{ block.super }}
-{% if chart_has_data %}
+{% if chart_has_data and not no_property_access %}
 {% load static %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="{% static 'dashboard/service_request_drilldown.js' %}?v=8"></script>
