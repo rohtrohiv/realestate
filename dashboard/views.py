@@ -37,7 +37,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     # ==============================
     # RLS TESTING OVERRIDE
     # ==============================
-    RLS_TESTING = True   # <-- set False in prod
+    RLS_TESTING = False   # <-- set False in prod
 
     if RLS_TESTING:
         test_user = {
