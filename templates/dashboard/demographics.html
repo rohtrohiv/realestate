@@ -43,6 +43,21 @@
     font-size: 15px;
   }
 
+  .no-access-message {
+    margin-top: 24px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 32px;
+    text-align: center;
+    color: var(--text-dark);
+  }
+
+  .no-access-message p {
+    margin: 8px 0 0;
+    color: var(--text-muted);
+  }
+
   /* Filter section */
   .filter-panel {
     background: var(--card-bg);
@@ -502,6 +517,13 @@
     <p>Comprehensive resident demographic insights and market intelligence</p>
   </div>
 
+  {% if no_property_access %}
+  <div class="no-access-message">
+    <h3>Access Restricted</h3>
+    <p>You do not have demographics visibility for the properties assigned to your account.</p>
+  </div>
+  {% else %}
+
   <!-- Filter Panel -->
   <div class="filter-panel">
     <form method="get" action="{% url 'demographics_analytics' %}" id="filterForm">
@@ -858,8 +880,10 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 
+{% if not no_property_access %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script>
   // Custom Dropdown and Auto-submit functionality
@@ -1007,4 +1031,5 @@
     }
   });
 </script>
+{% endif %}
 {% endblock %}
