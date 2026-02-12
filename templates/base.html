@@ -1,9 +1,11 @@
+{% load static %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>{% block title %}Olympus{% endblock %}</title>
+  <link rel="icon" type="image/jpeg" href="{% static 'OlyLogo.jpg' %}" />
   <style>
     /* Brand variables */
     :root{
@@ -22,8 +24,9 @@
     /* Make topbar fixed so it's always visible at the top of the viewport */
     .topbar{position:fixed;top:0;left:0;right:0;z-index:1000;background:var(--nav-bg);color:var(--nav-text);width:100%;box-shadow:0 2px 12px rgba(0,0,0,.12)}
     .topbar-inner{height:var(--topbar-h);padding:0 16px;display:flex;align-items:center;gap:12px}
-  .brand{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:.02em;font-size:18px;white-space:nowrap}
-  .brand svg{width:20px;height:20px;flex:0 0 20px}
+  .brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .brand-logo{height:40px;width:auto;flex:0 0 auto;display:block}
+  .brand-text{font-weight:700;letter-spacing:.02em;font-size:18px;color:var(--nav-text)}
 
     /* HAMBURGER */
   .hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
@@ -228,14 +231,9 @@
             <!-- Filter toggle (was here but now floating) -->
 
             <!-- Brand -->
-            <div class="brand">
-                <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                    <circle cx="32" cy="32" r="19" stroke="#59E6F6" stroke-width="2"/>
-                    <ellipse cx="32" cy="32" rx="26" ry="12" stroke="#59E6F6" stroke-width="2"/>
-                    <ellipse cx="32" cy="32" rx="12" ry="26" stroke="#59E6F6" stroke-width="2"/>
-                    <circle cx="32" cy="32" r="1.6" fill="#59E6F6"/>
-                </svg>
-                Olympus Property
+            <div class="brand" aria-label="Olympus Property">
+              <img class="brand-logo" src="{% static 'OlyLogo.jpg' %}" alt="Olympus Property" />
+              <span class="brand-text">Olympus Property</span>
             </div>
 
             <!-- "Menu" text next to brand as requested -->
