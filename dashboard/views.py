@@ -79,7 +79,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     # ==============================
     # RLS TESTING OVERRIDE
     # ==============================
-    RLS_TESTING = False   # <-- set False in prod
+    RLS_TESTING = True   # <-- set False in prod
 
     if RLS_TESTING:
         test_user = {
@@ -5182,13 +5182,50 @@ def move_out_reasons_drillthrough(request):
 	Queries the materialized view `web_ai.move_out_reasons_drill_through` and
 	returns context in the standardized drill-through format (table_columns,
 	table_rows, pagination, filters, filter_blocks, export_url).
-	
+    
 	Defaults to showing the latest month of move-out data if no dates are specified.
 	"""
 	from django.db import connection
 	from datetime import datetime, date
 	from decimal import Decimal
 	from dateutil.relativedelta import relativedelta
+
+	_apply_sso_context({}, request)
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	if allowed_property_numbers is None and allowed_property_names is None:
+		allowed_numbers: List[int] = []
+		allowed_names: List[str] = []
+		rls_active = False
+	else:
+		allowed_number_set: Set[int] = set()
+		for num in (allowed_property_numbers or []):
+			try:
+				if num is None:
+					continue
+				allowed_number_set.add(int(num))
+			except (TypeError, ValueError):
+				continue
+		allowed_numbers = sorted(allowed_number_set)
+		allowed_names = sorted({str(name).strip() for name in (allowed_property_names or []) if name and str(name).strip()})
+		rls_active = True
+
+	no_property_access = rls_active and not (allowed_numbers or allowed_names)
+
+	rls_condition_parts: List[str] = []
+	rls_params: List[str] = []
+	if allowed_numbers:
+		cleaned_expr = "REPLACE(TRIM(community), ' ', '')"
+		number_clause = ' OR '.join([f"{cleaned_expr} ILIKE %s" for _ in allowed_numbers])
+		rls_condition_parts.append('(' + number_clause + ')')
+		rls_params.extend([f"{num}-%" for num in allowed_numbers])
+	if allowed_names:
+		placeholders = ','.join(['%s'] * len(allowed_names))
+		rls_condition_parts.append(f"TRIM(property_name)::text IN ({placeholders})")
+		rls_params.extend(list(allowed_names))
+
+	rls_filter_params = list(rls_params)
+	rls_combined_clause = '(' + ' OR '.join(rls_condition_parts) + ')' if rls_condition_parts else ''
 
 	# Get latest available move-out date to default to latest month
 	latest_move_out = None
@@ -5218,7 +5255,7 @@ def move_out_reasons_drillthrough(request):
 		start_date = first_day_of_month.strftime('%Y-%m-%d')
 
 	filter_clauses = []
-	params = []
+	params: List[str] = []
 	if community:
 		filter_clauses.append('community = %s')
 		params.append(community)
@@ -5239,22 +5276,38 @@ def move_out_reasons_drillthrough(request):
 	# Exclude records without a Move-Out Date — this drill-through only shows move-outs
 	filter_clauses.append('"Move-Out Date" IS NOT NULL')
 
+	if rls_combined_clause:
+		filter_clauses.append(rls_combined_clause)
+		params.extend(rls_params)
+
 	where_sql = (' WHERE ' + ' AND '.join(filter_clauses)) if filter_clauses else ''
 
 	with connection.cursor() as cursor:
 		# distinct options for filters
 		try:
-			cursor.execute('SELECT DISTINCT community FROM "web_ai"."move_out_reasons_drill_through" WHERE community IS NOT NULL ORDER BY community')
+			community_sql = 'SELECT DISTINCT community FROM "web_ai"."move_out_reasons_drill_through" WHERE community IS NOT NULL'
+			if rls_combined_clause:
+				community_sql += f" AND {rls_combined_clause}"
+			community_sql += ' ORDER BY community'
+			cursor.execute(community_sql, rls_filter_params if rls_combined_clause else [])
 			communities = [row[0] for row in cursor.fetchall()]
 		except Exception:
 			communities = []
 		try:
-			cursor.execute('SELECT DISTINCT "Regional VP  | Sr. VP" FROM "web_ai"."move_out_reasons_drill_through" WHERE "Regional VP  | Sr. VP" IS NOT NULL ORDER BY "Regional VP  | Sr. VP"')
+			vp_sql = 'SELECT DISTINCT "Regional VP  | Sr. VP" FROM "web_ai"."move_out_reasons_drill_through" WHERE "Regional VP  | Sr. VP" IS NOT NULL'
+			if rls_combined_clause:
+				vp_sql += f" AND {rls_combined_clause}"
+			vp_sql += ' ORDER BY "Regional VP  | Sr. VP"'
+			cursor.execute(vp_sql, rls_filter_params if rls_combined_clause else [])
 			regional_vps = [row[0] for row in cursor.fetchall()]
 		except Exception:
 			regional_vps = []
 		try:
-			cursor.execute('SELECT DISTINCT regional_area_manager FROM "web_ai"."move_out_reasons_drill_through" WHERE regional_area_manager IS NOT NULL ORDER BY regional_area_manager')
+			manager_sql = 'SELECT DISTINCT regional_area_manager FROM "web_ai"."move_out_reasons_drill_through" WHERE regional_area_manager IS NOT NULL'
+			if rls_combined_clause:
+				manager_sql += f" AND {rls_combined_clause}"
+			manager_sql += ' ORDER BY regional_area_manager'
+			cursor.execute(manager_sql, rls_filter_params if rls_combined_clause else [])
 			regional_managers = [row[0] for row in cursor.fetchall()]
 		except Exception:
 			regional_managers = []
@@ -5476,6 +5529,10 @@ def move_out_reasons_drillthrough(request):
 		'export_url': export_url,
 		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
 		'drill_reset_url': base_drill_url,
+		'rls_active': rls_active,
+		'allowed_property_numbers': allowed_numbers,
+		'allowed_property_names': allowed_names,
+		'no_property_access': no_property_access,
 	}
 
 	context = _apply_sso_context(context, request)
@@ -11201,17 +11258,51 @@ def occupancy_eom_drillthrough_view(request):
 	Displays property-level occupancy % in a pivot table: properties as rows, months as columns.
 	Data source: OlympusLeaseTrendAnalysis.percentage_occupacy
 	"""
+	_apply_sso_context({}, request)
+
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		allowed_numbers: List[int] = []
+		allowed_names: List[str] = []
+		rls_active = False
+	else:
+		allowed_number_set: Set[int] = set()
+		for num in (raw_allowed_numbers or []):
+			try:
+				if num is None:
+					continue
+				allowed_number_set.add(int(num))
+			except (TypeError, ValueError):
+				continue
+		allowed_numbers = sorted(allowed_number_set)
+		allowed_names = sorted({str(name).strip() for name in (raw_allowed_names or []) if name and str(name).strip()})
+		rls_active = True
+
+	no_property_access = rls_active and not (allowed_numbers or allowed_names)
+
+	base_queryset = OlympusLeaseTrendAnalysis.objects.all()
+	if rls_active:
+		property_conditions = Q()
+		if allowed_numbers:
+			property_conditions |= Q(property_number__in=allowed_numbers)
+		if allowed_names:
+			property_conditions |= Q(property_name__in=allowed_names)
+		if property_conditions:
+			base_queryset = base_queryset.filter(property_conditions)
+		else:
+			base_queryset = OlympusLeaseTrendAnalysis.objects.none()
+
 	# Get filter parameters
 	community = request.GET.get('community', '')
 	regional_vp = request.GET.get('regional_vp', '')
 	regional_manager = request.GET.get('regional_manager', '')
 	investor = request.GET.get('investor', '')
-	
+    
 	# Get period mode (monthly, quarterly, yearly)
 	period_mode = request.GET.get('period_mode', 'monthly')
-	
+    
 	# Build base query
-	qs = OlympusLeaseTrendAnalysis.objects.all()
+	qs = base_queryset
 	
 	# Apply filters
 	if community and community.lower() not in ['', 'all']:
@@ -11301,10 +11392,10 @@ def occupancy_eom_drillthrough_view(request):
 		property_rows.append(row)
 	
 	# Fetch filter choices for dropdown population
-	investors = OlympusLeaseTrendAnalysis.objects.values_list('investor', flat=True).distinct().order_by('investor')
-	communities = OlympusLeaseTrendAnalysis.objects.values_list('property_name', flat=True).distinct().order_by('property_name')
-	regional_vps = OlympusLeaseTrendAnalysis.objects.values_list('regional_director', flat=True).distinct().order_by('regional_director')
-	regional_managers = OlympusLeaseTrendAnalysis.objects.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager')
+	investors = base_queryset.values_list('investor', flat=True).distinct().order_by('investor')
+	communities = base_queryset.values_list('property_name', flat=True).distinct().order_by('property_name')
+	regional_vps = base_queryset.values_list('regional_director', flat=True).distinct().order_by('regional_director')
+	regional_managers = base_queryset.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager')
 	
 	# Filter out None/empty values
 	investors = [i for i in investors if i]
@@ -11326,7 +11417,11 @@ def occupancy_eom_drillthrough_view(request):
 		'regional_managers': regional_managers,
 		'total_properties': len(property_rows),
 		'total_periods': len(sorted_periods),
-		'dashboard_return_url': reverse('dashboard')
+		'dashboard_return_url': reverse('dashboard'),
+		'rls_active': rls_active,
+		'allowed_property_numbers': allowed_numbers,
+		'allowed_property_names': allowed_names,
+		'no_property_access': no_property_access,
 	}
 
 	context = _apply_sso_context(context, request)
@@ -11336,7 +11431,39 @@ def occupancy_eom_drillthrough_view(request):
 def occupancy_eom_drillthrough_csv(request):
 	"""CSV export for occupancy EOM drill-through data."""
 	import csv
-	
+    
+	_apply_sso_context({}, request)
+
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		allowed_numbers: List[int] = []
+		allowed_names: List[str] = []
+		rls_active = False
+	else:
+		allowed_number_set: Set[int] = set()
+		for num in (raw_allowed_numbers or []):
+			try:
+				if num is None:
+					continue
+				allowed_number_set.add(int(num))
+			except (TypeError, ValueError):
+				continue
+		allowed_numbers = sorted(allowed_number_set)
+		allowed_names = sorted({str(name).strip() for name in (raw_allowed_names or []) if name and str(name).strip()})
+		rls_active = True
+
+	base_queryset = OlympusLeaseTrendAnalysis.objects.all()
+	if rls_active:
+		property_conditions = Q()
+		if allowed_numbers:
+			property_conditions |= Q(property_number__in=allowed_numbers)
+		if allowed_names:
+			property_conditions |= Q(property_name__in=allowed_names)
+		if property_conditions:
+			base_queryset = base_queryset.filter(property_conditions)
+		else:
+			base_queryset = OlympusLeaseTrendAnalysis.objects.none()
+
 	# Reuse the same query logic as the main view
 	# Get filter parameters
 	community = request.GET.get('community', '')
@@ -11344,9 +11471,9 @@ def occupancy_eom_drillthrough_csv(request):
 	regional_manager = request.GET.get('regional_manager', '')
 	investor = request.GET.get('investor', '')
 	period_mode = request.GET.get('period_mode', 'monthly')
-	
+    
 	# Build base query
-	qs = OlympusLeaseTrendAnalysis.objects.all()
+	qs = base_queryset
 	
 	# Apply filters
 	if community and community.lower() not in ['', 'all']:
