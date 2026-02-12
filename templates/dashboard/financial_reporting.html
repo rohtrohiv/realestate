@@ -99,6 +99,21 @@
         color: var(--olympus-teal);
     }
 
+    .no-access-message {
+        margin-top: 24px;
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 32px;
+        text-align: center;
+        color: #1F2937;
+    }
+
+    .no-access-message p {
+        margin: 8px 0 0;
+        color: #64748B;
+    }
+
     /* Search Bar */
     .search-container {
         display: flex;
@@ -703,6 +718,12 @@
         </div>
     </div>
 
+{% if no_property_access %}
+    <div class="no-access-message">
+        <h3>Access Restricted</h3>
+        <p>You do not have access to financial reporting data for the properties assigned to your account.</p>
+    </div>
+{% else %}
     <!-- Search Bar -->
     <div class="search-container">
         <div class="search-wrapper">
@@ -754,7 +775,7 @@
                     {% for period in period_labels %}
                     <td class="actual-amount">${{ community.periods|get_item:period|get_item:"actual"|floatformat:0|intcomma }}</td>
                     <td class="{% if community.periods|get_item:period|get_item:"variance" >= 0 %}variance-positive{% else %}variance-negative{% endif %}">
-                        {{ community.periods|get_item:period|get_item:"variance" }}%
+                        {{ community.periods|get_item:period|get_item:"variance"|floatformat:2 }} %
                     </td>
                     <td class="per-unit">${{ community.periods|get_item:period|get_item:"per_unit"|floatformat:0|intcomma }}</td>
                     {% endfor %}
@@ -773,11 +794,13 @@
             </tbody>
         </table>
     </div>
+{% endif %}
 </div>
 
+{% if not no_property_access %}
 <script>
 // Store breakdown data in JavaScript for lazy loading
-const communityBreakdownData = {{ communities|safe }};
+const communityBreakdownData = {{ communities_json|safe }};
 const periodLabels = {{ period_labels|safe }};
 
 // Load and render breakdown data for a community
@@ -1330,6 +1353,7 @@ function exportToCSV(event) {
     }, 50); // End of setTimeout - small delay to prevent race condition
 }
 </script>
+{% endif %}
 {% endblock %}
 
 {% block extra_scripts %}

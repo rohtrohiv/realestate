@@ -43,3 +43,8 @@ node_modules/
 
 # JetBrains
 .idea/
+
+# secrets / runtime
+cert.crt
+cert.key
+nohup.out

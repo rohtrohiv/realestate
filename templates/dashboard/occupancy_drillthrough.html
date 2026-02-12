@@ -2,14 +2,33 @@
 {% load humanize %}
 {% block drillthrough_title %}Occupancy Drill-Through{% endblock %}
 
+{% block extra_drillthrough_styles %}
+  .metric-card .info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#127c8a;color:#fff;font-size:11px;font-weight:700;cursor:default;outline:none}
+.metric-card .info-tooltip{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);background:rgba(15,23,42,.82);color:#fff;padding:10px 14px;border-radius:6px;font-size:11px;line-height:1.45;max-width:360px;min-width:240px;box-shadow:0 6px 16px rgba(15,23,42,.2);opacity:0;pointer-events:none;transition:opacity .2s ease;z-index:20;white-space:normal;text-transform:none;text-align:left}
+.metric-card .info:hover .info-tooltip,.metric-card .info:focus .info-tooltip{opacity:1}
+.metric-card strong{font-size:28px;font-weight:600;color:#0f172a}
+.metric-card small{color:#6b7280}{% endblock %}
+
 {% block metric_cards %}
   <article class="metric-card">
-    <span>Unit Count</span>
+    <span class="label">
+      Unit Count
+      <span class="info" tabindex="0" aria-label="Distinct units after filters">
+        i
+        <span class="info-tooltip">Distinct units that match your filters and access, excluding Livcor investor properties.</span>
+      </span>
+    </span>
     <strong>{{ metrics.unit_count|default:'--'|intcomma }}</strong>
     <small>{{ metrics.unit_count|intcomma }} total units</small>
   </article>
   <article class="metric-card">
-    <span>Available as Of</span>
+    <span class="label">
+      Available as Of
+      <span class="info" tabindex="0" aria-label="Snapshot date">
+        i
+        <span class="info-tooltip">Latest available snapshot date for the filtered dataset; defaults to today when the source omits a date.</span>
+      </span>
+    </span>
     <strong>
       {% if metrics.available_as_of %}
         {{ metrics.available_as_of }}
@@ -20,17 +39,35 @@
     <small>Current snapshot date</small>
   </article>
   <article class="metric-card">
-    <span>Units Available</span>
+    <span class="label">
+      Units Available
+      <span class="info" tabindex="0" aria-label="Units marked not leased">
+        i
+        <span class="info-tooltip">Counts distinct units where the Leased/Not Leased column reports Not Leased after filters and access limits.</span>
+      </span>
+    </span>
     <strong>{{ metrics.units_available|default:'--' }}</strong>
     <small>Units available for lease</small>
   </article>
   <article class="metric-card">
-    <span>Average Vacant Days Units Not Ready</span>
+    <span class="label">
+      Average Vacant Days Units Not Ready
+      <span class="info" tabindex="0" aria-label="Average vacant days">
+        i
+        <span class="info-tooltip">Average days vacant for units flagged Not Ready within the filtered result set.</span>
+      </span>
+    </span>
     <strong>{{ metrics.avg_vacant_days|default:'--' }}</strong>
     <small>Avg days vacant</small>
   </article>
   <article class="metric-card">
-    <span>Vacant Units Ready > 30 days</span>
+    <span class="label">
+      Vacant Units Ready &gt; 30 days
+      <span class="info" tabindex="0" aria-label="Ready units older than 30 days">
+        i
+        <span class="info-tooltip">Number of vacant units with Ready status that have been on the market for more than 30 days.</span>
+      </span>
+    </span>
     <strong>{{ metrics.vacant_ready_30_days|default:'--' }}</strong>
     <small>Units ready over 30 days</small>
   </article>

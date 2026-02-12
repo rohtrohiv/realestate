@@ -39,8 +39,18 @@
 </article>
 {% endblock %}
 
+{% block metrics_section %}
+{% if no_property_access %}
+<section class="metrics-grid" style="margin-top:8px;">
+  <div class="empty-state" style="grid-column:1 / -1;">You do not have access to trade-out data for the selected communities.</div>
+</section>
+{% else %}
+{{ block.super }}
+{% endif %}
+{% endblock %}
+
 {% block charts_section %}
-{% if trade_out_chart_has_data %}
+{% if trade_out_chart_has_data and not no_property_access %}
 <section class="charts-grid">
   <article class="chart-card">
     <h3>TradeOut $</h3>
@@ -116,7 +126,7 @@ document.addEventListener('DOMContentLoaded', function() {
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
-{% if trade_out_chart_has_data %}
+{% if trade_out_chart_has_data and not no_property_access %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 let tradeOutChartInstance = null;
