@@ -20,8 +20,50 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.core.cache import cache
 from django.utils.safestring import mark_safe
+try:
+	from django_auth_adfs.backend import AdfsBaseBackend
+except ImportError:  # pragma: no cover - optional dependency
+	AdfsBaseBackend = None
 from .models import *  # noqa: F401,F403
 from .services import DashboardPageService
+
+GRAPH_GROUP_ENDPOINT = "https://graph.microsoft.com/v1.0/groups/{group_id}?$select=id,displayName"
+GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
+GRAPH_GROUP_CACHE_SECONDS = 3600
+
+
+def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache: bool = False) -> Dict[str, str]:
+	if not graph_token or not group_ids:
+		return {}
+	headers = {
+		"Authorization": f"Bearer {graph_token}",
+		"Accept": "application/json",
+	}
+	resolved: Dict[str, Optional[str]] = {}
+	for group_id in group_ids:
+		if not group_id:
+			continue
+		cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
+		if not skip_cache:
+			cached = cache.get(cache_key)
+			if cached is not None:
+				resolved[group_id] = cached
+				continue
+		url = GRAPH_GROUP_ENDPOINT.format(group_id=group_id)
+		try:
+			resp = requests.get(url, headers=headers, timeout=8)
+		except requests.RequestException as exc:
+			logger.warning("Graph lookup failed for %s due to network error: %s", group_id, exc)
+			continue
+		if resp.status_code == 200:
+			payload = resp.json()
+			display_name = payload.get("displayName")
+			resolved[group_id] = display_name
+			if not skip_cache:
+				cache.set(cache_key, display_name, GRAPH_GROUP_CACHE_SECONDS)
+		else:
+			logger.warning("Graph lookup failed for %s | status=%s | body=%s", group_id, resp.status_code, resp.text)
+	return {gid: name for gid, name in resolved.items() if name}
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +139,51 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     request.sso_claims = sso_claims
     request.sso_groups = sso_groups
     request.sso_profile = sso_profile
-    request.sso_group_names = {g: g for g in sso_groups}
+
+    group_display_names: Dict[str, str] = {}
+    session_group_names: Dict[str, str] = {}
+    if session:
+        session_group_names = session.get('sso_group_names') or {}
+        for group_id in sso_groups:
+            cached_name = session_group_names.get(group_id)
+            if cached_name:
+                group_display_names[group_id] = cached_name
+
+    session_tokens = session.get('sso_adfs') if session else {}
+    access_token = (session_tokens or {}).get('access_token')
+
+    unresolved_groups = [g for g in sso_groups if g and g not in group_display_names]
+    if refresh_graph:
+        unresolved_groups = [g for g in sso_groups if g]
+        group_display_names = {}
+
+    if AdfsBaseBackend and access_token and unresolved_groups:
+        try:
+            backend = AdfsBaseBackend()
+            graph_token = backend.get_obo_access_token(access_token)
+            if graph_token:
+                resolved = _fetch_graph_group_names(graph_token, unresolved_groups, skip_cache=refresh_graph)
+                if resolved:
+                    print(f"Resolved group names for user {getattr(request, 'user', None)}: {resolved}")
+                    logger.info("Resolved %s group display names via Microsoft Graph", len(resolved))
+                    group_display_names.update(resolved)
+        except PermissionDenied:
+            logger.warning(
+                "Graph access denied for user %s when resolving groups",
+                getattr(getattr(request, 'user', None), 'username', None),
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error resolving Graph group names for user %s",
+                getattr(getattr(request, 'user', None), 'username', None),
+            )
+
+    if session is not None:
+        combined_group_names = dict(session_group_names)
+        combined_group_names.update(group_display_names)
+        session['sso_group_names'] = combined_group_names
+
+    request.sso_group_names = {g: group_display_names.get(g) or g for g in sso_groups}
 
     return {
         'profile': sso_profile,
@@ -148,7 +234,8 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	if request is None:
 		return [], []
 
-	_resolve_sso_context(request)
+	if not getattr(request, 'sso_profile', None):
+		_resolve_sso_context(request)
 
 	profile = getattr(request, 'sso_profile', {}) or {}
 	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
@@ -236,16 +323,18 @@ def sso_login(request):
 @login_required
 def financial_reporting(request):
 	"""Financial reporting page with expandable P&L breakdown.
-	
+    
 	Displays financial data by community with period comparison,
 	expandable categories, and filtering capabilities.
-	Fetches data from web_ai.card_drillthrough materialized view.
+	Fetches data from the FinanceKpiScorecard materialized view.
 	"""
-	from django.db.models import Sum, Count, Q, Max
-	from dashboard.models import CardDrillthrough
-	from datetime import datetime, timedelta
-	from decimal import Decimal
+	from django.db.models import Q, Max
+	from dashboard.models import FinanceKpiScorecard
+	from datetime import datetime, date
+	from django.core.serializers.json import DjangoJSONEncoder
 	from dateutil.relativedelta import relativedelta
+	import calendar
+	import json
 
 	_apply_sso_context({}, request)
 	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
@@ -275,12 +364,20 @@ def financial_reporting(request):
 		if allowed_numbers:
 			property_conditions |= Q(property_id__in=allowed_numbers)
 		if allowed_names:
-			property_conditions |= Q(property_name__in=allowed_names)
+			name_clauses = Q()
+			for raw_name in allowed_names:
+				name = (raw_name or '').strip()
+				if not name:
+					continue
+				name_clauses |= Q(community__iexact=name)
+				name_clauses |= Q(community__iendswith=name)
+			if name_clauses:
+				property_conditions |= name_clauses
 		if property_conditions:
 			return qs.filter(property_conditions)
 		return qs.none()
 
-	base_qs = apply_property_security(CardDrillthrough.objects.all())
+	base_qs = apply_property_security(FinanceKpiScorecard.objects.all())
 	
 	# Get filter parameters from request (support multi-select)
 	investor_filter = request.GET.getlist('investor') if request.GET.getlist('investor') else None
@@ -300,13 +397,10 @@ def financial_reporting(request):
 	# Get latest available date from database (needed for month options)
 	latest_date = base_qs.aggregate(Max('month_end_date'))['month_end_date__max']
 	
-	# If no periods specified, default to one month before current
+	# If no periods specified, default to the latest month with data
 	if not selected_months and not selected_years and not selected_quarters:
 		if latest_date:
-			# Use one month before the CURRENT date (not the latest date in DB)
-			current_date = datetime.now()
-			default_date = current_date - relativedelta(months=1)
-			selected_months = [default_date.strftime('%b-%Y')]
+			selected_months = [latest_date.strftime('%b-%Y')]
 	
 	# Parse selected periods into target dates for multi-period comparison
 	target_dates = []
@@ -324,21 +418,6 @@ def financial_reporting(request):
 				label = datetime(target_year, month, 1).strftime('%b-%Y')
 				target_dates.append({'year': target_year, 'month': month, 'label': label})
 				period_labels.append(label)
-
-	previous_period_info = None
-	if target_dates and period_labels:
-		first_target = target_dates[0]
-		first_date = datetime(first_target['year'], first_target['month'], 1)
-		prev_date = first_date - relativedelta(months=1)
-		prev_label = prev_date.strftime('%b-%Y')
-		
-		# Only fetch previous period if it's not already selected
-		if prev_label not in period_labels:
-			previous_period_info = {
-				'year': prev_date.year,
-				'month': prev_date.month,
-				'label': f"_prev_{prev_label}"  # Internal label
-			}
 
 	# Handle explicit month selections (e.g., 'Jan-2026') — add to target dates
 	if selected_months:
@@ -370,347 +449,126 @@ def financial_reporting(request):
 			else:
 				print(f"financial_reporting: failed parsing quarter '{q}'")
 
-	# If previous_period_info wasn't set earlier (because months/quarters were added), compute it now
-	if not previous_period_info and target_dates and period_labels:
-		first_target = target_dates[0]
-		first_date = datetime(first_target['year'], first_target['month'], 1)
-		prev_date = first_date - relativedelta(months=1)
-		prev_label = prev_date.strftime('%b-%Y')
-		previous_period_info = {
-			'year': prev_date.year,
-			'month': prev_date.month,
-			'label': f"_prev_{prev_label}"
-		}
-
 	# Debug: show selected periods and parsed targets
 	print(f"financial_reporting: selected_months={selected_months}, selected_years={selected_years}, selected_quarters={selected_quarters}")
-	print(f"financial_reporting: period_labels={period_labels}, target_dates={target_dates}, previous_period_info={previous_period_info}")
+	print(f"financial_reporting: period_labels={period_labels}, target_dates={target_dates}")
 	
-	# Build optimized query with select_related to reduce database hits
+	# Build optimized query for scorecard data
 	queryset = base_qs
-	
-	# Apply period filter (support multiple periods with OR, plus previous period for variance)
+
+	period_pairs = []
+	period_lookup = {}
 	if target_dates:
-		period_queries = []
 		for target_date in target_dates:
-			period_queries.append(
-				Q(month_end_date__year=target_date['year'], month_end_date__month=target_date['month'])
-			)
-		# Add previous period for variance calculation
-		if previous_period_info:
-			period_queries.append(
-				Q(month_end_date__year=previous_period_info['year'], month_end_date__month=previous_period_info['month'])
-			)
-		# Combine with OR
-		if period_queries:
-			period_q = period_queries[0]
-			for pq in period_queries[1:]:
-				period_q |= pq
-			queryset = queryset.filter(period_q)
-	
+			try:
+				last_day = calendar.monthrange(target_date['year'], target_date['month'])[1]
+				target_dt = date(target_date['year'], target_date['month'], last_day)
+			except Exception:
+				continue
+			label = target_date['label']
+			if label not in period_lookup:
+				period_lookup[label] = target_dt
+				period_pairs.append((label, target_dt))
+
+	if not period_pairs and latest_date:
+		fallback_label = latest_date.strftime('%b-%Y')
+		period_lookup[fallback_label] = latest_date
+		period_pairs.append((fallback_label, latest_date))
+
+	if period_pairs:
+		period_labels = [label for label, _ in period_pairs]
+		selected_dates = [dt for _, dt in period_pairs]
+		queryset = queryset.filter(month_end_date__in=selected_dates)
+	else:
+		queryset = queryset.none()
+
 	# Apply other filters
 	if investor_filter:
 		queryset = queryset.filter(investor__in=investor_filter)
 	if regional_manager_filter:
 		queryset = queryset.filter(regional_area_manager__in=regional_manager_filter)
 	if community_filter:
-		queryset = queryset.filter(property_name__in=community_filter)
-	
-	# Fetch all data in one query - optimized for production
-	# Using values() is much faster than model instances
-	all_records = list(queryset.values(
-		'community', 'property_name', 'total_units', 'month_end_date',
-		'category_name', 'parent_category_name', 'sub_category_name', 'sub_sub_category_name',
-		'income_values', 'income_values_per_unit_all'
-	))
-	# Debug: log number of fetched records
-	print(f"financial_reporting: fetched {len(all_records)} records from CardDrillthrough")
-	
-	# Group by community and period in Python
+		queryset = queryset.filter(community__in=community_filter)
+
+	values_fields = [
+		'property_id', 'community', 'month_end_date', 'actual',
+		'sum_income_value_per_unit', 'period_pct_month', 'period_pct_quarter', 'period_pct_year'
+	]
+
+	all_records = list(queryset.values(*values_fields))
+	print(f"financial_reporting: fetched {len(all_records)} records from FinanceKpiScorecard")
+
+	variance_field_map = {
+		'month': 'period_pct_month',
+		'quarter': 'period_pct_quarter',
+		'year': 'period_pct_year'
+	}
+	variance_field = variance_field_map.get(period_mode, 'period_pct_month')
+
 	community_map = {}
-	
 	for record in all_records:
-		community_key = record['community']
-		if not community_key:
+		community_label = (record.get('community') or '').strip()
+		property_id = record.get('property_id')
+		map_key = property_id or community_label
+		if not map_key:
 			continue
-		
-		# Determine period label for this record
-		record_date = record['month_end_date']
-		record_period = None
-		
-		# Check if this is one of the target dates
-		for target_date in target_dates:
-			if record_date.year == target_date['year'] and record_date.month == target_date['month']:
-				record_period = target_date['label']
+
+		record_date = record.get('month_end_date')
+		if hasattr(record_date, 'date'):
+			record_date_cmp = record_date.date()
+		else:
+			record_date_cmp = record_date
+		period_label = None
+		for label, period_dt in period_pairs:
+			if record_date_cmp == period_dt:
+				period_label = label
 				break
-		
-		# Check if this is the previous period for variance calculation
-		if not record_period and previous_period_info:
-			if record_date.year == previous_period_info['year'] and record_date.month == previous_period_info['month']:
-				record_period = previous_period_info['label']
-		
-		if not record_period:
+		if not period_label:
 			continue
-		
-		# Initialize community if not exists
-		if community_key not in community_map:
-			community_map[community_key] = {
-				'name': record['property_name'] or community_key,
-				'units': record['total_units'] or 1,
-				'periods': {}
-			}
-		
-		# Initialize period if not exists
-		if record_period not in community_map[community_key]['periods']:
-			community_map[community_key]['periods'][record_period] = {
-				'total_actual': Decimal('0'),
-				'breakdown': {}
-			}
-		
-		# Parse income values
-		income_val = record['income_values']
-		if income_val is not None:
-			if isinstance(income_val, str):
-				income_val = Decimal(income_val.replace('$', '').replace(',', '').replace('(', '-').replace(')', ''))
-			else:
-				income_val = Decimal(str(income_val))
-		else:
-			income_val = Decimal('0')
-		
-		per_unit_val = record['income_values_per_unit_all']
-		if per_unit_val is not None:
-			if isinstance(per_unit_val, str):
-				per_unit_val = Decimal(per_unit_val.replace('$', '').replace(',', '').replace('(', '-').replace(')', ''))
-			else:
-				per_unit_val = Decimal(str(per_unit_val))
-		else:
-			per_unit_val = Decimal('0')
-		
-		# Add to period total
-		community_map[community_key]['periods'][record_period]['total_actual'] += income_val
-		
-		# Build hierarchical structure: Parent > Sub > SubSub
-		parent = record['parent_category_name'] or 'Other'
-		sub = record['sub_category_name'] or 'Uncategorized'
-		sub_sub = record['sub_sub_category_name'] or record['category_name'] or 'Other'
-		
-		# Skip Capital Expenditures and certain categories
-		if parent in ['Capital Expenditures', 'Net Income', 'Net Operating Income']:
-			continue
-		
-		# Initialize parent category if not exists
-		if parent not in community_map[community_key]['periods'][record_period]['breakdown']:
-			community_map[community_key]['periods'][record_period]['breakdown'][parent] = {
-				'actual': Decimal('0'),
-				'sub_categories': {}
-			}
-		
-		# Add to parent total
-		community_map[community_key]['periods'][record_period]['breakdown'][parent]['actual'] += income_val
-		
-		# Initialize sub category if not exists
-		if sub not in community_map[community_key]['periods'][record_period]['breakdown'][parent]['sub_categories']:
-			community_map[community_key]['periods'][record_period]['breakdown'][parent]['sub_categories'][sub] = {
-				'actual': Decimal('0'),
-				'items': []
-			}
-		
-		# Add to sub category total
-		community_map[community_key]['periods'][record_period]['breakdown'][parent]['sub_categories'][sub]['actual'] += income_val
-		
-		# Add line item
-		community_map[community_key]['periods'][record_period]['breakdown'][parent]['sub_categories'][sub]['items'].append({
-			'name': sub_sub,
-			'actual': float(income_val),
-			'variance': 0.0,
-			'per_unit': float(per_unit_val) if per_unit_val else (float(income_val) / community_map[community_key]['units'] if community_map[community_key]['units'] else 0)
+
+		entry = community_map.setdefault(map_key, {
+			'name': community_label or (f"Property {property_id}" if property_id else 'Unknown Property'),
+			'periods': {}
 		})
-	
-	# Convert to list with multi-period structure
+
+		period_entry = entry['periods'].setdefault(period_label, {
+			'actual': 0.0,
+			'variance': 0.0,
+			'per_unit': 0.0,
+			'breakdown': None
+		})
+
+		actual_raw = record.get('actual')
+		per_unit_raw = record.get('sum_income_value_per_unit')
+		variance_raw = record.get(variance_field)
+
+		period_entry['actual'] = float(actual_raw) if actual_raw is not None else 0.0
+		period_entry['per_unit'] = float(per_unit_raw) if per_unit_raw is not None else 0.0
+		period_entry['variance'] = float(variance_raw) if variance_raw is not None else 0.0
+
 	community_data = []
-	for comm_key, comm_data in community_map.items():
-		# Build periods data first without variance
-		periods_data = {}
-		for period_label in period_labels:
-			if period_label in comm_data['periods']:
-				period_info = comm_data['periods'][period_label]
-				per_unit_total = float(period_info['total_actual']) / comm_data['units'] if comm_data['units'] else 0
-				
-				# Convert breakdown from dict to sorted list
-				breakdown_list = []
-				for parent_name, parent_data in sorted(period_info['breakdown'].items()):
-					parent_total = float(parent_data['actual'])
-					parent_per_unit = parent_total / comm_data['units'] if comm_data['units'] else 0
-					
-					# Build sub-categories
-					sub_categories_list = []
-					for sub_name, sub_data in sorted(parent_data['sub_categories'].items()):
-						sub_total = float(sub_data['actual'])
-						sub_per_unit = sub_total / comm_data['units'] if comm_data['units'] else 0
-						
-						# Build items with initial variance 0
-						items_list = []
-						for item in sub_data['items']:
-							items_list.append({
-								'name': item['name'],
-								'actual': item['actual'],
-								'per_unit': item['per_unit'],
-								'variance': 0.0
-							})
-						
-						sub_categories_list.append({
-							'name': sub_name,
-							'actual': sub_total,
-							'per_unit': sub_per_unit,
-							'variance': 0.0,
-							'items': sorted(items_list, key=lambda x: abs(x['actual']), reverse=True)[:10]
-						})
-					
-					breakdown_list.append({
-						'parent': parent_name,
-						'actual': parent_total,
-						'per_unit': parent_per_unit,
-						'variance': 0.0,
-						'sub_categories': sub_categories_list
-					})
-				
-				periods_data[period_label] = {
-					'actual': float(period_info['total_actual']),
-					'variance': 0.0,
-					'per_unit': per_unit_total,
-					'breakdown': breakdown_list
-				}
+	for entry in community_map.values():
+		ordered_periods = {}
+		for label in period_labels:
+			if label in entry['periods']:
+				ordered_periods[label] = entry['periods'][label]
 			else:
-				# No data for this period
-				periods_data[period_label] = {
+				ordered_periods[label] = {
 					'actual': 0.0,
 					'variance': 0.0,
 					'per_unit': 0.0,
-					'breakdown': []
+					'breakdown': None
 				}
-		
-		# Calculate variance for each period (compare to previous period in the list or DB previous)
-		for i in range(len(period_labels)):
-			current_period = period_labels[i]
-			previous_period = None
-			use_raw_prev_data = False
-			
-			if i > 0:
-				# Use previous period in the selected list
-				previous_period = period_labels[i - 1]
-			elif i == 0 and previous_period_info:
-				# For first period, use the period immediately before it from DB
-				previous_period = previous_period_info['label']
-				use_raw_prev_data = True
-			
-			if previous_period:
-				# Calculate top-level variance
-				current_actual = periods_data[current_period]['actual']
-				previous_actual = 0
-				
-				# Get previous period data
-				if use_raw_prev_data and previous_period in comm_data['periods']:
-					# Use raw data from community_map for DB-fetched previous period
-					prev_period_info = comm_data['periods'][previous_period]
-					previous_actual = float(prev_period_info['total_actual'])
-				elif previous_period in periods_data:
-					# Use data from periods_data for selected periods
-					previous_actual = periods_data[previous_period]['actual']
-				
-				if previous_actual != 0:
-					periods_data[current_period]['variance'] = round(((current_actual - previous_actual) / abs(previous_actual)) * 100, 1)
-				else:
-					periods_data[current_period]['variance'] = 0.0
-				
-				# Calculate breakdown variances
-				current_breakdown = {item['parent']: item for item in periods_data[current_period]['breakdown']}
-				previous_breakdown = {}
-				
-				# Get previous breakdown
-				if use_raw_prev_data and previous_period in comm_data['periods']:
-					# Build previous breakdown from raw data for DB-fetched previous period
-					prev_period_raw = comm_data['periods'][previous_period]
-					for parent_name, parent_data in prev_period_raw['breakdown'].items():
-						parent_total = float(parent_data['actual'])
-						parent_per_unit = parent_total / comm_data['units'] if comm_data['units'] else 0
-						
-						sub_categories_dict = {}
-						for sub_name, sub_data in parent_data['sub_categories'].items():
-							sub_total = float(sub_data['actual'])
-							sub_per_unit = sub_total / comm_data['units'] if comm_data['units'] else 0
-							
-							items_dict = {}
-							for item in sub_data['items']:
-								items_dict[item['name']] = {
-									'actual': item['actual'],
-									'per_unit': item['per_unit']
-								}
-							
-							sub_categories_dict[sub_name] = {
-								'actual': sub_total,
-								'per_unit': sub_per_unit,
-								'items': items_dict
-							}
-						
-						previous_breakdown[parent_name] = {
-							'actual': parent_total,
-							'per_unit': parent_per_unit,
-							'sub_categories': sub_categories_dict
-						}
-				elif previous_period in periods_data:
-					# Use data from periods_data for selected periods
-					previous_breakdown = {item['parent']: item for item in periods_data[previous_period]['breakdown']}
-				
-				for parent_name, parent_data in current_breakdown.items():
-					if parent_name in previous_breakdown:
-						prev_parent = previous_breakdown[parent_name]
-						if prev_parent['actual'] != 0:
-							parent_data['variance'] = round(((parent_data['actual'] - prev_parent['actual']) / abs(prev_parent['actual'])) * 100, 1)
-						
-						# Calculate sub-category variances
-						current_subs = {sub['name']: sub for sub in parent_data['sub_categories']}
-						
-						# Handle previous_subs as either dict or list
-						if isinstance(prev_parent['sub_categories'], dict):
-							previous_subs = prev_parent['sub_categories']
-						else:
-							previous_subs = {sub['name']: sub for sub in prev_parent['sub_categories']}
-						
-						for sub_name, sub_data in current_subs.items():
-							if sub_name in previous_subs:
-								prev_sub = previous_subs[sub_name]
-								if prev_sub['actual'] != 0:
-									sub_data['variance'] = round(((sub_data['actual'] - prev_sub['actual']) / abs(prev_sub['actual'])) * 100, 1)
-								
-								# Calculate item variances
-								current_items = {item['name']: item for item in sub_data['items']}
-								
-								# Handle previous items as either dict or list
-								if isinstance(prev_sub.get('items', {}), dict):
-									previous_items = prev_sub['items']
-								else:
-									previous_items = {item['name']: item for item in prev_sub.get('items', [])}
-								
-								for item_name, item_data in current_items.items():
-									if item_name in previous_items:
-										prev_item = previous_items[item_name]
-										prev_item_actual = prev_item.get('actual', prev_item) if isinstance(prev_item, dict) else prev_item
-										if isinstance(prev_item_actual, dict):
-											prev_item_actual = prev_item_actual.get('actual', 0)
-										if prev_item_actual != 0:
-											item_data['variance'] = round(((item_data['actual'] - prev_item_actual) / abs(prev_item_actual)) * 100, 1)
-		
 		community_data.append({
-			'name': comm_data['name'],
-			'units': comm_data['units'],
-			'periods': periods_data
+			'name': entry['name'],
+			'periods': ordered_periods
 		})
-	
-	# Sort by first period's actual amount descending
-	if period_labels:
-		community_data.sort(key=lambda x: abs(x['periods'][period_labels[0]]['actual']), reverse=True)
 
-	# Debug: log built community count
+	if period_labels:
+		first_label = period_labels[0]
+		community_data.sort(key=lambda item: abs(item['periods'].get(first_label, {}).get('actual', 0.0)), reverse=True)
+
+	community_data_json = json.dumps(community_data, cls=DjangoJSONEncoder)
 	print(f"financial_reporting: built community_data count={len(community_data)}")
 	
 	# Get filter options - Optimize with caching and limits
@@ -742,7 +600,7 @@ def financial_reporting(request):
 		cache_key = 'financial_reporting_communities'
 		communities_list = cache.get(cache_key) if use_cache else None
 		if communities_list is None:
-			communities_list = list(base_qs.values_list('property_name', flat=True).distinct().order_by('property_name')[:100])
+			communities_list = list(base_qs.values_list('community', flat=True).distinct().order_by('community')[:100])
 			communities_list = [comm for comm in communities_list if comm]
 			if use_cache:
 				cache.set(cache_key, communities_list, 3600)
@@ -800,8 +658,9 @@ def financial_reporting(request):
 
 	context = {
 		'page_title': 'Financial Reporting',
-		'communities': community_data,  # Show all communities
-		'total_communities': len(community_data),  # Total count for display
+		'communities': community_data,
+		'communities_json': community_data_json,
+		'total_communities': len(community_data),
 		'period_options': period_options,  # For year/quarter dropdowns
 		'month_options': month_options,  # Pre-formatted month options
 		'investors': investors,
@@ -814,7 +673,6 @@ def financial_reporting(request):
 		'selected_years': selected_years,  # Multi-select years
 		'selected_quarters': selected_quarters,  # Multi-select quarters
 		'period_mode': period_mode,
-		'total_communities': len(community_data),
 		'period_labels': period_labels,  # List of period labels for table headers (e.g., ['Q1-2025', 'Q2-2025'])
 		'period_indicator': period_indicator,
 		'period_indicator_title': period_indicator_title,

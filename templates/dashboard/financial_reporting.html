@@ -775,7 +775,7 @@
                     {% for period in period_labels %}
                     <td class="actual-amount">${{ community.periods|get_item:period|get_item:"actual"|floatformat:0|intcomma }}</td>
                     <td class="{% if community.periods|get_item:period|get_item:"variance" >= 0 %}variance-positive{% else %}variance-negative{% endif %}">
-                        {{ community.periods|get_item:period|get_item:"variance" }}%
+                        {{ community.periods|get_item:period|get_item:"variance"|floatformat:2 }} %
                     </td>
                     <td class="per-unit">${{ community.periods|get_item:period|get_item:"per_unit"|floatformat:0|intcomma }}</td>
                     {% endfor %}
@@ -800,7 +800,7 @@
 {% if not no_property_access %}
 <script>
 // Store breakdown data in JavaScript for lazy loading
-const communityBreakdownData = {{ communities|safe }};
+const communityBreakdownData = {{ communities_json|safe }};
 const periodLabels = {{ period_labels|safe }};
 
 // Load and render breakdown data for a community
