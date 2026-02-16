@@ -107,29 +107,29 @@
             /* Highlight numeric cells */
             #property-table tbody td:nth-child(7),
             #property-table tbody td:nth-child(8),
+            #property-table tbody td:nth-child(9),
             #property-table tbody td:nth-child(10),
             #property-table tbody td:nth-child(11),
             #property-table tbody td:nth-child(12),
             #property-table tbody td:nth-child(13),
-            #property-table tbody td:nth-child(14),
-            #property-table tbody td:nth-child(15) {
+            #property-table tbody td:nth-child(14) {
                 font-weight: 600;
                 color: #0E555A;
             }
             /* Currency values styling */
+            #property-table tbody td:nth-child(10),
             #property-table tbody td:nth-child(11),
-            #property-table tbody td:nth-child(12),
-            #property-table tbody td:nth-child(14) {
+            #property-table tbody td:nth-child(13) {
                 color: #059669;
                 font-family: 'Segoe UI', 'Roboto', monospace;
             }
             /* Occupancy percentage styling */
-            #property-table tbody td:nth-child(10) {
+            #property-table tbody td:nth-child(9) {
                 color: #C69A58;
                 font-weight: 700;
             }
             /* Delinquency percentage styling */
-            #property-table tbody td:nth-child(15) {
+            #property-table tbody td:nth-child(14) {
                 color: #DC2626;
                 font-weight: 700;
             }
@@ -156,8 +156,8 @@
                             <option value="property_name">📍 Property Name</option>
                             <option value="investor">💼 Investor</option>
                             <option value="regional_area_manager">👤 Regional Manager</option>
-                            <option value="regional_director">🎯 Regional Director</option>
-                            <option value="asst_manager">👥 Asst Manager</option>
+                            <option value="business_manager">🏢 Business Manager</option>
+                            <option value="regional_vp">🎯 Regional VP</option>
                         </select>
                         <button id="property-table-clear" style="padding:11px 18px;border-radius:10px;border:2px solid #E5E7EB;background:#ffffff;font-weight:600;color:#64748B;cursor:pointer;transition:all 0.2s;font-size:14px;white-space:nowrap;" onmouseover="this.style.background='#F3F4F6';this.style.borderColor='#0E555A'" onmouseout="this.style.background='#ffffff';this.style.borderColor='#E5E7EB'">
                             <svg style="display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:middle;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -196,18 +196,18 @@
                     <th data-sort-key="property_number" style="cursor:pointer;user-select:none;text-align:center;">Property #<span class="sort-indicator"></span></th>
                     <th data-sort-key="property_name" style="cursor:pointer;user-select:none;text-align:center;">Property Name<span class="sort-indicator"></span></th>
                     <th data-sort-key="investor" style="cursor:pointer;user-select:none;text-align:center;">Investor<span class="sort-indicator"></span></th>
+                    <th data-sort-key="regional_vp" style="cursor:pointer;user-select:none;text-align:center;">Regional VP<span class="sort-indicator"></span></th>
                     <th data-sort-key="regional_area_manager" style="cursor:pointer;user-select:none;text-align:center;">Regional Mgr<span class="sort-indicator"></span></th>
-                    <th data-sort-key="regional_director" style="cursor:pointer;user-select:none;text-align:center;">Regional Dir<span class="sort-indicator"></span></th>
-                    <th data-sort-key="asst_manager" style="cursor:pointer;user-select:none;text-align:center;">Asst Mgr<span class="sort-indicator"></span></th>
+                    <th data-sort-key="business_manager" style="cursor:pointer;user-select:none;text-align:center;">Business Mgr<span class="sort-indicator"></span></th>
                     <th data-sort-key="total_units" style="cursor:pointer;user-select:none;text-align:center;">Total Units<span class="sort-indicator"></span></th>
                     <th data-sort-key="occupied_units" style="cursor:pointer;user-select:none;text-align:center;">Occupied<span class="sort-indicator"></span></th>
-                    <th data-sort-key="latest_snapshot_date" style="cursor:pointer;user-select:none;text-align:center;">Period<span class="sort-indicator"></span></th>
                     <th data-sort-key="occupancy_pct" style="cursor:pointer;user-select:none;text-align:center;">Occupancy %<span class="sort-indicator"></span></th>
-                    <th data-sort-key="effective_rent" style="cursor:pointer;user-select:none;text-align:center;">Effective Rent<span class="sort-indicator"></span></th>
                     <th data-sort-key="market_rent" style="cursor:pointer;user-select:none;text-align:center;">Market Rent<span class="sort-indicator"></span></th>
+                    <th data-sort-key="effective_rent" style="cursor:pointer;user-select:none;text-align:center;">Effective Rent<span class="sort-indicator"></span></th>
                     <th data-sort-key="total_move_outs" style="cursor:pointer;user-select:none;text-align:center;">Move Outs<span class="sort-indicator"></span></th>
                     <th data-sort-key="avg_amount_per_sqft" style="cursor:pointer;user-select:none;text-align:center;">Avg $/sqft<span class="sort-indicator"></span></th>
                     <th data-sort-key="delinquency" style="cursor:pointer;user-select:none;text-align:center;">Delinquency %<span class="sort-indicator"></span></th>
+                    <th data-sort-key="latest_snapshot_date" style="cursor:pointer;user-select:none;text-align:center;">Period<span class="sort-indicator"></span></th>
                 </tr>
             </thead>
             <tbody id="property-table-body">
@@ -315,27 +315,28 @@
                     const latest = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
                     const occ = (r.occupancy_pct !== undefined && r.occupancy_pct !== null) ? Number(r.occupancy_pct).toFixed(1) : (r.percentage_occupacy !== undefined ? Number(r.percentage_occupacy).toFixed(1) : '');
                     const occUnits = r.occupied_units ? (Number.isInteger(r.occupied_units) ? r.occupied_units : Number(r.occupied_units).toFixed(1)) : '';
-                    const eff = (r.effective_rent!==null && r.effective_rent!==undefined && r.effective_rent!=='') ? ('$'+Number(r.effective_rent).toLocaleString()) : '-';
-                    const mkt = (r.market_rent!==null && r.market_rent!==undefined && r.market_rent!=='') ? ('$'+Number(r.market_rent).toLocaleString()) : '-';
+                    const mkt = formatCurrency(r.market_rent) || '-';
+                    const eff = formatCurrency(r.effective_rent) || '-';
                     const mo = (r.total_move_outs!==null && r.total_move_outs!==undefined) ? r.total_move_outs : '-';
                     const sqft = (r.avg_amount_per_sqft!==null && r.avg_amount_per_sqft!==undefined && r.avg_amount_per_sqft!=='') ? ('$'+Number(r.avg_amount_per_sqft).toFixed(2)) : '-';
                     const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? Number(r.delinquency).toFixed(3) + '%' : '-';
+                    const regionalVp = r.regional_vp || r.regional_director || '';
                     return `<tr>
                         <td style="padding:14px 12px;font-weight:600;">${r.property_number || ''}</td>
                         <td style="padding:14px 12px;text-align:left;font-weight:600;color:#0B3A3F;">${r.property_name || ''}</td>
                         <td style="padding:14px 12px;">${r.investor || ''}</td>
                         <td style="padding:14px 12px;">${r.regional_area_manager || ''}</td>
-                        <td style="padding:14px 12px;">${r.regional_director || ''}</td>
-                        <td style="padding:14px 12px;">${r.asst_manager || ''}</td>
+                        <td style="padding:14px 12px;">${r.business_manager || ''}</td>
+                        <td style="padding:14px 12px;">${regionalVp}</td>
                         <td style="padding:14px 12px;">${r.total_units || ''}</td>
                         <td style="padding:14px 12px;">${occUnits}</td>
-                        <td style="padding:14px 12px;font-size:12px;color:#64748B;">${latest || ''}</td>
                         <td style="padding:14px 12px;">${occ ? occ + '%' : ''}</td>
-                        <td style="padding:14px 12px;">${eff}</td>
                         <td style="padding:14px 12px;">${mkt}</td>
+                        <td style="padding:14px 12px;">${eff}</td>
                         <td style="padding:14px 12px;">${mo}</td>
                         <td style="padding:14px 12px;">${sqft}</td>
                         <td style="padding:14px 12px;">${delinq}</td>
+                        <td style="padding:14px 12px;font-size:12px;color:#64748B;">${latest || ''}</td>
                     </tr>`;
                 }).join('\n');
                 tbody.innerHTML = rowsHtml;
@@ -390,7 +391,10 @@
                 if (!q){ filtered = fullData.slice(); currentPage = 1; renderTable(); return; }
                 filtered = fullData.filter(r => {
                     if (col === 'all'){
-                        return ['property_number','property_name','investor','regional_area_manager','regional_director','asst_manager'].some(k=> (r[k]||'').toString().toLowerCase().includes(q));
+                        return ['property_number','property_name','investor','regional_area_manager','business_manager','regional_vp','regional_director'].some(k=> (r[k]||'').toString().toLowerCase().includes(q));
+                    }
+                    if (col === 'regional_vp'){
+                        return ((r.regional_vp || r.regional_director || '')).toString().toLowerCase().includes(q);
                     }
                     return (r[col]||'').toString().toLowerCase().includes(q);
                 });
@@ -415,7 +419,11 @@
 
             function formatCurrency(n){
                 if (n === null || n === undefined || n === '') return '';
-                try{ return '$' + Number(n).toLocaleString(); }catch(e){ return String(n); }
+                try{
+                    const num = Number(n);
+                    if (Number.isNaN(num)) return '';
+                    return '$' + num.toLocaleString(undefined, {maximumFractionDigits: 0, minimumFractionDigits: 0});
+                }catch(e){ return String(n); }
             }
 
             function formatOccupancy(n){
@@ -428,37 +436,40 @@
                 try{ const loadingOverlay = document.getElementById('loadingOverlay'); if(loadingOverlay) loadingOverlay.style.display = 'none'; }catch(e){}
                 // columns in desired order
                 const headers = [
-                    'Property Number','Property Name','Investor','Regional Manager','Regional Director','Asst Manager',
-                    'Total Units','Occupied Units','Period/Snapshot','Occupancy %','Effective Rent','Market Rent','Move Outs','Avg $/sqft','Delinquency %'
+                    'Property Number','Property Name','Investor','Regional Manager','Business Manager','Regional VP',
+                    'Total Units','Occupied Units','Occupancy %','Market Rent','Effective Rent','Move Outs','Avg $/sqft','Delinquency %','Period/Snapshot'
                 ];
                 const rows = [headers.map(escapeCsv).join(',')];
                 const data = filtered.slice();
                 data.forEach(r => {
                     // Use period_label if available (for aggregated monthly data), otherwise use snapshot date
                     const latest = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
-                    const occ = (r.occupancy_pct !== undefined && r.occupancy_pct !== null) ? Number(r.occupancy_pct).toFixed(1) : (r.percentage_occupacy !== undefined ? Number(r.percentage_occupacy).toFixed(1) : '');
+                    const occ = (r.occupancy_pct !== undefined && r.occupancy_pct !== null)
+                        ? formatOccupancy(r.occupancy_pct)
+                        : (r.percentage_occupacy !== undefined ? formatOccupancy(r.percentage_occupacy) : '');
                     const occUnits = r.occupied_units ? (Number.isInteger(r.occupied_units) ? r.occupied_units : Number(r.occupied_units).toFixed(1)) : '';
                     const eff = (r.effective_rent!==null && r.effective_rent!==undefined && r.effective_rent!=='') ? formatCurrency(r.effective_rent) : '';
                     const mkt = (r.market_rent!==null && r.market_rent!==undefined && r.market_rent!=='') ? formatCurrency(r.market_rent) : '';
                     const mo = (r.total_move_outs!==null && r.total_move_outs!==undefined) ? r.total_move_outs : '';
                     const sqft = (r.avg_amount_per_sqft!==null && r.avg_amount_per_sqft!==undefined && r.avg_amount_per_sqft!=='') ? ('$'+Number(r.avg_amount_per_sqft).toFixed(2)) : '';
-                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? Number(r.delinquency).toFixed(3) : '';
+                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? Number(r.delinquency).toFixed(3) + '%' : '';
+                    const regionalVp = r.regional_vp || r.regional_director || '';
                     const row = [
                         r.property_number || '',
                         r.property_name || '',
                         r.investor || '',
                         r.regional_area_manager || '',
-                        r.regional_director || '',
-                        r.asst_manager || '',
+                        r.business_manager || '',
+                        regionalVp,
                         r.total_units || '',
                         occUnits,
-                        latest || '',
                         occ || '',
-                        eff || '',
                         mkt || '',
+                        eff || '',
                         mo || '',
                         sqft || '',
-                        delinq || ''
+                        delinq || '',
+                        latest || ''
                     ];
                     rows.push(row.map(escapeCsv).join(','));
                 });

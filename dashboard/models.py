@@ -22,6 +22,7 @@ class OlympusLeaseTrendAnalysis(models.Model):
 	investor = models.CharField(max_length=100, blank=True, null=True)
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
 	regional_director = models.CharField(max_length=100, blank=True, null=True)
+	business_manager = models.CharField(max_length=100, blank=True, null=True)
 	senior_regional = models.CharField(max_length=100, blank=True, null=True)
 	asst_manager = models.CharField(max_length=100, blank=True, null=True)
 	total_units = models.IntegerField(blank=True, null=True)
@@ -77,6 +78,7 @@ class LeaseTrendSummary(models.Model):
 	investor = models.CharField(max_length=255, blank=True, null=True)
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
 	regional_director = models.CharField(max_length=100, blank=True, null=True)
+	business_manager = models.CharField(max_length=100, blank=True, null=True)
 	asst_manager = models.CharField(max_length=100, blank=True, null=True)
 
 	class Meta:
