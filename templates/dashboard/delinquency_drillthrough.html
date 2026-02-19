@@ -1,15 +1,16 @@
 {% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
 {% block drillthrough_title %}Delinquency Drill-Through{% endblock %}
 
 {% block metric_cards %}
 <article class="metric-card">
   <span>Total Delinquent</span>
-  <strong>${{ metrics.total_delinquent|floatformat:2|default:'0.00' }}</strong>
+  <strong>${{ metrics.total_delinquent|default_if_none:0|floatformat:2|intcomma }}</strong>
   <small>Sum of all delinquent amounts</small>
 </article>
 <article class="metric-card">
   <span>Total Prepaid</span>
-  <strong>${{ metrics.total_prepaid|floatformat:2|default:'0.00' }}</strong>
+  <strong>${{ metrics.total_prepaid|default_if_none:0|floatformat:2|intcomma }}</strong>
   <small>Sum of prepaid amounts</small>
 </article>
 <article class="metric-card">
@@ -23,6 +24,47 @@
   </strong>
   <small>Current snapshot date</small>
 </article>
+{% endblock %}
+
+{% block extra_drillthrough_styles %}
+<style>
+#delinquencyTableCard header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.table-card .table-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;margin-left:auto;justify-content:flex-end}
+.table-card .table-search{position:relative;flex:1 1 260px;max-width:360px}
+.table-card .table-search input{width:100%;padding:10px 12px 10px 34px;border:1px solid #d7dde5;border-radius:10px;font-size:13px;background:#fff;transition:border-color .2s ease}
+.table-card .table-search input:focus{outline:none;border-color:#127c8a;box-shadow:0 0 0 2px rgba(18,124,138,.12)}
+.table-card .table-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:#64748b}
+.table-hint{font-size:12px;color:#64748b;margin:12px 24px 0 24px}
+.delinquency-table{width:100%}
+.delinquency-table thead th{cursor:pointer;user-select:none;position:relative}
+.delinquency-table thead th .sort-icon{margin-left:6px;font-size:10px;color:#94a3b8;transition:transform .2s ease,color .2s ease}
+.delinquency-table thead th.sorted-asc .sort-icon{transform:rotate(180deg);color:#0f172a}
+.delinquency-table thead th.sorted-desc .sort-icon{transform:rotate(0deg);color:#0f172a}
+.delinquency-table tbody td{vertical-align:middle}
+.delinquency-table thead th.numeric{text-align:center}
+.delinquency-table tbody td.numeric{text-align:center}
+.expand-btn{border:none;background:none;color:#0f172a;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:6px;border-radius:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
+.expand-btn:hover{background:#eef6fb;color:#0f172a}
+.expand-btn .chevron{transition:transform .2s ease}
+.group-row{background:#fff}
+.detail-row td{background:#f8fafc}
+.detail-wrapper{padding:12px 10px}
+.detail-wrapper table{width:100%;border-collapse:collapse;font-size:12px}
+.detail-wrapper th{background:#e2e8f0;color:#0f172a;text-align:left;padding:8px;border-bottom:1px solid #cbd5f5;font-weight:600}
+.detail-wrapper td{padding:8px;border-bottom:1px solid #e2e8f0}
+.detail-wrapper td.numeric{text-align:right}
+.detail-wrapper tr:last-child td{border-bottom:none}
+.detail-wrapper .subhead{font-size:12px;font-weight:600;color:#0f172a;margin-bottom:8px}
+.empty-state{font-size:13px;color:#475569}
+.table-card footer .pager a.disabled{background:rgba(18,124,138,.05);color:rgba(100,116,139,.8);border-color:rgba(148,163,184,.5);pointer-events:none;cursor:not-allowed}
+@media (max-width:768px){
+  #delinquencyTableCard header{flex-direction:column;align-items:flex-start}
+  .table-card .table-tools{width:100%;margin-left:0;justify-content:flex-start}
+  .table-card .table-search{width:100%;max-width:none}
+  .delinquency-table thead th{font-size:11px;padding:10px}
+  .detail-wrapper table{font-size:11px;min-width:640px}
+}
+</style>
 {% endblock %}
 {% block charts_section %}
 {% if chart_data %}
@@ -41,6 +83,68 @@
   </article>
 </section>
 {% endif %}
+{% endblock %}
+
+{% block data_table %}
+<section class="table-card" id="delinquencyTableCard">
+  <header>
+    <div class="header-left">
+      <div>Resident Delinquency Details</div>
+      <span id="delinquencyTableSummary">
+        {{ delinquency_group_count|default:0 }} residents | {{ delinquency_entry_count|default:0 }} records
+      </span>
+    </div>
+    <div class="table-tools">
+      {% if export_url %}
+        <a class="export-link" href="{{ export_url }}">Download CSV</a>
+      {% endif %}
+      <div class="table-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="search" id="delinquencySearchInput" placeholder="Search residents, properties, codes, or notes" aria-label="Search delinquency table">
+      </div>
+    </div>
+  </header>
+  <div class="table-hint">Click a resident to expand and review the full delinquency breakdown.</div>
+  <footer id="delinquencyPagerTop" style="display:none;border-bottom:1px solid #e5e9f0;border-top:none;">
+    <span id="delinquencyPagerTopSummary">Showing 0 to 0 of 0 residents</span>
+    <div class="pager">
+      <a href="#" data-action="prev" aria-label="Previous page">‹ Previous</a>
+      <span class="page-indicator" id="delinquencyPaginationLabelTop">Page 1 of 1</span>
+      <a href="#" data-action="next" aria-label="Next page">Next ›</a>
+    </div>
+  </footer>
+  <div class="table-scroll">
+    {% if delinquency_group_columns %}
+      <table class="delinquency-table" id="delinquencyTable">
+        <thead>
+          <tr>
+            {% for col in delinquency_group_columns %}
+              <th scope="col" data-sort="{{ col.key }}"{% if col.numeric %} class="numeric"{% endif %}>
+                {{ col.label }}
+                <span class="sort-icon" aria-hidden="true">&#9662;</span>
+              </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div class="empty-state" id="delinquencyTableEmpty" style="display:none;margin:16px;">No delinquent residents match your filters.</div>
+    {% else %}
+      <div class="empty-state" style="margin:16px;">No delinquent residents were returned for the selected filters.</div>
+    {% endif %}
+  </div>
+  <footer id="delinquencyPagerBottom" style="display:none;">
+    <span id="delinquencyPagerBottomSummary">Showing 0 to 0 of 0 residents</span>
+    <div class="pager">
+      <a href="#" data-action="prev" aria-label="Previous page">‹ Previous</a>
+      <span class="page-indicator" id="delinquencyPaginationLabelBottom">Page 1 of 1</span>
+      <a href="#" data-action="next" aria-label="Next page">Next ›</a>
+    </div>
+  </footer>
+</section>
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
@@ -195,4 +299,283 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 {% endif %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  const groupData = JSON.parse('{{ delinquency_groups_json|default:"[]"|escapejs }}');
+  const groupColumns = JSON.parse('{{ delinquency_group_columns_json|default:"[]"|escapejs }}');
+  const detailColumns = JSON.parse('{{ delinquency_detail_columns_json|default:"[]"|escapejs }}');
+
+  const table = document.getElementById('delinquencyTable');
+  if(!table || !Array.isArray(groupData) || !groupData.length){
+    const emptyEl = document.getElementById('delinquencyTableEmpty');
+    if(emptyEl){ emptyEl.style.display = 'block'; }
+    if(table){ table.style.display = 'none'; }
+    return;
+  }
+
+  const tbody = table.querySelector('tbody');
+  const searchInput = document.getElementById('delinquencySearchInput');
+  const summaryEl = document.getElementById('delinquencyTableSummary');
+  const emptyState = document.getElementById('delinquencyTableEmpty');
+  const pagerTop = document.getElementById('delinquencyPagerTop');
+  const pagerBottom = document.getElementById('delinquencyPagerBottom');
+  const summaryTop = document.getElementById('delinquencyPagerTopSummary');
+  const summaryBottom = document.getElementById('delinquencyPagerBottomSummary');
+  const labelTop = document.getElementById('delinquencyPaginationLabelTop');
+  const labelBottom = document.getElementById('delinquencyPaginationLabelBottom');
+  const prevTopLink = pagerTop ? pagerTop.querySelector('a[data-action="prev"]') : null;
+  const nextTopLink = pagerTop ? pagerTop.querySelector('a[data-action="next"]') : null;
+  const prevBottomLink = pagerBottom ? pagerBottom.querySelector('a[data-action="prev"]') : null;
+  const nextBottomLink = pagerBottom ? pagerBottom.querySelector('a[data-action="next"]') : null;
+  const pagerLinks = [prevTopLink, nextTopLink, prevBottomLink, nextBottomLink].filter(Boolean);
+
+  const currencyKeys = new Set(['total_delinquent','total_prepaid','days_0_30','days_30_60','days_60_90','days_90_plus','late_nsf_value','prorate_credits','deposits_held','outstanding_deposit']);
+  const numberFormatter = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const currencyFormatter = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:2});
+
+  const headerCells = Array.from(table.querySelectorAll('thead th'));
+  let currentSort = { key: 'total_delinquent', direction: 'desc' };
+  let filteredData = [...groupData];
+  let currentPage = 1;
+  const pageSize = 25;
+
+  const getSortValue = (row, key) => {
+    if(currencyKeys.has(key)){
+      return Number(row[key]) || 0;
+    }
+    return (row[key] || '').toString().toLowerCase();
+  };
+
+  const formatValue = (key, value) => {
+    if(value === null || value === undefined || value === ''){
+      return '--';
+    }
+    if(currencyKeys.has(key)){
+      return currencyFormatter.format(Number(value) || 0);
+    }
+    if(typeof value === 'number'){
+      return numberFormatter.format(value);
+    }
+    return value;
+  };
+
+  const buildDetailTable = (group) => {
+    if(!detailColumns.length){
+      return '<p class="subhead">No additional detail available for this resident.</p>';
+    }
+    const rows = group.detail_rows || [];
+    let html = '<div class="detail-wrapper">';
+    html += '<div class="subhead">' + rows.length + ' record' + (rows.length === 1 ? '' : 's') + ' for ' + (group.resident || '--') + '</div>';
+    html += '<table class="detail-table"><thead><tr>';
+    detailColumns.forEach(col => {
+      const numericClass = currencyKeys.has(col.key) ? ' class="numeric"' : '';
+      html += '<th scope="col"' + numericClass + '>' + col.label + '</th>';
+    });
+    html += '</tr></thead><tbody>';
+    rows.forEach(record => {
+      html += '<tr>';
+      detailColumns.forEach(col => {
+        const raw = record[col.key];
+        const display = formatValue(col.key, raw);
+        const numericClass = currencyKeys.has(col.key) ? ' class="numeric"' : '';
+        html += '<td' + numericClass + '>' + display + '</td>';
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    return html;
+  };
+
+  const renderHeaderState = () => {
+    headerCells.forEach(cell => {
+      cell.classList.remove('sorted-asc','sorted-desc');
+      if(cell.dataset.sort === currentSort.key){
+        cell.classList.add(currentSort.direction === 'asc' ? 'sorted-asc' : 'sorted-desc');
+      }
+    });
+  };
+
+  const renderTable = (data) => {
+    tbody.innerHTML = '';
+    data.forEach(group => {
+      const groupRow = document.createElement('tr');
+      groupRow.className = 'group-row';
+      groupColumns.forEach((col, idx) => {
+        const td = document.createElement('td');
+        if(col.numeric){ td.classList.add('numeric'); }
+        if(idx === 0){
+          td.innerHTML = '<button class="expand-btn" type="button" aria-expanded="false" data-target="' + group.id + '"><span class="chevron">&#9656;</span></button><span>' + (group[col.key] || '--') + '</span>';
+        }else{
+          td.textContent = formatValue(col.key, group[col.key]);
+        }
+        groupRow.appendChild(td);
+      });
+      tbody.appendChild(groupRow);
+
+      const detailRow = document.createElement('tr');
+      detailRow.className = 'detail-row';
+      detailRow.dataset.group = group.id;
+      detailRow.hidden = true;
+      const detailCell = document.createElement('td');
+      detailCell.colSpan = groupColumns.length;
+      detailCell.innerHTML = buildDetailTable(group);
+      detailRow.appendChild(detailCell);
+      tbody.appendChild(detailRow);
+    });
+  };
+
+  const updateSummary = (data) => {
+    if(!summaryEl){ return; }
+    const totalRecords = data.reduce((acc, group) => acc + (group.entry_count || 0), 0);
+    const residentLabel = data.length === 1 ? 'resident' : 'residents';
+    const recordLabel = totalRecords === 1 ? 'record' : 'records';
+    summaryEl.textContent = data.length + ' ' + residentLabel + ' | ' + totalRecords + ' ' + recordLabel;
+  };
+
+  const applySort = () => {
+    filteredData.sort((a, b) => {
+      const valA = getSortValue(a, currentSort.key);
+      const valB = getSortValue(b, currentSort.key);
+      if(valA < valB){ return currentSort.direction === 'asc' ? -1 : 1; }
+      if(valA > valB){ return currentSort.direction === 'asc' ? 1 : -1; }
+      return 0;
+    });
+  };
+
+  const setPagerState = (link, disabled) => {
+    if(!link){ return; }
+    if(disabled){
+      link.classList.add('disabled');
+      link.setAttribute('aria-disabled', 'true');
+      link.setAttribute('tabindex', '-1');
+    }else{
+      link.classList.remove('disabled');
+      link.removeAttribute('aria-disabled');
+      link.removeAttribute('tabindex');
+      if(!link.getAttribute('href')){
+        link.setAttribute('href', '#');
+      }
+    }
+  };
+
+  const updatePagination = (totalPages) => {
+    const firstItem = (currentPage - 1) * pageSize + 1;
+    const lastItem = Math.min(currentPage * pageSize, filteredData.length);
+    const safeTotalPages = Math.max(totalPages || 1, 1);
+    const hasData = filteredData.length > 0;
+
+    const updateSinglePager = (pager, summaryEl, labelEl, prevAction, nextAction) => {
+      if(!pager){ return; }
+      if(!hasData){
+        pager.style.display = 'none';
+        if(summaryEl){ summaryEl.textContent = 'No delinquent residents to display'; }
+        if(labelEl){ labelEl.textContent = 'Page 0 of 0'; }
+        return;
+      }
+      pager.style.display = 'flex';
+      if(summaryEl){
+        summaryEl.textContent = 'Showing ' + firstItem + ' to ' + lastItem + ' of ' + filteredData.length + ' residents';
+      }
+      if(labelEl){
+        labelEl.textContent = 'Page ' + currentPage + ' of ' + safeTotalPages;
+      }
+      setPagerState(prevAction, currentPage <= 1);
+      setPagerState(nextAction, currentPage >= safeTotalPages);
+    };
+
+    updateSinglePager(pagerTop, summaryTop, labelTop, prevTopLink, nextTopLink);
+    updateSinglePager(pagerBottom, summaryBottom, labelBottom, prevBottomLink || prevTopLink, nextBottomLink || nextTopLink);
+  };
+
+  const refreshTable = () => {
+    applySort();
+    const totalPages = filteredData.length ? Math.ceil(filteredData.length / pageSize) : 0;
+    if(totalPages && currentPage > totalPages){
+      currentPage = totalPages;
+    }
+    if(!totalPages){
+      currentPage = 1;
+    }
+    renderHeaderState();
+    const start = (currentPage - 1) * pageSize;
+    const pageRows = filteredData.length ? filteredData.slice(start, start + pageSize) : [];
+    renderTable(pageRows);
+    updateSummary(filteredData);
+    updatePagination(totalPages);
+    const hasData = filteredData.length > 0;
+    if(emptyState){ emptyState.style.display = hasData ? 'none' : 'block'; }
+    table.style.display = hasData ? '' : 'none';
+  };
+
+  const applySearch = (term) => {
+    if(!term){
+      filteredData = [...groupData];
+    }else{
+      const query = term.toLowerCase();
+      filteredData = groupData.filter(group => (group.search_text || '').includes(query));
+    }
+    currentPage = 1;
+    refreshTable();
+  };
+
+  headerCells.forEach(cell => {
+    cell.addEventListener('click', () => {
+      const key = cell.dataset.sort;
+      if(!key){ return; }
+      if(currentSort.key === key){
+        currentSort.direction = currentSort.direction === 'asc' ? 'desc' : 'asc';
+      }else{
+        currentSort.key = key;
+        currentSort.direction = currencyKeys.has(key) ? 'desc' : 'asc';
+      }
+      refreshTable();
+    });
+  });
+
+  table.addEventListener('click', (evt) => {
+    const button = evt.target.closest('.expand-btn');
+    if(!button){ return; }
+    const groupId = button.getAttribute('data-target');
+    const detailRow = tbody.querySelector('tr.detail-row[data-group="' + groupId + '"]');
+    if(!detailRow){ return; }
+    const expanded = detailRow.hidden;
+    detailRow.hidden = !expanded;
+    button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    const chevron = button.querySelector('.chevron');
+    if(chevron){
+      chevron.style.transform = expanded ? 'rotate(90deg)' : 'rotate(0deg)';
+    }
+  });
+
+  if(searchInput){
+    let searchTimeout = null;
+    searchInput.addEventListener('input', () => {
+      if(searchTimeout){ window.clearTimeout(searchTimeout); }
+      searchTimeout = window.setTimeout(() => {
+        applySearch(searchInput.value.trim());
+      }, 120);
+    });
+  }
+
+  pagerLinks.forEach(link => {
+    link.addEventListener('click', (evt) => {
+      evt.preventDefault();
+      if(link.classList.contains('disabled')){
+        return;
+      }
+      const action = link.getAttribute('data-action');
+      const totalPages = filteredData.length ? Math.ceil(filteredData.length / pageSize) : 0;
+      if(action === 'prev' && currentPage > 1){
+        currentPage -= 1;
+        refreshTable();
+      }else if(action === 'next' && totalPages && currentPage < totalPages){
+        currentPage += 1;
+        refreshTable();
+      }
+    });
+  });
+
+  refreshTable();
+});
+</script>
 {% endblock %}
