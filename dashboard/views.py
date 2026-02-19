@@ -1977,8 +1977,8 @@ TOTAL_UNIT_DRILL_PAGE_SIZE = 500
 
 TOTAL_UNIT_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 	{'key': 'unit', 'label': 'Unit', 'exact': 'unit', 'keywords': ['unit']},
 ]
@@ -4260,8 +4260,8 @@ OCCUPANCY_DRILL_PAGE_SIZE = 500
 
 OCCUPANCY_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 	{'key': 'floor_plan', 'label': 'Floor Plan', 'keywords': ['floor', 'plan']},
 ]
@@ -4565,23 +4565,32 @@ def _fetch_occupancy_summary(filter_clauses, filter_params, columns):
 			sql_parts.append(f"AVG({turn_ident}) AS avg_vacant_days")
 	
 	# Vacant Units Ready > 30 days
-	# Logic: COUNT(*) WHERE "Vacant Status" = 'Ready' AND "days_on_market" > 30
-	vacant_status_col = _find_exact_column(columns, 'Vacant Status')
-	days_on_market_col = _find_exact_column(columns, 'days_on_market')
-	
-	if vacant_status_col and days_on_market_col:
-		vacant_status_ident = _quote_ident(vacant_status_col)
-		days_market_ident = _quote_ident(days_on_market_col)
+	# Prefer explicit unit_vacant_over_30 + unit_available_flag combination from MV
+	vacant_over_30_col = _find_exact_column(columns, 'unit_vacant_over_30')
+	unit_available_flag_col = _find_exact_column(columns, 'unit_available_flag')
+
+	if vacant_over_30_col and unit_available_flag_col:
+		vacant_expr = _clean_numeric_expr(vacant_over_30_col)
+		available_expr = _clean_numeric_expr(unit_available_flag_col)
 		sql_parts.append(
-			f"COUNT(*) FILTER (WHERE {vacant_status_ident}::text = 'Ready' AND {days_market_ident} > 30) AS vacant_ready_30_days"
+			f"COUNT(*) FILTER (WHERE COALESCE({vacant_expr}, 0) = 1 AND COALESCE({available_expr}, 0) = 1) AS vacant_ready_30_days"
 		)
-	elif condition_col and days_vacant_col:
-		# Fallback to old logic
-		cond_ident = _quote_ident(condition_col)
-		days_ident = _quote_ident(days_vacant_col)
-		sql_parts.append(
-			f"COUNT(*) FILTER (WHERE {cond_ident}::text ILIKE '%Vacant%' AND {cond_ident}::text ILIKE '%Ready%' AND {days_ident} > 30) AS vacant_ready_30_days"
-		)
+	else:
+		# Fallback to previous heuristic when new fields are unavailable
+		vacant_status_col = _find_exact_column(columns, 'Vacant Status')
+		days_on_market_col = _find_exact_column(columns, 'days_on_market')
+		if vacant_status_col and days_on_market_col:
+			vacant_status_ident = _quote_ident(vacant_status_col)
+			days_market_ident = _quote_ident(days_on_market_col)
+			sql_parts.append(
+				f"COUNT(*) FILTER (WHERE {vacant_status_ident}::text = 'Ready' AND {days_market_ident} > 30) AS vacant_ready_30_days"
+			)
+		elif condition_col and days_vacant_col:
+			cond_ident = _quote_ident(condition_col)
+			days_ident = _quote_ident(days_vacant_col)
+			sql_parts.append(
+				f"COUNT(*) FILTER (WHERE {cond_ident}::text ILIKE '%Vacant%' AND {cond_ident}::text ILIKE '%Ready%' AND {days_ident} > 30) AS vacant_ready_30_days"
+			)
 	
 	# Get latest snapshot date
 	if date_available_col:
@@ -5522,8 +5531,8 @@ def move_out_reasons_drillthrough(request):
 		},
 		'filter_blocks': [
 			{'key': 'community', 'label': 'Community', 'options': communities, 'selected': community},
-			{'key': 'regional_vp', 'label': 'Regional VP', 'options': regional_vps, 'selected': regional_vp},
 			{'key': 'regional_manager', 'label': 'Regional Manager', 'options': regional_managers, 'selected': regional_manager},
+			{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'options': regional_vps, 'selected': regional_vp},
 		],
 		'filter_options': {'community': communities, 'regional_vp': regional_vps, 'regional_manager': regional_managers},
 		'export_url': export_url,
@@ -5798,8 +5807,8 @@ EXPOSURE_DRILL_PAGE_SIZE = 500
 
 EXPOSURE_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 	{'key': 'floor_plan', 'label': 'Floor Plan', 'keywords': ['floor', 'plan']},
 ]
@@ -6597,8 +6606,8 @@ DELINQUENCY_DRILL_PAGE_SIZE = 500
 
 DELINQUENCY_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 	# Allow selecting a fiscal month-year (exact column name on the MV)
 	{'key': 'fiscal_as_of_month_year', 'label': 'Fiscal As Of Month Year', 'exact': 'Fiscal As Of month Year'},
@@ -6623,8 +6632,8 @@ DELINQUENCY_TABLE_FIELDS = [
 	{'key': 'is_under_eviction', 'label': 'Is Under Eviction', 'keywords': ['eviction']},
 	{'key': 'notice_date', 'label': 'Notice Date', 'keywords': ['notice', 'date']},
 	{'key': 'fiscal_as_of_month_year', 'label': 'Fiscal As Of Month Year', 'exact': 'Fiscal As Of month Year'},
-	{'key': 'unit_number', 'label': 'Unit Number', 'keywords': ['unit', 'number']},
-	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
+	{'key': 'unit_number', 'label': 'Unit Number', 'keywords': ['unit', 'number'], 'hidden': True},
+	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'hidden': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'exact': 'Regional VP  | Sr. VP'},
 	{'key': 'regional_area_manager', 'label': 'Regional Area Manager', 'keywords': ['regional', 'area', 'manager']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
@@ -7060,6 +7069,7 @@ def _prepare_delinquency_drill_query(request):
 	display_columns = []
 	alias_order = []
 	alias_to_source = {}
+	hidden_aliases = set()
 	
 	for field in DELINQUENCY_TABLE_FIELDS:
 		col = None
@@ -7072,9 +7082,13 @@ def _prepare_delinquency_drill_query(request):
 		alias = field['key']
 		alias_to_source[alias] = col
 		alias_order.append(alias)
-		display_columns.append({'key': alias, 'label': field['label']})
 		quoted_alias = _quote_ident(alias) if alias and alias[0].isdigit() else alias
 		select_parts.append(f"{_quote_ident(col)} AS {quoted_alias}")
+		if field.get('hidden'):
+			hidden_aliases.add(alias)
+			display_columns.append({'key': alias, 'label': field['label'], 'hidden': True})
+		else:
+			display_columns.append({'key': alias, 'label': field['label']})
 
 	dedup_columns = list(alias_to_source.values())
 	property_number_col = (
@@ -7201,6 +7215,7 @@ def _prepare_delinquency_drill_query(request):
 		'rls_active': rls_active,
 		'allowed_numbers': allowed_numbers,
 		'allowed_names': allowed_names,
+		'hidden_aliases': list(hidden_aliases),
 	}
 
 
@@ -7281,11 +7296,213 @@ def _build_delinquency_drill_context(request):
 		except Exception as exc:
 			print('Delinquency drill-through data query failed:', exc)
 			result = []
-	
+
+	available_aliases = set(alias_order)
+	group_numeric_candidates = [
+		'total_delinquent',
+		'total_prepaid',
+		'days_0_30',
+		'days_30_60',
+		'days_60_90',
+		'days_90_plus',
+	]
+	detail_numeric_candidates = group_numeric_candidates + [
+		'late_nsf_value',
+		'prorate_credits',
+		'deposits_held',
+		'outstanding_deposit',
+	]
+	group_numeric_fields = [alias for alias in group_numeric_candidates if alias in available_aliases]
+	detail_numeric_fields = [alias for alias in detail_numeric_candidates if alias in available_aliases]
+
+	def _coerce_amount(value):
+		if value is None:
+			return 0.0
+		if isinstance(value, Decimal):
+			return float(value)
+		if isinstance(value, (int, float)):
+			return float(value)
+		try:
+			text = str(value).strip()
+		except Exception:
+			return 0.0
+		if not text:
+			return 0.0
+		text = text.replace('$', '').replace(',', '').replace('\u00A0', '')
+		if text.startswith('(') and text.endswith(')'):
+			text = '-' + text[1:-1]
+		try:
+			return float(text)
+		except Exception:
+			return 0.0
+
+	def _clean_text(value):
+		return str(value).strip() if value is not None else ''
+
+	group_map = OrderedDict()
+
 	for raw in result:
 		row_dict = dict(zip(alias_order, raw))
-		ordered_values = [_format_delinquency_value(alias, row_dict.get(alias)) for alias in alias_order]
-		rows.append(ordered_values)
+		formatted_cache = {}
+
+		def get_formatted(alias_name):
+			if alias_name not in formatted_cache:
+				formatted_cache[alias_name] = _format_delinquency_value(alias_name, row_dict.get(alias_name))
+			return formatted_cache[alias_name]
+
+		rows.append([get_formatted(alias) for alias in alias_order])
+
+		resident_display = None
+		for candidate in ('unit_number_name', 'resident_name', 'resident', 'unit_number'):
+			if candidate in available_aliases:
+				candidate_value = get_formatted(candidate)
+				if candidate_value and candidate_value != '--':
+					resident_display = candidate_value
+					break
+		if not resident_display:
+			resident_display = get_formatted('property_name') if 'property_name' in available_aliases else '--'
+
+		resident_raw = None
+		for candidate in ('unit_number_name', 'resident_name', 'resident', 'unit_number'):
+			if candidate in available_aliases and row_dict.get(candidate):
+				resident_raw = _clean_text(row_dict.get(candidate))
+				break
+		if not resident_raw:
+			resident_raw = _clean_text(resident_display)
+
+		property_display = get_formatted('property_name') if 'property_name' in available_aliases else '--'
+		property_raw = _clean_text(row_dict.get('property_name')) if 'property_name' in available_aliases else _clean_text(property_display)
+
+		group_key = f"{(resident_raw or '--').lower()}||{(property_raw or '').lower()}"
+		if group_key not in group_map:
+			group_map[group_key] = {
+				'id': f"group_{len(group_map) + 1}",
+				'resident': resident_display or '--',
+				'property': property_display or '--',
+				'rows': [],
+				'status_set': set(),
+				'notice_values': [],
+				'totals': {alias: 0.0 for alias in group_numeric_fields},
+			}
+		group_ref = group_map[group_key]
+
+		detail_entry = {}
+		for alias in detail_numeric_fields:
+			amount_value = _coerce_amount(row_dict.get(alias))
+			detail_entry[alias] = round(amount_value, 2)
+			if alias in group_numeric_fields:
+				group_ref['totals'][alias] += amount_value
+
+		for alias in ('code_description', 'delinquency_status', 'notice_date'):
+			if alias in available_aliases:
+				detail_entry[alias] = get_formatted(alias)
+		for alias in ('unit_number', 'community'):
+			if alias in available_aliases:
+				detail_entry[alias] = get_formatted(alias)
+
+		group_ref['rows'].append(detail_entry)
+
+		status_val = detail_entry.get('delinquency_status')
+		if status_val and status_val != '--':
+			group_ref['status_set'].add(status_val)
+
+		if 'notice_date' in available_aliases:
+			notice_raw = row_dict.get('notice_date')
+			if notice_raw:
+				normalized_notice = None
+				if isinstance(notice_raw, datetime):
+					normalized_notice = notice_raw.date()
+				elif isinstance(notice_raw, date):
+					normalized_notice = notice_raw
+				elif isinstance(notice_raw, str):
+					for fmt in ('%Y-%m-%d', '%m/%d/%Y', '%b %d, %Y'):
+						try:
+							normalized_notice = datetime.strptime(notice_raw, fmt).date()
+							break
+						except Exception:
+							continue
+				if normalized_notice:
+					group_ref['notice_values'].append(normalized_notice)
+
+	groups = []
+	for info in group_map.values():
+		statuses = sorted([s for s in info['status_set'] if s])
+		status_label = statuses[0] if len(statuses) == 1 else ('Multiple' if statuses else '--')
+		group_data = {
+			'id': info['id'],
+			'resident': info['resident'] or '--',
+			'property': info['property'] or '--',
+			'status': status_label,
+			'detail_rows': info['rows'],
+			'entry_count': len(info['rows']),
+		}
+		for alias, total_value in info['totals'].items():
+			group_data[alias] = round(total_value, 2)
+
+		latest_notice_str = ''
+		if info['notice_values']:
+			try:
+				latest_notice = max(info['notice_values'])
+				latest_notice_str = latest_notice.strftime('%b %d, %Y')
+			except Exception:
+				latest_notice_str = str(max(info['notice_values']))
+		group_data['latest_notice'] = latest_notice_str
+
+		search_parts = [group_data['resident'], group_data['property'], ' '.join(statuses), latest_notice_str]
+		for detail in info['rows']:
+			for key in ('code_description', 'delinquency_status', 'notice_date', 'unit_number', 'community'):
+				val = detail.get(key)
+				if val and val != '--':
+					search_parts.append(str(val))
+		group_data['search_text'] = ' '.join(search_parts).lower()
+
+		groups.append(group_data)
+
+	group_count = len(groups)
+	entry_count = sum(g['entry_count'] for g in groups)
+
+	group_column_defs = [
+		{'key': 'resident', 'label': 'Resident', 'sortable': True},
+		{'key': 'property', 'label': 'Property', 'sortable': True},
+		{'key': 'status', 'label': 'Delinquency Status', 'sortable': True},
+	]
+	for alias, label in [
+		('total_delinquent', 'Total Delinquent'),
+		('total_prepaid', 'Total Prepaid'),
+		('days_0_30', '0-30 Days'),
+		('days_30_60', '30-60 Days'),
+		('days_60_90', '60-90 Days'),
+		('days_90_plus', '90+ Days'),
+	]:
+		if alias in group_numeric_fields:
+			group_column_defs.append({'key': alias, 'label': label, 'sortable': True, 'numeric': True})
+
+	detail_column_defs = []
+	for alias, label in [
+		('code_description', 'Code Description'),
+		('delinquency_status', 'Delinquency Status'),
+	]:
+		if alias in available_aliases:
+			detail_column_defs.append({'key': alias, 'label': label})
+	for alias, label in [
+		('total_delinquent', 'Total Delinquent'),
+		('total_prepaid', 'Total Prepaid'),
+		('days_0_30', '0-30 Days'),
+		('days_30_60', '30-60 Days'),
+		('days_60_90', '60-90 Days'),
+		('days_90_plus', '90+ Days'),
+		('late_nsf_value', 'Late/NSF'),
+		('prorate_credits', 'Prorate Credits'),
+		('deposits_held', 'Deposits Held'),
+		('outstanding_deposit', 'Outstanding Deposit'),
+	]:
+		if alias in detail_numeric_fields:
+			detail_column_defs.append({'key': alias, 'label': label})
+	for alias, label in [
+		('notice_date', 'Notice Date'),
+	]:
+		if alias in available_aliases:
+			detail_column_defs.append({'key': alias, 'label': label})
 
 	start_index = offset + 1 if total_records and rows else 0
 	end_index = offset + len(rows)
@@ -7502,6 +7719,13 @@ def _build_delinquency_drill_context(request):
 		'dashboard_return_url': dashboard_return_url,
 		'drill_reset_url': drill_reset_url,
 		'export_url': export_url,
+		'delinquency_group_columns': group_column_defs,
+		'delinquency_detail_columns': detail_column_defs,
+		'delinquency_groups_json': json.dumps(groups, default=str),
+		'delinquency_group_columns_json': json.dumps(group_column_defs),
+		'delinquency_detail_columns_json': json.dumps(detail_column_defs),
+		'delinquency_group_count': group_count,
+		'delinquency_entry_count': entry_count,
 		'chart_data': chart_data,
 		'rls_active': rls_active,
 		'allowed_property_numbers': allowed_numbers_info,
@@ -7589,8 +7813,8 @@ SERVICE_REQUEST_DRILL_PAGE_SIZE = 500
 
 SERVICE_REQUEST_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 ]
 
@@ -9909,16 +10133,16 @@ def trade_out_drillthrough_view(request):
 				'selected': community,
 			},
 			{
-				'key': 'regional_vp',
-				'label': 'Regional VP',
-				'options': regional_vps,
-				'selected': regional_vp,
-			},
-			{
 				'key': 'regional_manager',
 				'label': 'Regional Manager',
 				'options': regional_managers,
 				'selected': regional_manager,
+			},
+			{
+				'key': 'regional_vp',
+				'label': 'Regional VP | Sr. VP',
+				'options': regional_vps,
+				'selected': regional_vp,
 			},
 			{
 				'key': 'investor',

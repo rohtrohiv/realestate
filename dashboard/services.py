@@ -502,7 +502,7 @@ class DashboardService:
             prop_values_raw = (period_qs
                 .annotate(year=ExtractYear('snapshotdate'), month=ExtractMonth('snapshotdate'))
                 .values('property_number', 'property_name', 'investor', 'regional_area_manager',
-                       'regional_director', 'asst_manager', 'year', 'month')
+                       'business_manager', 'regional_director', 'asst_manager', 'year', 'month')
                 .annotate(
                     total_units=Max('total_units'),  # Units typically constant per property
                     occupied_units=Avg('occupied_units'),  # Average occupancy across the month
@@ -530,7 +530,9 @@ class DashboardService:
                     'property_name': row['property_name'],
                     'investor': row['investor'],
                     'regional_area_manager': row['regional_area_manager'],
+                    'business_manager': row.get('business_manager'),
                     'regional_director': row['regional_director'],
+                    'regional_vp': row.get('regional_vp') or row.get('regional_director'),
                     'asst_manager': row['asst_manager'],
                     'total_units': int(row['total_units'] or 0),
                     'occupied_units': round(row['occupied_units'] or 0, 1),  # Show avg as decimal
@@ -549,7 +551,7 @@ class DashboardService:
             # Single period or non-month mode: use snapshot data as before
             prop_values = last_day_qs.values(
                 'property_number', 'property_name', 'total_units', 'investor', 'regional_area_manager',
-                'regional_director', 'asst_manager', 'occupied_units',
+                'business_manager', 'regional_director', 'asst_manager', 'occupied_units',
                 'snapshotdate', 'percentage_occupacy', 'effective_rent', 'market_rent',
                 'total_move_ins', 'total_move_outs', 'applications', 'avg_amount_per_sqft', 'total_rental_income'
             ).distinct()
@@ -719,7 +721,15 @@ class DashboardService:
                 kpi['exposure'] = kpi_exposure
             
             # Include additional fields so modals and client-side JSON have
-            # investor / manager / director / asst_manager / occupied_units and metric columns
+            # investor / manager / director / business manager / occupied_units and metric columns
+            def _round_currency(value):
+                try:
+                    if value in (None, ''):
+                        return None
+                    return round(float(value))
+                except (TypeError, ValueError):
+                    return None
+
             properties_full = sorted([
                 {
                     'property_number': r.get('property_number'),
@@ -729,12 +739,15 @@ class DashboardService:
                     'investor': r.get('investor') or '',
                     'regional_area_manager': r.get('regional_area_manager') or '',
                     'regional_director': r.get('regional_director') or '',
+                    'regional_vp': (r.get('regional_vp') or r.get('regional_director') or r.get('senior_regional') or ''),
+                    'business_manager': r.get('business_manager') or '',
                     'asst_manager': r.get('asst_manager') or '',
                     # metrics that may be present on summary rows or raw rows
                     'latest_snapshot_date': r.get('snapshotdate') or r.get('latest_snapshot_date') or None,
+                    'period_label': r.get('period_label'),
                     'occupancy_pct': (r.get('occupancy_pct') if r.get('occupancy_pct') is not None else r.get('percentage_occupacy')),
-                    'effective_rent': r.get('effective_rent'),
-                    'market_rent': r.get('market_rent'),
+                    'effective_rent': _round_currency(r.get('effective_rent')),
+                    'market_rent': _round_currency(r.get('market_rent')),
                     'total_move_ins': r.get('total_move_ins') or 0,
                     # prefer aggregated move-out totals from the moveout reasons table when available
                     'total_move_outs': (mo_map.get(r.get('property_number')) if mo_map.get(r.get('property_number')) is not None else (r.get('total_move_outs') or 0)),

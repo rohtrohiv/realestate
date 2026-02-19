@@ -80,7 +80,9 @@
   {% block charts_section %}{% endblock %}
   {% block criteria_date_filters %}{% endblock %}
 
-  {% include "dashboard/partials/_drillthrough_data_table.html" %}
+  {% block data_table %}
+    {% include "dashboard/partials/_drillthrough_data_table.html" %}
+  {% endblock %}
 </div>
 {% endblock %}
 

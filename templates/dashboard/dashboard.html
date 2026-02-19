@@ -1865,6 +1865,17 @@ select[multiple] option:checked {
     function renderCharts(){
         // Charts data prepared by server (deduped per property per bucket)
         const chartRentData = JSON.parse('{{ chart_rent_json|default:"{}"|escapejs }}');
+        if(chartRentData && Array.isArray(chartRentData.datasets)){
+            const rentOrder = ['market', 'effective'];
+            const datasetRank = label => {
+                if(!label) return rentOrder.length;
+                const normalized = String(label).trim().toLowerCase();
+                if(normalized.includes('market')) return rentOrder.indexOf('market');
+                if(normalized.includes('effective')) return rentOrder.indexOf('effective');
+                return rentOrder.length;
+            };
+            chartRentData.datasets.sort((a, b) => datasetRank(a && a.label) - datasetRank(b && b.label));
+        }
         const chartOccRevData = JSON.parse('{{ chart_occrev_json|default:"{}"|escapejs }}');
 
         new Chart(document.getElementById('chartRent'),{
@@ -1998,7 +2009,7 @@ select[multiple] option:checked {
                         beginAtZero:true,
                         title:{
                             display:true,
-                            text:'Revenue (k$)',
+                            text:'Revenue ($k)',
                             font:{size:13}
                         },
                         ticks:{
@@ -2039,7 +2050,7 @@ select[multiple] option:checked {
                     plugins:{
                         title:{
                             display:true,
-                            text:'Lease Renewals & Expirations',
+                            text:'Lease Expirations & Renewals  ',
                             font:{size:18,weight:'bold'},
                             padding:{bottom:20}
                         },
@@ -2237,7 +2248,7 @@ select[multiple] option:checked {
                             stacked:true,
                             title:{
                                 display:true,
-                                text:'Expense Amount (k$)',
+                                text:'Expense Amount ($k)',
                                 font:{size:13}
                             },
                             ticks:{
