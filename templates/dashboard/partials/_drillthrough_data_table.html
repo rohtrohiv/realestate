@@ -1,4 +1,4 @@
-  <section class="table-card">
+  <section class="table-card" data-drill-table="default">
     <header>
       <div class="header-left">
         <div>{% block table_title %}Data Details{% endblock %}</div>
@@ -12,11 +12,19 @@
           {% endif %}
         </span>
       </div>
-      {% if export_url and pagination and pagination.total_count %}
-        <a class="export-link" href="{{ export_url }}">Download CSV</a>
-      {% elif export_url and metrics.unit_count %}
-        <a class="export-link" href="{{ export_url }}">Download CSV</a>
-      {% endif %}
+      <div class="table-tools">
+        {% if export_url %}
+          {% if pagination and pagination.total_count %}
+            <a class="export-link" href="{{ export_url }}">Download CSV</a>
+          {% elif metrics.unit_count %}
+            <a class="export-link" href="{{ export_url }}">Download CSV</a>
+          {% endif %}
+        {% endif %}
+        <div class="table-search">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3a8 8 0 0 1 6.32 12.9l3.39 3.38a1 1 0 0 1-1.42 1.42l-3.38-3.39A8 8 0 1 1 11 3m0 2a6 6 0 1 0 4.24 10.24A6 6 0 0 0 11 5"/></svg>
+          <input type="search" class="js-drill-table-search" placeholder="Search rows" aria-label="Search rows" {% if not table_rows %}disabled{% endif %}>
+        </div>
+      </div>
     </header>
     {% if pagination and pagination.total_pages and pagination.total_pages|default:0 > 1 and pagination.total_count %}
       <footer style="border-bottom:1px solid #e5e9f0;border-top:none;">
@@ -40,11 +48,16 @@
     {% endif %}
     <div class="table-scroll">
       {% if table_rows %}
-        <table>
+        <table class="drill-table">
           <thead>
             <tr>
               {% for col in table_columns %}
-                <th scope="col">{{ col.label }}</th>
+                <th scope="col">
+                  <button type="button" class="table-sort" data-sort-index="{{ forloop.counter0 }}" aria-label="Sort by {{ col.label }}">
+                    {{ col.label }}
+                    <span class="sort-indicator" aria-hidden="true">↕</span>
+                  </button>
+                </th>
               {% endfor %}
             </tr>
           </thead>
@@ -72,6 +85,7 @@
             {% endfor %}
           </tbody>
         </table>
+        <div class="empty-state js-drill-table-empty" style="display:none;margin:16px;">No matching records.</div>
       {% else %}
         <div class="empty-state" style="margin:16px;">No records were returned for the selected filters.</div>
       {% endif %}
