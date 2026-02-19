@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Total Unit Drill-Through · Olympus{% endblock %}
-{% load humanize %}
+{% load humanize static %}
 {% block extra_head %}
 <style>
 .drill-page{display:flex;flex-direction:column;gap:24px;padding-bottom:48px}
@@ -31,6 +31,16 @@
 .table-card header .header-left span{font-size:13px;color:#6b7280;font-weight:500}
 .table-card header .export-link{display:inline-flex;align-items:center;gap:6px;background:#127c8a;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;box-shadow:0 6px 18px rgba(18,124,138,.28);transition:background .2s ease,box-shadow .2s ease}
 .table-card header .export-link:hover{background:#0f6571;box-shadow:0 10px 24px rgba(18,124,138,.32)}
+.table-card .table-tools{display:flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.table-card .table-search{position:relative;flex:1 1 260px;max-width:360px;min-width:220px}
+.table-card .table-search input{width:100%;padding:10px 12px 10px 34px;border:1px solid #d7dde5;border-radius:10px;font-size:13px;background:#fff;transition:border-color .2s ease}
+.table-card .table-search input:focus{outline:none;border-color:#127c8a;box-shadow:0 0 0 2px rgba(18,124,138,.12)}
+.table-card .table-search input:disabled{background:#f3f4f6;color:#94a3b8;cursor:not-allowed}
+.table-card .table-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:#64748b}
+.table-card .table-sort{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;font:inherit;color:inherit;padding:0;cursor:pointer;text-transform:uppercase;letter-spacing:.05em;font-size:12px}
+.table-card .table-sort:focus-visible{outline:2px solid #127c8a;outline-offset:2px}
+.table-card .table-sort .sort-indicator{font-size:11px;color:#94a3b8;transition:color .2s ease}
+.table-card .table-sort.is-sorted .sort-indicator{color:#0f172a}
 .table-card footer{padding:16px 24px;border-top:1px solid #e5e9f0;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;font-size:13px;color:#475569;background:#fff}
 .table-card footer .pager{display:flex;align-items:center;gap:10px}
 .table-card footer .pager a{border:1px solid #127c8a;color:#127c8a;padding:6px 14px;border-radius:999px;text-decoration:none;font-weight:600;transition:background .2s ease,color .2s ease}
@@ -161,7 +171,7 @@
     </article>
   </section>
 
-  <section class="table-card">
+  <section class="table-card" data-drill-table="default">
     <header>
           <div class="header-left">
         <div>All Unit Details</div>
@@ -173,9 +183,15 @@
           {% endif %}
         </span>
       </div>
-      {% if export_url and metrics.unit_count %}
-        <a class="export-link" href="{{ export_url }}">Download CSV</a>
-      {% endif %}
+      <div class="table-tools">
+        {% if export_url and metrics.unit_count %}
+          <a class="export-link" href="{{ export_url }}">Download CSV</a>
+        {% endif %}
+        <div class="table-search">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3a8 8 0 0 1 6.32 12.9l3.39 3.38a1 1 0 0 1-1.42 1.42l-3.38-3.39A8 8 0 1 1 11 3m0 2a6 6 0 1 0 4.24 10.24A6 6 0 0 0 11 5"/></svg>
+          <input type="search" class="js-drill-table-search" placeholder="Search rows" aria-label="Search rows" {% if not table_rows %}disabled{% endif %}>
+        </div>
+      </div>
     </header>
     {% if pagination.total_pages > 1 and metrics.unit_count %}
       <footer style="border-bottom:1px solid #e5e9f0;border-top:none;">
@@ -199,11 +215,16 @@
     {% endif %}
     <div class="table-scroll">
       {% if table_rows %}
-        <table>
+        <table class="drill-table">
           <thead>
             <tr>
               {% for col in table_columns %}
-                <th scope="col">{{ col.label }}</th>
+                <th scope="col">
+                  <button type="button" class="table-sort" data-sort-index="{{ forloop.counter0 }}" aria-label="Sort by {{ col.label }}">
+                    {{ col.label }}
+                    <span class="sort-indicator" aria-hidden="true">↕</span>
+                  </button>
+                </th>
               {% endfor %}
             </tr>
           </thead>
@@ -217,6 +238,7 @@
             {% endfor %}
           </tbody>
         </table>
+        <div class="empty-state js-drill-table-empty" style="display:none;margin:16px;">No matching records.</div>
       {% else %}
         <div class="empty-state" style="margin:16px;">No unit-level records were returned for the selected filters.</div>
       {% endif %}
@@ -244,6 +266,7 @@
   </section>
 </div>
 {% block extra_scripts %}
+<script src="{% static 'dashboard/drill_table.js' %}?v=1"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
   var form = document.getElementById('unitFilterForm');
