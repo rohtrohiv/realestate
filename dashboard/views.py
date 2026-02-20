@@ -7831,9 +7831,8 @@ SERVICE_REQUEST_TABLE_FIELDS = [
 	{'key': 'issue', 'label': 'Issue', 'keywords': ['issue']},
 	{'key': 'assigned_to', 'label': 'Assigned To', 'keywords': ['assigned', 'to']},
 	{'key': 'status', 'label': 'Status', 'keywords': ['status']},
-	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
-	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'exact': 'Regional VP  | Sr. VP'},
 	{'key': 'regional_area_manager', 'label': 'Regional Area Manager', 'keywords': ['regional', 'area', 'manager']},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'exact': 'Regional VP  | Sr. VP'},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
 ]
 
@@ -11516,6 +11515,8 @@ def occupancy_eom_drillthrough_view(request):
 		else:
 			base_queryset = OlympusLeaseTrendAnalysis.objects.none()
 
+	base_queryset = base_queryset.exclude(investor__icontains='livcor')
+
 	# Get filter parameters
 	community = request.GET.get('community', '')
 	regional_vp = request.GET.get('regional_vp', '')
@@ -11551,7 +11552,7 @@ def occupancy_eom_drillthrough_view(request):
 	
 	# Build property × period pivot table
 	property_data = {}  # {property_name: {period_key: occupancy_value}}
-	periods = set()  # All unique periods
+	period_sort_values = {}  # {period_key: datetime_for_sorting}
 	
 	for record in records:
 		prop_name = record['property_name'] or 'Unknown'
@@ -11570,7 +11571,16 @@ def occupancy_eom_drillthrough_view(request):
 		else:  # monthly (default)
 			period_key = snapshot_date.strftime('%b-%Y')
 		
-		periods.add(period_key)
+		if period_key not in period_sort_values:
+			if period_mode == 'yearly':
+				period_sort_values[period_key] = datetime(int(period_key), 1, 1)
+			elif period_mode == 'quarterly':
+				quarter_str, year_str = period_key.split('-')
+				quarter = int(quarter_str.replace('Q', ''))
+				month = (quarter - 1) * 3 + 1
+				period_sort_values[period_key] = datetime(int(year_str), month, 1)
+			else:
+				period_sort_values[period_key] = datetime.strptime(period_key, '%b-%Y')
 		
 		# Initialize property dict if not exists
 		if prop_name not in property_data:
@@ -11588,13 +11598,12 @@ def occupancy_eom_drillthrough_view(request):
 			property_data[prop_name]['periods'][period_key] = []
 		property_data[prop_name]['periods'][period_key].append(occupancy)
 	
-	# Sort periods chronologically
-	if period_mode == 'yearly':
-		sorted_periods = sorted(periods, key=lambda x: int(x))
-	elif period_mode == 'quarterly':
-		sorted_periods = sorted(periods, key=lambda x: (int(x.split('-')[1]), int(x[1])))
-	else:  # monthly
-		sorted_periods = sorted(periods, key=lambda x: datetime.strptime(x, '%b-%Y'))
+	# Sort periods with newest first
+	sorted_periods = sorted(
+		period_sort_values.keys(),
+		key=lambda key: period_sort_values[key],
+		reverse=True
+	)
 	
 	# Calculate average occupancy for each property-period cell
 	for prop_name in property_data:
@@ -11609,8 +11618,8 @@ def occupancy_eom_drillthrough_view(request):
 		row = {
 			'property_name': prop_name,
 			'investor': data['investor'],
-			'regional_vp': data['regional_vp'],
 			'regional_manager': data['regional_manager'],
+			'regional_vp': data['regional_vp'],
 			'period_values': [data['periods'].get(p, None) for p in sorted_periods]
 		}
 		property_rows.append(row)
@@ -11688,6 +11697,8 @@ def occupancy_eom_drillthrough_csv(request):
 		else:
 			base_queryset = OlympusLeaseTrendAnalysis.objects.none()
 
+	base_queryset = base_queryset.exclude(investor__icontains='livcor')
+
 	# Reuse the same query logic as the main view
 	# Get filter parameters
 	community = request.GET.get('community', '')
@@ -11722,7 +11733,7 @@ def occupancy_eom_drillthrough_csv(request):
 	
 	# Build pivot table
 	property_data = {}
-	periods = set()
+	period_sort_values = {}
 	
 	for record in records:
 		prop_name = record['property_name'] or 'Unknown'
@@ -11740,7 +11751,16 @@ def occupancy_eom_drillthrough_csv(request):
 		else:
 			period_key = snapshot_date.strftime('%b-%Y')
 		
-		periods.add(period_key)
+		if period_key not in period_sort_values:
+			if period_mode == 'yearly':
+				period_sort_values[period_key] = datetime(int(period_key), 1, 1)
+			elif period_mode == 'quarterly':
+				quarter_str, year_str = period_key.split('-')
+				quarter = int(quarter_str.replace('Q', ''))
+				month = (quarter - 1) * 3 + 1
+				period_sort_values[period_key] = datetime(int(year_str), month, 1)
+			else:
+				period_sort_values[period_key] = datetime.strptime(period_key, '%b-%Y')
 		
 		if prop_name not in property_data:
 			property_data[prop_name] = {
@@ -11755,13 +11775,12 @@ def occupancy_eom_drillthrough_csv(request):
 			property_data[prop_name]['periods'][period_key] = []
 		property_data[prop_name]['periods'][period_key].append(occupancy)
 	
-	# Sort periods
-	if period_mode == 'yearly':
-		sorted_periods = sorted(periods, key=lambda x: int(x))
-	elif period_mode == 'quarterly':
-		sorted_periods = sorted(periods, key=lambda x: (int(x.split('-')[1]), int(x[1])))
-	else:
-		sorted_periods = sorted(periods, key=lambda x: datetime.strptime(x, '%b-%Y'))
+	# Sort periods newest-first
+	sorted_periods = sorted(
+		period_sort_values.keys(),
+		key=lambda key: period_sort_values[key],
+		reverse=True
+	)
 	
 	# Calculate averages
 	for prop_name in property_data:
@@ -11777,7 +11796,7 @@ def occupancy_eom_drillthrough_csv(request):
 	writer = csv.writer(response)
 	
 	# Write header
-	header = ['Property Name', 'Investor', 'Regional VP', 'Regional Manager'] + sorted_periods
+	header = ['Property Name', 'Investor', 'Regional Manager', 'Regional VP'] + sorted_periods
 	writer.writerow(header)
 	
 	# Write data rows
@@ -11785,8 +11804,8 @@ def occupancy_eom_drillthrough_csv(request):
 		row = [
 			prop_name,
 			data['investor'] or '',
-			data['regional_vp'] or '',
-			data['regional_manager'] or ''
+			data['regional_manager'] or '',
+			data['regional_vp'] or ''
 		]
 		row.extend([data['periods'].get(p, '') for p in sorted_periods])
 		writer.writerow(row)

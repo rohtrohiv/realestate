@@ -5,11 +5,102 @@
 
 {% block extra_drillthrough_styles %}
 <style>
+/* Executive wrapper ensures the table aligns with dashboard cards */
+.occupancy-executive-card {
+  width: 100%;
+  background: #ffffff;
+  border-radius: 18px;
+  padding: 26px 30px 32px;
+  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.occupancy-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.occupancy-card-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.occupancy-card-header p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #5f6b7c;
+}
+
+.occupancy-export-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #127c8a, #0f6571);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 10px 24px rgba(18, 124, 138, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.occupancy-export-link:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 32px rgba(18, 124, 138, 0.4);
+}
+
+.occupancy-pivot-table th[data-sortable] {
+  cursor: pointer;
+}
+
+.occupancy-sort-button {
+  width: 100%;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.occupancy-pivot-table thead th:first-child .occupancy-sort-button {
+  justify-content: flex-start;
+}
+
+.occupancy-sort-button:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+
+.occupancy-sort-button .sort-indicator {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.occupancy-pivot-table thead th.is-sorted-asc,
+.occupancy-pivot-table thead th.is-sorted-desc {
+  box-shadow: inset 0 -4px rgba(255, 255, 255, 0.4);
+}
+
 /* Occupancy-specific pivot table styles */
 .occupancy-pivot-table {
   width: 100%;
   overflow-x: auto;
-  margin-top: 24px;
 }
 
 .occupancy-pivot-table table {
@@ -40,6 +131,9 @@
 .occupancy-pivot-table thead th:first-child {
   text-align: left;
   min-width: 200px;
+  position: sticky;
+  left: 0;
+  z-index: 15;
 }
 
 .occupancy-pivot-table tbody td {
@@ -124,10 +218,9 @@
   display: flex;
   gap: 20px;
   padding: 16px 20px;
-  background: white;
-  border-radius: 10px;
+  background: #f8fafc;
+  border-radius: 12px;
   border: 1px solid #e2e8f0;
-  margin-top: 16px;
   align-items: center;
   flex-wrap: wrap;
 }
@@ -154,6 +247,15 @@
 .legend-color.excellent { background: #10b981; }
 .legend-color.good { background: #fbbf24; }
 .legend-color.low { background: #ef4444; }
+
+@media (max-width: 900px) {
+  .occupancy-executive-card {
+    padding: 22px;
+  }
+  .occupancy-card-header h3 {
+    font-size: 18px;
+  }
+}
 </style>
 {% endblock %}
 
@@ -188,64 +290,104 @@
 {% endblock %}
 
 {% block criteria_date_filters %}
-<!-- Legend -->
-<div class="occupancy-legend">
-  <strong><i class="fas fa-info-circle"></i> Color Legend:</strong>
-  <div class="legend-item">
-    <div class="legend-color excellent"></div>
-    <span>≥95% (Excellent)</span>
+<div class="occupancy-executive-card">
+  <div class="occupancy-card-header">
+    <div>
+      <h3>Occupancy Period Matrix</h3>
+      <p>Newest periods render first for quick executive scans; Livcor properties stay excluded.</p>
+    </div>
+    {% with querystring=request.GET.urlencode %}
+      <a class="occupancy-export-link" href="{% url 'occupancy_eom_drillthrough_csv' %}{% if querystring %}?{{ querystring }}{% endif %}">
+        <i class="fas fa-download"></i> Download CSV
+      </a>
+    {% endwith %}
   </div>
-  <div class="legend-item">
-    <div class="legend-color good"></div>
-    <span>85-94% (Good)</span>
+
+  <!-- Legend -->
+  <div class="occupancy-legend">
+    <strong><i class="fas fa-info-circle"></i> Color Legend:</strong>
+    <div class="legend-item">
+      <div class="legend-color excellent"></div>
+      <span>≥95% (Excellent)</span>
+    </div>
+    <div class="legend-item">
+      <div class="legend-color good"></div>
+      <span>85-94% (Good)</span>
+    </div>
+    <div class="legend-item">
+      <div class="legend-color low"></div>
+      <span>&lt;85% (Low)</span>
+    </div>
   </div>
-  <div class="legend-item">
-    <div class="legend-color low"></div>
-    <span>&lt;85% (Low)</span>
-  </div>
-</div>
-<!-- Occupancy Pivot Table -->
-<div class="occupancy-pivot-table">
-  <table>
-    <thead>
-      <tr>
-        <th>Property Name</th>
-        <th>Investor</th>
-        <th>Regional VP</th>
-        <th>Regional Manager</th>
-        {% for period in period_columns %}
-          <th>{{ period }}</th>
-        {% endfor %}
-      </tr>
-    </thead>
-    <tbody>
-      {% if property_rows %}
-        {% for row in property_rows %}
-          <tr>
-            <td>{{ row.property_name }}</td>
-            <td>{{ row.investor|default:"—" }}</td>
-            <td>{{ row.regional_vp|default:"—" }}</td>
-            <td>{{ row.regional_manager|default:"—" }}</td>
-            {% for value in row.period_values %}
-              <td class="{% if value is not None %}{% if value >= 95 %}occ-excellent{% elif value >= 85 %}occ-good{% else %}occ-low{% endif %}{% else %}occ-empty{% endif %}">
-                {% if value is not None %}
-                  {{ value }}%
-                {% else %}
-                  —
-                {% endif %}
-              </td>
-            {% endfor %}
-          </tr>
-        {% endfor %}
-      {% else %}
+
+  <!-- Occupancy Pivot Table -->
+  <div class="occupancy-pivot-table">
+    <table data-occupancy-sortable="true">
+      <thead>
         <tr>
-          <td colspan="{{ period_columns|length|add:4 }}" style="text-align: center; padding: 24px; color: #9ca3af;">
-            <em>No data available for the selected filters.</em>
-          </td>
+          <th data-sortable data-sort-type="text" aria-sort="none">
+            <button type="button" class="occupancy-sort-button" aria-label="Sort by Property Name">
+              <span>Property Name</span>
+              <span class="sort-indicator" aria-hidden="true">↕</span>
+            </button>
+          </th>
+          <th data-sortable data-sort-type="text" aria-sort="none">
+            <button type="button" class="occupancy-sort-button" aria-label="Sort by Investor">
+              <span>Investor</span>
+              <span class="sort-indicator" aria-hidden="true">↕</span>
+            </button>
+          </th>
+          <th data-sortable data-sort-type="text" aria-sort="none">
+            <button type="button" class="occupancy-sort-button" aria-label="Sort by Regional Manager">
+              <span>Regional Manager</span>
+              <span class="sort-indicator" aria-hidden="true">↕</span>
+            </button>
+          </th>
+          <th data-sortable data-sort-type="text" aria-sort="none">
+            <button type="button" class="occupancy-sort-button" aria-label="Sort by Regional VP">
+              <span>Regional VP</span>
+              <span class="sort-indicator" aria-hidden="true">↕</span>
+            </button>
+          </th>
+          {% for period in period_columns %}
+            <th data-sortable data-sort-type="number" aria-sort="none">
+              <button type="button" class="occupancy-sort-button" aria-label="Sort by {{ period }}">
+                <span>{{ period }}</span>
+                <span class="sort-indicator" aria-hidden="true">↕</span>
+              </button>
+            </th>
+          {% endfor %}
         </tr>
-      {% endif %}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {% if property_rows %}
+          {% for row in property_rows %}
+            <tr>
+              <td>{{ row.property_name }}</td>
+              <td>{{ row.investor|default:"—" }}</td>
+              <td>{{ row.regional_manager|default:"—" }}</td>
+              <td>{{ row.regional_vp|default:"—" }}</td>
+              {% for value in row.period_values %}
+                <td data-sort-value="{% if value is not None %}{{ value }}{% endif %}" class="{% if value is not None %}{% if value >= 95 %}occ-excellent{% elif value >= 85 %}occ-good{% else %}occ-low{% endif %}{% else %}occ-empty{% endif %}">
+                  {% if value is not None %}
+                    {{ value }}%
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        {% else %}
+          <tr>
+            <td colspan="{{ period_columns|length|add:4 }}" style="text-align: center; padding: 24px; color: #9ca3af;">
+              <em>No data available for the selected filters.</em>
+            </td>
+          </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
 </div>
 
 
@@ -267,6 +409,127 @@ document.addEventListener('DOMContentLoaded', function() {
       }
     });
   }
+
+  initOccupancyPivotSorting();
 });
+
+function initOccupancyPivotSorting() {
+  const table = document.querySelector('[data-occupancy-sortable="true"]');
+  if (!table || !table.tHead || !table.tBodies.length) {
+    return;
+  }
+
+  const headerRow = table.tHead.rows[0];
+  const headers = Array.from(headerRow.querySelectorAll('th[data-sortable]'));
+  const tbody = table.tBodies[0];
+  const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+  Array.from(tbody.rows).forEach((row, idx) => {
+    row.dataset.originalIndex = idx;
+  });
+
+  let currentSort = null;
+
+  headers.forEach(th => {
+    const button = th.querySelector('.occupancy-sort-button');
+    if (!button) {
+      return;
+    }
+    button.addEventListener('click', () => {
+      const index = Array.prototype.indexOf.call(headerRow.children, th);
+      const sortType = th.dataset.sortType || 'text';
+      let direction = 'asc';
+      if (currentSort && currentSort.index === index) {
+        direction = currentSort.direction === 'asc' ? 'desc' : 'asc';
+      }
+      currentSort = { index, sortType, direction };
+      updateOccupancySortIndicators(headers, th, direction);
+      sortOccupancyRows(tbody, index, sortType, direction, collator);
+    });
+  });
+
+  if (headers.length) {
+    updateOccupancySortIndicators(headers, headers[0], 'asc');
+  }
+}
+
+function updateOccupancySortIndicators(headers, activeHeader, direction) {
+  headers.forEach(th => {
+    const indicator = th.querySelector('.sort-indicator');
+    th.removeAttribute('aria-sort');
+    th.classList.remove('is-sorted-asc', 'is-sorted-desc');
+    if (indicator) {
+      indicator.textContent = '↕';
+    }
+  });
+
+  if (!activeHeader) {
+    return;
+  }
+
+  const indicator = activeHeader.querySelector('.sort-indicator');
+  activeHeader.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
+  activeHeader.classList.add(direction === 'asc' ? 'is-sorted-asc' : 'is-sorted-desc');
+  if (indicator) {
+    indicator.textContent = direction === 'asc' ? '↑' : '↓';
+  }
+}
+
+function sortOccupancyRows(tbody, columnIndex, sortType, direction, collator) {
+  const rows = Array.from(tbody.rows);
+  const dirFactor = direction === 'asc' ? 1 : -1;
+
+  rows.sort((a, b) => {
+    const aValue = extractOccupancyCellValue(a.cells[columnIndex], sortType);
+    const bValue = extractOccupancyCellValue(b.cells[columnIndex], sortType);
+
+    if (aValue.empty && bValue.empty) {
+      return Number(a.dataset.originalIndex) - Number(b.dataset.originalIndex);
+    }
+    if (aValue.empty) {
+      return 1;
+    }
+    if (bValue.empty) {
+      return -1;
+    }
+
+    let comparison = 0;
+    if (sortType === 'number') {
+      comparison = aValue.value - bValue.value;
+    } else {
+      comparison = collator.compare(aValue.value, bValue.value);
+    }
+
+    if (comparison !== 0) {
+      return comparison * dirFactor;
+    }
+    return Number(a.dataset.originalIndex) - Number(b.dataset.originalIndex);
+  });
+
+  rows.forEach(row => tbody.appendChild(row));
+}
+
+function extractOccupancyCellValue(cell, sortType) {
+  if (!cell) {
+    return { value: '', empty: true };
+  }
+
+  const attrValue = cell.getAttribute('data-sort-value');
+  const base = attrValue !== null ? attrValue : cell.textContent;
+  const text = (base || '').trim();
+
+  if (!text) {
+    return { value: '', empty: true };
+  }
+
+  if (sortType === 'number') {
+    const numeric = Number(text.replace(/[^0-9.-]+/g, ''));
+    if (Number.isFinite(numeric)) {
+      return { value: numeric, empty: false };
+    }
+    return { value: 0, empty: true };
+  }
+
+  return { value: text.toLowerCase(), empty: false };
+}
 </script>
 {% endblock %}
