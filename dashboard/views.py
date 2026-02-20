@@ -3039,6 +3039,7 @@ def total_units_drillthrough(request):
 	context.setdefault('no_property_access', False)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in TOTAL_UNIT_FILTER_FIELDS]
 	context['page_title'] = 'Total Unit Drill-Through'
+	context['drillthrough_page_title'] = 'Total Unit Drill-Through'
 	context['row_limit'] = TOTAL_UNIT_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
@@ -5144,6 +5145,7 @@ def occupancy_drillthrough(request):
 	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in OCCUPANCY_FILTER_FIELDS]
 	context['page_title'] = 'Occupancy Drill-Through'
+	context['drillthrough_page_title'] = 'Occupancy Drill-Through'
 	context['row_limit'] = OCCUPANCY_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
@@ -5518,6 +5520,7 @@ def move_out_reasons_drillthrough(request):
 
 	context = {
 		'page_title': 'Move-Out Reasons Drill-Through',
+		'drillthrough_page_title': 'Move-Out Reasons Drill-Through',
 		'table_columns': table_columns,
 		'table_rows': table_rows,
 		'pagination': pagination,
@@ -6521,6 +6524,7 @@ def exposure_drillthrough(request):
 	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in EXPOSURE_FILTER_FIELDS]
 	context['page_title'] = 'Exposure Drill-Through'
+	context['drillthrough_page_title'] = 'Exposure Drill-Through'
 	context['row_limit'] = EXPOSURE_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
@@ -7741,6 +7745,7 @@ def delinquency_drillthrough(request):
 	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in DELINQUENCY_FILTER_FIELDS]
 	context['page_title'] = 'Delinquency Drill-Through'
+	context['drillthrough_page_title'] = 'Delinquency Drill-Through'
 	context['row_limit'] = DELINQUENCY_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
@@ -8605,6 +8610,7 @@ def service_request_drillthrough(request):
 	context = _apply_sso_context(context, request)
 	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in SERVICE_REQUEST_FILTER_FIELDS]
 	context['page_title'] = 'Service Request Drill-Through'
+	context['drillthrough_page_title'] = 'Service Request Drill-Through'
 	context['row_limit'] = SERVICE_REQUEST_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
@@ -9627,6 +9633,7 @@ def avg_turn_time_drillthrough_view(request):
 	"""View for avg turn time drill-through page."""
 	context = _build_avg_turn_time_drill_context(request)
 	context = _apply_sso_context(context, request)
+	context['drillthrough_page_title'] = 'Average Turn Time Drill-Through'
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -10092,6 +10099,7 @@ def trade_out_drillthrough_view(request):
 	
 	context = {
 		'page_title': 'Trade Out Drill-Through',
+		'drillthrough_page_title': 'Trade Out Drill-Through',
 		'metrics': {
 			'renewals': renewal_count,
 			'renewal_percentage': renewal_percentage,
@@ -11655,6 +11663,7 @@ def occupancy_eom_drillthrough_view(request):
 		'allowed_property_numbers': allowed_numbers,
 		'allowed_property_names': allowed_names,
 		'no_property_access': no_property_access,
+		'drillthrough_page_title': 'Occupancy End-of-Month Drill-Through',
 	}
 
 	context = _apply_sso_context(context, request)

@@ -1,5 +1,5 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}Service Request Drill-Through{% endblock %}
+{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
 
 {# criteria_date_filters moved below metric cards for layout consistency #}
 

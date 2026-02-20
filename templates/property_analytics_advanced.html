@@ -35,6 +35,47 @@
     min-height: calc(100vh - var(--topbar-h) - 24px);
   }
 
+  .analytics-breadcrumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(15, 23, 42, 0.68);
+    margin: 4px 0 8px;
+    padding-left: 72px;
+  }
+
+  .filter-open .analytics-container .analytics-breadcrumbs {
+    padding-left: 0;
+  }
+
+  @media (max-width: 640px) {
+    .analytics-container .analytics-breadcrumbs {
+      padding-left: 56px;
+    }
+  }
+
+  .analytics-breadcrumbs a {
+    color: #0E555A;
+    text-decoration: none;
+  }
+
+  .analytics-breadcrumbs a:hover {
+    text-decoration: underline;
+  }
+
+  .analytics-breadcrumbs .crumb-divider {
+    color: rgba(15, 23, 42, 0.35);
+  }
+
+  .analytics-breadcrumbs .current {
+    color: #0B3A3F;
+  }
+
   /* Adjust container when filter panel is open */
   .filter-open .analytics-container {
     padding-left: 260px;
@@ -382,6 +423,11 @@
 {% include 'dashboard/partials/_filter_panel.html' with filter_action_url='/analytics/query/' %}
 
 <div class="analytics-container">
+  <nav class="analytics-breadcrumbs" aria-label="Breadcrumb">
+    <a href="/">Home</a>
+    <span class="crumb-divider">/</span>
+    <span class="current">Advanced Analytics</span>
+  </nav>
   <div class="controls-panel">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
       <h2 style="margin: 0; color: #1F3639; font-size: 18px;">Advanced Analytics</h2>

@@ -1,5 +1,5 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}Exposure Drill-Through{% endblock %}
+{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
 
 {% block extra_drillthrough_styles %}{% endblock %}
 {% block extra_filters %}{% endblock %}

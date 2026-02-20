@@ -1,6 +1,6 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
-{% block drillthrough_title %}Occupancy Drill-Through{% endblock %}
+{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
 
 {% block extra_drillthrough_styles %}
   .metric-card .info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#127c8a;color:#fff;font-size:11px;font-weight:700;cursor:default;outline:none}
