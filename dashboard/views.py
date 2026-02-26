@@ -9916,7 +9916,77 @@ def trade_out_drillthrough_view(request):
 		# Calculate renewal percentage
 		total_leases = renewal_count + new_lease_count
 		renewal_percentage = (renewal_count / total_leases * 100) if total_leases > 0 else 0
-		
+
+		# ── Prior-Year (YoY) metrics ────────────────────────────────────────
+		yoy_metrics = {}
+		try:
+			_py_s = (datetime.strptime(start_date, '%Y-%m-%d') - relativedelta(years=1)).strftime('%Y-%m-%d')
+			_py_e = (datetime.strptime(end_date,   '%Y-%m-%d') - relativedelta(years=1)).strftime('%Y-%m-%d')
+			# Build prior-year WHERE (same non-date filters, prior-year dates)
+			_py_wc, _py_p = [], []
+			if community:
+				_py_wc.append('community = %s'); _py_p.append(community)
+			if regional_vp:
+				_py_wc.append('"Regional VP  | Sr. VP" = %s'); _py_p.append(regional_vp)
+			if regional_manager:
+				_py_wc.append('regional_area_manager = %s'); _py_p.append(regional_manager)
+			if investor:
+				_py_wc.append('investor = %s'); _py_p.append(investor)
+			_py_wc += [f'{date_field} >= %s', f'{date_field} <= %s']
+			_py_p  += [_py_s, _py_e]
+			if rls_active:
+				if rls_combined_clause:
+					_py_wc.append(rls_combined_clause); _py_p.extend(rls_params)
+				else:
+					_py_wc.append('1=0')
+			_py_w = ' WHERE ' + ' AND '.join(_py_wc)
+			# Renewal prior year
+			_prw = _py_w + ' AND "Renewal/New Lease" = %s'
+			_prp = _py_p + ['Renewal']
+			cursor.execute(f'SELECT COUNT(*), AVG("Trade Out $") FROM web_ai.trade_out_drill_through {_prw}', _prp)
+			_rr = cursor.fetchone()
+			_pr_cnt, _pr_avg_d = int(_rr[0] or 0), Decimal(str(_rr[1] or 0))
+			cursor.execute(
+				f'SELECT SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) '
+				f'FROM web_ai.trade_out_drill_through {_prw} AND ("Previous Lease Effective Rent")::numeric > 0', _prp)
+			_rs = cursor.fetchone()
+			_pr_pct = ((Decimal(str(_rs[0] or 0)) - Decimal(str(_rs[1] or 0))) / Decimal(str(_rs[1])) * 100) if _rs[1] else Decimal('0')
+			# New lease prior year
+			_pnw = _py_w + ' AND "Renewal/New Lease" = %s'
+			_pnp = _py_p + ['New']
+			cursor.execute(f'SELECT COUNT(*) FROM web_ai.trade_out_drill_through {_pnw}', _pnp)
+			_pn_cnt = int(cursor.fetchone()[0] or 0)
+			cursor.execute(
+				f'SELECT AVG(("Trade Out $")::numeric), SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) '
+				f'FROM web_ai.trade_out_drill_through {_pnw} AND ("Previous Lease Effective Rent")::numeric > 0', _pnp)
+			_nrs = cursor.fetchone()
+			_pn_avg_d = Decimal(str(_nrs[0] or 0))
+			_pn_pct = ((Decimal(str(_nrs[1] or 0)) - Decimal(str(_nrs[2] or 0))) / Decimal(str(_nrs[2])) * 100) if _nrs[2] else Decimal('0')
+			_py_total     = _pr_cnt + _pn_cnt
+			_pr_renew_pct = (_pr_cnt / _py_total * 100) if _py_total else 0
+
+			def _b(c, p):
+				try:
+					c, p = float(c), float(p)
+					if p == 0: return None
+					pct = round((c - p) / abs(p) * 100, 1)
+					return {'pct': abs(pct), 'up': pct >= 0}
+				except Exception:
+					return None
+
+			yoy_metrics = {
+				'renewals':           _b(renewal_count,                               _pr_cnt),
+				'renewal_percentage': _b(renewal_percentage,                          _pr_renew_pct),
+				'renewal_avg_dollar': _b(renewal_trade_out_avg_dollar,                _pr_avg_d),
+				'renewal_avg_pct':    _b(float(renewal_trade_out_avg_percent) * 100,  float(_pr_pct)),
+				'new_leases':         _b(new_lease_count,                             _pn_cnt),
+				'new_avg_dollar':     _b(new_lease_trade_out_avg_dollar,              _pn_avg_d),
+				'new_avg_pct':        _b(float(new_lease_trade_out_avg_percent) * 100, float(_pn_pct)),
+				'py_label': f"{datetime.strptime(_py_s,'%Y-%m-%d').strftime('%b %d, %Y')} \u2013 {datetime.strptime(_py_e,'%Y-%m-%d').strftime('%b %d, %Y')}",
+			}
+		except Exception:
+			yoy_metrics = {}
+
 		# Get distinct values for dropdowns
 		community_conditions = ['community IS NOT NULL']
 		community_params = []
@@ -10101,6 +10171,7 @@ def trade_out_drillthrough_view(request):
 			'new_leases': new_lease_count,
 			'new_lease_trade_out_avg_dollar': new_lease_trade_out_avg_dollar,
 			'new_lease_trade_out_avg_percent': new_lease_trade_out_avg_percent * 100,  # Convert to percentage
+			'yoy': yoy_metrics,
 		},
 		'trade_out_chart': json.dumps(trade_out_chart),
 		'trade_out_chart_has_data': bool(trade_out_chart['labels']) and not no_property_access,
@@ -10114,6 +10185,8 @@ def trade_out_drillthrough_view(request):
 			'start_date': start_date,
 			'end_date': end_date,
 			'criteria': criteria,
+			'start_date_display': datetime.strptime(start_date, '%Y-%m-%d').strftime('%b %d, %Y') if start_date else '',
+			'end_date_display': datetime.strptime(end_date, '%Y-%m-%d').strftime('%b %d, %Y') if end_date else '',
 		},
 		'communities': communities,
 		'regional_vps': regional_vps,
@@ -10681,6 +10754,10 @@ def dashboard(request):
 		# For a single specific year, show monthly breakdown
 		show_by_year = (sel_mode == 'year' and (not selected_years or len(selected_years) > 1 or (selected_years and selected_years[0] == 'all')))
 
+		# Save base queryset for the renewals chart before period date filter is applied.
+		# The renewals chart always shows trailing 12 months regardless of the selected period.
+		renewals_chart_qs = monthly_qs
+
 		# Narrow the queryset when a specific year/months are requested
 		if not show_by_year:
 			if sel_mode == 'month' and selected_months:
@@ -10879,10 +10956,77 @@ def dashboard(request):
 		chart_renewals = {
 			'labels': labels,
 			'datasets': [
-				{'label': 'Expirations', 'data': expirations, 'backgroundColor': '#59E6F6', 'borderColor': '#59E6F6'},
-				{'label': 'Renewals', 'data': renewals, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A'}
+				{'label': 'Expiration', 'type': 'bar', 'data': expirations, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
+				{'label': 'Renewed', 'type': 'bar', 'data': renewals, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
 			]
 		}
+
+		# Override chart_renewals with a trailing-12-month view (independent of period filter).
+		# This matches the BI widget which always shows the last 12 months.
+		try:
+			# Determine the reference end date from the selected period
+			_ref_date = None
+			if sel_period:
+				_rm = re.match(r'([A-Za-z]{3})[- ](\d{4})', sel_period)
+				if _rm:
+					_mon_abbr, _yr = _rm.groups()
+					_mon_num = list(_calendar.month_abbr).index(_mon_abbr)
+					_ref_date = date(int(_yr), _mon_num, 1)
+			if _ref_date is None:
+				_ref_date = date.today().replace(day=1)
+			# Compute 11 months before _ref_date (gives 12-month window inclusive)
+			_sy = _ref_date.year + (_ref_date.month - 1 - 11) // 12
+			_sm = (_ref_date.month - 1 - 11) % 12 + 1
+			_start_date = date(_sy, _sm, 1)
+
+			_r_grouped = (renewals_chart_qs
+				.filter(enddateofmonth__gte=_start_date, enddateofmonth__lte=_ref_date)
+				.annotate(r_year=ExtractYear('enddateofmonth'), r_month=ExtractMonth('enddateofmonth'))
+				.values('r_year', 'r_month')
+				.annotate(
+					expirations_sum=Sum('expirations'),
+					renewed_sum=Sum('renewed'),
+				)
+				.order_by('r_year', 'r_month'))
+			_r_rows = list(_r_grouped)
+
+			# Separately fetch rent renewal pct (column name has % which can cause issues)
+			_pct_map = {}
+			try:
+				_pct_grouped = (renewals_chart_qs
+					.filter(enddateofmonth__gte=_start_date, enddateofmonth__lte=_ref_date)
+					.annotate(r_year=ExtractYear('enddateofmonth'), r_month=ExtractMonth('enddateofmonth'))
+					.values('r_year', 'r_month')
+					.annotate(rent_pct=Avg('rent_renewal_increase_pct'))
+					.order_by('r_year', 'r_month'))
+				for _pr in list(_pct_grouped):
+					_pct_map[(_pr['r_year'], _pr['r_month'])] = round(float(_pr.get('rent_pct') or 0), 2)
+			except Exception:
+				pass
+
+			if _r_rows:
+				_r_labels, _r_exp, _r_ren, _r_pct = [], [], [], []
+				for _rr in _r_rows:
+					_ry = int(_rr.get('r_year') or 0)
+					_rm2 = int(_rr.get('r_month') or 0)
+					if _ry and _rm2:
+						try:
+							_r_labels.append(_dt(_ry, _rm2, 1).strftime('%b-%y'))
+						except Exception:
+							_r_labels.append(f"{_rm2}-{_ry}")
+					_r_exp.append(int(_rr.get('expirations_sum') or 0))
+					_r_ren.append(int(_rr.get('renewed_sum') or 0))
+					_r_pct.append(_pct_map.get((_ry, _rm2), 0))
+				chart_renewals = {
+					'labels': _r_labels,
+					'datasets': [
+						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
+						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
+						{'label': 'Rent Renewal Increase Percentage', 'type': 'line', 'data': _r_pct, 'borderColor': '#22C55E', 'backgroundColor': 'transparent', 'pointBackgroundColor': '#22C55E', 'borderWidth': 2, 'pointRadius': 4, 'tension': 0.3, 'yAxisID': 'y1'},
+					]
+				}
+		except Exception:
+			pass
 
 		chart_expense = {
 			'labels': elabels,
@@ -12189,3 +12333,728 @@ def demographics_export_csv(request):
 		])
 
 	return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Portfolio Overview Page
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Property-to-state mapping for the Overview page.
+# Auto-populated from RevenueManagementPropertyInfo.xlsm
+# Update this dict whenever new properties are added.
+_PROPERTY_STATE_MAP = {
+    '1818 Church': 'TN',
+    '206 Apartments': 'OR',
+    '207 East': 'WA',
+    '930 Central Flats': 'FL',
+    'Aiya': 'AZ',
+    'Alleia Luxury': 'GA',
+    'Anatole on Briarwood': 'TX',
+    'Angelene Apartments': 'CA',
+    'Avenue 25': 'AZ',
+    'Cadia Crossing': 'AZ',
+    'Canopy at Citrus Park': 'FL',
+    'Canyon Falls': 'ID',
+    'Cape House': 'FL',
+    'Capital Crest at Godley Station': 'GA',
+    'Capitol Flats': 'NM',
+    'Carrington Oaks': 'TX',
+    'Cedar Park': 'ID',
+    'Cielo': 'NC',
+    'Cielo on Gilbert': 'AZ',
+    'Edgewater at the Cove': 'OR',
+    'Eterno': 'FL',
+    'Fifteen': 'FL',
+    'Forena Revelstoke': 'TX',
+    'Fusion': 'CA',
+    'Granite 550': 'WY',
+    'Harper': 'AZ',
+    'Helm': 'WA',
+    'Lakeline at Bartram Park': 'FL',
+    'Lirio': 'TX',
+    'Mirador': 'FL',
+    'Miro': 'CA',
+    'Monte Viejo': 'AZ',
+    'Mountain Trail': 'AZ',
+    'Nova North Valley': 'AZ',
+    'Oceanside Lantana': 'FL',
+    'Ocio Plaza Del Rio': 'AZ',
+    'Odyssey Lake': 'GA',
+    'Olympus 7th Street Station': 'TX',
+    'Olympus Alameda - Phase l': 'NM',
+    'Olympus Alameda - Phase ll': 'NM',
+    'Olympus Auburn Lakes': 'TX',
+    'Olympus Boulevard': 'TX',
+    'Olympus Carrington': 'GA',
+    'Olympus Chandler at the Park': 'AZ',
+    'Olympus Corsair': 'CA',
+    'Olympus Emerald Coast': 'FL',
+    'Olympus Encantada - San Pedro': 'NM',
+    'Olympus Encantada - Santa Monica': 'NM',
+    'Olympus Falcon Landing': 'TX',
+    'Olympus Fenwick': 'GA',
+    'Olympus Grand Crossing': 'TX',
+    'Olympus Harbour Island': 'FL',
+    'Olympus Highlands North': 'NM',
+    'Olympus Hudson Oaks': 'TX',
+    'Olympus Las Colinas': 'TX',
+    'Olympus Latitude': 'NM',
+    'Olympus Midtown': 'TN',
+    'Olympus Northpoint': 'NM',
+    'Olympus Preserve at Town Center': 'FL',
+    'Olympus Rodeo': 'NM',
+    'Olympus Sierra Pines': 'TX',
+    'Olympus Steelyard': 'AZ',
+    'Olympus Stone Glen': 'TX',
+    'Olympus Town Center': 'TX',
+    'Olympus Waterford': 'TX',
+    'Olympus Willow Park': 'TX',
+    'Olympus Woodbridge': 'TX',
+    'Olympus at Arroyo Verde': 'AZ',
+    'Olympus at Daybreak': 'UT',
+    'Olympus at Jack Britt': 'NC',
+    'Olympus at Memorial': 'TX',
+    'Olympus at Ten Mile': 'ID',
+    'Olympus at Three Springs': 'CO',
+    'Olympus at Waterside Estates': 'TX',
+    'Olympus at the Canyons': 'UT',
+    'Olympus at the District': 'UT',
+    'Olympus de Santa Fe': 'NM',
+    'Primrose at Santa Rosa Beach': 'FL',
+    'Regency Apartment Homes': 'ND',
+    'Reveal Apartments': 'OR',
+    'Rocket Pointe': 'CO',
+    'Roosevelt Lofts': 'CA',
+    'Sedona Ranch': 'TX',
+    'Sherman Circle': 'CA',
+    'Sierra Canyon': 'AZ',
+    'Sire Wellington': 'TX',
+    'Solay Fort Worth': 'TX',
+    'Sonoma Palms': 'NM',
+    'SouthPark Morrison': 'NC',
+    'Springville Oaks': 'OR',
+    'Stone Gables': 'NC',
+    'Stovall': 'FL',
+    'Sundance Creek': 'TX',
+    'Tacara at Westover Hills': 'TX',
+    'The Avalyn': 'CA',
+    'The Davis': 'TX',
+    'The Enclave': 'GA',
+    'The Griff': 'TN',
+    'The Guild North Hollywood': 'CA',
+    'The Hawthorne': 'FL',
+    'The Heights at McArthur Park': 'NC',
+    'The Legends at White Oak': 'TN',
+    'The Lock at Flatirons': 'CO',
+    'The Loop at 2800': 'FL',
+    'The Palmer': 'NC',
+    'The Plaza Taos': 'AZ',
+    'The Point at Town Center': 'FL',
+    'The Preserve at Greenway Park': 'WY',
+    'The Residences at Escaya': 'CA',
+    'The Residences at Stadium Village': '',  # not in property info sheet – update manually
+    'The Slate': 'GA',
+    'The Tessera': 'AZ',
+    'The Village at Apison Pike': 'TN',
+    'Town Commons': 'AZ',
+    'Tradewinds Apartments': 'TX',
+    'Trailside Apartments': 'AZ',
+    'University Commons': 'ND',
+    'Vive': 'AZ',
+    'Waterford at Peoria': 'AZ',
+}
+
+_EXCEL_FILE_PATH = (
+    r'C:\Users\Administrator\OneDrive - Olympus Property'
+    r'\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm'
+)
+
+def _load_property_excel_data():
+	"""
+	Read RevenueManagementPropertyInfo.xlsm and return a dict mapping
+	property name → staff/contact details. Excludes Livcor properties.
+	Called fresh on each AI chat request so daily Excel updates are reflected.
+	"""
+	try:
+		import openpyxl as _openpyxl
+		wb = _openpyxl.load_workbook(_EXCEL_FILE_PATH, read_only=True, keep_vba=False, data_only=True)
+		ws = wb['RevenueManagementPropertyInfo']
+		result = {}
+		for row in ws.iter_rows(min_row=2, values_only=True):
+			name = str(row[2]).strip() if row[2] else None
+			if not name or name == 'None':
+				continue
+			investor = str(row[4]).strip() if row[4] else ''
+			if 'livcor' in investor.lower() or 'blackstone' in investor.lower():
+				continue
+			result[name] = {
+				'prop_num':         str(row[0]).strip() if row[0] else '',
+				'phone':            str(row[8]).strip() if row[8] else '',
+				'business_manager': str(row[11]).strip() if row[11] else '',
+				'asst_manager':     str(row[13]).strip() if row[13] else '',
+				'lead_maintenance': str(row[14]).strip() if row[14] else '',
+				'address':          str(row[15]).strip() if row[15] else '',
+				'city':             str(row[16]).strip() if row[16] else '',
+				'state':            str(row[17]).strip() if row[17] else '',
+				'senior_vp':        str(row[20]).strip() if row[20] else '',
+				'regional_vp':      str(row[21]).strip() if row[21] else '',
+				'regional_manager': str(row[22]).strip() if row[22] else '',
+				'accountant':       str(row[24]).strip() if row[24] else '',
+				'accounts_payable': str(row[25]).strip() if row[25] else '',
+				'marketing_manager':str(row[27]).strip() if row[27] else '',
+			}
+		wb.close()
+		return result
+	except Exception:
+		return {}
+
+
+@login_required
+def overview_page(request):
+	"""High-level portfolio overview page inspired by the Olympus AI dashboard design."""
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+
+	# ── Build base querysets – exclude Livcor (no data) ──
+	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+
+	if allowed_property_numbers is not None:
+		if allowed_property_numbers:
+			snap_qs = snap_qs.filter(property_number__in=allowed_property_numbers)
+			kpi_qs  = kpi_qs.filter(property_number__in=allowed_property_numbers)
+		else:
+			snap_qs = snap_qs.none()
+			kpi_qs  = kpi_qs.none()
+	elif allowed_property_names is not None:
+		if allowed_property_names:
+			snap_qs = snap_qs.filter(property_name__in=allowed_property_names)
+			kpi_qs  = kpi_qs.filter(property_name__in=allowed_property_names)
+		else:
+			snap_qs = snap_qs.none()
+			kpi_qs  = kpi_qs.none()
+
+	# ── Latest dates ──
+	latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
+	# Use last complete KPI month (where revenue data exists)
+	latest_kpi_date = (
+		kpi_qs.filter(total_rental_income__isnull=False)
+		.aggregate(latest=Max('enddateofmonth'))['latest']
+	)
+
+	current_snap = snap_qs.filter(snapshotdate=latest_snap_date) if latest_snap_date else snap_qs.none()
+	current_kpi  = kpi_qs.filter(enddateofmonth=latest_kpi_date)  if latest_kpi_date  else kpi_qs.none()
+
+	# ── KPI cards ──
+	snap_agg = current_snap.aggregate(
+		total_units=Sum('total_units'),
+		total_properties=Count('property_number', distinct=True),
+	)
+	total_units      = snap_agg.get('total_units') or 0
+	total_properties = snap_agg.get('total_properties') or 0
+	# Occupancy: average of per-property percentage (exclude new/empty properties)
+	occ_agg = current_snap.filter(percentage_occupacy__gt=0).aggregate(
+		avg_occ_pct=Avg('percentage_occupacy')
+	)
+	avg_occ = round(occ_agg.get('avg_occ_pct') or 0, 1)
+
+	rev_agg       = current_kpi.aggregate(total=Sum('total_rental_income'))
+	total_revenue  = rev_agg.get('total') or 0
+	total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
+
+	# Secondary health KPIs (latest complete month)
+	# exposure/delinquency are stored as decimal fractions (0.089 = 8.9%)
+	health_agg = current_kpi.aggregate(
+		avg_exposure=Avg('exposure'),
+		total_service_req=Sum('service_request'),
+		avg_turn_time=Avg('average_turn_time'),
+	)
+	# Delinquency: filter out extreme outliers (valid range 0–1 as fraction)
+	del_agg = current_kpi.filter(
+		delinquency__gte=0, delinquency__lte=1
+	).aggregate(avg_delinquency=Avg('delinquency'))
+	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
+	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
+	total_service   = int(health_agg.get('total_service_req') or 0)
+	avg_turn        = round(health_agg.get('avg_turn_time') or 0, 1)
+
+	# ── 12-month revenue trend ──
+	ref_kpi = latest_kpi_date or date.today()
+	_sy = ref_kpi.year + (ref_kpi.month - 1 - 11) // 12
+	_sm = (ref_kpi.month - 1 - 11) % 12 + 1
+	twelve_ago_kpi = date(_sy, _sm, 1)
+
+	rev_rows = (kpi_qs
+		.filter(enddateofmonth__gte=twelve_ago_kpi, enddateofmonth__lte=ref_kpi,
+				total_rental_income__isnull=False)
+		.annotate(yr=ExtractYear('enddateofmonth'), mo=ExtractMonth('enddateofmonth'))
+		.values('yr', 'mo')
+		.annotate(revenue=Sum('total_rental_income'))
+		.order_by('yr', 'mo'))
+
+	rev_labels, rev_data = [], []
+	for r in rev_rows:
+		try:
+			rev_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+		except Exception:
+			rev_labels.append(f"{r['mo']}-{r['yr']}")
+		rev_data.append(round((r['revenue'] or 0) / 1_000_000, 2))
+
+	# ── 12-month occupancy trend ──
+	ref_snap = latest_snap_date or date.today()
+	_sy2 = ref_snap.year + (ref_snap.month - 1 - 11) // 12
+	_sm2 = (ref_snap.month - 1 - 11) % 12 + 1
+	twelve_ago_snap = date(_sy2, _sm2, 1)
+
+	occ_rows = (snap_qs
+		.filter(snapshotdate__gte=twelve_ago_snap, snapshotdate__lte=ref_snap,
+				percentage_occupacy__gt=0)
+		.annotate(yr=ExtractYear('snapshotdate'), mo=ExtractMonth('snapshotdate'))
+		.values('yr', 'mo')
+		.annotate(avg_occ_val=Avg('percentage_occupacy'))
+		.order_by('yr', 'mo'))
+
+	occ_labels, occ_data = [], []
+	for r in occ_rows:
+		try:
+			occ_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+		except Exception:
+			occ_labels.append(f"{r['mo']}-{r['yr']}")
+		occ_data.append(round(r['avg_occ_val'] or 0, 1))
+
+	# ── State breakdown (grouped by state via _PROPERTY_STATE_MAP) ──
+	prop_snap = list(current_snap.values(
+		'property_name', 'total_units', 'occupied_units', 'percentage_occupacy', 'property_number'
+	))
+	prop_kpi = list(current_kpi.values(
+		'property_name', 'total_rental_income', 'delinquency', 'exposure'
+	))
+	rev_prop_map = {}
+	del_prop_map = {}
+	exp_prop_map = {}
+	for pk in prop_kpi:
+		pn = pk['property_name']
+		rev_prop_map[pn] = rev_prop_map.get(pn, 0) + (pk['total_rental_income'] or 0)
+		d = pk.get('delinquency')
+		if d is not None and 0 <= float(d) <= 1:
+			del_prop_map[pn] = float(d) * 100
+		e = pk.get('exposure')
+		if e is not None and 0 <= float(e) <= 1:
+			exp_prop_map[pn] = float(e) * 100
+
+	state_agg = {}  # state → {units, properties, occ_sum, occ_count, revenue, del_sum, del_count, exp_sum, exp_count}
+	for p in prop_snap:
+		pname = p['property_name'] or ''
+		state = _PROPERTY_STATE_MAP.get(pname, '') or 'Other'
+		if state not in state_agg:
+			state_agg[state] = {
+				'units': 0, 'properties': 0, 'occ_sum': 0, 'occ_count': 0, 'revenue': 0,
+				'del_sum': 0, 'del_count': 0, 'exp_sum': 0, 'exp_count': 0,
+			}
+		state_agg[state]['units'] += p['total_units'] or 0
+		state_agg[state]['properties'] += 1
+		pct = p['percentage_occupacy'] or 0
+		if pct > 0:
+			state_agg[state]['occ_sum'] += pct
+			state_agg[state]['occ_count'] += 1
+		state_agg[state]['revenue'] += rev_prop_map.get(pname, 0)
+		if pname in del_prop_map:
+			state_agg[state]['del_sum']   += del_prop_map[pname]
+			state_agg[state]['del_count'] += 1
+		if pname in exp_prop_map:
+			state_agg[state]['exp_sum']   += exp_prop_map[pname]
+			state_agg[state]['exp_count'] += 1
+
+	regional_data = []
+	for state, agg in sorted(state_agg.items(), key=lambda x: -x[1]['units']):
+		occ_pct = round(agg['occ_sum'] / agg['occ_count'], 1) if agg['occ_count'] else 0
+		regional_data.append({
+			'name':        state,
+			'units':       agg['units'],
+			'properties':  agg['properties'],
+			'occupancy':   occ_pct,
+			'revenue':     round(agg['revenue'] / 1_000_000, 2),
+			'delinquency': round(agg['del_sum'] / agg['del_count'], 2) if agg['del_count'] else None,
+			'exposure':    round(agg['exp_sum'] / agg['exp_count'], 2) if agg['exp_count'] else None,
+		})
+
+	# ── Recent Activity feed (composite from live DB views) ──
+	activity_feed = []
+	try:
+		from .models import AvgTurnTimeDrillThrough, ServiceRequestDrillThrough, TotalUnitOccupancyDrillThrough
+		from collections import defaultdict
+		act_cutoff = date.today() - timedelta(days=30)
+		act_today  = date.today()
+
+		# 1) Recent move-ins (AvgTurnTimeDrillThrough) — deduplicate by unit+date
+		mi_rows = (AvgTurnTimeDrillThrough.objects
+			.filter(move_in_date__gte=act_cutoff, move_in_date__lte=act_today)
+			.exclude(investor__iexact='Livcor')
+			.values('property_name', 'unit', 'move_in_date')
+			.distinct())
+		mi_by_prop = defaultdict(lambda: {'cnt': 0, 'latest': None})
+		for row in mi_rows:
+			pn = row['property_name'] or 'Unknown Property'
+			mi_by_prop[pn]['cnt'] += 1
+			d = row['move_in_date']
+			if d and (mi_by_prop[pn]['latest'] is None or d > mi_by_prop[pn]['latest']):
+				mi_by_prop[pn]['latest'] = d
+		for pn, agg in sorted(mi_by_prop.items(), key=lambda x: -x[1]['cnt'])[:3]:
+			cnt = agg['cnt']
+			d   = agg['latest']
+			days_ago = (act_today - d).days if d else 30
+			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
+			activity_feed.append({
+				'type':       'move_in',
+				'text':       f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}",
+				'time':       time_str,
+				'icon_color': '#5DADE2',
+				'icon_bg':    'rgba(46,134,193,.18)',
+			})
+
+		# 2) Completed service requests (ServiceRequestDrillThrough, status='Complete')
+		sr_qs = (ServiceRequestDrillThrough.objects
+			.filter(created_date__gte=act_cutoff, created_date__lte=act_today, status='Complete')
+			.exclude(investor__iexact='Livcor')
+			.values('property_name')
+			.annotate(cnt=Count('request_number'), latest=Max('created_date'))
+			.order_by('-cnt')[:3])
+		for row in sr_qs:
+			pn  = row['property_name'] or 'Unknown Property'
+			cnt = row['cnt']
+			d   = row['latest']
+			days_ago = (act_today - d).days if d else 30
+			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
+			activity_feed.append({
+				'type':       'service',
+				'text':       f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}",
+				'time':       time_str,
+				'icon_color': '#E8B74A',
+				'icon_bg':    'rgba(232,183,74,.15)',
+			})
+
+		# 3) Recent move-outs (TotalUnitOccupancyDrillThrough, move_out_date in last 30 days)
+		mo_qs = (TotalUnitOccupancyDrillThrough.objects
+			.filter(move_out_date__gte=act_cutoff, move_out_date__lte=act_today)
+			.exclude(investor__iexact='Livcor')
+			.values('property_name')
+			.annotate(cnt=Count('unit'), latest=Max('move_out_date'))
+			.order_by('-cnt')[:2])
+		for row in mo_qs:
+			pn  = row['property_name'] or 'Unknown Property'
+			cnt = row['cnt']
+			d   = row['latest']
+			days_ago = (act_today - d).days if d else 30
+			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
+			activity_feed.append({
+				'type':       'move_out',
+				'text':       f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}",
+				'time':       time_str,
+				'icon_color': '#F87171',
+				'icon_bg':    'rgba(220,38,38,.12)',
+			})
+	except Exception:
+		pass  # Fall back to empty feed gracefully
+
+	context = {
+		'total_units':       total_units,
+		'total_properties':  total_properties,
+		'avg_occupancy':     avg_occ,
+		'total_revenue_m':   total_revenue_m,
+		'avg_exposure':      avg_exposure,
+		'avg_delinquency':   avg_delinquency,
+		'total_service':     total_service,
+		'avg_turn':          avg_turn,
+		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
+		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
+		'regional_json':        json.dumps(regional_data),
+		'period_display':       latest_snap_date.strftime('%b %Y') if latest_snap_date else '',
+		'activity_feed':        activity_feed,
+		'sso_profile':          getattr(request, 'sso_profile', {}),
+		'sso_group_names':      getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/overview.html', context)
+
+
+def ai_chat(request):
+	"""Backend endpoint for the Olympus AI chat panel on the Overview page."""
+	if request.method != 'POST':
+		return JsonResponse({'reply': 'Method not allowed.'}, status=405)
+
+	import anthropic as _anthropic
+	from django.conf import settings as _settings
+
+	api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+	if not api_key:
+		return JsonResponse({'reply': 'AI is not configured. Please add ANTHROPIC_API_KEY to the .env file.'})
+
+	try:
+		body = json.loads(request.body)
+		user_message = (body.get('message') or '').strip()
+		mode = (body.get('mode') or 'chat').strip()
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'reply': 'Invalid request.'}, status=400)
+
+	if not user_message:
+		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
+
+	# Build live portfolio context from DB
+	try:
+		from datetime import date as _date
+		from dashboard.models import OlympusLeaseMoveoutReasonsTrendMonthly as _MoveoutModel
+
+		# ── Current snapshot summary ──────────────────────────────────────────
+		snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+		base_snap = (
+			OlympusLeaseTrendAnalysis.objects
+			.filter(snapshotdate=snap_latest)
+			.exclude(investor__iexact='Livcor')
+		)
+		snap_agg = base_snap.aggregate(
+			total_properties=Count('property_number', distinct=True),
+			total_units=Sum('total_units'),
+			avg_occupancy=Avg('percentage_occupacy'),
+			total_move_ins=Sum('total_move_ins'),
+			total_move_outs=Sum('total_move_outs'),
+		)
+
+		# ── Latest complete KPI month ─────────────────────────────────────────
+		kpi_latest = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(total_rental_income__isnull=False)
+			.exclude(investor__iexact='Livcor')
+			.aggregate(latest=Max('enddateofmonth'))['latest']
+		)
+		kpi_agg = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(enddateofmonth=kpi_latest)
+			.exclude(investor__iexact='Livcor')
+			.aggregate(total_revenue=Sum('total_rental_income'), avg_exposure=Avg('exposure'))
+		)
+		del_agg = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(enddateofmonth=kpi_latest, delinquency__gte=0, delinquency__lte=1)
+			.exclude(investor__iexact='Livcor')
+			.aggregate(avg_delinquency=Avg('delinquency'))
+		)
+
+		total_props = snap_agg.get('total_properties') or 0
+		total_units = snap_agg.get('total_units') or 0
+		avg_occ     = round(float(snap_agg.get('avg_occupancy') or 0), 1)
+		total_rev   = float(kpi_agg.get('total_revenue') or 0)
+		avg_exp     = round(float(kpi_agg.get('avg_exposure') or 0) * 100, 2)
+		avg_del     = round(float(del_agg.get('avg_delinquency') or 0) * 100, 2)
+		snap_date   = snap_latest.strftime('%B %d, %Y') if snap_latest else 'today'
+		kpi_month   = kpi_latest.strftime('%B %Y') if kpi_latest else 'latest month'
+		snap_move_ins  = snap_agg.get('total_move_ins') or 0
+		snap_move_outs = snap_agg.get('total_move_outs') or 0
+
+		# ── Per-property current data ─────────────────────────────────────────
+		prop_rows = (
+			base_snap
+			.filter(percentage_occupacy__gt=0)
+			.values('property_name', 'property_number', 'total_units', 'occupied_units',
+			        'percentage_occupacy', 'regional_area_manager', 'investor',
+			        'total_move_ins', 'total_move_outs', 'ntv', 'applications')
+			.order_by('property_name')
+		)
+		# Latest KPI per property for delinquency/exposure/revenue
+		kpi_prop_rows = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(enddateofmonth=kpi_latest)
+			.exclude(investor__iexact='Livcor')
+			.values('property_number', 'property_name', 'delinquency', 'exposure',
+			        'total_rental_income', 'average_turn_time')
+		)
+		kpi_prop_map = {}
+		for r in kpi_prop_rows:
+			kpi_prop_map[r['property_number']] = r
+
+		# Load fresh Excel staff data (user updates this file daily)
+		excel_data = _load_property_excel_data()
+
+		prop_lines = []
+		staff_lines = []
+		for p in prop_rows:
+			pnum = p['property_number']
+			pname = p['property_name'] or ''
+			occ  = round(float(p['percentage_occupacy'] or 0), 1)
+			units = p['total_units'] or 0
+			occ_units = p['occupied_units'] or 0
+			state = _PROPERTY_STATE_MAP.get(pname, 'N/A')
+			kp = kpi_prop_map.get(pnum, {})
+			rev   = f"${float(kp['total_rental_income']):,.0f}" if kp.get('total_rental_income') else 'N/A'
+			delin = f"{round(float(kp['delinquency'])*100,1)}%" if kp.get('delinquency') is not None and 0 <= float(kp['delinquency']) <= 1 else 'N/A'
+			exp_  = f"{round(float(kp['exposure'])*100,1)}%" if kp.get('exposure') is not None and 0 <= float(kp['exposure']) <= 1 else 'N/A'
+			move_in  = p.get('total_move_ins') or 0
+			move_out = p.get('total_move_outs') or 0
+			ntv_cnt  = p.get('ntv') or 0
+			apps     = p.get('applications') or 0
+			prop_lines.append(
+				f"  {pname} ({state}) | {occ_units}/{units} units | Occ: {occ}% | "
+				f"Rev: {rev} | Delinq: {delin} | Exposure: {exp_} | "
+				f"Move-ins: {move_in} | Move-outs: {move_out} | NTV: {ntv_cnt} | Apps: {apps} | "
+				f"Mgr: {p['regional_area_manager'] or 'N/A'}"
+			)
+			# Build staff directory line from Excel
+			ex = excel_data.get(pname, {})
+			if ex:
+				city_state = f"{ex.get('city','')}, {ex.get('state','')}" if ex.get('city') else ex.get('state','')
+				staff_lines.append(
+					f"  {pname} | {city_state} | {ex.get('address','')} | Phone: {ex.get('phone','N/A')}\n"
+					f"    Business Manager: {ex.get('business_manager','N/A')}"
+					+ (f" | Asst Mgr: {ex['asst_manager']}" if ex.get('asst_manager') else '')
+					+ f"\n    Accountant: {ex.get('accountant','N/A')}"
+					+ f" | Accts Payable: {ex.get('accounts_payable','N/A')}"
+					+ f"\n    Regional Manager: {ex.get('regional_manager','N/A')}"
+					+ f" | Regional VP: {ex.get('regional_vp','N/A')}"
+					+ f" | Senior VP: {ex.get('senior_vp','N/A')}"
+					+ (f"\n    Lead Maintenance: {ex['lead_maintenance']}" if ex.get('lead_maintenance') else '')
+					+ (f" | Marketing Mgr: {ex['marketing_manager']}" if ex.get('marketing_manager') else '')
+				)
+		prop_section  = '\n'.join(prop_lines)  if prop_lines  else '  (no property data available)'
+		staff_section = '\n\n'.join(staff_lines) if staff_lines else '  (no staff data available — check Excel file)'
+
+		# ── Monthly occupancy trend (trailing 12 months) ──────────────────────
+		from django.db.models.functions import TruncMonth as _TruncMonth
+		occ_trend = (
+			OlympusLeaseTrendAnalysis.objects
+			.exclude(investor__iexact='Livcor')
+			.filter(percentage_occupacy__gt=0)
+			.annotate(month=_TruncMonth('snapshotdate'))
+			.values('month')
+			.annotate(avg_occ=Avg('percentage_occupacy'))
+			.order_by('-month')[:12]
+		)
+		occ_trend_lines = [
+			f"  {r['month'].strftime('%b %Y')}: {round(float(r['avg_occ']),1)}%"
+			for r in occ_trend
+		]
+		occ_trend_section = '\n'.join(reversed(occ_trend_lines)) if occ_trend_lines else '  (no trend data)'
+
+		# ── Monthly KPI trend (trailing 12 months) ────────────────────────────
+		kpi_trend = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.exclude(investor__iexact='Livcor')
+			.filter(total_rental_income__isnull=False)
+			.values('enddateofmonth')
+			.annotate(
+				revenue=Sum('total_rental_income'),
+				avg_exp=Avg('exposure'),
+			)
+			.order_by('-enddateofmonth')[:12]
+		)
+		kpi_del_trend = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.exclude(investor__iexact='Livcor')
+			.filter(total_rental_income__isnull=False, delinquency__gte=0, delinquency__lte=1)
+			.values('enddateofmonth')
+			.annotate(avg_del=Avg('delinquency'))
+			.order_by('-enddateofmonth')[:12]
+		)
+		del_by_month = {r['enddateofmonth']: r['avg_del'] for r in kpi_del_trend}
+		kpi_trend_lines = []
+		for r in kpi_trend:
+			m = r['enddateofmonth']
+			rev = float(r['revenue'] or 0)
+			exp = round(float(r['avg_exp'] or 0)*100,1)
+			dl  = round(float(del_by_month.get(m) or 0)*100,1)
+			kpi_trend_lines.append(
+				f"  {m.strftime('%b %Y')}: Revenue ${rev:,.0f} | Exposure {exp}% | Delinquency {dl}%"
+			)
+		kpi_trend_section = '\n'.join(reversed(kpi_trend_lines)) if kpi_trend_lines else '  (no KPI trend data)'
+
+		# ── Move-out reasons for latest complete KPI month ────────────────────
+		moveout_reasons_qs = list(
+			_MoveoutModel.objects
+			.filter(enddateofmonth=kpi_latest)
+			.exclude(investor__iexact='Livcor')
+			.values('moveout_category')
+			.annotate(count=Sum('move_out_count'))
+			.order_by('-count')
+		)
+		moveout_total = sum(r['count'] for r in moveout_reasons_qs if r.get('count'))
+		moveout_reason_lines = [
+			f"  {r['moveout_category']}: {r['count']}"
+			for r in moveout_reasons_qs if r.get('count')
+		]
+		moveout_section = (
+			f"  Total move-outs: {moveout_total}\n" + '\n'.join(moveout_reason_lines)
+			if moveout_reason_lines else '  (no move-out data for this month)'
+		)
+
+		# ── Renewals & leasing activity for latest complete KPI month ─────────
+		renewals_agg = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(enddateofmonth=kpi_latest)
+			.exclude(investor__iexact='Livcor')
+			.aggregate(
+				total_expirations=Sum('expirations'),
+				total_renewed=Sum('renewed'),
+				avg_renewal_pct=Avg('renewel_conversion'),
+				total_service_requests=Sum('service_request'),
+			)
+		)
+		total_expirations = renewals_agg.get('total_expirations') or 0
+		total_renewed = renewals_agg.get('total_renewed') or 0
+		avg_renewal_pct = round(float(renewals_agg.get('avg_renewal_pct') or 0) * 100, 1)
+		total_sr = renewals_agg.get('total_service_requests') or 0
+
+		portfolio_context = (
+			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
+			f"You have access to live portfolio data as of {snap_date}.\n\n"
+
+			f"PORTFOLIO SUMMARY (Olympus-managed only, excludes Livcor):\n"
+			f"- Properties: {total_props} | Total Units: {total_units:,}\n"
+			f"- Current Avg Occupancy: {avg_occ}%\n"
+			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
+			f"- Avg Exposure: {avg_exp}% | Avg Delinquency: {avg_del}%\n"
+			f"- Move-ins (current month MTD as of {snap_date}): {snap_move_ins:,}\n"
+			f"- Move-outs (current month MTD as of {snap_date}): {snap_move_outs:,}\n\n"
+
+			f"LEASING ACTIVITY ({kpi_month} – last complete month):\n"
+			f"- Lease Expirations: {total_expirations:,} | Renewals: {total_renewed:,} | Avg Renewal Rate: {avg_renewal_pct}%\n"
+			f"- Service Requests: {total_sr:,}\n\n"
+
+			f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
+
+			f"MONTHLY OCCUPANCY TREND (last 12 months):\n{occ_trend_section}\n\n"
+
+			f"MONTHLY FINANCIAL TREND (last 12 months):\n{kpi_trend_section}\n\n"
+
+			f"ALL PROPERTIES – FINANCIAL, OCCUPANCY & LEASING (as of {snap_date}):\n"
+			f"(Move-ins/Move-outs/NTV/Apps are current month MTD counts from the snapshot)\n"
+			f"{prop_section}\n\n"
+
+			f"ALL PROPERTIES – STAFF & CONTACT DIRECTORY (from Excel roster, updated daily):\n{staff_section}\n\n"
+
+			f"INSTRUCTIONS:\n"
+			f"- Current mode: {mode.upper()}\n"
+			f"- Answer concisely and professionally using the data above\n"
+			f"- For staff questions (accountant, business manager, phone, address, etc.) use the STAFF & CONTACT DIRECTORY section\n"
+			f"- For occupancy trends, use the monthly trend data — note the data is monthly snapshots, not weekly\n"
+			f"- Move-in/move-out counts in the property list are month-to-date for the current snapshot; move-out reasons and renewals are for the last complete month ({kpi_month})\n"
+			f"- Format numbers clearly (percentages with %, revenue with $ and commas)\n"
+			f"- If data for a specific request is not available above, say so clearly"
+		)
+	except Exception:
+		portfolio_context = (
+			"You are Olympus AI, an intelligent assistant for Olympus Property Management. "
+			"Live portfolio data is temporarily unavailable — please try again shortly."
+		)
+
+	try:
+		client = _anthropic.Anthropic(api_key=api_key)
+		response = client.messages.create(
+			model='claude-sonnet-4-20250514',
+			max_tokens=1024,
+			system=portfolio_context,
+			messages=[{'role': 'user', 'content': user_message}],
+		)
+		reply = response.content[0].text
+	except Exception as e:
+		reply = f'Error communicating with AI: {e}'
+
+	return JsonResponse({'reply': reply})

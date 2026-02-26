@@ -12,6 +12,24 @@ from django.db import connection
 
 from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
 
+def _parse_month_start(pm: str):
+    if not pm:
+        return None
+    m = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm.strip())
+    if not m:
+        return None
+    mon_abbr, yr = m.groups()
+    try:
+        mon_num = datetime.strptime(mon_abbr, "%b").month
+        return date(int(yr), mon_num, 1)
+    except Exception:
+        return None
+
+
+def _add_months(d: date, months: int) -> date:
+    y = d.year + (d.month - 1 + months) // 12
+    m = (d.month - 1 + months) % 12 + 1
+    return date(y, m, 1)
 
 class DashboardService:
     """Service object that encapsulates dashboard-related queries and computations.
@@ -695,9 +713,10 @@ class DashboardService:
                 for r in kpi_agg:
                     prop_num = r['property_number']
                     # Convert decimal values to percentages (multiply by 100)
-                    if r['delinquency'] is not None:
+                    # Filter out extreme outliers: valid range is 0–1 (0%–100%)
+                    if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                         delinq_map[prop_num] = r['delinquency'] * 100
-                    if r['exposure'] is not None:
+                    if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
                         exposure_map[prop_num] = r['exposure'] * 100
                 
                 # Calculate average delinquency and exposure for KPI cards
@@ -760,21 +779,52 @@ class DashboardService:
                 } for r in prop_list
             ], key=lambda x: (x['property_name'] or '').lower())
         except Exception:
-            properties_full = []
+            properties_full = []            
 
         # --- Time series charts: chartRent and chartOccRev ---
         # Prepare rows for the selected period (period_qs already filtered to the period)
+        
+        chart_qs = qs
+
+        if period_mode == 'month':
+            period_months = []
+            if hasattr(self.params, 'getlist'):
+                period_months = [m for m in self.params.getlist('period_month') if m]
+            if not period_months and period_month:
+                period_months = [period_month]
+
+            parsed_months = [d for d in (_parse_month_start(m) for m in period_months) if d]
+            end_month = max(parsed_months) if parsed_months else _parse_month_start(period_month)
+
+            if end_month is None:
+                max_sd = qs.aggregate(max_date=Max('snapshotdate'))['max_date']
+                end_month = date(max_sd.year, max_sd.month, 1) if max_sd else date.today().replace(day=1)
+
+            start_month = _add_months(end_month, -11)
+            next_month = _add_months(end_month, 1)
+
+            chart_qs = qs.filter(
+                snapshotdate__gte=start_month,
+                snapshotdate__lt=next_month
+            )
+        else:
+            chart_qs = period_qs
+
         rows = list(
-            period_qs
+            chart_qs
             .order_by('snapshotdate', 'property_number')
             .values(
                 'property_number', 'property_name', 'snapshotdate',
-                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
+                'effective_rent', 'market_rent', 'occupied_units',
+                'percentage_occupacy', 'total_units', 'total_rental_income'
             )
         )
 
         # Helper: build bucket key depending on mode
         buckets = {}  # bucket_key -> { prop_key -> (snap_date, row) }
+        # Pre-create 12 monthly buckets for month mode (ensures labels always render)
+        if period_mode == 'month':
+            buckets = { _add_months(start_month, i): {} for i in range(12) }
 
         # Determine if we should use weekly bucketing: only when exactly ONE month is selected
         selected_months_count = 0
@@ -785,7 +835,8 @@ class DashboardService:
             if selected_months_count == 0 and period_month:
                 selected_months_count = 1
 
-        use_weekly_bucketing = (period_mode == 'month' and selected_months_count == 1)
+        #use_weekly_bucketing = (period_mode == 'month' and selected_months_count == 1)
+        use_weekly_bucketing = False
 
         if use_weekly_bucketing:
             # Bucket by week within the selected month: Week 1 = days 1-7, Week 2 = 8-14, etc.
@@ -875,7 +926,7 @@ class DashboardService:
                 if isinstance(key, int):
                     labels.append(str(key))
                 else:
-                    labels.append(key.strftime('%b %Y'))
+                    labels.append(key.strftime('%b-%Y'))
             eff_vals = []
             mkt_vals = []
             occ_vals = []
@@ -952,8 +1003,30 @@ class DashboardService:
         chart_occrev = {
             'labels': labels,
             'datasets': [
-                {'type': 'bar', 'label': 'Occupancy %', 'yAxisID': 'yL', 'data': occ_series, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A'},
-                {'label': 'Total Revenue (k$)', 'yAxisID': 'yR', 'data': rev_series, 'backgroundColor': '#C69A58'},
+                {
+                    'type': 'line',
+                    'label': 'Occupancy %',
+                    'yAxisID': 'yL',
+                    'data': occ_series,
+                    'borderColor': '#C69A58',
+                    'backgroundColor': 'transparent',
+                    'borderWidth': 2,
+                    'tension': 0.3,
+                    'pointRadius': 2,
+                    'fill': False
+                },
+                {
+                    'type': 'line',
+                    'label': ' Revenue ($k)',
+                    'yAxisID': 'yR',
+                    'data': rev_series,
+                    'borderColor': '#0E555A',
+                    'backgroundColor': 'transparent',
+                    'borderWidth': 2,
+                    'tension': 0.3,
+                    'pointRadius': 2,
+                    'fill': False
+                },
             ]
         }
 

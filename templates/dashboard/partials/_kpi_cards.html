@@ -1,74 +1,198 @@
 {% load humanize %}
 <div class="sidebar">
-    <div class="card kpi" id="total-properties-card" style="cursor:pointer;">
-        <div class="label">Total Properties</div>
-        <div class="value">{{ kpi.total_properties }}</div>
-        <a href="#" onclick="openPropertiesChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
+
+  <!-- ══ OPERATIONAL KPIs ══ -->
+  <div class="kpi-section-hdr">
+    <span class="kpi-section-label">Operational KPIs</span>
+  </div>
+
+  <!-- ── Occupancy ── -->
+  <a href="{{ occupancy_drill_url }}" class="card kpi" id="occupancy-card" style="--kpi-accent:#059669;">
+    <div class="kpi-card-top">
+      <div class="label">Occupancy</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="total-units-card" style="cursor:pointer;">
-        <div class="label">Total Units</div>
-        <div class="value">{{ kpi.total_units|intcomma }}</div>
-        <a href="#" onclick="openUnitsChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{{ total_unit_drill_url }}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+    <div class="value">{{ kpi.occupancy }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Portfolio average
     </div>
-    <div class="card kpi" id="occupancy-card" style="cursor:pointer;">
-        <div class="label">Occupancy</div>
-        <div class="value">{{ kpi.occupancy }}</div>
-        <a href="#" onclick="openOccupancyChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{{ occupancy_drill_url }}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+  </a>
+
+  <!-- ── Exposure ── -->
+  <a href="{% url 'exposure_drillthrough' %}" class="card kpi" id="exposure-card" style="--kpi-accent:{% if kpi.exposure > 10 %}#DC2626{% elif kpi.exposure > 7 %}#D97706{% else %}#059669{% endif %};">
+    <div class="kpi-card-top">
+      <div class="label">Exposure (8 wks)</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="exposure-card" style="cursor:pointer;">
-        <div class="label">Exposure (8 wks)</div>
-        <div class="value">{{ kpi.exposure|floatformat:2 }}%</div>
-        <a href="#" onclick="openExposureChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'exposure_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+    <div class="value">{{ kpi.exposure|floatformat:2 }}%</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      {% if kpi.exposure > 10 %}Above threshold{% elif kpi.exposure > 7 %}Watch{% else %}Healthy{% endif %}
     </div>
-    <div class="card kpi" id="delinquency-card" style="cursor:pointer;">
-        <div class="label">Delinquency</div>
-        <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
-        <a href="#" onclick="openDelinquencyChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'delinquency_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openExposureChartModal();">↗ View Trend</button>
+  </a>
+
+  <!-- ── Renewal Conversion ── -->
+  <div class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#059669; cursor:pointer;" onclick="openRenewalConversionChartModal()">
+    <div class="kpi-card-top">
+      <div class="label">Renewal Conversion</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="avg-turn-time-card" style="cursor:pointer;">
-        <div class="label">Avg Turn Time</div>
-        <div class="value">{{ kpi.avg_turn_time }}</div>
-        <a href="#" onclick="openAvgTurnTimeChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'avg_turn_time_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+    <div class="value">{{ kpi.renewal_conversion }}%</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Of expiring leases
     </div>
-    <div class="card kpi" id="service-requests-card" style="cursor:pointer;">
-        <div class="label">Service Requests</div>
-        <div class="value">{{ kpi.service_requests|intcomma }}</div>
-        <a href="#" onclick="openServiceRequestsChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a>
-        <a href="{% url 'service_request_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:2px;display:block;font-weight:600;">Drill Through →</a>
+  </div>
+
+  <!-- ── Trade Out Analysis ── -->
+  <a href="{% url 'trade_out_drillthrough' %}" class="card kpi" id="trade-out-card" style="--kpi-accent:#6D28D9;">
+    <div class="kpi-card-top">
+      <div class="label">Trade Out Analysis</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="trade-out-card" style="cursor:pointer;">
-        <div class="label">Trade Out Analysis</div>
-        <div class="value" style="font-size:14px;">Renewal vs New</div>
-        <a href="{% url 'trade_out_drillthrough' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
+    <div class="value" style="font-size:20px !important;">Renewal vs New</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Rent trade analysis
     </div>
-    <!-- <div class="card kpi"><div class="label">Google Stars</div><div class="value">{{ kpi.google_stars }}</div></div> -->
-    <div class="card kpi" id="renewal-conversion-card" style="cursor:pointer;"><div class="label">Renewal Conversion</div><div class="value">{{ kpi.renewal_conversion }}%</div><a href="#" onclick="openRenewalConversionChartModal(); event.stopPropagation();" style="font-size:12px;color:#4f6bed;text-decoration:none;margin-top:4px;display:block;">View Trend</a></div>
-    <div class="card kpi" id="operating-revenue-yoy-card">
-        <div class="label">YoY Operating Revenue</div>
-        <div class="value">{{ finance_kpi.yoy_change_operating_revenue }}</div>
-            <a href="{% url 'financial_reporting' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
+  </a>
+
+  <!-- ── Service Requests ── -->
+  <a href="{% url 'service_request_drillthrough' %}" class="card kpi" id="service-requests-card" style="--kpi-accent:#2E86C1;">
+    <div class="kpi-card-top">
+      <div class="label">Service Requests</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="expense-yoy-card">
-        <div class="label">YoY Expense</div>
-        <div class="value">{{ finance_kpi.yoy_change_expense }}</div>
-            <a href="{% url 'financial_reporting' %}" onclick="event.stopPropagation();" style="font-size:12px;color:#0d766e;text-decoration:none;margin-top:6px;display:block;font-weight:600;">Drill Through →</a>
-        
+    <div class="value">{{ kpi.service_requests|intcomma }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+      Open work orders
     </div>
-    <div class="card kpi" id="noi-percent-card">
-        <div class="label">NOI as % of Revenue</div>
-        <div class="value">{{ finance_kpi.noi_percent_revenue }}</div>
+    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openServiceRequestsChartModal();">↗ View Trend</button>
+  </a>
+
+  <!-- ── Avg Turn Time ── -->
+  <a href="{% url 'avg_turn_time_drillthrough' %}" class="card kpi" id="avg-turn-time-card" style="--kpi-accent:{% if kpi.avg_turn_time > 14 %}#DC2626{% elif kpi.avg_turn_time > 10 %}#D97706{% else %}#059669{% endif %};">
+    <div class="kpi-card-top">
+      <div class="label">Avg Turn Time</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
     </div>
-    <div class="card kpi" id="executed-rent-yoy-card">
-        <div class="label">Executed Rent YoY</div>
-        <div class="value">{{ finance_kpi.executed_rent_yoy }}</div>
+    <div class="value">{{ kpi.avg_turn_time }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.avg_turn_time > 10 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
+      {% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %} days
     </div>
-    <div class="card kpi" id="in-place-rent-card">
-        <div class="label">In-Place Rent / Sq.Ft.</div>
-        <div class="value">{{ finance_kpi.in_place_rent_per_sqft }}</div>
+    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openAvgTurnTimeChartModal();">↗ View Trend</button>
+  </a>
+
+  <!-- ══ FINANCIAL KPIs ══ -->
+  <div class="kpi-section-hdr">
+    <span class="kpi-section-label">Financial KPIs</span>
+  </div>
+
+  <!-- ── Delinquency ── -->
+  <a href="{% url 'delinquency_drillthrough' %}" class="card kpi kpi-financial" id="delinquency-card" style="--kpi-accent:{% if kpi.delinquency > 5 %}#DC2626{% elif kpi.delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
+    <div class="kpi-card-top">
+      <div class="label">Delinquency</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      </div>
     </div>
+    <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.delinquency > 2 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
+      {% if kpi.delinquency > 5 %}Above threshold{% elif kpi.delinquency > 2 %}Watch{% else %}Healthy{% endif %}
+    </div>
+    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openDelinquencyChartModal();">↗ View Trend</button>
+  </a>
+
+  <!-- ── Executed Rent YoY ── -->
+  <div class="card kpi kpi-financial" id="executed-rent-yoy-card" style="--kpi-accent:#2E86C1;">
+    <div class="kpi-card-top">
+      <div class="label">Executed Rent YoY</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+    </div>
+    <div class="value">{{ finance_kpi.executed_rent_yoy }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Year over year
+    </div>
+  </div>
+
+  <!-- ── In-Place Rent / Sq.Ft. ── -->
+  <div class="card kpi kpi-financial" id="in-place-rent-card" style="--kpi-accent:#0d766e;">
+    <div class="kpi-card-top">
+      <div class="label">In-Place Rent / Sq.Ft.</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
+      </div>
+    </div>
+    <div class="value">{{ finance_kpi.in_place_rent_per_sqft }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Per sq.ft. monthly
+    </div>
+  </div>
+
+  <!-- ── YoY Operating Revenue ── -->
+  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="operating-revenue-yoy-card" style="--kpi-accent:#0d766e;">
+    <div class="kpi-card-top">
+      <div class="label">YoY Operating Revenue</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+      </div>
+    </div>
+    <div class="value">{{ finance_kpi.yoy_change_operating_revenue }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Year over year
+    </div>
+  </a>
+
+  <!-- ── YoY Expense ── -->
+  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="expense-yoy-card" style="--kpi-accent:#D97706;">
+    <div class="kpi-card-top">
+      <div class="label">YoY Expense</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>
+      </div>
+    </div>
+    <div class="value">{{ finance_kpi.yoy_change_expense }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+      Year over year
+    </div>
+  </a>
+
+  <!-- ── NOI as % of Revenue ── -->
+  <div class="card kpi kpi-financial" id="noi-percent-card" style="--kpi-accent:#059669;">
+    <div class="kpi-card-top">
+      <div class="label">NOI as % of Revenue</div>
+      <div class="kpi-icon-plain">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+      </div>
+    </div>
+    <div class="value">{{ finance_kpi.noi_percent_revenue }}</div>
+    <div class="kpi-status">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+      Net operating income
+    </div>
+  </div>
+
 </div>

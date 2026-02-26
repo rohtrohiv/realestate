@@ -28,9 +28,11 @@ urlpatterns = [
     path('drillthrough/occupancy-eom/export/', views.occupancy_eom_drillthrough_csv, name='occupancy_eom_drillthrough_csv'),
     path('drillthrough/move-out-reasons/', views.move_out_reasons_drillthrough, name='move_out_reasons_drillthrough'),
     path('drillthrough/move-out-reasons/export/', views.move_out_reasons_drillthrough_export, name='move_out_reasons_drillthrough_export'),
+    path('overview/', views.overview_page, name='overview_page'),
     path('sample/', views.sample_page, name='sample_page'),
     path('demographics/', views.demographics_analytics, name='demographics_analytics'),
     path('demographics/export/', views.demographics_export_csv, name='demographics_export_csv'),
     path('card-transactions/', views.card_transactions_analytics, name='card_transactions_analytics'),
     path('sso/login/', views.sso_login, name='sso_login'),
+    path('ai-chat/', views.ai_chat, name='ai_chat'),
 ]

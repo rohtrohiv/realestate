@@ -1,0 +1,816 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Portfolio Overview – Olympus{% endblock %}
+
+{% block extra_head %}
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ── Layout ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+
+/* ── Typography ── */
+.ov-root { font-family: 'DM Sans', system-ui, sans-serif; color: #0F172A; }
+.serif  { font-family: 'Playfair Display', Georgia, serif; }
+.muted  { color: #64748B; }
+.label  { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; }
+
+/* ── Page header ── */
+.ov-header {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding: 28px 0 24px;
+  border-bottom: 1px solid #E5E7EB;
+}
+.ov-nav { display: flex; gap: 8px; flex-wrap: wrap; }
+.ov-nav-link {
+  display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px;
+  background: #F8FAFC; border: 1px solid #E5E7EB; color: #475569;
+  text-decoration: none; font-size: 12px; font-weight: 500; transition: all .15s;
+  font-family: 'Playfair Display', Georgia, serif;
+}
+.ov-nav-link:hover { border-color: #0d766e; color: #0d766e; background: rgba(13,118,110,.04); }
+.ov-nav-link.active { border-color: #0d766e; color: #0d766e; background: rgba(13,118,110,.08); font-weight: 600; }
+.ov-header h1 { font-size: 24px; font-weight: 700; color: #0F172A; margin: 0; }
+.ov-header .sub { font-size: 12px; color: #64748B; letter-spacing: .1em; text-transform: uppercase; margin-top: 4px; }
+
+/* ── Cards ── */
+.card-dark {
+  background: #FFFFFF; border: 1px solid #E5E7EB;
+  border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  transition: box-shadow .2s, transform .2s;
+}
+.card-dark:hover { box-shadow: 0 4px 12px rgba(0,0,0,.08); transform: translateY(-1px); }
+
+/* ── KPI grid ── */
+.kpi-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin: 24px 0; }
+.kpi-card { padding: 22px 24px; }
+.kpi-card .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; margin-bottom: 14px; }
+.kpi-card .kpi-value { font-size: 30px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', serif; margin-bottom: 8px; }
+.kpi-card .kpi-icon { color: var(--accent); opacity: .8; }
+.kpi-card .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.kpi-change { font-size: 12px; font-weight: 600; color: #0d766e; display: flex; align-items: center; gap: 3px; }
+.kpi-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.chart-card { padding: 24px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #0F172A; font-family: 'Playfair Display', serif; }
+.chart-sub { font-size: 11px; color: #64748B; letter-spacing: .08em; margin-top: 2px; }
+.chart-wrap { position: relative; height: 180px; margin-top: 20px; }
+.gauge-wrap { display: flex; flex-direction: column; align-items: center; position: relative; }
+
+/* ── Bottom row ── */
+.bottom-row { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 440px; gap: 16px; margin-bottom: 16px; }
+.section-card { padding: 24px; }
+
+/* ── Table ── */
+.ov-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ov-table th {
+  text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .1em; color: #64748B;
+  border-bottom: 1px solid #E5E7EB;
+  position: sticky; top: 0; background: #fff; z-index: 1;
+}
+.ov-table th:not(:first-child) { text-align: right; }
+.ov-table td { padding: 8px 8px; border-bottom: 1px solid #F1F5F9; color: #0F172A; }
+.ov-table td:not(:first-child) { text-align: right; }
+.ov-table tr:hover td { background: #F8FAFC; }
+.ov-table tr:last-child td { border-bottom: none; }
+.occ-badge { font-weight: 600; }
+.occ-hi  { color: #059669; }
+.occ-mid { color: #D97706; }
+.occ-lo  { color: #DC2626; }
+.map-metric-select {
+  padding: 6px 12px; border-radius: 6px; border: 1px solid #E5E7EB;
+  background: #fff; font-size: 13px; color: #374151; cursor: pointer; outline: none;
+}
+.map-metric-select:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,.15); }
+#usMap svg { width: 100%; height: 100%; }
+#mapTooltip {
+  position: fixed; pointer-events: none; z-index: 9999;
+  background: #1e293b; color: #f1f5f9; padding: 8px 12px;
+  border-radius: 6px; font-size: 12px; line-height: 1.6;
+  box-shadow: 0 4px 12px rgba(0,0,0,.25); display: none;
+}
+
+/* ── Health KPI cards ── */
+.health-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.health-card { padding: 16px 18px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E5E7EB; }
+.health-card .h-label { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; margin-bottom: 6px; }
+.health-card .h-value { font-size: 20px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', serif; }
+
+/* ── Bar chart container ── */
+.bar-chart-wrap { height: 130px; margin-bottom: 20px; position: relative; }
+
+
+/* ── Recent Activity ── */
+.activity-section {
+  background: linear-gradient(160deg, #1F3639 0%, #162d30 100%);
+  border-radius: 14px; padding: 28px 32px; margin-top: 16px;
+}
+.activity-section-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
+.activity-title { font-size:22px; font-weight:700; color:#F7FAFC; font-family:'Playfair Display',Georgia,serif; margin:0; }
+.activity-sub { font-size:11px; color:#64748B; text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
+.activity-view-all {
+  padding:7px 16px; border-radius:8px; border:1px solid rgba(89,230,246,.25);
+  background:rgba(89,230,246,.07); color:#59E6F6; font-size:11px; font-weight:600;
+  cursor:pointer; transition:all .2s; letter-spacing:.04em; text-transform:uppercase;
+}
+.activity-view-all:hover { background:rgba(89,230,246,.14); border-color:rgba(89,230,246,.4); }
+.activity-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+}
+.activity-item {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 14px 16px;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 10px; transition: background .2s;
+}
+.activity-item:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.12); }
+.activity-icon {
+  width: 36px; height: 36px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.activity-body { flex: 1; min-width: 0; }
+.activity-text { font-size: 12.5px; color: #E2E8F0; font-weight: 500; line-height: 1.45; }
+.activity-time { font-size: 11px; color: #475569; margin-top: 5px; }
+
+/* ── Responsive ── */
+@media (max-width: 900px) {
+  .kpi-grid { grid-template-columns: 1fr 1fr; }
+  .charts-row, .bottom-row { grid-template-columns: 1fr; }
+  .activity-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) {
+  .activity-grid { grid-template-columns: 1fr; }
+}
+@keyframes pulse {
+  0%, 100% { opacity: .3; transform: scale(.8); }
+  50%       { opacity: .8; transform: scale(1.1); }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ov-root">
+
+  <!-- ── Page header ── -->
+  <div class="ov-header">
+    <div>
+      <h1 class="serif">Portfolio Overview</h1>
+      <div class="sub">
+        {% if period_display %}As of {{ period_display }}{% endif %}
+        &nbsp;·&nbsp; {{ total_properties }} Properties
+      </div>
+    </div>
+    <div class="ov-nav">
+      <a href="{% url 'dashboard' %}" class="ov-nav-link">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Dashboard
+      </a>
+      <a href="{% url 'financial_reporting' %}" class="ov-nav-link">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+        Financials
+      </a>
+      <a href="{% url 'advanced_analytics' %}" class="ov-nav-link">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Analytics
+      </a>
+    </div>
+  </div>
+
+  <!-- ── KPI cards ── -->
+  <div class="kpi-grid">
+
+    <div class="card-dark kpi-card" style="--accent:#2E86C1">
+      <div class="kpi-top">
+        <div class="kpi-label">Total Units</div>
+        <div class="kpi-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22V12h6v10M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01"/></svg>
+        </div>
+      </div>
+      <div class="kpi-value">{{ total_units|floatformat:"0" }}</div>
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        Active Portfolio
+      </div>
+    </div>
+
+    <div class="card-dark kpi-card" style="--accent:#48C9B0">
+      <div class="kpi-top">
+        <div class="kpi-label">Communities</div>
+        <div class="kpi-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        </div>
+      </div>
+      <div class="kpi-value">{{ total_properties }}</div>
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        Properties
+      </div>
+    </div>
+
+    <div class="card-dark kpi-card" style="--accent:#E8B74A">
+      <div class="kpi-top">
+        <div class="kpi-label">Avg Occupancy</div>
+        <div class="kpi-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+        </div>
+      </div>
+      <div class="kpi-value">{{ avg_occupancy }}%</div>
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        Portfolio average
+      </div>
+    </div>
+
+    <div class="card-dark kpi-card" style="--accent:#7DCEA0">
+      <div class="kpi-top">
+        <div class="kpi-label">Monthly Revenue</div>
+        <div class="kpi-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+        </div>
+      </div>
+      <div class="kpi-value">${{ total_revenue_m }}M</div>
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        Rental income
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Portfolio Health ── -->
+  <div style="margin-bottom:24px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+      <div>
+        <div style="font-size:24px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;">Portfolio Health</div>
+        <div style="font-size:12px;color:#64748B;letter-spacing:.1em;text-transform:uppercase;margin-top:4px;">Key operational metrics &mdash; {{ period_display }}</div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <a href="{% url 'dashboard' %}" style="display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;background:#F8FAFC;border:1px solid #E5E7EB;color:#475569;text-decoration:none;font-size:11px;font-weight:500;transition:all .15s" onmouseover="this.style.borderColor='#0d766e';this.style.color='#0d766e'" onmouseout="this.style.borderColor='#E5E7EB';this.style.color='#475569'">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Dashboard
+        </a>
+        <a href="{% url 'financial_reporting' %}" style="display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;background:#F8FAFC;border:1px solid #E5E7EB;color:#475569;text-decoration:none;font-size:11px;font-weight:500;transition:all .15s" onmouseover="this.style.borderColor='#0d766e';this.style.color='#0d766e'" onmouseout="this.style.borderColor='#E5E7EB';this.style.color='#475569'">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+          Financials
+        </a>
+        <a href="{% url 'advanced_analytics' %}" style="display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;background:#F8FAFC;border:1px solid #E5E7EB;color:#475569;text-decoration:none;font-size:11px;font-weight:500;transition:all .15s" onmouseover="this.style.borderColor='#0d766e';this.style.color='#0d766e'" onmouseout="this.style.borderColor='#E5E7EB';this.style.color='#475569'">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Analytics
+        </a>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;">
+
+      <!-- Exposure -->
+      {% with color=avg_exposure|floatformat:"1" %}
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
+          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Exposure</div>
+          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </div>
+        </div>
+        <div style="font-size:32px;font-weight:700;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_exposure }}%</div>
+        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">8-week forward exposure</div>
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
+          {% if avg_exposure > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
+          {% elif avg_exposure > 7 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
+          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
+        </div>
+      </div>
+      {% endwith %}
+
+      <!-- Delinquency -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
+          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Delinquency</div>
+          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+        </div>
+        <div style="font-size:32px;font-weight:700;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_delinquency }}%</div>
+        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Past-due rent balance</div>
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
+          {% if avg_delinquency > 5 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
+          {% elif avg_delinquency > 2 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
+          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
+        </div>
+      </div>
+
+      <!-- Service Requests -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
+          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Service Requests</div>
+          <div style="width:30px;height:30px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E86C1" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+          </div>
+        </div>
+        <div style="font-size:32px;font-weight:700;color:#1E3A5F;font-family:'Playfair Display',serif;line-height:1;">{{ total_service }}</div>
+        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Open work orders</div>
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:#2E86C1;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+          Current period
+        </div>
+      </div>
+
+      <!-- Avg Turn Time -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
+          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Avg Turn Time</div>
+          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+        </div>
+        <div style="font-size:32px;font-weight:700;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_turn }}<span style="font-size:16px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
+        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Unit turnover time</div>
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
+          {% if avg_turn > 14 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Slow
+          {% elif avg_turn > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Average
+          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Fast{% endif %}
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── Charts row ── -->
+  <div class="charts-row">
+
+    <!-- Revenue trend -->
+    <div class="card-dark chart-card">
+      <div class="chart-title serif">Revenue Trend</div>
+      <div class="chart-sub">Monthly gross rental income ($M) – trailing 12 months</div>
+      <div class="chart-wrap">
+        <canvas id="chartRevenue"></canvas>
+      </div>
+    </div>
+
+    <!-- Occupancy trend + gauge -->
+    <div class="card-dark chart-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <div class="chart-title serif">Occupancy Trend</div>
+          <div class="chart-sub">Portfolio-wide average (%) – trailing 12 months</div>
+        </div>
+        <!-- SVG gauge -->
+        <div class="gauge-wrap" id="gaugeWrap">
+          <svg width="110" height="90" viewBox="0 0 110 90" id="gaugeSvg">
+            <defs>
+              <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#2E86C1"/>
+                <stop offset="100%" stop-color="#48C9B0"/>
+              </linearGradient>
+            </defs>
+            <!-- track -->
+            <circle cx="55" cy="55" r="46" fill="none" stroke="#E5E7EB" stroke-width="7"
+              stroke-dasharray="216.77 289.03" stroke-linecap="round"
+              transform="rotate(135 55 55)"/>
+            <!-- fill -->
+            <circle cx="55" cy="55" r="46" fill="none" stroke="url(#gaugeGrad)" stroke-width="7"
+              id="gaugeFill"
+              stroke-dasharray="0 289.03" stroke-linecap="round"
+              transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
+          </svg>
+          <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
+            <div style="font-size:20px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;line-height:1;" id="gaugeVal">{{ avg_occupancy }}%</div>
+            <div style="font-size:8px;color:#64748B;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Occupancy</div>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap" style="height:140px;margin-top:8px">
+        <canvas id="chartOccupancy"></canvas>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Bottom row ── -->
+  <div class="bottom-row">
+
+    <!-- US Heatmap -->
+    <div class="card-dark section-card" style="display:flex;flex-direction:column;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div class="chart-title serif" style="margin-bottom:2px;">Portfolio Heat Map</div>
+          <div class="chart-sub">Color intensity by selected metric &middot; hover a state for details</div>
+        </div>
+        <select id="mapMetric" class="map-metric-select">
+          <option value="occupancy">Avg Occupancy %</option>
+          <option value="revenue">Revenue ($M)</option>
+          <option value="delinquency">Avg Delinquency %</option>
+          <option value="exposure">Avg Exposure %</option>
+          <option value="properties">Property Count</option>
+        </select>
+      </div>
+      <div id="usMap" style="flex:1;min-height:0;width:100%;"></div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:11px;color:#64748B;">
+        <span id="legendLow" style="white-space:nowrap;">Low</span>
+        <div id="legendGradient" style="flex:1;height:8px;border-radius:4px;background:#E5E7EB;"></div>
+        <span id="legendHigh" style="white-space:nowrap;">High</span>
+      </div>
+    </div>
+
+    <!-- State breakdown -->
+    <div class="card-dark section-card" style="display:flex;flex-direction:column;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div class="chart-title serif" style="margin-bottom:2px;" id="regionalChartTitle">Units by State</div>
+          <div class="chart-sub" id="regionalChartSub">Top 10 states by unit count</div>
+        </div>
+        <select id="regionalMetric" class="map-metric-select">
+          <option value="units">Units</option>
+          <option value="properties">Properties</option>
+          <option value="occupancy">Occupancy %</option>
+          <option value="revenue">Revenue ($M)</option>
+        </select>
+      </div>
+      <div class="bar-chart-wrap">
+        <canvas id="chartRegional"></canvas>
+      </div>
+      <div style="flex:1;overflow-y:auto;min-height:0;">
+        <table class="ov-table">
+          <thead>
+            <tr>
+              <th>State</th>
+              <th>Units</th>
+              <th>Properties</th>
+              <th>Occupancy</th>
+              <th>Revenue</th>
+            </tr>
+          </thead>
+          <tbody id="regionalTbody">
+            <!-- filled by JS -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+
+  </div>
+
+  <!-- ── Recent Activity ── -->
+  <div class="activity-section">
+    <div class="activity-section-hdr">
+      <div>
+        <div class="activity-title">Recent Activity</div>
+        <div class="activity-sub">Latest updates across portfolio</div>
+      </div>
+      <button class="activity-view-all">View All</button>
+    </div>
+
+    <div class="activity-grid">
+
+      {% for item in activity_feed %}
+      <div class="activity-item">
+        <div class="activity-icon" style="background:{{ item.icon_bg }};">
+          {% if item.type == 'move_in' %}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          {% elif item.type == 'service' %}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+          {% elif item.type == 'move_out' %}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          {% endif %}
+        </div>
+        <div class="activity-body">
+          <div class="activity-text">{{ item.text }}</div>
+          <div class="activity-time">{{ item.time }}</div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="activity-item" style="grid-column:1/-1;justify-content:center;">
+        <div class="activity-body" style="text-align:center;">
+          <div class="activity-text" style="color:#475569;">No recent activity data available.</div>
+        </div>
+      </div>
+      {% endfor %}
+
+    </div>
+  </div>
+
+</div><!-- .ov-root -->
+
+<!-- Map tooltip — rendered at root level so position:fixed works correctly -->
+<div id="mapTooltip"></div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+// ── Data from Django ──
+const revTrend  = JSON.parse('{{ revenue_trend_json|escapejs }}');
+const occTrend  = JSON.parse('{{ occupancy_trend_json|escapejs }}');
+const regData   = JSON.parse('{{ regional_json|escapejs }}');
+const avgOcc    = {{ avg_occupancy }};
+
+// ── Chart defaults ──
+Chart.defaults.color = '#64748B';
+Chart.defaults.font.family = "'DM Sans', sans-serif";
+
+// ── Revenue chart ──
+new Chart(document.getElementById('chartRevenue'), {
+  type: 'line',
+  data: {
+    labels: revTrend.labels,
+    datasets: [{
+      label: 'Revenue ($M)',
+      data: revTrend.data,
+      borderColor: '#2E86C1',
+      backgroundColor: 'rgba(46,134,193,.15)',
+      borderWidth: 2,
+      pointRadius: 4,
+      pointBackgroundColor: '#2E86C1',
+      tension: .35,
+      fill: true,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: ctx => ` $${ctx.parsed.y}M`
+        }
+      }
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
+      y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: v => '$' + v + 'M', font: { size: 11 } } }
+    }
+  }
+});
+
+// ── Occupancy trend chart ──
+new Chart(document.getElementById('chartOccupancy'), {
+  type: 'line',
+  data: {
+    labels: occTrend.labels,
+    datasets: [{
+      label: 'Occupancy %',
+      data: occTrend.data,
+      borderColor: '#48C9B0',
+      backgroundColor: 'rgba(72,201,176,.12)',
+      borderWidth: 2,
+      pointRadius: 3,
+      pointBackgroundColor: '#48C9B0',
+      tension: .35,
+      fill: true,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: ctx => ` ${ctx.parsed.y}%` } }
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
+      y: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { callback: v => v + '%', font: { size: 11 } } }
+    }
+  }
+});
+
+// ── SVG gauge animation ──
+(function(){
+  const r = 46, circ = 2 * Math.PI * r, arc = circ * 0.75;
+  const fill = document.getElementById('gaugeFill');
+  if(fill){
+    setTimeout(() => {
+      const filled = (avgOcc / 100) * arc;
+      fill.setAttribute('stroke-dasharray', `${filled} ${circ}`);
+    }, 400);
+  }
+})();
+
+// ── Regional bar chart (metric-switchable) ──
+const regionalMetricCfg = {
+  units:      { label: 'Units',        getter: r => r.units,      fmt: v => v.toLocaleString() + ' units', yFmt: v => v.toLocaleString(),       color: '13,118,110',  title: 'Units by State',      sub: 'Top 10 states by unit count' },
+  properties: { label: 'Properties',   getter: r => r.properties, fmt: v => v + (v===1?' prop':' props'),  yFmt: v => v,                         color: '46,134,193',  title: 'Properties by State', sub: 'Top 10 states by property count' },
+  occupancy:  { label: 'Occupancy %',  getter: r => r.occupancy,  fmt: v => v.toFixed(1) + '%',            yFmt: v => v + '%',                   color: '72,201,176',  title: 'Occupancy by State',  sub: 'Average occupancy % per state' },
+  revenue:    { label: 'Revenue ($M)', getter: r => r.revenue,    fmt: v => '$' + v.toFixed(2) + 'M',      yFmt: v => '$' + v + 'M',             color: '109,40,217',  title: 'Revenue by State',    sub: 'Total revenue ($M) per state' },
+};
+
+let regionalChart = null;
+
+function drawRegionalChart(metric) {
+  const cfg  = regionalMetricCfg[metric];
+  // Sort by metric descending, take top 10
+  const top10 = [...regData]
+    .filter(r => r.name !== 'Other' && cfg.getter(r) != null)
+    .sort((a, b) => cfg.getter(b) - cfg.getter(a))
+    .slice(0, 10);
+
+  const labels = top10.map(r => r.name);
+  const values = top10.map(r => cfg.getter(r));
+  const colors = top10.map((_, i) => `rgba(${cfg.color},${0.45 + i/top10.length*0.45})`);
+
+  // Update card title/sub
+  document.getElementById('regionalChartTitle').textContent = cfg.title;
+  document.getElementById('regionalChartSub').textContent   = cfg.sub;
+
+  if (regionalChart) {
+    regionalChart.data.labels             = labels;
+    regionalChart.data.datasets[0].data  = values;
+    regionalChart.data.datasets[0].backgroundColor = colors;
+    regionalChart.data.datasets[0].label = cfg.label;
+    regionalChart.options.plugins.tooltip.callbacks.label = ctx => ` ${cfg.fmt(ctx.parsed.y)}`;
+    regionalChart.options.scales.y.ticks.callback = v => cfg.yFmt(v);
+    regionalChart.update();
+  } else {
+    regionalChart = new Chart(document.getElementById('chartRegional'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{ label: cfg.label, data: values, backgroundColor: colors, borderRadius: 4 }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => ` ${cfg.fmt(ctx.parsed.y)}` } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { font: { size: 9 }, maxRotation: 35, minRotation: 35 } },
+          y: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { callback: v => cfg.yFmt(v), font: { size: 10 } } }
+        }
+      }
+    });
+  }
+}
+
+drawRegionalChart('units');
+document.getElementById('regionalMetric').addEventListener('change', e => drawRegionalChart(e.target.value));
+
+// ── Regional table ──
+(function(){
+  const tbody = document.getElementById('regionalTbody');
+  if(!tbody) return;
+  regData.forEach(r => {
+    const occClass = r.occupancy >= 95 ? 'occ-hi' : r.occupancy >= 92 ? 'occ-mid' : 'occ-lo';
+    tbody.insertAdjacentHTML('beforeend', `
+      <tr>
+        <td style="font-weight:500">${r.name}</td>
+        <td>${r.units.toLocaleString()}</td>
+        <td>${r.properties}</td>
+        <td><span class="occ-badge ${occClass}">${r.occupancy}%</span></td>
+        <td>$${r.revenue}M</td>
+      </tr>`);
+  });
+})();
+
+// ── US Heatmap (D3 + TopoJSON) ──
+(function() {
+  const metricCfg = {
+    occupancy:   { label: 'Avg Occupancy',   fmt: v => v.toFixed(1)+'%',        colors: ['#bbf7d0','#15803d'] },
+    revenue:     { label: 'Revenue',         fmt: v => '$'+v.toFixed(2)+'M',    colors: ['#bfdbfe','#1d4ed8'] },
+    delinquency: { label: 'Avg Delinquency', fmt: v => v.toFixed(1)+'%',        colors: ['#fef9c3','#dc2626'] },
+    exposure:    { label: 'Avg Exposure',    fmt: v => v.toFixed(1)+'%',        colors: ['#ffedd5','#d97706'] },
+    properties:  { label: 'Properties',     fmt: v => v+(v!==1?' props':' prop'), colors: ['#ccfbf1','#0d766e'] },
+  };
+
+  // Build state abbrev → full name lookup (FIPS postal codes used by us-atlas)
+  const FIPS_TO_ABBR = {
+    '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
+    '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
+    '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
+    '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
+    '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
+    '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
+    '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
+    '55':'WI','56':'WY'
+  };
+
+  // Index regData by state abbreviation
+  function buildIndex() {
+    const idx = {};
+    regData.forEach(d => { if (d.name && d.name !== 'Other') idx[d.name] = d; });
+    return idx;
+  }
+
+  function getVal(d, metric) {
+    return metric === 'occupancy'   ? d.occupancy
+         : metric === 'revenue'     ? d.revenue
+         : metric === 'delinquency' ? d.delinquency
+         : metric === 'exposure'    ? d.exposure
+         : d.properties;
+  }
+
+  const tooltip = document.getElementById('mapTooltip');
+  let usTopoData = null;
+
+  function drawMap(metric) {
+    if (!usTopoData) return;
+    const cfg    = metricCfg[metric];
+    const idx    = buildIndex();
+    const vals   = Object.entries(idx)
+      .map(([,d]) => getVal(d, metric))
+      .filter(v => v != null);
+    const minV = vals.length ? Math.min(...vals) : 0;
+    const maxV = vals.length ? Math.max(...vals) : 1;
+
+    const colorScale = d3.scaleLinear()
+      .domain([minV, maxV])
+      .range(cfg.colors);
+
+    const container = document.getElementById('usMap');
+    container.innerHTML = '';
+
+    const W = container.offsetWidth  || 800;
+    const H = container.offsetHeight || 380;
+
+    const projection = d3.geoAlbersUsa()
+      .fitSize([W, H], topojson.feature(usTopoData, usTopoData.objects.states));
+
+    const path = d3.geoPath().projection(projection);
+    const svg  = d3.select('#usMap').append('svg')
+      .attr('viewBox', `0 0 ${W} ${H}`)
+      .attr('preserveAspectRatio', 'xMidYMid meet');
+
+    svg.append('g')
+      .selectAll('path')
+      .data(topojson.feature(usTopoData, usTopoData.objects.states).features)
+      .join('path')
+        .attr('d', path)
+        .attr('fill', feature => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          const d    = abbr ? idx[abbr] : null;
+          if (!d) return '#E5E7EB';
+          const v = getVal(d, metric);
+          return v != null ? colorScale(v) : '#E5E7EB';
+        })
+        .attr('stroke', '#fff')
+        .attr('stroke-width', 0.6)
+        .style('cursor', feature => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          return (abbr && idx[abbr]) ? 'pointer' : 'default';
+        })
+        .on('mousemove', (event, feature) => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          const d    = abbr ? idx[abbr] : null;
+          if (!d) return;
+          const v = getVal(d, metric);
+          tooltip.innerHTML =
+            '<strong>' + abbr + '</strong><br>'
+            + cfg.label + ': ' + (v != null ? cfg.fmt(v) : 'N/A') + '<br>'
+            + 'Properties: ' + d.properties + ' &nbsp;·&nbsp; Units: ' + d.units.toLocaleString();
+          tooltip.style.display = 'block';
+          // Smart positioning: keep tooltip within viewport
+          const tw = tooltip.offsetWidth  || 180;
+          const th = tooltip.offsetHeight || 70;
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          let tx = event.clientX + 14;
+          let ty = event.clientY - 10;
+          if (tx + tw > vw - 8) tx = event.clientX - tw - 14;
+          if (ty + th > vh - 8) ty = event.clientY - th - 10;
+          if (ty < 8)           ty = 8;
+          tooltip.style.left = tx + 'px';
+          tooltip.style.top  = ty + 'px';
+        })
+        .on('mouseleave', () => { tooltip.style.display = 'none'; });
+
+    // State borders
+    svg.append('path')
+      .datum(topojson.mesh(usTopoData, usTopoData.objects.states, (a,b) => a !== b))
+      .attr('fill', 'none')
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 0.8)
+      .attr('d', path);
+
+    // Legend
+    document.getElementById('legendGradient').style.background =
+      'linear-gradient(to right, ' + cfg.colors[0] + ', ' + cfg.colors[1] + ')';
+    document.getElementById('legendLow').textContent  = vals.length ? cfg.fmt(minV) : '';
+    document.getElementById('legendHigh').textContent = vals.length ? cfg.fmt(maxV) : '';
+  }
+
+  // Fetch US topojson once then draw
+  fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+    .then(r => r.json())
+    .then(data => {
+      usTopoData = data;
+      drawMap(document.getElementById('mapMetric').value);
+    })
+    .catch(() => {
+      document.getElementById('usMap').innerHTML =
+        '<div style="text-align:center;padding:60px;color:#94a3b8;font-size:13px;">Map data unavailable — check network connection.</div>';
+    });
+
+  document.getElementById('mapMetric').addEventListener('change', e => drawMap(e.target.value));
+
+  // Redraw on window resize
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => drawMap(document.getElementById('mapMetric').value), 200);
+  });
+})();
+
+</script>
+{% endblock %}

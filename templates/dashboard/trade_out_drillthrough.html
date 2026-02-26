@@ -1,42 +1,85 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}Trade Out Drill-Through{% endblock %}
+{% block drillthrough_title %}Trade Out Analysis{% endblock %}
+{% block drill_page_title %}Trade Out Analysis{% endblock %}
+{% block drill_subtitle %}Lease Renewals &amp; New Leases &nbsp;·&nbsp; Trade-Out Performance{% if filters.start_date_display %} &nbsp;·&nbsp; {{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}{% endif %}{% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
-  <span>Renewals</span>
+<!-- Renewals Group -->
+<div class="metric-group-label">Renewals</div>
+<article class="metric-card accent-teal">
+  <span>Total Renewals</span>
   <strong>{{ metrics.renewals|floatformat:0|default:'0' }}</strong>
-  <small>Total renewals</small>
+  {% with metrics.yoy.renewals as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Leases renewed this period</small>
 </article>
-<article class="metric-card">
-  <span>Renewal %</span>
+<article class="metric-card accent-teal">
+  <span>Renewal Rate</span>
   <strong>{{ metrics.renewal_percentage|floatformat:2|default:'0' }}%</strong>
-  <small>Renewal rate</small>
+  {% with metrics.yoy.renewal_percentage as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Of expiring leases renewed</small>
 </article>
-<article class="metric-card">
-  <span>Avg Trade Out $ Renewal</span>
+<article class="metric-card accent-teal">
+  <span>Avg Trade-Out $</span>
   <strong>${{ metrics.renewal_trade_out_avg_dollar|floatformat:0|default:'0' }}</strong>
-  <small>Average renewal trade-out</small>
+  {% with metrics.yoy.renewal_avg_dollar as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Average dollar trade-out</small>
 </article>
-<article class="metric-card">
-  <span>Avg Trade Out % Renewals</span>
+<article class="metric-card accent-teal">
+  <span>Avg Trade-Out %</span>
   <strong>{{ metrics.renewal_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
-  <small>Renewal trade-out percentage</small>
+  {% with metrics.yoy.renewal_avg_pct as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Average percent trade-out</small>
 </article>
-<article class="metric-card">
-  <span>New Leases</span>
+
+<!-- New Leases Group -->
+<div class="metric-group-label">New Leases</div>
+<article class="metric-card accent-blue">
+  <span>Total New Leases</span>
   <strong>{{ metrics.new_leases|floatformat:0|default:'0' }}</strong>
-  <small>Total new leases</small>
+  {% with metrics.yoy.new_leases as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>New leases signed this period</small>
 </article>
-<article class="metric-card">
-  <span>Avg Trade Out $ New leases</span>
+<article class="metric-card accent-blue">
+  <span>Avg Trade-Out $</span>
   <strong>${{ metrics.new_lease_trade_out_avg_dollar|floatformat:0|default:'0' }}</strong>
-  <small>Average new lease trade-out</small>
+  {% with metrics.yoy.new_avg_dollar as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Average dollar trade-out</small>
 </article>
-<article class="metric-card">
-  <span>Avg Trade Out % New Leases</span>
+<article class="metric-card accent-blue">
+  <span>Avg Trade-Out %</span>
   <strong>{{ metrics.new_lease_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
-  <small>New lease trade-out percentage</small>
+  {% with metrics.yoy.new_avg_pct as y %}{% if y %}
+  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  </div>
+  {% endif %}{% endwith %}
+  <small>Average percent trade-out</small>
 </article>
+{% if metrics.yoy.py_label %}<div style="grid-column:1/-1;font-size:10px;color:#94a3b8;padding-top:2px;">Compared to {{ metrics.yoy.py_label }}</div>{% endif %}
 {% endblock %}
 
 {% block metrics_section %}
@@ -53,7 +96,7 @@
 {% if trade_out_chart_has_data and not no_property_access %}
 <section class="charts-grid">
   <article class="chart-card">
-    <h3>TradeOut $</h3>
+    <h3>Trade-Out $ Trend</h3>
     <div class="chart-container">
       <canvas id="tradeOutChart"></canvas>
     </div>
@@ -63,33 +106,29 @@
 {% endblock %}
 
 {% block filter_panel_extra_fields %}
-<!-- Criteria and dates are handled by the visible inputs below with form="drillthroughFilterForm" -->
+<!-- Criteria and dates handled by visible inputs below with form="drillthroughFilterForm" -->
 {% endblock %}
 
 {% block criteria_date_filters %}
-<div class="criteria-date-filters">
-  <div class="criteria-filter-box">
-    <h4>Trade Out Criteria</h4>
-    <div class="radio-group">
-      <label>
-        <input type="radio" name="criteria" value="signed" {% if filters.criteria == 'signed' %}checked{% endif %} form="drillthroughFilterForm">
-        <span>Current Lease Signed Date</span>
-      </label>
-    </div>
-    <div class="radio-group">
-      <label>
-        <input type="radio" name="criteria" value="start" {% if filters.criteria == 'start' or not filters.criteria %}checked{% endif %} form="drillthroughFilterForm">
-        <span>Current Lease Start Date</span>
-      </label>
-    </div>
+<div class="pane-criteria-section">
+  <div class="pane-section-label">Trade Out Criteria</div>
+  <div class="pane-radio-group">
+    <label class="pane-radio-label">
+      <input type="radio" name="criteria" value="start" {% if filters.criteria == 'start' or not filters.criteria %}checked{% endif %}>
+      Current Lease Start Date
+    </label>
+    <label class="pane-radio-label">
+      <input type="radio" name="criteria" value="signed" {% if filters.criteria == 'signed' %}checked{% endif %}>
+      Current Lease Signed Date
+    </label>
   </div>
-  <div class="date-filter-box">
-    <h4 id="dateRangeHeader">{% if filters.criteria == 'signed' %}Current Lease Signed Date{% else %}Current Lease Start Date{% endif %}</h4>
-    <div class="date-inputs">
-      <input type="date" name="start_date" id="start_date" value="{{ filters.start_date }}" placeholder="Start Date" form="drillthroughFilterForm">
-      <span>to</span>
-      <input type="date" name="end_date" id="end_date" value="{{ filters.end_date }}" placeholder="End Date" form="drillthroughFilterForm">
-    </div>
+</div>
+<div class="pane-date-section">
+  <div class="pane-section-label" id="dateRangeHeader">{% if filters.criteria == 'signed' %}Current Lease Signed Date{% else %}Current Lease Start Date{% endif %}</div>
+  <div class="pane-date-inputs">
+    <input type="date" name="start_date" id="start_date" value="{{ filters.start_date }}">
+    <div class="pane-date-sep">to</div>
+    <input type="date" name="end_date" id="end_date" value="{{ filters.end_date }}">
   </div>
 </div>
 
@@ -97,14 +136,10 @@
 document.addEventListener('DOMContentLoaded', function() {
   const criteriaRadios = document.querySelectorAll('input[name="criteria"]');
   const dateHeader = document.getElementById('dateRangeHeader');
-  
-  // Update header text when criteria changes
-  criteriaRadios.forEach(radio => {
+  criteriaRadios.forEach(function(radio) {
     radio.addEventListener('change', function() {
-      if (this.value === 'signed') {
-        dateHeader.textContent = 'Current Lease Signed Date';
-      } else {
-        dateHeader.textContent = 'Current Lease Start Date';
+      if (dateHeader) {
+        dateHeader.textContent = this.value === 'signed' ? 'Current Lease Signed Date' : 'Current Lease Start Date';
       }
     });
   });
@@ -116,12 +151,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
 {% block extra_drillthrough_styles %}
 <style>
-.negative {
-  color: #dc3545;
-}
-.positive {
-  color: #28a745;
-}
+.negative { color:#dc2626; font-weight:600; }
+.positive { color:#16a34a; font-weight:600; }
 </style>
 {% endblock %}
 
@@ -130,24 +161,15 @@ document.addEventListener('DOMContentLoaded', function() {
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 let tradeOutChartInstance = null;
-
 document.addEventListener('DOMContentLoaded', function(){
   const chartElement = document.getElementById('tradeOutChart');
-  if (!chartElement) {
-    return;
-  }
-
+  if(!chartElement) return;
   const payload = JSON.parse('{{ trade_out_chart|escapejs }}');
-  if (!payload.labels || payload.labels.length === 0) {
-    return;
-  }
-
-  if (tradeOutChartInstance) {
-    tradeOutChartInstance.destroy();
-  }
+  if(!payload.labels || payload.labels.length === 0) return;
+  if(tradeOutChartInstance) tradeOutChartInstance.destroy();
 
   const seriesLabel = '{{ trade_out_chart_series_label }}';
-  const axisLabel = '{{ trade_out_axis_label }}';
+  const axisLabel   = '{{ trade_out_axis_label }}';
 
   tradeOutChartInstance = new Chart(chartElement, {
     type: 'line',
@@ -157,13 +179,13 @@ document.addEventListener('DOMContentLoaded', function(){
         label: seriesLabel,
         data: payload.values,
         tension: 0.35,
-        borderColor: '#22d3ee',
-        backgroundColor: 'rgba(34, 211, 238, 0.18)',
-        borderWidth: 3,
-        pointRadius: 3,
-        pointHoverRadius: 5,
-        pointBackgroundColor: '#0ea5e9',
-        fill: false,
+        borderColor: '#0d766e',
+        backgroundColor: 'rgba(13,118,110,0.08)',
+        borderWidth: 2.5,
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        pointBackgroundColor: '#0d766e',
+        fill: true,
         clip: 10
       }]
     },
@@ -172,35 +194,32 @@ document.addEventListener('DOMContentLoaded', function(){
       maintainAspectRatio: false,
       scales: {
         x: {
-          title: { display: true, text: axisLabel },
-          ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 },
-          grid: { color: 'rgba(148, 163, 184, 0.2)' }
+          title: { display: true, text: axisLabel, color:'#64748B', font:{size:11} },
+          ticks: { maxRotation:0, autoSkip:true, maxTicksLimit:10, color:'#94a3b8', font:{size:11} },
+          grid: { color:'rgba(148,163,184,0.15)' }
         },
         y: {
-          title: { display: true, text: seriesLabel },
+          title: { display: true, text: seriesLabel, color:'#64748B', font:{size:11} },
           ticks: {
+            color:'#94a3b8', font:{size:11},
             callback: function(value){
-              if (typeof value !== 'number') { return value; }
+              if(typeof value !== 'number') return value;
               const absVal = Math.abs(value);
-              if (absVal >= 1000000) {
-                return '$' + (value/1000000).toFixed(1) + 'M';
-              }
-              if (absVal >= 1000) {
-                return '$' + Math.round(value/1000) + 'K';
-              }
-              return '$' + value.toLocaleString();
+              if(absVal >= 1000000) return '$'+(value/1000000).toFixed(1)+'M';
+              if(absVal >= 1000)    return '$'+Math.round(value/1000)+'K';
+              return '$'+value.toLocaleString();
             }
           },
-          grid: { color: 'rgba(203, 213, 225, 0.25)' }
+          grid: { color:'rgba(203,213,225,0.2)' }
         }
       },
       plugins: {
-        legend: { display: false },
+        legend: { display:false },
         tooltip: {
           callbacks: {
             label: function(context){
               const value = Number(context.parsed.y || 0);
-              return seriesLabel + ': $' + value.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+              return seriesLabel+': $'+value.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0});
             }
           }
         }
