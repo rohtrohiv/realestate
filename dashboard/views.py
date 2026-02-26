@@ -6,7 +6,7 @@ import requests
 import re
 import calendar
 from datetime import datetime, date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from collections import OrderedDict
 from django.core.exceptions import PermissionDenied
@@ -329,7 +329,7 @@ def financial_reporting(request):
 	Fetches data from the FinanceKpiScorecard materialized view.
 	"""
 	from django.db.models import Q, Max
-	from dashboard.models import FinanceKpiScorecard
+	from dashboard.models import FinanceKpiScorecard, FinanceDrillThrough, PropertyMaster
 	from datetime import datetime, date
 	from django.core.serializers.json import DjangoJSONEncoder
 	from dateutil.relativedelta import relativedelta
@@ -352,7 +352,23 @@ def financial_reporting(request):
 			except (TypeError, ValueError):
 				continue
 		allowed_numbers = sorted(allowed_number_set)
-		allowed_names = sorted({str(name).strip() for name in (raw_allowed_names or []) if name and str(name).strip()})
+		allowed_name_set = {
+			str(name).strip()
+			for name in (raw_allowed_names or [])
+			if name and str(name).strip()
+		}
+		if allowed_numbers:
+			try:
+				number_name_matches = PropertyMaster.objects.filter(
+					property_number__in=allowed_numbers
+				).values_list('property_name', flat=True)
+				for raw_name in number_name_matches:
+					name = (raw_name or '').strip()
+					if name:
+						allowed_name_set.add(name)
+			except Exception as exc:
+				print(f"financial_reporting: failed to map property numbers to names: {exc}")
+		allowed_names = sorted(allowed_name_set)
 		rls_active = True
 
 	no_property_access = rls_active and not (allowed_numbers or allowed_names)
@@ -377,22 +393,52 @@ def financial_reporting(request):
 			return qs.filter(property_conditions)
 		return qs.none()
 
+	def normalize_community_name(name):
+		return re.sub(r'\s+', ' ', (name or '').strip()).lower()
+
+	def to_numeric(value):
+		if value is None:
+			return 0.0
+		if isinstance(value, (int, float)):
+			return float(value)
+		if isinstance(value, Decimal):
+			return float(value)
+		text = str(value).strip()
+		if not text:
+			return 0.0
+		text = text.replace('$', '').replace(',', '')
+		if text.startswith('(') and text.endswith(')'):
+			text = f"-{text[1:-1]}"
+		try:
+			return float(Decimal(text))
+		except (InvalidOperation, ValueError):
+			return 0.0
+
+	def compute_baseline_from_variance(actual_value, variance_value):
+		"""Derive the baseline value (comparison period) using actual + percentage variance."""
+		if variance_value in (None, ''):
+			return None
+		variance = to_numeric(variance_value)
+		denominator = 1 + (variance / 100.0)
+		if abs(denominator) < 1e-6:
+			return None
+		actual = to_numeric(actual_value)
+		return actual / denominator
+
 	base_qs = apply_property_security(FinanceKpiScorecard.objects.all())
 	
 	# Get filter parameters from request (support multi-select)
 	investor_filter = request.GET.getlist('investor') if request.GET.getlist('investor') else None
 	regional_manager_filter = request.GET.getlist('regional_manager') if request.GET.getlist('regional_manager') else None
 	community_filter = request.GET.getlist('community') if request.GET.getlist('community') else None
-	
-	# Default to Olympus investor if no filters applied and first visit
-	if not investor_filter and not regional_manager_filter and not community_filter and not request.GET.get('period_month'):
-		investor_filter = ['Olympus']
+	default_investor_exclusion = investor_filter is None
 	
 	# Period filtering - support multi-select for comparison
 	period_mode = request.GET.get('period_mode', 'month')
 	selected_months = request.GET.getlist('period_month') if request.GET.getlist('period_month') else []
 	selected_years = request.GET.getlist('period_year') if request.GET.getlist('period_year') else []
 	selected_quarters = request.GET.getlist('period_quarter') if request.GET.getlist('period_quarter') else []
+	quarter_mode_active = period_mode == 'quarter' and bool(selected_quarters)
 	
 	# Get latest available date from database (needed for month options)
 	latest_date = base_qs.aggregate(Max('month_end_date'))['month_end_date__max']
@@ -431,21 +477,31 @@ def financial_reporting(request):
 			except Exception:
 				print(f"financial_reporting: failed parsing month '{m}'")
 
-	# Handle quarter selections (e.g., 'Q1-2025' or 'Q1 2025') — expand to months
+	# Handle quarter selections (e.g., 'Q1-2025' or 'Q1 2025')
+	quarter_months_map = {1: [1, 2, 3], 2: [4, 5, 6], 3: [7, 8, 9], 4: [10, 11, 12]}
 	if selected_quarters:
 		for q in selected_quarters:
 			m = re.match(r'Q([1-4])[-\s/_]?(\d{4})', q, re.I)
 			if m:
 				qnum = int(m.group(1))
 				year = int(m.group(2))
-				months_map = {1: [1, 2, 3], 2: [4, 5, 6], 3: [7, 8, 9], 4: [10, 11, 12]}
-				for month in months_map[qnum]:
-					label = datetime(year, month, 1).strftime('%b-%Y')
-					entry = {'year': year, 'month': month, 'label': label}
-					if entry not in target_dates:
-						target_dates.append(entry)
+				months = quarter_months_map.get(qnum, [])
+				if quarter_mode_active:
+					if not months:
+						continue
+					label = f"Q{qnum}-{year}"
+					entry = {'year': year, 'month': months[-1], 'label': label, 'quarter': qnum}
+					target_dates.append(entry)
 					if label not in period_labels:
 						period_labels.append(label)
+				else:
+					for month in months:
+						label = datetime(year, month, 1).strftime('%b-%Y')
+						entry = {'year': year, 'month': month, 'label': label}
+						if entry not in target_dates:
+							target_dates.append(entry)
+						if label not in period_labels:
+							period_labels.append(label)
 			else:
 				print(f"financial_reporting: failed parsing quarter '{q}'")
 
@@ -458,6 +514,7 @@ def financial_reporting(request):
 
 	period_pairs = []
 	period_lookup = {}
+	selected_dates: List[date] = []
 	if target_dates:
 		for target_date in target_dates:
 			try:
@@ -482,9 +539,13 @@ def financial_reporting(request):
 	else:
 		queryset = queryset.none()
 
+	date_to_label = {period_dt: label for label, period_dt in period_pairs}
+
 	# Apply other filters
 	if investor_filter:
 		queryset = queryset.filter(investor__in=investor_filter)
+	elif default_investor_exclusion:
+		queryset = queryset.exclude(investor__iexact='LivCor')
 	if regional_manager_filter:
 		queryset = queryset.filter(regional_area_manager__in=regional_manager_filter)
 	if community_filter:
@@ -504,6 +565,11 @@ def financial_reporting(request):
 		'year': 'period_pct_year'
 	}
 	variance_field = variance_field_map.get(period_mode, 'period_pct_month')
+
+	def select_period_value(record: dict, quarterly_field: Optional[str], monthly_field: Optional[str]):
+		if quarter_mode_active and quarterly_field:
+			return record.get(quarterly_field)
+		return record.get(monthly_field) if monthly_field else None
 
 	community_map = {}
 	for record in all_records:
@@ -567,6 +633,202 @@ def financial_reporting(request):
 	if period_labels:
 		first_label = period_labels[0]
 		community_data.sort(key=lambda item: abs(item['periods'].get(first_label, {}).get('actual', 0.0)), reverse=True)
+
+	community_structure: Dict[str, OrderedDict] = {}
+	breakdown_metrics: Dict[str, Dict[str, dict]] = {}
+	if community_data and selected_dates:
+		community_name_whitelist = sorted({entry['name'] for entry in community_data if entry.get('name')})
+		if community_name_whitelist:
+			breakdown_qs = FinanceDrillThrough.objects.filter(
+				month_end_date__in=selected_dates,
+				community__in=community_name_whitelist,
+			)
+			if investor_filter:
+				breakdown_qs = breakdown_qs.filter(investor__in=investor_filter)
+			elif default_investor_exclusion:
+				breakdown_qs = breakdown_qs.exclude(investor__iexact='LivCor')
+			if regional_manager_filter:
+				breakdown_qs = breakdown_qs.filter(regional_area_manager__in=regional_manager_filter)
+			if community_filter:
+				breakdown_qs = breakdown_qs.filter(community__in=community_filter)
+			breakdown_qs = breakdown_qs.order_by(
+				'community',
+				'parent_category_name',
+				'sub_category_name',
+				'sub_sub_category_name',
+			)
+			breakdown_records = list(
+				breakdown_qs.values(
+					'community',
+					'month_end_date',
+					'parent_category_name',
+					'parent_category_total',
+					'parent_total_per_unit',
+					'parent_period_pct',
+					'parent_quarter_actual_total',
+					'parent_quarter_total_per_unit',
+					'parent_quarter_period_pct',
+					'sub_category_name',
+					'sub_category_total',
+					'sub_category_total_per_unit',
+					'sub_category_period_pct',
+					'sub_category_quarter_actual_total',
+					'sub_category_quarter_total_per_unit',
+					'sub_category_quarter_period_pct',
+					'sub_sub_category_name',
+					'sub_sub_category_period_pct',
+					'sub_sub_category_quarter_actual_total',
+					'sub_sub_category_quarter_total_per_unit',
+					'sub_sub_category_quarter_period_pct',
+					'actual',
+					'per_unit',
+				)
+			)
+			valid_comm_keys = {normalize_community_name(name): name for name in community_name_whitelist}
+			for record in breakdown_records:
+				community_label = (record.get('community') or '').strip()
+				if not community_label:
+					continue
+				community_key = normalize_community_name(community_label)
+				if community_key not in valid_comm_keys:
+					continue
+				record_date = record.get('month_end_date')
+				if hasattr(record_date, 'date'):
+					record_date = record_date.date()
+				period_label = date_to_label.get(record_date)
+				if not period_label:
+					continue
+				parent_name = (record.get('parent_category_name') or 'Uncategorized').strip() or 'Uncategorized'
+				sub_name = (record.get('sub_category_name') or 'Other').strip() or 'Other'
+				item_name = (record.get('sub_sub_category_name') or 'Detail').strip() or 'Detail'
+
+				structure = community_structure.setdefault(community_key, OrderedDict())
+				if parent_name not in structure:
+					structure[parent_name] = OrderedDict()
+				if sub_name not in structure[parent_name]:
+					structure[parent_name][sub_name] = OrderedDict()
+				if item_name not in structure[parent_name][sub_name]:
+					structure[parent_name][sub_name][item_name] = None
+
+				period_bucket = breakdown_metrics.setdefault(community_key, {}).setdefault(period_label, {})
+				parent_bucket = period_bucket.setdefault(
+					parent_name,
+					{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'sub_categories': {}},
+				)
+				sub_bucket = parent_bucket['sub_categories'].setdefault(
+					sub_name,
+					{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'items': {}},
+				)
+				item_bucket = sub_bucket['items'].setdefault(
+					item_name,
+					{'name': item_name, 'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0},
+				)
+
+				parent_total = select_period_value(record, 'parent_quarter_actual_total', 'parent_category_total')
+				if parent_total is not None:
+					parent_bucket['actual'] = to_numeric(parent_total)
+				parent_per_unit = select_period_value(record, 'parent_quarter_total_per_unit', 'parent_total_per_unit')
+				if parent_per_unit is not None:
+					parent_bucket['per_unit'] = to_numeric(parent_per_unit)
+				parent_variance = select_period_value(record, 'parent_quarter_period_pct', 'parent_period_pct')
+				if parent_variance is not None:
+					parent_bucket['variance'] = to_numeric(parent_variance)
+
+				sub_total = select_period_value(record, 'sub_category_quarter_actual_total', 'sub_category_total')
+				if sub_total is not None:
+					sub_bucket['actual'] = to_numeric(sub_total)
+				sub_per_unit = select_period_value(record, 'sub_category_quarter_total_per_unit', 'sub_category_total_per_unit')
+				if sub_per_unit is not None:
+					sub_bucket['per_unit'] = to_numeric(sub_per_unit)
+				sub_variance = select_period_value(record, 'sub_category_quarter_period_pct', 'sub_category_period_pct')
+				if sub_variance is not None:
+					sub_bucket['variance'] = to_numeric(sub_variance)
+
+				line_actual = select_period_value(record, 'sub_sub_category_quarter_actual_total', 'actual')
+				if line_actual is not None:
+					item_bucket['actual'] = to_numeric(line_actual)
+				line_per_unit = select_period_value(record, 'sub_sub_category_quarter_total_per_unit', 'per_unit')
+				if line_per_unit is not None:
+					item_bucket['per_unit'] = to_numeric(line_per_unit)
+				line_variance = select_period_value(record, 'sub_sub_category_quarter_period_pct', 'sub_sub_category_period_pct')
+				if line_variance is not None:
+					item_bucket['variance'] = to_numeric(line_variance)
+
+			print(f"financial_reporting: loaded {len(breakdown_records)} FinanceDrillThrough rows for breakdown")
+
+	for entry in community_data:
+		community_name = entry.get('name')
+		community_key = normalize_community_name(community_name)
+		structure = community_structure.get(community_key)
+		for period_label, period_payload in entry['periods'].items():
+			if not structure:
+				period_payload['breakdown'] = []
+				continue
+			parent_period_metrics = breakdown_metrics.get(community_key, {}).get(period_label, {})
+			breakdown_rows = []
+			net_income_row = None
+			total_actual = 0.0
+			total_per_unit = 0.0
+			total_baseline = 0.0
+			baseline_available = False
+			for parent_name, sub_structure in structure.items():
+				parent_metrics = parent_period_metrics.get(parent_name, {})
+				sub_metrics = parent_metrics.get('sub_categories', {})
+				parent_actual = to_numeric(parent_metrics.get('actual', 0.0))
+				parent_variance = parent_metrics.get('variance', 0.0)
+				parent_per_unit = to_numeric(parent_metrics.get('per_unit', 0.0))
+				parent_row = {
+					'parent': parent_name,
+					'actual': parent_actual,
+					'variance': parent_variance,
+					'per_unit': parent_per_unit,
+					'sub_categories': []
+				}
+				total_actual += parent_actual
+				total_per_unit += parent_per_unit
+				baseline_value = compute_baseline_from_variance(parent_actual, parent_variance)
+				if baseline_value is not None:
+					total_baseline += baseline_value
+					baseline_available = True
+				for sub_name, item_structure in sub_structure.items():
+					sub_metric = sub_metrics.get(sub_name, {})
+					item_metrics = sub_metric.get('items', {})
+					sub_row = {
+						'name': sub_name,
+						'actual': sub_metric.get('actual', 0.0),
+						'variance': sub_metric.get('variance', 0.0),
+						'per_unit': sub_metric.get('per_unit', 0.0),
+						'items': []
+					}
+					for item_name in item_structure.keys():
+						line_metric = item_metrics.get(item_name, {})
+						sub_row['items'].append({
+							'name': item_name,
+							'actual': line_metric.get('actual', 0.0),
+							'variance': line_metric.get('variance', 0.0),
+							'per_unit': line_metric.get('per_unit', 0.0),
+						})
+					parent_row['sub_categories'].append(sub_row)
+				if 'net income' in parent_name.strip().lower():
+					net_income_row = parent_row
+				breakdown_rows.append(parent_row)
+			period_payload['breakdown'] = breakdown_rows
+			if net_income_row:
+				period_payload['actual'] = net_income_row.get('actual', 0.0)
+				period_payload['per_unit'] = net_income_row.get('per_unit', 0.0)
+				period_payload['variance'] = net_income_row.get('variance', 0.0)
+			elif breakdown_rows:
+				period_payload['actual'] = total_actual
+				period_payload['per_unit'] = total_per_unit
+				if baseline_available and abs(total_baseline) > 1e-9:
+					period_payload['variance'] = ((total_actual - total_baseline) / total_baseline) * 100.0
+				else:
+					period_payload['variance'] = period_payload.get('variance', 0.0)
+
+	for entry in community_data:
+		for period_payload in entry['periods'].values():
+			if period_payload.get('breakdown') is None:
+				period_payload['breakdown'] = []
 
 	community_data_json = json.dumps(community_data, cls=DjangoJSONEncoder)
 	print(f"financial_reporting: built community_data count={len(community_data)}")
