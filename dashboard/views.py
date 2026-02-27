@@ -326,10 +326,10 @@ def financial_reporting(request):
     
 	Displays financial data by community with period comparison,
 	expandable categories, and filtering capabilities.
-	Fetches data from the FinanceKpiScorecard materialized view.
+	Fetches data from the FinanceDrillThrough materialized view.
 	"""
 	from django.db.models import Q, Max
-	from dashboard.models import FinanceKpiScorecard, FinanceDrillThrough, PropertyMaster
+	from dashboard.models import FinanceDrillThrough, PropertyMaster
 	from datetime import datetime, date
 	from django.core.serializers.json import DjangoJSONEncoder
 	from dateutil.relativedelta import relativedelta
@@ -377,8 +377,25 @@ def financial_reporting(request):
 		if not rls_active:
 			return qs
 		property_conditions = Q()
+		model_fields = set()
+		if hasattr(qs, 'model') and qs.model is not None:
+			try:
+				model_fields = {field.name for field in qs.model._meta.get_fields()}
+			except Exception:
+				model_fields = set()
+		has_property_id = 'property_id' in model_fields
 		if allowed_numbers:
-			property_conditions |= Q(property_id__in=allowed_numbers)
+			if has_property_id:
+				property_conditions |= Q(property_id__in=allowed_numbers)
+			else:
+				number_clauses = Q()
+				for num in allowed_numbers:
+					num_str = str(num).strip()
+					if not num_str:
+						continue
+					number_clauses |= Q(community__istartswith=num_str)
+				if number_clauses:
+					property_conditions |= number_clauses
 		if allowed_names:
 			name_clauses = Q()
 			for raw_name in allowed_names:
@@ -425,7 +442,7 @@ def financial_reporting(request):
 		actual = to_numeric(actual_value)
 		return actual / denominator
 
-	base_qs = apply_property_security(FinanceKpiScorecard.objects.all())
+	base_qs = apply_property_security(FinanceDrillThrough.objects.all())
 	
 	# Get filter parameters from request (support multi-select)
 	investor_filter = request.GET.getlist('investor') if request.GET.getlist('investor') else None
@@ -509,7 +526,7 @@ def financial_reporting(request):
 	print(f"financial_reporting: selected_months={selected_months}, selected_years={selected_years}, selected_quarters={selected_quarters}")
 	print(f"financial_reporting: period_labels={period_labels}, target_dates={target_dates}")
 	
-	# Build optimized query for scorecard data
+	# Build optimized query for drill-through data
 	queryset = base_qs
 
 	period_pairs = []
@@ -551,227 +568,166 @@ def financial_reporting(request):
 	if community_filter:
 		queryset = queryset.filter(community__in=community_filter)
 
-	values_fields = [
-		'property_id', 'community', 'month_end_date', 'actual',
-		'sum_income_value_per_unit', 'period_pct_month', 'period_pct_quarter', 'period_pct_year'
-	]
-
-	all_records = list(queryset.values(*values_fields))
-	print(f"financial_reporting: fetched {len(all_records)} records from FinanceKpiScorecard")
-
-	variance_field_map = {
-		'month': 'period_pct_month',
-		'quarter': 'period_pct_quarter',
-		'year': 'period_pct_year'
-	}
-	variance_field = variance_field_map.get(period_mode, 'period_pct_month')
-
 	def select_period_value(record: dict, quarterly_field: Optional[str], monthly_field: Optional[str]):
 		if quarter_mode_active and quarterly_field:
 			return record.get(quarterly_field)
 		return record.get(monthly_field) if monthly_field else None
 
-	community_map = {}
-	for record in all_records:
-		community_label = (record.get('community') or '').strip()
-		property_id = record.get('property_id')
-		map_key = property_id or community_label
-		if not map_key:
-			continue
-
-		record_date = record.get('month_end_date')
-		if hasattr(record_date, 'date'):
-			record_date_cmp = record_date.date()
-		else:
-			record_date_cmp = record_date
-		period_label = None
-		for label, period_dt in period_pairs:
-			if record_date_cmp == period_dt:
-				period_label = label
-				break
-		if not period_label:
-			continue
-
-		entry = community_map.setdefault(map_key, {
-			'name': community_label or (f"Property {property_id}" if property_id else 'Unknown Property'),
-			'periods': {}
-		})
-
-		period_entry = entry['periods'].setdefault(period_label, {
-			'actual': 0.0,
-			'variance': 0.0,
-			'per_unit': 0.0,
-			'breakdown': None
-		})
-
-		actual_raw = record.get('actual')
-		per_unit_raw = record.get('sum_income_value_per_unit')
-		variance_raw = record.get(variance_field)
-
-		period_entry['actual'] = float(actual_raw) if actual_raw is not None else 0.0
-		period_entry['per_unit'] = float(per_unit_raw) if per_unit_raw is not None else 0.0
-		period_entry['variance'] = float(variance_raw) if variance_raw is not None else 0.0
-
-	community_data = []
-	for entry in community_map.values():
-		ordered_periods = {}
-		for label in period_labels:
-			if label in entry['periods']:
-				ordered_periods[label] = entry['periods'][label]
-			else:
-				ordered_periods[label] = {
-					'actual': 0.0,
-					'variance': 0.0,
-					'per_unit': 0.0,
-					'breakdown': None
-				}
-		community_data.append({
-			'name': entry['name'],
-			'periods': ordered_periods
-		})
-
-	if period_labels:
-		first_label = period_labels[0]
-		community_data.sort(key=lambda item: abs(item['periods'].get(first_label, {}).get('actual', 0.0)), reverse=True)
-
 	community_structure: Dict[str, OrderedDict] = {}
 	breakdown_metrics: Dict[str, Dict[str, dict]] = {}
-	if community_data and selected_dates:
-		community_name_whitelist = sorted({entry['name'] for entry in community_data if entry.get('name')})
-		if community_name_whitelist:
-			breakdown_qs = FinanceDrillThrough.objects.filter(
-				month_end_date__in=selected_dates,
-				community__in=community_name_whitelist,
-			)
-			if investor_filter:
-				breakdown_qs = breakdown_qs.filter(investor__in=investor_filter)
-			elif default_investor_exclusion:
-				breakdown_qs = breakdown_qs.exclude(investor__iexact='LivCor')
-			if regional_manager_filter:
-				breakdown_qs = breakdown_qs.filter(regional_area_manager__in=regional_manager_filter)
-			if community_filter:
-				breakdown_qs = breakdown_qs.filter(community__in=community_filter)
-			breakdown_qs = breakdown_qs.order_by(
-				'community',
-				'parent_category_name',
-				'sub_category_name',
-				'sub_sub_category_name',
-			)
-			breakdown_records = list(
-				breakdown_qs.values(
-					'community',
-					'month_end_date',
-					'parent_category_name',
-					'parent_category_total',
-					'parent_total_per_unit',
-					'parent_period_pct',
-					'parent_quarter_actual_total',
-					'parent_quarter_total_per_unit',
-					'parent_quarter_period_pct',
-					'sub_category_name',
-					'sub_category_total',
-					'sub_category_total_per_unit',
-					'sub_category_period_pct',
-					'sub_category_quarter_actual_total',
-					'sub_category_quarter_total_per_unit',
-					'sub_category_quarter_period_pct',
-					'sub_sub_category_name',
-					'sub_sub_category_period_pct',
-					'sub_sub_category_quarter_actual_total',
-					'sub_sub_category_quarter_total_per_unit',
-					'sub_sub_category_quarter_period_pct',
-					'actual',
-					'per_unit',
-				)
-			)
-			valid_comm_keys = {normalize_community_name(name): name for name in community_name_whitelist}
-			for record in breakdown_records:
-				community_label = (record.get('community') or '').strip()
-				if not community_label:
-					continue
-				community_key = normalize_community_name(community_label)
-				if community_key not in valid_comm_keys:
-					continue
-				record_date = record.get('month_end_date')
-				if hasattr(record_date, 'date'):
-					record_date = record_date.date()
-				period_label = date_to_label.get(record_date)
-				if not period_label:
-					continue
-				parent_name = (record.get('parent_category_name') or 'Uncategorized').strip() or 'Uncategorized'
-				sub_name = (record.get('sub_category_name') or 'Other').strip() or 'Other'
-				item_name = (record.get('sub_sub_category_name') or 'Detail').strip() or 'Detail'
+	community_display_lookup: OrderedDict[str, str] = OrderedDict()
+	preferred_parent_order = [
+		'Income',
+		'Total Operating Revenue',
+		'Operating Expense',
+		'Total Operating Expense',
+		'Net Operating Income',
+		'Interest Expense',
+		'Total Operating Cash Flow',
+		'Partnership & Other Expenses',
+		'Capital Expenditures',
+		'Net Income',
+	]
+	preferred_parent_lookup = {name.strip().lower(): idx for idx, name in enumerate(preferred_parent_order)}
+	zero_threshold = 1e-6
 
-				structure = community_structure.setdefault(community_key, OrderedDict())
-				if parent_name not in structure:
-					structure[parent_name] = OrderedDict()
-				if sub_name not in structure[parent_name]:
-					structure[parent_name][sub_name] = OrderedDict()
-				if item_name not in structure[parent_name][sub_name]:
-					structure[parent_name][sub_name][item_name] = None
+	queryset = queryset.order_by(
+		'community',
+		'parent_category_name',
+		'sub_category_name',
+		'sub_sub_category_name',
+	)
 
-				period_bucket = breakdown_metrics.setdefault(community_key, {}).setdefault(period_label, {})
-				parent_bucket = period_bucket.setdefault(
-					parent_name,
-					{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'sub_categories': {}},
-				)
-				sub_bucket = parent_bucket['sub_categories'].setdefault(
-					sub_name,
-					{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'items': {}},
-				)
-				item_bucket = sub_bucket['items'].setdefault(
-					item_name,
-					{'name': item_name, 'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0},
-				)
+	breakdown_fields = [
+		'community',
+		'month_end_date',
+		'parent_category_name',
+		'parent_category_total',
+		'parent_total_per_unit',
+		'parent_period_pct',
+		'parent_quarter_actual_total',
+		'parent_quarter_total_per_unit',
+		'parent_quarter_period_pct',
+		'sub_category_name',
+		'sub_category_total',
+		'sub_category_total_per_unit',
+		'sub_category_period_pct',
+		'sub_category_quarter_actual_total',
+		'sub_category_quarter_total_per_unit',
+		'sub_category_quarter_period_pct',
+		'sub_sub_category_name',
+		'sub_sub_category_period_pct',
+		'sub_sub_category_quarter_actual_total',
+		'sub_sub_category_quarter_total_per_unit',
+		'sub_sub_category_quarter_period_pct',
+		'actual',
+		'per_unit',
+	]
 
-				parent_total = select_period_value(record, 'parent_quarter_actual_total', 'parent_category_total')
-				if parent_total is not None:
-					parent_bucket['actual'] = to_numeric(parent_total)
-				parent_per_unit = select_period_value(record, 'parent_quarter_total_per_unit', 'parent_total_per_unit')
-				if parent_per_unit is not None:
-					parent_bucket['per_unit'] = to_numeric(parent_per_unit)
-				parent_variance = select_period_value(record, 'parent_quarter_period_pct', 'parent_period_pct')
-				if parent_variance is not None:
-					parent_bucket['variance'] = to_numeric(parent_variance)
+	breakdown_records = list(queryset.values(*breakdown_fields))
+	print(f"financial_reporting: loaded {len(breakdown_records)} FinanceDrillThrough rows for breakdown")
 
-				sub_total = select_period_value(record, 'sub_category_quarter_actual_total', 'sub_category_total')
-				if sub_total is not None:
-					sub_bucket['actual'] = to_numeric(sub_total)
-				sub_per_unit = select_period_value(record, 'sub_category_quarter_total_per_unit', 'sub_category_total_per_unit')
-				if sub_per_unit is not None:
-					sub_bucket['per_unit'] = to_numeric(sub_per_unit)
-				sub_variance = select_period_value(record, 'sub_category_quarter_period_pct', 'sub_category_period_pct')
-				if sub_variance is not None:
-					sub_bucket['variance'] = to_numeric(sub_variance)
+	for record in breakdown_records:
+		community_label = (record.get('community') or '').strip()
+		if not community_label:
+			continue
+		community_key = normalize_community_name(community_label)
+		if community_key not in community_display_lookup:
+			community_display_lookup[community_key] = community_label
+		record_date = record.get('month_end_date')
+		if hasattr(record_date, 'date'):
+			record_date = record_date.date()
+		period_label = date_to_label.get(record_date)
+		if not period_label:
+			continue
+		parent_name = (record.get('parent_category_name') or 'Uncategorized').strip() or 'Uncategorized'
+		sub_name = (record.get('sub_category_name') or 'Other').strip() or 'Other'
+		item_name = (record.get('sub_sub_category_name') or 'Detail').strip() or 'Detail'
 
-				line_actual = select_period_value(record, 'sub_sub_category_quarter_actual_total', 'actual')
-				if line_actual is not None:
-					item_bucket['actual'] = to_numeric(line_actual)
-				line_per_unit = select_period_value(record, 'sub_sub_category_quarter_total_per_unit', 'per_unit')
-				if line_per_unit is not None:
-					item_bucket['per_unit'] = to_numeric(line_per_unit)
-				line_variance = select_period_value(record, 'sub_sub_category_quarter_period_pct', 'sub_sub_category_period_pct')
-				if line_variance is not None:
-					item_bucket['variance'] = to_numeric(line_variance)
+		structure = community_structure.setdefault(community_key, OrderedDict())
+		if parent_name not in structure:
+			structure[parent_name] = OrderedDict()
+		if sub_name not in structure[parent_name]:
+			structure[parent_name][sub_name] = OrderedDict()
+		if item_name not in structure[parent_name][sub_name]:
+			structure[parent_name][sub_name][item_name] = None
 
-			print(f"financial_reporting: loaded {len(breakdown_records)} FinanceDrillThrough rows for breakdown")
+		period_bucket = breakdown_metrics.setdefault(community_key, {}).setdefault(period_label, {})
+		parent_bucket = period_bucket.setdefault(
+			parent_name,
+			{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'sub_categories': {}},
+		)
+		sub_bucket = parent_bucket['sub_categories'].setdefault(
+			sub_name,
+			{'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0, 'items': {}},
+		)
+		item_bucket = sub_bucket['items'].setdefault(
+			item_name,
+			{'name': item_name, 'actual': 0.0, 'per_unit': 0.0, 'variance': 0.0},
+		)
 
-	for entry in community_data:
-		community_name = entry.get('name')
-		community_key = normalize_community_name(community_name)
+		parent_total = select_period_value(record, 'parent_quarter_actual_total', 'parent_category_total')
+		if parent_total is not None:
+			parent_bucket['actual'] = to_numeric(parent_total)
+		parent_per_unit = select_period_value(record, 'parent_quarter_total_per_unit', 'parent_total_per_unit')
+		if parent_per_unit is not None:
+			parent_bucket['per_unit'] = to_numeric(parent_per_unit)
+		parent_variance = select_period_value(record, 'parent_quarter_period_pct', 'parent_period_pct')
+		if parent_variance is not None:
+			parent_bucket['variance'] = to_numeric(parent_variance)
+
+		sub_total = select_period_value(record, 'sub_category_quarter_actual_total', 'sub_category_total')
+		if sub_total is not None:
+			sub_bucket['actual'] = to_numeric(sub_total)
+		sub_per_unit = select_period_value(record, 'sub_category_quarter_total_per_unit', 'sub_category_total_per_unit')
+		if sub_per_unit is not None:
+			sub_bucket['per_unit'] = to_numeric(sub_per_unit)
+		sub_variance = select_period_value(record, 'sub_category_quarter_period_pct', 'sub_category_period_pct')
+		if sub_variance is not None:
+			sub_bucket['variance'] = to_numeric(sub_variance)
+
+		line_actual = select_period_value(record, 'sub_sub_category_quarter_actual_total', 'actual')
+		if line_actual is not None:
+			item_bucket['actual'] = to_numeric(line_actual)
+		line_per_unit = select_period_value(record, 'sub_sub_category_quarter_total_per_unit', 'per_unit')
+		if line_per_unit is not None:
+			item_bucket['per_unit'] = to_numeric(line_per_unit)
+		line_variance = select_period_value(record, 'sub_sub_category_quarter_period_pct', 'sub_sub_category_period_pct')
+		if line_variance is not None:
+			item_bucket['variance'] = to_numeric(line_variance)
+
+	community_data = []
+	for community_key, display_name in community_display_lookup.items():
+		period_payloads = {}
 		structure = community_structure.get(community_key)
-		for period_label, period_payload in entry['periods'].items():
+		for label in period_labels:
+			period_payload = {
+				'actual': 0.0,
+				'variance': 0.0,
+				'per_unit': 0.0,
+				'breakdown': []
+			}
 			if not structure:
-				period_payload['breakdown'] = []
+				period_payloads[label] = period_payload
 				continue
-			parent_period_metrics = breakdown_metrics.get(community_key, {}).get(period_label, {})
+			parent_period_metrics = breakdown_metrics.get(community_key, {}).get(label, {})
 			breakdown_rows = []
 			net_income_row = None
 			total_actual = 0.0
 			total_per_unit = 0.0
 			total_baseline = 0.0
 			baseline_available = False
-			for parent_name, sub_structure in structure.items():
+			parent_items = [
+				(idx, parent_name, sub_structure)
+				for idx, (parent_name, sub_structure) in enumerate(structure.items())
+			]
+			parent_items.sort(
+				key=lambda data: (
+					preferred_parent_lookup.get(data[1].strip().lower(), len(preferred_parent_lookup) + data[0]),
+					data[0],
+				)
+			)
+			for _, parent_name, sub_structure in parent_items:
 				parent_metrics = parent_period_metrics.get(parent_name, {})
 				sub_metrics = parent_metrics.get('sub_categories', {})
 				parent_actual = to_numeric(parent_metrics.get('actual', 0.0))
@@ -793,21 +749,29 @@ def financial_reporting(request):
 				for sub_name, item_structure in sub_structure.items():
 					sub_metric = sub_metrics.get(sub_name, {})
 					item_metrics = sub_metric.get('items', {})
+					sub_actual = to_numeric(sub_metric.get('actual', 0.0))
+					sub_per_unit = to_numeric(sub_metric.get('per_unit', 0.0))
 					sub_row = {
 						'name': sub_name,
-						'actual': sub_metric.get('actual', 0.0),
+						'actual': sub_actual,
 						'variance': sub_metric.get('variance', 0.0),
-						'per_unit': sub_metric.get('per_unit', 0.0),
+						'per_unit': sub_per_unit,
 						'items': []
 					}
 					for item_name in item_structure.keys():
 						line_metric = item_metrics.get(item_name, {})
+						item_actual = to_numeric(line_metric.get('actual', 0.0))
+						item_per_unit = to_numeric(line_metric.get('per_unit', 0.0))
+						if abs(item_actual) < zero_threshold:
+							continue
 						sub_row['items'].append({
 							'name': item_name,
-							'actual': line_metric.get('actual', 0.0),
+							'actual': item_actual,
 							'variance': line_metric.get('variance', 0.0),
-							'per_unit': line_metric.get('per_unit', 0.0),
+							'per_unit': item_per_unit,
 						})
+					if abs(sub_actual) < zero_threshold and not sub_row['items']:
+						continue
 					parent_row['sub_categories'].append(sub_row)
 				if 'net income' in parent_name.strip().lower():
 					net_income_row = parent_row
@@ -824,7 +788,12 @@ def financial_reporting(request):
 					period_payload['variance'] = ((total_actual - total_baseline) / total_baseline) * 100.0
 				else:
 					period_payload['variance'] = period_payload.get('variance', 0.0)
+			period_payloads[label] = period_payload
+		community_data.append({'name': display_name, 'periods': period_payloads})
 
+	if period_labels and community_data:
+		first_label = period_labels[0]
+		community_data.sort(key=lambda item: abs(item['periods'].get(first_label, {}).get('actual', 0.0)), reverse=True)
 	for entry in community_data:
 		for period_payload in entry['periods'].values():
 			if period_payload.get('breakdown') is None:
