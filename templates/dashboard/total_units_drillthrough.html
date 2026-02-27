@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Total Unit Drill-Through · Olympus{% endblock %}
+{% block title %}{{ drillthrough_page_title|default:"Total Unit Drill-Through" }} · Olympus{% endblock %}
 {% load humanize static %}
 {% block extra_head %}
 <style>
@@ -7,6 +7,15 @@
 .back-link{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;color:#127c8a;font-weight:600;text-decoration:none;font-size:14px;background:rgba(18,124,138,.08);padding:8px 14px;border-radius:999px;transition:background .2s ease}
 .back-link:hover{background:rgba(18,124,138,.18)}
 .page-hero{display:none}
+.drillthrough-header{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px}
+.drillthrough-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:rgba(15,23,42,.68)}
+.drillthrough-breadcrumbs a{color:#0E555A;text-decoration:none}
+.drillthrough-breadcrumbs a:hover{text-decoration:underline}
+.drillthrough-breadcrumbs .crumb-divider{color:rgba(15,23,42,.35)}
+.drillthrough-breadcrumbs [aria-current="page"]{color:#0B3A3F}
+.drillthrough-page-heading{display:flex;flex-direction:column;gap:6px}
+.drillthrough-page-heading h1{margin:0;font-size:28px;font-weight:700;color:#0f172a}
+.drillthrough-page-heading p{margin:0;font-size:14px;color:#566176}
 .filter-panel{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;padding:18px 24px;background:#fff;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
 .filter-panel label{flex:1 1 160px}
 .filter-panel label{display:flex;flex-direction:column;font-size:12px;font-weight:600;color:#425466;text-transform:uppercase;letter-spacing:.05em}
@@ -60,7 +69,19 @@
 {% endblock %}
 {% block content %}
 <div class="drill-page">
-  <a class="back-link" href="{{ dashboard_return_url }}">&#8592; Back to Dashboard</a>
+  <div class="drillthrough-header">
+    <nav class="drillthrough-breadcrumbs" aria-label="Breadcrumb">
+      <a href="{{ dashboard_return_url }}">Dashboard</a>
+      <span class="crumb-divider">/</span>
+      <span aria-current="page">{{ drillthrough_page_title|default:"Total Unit Drill-Through" }}</span>
+    </nav>
+    <div class="drillthrough-page-heading">
+      <h1>{{ drillthrough_page_title|default:"Total Unit Drill-Through" }}</h1>
+      {% if drillthrough_page_subtitle %}
+        <p>{{ drillthrough_page_subtitle }}</p>
+      {% endif %}
+    </div>
+  </div>
   {% if error %}
     <div class="empty-state">{{ error }}</div>
   {% endif %}

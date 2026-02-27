@@ -6,6 +6,22 @@
 {% block extra_head %}
 <style>
   .card-analytics-container { width: 100%; margin: 0; padding: 20px 0 32px; }
+  .analytics-breadcrumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(15, 23, 42, 0.68);
+    margin: 0 0 16px 0;
+  }
+  .analytics-breadcrumbs a { color: #0E555A; text-decoration: none; }
+  .analytics-breadcrumbs a:hover { text-decoration: underline; }
+  .analytics-breadcrumbs .crumb-divider { color: rgba(15, 23, 42, 0.35); }
+  .analytics-breadcrumbs .current { color: #0B3A3F; }
   .card-analytics-header { background: linear-gradient(135deg, #0E555A 0%, #1E6C74 100%); color: #fff; padding: 32px 28px; border-radius: 14px; box-shadow: 0 10px 32px rgba(10, 77, 82, 0.2); margin-bottom: 24px; }
   .card-analytics-header h1 { margin: 0 0 8px; font-size: 28px; font-weight: 800; letter-spacing: -0.015em; }
   .card-analytics-header p { margin: 0; opacity: 0.85; font-size: 15px; max-width: 720px; }
@@ -65,6 +81,13 @@
 
 {% block content %}
 <div class="card-analytics-container">
+  <nav class="analytics-breadcrumbs" aria-label="Breadcrumb">
+    <a href="/">Home</a>
+    <span class="crumb-divider">/</span>
+    <span>Spend Management</span>
+    <span class="crumb-divider">/</span>
+    <span class="current">Card Spend Analytics</span>
+  </nav>
   <div class="card-analytics-header">
     <h1>Corporate Card Spend Overview</h1>
     <p>Track card transactions across merchants, cardholders, and categories. Use the date filters to focus on recent activity or investigate longer-term spend patterns.</p>

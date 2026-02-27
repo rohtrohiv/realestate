@@ -1,5 +1,5 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}Trade Out Drill-Through{% endblock %}
+{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
 
 {% block metric_cards %}
 <article class="metric-card">

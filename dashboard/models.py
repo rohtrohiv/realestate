@@ -331,6 +331,160 @@ class FinanceKpiScorecard(models.Model):
 		db_table = '"web_ai"."finance_kpi_scorecard"'
 
 
+class FinanceDrillThrough(models.Model):
+	"""Finance drill-through view providing income/expense hierarchy details."""
+
+	community = models.TextField(blank=True, null=True)
+	investor = models.CharField(max_length=255, blank=True, null=True)
+	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
+	regional_vp_sr_vp = models.CharField(
+		max_length=255,
+		blank=True,
+		null=True,
+		db_column='Regional VP  | Sr. VP',
+	)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
+	month_end_date = models.DateField(blank=True, null=True)
+	year = models.IntegerField(blank=True, null=True)
+	quarter = models.IntegerField(blank=True, null=True)
+	month_name = models.CharField(max_length=32, blank=True, null=True)
+	parent_category_name = models.CharField(max_length=255, blank=True, null=True)
+	sub_category_name = models.CharField(max_length=255, blank=True, null=True)
+	sub_sub_category_name = models.CharField(max_length=255, blank=True, null=True)
+	actual = models.CharField(max_length=50, blank=True, null=True)
+	per_unit = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True)
+	sub_sub_category_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_sub_category_month_period_pct',
+	)
+	sub_sub_category_quarter_actual_total = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_sub_category_quarter_actual_total',
+	)
+	sub_sub_category_quarter_total_per_unit = models.DecimalField(
+		max_digits=14,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_sub_category_quarter_total_per_unit',
+	)
+	sub_sub_category_quarter_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_sub_category_quarter_period_pct',
+	)
+	parent_category_total = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_month_total',
+	)
+	parent_category_previou_qtr_income = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_prev_qtr_month_total',
+	)
+	parent_total_per_unit = models.DecimalField(
+		max_digits=14,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_month_total_per_unit',
+	)
+	parent_quarter_actual_total = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_quarter_actual_total',
+	)
+	parent_quarter_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_quarter_period_pct',
+	)
+	parent_quarter_total_per_unit = models.DecimalField(
+		max_digits=14,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_quarter_total_per_unit',
+	)
+	parent_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='parent_monthly_period_pct',
+	)
+	sub_category_total = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_monthly_total',
+	)
+	sub_category_total_per_unit = models.DecimalField(
+		max_digits=14,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_month_total_per_unit',
+	)
+	sub_category_quarter_actual_total = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_quarter_actual_total',
+	)
+	sub_category_quarter_total_per_unit = models.DecimalField(
+		max_digits=14,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_quarter_total_per_unit',
+	)
+	sub_category_quarter_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_quarter_period_pct',
+	)
+	sub_category_previou_qtr_income = models.DecimalField(
+		max_digits=18,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_prev_qtr_month_total',
+	)
+	sub_category_period_pct = models.DecimalField(
+		max_digits=8,
+		decimal_places=2,
+		blank=True,
+		null=True,
+		db_column='sub_category_monthly_period_pct',
+	)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."finance_drill_through"'
+
+
 class TotalUnitOccupancyDrillThrough(models.Model):
 	"""Unmanaged materialized view for unit occupancy drill-through data."""
 	# Primary identifier columns
