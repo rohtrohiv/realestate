@@ -635,7 +635,30 @@ class DashboardService:
                 mo_map = {r['property_number']: int(r['total_move_outs_sum'] or 0) for r in mo_agg}
             except Exception:
                 mo_map = {}
-            
+
+            # Build market_rent fallback map from unit-level drill-through view
+            market_rent_map = {}
+            try:
+                from dashboard.models import TotalUnitOccupancyDrillThrough
+                mr_agg = (
+                    TotalUnitOccupancyDrillThrough.objects
+                    .filter(market_rent__isnull=False)
+                    .values('property_number')
+                    .annotate(avg_market_rent=Avg('market_rent'))
+                )
+                market_rent_map = {
+                    r['property_number']: round(float(r['avg_market_rent']))
+                    for r in mr_agg if r['avg_market_rent'] is not None
+                }
+                print(f'[MARKET_RENT_MAP] entries={len(market_rent_map)}, sample={list(market_rent_map.items())[:3]}')
+            except Exception as _mre:
+                print(f'[MARKET_RENT_MAP] exception: {_mre}')
+                market_rent_map = {}
+
+            # Debug: log market_rent values from primary source for first few properties
+            _sample_mr = [(r.get('property_number'), r.get('market_rent')) for r in prop_list[:5]]
+            print(f'[MARKET_RENT] primary source sample (prop_num, market_rent): {_sample_mr}')
+
             # Fetch delinquency data for the selected period
             delinq_map = {}
             exposure_map = {}
@@ -766,7 +789,7 @@ class DashboardService:
                     'period_label': r.get('period_label'),
                     'occupancy_pct': (r.get('occupancy_pct') if r.get('occupancy_pct') is not None else r.get('percentage_occupacy')),
                     'effective_rent': _round_currency(r.get('effective_rent')),
-                    'market_rent': _round_currency(r.get('market_rent')),
+                    'market_rent': _round_currency(r.get('market_rent')) or market_rent_map.get(r.get('property_number')),
                     'total_move_ins': r.get('total_move_ins') or 0,
                     # prefer aggregated move-out totals from the moveout reasons table when available
                     'total_move_outs': (mo_map.get(r.get('property_number')) if mo_map.get(r.get('property_number')) is not None else (r.get('total_move_outs') or 0)),

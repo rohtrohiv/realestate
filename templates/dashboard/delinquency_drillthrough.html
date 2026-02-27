@@ -1,33 +1,187 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
 {% block drillthrough_title %}Delinquency Drill-Through{% endblock %}
+{% block drill_page_title %}Delinquency{% endblock %}
+{% block drill_subtitle %}{% if period_display %}{{ period_display }}{% endif %}{% if num_properties %} &nbsp;·&nbsp; <span class="prop-count-tip" id="propCountTip">{% if filters.community %}{{ filters.community|length }} PROPERT{% if filters.community|length == 1 %}Y{% else %}IES{% endif %}{% else %}{{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %}<span class="prop-tip-box">{% if filters.community %}<span class="prop-tip-hdr">{{ filters.community|length }} Selected</span>{% for p in filters.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% else %}<span class="prop-tip-hdr">All {{ num_properties }} Properties</span>{% for opt in filter_options.community %}{% if opt %}<span class="prop-tip-item">{{ opt }}</span>{% endif %}{% endfor %}{% endif %}</span></span>{% endif %}{% if metrics.unit_count %} &nbsp;·&nbsp; {{ metrics.unit_count|intcomma }} UNITS{% endif %}{% endblock %}
 
 {% block metric_cards %}
 <article class="metric-card">
-  <span>Total Delinquent</span>
+  <div class="kpi-card-top">
+    <span>Total Delinquent</span>
+    <div class="kpi-icon-plain" data-tip="The total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.total_delinquent|default_if_none:0|floatformat:2|intcomma }}</strong>
+  {% if metrics.yoy.total_delinquent %}
+  <div class="yoy-badge {% if metrics.yoy.total_delinquent.up %}yoy-down{% else %}yoy-up{% endif %}">
+    {% if metrics.yoy.total_delinquent.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_delinquent.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
+  {% if metrics.health.total_delinquent %}
+  <div class="kpi-status {% if metrics.health.total_delinquent == 'healthy' %}kpi-healthy{% elif metrics.health.total_delinquent == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
+    {% if metrics.health.total_delinquent == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Improving{% elif metrics.health.total_delinquent == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Elevated{% endif %}
+  </div>
+  {% endif %}
   <small>Sum of all delinquent amounts</small>
 </article>
 <article class="metric-card">
-  <span>Total Prepaid</span>
+  <div class="kpi-card-top">
+    <span>Total Prepaid</span>
+    <div class="kpi-icon-plain" data-tip="The total dollar amount of prepaid credits held across all residents for the selected properties.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.total_prepaid|default_if_none:0|floatformat:2|intcomma }}</strong>
+  {% if metrics.yoy.total_prepaid %}
+  <div class="yoy-badge {% if metrics.yoy.total_prepaid.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if metrics.yoy.total_prepaid.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_prepaid.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
+  {% if metrics.health.total_prepaid %}
+  <div class="kpi-status {% if metrics.health.total_prepaid == 'healthy' %}kpi-healthy{% elif metrics.health.total_prepaid == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
+    {% if metrics.health.total_prepaid == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.total_prepaid == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Declining{% endif %}
+  </div>
+  {% endif %}
   <small>Sum of prepaid amounts</small>
 </article>
 <article class="metric-card">
-  <span>Delinquent As Of</span>
-  <strong>
-    {% if metrics.delinquency_as_of %}
-      {{ metrics.delinquency_as_of }}
-    {% else %}
-      --
-    {% endif %}
-  </strong>
+  <div class="kpi-card-top">
+    <span>Delinquent As Of</span>
+    <div class="kpi-icon-plain" data-tip="The snapshot date of the most recent delinquency data available for the selected properties.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    </div>
+  </div>
+  <strong>{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
   <small>Current snapshot date</small>
 </article>
 {% endblock %}
 
 {% block extra_drillthrough_styles %}
-<style>
+/* ── Match Property Dashboard look & feel ── */
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* Metric cards — teal left accent to match dashboard KPI financial cards */
+.metric-card {
+  border-left: 3px solid #0d766e !important;
+}
+.metric-card .kpi-card-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  width: 100%; margin-bottom: 14px;
+}
+.metric-card span {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #64748B; margin-bottom: 0;
+}
+.metric-card strong {
+  font-size: 32px; font-weight: 700; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
+}
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
+.kpi-icon-plain {
+  color: #0d766e; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+}
+.kpi-icon-plain::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px); right: 0;
+  background: #1E293B; color: #F8FAFC;
+  font-size: 12px; font-weight: 400; line-height: 1.55;
+  padding: 9px 13px; border-radius: 7px; width: 230px;
+  white-space: normal; text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.2);
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+  letter-spacing: 0; text-transform: none;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+.kpi-icon-plain::before {
+  content: ''; position: absolute;
+  bottom: calc(100% + 4px); right: 6px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+}
+.kpi-icon-plain:hover::after,
+.kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Charts section outer wrapper */
+.del-charts-section { display: flex; flex-direction: column; gap: 20px; }
+
+/* Charts section header — mirrors dashboard "Performance Charts" header */
+.del-charts-hdr {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+}
+.charts-section-title { font-size: 24px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #64748B; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+
+/* Override base chart-card to be flex-column like dashboard */
+section.charts-grid .chart-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  height: 330px;
+  padding: 24px !important;
+}
+
+/* Chart canvas wrapper — fills remaining card height */
+.chart-canvas-wrap {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+.chart-canvas-wrap canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* Chart card header row */
+.chart-card-hdr {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  margin-bottom: 16px; flex-shrink: 0;
+}
+.chart-card-title {
+  font-size: 15px; font-weight: 600; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0;
+}
+.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+
+/* Property count tooltip */
+.prop-count-tip { position: relative; display: inline-block; border-bottom: 1px dashed #94A3B8; cursor: pointer; }
+.prop-count-tip.open .prop-tip-box { display: flex; }
+.prop-tip-box {
+  display: none; flex-direction: column; gap: 2px;
+  position: absolute; top: calc(100% + 8px); left: 0;
+  background: #1E293B; border-radius: 8px;
+  padding: 10px 12px; z-index: 9999;
+  min-width: 220px; max-width: 300px;
+  max-height: min(70vh, 520px); overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  text-transform: none; letter-spacing: 0;
+  scrollbar-width: thin; scrollbar-color: #475569 #1E293B;
+}
+.prop-tip-box::-webkit-scrollbar { width: 6px; }
+.prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
+.prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+.prop-tip-hdr { font-size: 11px; font-weight: 600; color: #94A3B8; text-transform: uppercase; letter-spacing: .08em; padding-bottom: 6px; border-bottom: 1px solid #334155; margin-bottom: 4px; white-space: nowrap; }
+.prop-tip-item { font-size: 12px; color: #E2E8F0; padding: 2px 0; border-bottom: 1px solid #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prop-tip-item:last-child { border-bottom: none; }
+
+/* Health status row on metric cards */
+.kpi-status {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; margin-top: 6px; margin-bottom: 2px;
+}
+.kpi-healthy { color: #059669; }
+.kpi-watch   { color: #D97706; }
+.kpi-alert   { color: #DC2626; }
+
 #delinquencyTableCard header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .table-card .table-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;margin-left:auto;justify-content:flex-end}
 .table-card .table-search{position:relative;flex:1 1 260px;max-width:360px}
@@ -64,24 +218,41 @@
   .delinquency-table thead th{font-size:11px;padding:10px}
   .detail-wrapper table{font-size:11px;min-width:640px}
 }
-</style>
 {% endblock %}
 {% block charts_section %}
 {% if chart_data %}
-<section class="charts-grid">
-  <article class="chart-card">
-    <h3>Delinquency Trend</h3>
-    <div class="chart-container">
-      <canvas id="delinquencyTrendChart"></canvas>
+<div class="del-charts-section">
+  <div class="del-charts-hdr">
+    <div>
+      <div class="charts-section-title">Delinquency Analysis</div>
+      <div class="charts-section-sub">{% if metrics.delinquency_as_of %}As of {{ metrics.delinquency_as_of }}{% else %}Latest Snapshot{% endif %} &nbsp;·&nbsp; Trend &amp; Aging Charts</div>
     </div>
-  </article>
-  <article class="chart-card">
-    <h3>Aged Receivables</h3>
-    <div class="chart-container">
-      <canvas id="agedReceivablesChart"></canvas>
-    </div>
-  </article>
-</section>
+  </div>
+  <section class="charts-grid">
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Delinquency Trend</div>
+          <div class="chart-card-sub">Total delinquent balance over time</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="delinquencyTrendChart"></canvas>
+      </div>
+    </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Aged Receivables</div>
+          <div class="chart-card-sub">Delinquency by aging bucket</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="agedReceivablesChart"></canvas>
+      </div>
+    </article>
+  </section>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -148,6 +319,19 @@
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
+<script>
+(function() {
+  var tip = document.getElementById('propCountTip');
+  if (!tip) return;
+  tip.addEventListener('click', function(e) {
+    e.stopPropagation();
+    tip.classList.toggle('open');
+  });
+  document.addEventListener('click', function() {
+    tip.classList.remove('open');
+  });
+})();
+</script>
 {% if chart_data %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>

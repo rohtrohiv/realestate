@@ -97,6 +97,55 @@
 }
 .pane-filter-group select:focus { outline:none; border-color:#0d766e; box-shadow:0 0 0 2px rgba(13,118,110,.2); }
 .pane-filter-group select option { background:#1F3639; color:#F1F5F9; }
+/* ── Custom multi-select dropdown ── */
+.ms-wrapper { position:relative; }
+.ms-trigger {
+  width:100%; border:1px solid rgba(255,255,255,.12); border-radius:8px;
+  padding:9px 32px 9px 12px; font-size:13px; background:rgba(255,255,255,.06);
+  color:#94a3b8; cursor:pointer; text-align:left; font-family:inherit;
+  display:flex; align-items:center; justify-content:space-between;
+  transition:border-color .15s; white-space:nowrap; overflow:hidden;
+}
+.ms-trigger.has-selection { color:#F1F5F9; }
+.ms-trigger:focus { outline:none; border-color:#0d766e; box-shadow:0 0 0 2px rgba(13,118,110,.2); }
+.ms-trigger svg { flex-shrink:0; color:#64748B; transition:transform .2s; margin-left:6px; }
+.ms-wrapper.open .ms-trigger { border-color:#0d766e; }
+.ms-wrapper.open .ms-trigger svg { transform:rotate(180deg); }
+.ms-panel {
+  position:absolute; top:calc(100% + 4px); left:0; right:0;
+  background:#1a2f32; border:1px solid rgba(255,255,255,.14); border-radius:8px;
+  z-index:600; display:none; box-shadow:0 8px 24px rgba(0,0,0,.4);
+  overflow:hidden;
+}
+.ms-wrapper.open .ms-panel { display:flex; flex-direction:column; }
+.ms-search-wrap { padding:8px 8px 4px; }
+.ms-search {
+  width:100%; border:1px solid rgba(255,255,255,.12); border-radius:6px;
+  padding:7px 10px; font-size:12px; background:rgba(255,255,255,.06);
+  color:#F1F5F9; font-family:inherit; box-sizing:border-box;
+}
+.ms-search::placeholder { color:#64748B; }
+.ms-search:focus { outline:none; border-color:#0d766e; }
+.ms-options-list { max-height:200px; overflow-y:auto; padding:4px 0; }
+.ms-option {
+  display:flex; align-items:center; gap:9px;
+  padding:8px 12px; font-size:13px; color:#F1F5F9;
+  cursor:pointer; user-select:none;
+}
+.ms-option:hover { background:rgba(255,255,255,.06); }
+.ms-option input[type="checkbox"] {
+  accent-color:#0d766e; width:14px; height:14px; flex-shrink:0; cursor:pointer;
+}
+.ms-option.checked { color:#5eead4; }
+.ms-footer {
+  display:flex; gap:6px; padding:8px; border-top:1px solid rgba(255,255,255,.08);
+}
+.ms-footer button {
+  flex:1; padding:6px; font-size:11px; font-weight:600; border-radius:6px;
+  cursor:pointer; border:1px solid rgba(255,255,255,.12); font-family:inherit;
+  background:rgba(255,255,255,.06); color:#94a3b8; transition:background .15s,color .15s;
+}
+.ms-footer button:hover { background:rgba(13,118,110,.2); color:#5eead4; border-color:#0d766e; }
 
 /* Pane Criteria + Date Sections */
 .pane-criteria-section { padding-top:20px; border-top:1px solid rgba(255,255,255,.06); margin-top:4px; }
@@ -320,16 +369,49 @@
       {% for field in filter_blocks %}
         <div class="pane-filter-group">
           <label>{{ field.label }}</label>
-          <select name="{{ field.key }}">
-            <option value="">All</option>
-            {% for option in field.options %}
-              {% if option.value %}
-                <option value="{{ option.value }}" {% if field.selected == option.value %}selected{% endif %}>{{ option.label }}</option>
-              {% else %}
-                <option value="{{ option }}" {% if field.selected == option %}selected{% endif %}>{{ option }}</option>
-              {% endif %}
-            {% endfor %}
-          </select>
+          {% if field.multi %}
+            <div class="ms-wrapper" id="ms-{{ field.key }}">
+              <button type="button" class="ms-trigger {% if field.selected %}has-selection{% endif %}">
+                <span class="ms-label">{% if field.selected %}{{ field.selected|length }} selected{% else %}Select {{ field.label|lower }}...{% endif %}</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="ms-panel">
+                <div class="ms-search-wrap">
+                  <input type="text" class="ms-search" placeholder="Search {{ field.label|lower }}...">
+                </div>
+                <div class="ms-options-list">
+                  {% for option in field.options %}
+                    {% if option.value %}
+                      <label class="ms-option {% if option.value in field.selected %}checked{% endif %}">
+                        <input type="checkbox" name="{{ field.key }}" value="{{ option.value }}" {% if option.value in field.selected %}checked{% endif %}>
+                        <span>{{ option.label }}</span>
+                      </label>
+                    {% else %}
+                      <label class="ms-option {% if option in field.selected %}checked{% endif %}">
+                        <input type="checkbox" name="{{ field.key }}" value="{{ option }}" {% if option in field.selected %}checked{% endif %}>
+                        <span>{{ option }}</span>
+                      </label>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+                <div class="ms-footer">
+                  <button type="button" class="ms-select-all">Select All</button>
+                  <button type="button" class="ms-clear-all">Clear All</button>
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <select name="{{ field.key }}">
+              <option value="">All</option>
+              {% for option in field.options %}
+                {% if option.value %}
+                  <option value="{{ option.value }}" {% if field.selected == option.value %}selected{% endif %}>{{ option.label }}</option>
+                {% else %}
+                  <option value="{{ option }}" {% if field.selected == option %}selected{% endif %}>{{ option }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          {% endif %}
         </div>
       {% endfor %}
 
@@ -439,6 +521,107 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 
 });
+</script>
+
+<script>
+/* ── Custom multi-select dropdowns ── */
+(function () {
+  'use strict';
+  document.querySelectorAll('.ms-wrapper').forEach(function (wrapper) {
+    var trigger    = wrapper.querySelector('.ms-trigger');
+    var label      = wrapper.querySelector('.ms-label');
+    var panel      = wrapper.querySelector('.ms-panel');
+    var search     = wrapper.querySelector('.ms-search');
+    var optionEls  = wrapper.querySelectorAll('.ms-option');
+    var checkboxes = wrapper.querySelectorAll('input[type="checkbox"]');
+    var selectAll  = wrapper.querySelector('.ms-select-all');
+    var clearAll   = wrapper.querySelector('.ms-clear-all');
+    var fieldLabel = trigger.textContent.trim(); // fallback
+
+    function updateLabel() {
+      var checked = Array.from(checkboxes).filter(function (cb) { return cb.checked; });
+      if (checked.length === 0) {
+        var ph = search ? search.placeholder : '';
+        label.textContent = ph ? 'Select ' + ph.replace('Search ', '') : 'Select...';
+        trigger.classList.remove('has-selection');
+      } else if (checked.length === 1) {
+        var span = checked[0].closest('.ms-option').querySelector('span');
+        label.textContent = span ? span.textContent.trim() : checked[0].value;
+        trigger.classList.add('has-selection');
+      } else {
+        label.textContent = checked.length + ' selected';
+        trigger.classList.add('has-selection');
+      }
+    }
+
+    function open() {
+      wrapper.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+      if (search) search.focus();
+    }
+
+    function close() {
+      wrapper.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (search) { search.value = ''; filterOptions(''); }
+    }
+
+    function filterOptions(q) {
+      var lower = q.toLowerCase();
+      optionEls.forEach(function (opt) {
+        var text = (opt.querySelector('span') || opt).textContent.toLowerCase();
+        opt.style.display = text.includes(lower) ? '' : 'none';
+      });
+    }
+
+    trigger.addEventListener('click', function (e) {
+      e.stopPropagation();
+      wrapper.classList.contains('open') ? close() : open();
+    });
+
+    if (search) {
+      search.addEventListener('input', function () { filterOptions(this.value); });
+      search.addEventListener('click', function (e) { e.stopPropagation(); });
+    }
+
+    checkboxes.forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        cb.closest('.ms-option').classList.toggle('checked', cb.checked);
+        updateLabel();
+      });
+    });
+
+    if (selectAll) {
+      selectAll.addEventListener('click', function (e) {
+        e.stopPropagation();
+        checkboxes.forEach(function (cb) {
+          if (cb.closest('.ms-option').style.display !== 'none') {
+            cb.checked = true;
+            cb.closest('.ms-option').classList.add('checked');
+          }
+        });
+        updateLabel();
+      });
+    }
+
+    if (clearAll) {
+      clearAll.addEventListener('click', function (e) {
+        e.stopPropagation();
+        checkboxes.forEach(function (cb) {
+          cb.checked = false;
+          cb.closest('.ms-option').classList.remove('checked');
+        });
+        updateLabel();
+      });
+    }
+
+    document.addEventListener('click', function (e) {
+      if (!wrapper.contains(e.target)) close();
+    });
+
+    updateLabel();
+  });
+})();
 </script>
 {% block extra_drillthrough_scripts %}{% endblock %}
 {% endblock %}
