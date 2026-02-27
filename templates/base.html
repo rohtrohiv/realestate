@@ -136,8 +136,8 @@
   .drawer.open{transform:translateX(0)}
   .overlay.open{display:block}
   .drawer .big-item{
-    display:block;color:#E9F2F5;text-decoration:none;font-size:16px;font-weight:800;letter-spacing:.06em;
-    padding:10px 6px;border-radius:4px;text-transform:uppercase
+    display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;
+    padding:10px 6px;border-radius:4px;font-family:'Playfair Display',Georgia,serif
   }
   .drawer .big-item:hover{background:#2A474B}
   /* Global full-page loading overlay used across the app */
@@ -280,11 +280,20 @@
   .quick-actions { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 8px; }
   .quick-label { font-size: 10px; color: #475569; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 2px; }
   .quick-btn {
-    padding: 10px 14px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07);
+    padding: 8px 12px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07);
     border-radius: 10px; cursor: pointer; text-align: left; font-size: 12px; color: #94A3B8;
-    font-family: 'DM Sans', sans-serif; transition: all .2s;
+    font-family: 'DM Sans', sans-serif; transition: all .2s; display: flex; flex-direction: column; gap: 2px;
   }
   .quick-btn:hover { background: rgba(255,255,255,.06); border-color: rgba(89,230,246,.25); color: #CBD5E1; }
+  .quick-btn-text { line-height: 1.3; }
+  .quick-filter-badge { font-size: 9px; color: #48C9B0; opacity: .8; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai-pdf-btn {
+    display: inline-flex; align-items: center; gap: 5px; margin-top: 6px;
+    padding: 5px 12px; background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.3);
+    border-radius: 8px; color: #C4B5FD; font-size: 11px; font-family: 'DM Sans', sans-serif;
+    cursor: pointer; transition: all .2s;
+  }
+  .ai-pdf-btn:hover { background: rgba(167,139,250,.22); border-color: rgba(167,139,250,.5); color: #DDD6FE; }
   .msg-user { align-self: flex-end; max-width: 85%; }
   .msg-asst { align-self: flex-start; max-width: 95%; }
   .bubble { padding: 10px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }
@@ -357,18 +366,8 @@
             <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1">
                 <a href="/dashboard" class="topbar-link">Dashboard</a>
                 <a href="/overview/" class="topbar-link">Overview</a>
-                <div class="nav-dropdown">
-                  <a href="/analytics/" class="topbar-link">
-                    Property Analytics
-                    <span class="dropdown-arrow"></span>
-                  </a>
-                  <div class="nav-dropdown-content">
-                    <a href="/analytics/">Advanced Analytics</a>
-                    <a href="/demographics/">Demographics</a>
-                    <a href="/card-transactions/">Corporate Card Spend</a>
-                  </div>
-                </div>
                 <a href="/financial-reporting/" class="topbar-link">Financial Reporting</a>
+                <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
                 <!-- <a href="#" class="topbar-link">Shout Outs</a> -->
                 <!-- <a href="#" class="topbar-link">Reports</a> -->
                 <!-- <a href="#" class="topbar-link">Settings</a> -->
@@ -428,10 +427,11 @@
   <div class="overlay" id="overlay" aria-hidden="true">
     <nav class="drawer" id="drawer" aria-label="Main Menu">
   <a href="/dashboard" class="big-item">Dashboard</a>
-  <a href="/analytics/" class="big-item">Property Analytics</a>
+  <a href="/overview/" class="big-item">Overview</a>
   <a href="/card-transactions/" class="big-item">Corporate Card Spend</a>
   <a href="/demographics/" class="big-item">Demographics</a>
   <a href="/financial-reporting/" class="big-item">Financial Reporting</a>
+  <a href="/acquisitions/" class="big-item">Acquisitions</a>
   <!-- <a href="#" class="big-item">Shout Outs</a> -->
   <!-- <a href="#" class="big-item">Reports</a> -->
   <!-- <a href="#" class="big-item">Settings</a> -->

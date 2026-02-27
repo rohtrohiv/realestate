@@ -85,12 +85,173 @@
 // ── Olympus AI Panel ──
 let aiOpen = false;
 let activeMode = 'chat';
-const modeConfig = {
-  chat:     { label: 'Chat Mode',     desc: 'Ask questions about your portfolio data and get instant answers.',    color: '#2E86C1', quick: ['What is our current occupancy?','Show top performing properties','Portfolio revenue summary'] },
-  insights: { label: 'Insights Mode', desc: 'Get AI-powered analysis of trends, risks, and opportunities.',         color: '#E8B74A', quick: ['Analyze occupancy trends','Revenue growth analysis','Identify underperforming properties'] },
-  search:   { label: 'Search Mode',   desc: 'Search your data using natural language queries.',                     color: '#48C9B0', quick: ['Properties with occupancy > 95%','Top 5 by revenue','Highest delinquency properties'] },
-  report:   { label: 'Reports Mode',  desc: 'Generate professional investor reports and summaries.',                color: '#A78BFA', quick: ['Q1 investor summary','Portfolio growth report','Market overview brief'] },
+
+// ── Detect current page from URL ──
+function getCurrentPage(){
+  const p = window.location.pathname;
+  if (p.startsWith('/demographics'))    return 'demographics';
+  if (p.startsWith('/financial-report')) return 'financial';
+  if (p.startsWith('/card-transaction')) return 'cards';
+  if (p.startsWith('/analytics'))        return 'analytics';
+  if (p.startsWith('/overview'))         return 'overview';
+  if (p.startsWith('/acquisitions'))     return 'acquisitions';
+  return 'dashboard'; // default: /dashboard/ or /
+}
+
+// ── Base mode labels / colors (shared across pages) ──
+const modeBase = {
+  chat:     { label: 'Chat Mode',     color: '#2E86C1' },
+  insights: { label: 'Insights Mode', color: '#E8B74A' },
+  search:   { label: 'Search Mode',   color: '#48C9B0' },
+  report:   { label: 'Reports Mode',  color: '#A78BFA' },
 };
+
+// ── Page-specific quick actions per mode ──
+const pageActions = {
+  dashboard: {
+    chat:     { desc: 'Ask questions about portfolio occupancy, rents, and leasing activity.',
+                quick: ['What is our current occupancy rate?', 'Which properties have the lowest occupancy?', 'Summarize move-ins and move-outs this month'] },
+    insights: { desc: 'Get AI analysis of occupancy trends, exposure risk, and renewal opportunities.',
+                quick: ['Analyze occupancy trends over the last 6 months', 'Which properties have the highest exposure risk?', 'Renewal conversion opportunities this quarter'] },
+    search:   { desc: 'Search portfolio data by occupancy, rent, delinquency, and more.',
+                quick: ['Properties with occupancy below 90%', 'Top 5 properties by effective rent', 'Highest delinquency properties this month'] },
+    report:   { desc: 'Generate portfolio performance reports and investor summaries.',
+                quick: ['Monthly portfolio performance summary', 'Occupancy and revenue investor brief', 'Leasing activity report this month'] },
+  },
+  overview: {
+    chat:     { desc: 'Ask high-level questions about overall portfolio health and trends.',
+                quick: ['How is portfolio performance trending?', 'What are the biggest risks right now?', 'Compare this month to last month'] },
+    insights: { desc: 'Get executive-level analysis of portfolio health, growth, and risk.',
+                quick: ['Portfolio health score and key risks', 'Year-over-year occupancy comparison', 'Top 3 improvement opportunities'] },
+    search:   { desc: 'Search for portfolio-wide performance metrics and benchmarks.',
+                quick: ['Best performing regions by occupancy', 'Properties with rent growth above average', 'Communities below portfolio occupancy average'] },
+    report:   { desc: 'Generate executive summaries and regional performance overviews.',
+                quick: ['Executive portfolio overview report', 'Regional manager performance summary', 'Quarterly portfolio trend brief'] },
+  },
+  financial: {
+    chat:     { desc: 'Ask questions about revenue, delinquency, and financial performance.',
+                quick: ['What is total portfolio revenue this month?', 'Which properties have the highest delinquency?', 'Show revenue breakdown by investor'] },
+    insights: { desc: 'Get financial trend analysis, delinquency risk flags, and income insights.',
+                quick: ['Revenue trend analysis — last 6 months', 'Which properties are at delinquency risk?', 'Income growth vs prior year comparison'] },
+    search:   { desc: 'Search financial data by revenue, delinquency rate, and expense metrics.',
+                quick: ['Properties with delinquency above 5%', 'Top 10 properties by total rental income', 'Properties with declining revenue trend'] },
+    report:   { desc: 'Generate financial reports for investors, accounting, and management.',
+                quick: ['Monthly revenue and delinquency report', 'Investor financial performance summary', 'Delinquency aging breakdown report'] },
+  },
+  demographics: {
+    chat:     { desc: 'Ask questions about resident profiles, income, age, and employment.',
+                quick: ['What is the average resident age across the portfolio?', 'Summarize income distribution for residents', 'What is the employment rate for current residents?'] },
+    insights: { desc: 'Analyze resident demographic trends, screening flags, and affordability.',
+                quick: ['How do demographics vary across properties?', 'Screening flag risk analysis', 'Income-to-rent affordability analysis'] },
+    search:   { desc: 'Search resident demographics by age, income, status, or property.',
+                quick: ['Properties with the youngest resident average age', 'Highest average income communities', 'Eviction and broken lease history breakdown'] },
+    report:   { desc: 'Generate resident demographic profiles and screening summaries.',
+                quick: ['Resident demographic profile report', 'Screening flags and risk summary', 'Income and employment status report'] },
+  },
+  cards: {
+    chat:     { desc: 'Ask questions about corporate card transactions and spending.',
+                quick: ['What is total card spend this month?', 'Which property has the highest spending?', 'Top spending categories this month'] },
+    insights: { desc: 'Analyze corporate card spending patterns, trends, and anomalies.',
+                quick: ['Spending trend — last 3 months', 'Unusual or high-value transactions to review', 'Which categories are growing fastest?'] },
+    search:   { desc: 'Search card transactions by amount, category, property, or vendor.',
+                quick: ['Transactions over $500 this month', 'Maintenance spend by property', 'Top vendors by total spend'] },
+    report:   { desc: 'Generate card spending reports by property, category, or time period.',
+                quick: ['Monthly corporate card spend report', 'Property-by-property expense summary', 'Spend category breakdown report'] },
+  },
+  analytics: {
+    chat:     { desc: 'Ask questions about leasing velocity, market rent, and property analytics.',
+                quick: ['How does effective rent compare to market rent?', 'Which properties have the best leasing velocity?', 'Show application and denial trends'] },
+    insights: { desc: 'Get advanced analytics on market positioning, leasing performance, and turn times.',
+                quick: ['Market rent vs effective rent gap analysis', 'Leasing performance — best and worst properties', 'Turn time impact on occupancy and revenue'] },
+    search:   { desc: 'Search analytics data by rent, applications, renewals, and leasing metrics.',
+                quick: ['Properties with best renewal conversion rates', 'Highest application-to-approval rates', 'Properties with market rent upside opportunity'] },
+    report:   { desc: 'Generate leasing analytics and market positioning reports.',
+                quick: ['Leasing analytics and pipeline report', 'Market rent positioning summary', 'Property performance benchmarking report'] },
+  },
+  acquisitions: {
+    chat:     { desc: 'Ask questions about acquisitions activity, AUM, IRR, and portfolio composition.',
+                quick: ['What is our total AUM and how many active assets?', 'Which state has the most units in the portfolio?', 'What is the average exit IRR across realized deals?'] },
+    insights: { desc: 'Analyze acquisition pipeline, equity deployment, hold periods, and return profiles.',
+                quick: ['Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?', 'Equity partner concentration and exposure analysis'] },
+    search:   { desc: 'Search acquisitions data by state, vintage, LTV, equity partner, or maturity.',
+                quick: ['Assets with LTV above 70%', 'Loans maturing in the next 12 months', 'Top 5 assets by total basis'] },
+    report:   { desc: 'Generate acquisitions intelligence reports for investors and deal teams.',
+                quick: ['Portfolio acquisitions summary report', 'Debt maturity and LTV risk brief', 'Capital deployment and IRR performance report'] },
+  },
+};
+
+function getModeConfig(mode){
+  const page = getCurrentPage();
+  const pageCfg = (pageActions[page] || pageActions.dashboard)[mode];
+  return { ...modeBase[mode], ...pageCfg };
+}
+
+// ── Read active filters from current page URL ──
+function getPageFilters(){
+  const params = new URLSearchParams(window.location.search);
+  const f = {};
+
+  // Time period (dashboard / overview / financial / analytics)
+  const pm = params.get('period_month');
+  const pq = params.get('period_quarter');
+  const py = params.get('period_year');
+  if (pm) f.period = pm;
+  else if (pq) f.period = pq;
+  else if (py && py.toLowerCase() !== 'all') f.period = py;
+  else if (py === 'all') f.period = 'All Time';
+
+  // Community / property (dashboard multi-select)
+  const communities = params.getAll('community');
+  if (communities.length === 1) f.property = communities[0];
+  else if (communities.length > 1) f.property = communities.length + ' Properties';
+  if (communities.length > 0) f.properties_list = communities;
+
+  // Demographics property filter (uses 'properties' key)
+  if (!f.property) {
+    const dProps = params.getAll('properties');
+    if (dProps.length === 1) f.property = dProps[0];
+    else if (dProps.length > 1) f.property = dProps.length + ' Properties';
+    if (dProps.length > 0) f.properties_list = dProps;
+  }
+
+  // Investor
+  const investor = params.get('investor');
+  if (investor) f.investor = investor;
+
+  // Regional manager
+  const mgr = params.get('regional_manager');
+  if (mgr) f.manager = mgr;
+
+  // Demographics resident status
+  const status = params.get('status');
+  if (status && status !== 'all') f.status = status.charAt(0).toUpperCase() + status.slice(1) + ' Residents';
+
+  return f;
+}
+
+// Returns a short human-readable filter string, e.g. "Capitol Flats · Jan-2026"
+function getFilterSummary(){
+  const f = getPageFilters();
+  const parts = [];
+  if (f.property) parts.push(f.property);
+  if (f.period)   parts.push(f.period);
+  if (f.investor) parts.push(f.investor);
+  if (f.manager)  parts.push(f.manager);
+  if (f.status)   parts.push(f.status);
+  return parts.join(' · ');
+}
+
+// Appends filter context to a question string for sending to AI
+function withFilters(q){
+  const f = getPageFilters();
+  const parts = [];
+  if (f.property) parts.push('for ' + f.property);
+  if (f.period)   parts.push('in ' + f.period);
+  if (f.investor) parts.push('investor: ' + f.investor);
+  if (f.manager)  parts.push('manager: ' + f.manager);
+  if (f.status)   parts.push(f.status.toLowerCase());
+  return parts.length ? q + ' (' + parts.join(', ') + ')' : q;
+}
 
 function toggleAI(){
   aiOpen = !aiOpen;
@@ -112,7 +273,7 @@ function setMode(mode, el){
   activeMode = mode;
   document.querySelectorAll('.ai-tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
-  const cfg = modeConfig[mode];
+  const cfg = getModeConfig(mode);
   document.getElementById('activeModeLbl').textContent = cfg.label;
   document.getElementById('modeTitle').textContent     = cfg.label;
   document.getElementById('modeDesc').textContent      = cfg.desc;
@@ -121,10 +282,16 @@ function setMode(mode, el){
 }
 
 function renderQuickBtns(){
-  const cfg = modeConfig[activeMode];
-  document.getElementById('quickBtns').innerHTML = cfg.quick.map(q =>
-    `<button class="quick-btn" onclick="sendAI('${q.replace(/'/g,"\\'")}' )">${q}</button>`
-  ).join('');
+  const cfg = getModeConfig(activeMode);
+  const filterSummary = getFilterSummary();
+  document.getElementById('quickBtns').innerHTML = cfg.quick.map(q => {
+    const fullQ = withFilters(q);
+    const escaped = fullQ.replace(/'/g, "\\'");
+    return `<button class="quick-btn" onclick="sendAI('${escaped}')">
+      <span class="quick-btn-text">${q}</span>
+      ${filterSummary ? `<span class="quick-filter-badge">${filterSummary}</span>` : ''}
+    </button>`;
+  }).join('');
 }
 renderQuickBtns();
 
@@ -135,16 +302,57 @@ function appendMsg(role, text){
   const div  = document.createElement('div');
   div.className = role === 'user' ? 'msg-user' : 'msg-asst';
   if(role === 'assistant'){
+    const pdfBtn = (activeMode === 'report')
+      ? `<button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${text.replace(/"/g,'&quot;')}">
+           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+           Download PDF
+         </button>`
+      : '';
     div.innerHTML = `<div class="bubble-asst-label">
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-      ${modeConfig[activeMode].label}
+      ${getModeConfig(activeMode).label}
     </div>
-    <div class="bubble bubble-asst">${text}</div>`;
+    <div class="bubble bubble-asst">${text}</div>
+    ${pdfBtn}`;
   } else {
     div.innerHTML = `<div class="bubble bubble-user">${text}</div>`;
   }
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
+}
+
+async function downloadReportPDF(btn){
+  const content = btn.getAttribute('data-content');
+  const filterSummary = getFilterSummary();
+  const _pageTitles = {dashboard:'Portfolio',overview:'Executive Overview',financial:'Financial',demographics:'Demographics',cards:'Card Transactions',analytics:'Analytics',acquisitions:'Acquisitions Intelligence'};
+  const title = (_pageTitles[getCurrentPage()] || 'Portfolio') + ' Report';
+  btn.textContent = 'Generating PDF…';
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/ai-report-pdf/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({
+        content: content,
+        title: title,
+        filters: filterSummary,
+        filters_dict: getPageFilters(),
+        page: getCurrentPage(),
+      })
+    });
+    if (!resp.ok) throw new Error('PDF generation failed');
+    const blob = await resp.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = title.replace(/\s+/g, '_') + '_' + new Date().toISOString().slice(0,10) + '.pdf';
+    a.click();
+    URL.revokeObjectURL(url);
+    btn.innerHTML = '✓ Downloaded';
+  } catch(e) {
+    btn.textContent = 'Error — try again';
+    btn.disabled = false;
+  }
 }
 
 async function sendAI(prefill){
@@ -168,7 +376,7 @@ async function sendAI(prefill){
     const resp = await fetch('/ai-chat/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
-      body: JSON.stringify({ message: msg, mode: activeMode })
+      body: JSON.stringify({ message: msg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters() })
     });
     const data = await resp.json();
     document.getElementById(typingId)?.remove();

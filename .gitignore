@@ -48,3 +48,6 @@ node_modules/
 cert.crt
 cert.key
 nohup.out
+
+# claude 
+**.claude/
