@@ -13,8 +13,8 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.db import connection
-from django.db.models import Max, Sum, Avg, Count, Q, F, DateField
-from django.db.models.functions import Coalesce, TruncMonth, ExtractYear, ExtractMonth
+from django.db.models import Max, Sum, Avg, Count, Q, F, DateField, Case, When, ExpressionWrapper, FloatField
+from django.db.models.functions import Coalesce, TruncMonth, ExtractYear, ExtractMonth, Greatest, Least
 from django.urls import reverse
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
@@ -6040,7 +6040,7 @@ EXPOSURE_DRILL_VIEW = 'web_ai.total_unit_occupancy_drill_through'
 EXPOSURE_DRILL_PAGE_SIZE = 500
 
 EXPOSURE_FILTER_FIELDS = [
-	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
+	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager']},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
@@ -6072,7 +6072,6 @@ EXPOSURE_TABLE_FIELDS = [
 	{'key': 'best_price', 'label': 'Best Price', 'keywords': ['best', 'price', 'monthly']},
 	{'key': 'forecasted_trade_out', 'label': 'Forecasted Trade out', 'keywords': ['forecasted', 'trade']},
 	{'key': 'move_out_reason', 'label': 'Move out Reason', 'keywords': ['move', 'out', 'reason']},
-	{'key': 'onesite_id', 'label': 'OneSiteID | Property # | Unit #', 'keywords': ['site', 'id', 'property', 'unit', 'number']},
 ]
 
 EXPOSURE_CURRENCY_FIELDS = {'amenity_value', 'market_rent', 'lease_rent', '12_month_price', 'best_price', 'forecasted_trade_out'}
@@ -6129,18 +6128,15 @@ def _format_exposure_value(alias, value):
 		value = float(value)
 	if alias in EXPOSURE_CURRENCY_FIELDS:
 		try:
-			return f"${float(value):,.2f}"
+			return f"${float(value):,.0f}"
 		except Exception:
-			# Avoid double-dollar when DB already returns formatted string
 			s = str(value).strip()
-			if '$' in s:
-				return s
 			try:
-				s2 = s.replace(',', '').replace('\u00A0', '')
+				s2 = s.replace('$', '').replace(',', '').replace('\u00A0', '').strip()
 				if s2.startswith('(') and s2.endswith(')'):
 					s2 = '-' + s2[1:-1]
 				num = float(s2)
-				return f"${num:,.2f}"
+				return f"${num:,.0f}"
 			except Exception:
 				return s
 	if alias in EXPOSURE_PERCENTAGE_FIELDS:
@@ -6154,6 +6150,24 @@ def _format_exposure_value(alias, value):
 			return parsed.strftime('%b %d, %Y')
 		except Exception:
 			return str(value)
+	if alias == 'lease_term':
+		try:
+			return str(round(float(value)))
+		except Exception:
+			pass
+		return str(value).strip() or '--'
+	if alias == 'days_until_vacant':
+		try:
+			# Timedelta object from the DB driver
+			if hasattr(value, 'days'):
+				return str(value.days) if value.days > 0 else '--'
+			# String like "32 days, 15:21:03.863859"
+			m = re.match(r'^(\d+)\s+day', str(value).strip())
+			if m:
+				return m.group(1)
+		except Exception:
+			pass
+		return str(value).strip() or '--'
 	text = str(value).strip()
 	return text or '--'
 
@@ -6237,7 +6251,7 @@ def _fetch_exposure_filter_options(
 	return options
 
 
-def _fetch_exposure_summary(filter_clauses, filter_params, columns):
+def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=None):
 	"""Calculate summary metrics for exposure drill-through.
 	
 	Metrics:
@@ -6448,7 +6462,179 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns):
 	else:
 		# Default to today's date
 		summary['exposure_as_of'] = datetime.now().strftime('%m/%d/%Y')
-	
+
+	# ── Year-over-Year comparison ─────────────────────────────────────────────
+	yoy = {}
+	try:
+		today = date.today()
+
+		# Map active_filters keys → ORM field names for the trend tables
+		af        = active_filters or {}
+		trend_orm = {}
+		kpi_orm   = {}
+		if af.get('investor'):
+			trend_orm['investor'] = af['investor']
+			kpi_orm['investor']   = af['investor']
+		if af.get('regional_manager'):
+			trend_orm['regional_area_manager'] = af['regional_manager']
+			kpi_orm['regional_area_manager']   = af['regional_manager']
+		if af.get('regional_vp'):
+			trend_orm['senior_regional'] = af['regional_vp']
+			kpi_orm['senior_regional']   = af['regional_vp']
+		if af.get('community'):
+			# Community values are stored as "119-Olympus Waterford" in the
+			# drill-through view. Use the leading property number to filter the
+			# trend tables — more precise than matching on property_name.
+			# community may now be a list (multi-select) or a single string.
+			community_list = af['community']
+			if isinstance(community_list, str):
+				community_list = [community_list]
+			prop_nums  = []
+			prop_names = []
+			for community_raw in community_list:
+				m = re.match(r'^(\d+)-', str(community_raw))
+				if m:
+					prop_nums.append(int(m.group(1)))
+				else:
+					prop_names.append(re.sub(r'^\d+-', '', str(community_raw)).strip())
+			if prop_nums:
+				key = 'property_number' if len(prop_nums) == 1 else 'property_number__in'
+				val = prop_nums[0] if len(prop_nums) == 1 else prop_nums
+				trend_orm[key] = val
+				kpi_orm[key]   = val
+			elif prop_names:
+				key = 'property_name' if len(prop_names) == 1 else 'property_name__in'
+				val = prop_names[0] if len(prop_names) == 1 else prop_names
+				trend_orm[key] = val
+				kpi_orm[key]   = val
+
+		# Reference period: most-recent snapshot in the trend table (filtered).
+		# If the community filter yields no rows, fall back to broader filters.
+		latest_sd = (
+			OlympusLeaseTrendAnalysis.objects
+			.filter(**trend_orm)
+			.aggregate(latest=Max('snapshotdate'))
+		)['latest']
+		if not latest_sd and af.get('community'):
+			_prop_keys = {'property_number', 'property_name', 'property_number__in', 'property_name__in'}
+			trend_orm_fb = {k: v for k, v in trend_orm.items() if k not in _prop_keys}
+			kpi_orm_fb   = {k: v for k, v in kpi_orm.items()   if k not in _prop_keys}
+			latest_sd = (
+				OlympusLeaseTrendAnalysis.objects
+				.filter(**trend_orm_fb)
+				.aggregate(latest=Max('snapshotdate'))
+			)['latest']
+			if latest_sd:
+				trend_orm = trend_orm_fb
+				kpi_orm   = kpi_orm_fb
+		if not latest_sd:
+			latest_sd = today
+		ref_month, ref_year = latest_sd.month, latest_sd.year
+		py_year,   py_month = ref_year - 1, ref_month
+
+		def _run_trend_agg(filters, year, month):
+			# Pin to the latest snapshot date within the year-month so we match
+			# the end-of-month point-in-time value, not an average of daily rows.
+			latest_in_month = (
+				OlympusLeaseTrendAnalysis.objects
+				.filter(**filters, snapshotdate__year=year, snapshotdate__month=month)
+				.aggregate(latest=Max('snapshotdate'))
+			)['latest']
+			if not latest_in_month:
+				return {'total_units': None, 'occupied_units': None, 'occ_pct': None}
+			qs = OlympusLeaseTrendAnalysis.objects.filter(**filters, snapshotdate=latest_in_month)
+			unit_agg = qs.aggregate(
+				total_units=Sum('total_units'),
+				occupied_units=Sum('occupied_units'),
+			)
+			# Portfolio occupancy: exclude properties where occupied_units > total_units
+			# (corrupt data) from both numerator and denominator, matching Power BI
+			# which ignores those rows rather than capping them.
+			rows = list(qs.values('total_units', 'occupied_units'))
+			clean = [r for r in rows
+			         if (r['total_units'] or 0) > 0
+			         and (r['occupied_units'] or 0) <= (r['total_units'] or 0)]
+			total_occ = sum(r['occupied_units'] or 0 for r in clean)
+			total_tot = sum(r['total_units']    for r in clean)
+			occ_pct = round(total_occ / total_tot * 100.0, 2) if total_tot > 0 else None
+			return {**unit_agg, 'occ_pct': occ_pct}
+
+		curr_agg = _run_trend_agg(trend_orm, ref_year, ref_month)
+		py_agg   = _run_trend_agg(trend_orm, py_year,  py_month)
+
+		# Exposure from the monthly KPIs table (has its own `exposure` field)
+		curr_exp = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(**kpi_orm, enddateofmonth__year=ref_year, enddateofmonth__month=ref_month)
+			.aggregate(v=Avg('exposure'))
+		)['v']
+		py_exp = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.filter(**kpi_orm, enddateofmonth__year=py_year, enddateofmonth__month=py_month)
+			.aggregate(v=Avg('exposure'))
+		)['v']
+
+		def _yoy(current, prior):
+			"""Relative % change — used for count-based metrics (units)."""
+			try:
+				c, p = float(current), float(prior)
+				if p == 0:
+					return None
+				pct = round((c - p) / abs(p) * 100, 1)
+				return {'pct': abs(pct), 'up': pct >= 0}
+			except Exception:
+				return None
+
+		def _yoy_pp(current, prior):
+			"""Percentage-point difference — used for metrics already expressed
+			as percentages (occupancy, exposure) so 93.05 vs 95.19 shows -2.14."""
+			try:
+				c, p = float(current), float(prior)
+				diff = round(c - p, 2)
+				return {'pct': abs(diff), 'up': diff >= 0}
+			except Exception:
+				return None
+
+		curr_tot = curr_agg['total_units']    or 0
+		curr_occ = curr_agg['occupied_units'] or 0
+		py_tot   = py_agg['total_units']      or 0
+		py_occ   = py_agg['occupied_units']   or 0
+
+		# Current occupancy: use the card's own value (accurate, from live view).
+		try:
+			curr_occ_pct = round(float(current_occupancy_pct), 2)
+		except Exception:
+			curr_occ_pct = curr_agg.get('occ_pct')
+
+		# Prior-year occupancy from the trend table (clean properties only).
+		py_occ_pct = py_agg.get('occ_pct')
+
+		# Use the card's own units_not_leased value for the current period —
+		# the trend table has corrupt occupied_units for the current month.
+		try:
+			curr_not_leased = int(units_not_leased)
+		except Exception:
+			curr_not_leased = curr_tot - curr_occ
+		py_not_leased = py_tot - py_occ
+
+		yoy = {
+			'unit_count':           _yoy(curr_tot, py_tot),
+			'units_not_leased':     _yoy(curr_not_leased, py_not_leased),
+			'current_occupancy':    _yoy_pp(curr_occ_pct, py_occ_pct),
+			'exposure_8_weeks':     _yoy_pp(exposure_ratio * 100, py_exp * 100)
+			                        if exposure_ratio is not None and py_exp is not None else None,
+			'forecasted_occupancy': _yoy_pp(
+			                            100 - exposure_ratio * 100,
+			                            100 - py_exp         * 100,
+			                        ) if exposure_ratio is not None and py_exp is not None else None,
+			'py_label': date(py_year, py_month, 1).strftime('%b %Y'),
+		}
+	except Exception as exc:
+		print('Exposure YoY calculation failed:', exc)
+		yoy = {}
+
+	summary['yoy'] = yoy
+
 	return summary
 
 
@@ -6588,7 +6774,10 @@ def _prepare_exposure_drill_query(request):
 	for field in EXPOSURE_FILTER_FIELDS:
 		values = _extract_filter_list(request, request.GET, field['key'])
 		clean = [v.strip() for v in values if v and v.strip() and v.strip().lower() != 'all'] if values else []
-		active_filters[field['key']] = values[0] if values else ''
+		if field.get('multi'):
+			active_filters[field['key']] = [v for v in values if v] if values else []
+		else:
+			active_filters[field['key']] = values[0] if values else ''
 		if not clean:
 			continue
 		col = _find_column_by_keywords(columns, field['keywords'])
@@ -6639,7 +6828,7 @@ def _build_exposure_drill_context(request):
 	allowed_names_info = query_info.get('allowed_names', [])
 	no_access = rls_active and not (allowed_numbers_info or allowed_names_info)
 
-	summary = _fetch_exposure_summary(filter_clauses, filter_params, columns)
+	summary = _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=active_filters)
 	total_units = summary.get('unit_count') or 0
 	
 	page_size = EXPOSURE_DRILL_PAGE_SIZE
@@ -6753,7 +6942,7 @@ def exposure_drillthrough(request):
 	"""Main exposure drill-through view."""
 	context = _build_exposure_drill_context(request)
 	context = _apply_sso_context(context, request)
-	context['filter_fields'] = [{'key': field['key'], 'label': field['label']} for field in EXPOSURE_FILTER_FIELDS]
+	context['filter_fields'] = [{'key': field['key'], 'label': field['label'], 'multi': field.get('multi', False)} for field in EXPOSURE_FILTER_FIELDS]
 	context['page_title'] = 'Exposure Drill-Through'
 	context['drillthrough_page_title'] = 'Exposure Drill-Through'
 	context['row_limit'] = EXPOSURE_DRILL_PAGE_SIZE
@@ -6772,17 +6961,20 @@ def exposure_drillthrough(request):
 	filters = context.get('filters') or {}
 	filter_options = context.get('filter_options') or {}
 	filter_blocks = []
-	
+
 	for field in context['filter_fields']:
 		key = field['key']
+		is_multi = field.get('multi', False)
+		default_sel = [] if is_multi else ''
 		filter_blocks.append({
 			'key': key,
 			'label': field['label'],
 			'options': filter_options.get(key, []),
-			'selected': filters.get(key, ''),
+			'selected': filters.get(key, default_sel),
+			'multi': is_multi,
 		})
 	context['filter_blocks'] = filter_blocks
-	
+
 	return render(request, 'dashboard/exposure_drillthrough.html', context)
 
 
@@ -7483,7 +7675,60 @@ def _build_delinquency_drill_context(request):
 
 	# Compute summary AFTER applying any default fiscal filter
 	summary = _fetch_delinquency_summary(filter_clauses, filter_params, columns)
-	
+
+	# --- YoY comparison for delinquency ---
+	_fiscal_val = active_filters.get('fiscal_as_of_month_year', '')
+	summary['yoy'] = {}
+	summary['health'] = {}
+	if _fiscal_val:
+		try:
+			_curr_date = _parse_fiscal_to_date(_fiscal_val)
+			if _curr_date:
+				_py_date = date(_curr_date.year - 1, _curr_date.month, 1)
+				# Preserve the original format: replace the 4-digit year in the raw string
+				# (e.g. "Jan-2025" → "Jan-2024", "January-2025" → "January-2024")
+				_py_fiscal_str = re.sub(r'\b\d{4}\b', str(_py_date.year), _fiscal_val)
+				_py_label = _py_date.strftime('%b %Y')
+				_py_params = []
+				for _p in filter_params:
+					if isinstance(_p, str) and _p.strip() == _fiscal_val.strip():
+						_py_params.append(_py_fiscal_str)
+					elif (hasattr(_p, 'year') and hasattr(_p, 'month')
+						  and _p.year == _curr_date.year and _p.month == _curr_date.month):
+						_py_params.append(_py_date)
+					else:
+						_py_params.append(_p)
+				print(f'Delinquency YoY: curr fiscal={_fiscal_val!r} -> prior fiscal={_py_fiscal_str!r}, curr_delinquent={summary["total_delinquent"]}, py_params_count={len(_py_params)}')
+				_py_sum = _fetch_delinquency_summary(filter_clauses, _py_params, columns)
+				print(f'Delinquency YoY: prior_delinquent={_py_sum["total_delinquent"]}, prior_prepaid={_py_sum["total_prepaid"]}')
+				def _del_yoy(cur, prev):
+					try:
+						cur, prev = float(cur), float(prev)
+						if prev == 0:
+							return None
+						pct = round(abs((cur - prev) / prev * 100), 1)
+						return {'up': cur >= prev, 'pct': pct}
+					except Exception:
+						return None
+				_td_yoy = _del_yoy(summary['total_delinquent'], _py_sum['total_delinquent'])
+				_tp_yoy = _del_yoy(summary['total_prepaid'], _py_sum['total_prepaid'])
+				summary['yoy'] = {
+					'total_delinquent': _td_yoy,
+					'total_prepaid': _tp_yoy,
+					'py_label': _py_label,
+				}
+				# Health based on YoY direction (lower delinquent = good, higher prepaid = good)
+				if _td_yoy:
+					summary['health']['total_delinquent'] = (
+						'healthy' if not _td_yoy['up'] else ('watch' if _td_yoy['pct'] < 5 else 'alert')
+					)
+				if _tp_yoy:
+					summary['health']['total_prepaid'] = (
+						'healthy' if _tp_yoy['up'] else ('watch' if _tp_yoy['pct'] < 5 else 'alert')
+					)
+		except Exception as _del_yoy_ex:
+			print('Delinquency YoY computation failed:', _del_yoy_ex)
+
 	# Count total matching records for pagination
 	count_sql = f"SELECT COUNT(*) FROM {DELINQUENCY_DRILL_VIEW}"
 	if filter_clauses:
@@ -7933,6 +8178,37 @@ def _build_delinquency_drill_context(request):
 	except Exception:
 		chart_data = json.dumps({'trend': {'labels': [], 'values': []}, 'aged': {'labels': [], 'values': [], 'total': 0}, 'label': ''})
 
+	# --- Subtitle: period display from fiscal filter ---
+	_del_fiscal = active_filters.get('fiscal_as_of_month_year', '')
+	del_period_display = _del_fiscal.upper() if _del_fiscal else ''
+
+	# --- Subtitle: portfolio property count and unit total from OlympusLeaseTrendAnalysis ---
+	del_num_properties = 0
+	del_unit_count = 0
+	try:
+		_del_olta = OlympusLeaseTrendAnalysis.objects.exclude(Q(investor__icontains='livcor'))
+		if rls_active:
+			if not (allowed_numbers_info or allowed_names_info):
+				_del_olta = OlympusLeaseTrendAnalysis.objects.none()
+			else:
+				_del_rls_q = Q()
+				if allowed_numbers_info:
+					_del_rls_q |= Q(property_number__in=allowed_numbers_info)
+				if allowed_names_info:
+					_del_rls_q |= Q(property_name__in=allowed_names_info)
+				_del_olta = _del_olta.filter(_del_rls_q)
+		_del_snap = _del_olta.aggregate(latest=Max('snapshotdate'))['latest']
+		if _del_snap:
+			_del_agg = (
+				_del_olta.filter(snapshotdate=_del_snap)
+				.aggregate(prop_count=Count('property_number', distinct=True), total_u=Sum('total_units'))
+			)
+			del_num_properties = _del_agg.get('prop_count') or 0
+			del_unit_count = int(_del_agg.get('total_u') or 0)
+	except Exception as _del_pe:
+		print('Delinquency portfolio stats failed:', _del_pe)
+	summary['unit_count'] = del_unit_count
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -7966,6 +8242,8 @@ def _build_delinquency_drill_context(request):
 		'allowed_property_numbers': allowed_numbers_info,
 		'allowed_property_names': allowed_names_info,
 		'no_property_access': no_access,
+		'period_display': del_period_display,
+		'num_properties': del_num_properties,
 	}
 
 
@@ -8048,7 +8326,7 @@ SERVICE_REQUEST_DRILL_VIEW = 'web_ai.service_request_drill_through'
 SERVICE_REQUEST_DRILL_PAGE_SIZE = 500
 
 SERVICE_REQUEST_FILTER_FIELDS = [
-	{'key': 'community', 'label': 'Community', 'keywords': ['community']},
+	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager']},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp']},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
@@ -8184,9 +8462,20 @@ def _fetch_service_request_filter_options(
 			options[field['key']] = []
 			continue
 		ident = _quote_ident(col)
+		# For community options, exclude LivCor-owned properties
+		livcor_sql = ''
+		if field['key'] == 'community':
+			investor_col = _find_column_by_keywords(columns, ['investor'])
+			if investor_col:
+				inv_ident = _quote_ident(investor_col)
+				livcor_sql = (
+					f" AND ({inv_ident} IS NULL OR "
+					f"({inv_ident}::text NOT ILIKE '%BLACKSTONE/LIVCOR%' "
+					f"AND {inv_ident}::text NOT ILIKE '%LIVCOR%'))"
+				)
 		sql = (
 			f"SELECT DISTINCT {ident} FROM {SERVICE_REQUEST_DRILL_VIEW} "
-			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{restrict_sql} "
+			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{restrict_sql}{livcor_sql} "
 			f"ORDER BY {ident} ASC LIMIT 400"
 		)
 		try:
@@ -8622,7 +8911,10 @@ def _prepare_service_request_drill_query(request):
 	for field in SERVICE_REQUEST_FILTER_FIELDS:
 		values = _extract_filter_list(request, request.GET, field['key'])
 		clean = [v.strip() for v in values if v and v.strip() and v.strip().lower() != 'all'] if values else []
-		active_filters[field['key']] = values[0] if values else ''
+		if field.get('multi'):
+			active_filters[field['key']] = clean
+		else:
+			active_filters[field['key']] = values[0] if values else ''
 		if not clean:
 			continue
 		if 'exact' in field:
@@ -8784,19 +9076,122 @@ def _build_service_request_drill_context(request):
 	else:
 		drill_reset_url = reset_base
 
-	filter_fields = [{'key': field['key'], 'label': field['label']} for field in SERVICE_REQUEST_FILTER_FIELDS]
 	filter_blocks = []
-	for field in filter_fields:
+	for field in SERVICE_REQUEST_FILTER_FIELDS:
 		key = field['key']
+		is_multi = field.get('multi', False)
 		filter_blocks.append({
 			'key': key,
 			'label': field['label'],
+			'multi': is_multi,
 			'options': filter_options.get(key, []),
-			'selected': active_filters.get(key, ''),
+			'selected': active_filters.get(key, [] if is_multi else ''),
 		})
 
 	# No need to build HTML string - criteria and date filters are now in template
 	# Just ensure filter values are in the context
+
+	# --- Subtitle: period display label ---
+	from datetime import datetime as _dt_cls
+	_sr_start = active_filters.get('start_date', '')
+	sr_period_display = ''
+	if _sr_start:
+		try:
+			_sd = _dt_cls.strptime(_sr_start, '%Y-%m-%d')
+			sr_period_display = _sd.strftime('%b-%Y').upper()  # e.g., "FEB-2026"
+		except Exception:
+			sr_period_display = _sr_start
+
+	# --- Subtitle: portfolio property count and total units from OlympusLeaseTrendAnalysis ---
+	# Use the same data source as the Property Dashboard so counts match (73 properties, 17,670 units).
+	sr_num_properties = 0
+	sr_unit_count = 0
+	try:
+		_olta_qs = OlympusLeaseTrendAnalysis.objects.exclude(
+			Q(investor__icontains='livcor')
+		)
+		# Apply RLS restriction to the portfolio query if the user has limited access
+		if rls_active:
+			if not (allowed_numbers_info or allowed_names_info):
+				_olta_qs = OlympusLeaseTrendAnalysis.objects.none()
+			else:
+				_rls_q = Q()
+				if allowed_numbers_info:
+					_rls_q |= Q(property_number__in=allowed_numbers_info)
+				if allowed_names_info:
+					_rls_q |= Q(property_name__in=allowed_names_info)
+				_olta_qs = _olta_qs.filter(_rls_q)
+		# Get the latest snapshot date, then sum total_units at that snapshot
+		_latest_snap = _olta_qs.aggregate(latest=Max('snapshotdate'))['latest']
+		if _latest_snap:
+			_snap_agg = (
+				_olta_qs
+				.filter(snapshotdate=_latest_snap)
+				.aggregate(
+					prop_count=Count('property_number', distinct=True),
+					total_u=Sum('total_units'),
+				)
+			)
+			sr_num_properties = _snap_agg.get('prop_count') or 0
+			sr_unit_count = int(_snap_agg.get('total_u') or 0)
+	except Exception as _pe:
+		print('SR portfolio stats failed:', _pe)
+	summary['unit_count'] = sr_unit_count
+
+	# --- YoY comparison: compute prior-year metrics using the same SQL with shifted dates ---
+	from datetime import datetime as _yoy_dt
+	_yoy_start = active_filters.get('start_date', '')
+	_yoy_end   = active_filters.get('end_date',   '')
+	summary['yoy'] = {}
+	if _yoy_start and _yoy_end:
+		try:
+			_sd = _yoy_dt.strptime(_yoy_start, '%Y-%m-%d')
+			_ed = _yoy_dt.strptime(_yoy_end,   '%Y-%m-%d')
+			_py_start  = _sd.replace(year=_sd.year - 1).strftime('%Y-%m-%d')
+			_py_end    = _ed.replace(year=_ed.year - 1).strftime('%Y-%m-%d')
+			_py_label  = _sd.replace(year=_sd.year - 1).strftime('%b %Y')
+			# Swap current date values in filter_params for prior-year equivalents
+			_py_params = []
+			_rs = _re = False
+			for _p in filter_params:
+				if str(_p) == _yoy_start and not _rs:
+					_py_params.append(_py_start); _rs = True
+				elif str(_p) == _yoy_end and not _re:
+					_py_params.append(_py_end);   _re = True
+				else:
+					_py_params.append(_p)
+			# Same SQL structure, prior-year params
+			_py_sum = _fetch_service_request_summary(
+				filter_clauses, _py_params, columns, dedup_source_sql
+			)
+			def _yoy(cur, prev):
+				try:
+					cur, prev = float(cur), float(prev)
+					if prev == 0:
+						return None
+					pct = round(abs((cur - prev) / prev * 100), 1)
+					return {'up': cur >= prev, 'pct': pct}
+				except Exception:
+					return None
+			summary['yoy'] = {
+				'total_requests':             _yoy(summary['total_requests'],             _py_sum['total_requests']),
+				'completed_percentage':       _yoy(summary['completed_percentage'],       _py_sum['completed_percentage']),
+				'avg_time_spent':             _yoy(summary['avg_time_spent'],             _py_sum['avg_time_spent']),
+				'completed_mobile_percentage': _yoy(summary['completed_mobile_percentage'], _py_sum['completed_mobile_percentage']),
+				'py_label': _py_label,
+			}
+		except Exception as _yoy_ex:
+			print('SR YoY computation failed:', _yoy_ex)
+
+	# --- Health status (computed in Python; Django templates can't do numeric comparisons) ---
+	_c_pct = float(summary.get('completed_percentage') or 0)
+	_avg_t = float(summary.get('avg_time_spent') or 0)
+	_m_pct = float(summary.get('completed_mobile_percentage') or 0)
+	summary['health'] = {
+		'completed': 'healthy' if _c_pct >= 80 else ('watch' if _c_pct >= 60 else 'alert'),
+		'avg_time':  'healthy' if _avg_t <= 3  else ('watch' if _avg_t <= 7  else 'alert'),
+		'mobile':    'healthy' if _m_pct >= 50 else ('watch' if _m_pct >= 25 else 'alert'),
+	}
 
 	return {
 		'table_columns': display_columns,
@@ -8831,6 +9226,8 @@ def _build_service_request_drill_context(request):
 		'allowed_property_numbers': allowed_numbers_info,
 		'allowed_property_names': allowed_names_info,
 		'no_property_access': no_access,
+		'period_display': sr_period_display,
+		'num_properties': sr_num_properties,
 	}
 
 
@@ -11277,9 +11674,37 @@ def dashboard(request):
 		# Compute KPI overrides
 		kpi_overrides = {}
 		kpi_overrides['service_requests'] = int(total_service_requests)
-		if exp_den:
-			# Exposure is stored as decimal in DB (0.132), convert to percentage (13.2%)
-			kpi_overrides['exposure'] = round((exp_num / exp_den) * 100, 3)
+		# Override exposure with live unit-count calculation (matches drill-through page).
+		# _prepare_exposure_drill_query uses the same request filters and the same
+		# TOTAL_UNIT_DRILL_VIEW, so the result is identical to what the drill-through shows.
+		try:
+			_exp_info = _prepare_exposure_drill_query(request)
+			if not _exp_info.get('error'):
+				_exp_cols    = _exp_info['columns']
+				_exp_clauses = _exp_info['filter_clauses']
+				_exp_params  = _exp_info['filter_params']
+				_exp_total   = _exp_info.get('active_filters', {})
+				# Count total units from the view with the same filters
+				_where = ' WHERE ' + ' AND '.join(_exp_clauses) if _exp_clauses else ''
+				with connection.cursor() as _cur:
+					_cur.execute(f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}{_where}", _exp_params)
+					_tot = (_cur.fetchone() or [0])[0] or 0
+				if _tot:
+					_unit_type_col  = next((c for c in _exp_cols if c.lower() in ('unit type', 'vacant status', 'type')), None)
+					_move_out_col   = next((c for c in _exp_cols if 'move' in c.lower() and 'out' in c.lower()), None)
+					if not _unit_type_col:
+						_unit_type_col = _find_column_by_keywords(_exp_cols, ['unit', 'type']) or _find_column_by_keywords(_exp_cols, ['vacant', 'status'])
+					if not _move_out_col:
+						_move_out_col = _find_column_by_keywords(_exp_cols, ['move', 'out'])
+					if _unit_type_col and _move_out_col:
+						_mc = {'unit_type': _unit_type_col, 'move_out_date': _move_out_col}
+						_, _ratio = _compute_exposure_8_weeks(_exp_clauses, _exp_params, _mc, _tot)
+						if _ratio is not None:
+							kpi_overrides['exposure'] = round(_ratio * 100, 2)
+		except Exception as _exc:
+			print('Dashboard exposure live calc failed:', _exc)
+			if exp_den:
+				kpi_overrides['exposure'] = round((exp_num / exp_den) * 100, 3)
 		if del_den:
 			# Delinquency is stored as decimal in DB (0.122), convert to percentage (12.2%)
 			kpi_overrides['delinquency'] = round((del_num / del_den) * 100, 3)
@@ -11299,6 +11724,32 @@ def dashboard(request):
 		if rc_den:
 			# Renewal conversion is stored as decimal in DB (0.85), convert to percentage (85%)
 			kpi_overrides['renewal_conversion'] = round((rc_num / rc_den) * 100, 1)
+		else:
+			# renewel_conversion is NULL for the selected period (month not yet closed).
+			# Fall back to the most recent complete month's portfolio-wide average,
+			# using the same property filters but without the period restriction.
+			try:
+				# Use order_by + first() to get the latest date without needing Max import
+				latest_rc_row = (
+					renewals_chart_qs
+					.filter(renewel_conversion__isnull=False)
+					.order_by('-enddateofmonth')
+					.values('enddateofmonth')
+					.first()
+				)
+				print(f'[RENEWAL_CONV] latest_rc_row={latest_rc_row}')
+				if latest_rc_row:
+					latest_rc_date = latest_rc_row['enddateofmonth']
+					avg_rc = (
+						renewals_chart_qs
+						.filter(enddateofmonth=latest_rc_date, renewel_conversion__isnull=False)
+						.aggregate(v=Avg('renewel_conversion'))
+					)['v']
+					print(f'[RENEWAL_CONV] latest_rc_date={latest_rc_date}, avg_rc={avg_rc}')
+					if avg_rc is not None:
+						kpi_overrides['renewal_conversion'] = round(float(avg_rc) * 100, 1)
+			except Exception as _rc_exc:
+				print(f'[RENEWAL_CONV] fallback failed: {_rc_exc}')
 
 		# Build delinquency trend chart
 		# For more accurate data, collect delinquency per period

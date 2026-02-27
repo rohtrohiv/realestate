@@ -1,27 +1,217 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
+{% block drillthrough_title %}Service Requests{% endblock %}
+{% block drill_page_title %}Service Requests{% endblock %}
+{% block drill_subtitle %}{{ period_display }}{% if num_properties or filters.community %} &nbsp;·&nbsp;
+<span class="prop-count-tip" id="propCountTip">{% if filters.community %}{{ filters.community|length }} PROPERT{% if filters.community|length == 1 %}Y{% else %}IES{% endif %}{% else %}{{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %}<span class="prop-tip-box">{% if filters.community %}<span class="prop-tip-hdr">{{ filters.community|length }} Selected</span>{% for p in filters.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% else %}<span class="prop-tip-hdr">All {{ num_properties }} Properties</span>{% for p in filter_options.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% endif %}</span></span>{% endif %}{% if metrics.unit_count %} &nbsp;·&nbsp; {{ metrics.unit_count }} UNITS{% endif %}{% endblock %}
 
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
+{% block extra_drillthrough_styles %}
+/* ── Match Property Dashboard look & feel ── */
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* Metric cards — teal left accent to match dashboard KPI financial cards */
+.metric-card {
+  border-left: 3px solid #0d766e !important;
+}
+.metric-card .kpi-card-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  width: 100%; margin-bottom: 14px;
+}
+.metric-card span {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #64748B; margin-bottom: 0;
+}
+.metric-card strong {
+  font-size: 32px; font-weight: 700; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
+}
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
+.kpi-icon-plain {
+  color: #0d766e; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+}
+.kpi-icon-plain::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px); right: 0;
+  background: #1E293B; color: #F8FAFC;
+  font-size: 12px; font-weight: 400; line-height: 1.55;
+  padding: 9px 13px; border-radius: 7px; width: 230px;
+  white-space: normal; text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.2);
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+  letter-spacing: 0; text-transform: none;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+.kpi-icon-plain::before {
+  content: ''; position: absolute;
+  bottom: calc(100% + 4px); right: 6px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+}
+.kpi-icon-plain:hover::after,
+.kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Charts section outer wrapper */
+.sr-charts-section { display: flex; flex-direction: column; gap: 20px; }
+
+/* Charts section header — mirrors dashboard "Performance Charts" header */
+.sr-charts-hdr {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+}
+.charts-section-title { font-size: 24px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #64748B; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+
+/* Override base chart-card to be flex-column like dashboard */
+section.charts-grid .chart-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  height: 330px;
+  padding: 24px !important;
+}
+
+/* Chart canvas wrapper — fills remaining card height */
+.chart-canvas-wrap {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+.chart-canvas-wrap canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* Chart card header row */
+.chart-card-hdr {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  margin-bottom: 16px; flex-shrink: 0;
+}
+.chart-card-title {
+  font-size: 15px; font-weight: 600; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0;
+}
+.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+
+/* Property count tooltip — matches dashboard prop-count-tip */
+.prop-count-tip {
+  position: relative; display: inline-block;
+  border-bottom: 1px dashed #94A3B8; cursor: pointer;
+}
+.prop-count-tip.open .prop-tip-box { display: flex; }
+.prop-tip-box {
+  display: none; flex-direction: column; gap: 2px;
+  position: absolute; top: calc(100% + 8px); left: 0;
+  background: #1E293B; border-radius: 8px;
+  padding: 10px 12px; z-index: 9999;
+  min-width: 220px; max-width: 300px;
+  max-height: min(70vh, 520px); overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  text-transform: none; letter-spacing: 0;
+  scrollbar-width: thin; scrollbar-color: #475569 #1E293B;
+}
+.prop-tip-box::-webkit-scrollbar { width: 6px; }
+.prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
+.prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+.prop-tip-hdr {
+  font-size: 11px; font-weight: 600; color: #94A3B8;
+  text-transform: uppercase; letter-spacing: .08em;
+  padding-bottom: 6px; border-bottom: 1px solid #334155;
+  margin-bottom: 4px; white-space: nowrap;
+}
+.prop-tip-item {
+  font-size: 12px; color: #E2E8F0; padding: 2px 0;
+  border-bottom: 1px solid #334155; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.prop-tip-item:last-child { border-bottom: none; }
+
+/* Health status row on metric cards */
+.kpi-status {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; margin-top: 6px; margin-bottom: 2px;
+}
+.kpi-healthy { color: #059669; }
+.kpi-watch   { color: #D97706; }
+.kpi-alert   { color: #DC2626; }
+{% endblock %}
+
 {% block metric_cards %}
 <article class="metric-card">
-  <span>Total # of Requests</span>
+  <div class="kpi-card-top">
+    <span>Total # of Requests</span>
+    <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.total_requests|floatformat:0|default:'0' }}</strong>
+  {% if metrics.yoy.total_requests %}
+  <div class="yoy-badge" style="color:#64748B;">
+    {% if metrics.yoy.total_requests.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_requests.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
   <small>All service requests</small>
 </article>
 <article class="metric-card">
-  <span>Completed %</span>
+  <div class="kpi-card-top">
+    <span>Completed %</span>
+    <div class="kpi-icon-plain" data-tip="The percentage of service requests that have been completed with a recorded completion date, indicating the overall resolution rate.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
+  {% if metrics.yoy.completed_percentage %}
+  <div class="yoy-badge {% if metrics.yoy.completed_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if metrics.yoy.completed_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_percentage.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
+  <div class="kpi-status {% if metrics.health.completed == 'healthy' %}kpi-healthy{% elif metrics.health.completed == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
+    {% if metrics.health.completed == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.completed == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Needs Attention{% endif %}
+  </div>
   <small>Completion rate</small>
 </article>
 <article class="metric-card">
-  <span>Avg Time Spent (Days)</span>
+  <div class="kpi-card-top">
+    <span>Avg Time Spent (Days)</span>
+    <div class="kpi-icon-plain" data-tip="The average number of days taken to resolve service requests, from creation to completion. Lower values indicate faster resolution times.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
+  {% if metrics.yoy.avg_time_spent %}
+  <div class="yoy-badge {% if metrics.yoy.avg_time_spent.up %}yoy-down{% else %}yoy-up{% endif %}">
+    {% if metrics.yoy.avg_time_spent.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_time_spent.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
+  <div class="kpi-status {% if metrics.health.avg_time == 'healthy' %}kpi-healthy{% elif metrics.health.avg_time == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
+    {% if metrics.health.avg_time == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.avg_time == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above Threshold{% endif %}
+  </div>
   <small>Average resolution time</small>
 </article>
 <article class="metric-card">
-  <span>% Completed Mobile</span>
+  <div class="kpi-card-top">
+    <span>% Completed Mobile</span>
+    <div class="kpi-icon-plain" data-tip="The percentage of service requests completed via the Facilities Plus mobile app, reflecting the team's adoption of mobile-first maintenance workflows.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
+  {% if metrics.yoy.completed_mobile_percentage %}
+  <div class="yoy-badge {% if metrics.yoy.completed_mobile_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
+    {% if metrics.yoy.completed_mobile_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_mobile_percentage.pct }}% vs {{ metrics.yoy.py_label }}
+  </div>
+  {% endif %}
+  <div class="kpi-status {% if metrics.health.mobile == 'healthy' %}kpi-healthy{% elif metrics.health.mobile == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
+    {% if metrics.health.mobile == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.mobile == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Low Adoption{% endif %}
+  </div>
   <small>Facilities Plus completion</small>
 </article>
 {% endblock %}
@@ -38,20 +228,38 @@
 
 {% block charts_section %}
 {% if chart_has_data and not no_property_access %}
-<section class="charts-grid">
-  <article class="chart-card">
-    <h3>Top Request Types By Category</h3>
-    <div class="chart-container">
-      <canvas id="serviceCategoryChart"></canvas>
+<div class="sr-charts-section">
+  <div class="sr-charts-hdr">
+    <div>
+      <div class="charts-section-title">Service Request Analysis</div>
+      <div class="charts-section-sub">{{ period_display }}{% if num_properties %} &nbsp;·&nbsp; {{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %} &nbsp;·&nbsp; Trend Charts</div>
     </div>
-  </article>
-  <article class="chart-card">
-    <h3>Top Service Requests Within 5 Days Of Move In</h3>
-    <div class="chart-container">
-      <canvas id="serviceMoveInChart"></canvas>
-    </div>
-  </article>
-</section>
+  </div>
+  <section class="charts-grid">
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Top Request Types By Category</div>
+          <div class="chart-card-sub">Request volume by category</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="serviceCategoryChart"></canvas>
+      </div>
+    </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Top Service Requests Within 5 Days Of Move In</div>
+          <div class="chart-card-sub">Move-in related service requests</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="serviceMoveInChart"></canvas>
+      </div>
+    </article>
+  </section>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -85,6 +293,19 @@
 
 {% block extra_drillthrough_scripts %}
 {{ block.super }}
+<script>
+(function() {
+  var tip = document.getElementById('propCountTip');
+  if (!tip) return;
+  tip.addEventListener('click', function(e) {
+    e.stopPropagation();
+    tip.classList.toggle('open');
+  });
+  document.addEventListener('click', function() {
+    tip.classList.remove('open');
+  });
+})();
+</script>
 {% if chart_has_data and not no_property_access %}
 {% load static %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -109,7 +330,7 @@ document.addEventListener('DOMContentLoaded', function(){
       'serviceMoveInChart',
       payload
     );
-    
+
     drillHandler.initialize();
   } else {
     console.error('ServiceRequestDrillHandler class not found. Check if service_request_drilldown.js loaded correctly.');
