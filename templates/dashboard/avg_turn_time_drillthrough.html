@@ -2,35 +2,143 @@
 {% load humanize %}
 
 {% block drillthrough_title %}Average Turn Time Drill-Through{% endblock %}
+{% block drill_page_title %}Average Turn Time{% endblock %}
+
+{% block extra_drillthrough_styles %}
+/* ── Match Property Dashboard look & feel ── */
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* Metric cards — teal left accent to match dashboard KPI cards */
+.metric-card { border-left: 3px solid #0d766e !important; }
+.metric-card .kpi-card-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  width: 100%; margin-bottom: 14px;
+}
+.metric-card span {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #64748B; margin-bottom: 0;
+}
+.metric-card strong {
+  font-size: 32px; font-weight: 700; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
+}
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Icon in top-right of metric card */
+.kpi-icon-plain {
+  color: #0d766e; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+}
+.kpi-icon-plain::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px); right: 0;
+  background: #1E293B; color: #F8FAFC;
+  font-size: 12px; font-weight: 400; line-height: 1.55;
+  padding: 9px 13px; border-radius: 7px; width: 230px;
+  white-space: normal; text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.2);
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+  letter-spacing: 0; text-transform: none;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+.kpi-icon-plain::before {
+  content: ''; position: absolute;
+  bottom: calc(100% + 4px); right: 6px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+}
+.kpi-icon-plain:hover::after,
+.kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Charts section outer wrapper */
+.att-charts-section { display: flex; flex-direction: column; gap: 20px; }
+
+/* Charts section header */
+.att-charts-hdr {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+}
+.charts-section-title { font-size: 24px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #64748B; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+
+/* Override base chart-card to be flex-column like dashboard */
+section.charts-grid .chart-card {
+  display: flex !important; flex-direction: column !important;
+  align-items: stretch !important; justify-content: flex-start !important;
+  height: 330px; padding: 24px !important;
+}
+
+/* Chart canvas wrapper */
+.chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
+.chart-canvas-wrap canvas { width: 100% !important; height: 100% !important; display: block; }
+
+/* Chart card header row */
+.chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
+.chart-card-title { font-size: 15px; font-weight: 600; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0; }
+.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+{% endblock %}
 
 {% block metric_cards %}
 <article class="metric-card">
-  <span>Apartment Homes</span>
+  <div class="kpi-card-top">
+    <span>Apartment Homes</span>
+    <div class="kpi-icon-plain" data-tip="Total number of apartment homes across all selected properties in the date range.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.apartment_homes|floatformat:0|intcomma|default:'0' }}</strong>
   <small>Total Units</small>
 </article>
 <article class="metric-card">
-  <span>Total Turns</span>
+  <div class="kpi-card-top">
+    <span>Total Turns</span>
+    <div class="kpi-icon-plain" data-tip="Total number of unit turnovers completed within the selected date range.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.total_turns|floatformat:0|intcomma|default:'0' }}</strong>
   <small>Unit turnovers</small>
 </article>
 <article class="metric-card">
-  <span>Average Turn Days</span>
+  <div class="kpi-card-top">
+    <span>Average Turn Days</span>
+    <div class="kpi-icon-plain" data-tip="The average number of days from move-out to unit readiness. Lower values indicate faster turnovers.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.avg_turn_days|floatformat:2|default:'0.00' }}</strong>
   <small>Days to turn unit</small>
 </article>
 <article class="metric-card">
-  <span>&lt; 7 Turn Days</span>
+  <div class="kpi-card-top">
+    <span>&lt; 7 Turn Days</span>
+    <div class="kpi-icon-plain" data-tip="Percentage of turns completed in 7 days or fewer, indicating fast unit turnaround performance.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.percent_under_7_days|floatformat:2|default:'0.00' }}%</strong>
   <small>Fast turnovers</small>
 </article>
 <article class="metric-card">
-  <span>Total Expenses</span>
+  <div class="kpi-card-top">
+    <span>Total Expenses</span>
+    <div class="kpi-icon-plain" data-tip="Total dollar amount of turn-related expenses (standard, CapEx, and rehab) across all turns in the selected period.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.total_expenses|floatformat:0|intcomma|default:'0' }}</strong>
   <small>Turn-related costs</small>
 </article>
 <article class="metric-card">
-  <span>Avg Turn Cost</span>
+  <div class="kpi-card-top">
+    <span>Avg Turn Cost</span>
+    <div class="kpi-icon-plain" data-tip="Average cost per unit turn, calculated as total expenses divided by total turns.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.avg_turn_cost|floatformat:0|intcomma|default:'0' }}</strong>
   <small>Cost per turn</small>
 </article>
@@ -38,20 +146,38 @@
 
 {% block charts_section %}
 {% if chart_has_data %}
-<section class="charts-grid">
-  <article class="chart-card">
-    <h3>Turn Costs</h3>
-    <div class="chart-container">
-      <canvas id="turnCostChart"></canvas>
+<div class="att-charts-section">
+  <div class="att-charts-hdr">
+    <div>
+      <div class="charts-section-title">Turn Time Analysis</div>
+      <div class="charts-section-sub">{{ filters.start_date }} – {{ filters.end_date }} &nbsp;·&nbsp; Cost &amp; Completion Charts</div>
     </div>
-  </article>
-  <article class="chart-card">
-    <h3>Percentage of Turns Completed in <=7 Days</h3>
-    <div class="chart-container">
-      <canvas id="turnCompletionChart"></canvas>
-    </div>
-  </article>
-</section>
+  </div>
+  <section class="charts-grid">
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Turn Costs</div>
+          <div class="chart-card-sub">Expense breakdown by turn type over time</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="turnCostChart"></canvas>
+      </div>
+    </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Turns Completed in &le;7 Days</div>
+          <div class="chart-card-sub">Percentage of fast turnovers over time</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="turnCompletionChart"></canvas>
+      </div>
+    </article>
+  </section>
+</div>
 {% endif %}
 {% endblock %}
 

@@ -1,18 +1,15 @@
 <div style="width:100%;margin-top:32px;" id="property-table-fragment">
-    <div class="property-table-container" style="padding:28px;background:#ffffff;border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.06);border:1px solid #E5E7EB;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;padding-bottom:16px;border-bottom:2px solid #F3F4F6;">
+    <div class="property-table-container chart-card" style="padding:24px;border:1px solid rgba(229,231,235,0.5);border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.05);background:#ffffff;">
+        <div class="chart-card-hdr" style="margin-bottom:20px;padding-bottom:18px;border-bottom:1px solid #E5E7EB;">
             <div>
-                <h2 style="margin:0;font-size:24px;font-weight:700;color:#0B3A3F;display:flex;align-items:center;gap:12px;">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0E555A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <h2 class="charts-section-title" style="margin:0;display:flex;align-items:center;gap:10px;">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0E555A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
                         <polyline points="9 22 9 12 15 12 15 22"></polyline>
                     </svg>
                     Property Portfolio
                 </h2>
-                <p style="margin:6px 0 0 0;font-size:14px;color:#64748B;font-weight:500;">{{ period_display_label }}</p>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-                <span id="table-record-count" style="font-size:13px;color:#64748B;padding:6px 12px;background:#F3F4F6;border-radius:6px;font-weight:500;"></span>
+                <p class="charts-section-sub" style="margin:4px 0 0 0;">{{ period_display_label }}<span id="table-record-count" style="margin-left:0;"></span></p>
             </div>
         </div>
         <style>
@@ -21,7 +18,8 @@
                 position:relative;
                 overflow-y:auto;
                 overflow-x:auto;
-                max-height: calc(100vh - var(--topbar-h) - 200px);
+                min-height: 550px;
+                max-height: calc(6 * (100vh - var(--topbar-h) - 200px));
                 -webkit-overflow-scrolling: touch;
                 /* Reserve scrollbar space to avoid layout shifts/flicker on hover */
                 scrollbar-gutter: stable;
@@ -139,7 +137,7 @@
             {{ all_properties|json_script:"properties-data" }}
             
             <!-- Enhanced Search & Filter Panel -->
-            <div style="background:linear-gradient(135deg, #F8FAFC 0%, #F3F6F8 100%);border-radius:12px;padding:20px;margin-bottom:20px;border:1px solid #E5E7EB;">
+            <div style="background:#F8FAFC;border-radius:8px;padding:16px 20px;margin-bottom:20px;border:1px solid #E5E7EB;">
                 <div style="display:flex;flex-direction:column;gap:14px;">
                     <!-- Search Row -->
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -175,16 +173,16 @@
                     
                     <!-- Options Row -->
                     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-                        <div style="display:flex;align-items:center;gap:10px;padding:8px 14px;background:#ffffff;border-radius:8px;border:1px solid #E5E7EB;">
-                            <input id="togglePagination" type="checkbox" style="width:18px;height:18px;cursor:pointer;accent-color:#0E555A;" />
-                            <label for="togglePagination" style="font-size:13px;color:#1F2937;font-weight:500;cursor:pointer;user-select:none;">Show All Rows (Disable Pagination)</label>
+                        <div style="display:flex;align-items:center;gap:8px;">
+                            <input id="togglePagination" type="checkbox" style="width:16px;height:16px;cursor:pointer;accent-color:#0E555A;" />
+                            <label for="togglePagination" style="font-size:13px;color:#64748B;font-weight:500;cursor:pointer;user-select:none;">Show All Rows</label>
                         </div>
-                        <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:#64748B;padding:8px 14px;background:#ffffff;border-radius:8px;border:1px solid #E5E7EB;">
-                            <svg width="16" height="16" fill="none" stroke="#64748B" viewBox="0 0 24 24">
+                        <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#94A3B8;">
+                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <circle cx="12" cy="12" r="10"></circle>
                                 <path d="M12 16v-4M12 8h.01"></path>
                             </svg>
-                            <span style="font-weight:500;">Click column headers to sort • Click again to reverse</span>
+                            <span>Click column headers to sort</span>
                         </div>
                     </div>
                 </div>
@@ -196,9 +194,9 @@
                     <th data-sort-key="property_number" style="cursor:pointer;user-select:none;text-align:center;">Property #<span class="sort-indicator"></span></th>
                     <th data-sort-key="property_name" style="cursor:pointer;user-select:none;text-align:center;">Property Name<span class="sort-indicator"></span></th>
                     <th data-sort-key="investor" style="cursor:pointer;user-select:none;text-align:center;">Investor<span class="sort-indicator"></span></th>
-                    <th data-sort-key="regional_vp" style="cursor:pointer;user-select:none;text-align:center;">Regional VP<span class="sort-indicator"></span></th>
-                    <th data-sort-key="regional_area_manager" style="cursor:pointer;user-select:none;text-align:center;">Regional Mgr<span class="sort-indicator"></span></th>
-                    <th data-sort-key="business_manager" style="cursor:pointer;user-select:none;text-align:center;">Business Mgr<span class="sort-indicator"></span></th>
+                    <th data-sort-key="regional_area_manager" style="cursor:pointer;user-select:none;text-align:center;">Business MGR<span class="sort-indicator"></span></th>
+                    <th data-sort-key="regional_vp" style="cursor:pointer;user-select:none;text-align:center;">Regional MGR<span class="sort-indicator"></span></th>
+                    <th data-sort-key="business_manager" style="cursor:pointer;user-select:none;text-align:center;">Regional VP<span class="sort-indicator"></span></th>
                     <th data-sort-key="total_units" style="cursor:pointer;user-select:none;text-align:center;">Total Units<span class="sort-indicator"></span></th>
                     <th data-sort-key="occupied_units" style="cursor:pointer;user-select:none;text-align:center;">Occupied<span class="sort-indicator"></span></th>
                     <th data-sort-key="occupancy_pct" style="cursor:pointer;user-select:none;text-align:center;">Occupancy %<span class="sort-indicator"></span></th>
@@ -207,7 +205,6 @@
                     <th data-sort-key="total_move_outs" style="cursor:pointer;user-select:none;text-align:center;">Move Outs<span class="sort-indicator"></span></th>
                     <th data-sort-key="avg_amount_per_sqft" style="cursor:pointer;user-select:none;text-align:center;">Avg $/sqft<span class="sort-indicator"></span></th>
                     <th data-sort-key="delinquency" style="cursor:pointer;user-select:none;text-align:center;">Delinquency %<span class="sort-indicator"></span></th>
-                    <th data-sort-key="latest_snapshot_date" style="cursor:pointer;user-select:none;text-align:center;">Period<span class="sort-indicator"></span></th>
                 </tr>
             </thead>
             <tbody id="property-table-body">
@@ -215,38 +212,10 @@
             </tbody>
         </table>
         </div>
+        <!-- client-side pagination inside card -->
+        <div id="client-pagination" style="margin-top:16px;padding-top:16px;border-top:1px solid #E5E7EB;text-align:center;"></div>
     </div>
-        <div id="server-pagination" style="margin-top:20px;text-align:center;">
-            {% if properties.has_other_pages %}
-                <nav aria-label="Table pagination">
-                    <ul style="display:inline-flex;list-style:none;padding:0;gap:6px;">
-                        {% if properties.has_previous %}
-                            <li><a href="?page={{ properties.previous_page_number }}" style="padding:10px 16px;background:linear-gradient(135deg,#0E555A 0%,#0B3A3F 100%);color:#ffffff;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;transition:all 0.2s;box-shadow:0 2px 6px rgba(14,85,90,0.2);" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 10px rgba(14,85,90,0.3)'" onmouseout="this.style.transform='translateY(0)';this.style.boxShadow='0 2px 6px rgba(14,85,90,0.2)'">← Previous</a></li>
-                        {% endif %}
-                        {% for num in properties.paginator.page_range %}
-                            {% if num == 1 and properties.number > 4 %}
-                                <li><a href="?page=1" style="padding:10px 14px;background:#F3F4F6;border-radius:8px;text-decoration:none;color:#1F2937;font-weight:500;font-size:13px;transition:all 0.2s;" onmouseover="this.style.background='#E5E7EB'" onmouseout="this.style.background='#F3F4F6'">1</a></li>
-                                <li><span style="padding:10px 8px;color:#64748B;font-weight:600;">...</span></li>
-                            {% elif num == properties.number or num == properties.number|add:'-1' or num == properties.number|add:'1' %}
-                                {% if properties.number == num %}
-                                    <li><span style="padding:10px 14px;background:linear-gradient(135deg,#C69A58 0%,#A67C3F 100%);color:#ffffff;border-radius:8px;font-weight:700;font-size:13px;box-shadow:0 2px 8px rgba(198,154,88,0.3);">{{ num }}</span></li>
-                                {% else %}
-                                    <li><a href="?page={{ num }}" style="padding:10px 14px;background:#F3F4F6;border-radius:8px;text-decoration:none;color:#1F2937;font-weight:500;font-size:13px;transition:all 0.2s;" onmouseover="this.style.background='#E5E7EB'" onmouseout="this.style.background='#F3F4F6'">{{ num }}</a></li>
-                                {% endif %}
-                            {% elif num == properties.paginator.num_pages and properties.number < properties.paginator.num_pages|add:'-3' %}
-                                <li><span style="padding:10px 8px;color:#64748B;font-weight:600;">...</span></li>
-                                <li><a href="?page={{ properties.paginator.num_pages }}" style="padding:10px 14px;background:#F3F4F6;border-radius:8px;text-decoration:none;color:#1F2937;font-weight:500;font-size:13px;transition:all 0.2s;" onmouseover="this.style.background='#E5E7EB'" onmouseout="this.style.background='#F3F4F6'">{{ properties.paginator.num_pages }}</a></li>
-                            {% endif %}
-                        {% endfor %}
-                        {% if properties.has_next %}
-                            <li><a href="?page={{ properties.next_page_number }}" style="padding:10px 16px;background:linear-gradient(135deg,#0E555A 0%,#0B3A3F 100%);color:#ffffff;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;transition:all 0.2s;box-shadow:0 2px 6px rgba(14,85,90,0.2);" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 10px rgba(14,85,90,0.3)'" onmouseout="this.style.transform='translateY(0)';this.style.boxShadow='0 2px 6px rgba(14,85,90,0.2)'">Next →</a></li>
-                        {% endif %}
-                    </ul>
-                </nav>
-            {% endif %}
-        </div>
-        <!-- client-side pagination rendered here -->
-        <div id="client-pagination" style="margin-top:20px;text-align:center;"></div>
+        <div id="server-pagination" style="display:none;"></div>
 
         <script>
         (function(){
@@ -261,7 +230,7 @@
             let filtered = fullData.slice();
             let sortKey = null; // current sort key
             let sortDir = 1; // 1 asc, -1 desc
-            const pageSize = 10;
+            const pageSize = 15;
             let currentPage = 1;
             let paginationDisabled = false; // when true, show all rows
 
@@ -293,15 +262,27 @@
                 const start = (currentPage-1)*pageSize;
                 const pageItems = paginationDisabled ? filtered.slice() : filtered.slice(start, start+pageSize);
                 
-                // Update record count display
+                // Update record count as clickable prop-count-tip in subtitle
                 const recordCount = document.getElementById('table-record-count');
                 if (recordCount) {
                     const total = fullData.length;
                     const showing = filtered.length;
-                    if (showing === total) {
-                        recordCount.innerHTML = `<strong>${total.toLocaleString()}</strong> Properties`;
-                    } else {
-                        recordCount.innerHTML = `<strong>${showing.toLocaleString()}</strong> of <strong>${total.toLocaleString()}</strong> Properties`;
+                    const isFiltered = showing !== total;
+                    const displayList = isFiltered ? filtered : fullData;
+                    const hdrText = isFiltered
+                        ? `${showing.toLocaleString()} of ${total.toLocaleString()} Properties`
+                        : `All ${total.toLocaleString()} Properties`;
+                    const countLabel = isFiltered
+                        ? `${showing.toLocaleString()} OF ${total.toLocaleString()} PROPERTIES`
+                        : `${total.toLocaleString()} PROPERTIES`;
+                    const itemsHtml = displayList.map(r => `<span class="prop-tip-item">${r.property_name || ''}</span>`).join('');
+                    recordCount.innerHTML = ` &nbsp;·&nbsp; <span class="prop-count-tip" id="tablePropCountTip">${countLabel}<span class="prop-tip-box"><span class="prop-tip-hdr">${hdrText}</span>${itemsHtml}</span></span>`;
+                    const tip = document.getElementById('tablePropCountTip');
+                    if (tip) {
+                        tip.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            tip.classList.toggle('open');
+                        });
                     }
                 }
                 
@@ -312,21 +293,23 @@
                 }
                 const rowsHtml = pageItems.map(r => {
                     // Use period_label if available (for aggregated monthly data), otherwise use snapshot date
-                    const latest = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
+                    const _rawDate = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
+                    const _d = _rawDate ? new Date(_rawDate + 'T00:00:00') : null;
+                    const latest = (_d && !isNaN(_d)) ? _d.toLocaleDateString('en-US', {month:'short',year:'numeric'}).replace(' ','-').toUpperCase() : _rawDate;
                     const occ = (r.occupancy_pct !== undefined && r.occupancy_pct !== null) ? Number(r.occupancy_pct).toFixed(1) : (r.percentage_occupacy !== undefined ? Number(r.percentage_occupacy).toFixed(1) : '');
                     const occUnits = r.occupied_units ? (Number.isInteger(r.occupied_units) ? r.occupied_units : Number(r.occupied_units).toFixed(1)) : '';
                     const mkt = formatCurrency(r.market_rent) || '-';
                     const eff = formatCurrency(r.effective_rent) || '-';
                     const mo = (r.total_move_outs!==null && r.total_move_outs!==undefined) ? r.total_move_outs : '-';
                     const sqft = (r.avg_amount_per_sqft!==null && r.avg_amount_per_sqft!==undefined && r.avg_amount_per_sqft!=='') ? ('$'+Number(r.avg_amount_per_sqft).toFixed(2)) : '-';
-                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? Number(r.delinquency).toFixed(3) + '%' : '-';
+                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? (Math.floor(Number(r.delinquency) * 100) / 100).toFixed(2) + '%' : '-';
                     const regionalVp = r.regional_vp || r.regional_director || '';
                     return `<tr>
                         <td style="padding:14px 12px;font-weight:600;">${r.property_number || ''}</td>
                         <td style="padding:14px 12px;text-align:left;font-weight:600;color:#0B3A3F;">${r.property_name || ''}</td>
                         <td style="padding:14px 12px;">${r.investor || ''}</td>
-                        <td style="padding:14px 12px;">${r.regional_area_manager || ''}</td>
                         <td style="padding:14px 12px;">${r.business_manager || ''}</td>
+                        <td style="padding:14px 12px;">${r.regional_area_manager || ''}</td>
                         <td style="padding:14px 12px;">${regionalVp}</td>
                         <td style="padding:14px 12px;">${r.total_units || ''}</td>
                         <td style="padding:14px 12px;">${occUnits}</td>
@@ -336,7 +319,6 @@
                         <td style="padding:14px 12px;">${mo}</td>
                         <td style="padding:14px 12px;">${sqft}</td>
                         <td style="padding:14px 12px;">${delinq}</td>
-                        <td style="padding:14px 12px;font-size:12px;color:#64748B;">${latest || ''}</td>
                     </tr>`;
                 }).join('\n');
                 tbody.innerHTML = rowsHtml;
@@ -437,13 +419,15 @@
                 // columns in desired order
                 const headers = [
                     'Property Number','Property Name','Investor','Regional Manager','Business Manager','Regional VP',
-                    'Total Units','Occupied Units','Occupancy %','Market Rent','Effective Rent','Move Outs','Avg $/sqft','Delinquency %','Period/Snapshot'
+                    'Total Units','Occupied Units','Occupancy %','Market Rent','Effective Rent','Move Outs','Avg $/sqft','Delinquency %'
                 ];
                 const rows = [headers.map(escapeCsv).join(',')];
                 const data = filtered.slice();
                 data.forEach(r => {
                     // Use period_label if available (for aggregated monthly data), otherwise use snapshot date
-                    const latest = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
+                    const _rawDate = r.period_label || r.latest_snapshot_date || r.snapshotdate || r.latestSnapshotDate || '';
+                    const _d = _rawDate ? new Date(_rawDate + 'T00:00:00') : null;
+                    const latest = (_d && !isNaN(_d)) ? _d.toLocaleDateString('en-US', {month:'short',year:'numeric'}).replace(' ','-').toUpperCase() : _rawDate;
                     const occ = (r.occupancy_pct !== undefined && r.occupancy_pct !== null)
                         ? formatOccupancy(r.occupancy_pct)
                         : (r.percentage_occupacy !== undefined ? formatOccupancy(r.percentage_occupacy) : '');
@@ -452,14 +436,14 @@
                     const mkt = (r.market_rent!==null && r.market_rent!==undefined && r.market_rent!=='') ? formatCurrency(r.market_rent) : '';
                     const mo = (r.total_move_outs!==null && r.total_move_outs!==undefined) ? r.total_move_outs : '';
                     const sqft = (r.avg_amount_per_sqft!==null && r.avg_amount_per_sqft!==undefined && r.avg_amount_per_sqft!=='') ? ('$'+Number(r.avg_amount_per_sqft).toFixed(2)) : '';
-                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? Number(r.delinquency).toFixed(3) + '%' : '';
+                    const delinq = (r.delinquency !== null && r.delinquency !== undefined && r.delinquency !== '') ? (Math.floor(Number(r.delinquency) * 100) / 100).toFixed(2) + '%' : '';
                     const regionalVp = r.regional_vp || r.regional_director || '';
                     const row = [
                         r.property_number || '',
                         r.property_name || '',
                         r.investor || '',
-                        r.regional_area_manager || '',
                         r.business_manager || '',
+                        r.regional_area_manager || '',
                         regionalVp,
                         r.total_units || '',
                         occUnits,
@@ -468,8 +452,7 @@
                         eff || '',
                         mo || '',
                         sqft || '',
-                        delinq || '',
-                        latest || ''
+                        delinq || ''
                     ];
                     rows.push(row.map(escapeCsv).join(','));
                 });

@@ -1,63 +1,351 @@
 {% extends "dashboard/drillthrough_base.html" %}
-{% block drillthrough_title %}Exposure Drill-Through{% endblock %}
 
-{% block extra_drillthrough_styles %}{% endblock %}
+{% block drillthrough_title %}Exposure{% endblock %}
+{% block drill_page_title %}Exposure{% endblock %}
+{% block drill_subtitle %}Unit-Level Exposure &amp; Leasing Records&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.exposure_as_of %}{{ metrics.exposure_as_of }}{% else %}--{% endif %}{% if filters.community %}&nbsp;&nbsp;·&nbsp;&nbsp;<span class="subtitle-chip" data-names="{% for c in filters.community %}{{ c }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{{ filters.community|length }} Communit{{ filters.community|length|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
+
+{% block extra_drillthrough_styles %}
+<style>
+/* ── 4-column metric grid for Exposure page ── */
+.metrics-grid {
+  grid-template-columns: repeat(4, 1fr) !important;
+}
+
+/* ── Metric card icon chip — anchored to top-right of card ── */
+.metrics-grid .metric-card {
+  position: relative;
+}
+.mc-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  cursor: help;
+}
+
+/* ── Icon tooltip — opens below the icon ── */
+.mc-icon::before,
+.mc-icon::after {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .15s ease;
+  position: absolute;
+  z-index: 200;
+}
+/* Bubble */
+.mc-icon::after {
+  content: attr(data-tip);
+  top: calc(100% + 10px);
+  right: 0;
+  left: auto;
+  transform: none;
+  background: #1E293B;
+  color: #F8FAFC;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  padding: 9px 13px;
+  border-radius: 7px;
+  width: 230px;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.18);
+}
+/* Arrow — points upward */
+.mc-icon::before {
+  content: '';
+  top: calc(100% + 4px);
+  right: 10px;
+  left: auto;
+  transform: none;
+  border: 6px solid transparent;
+  border-bottom-color: #1E293B;
+}
+.mc-icon:hover::before,
+.mc-icon:hover::after {
+  opacity: 1;
+}
+
+/* Icon color variants */
+.mc-teal  { background: rgba(13,118,110,.1);  color: #0d766e; }
+.mc-blue  { background: rgba(37,99,235,.08);  color: #2563eb; }
+.mc-amber { background: rgba(217,119,6,.09);  color: #D97706; }
+.mc-green { background: rgba(5,150,105,.09);  color: #059669; }
+
+/* Additional accent border variants (teal + blue already in base) */
+.metric-card.a-green { border-left: 3px solid #059669; }
+.metric-card.a-amber { border-left: 3px solid #D97706; }
+
+/* ── Status & Leased badges ── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.65;
+  white-space: nowrap;
+  letter-spacing: .01em;
+}
+.b-vacant   { background: #FEF3C7; color: #92400E; }
+.b-notice   { background: #DBEAFE; color: #1E40AF; }
+.b-down     { background: #FEE2E2; color: #991B1B; }
+.b-model    { background: #F3E8FF; color: #6B21A8; }
+.b-leased   { background: #D1FAE5; color: #065F46; }
+.b-unleased { background: #FFF7ED; color: #9A3412; }
+
+/* ── Not-ready flag dot ── */
+.flag-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #DC2626;
+  margin-right: 3px;
+}
+
+/* ── MR Day Variance colouring ── */
+.var-pos { color: #059669; font-weight: 600; }
+.var-neg { color: #DC2626; font-weight: 600; }
+
+/* ── Selected-communities inline label in subtitle ── */
+.subtitle-chip {
+  position: relative;
+  cursor: default;
+}
+.subtitle-chip::after {
+  content: attr(data-names);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1E293B;
+  color: #F8FAFC;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1.6;
+  padding: 8px 12px;
+  border-radius: 7px;
+  white-space: pre;
+  box-shadow: 0 4px 12px rgba(0,0,0,.25);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .15s ease;
+  z-index: 300;
+  min-width: 160px;
+}
+.subtitle-chip:hover::after { opacity: 1; }
+
+/* ── Always-visible horizontal scrollbar + sticky header ── */
+.table-scroll {
+  overflow-x: scroll !important;
+  overflow-y: auto;
+  max-height: 65vh;
+}
+
+/* ── Freeze top header row ── */
+.table-scroll th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 3 !important;
+  background: #F8FAFC !important;
+  box-shadow: 0 1px 0 #E2E8F0;
+}
+
+/* ── Responsive grid breakpoints ── */
+@media (max-width: 1100px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+}
+@media (max-width: 600px) {
+  .metrics-grid { grid-template-columns: 1fr !important; }
+}
+</style>
+{% endblock %}
+
 {% block extra_filters %}{% endblock %}
 
 {% block metric_cards %}
-  <article class="metric-card">
-    <span>Exposure as Of</span>
-    <strong>
-      {% if metrics.exposure_as_of %}
-        {{ metrics.exposure_as_of }}
-      {% else %}
-        --
-      {% endif %}
-    </strong>
-    <small>Current snapshot date</small>
-  </article>
-  <article class="metric-card">
-    <span>Unit Count</span>
-    <strong>{{ metrics.unit_count|default:'--' }}</strong>
-    <small>
-      {% if metrics.unit_count %}
-        {% if pagination.start_index and pagination.end_index %}
-          Showing {{ pagination.start_index }}–{{ pagination.end_index }} of {{ metrics.unit_count }}
-        {% else %}
-          {{ metrics.unit_count }} total units
-        {% endif %}
-      {% else %}
-        No matching units
-      {% endif %}
-    </small>
-  </article>
-  <article class="metric-card">
-    <span>Units Not Leased</span>
-    <strong>{{ metrics.units_not_leased|default:'--' }}</strong>
-    <small>
-      {% if metrics.units_not_leased is not None %}
-        Available for leasing
-      {% else %}
-        Not leased units
-      {% endif %}
-    </small>
-  </article>
-  <article class="metric-card">
-    <span>Exposure 8 Weeks</span>
-    <strong>{{ metrics.exposure_8_weeks|default:'--' }}</strong>
-    <small>Projected exposure</small>
-  </article>
-  <article class="metric-card">
-    <span>Forecasted Occupancy 8 Weeks</span>
-    <strong>{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
-    <small>8-week projection</small>
-  </article>
-  <article class="metric-card">
+
+  {# ── 1. Current Occupancy — up is GOOD ── #}
+  <article class="metric-card a-green">
+    <div class="mc-icon mc-green" data-tip="The percentage of total units currently occupied with an active lease. This reflects real-time physical occupancy across the selected portfolio.">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
+        <polyline points="22 4 12 14.01 9 11.01"/>
+      </svg>
+    </div>
     <span>Current Occupancy</span>
     <strong>{{ metrics.current_occupancy|default:'--' }}</strong>
+    {% if metrics.yoy.current_occupancy %}
+      <div class="yoy-badge {% if metrics.yoy.current_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
+        {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %}
+        {{ metrics.yoy.current_occupancy.pct }}% YoY
+      </div>
+      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+    {% endif %}
     <small>Current occupancy rate</small>
   </article>
+
+  {# ── 2. Units Not Leased — up is BAD (more units unleased) ── #}
+  <article class="metric-card a-amber">
+    <div class="mc-icon mc-amber" data-tip="Total units that are currently vacant, on notice, or down and not yet secured with a signed lease. A lower number indicates stronger leasing performance.">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+        <line x1="12" y1="9"  x2="12"   y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+    </div>
+    <span>Units Not Leased</span>
+    <strong>{{ metrics.units_not_leased|default:'--' }}</strong>
+    {% if metrics.yoy.units_not_leased %}
+      <div class="yoy-badge {% if metrics.yoy.units_not_leased.up %}yoy-down{% else %}yoy-up{% endif %}">
+        {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %}
+        {{ metrics.yoy.units_not_leased.pct }}% YoY
+      </div>
+      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+    {% endif %}
+    <small>Available for leasing</small>
+  </article>
+
+  {# ── 3. Exposure 8 Weeks — up is BAD (higher exposure = worse) ── #}
+  <article class="metric-card a-amber">
+    <div class="mc-icon mc-amber" data-tip="The number of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+      </svg>
+    </div>
+    <span>Exposure 8 Weeks</span>
+    <strong>{{ metrics.exposure_8_weeks|default:'--' }}</strong>
+    {% if metrics.yoy.exposure_8_weeks %}
+      <div class="yoy-badge {% if metrics.yoy.exposure_8_weeks.up %}yoy-down{% else %}yoy-up{% endif %}">
+        {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %}
+        {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
+      </div>
+      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+    {% endif %}
+    <small>Projected exposure</small>
+  </article>
+
+  {# ── 4. Forecasted Occupancy — up is GOOD ── #}
+  <article class="metric-card a-green">
+    <div class="mc-icon mc-green" data-tip="Projected occupancy percentage 8 weeks from today, accounting for scheduled move-outs and anticipated lease-ups. A higher percentage indicates a stronger leasing outlook.">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="20" x2="18" y2="10"/>
+        <line x1="12" y1="20" x2="12" y2="4"/>
+        <line x1="6"  y1="20" x2="6"  y2="14"/>
+      </svg>
+    </div>
+    <span>Forecasted Occ. 8 Wks</span>
+    <strong>{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
+    {% if metrics.yoy.forecasted_occupancy %}
+      <div class="yoy-badge {% if metrics.yoy.forecasted_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
+        {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %}
+        {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
+      </div>
+      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+    {% endif %}
+    <small>8-week projection</small>
+  </article>
+
 {% endblock %}
 
 {% block table_title %}Unit Exposure Details{% endblock %}
 {% block empty_message %}No unit-level records were returned for the selected filters.{% endblock %}
+
+{% block extra_drillthrough_scripts %}
+<script>
+(function () {
+  'use strict';
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var table = document.querySelector('.drill-table');
+    if (!table) return;
+
+    /* ── Locate columns by header text ── */
+    var headers = Array.from(table.querySelectorAll('thead th'));
+
+    function colFor(label) {
+      label = label.toLowerCase();
+      for (var i = 0; i < headers.length; i++) {
+        if ((headers[i].textContent || '').toLowerCase().indexOf(label) >= 0) return i;
+      }
+      return -1;
+    }
+
+    var COND   = colFor('unit condition');
+    var LEASED = colFor('leased/not leased');
+    var NOTRDY = colFor('not ready');
+    var MRVAR  = colFor('mr day variance');
+
+    /* ── Badge each row ── */
+    Array.from(table.querySelectorAll('tbody tr')).forEach(function (row) {
+      var cells = row.querySelectorAll('td');
+
+      /* Unit Condition */
+      if (COND >= 0 && cells[COND]) {
+        var v = (cells[COND].textContent || '').trim();
+        cells[COND].innerHTML = condBadge(v);
+      }
+
+      /* Leased / Not Leased */
+      if (LEASED >= 0 && cells[LEASED]) {
+        var v = (cells[LEASED].textContent || '').trim();
+        if (v === 'Leased') {
+          cells[LEASED].innerHTML =
+            '<span class="badge b-leased">' +
+            '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" style="margin-right:1px">' +
+            '<polyline points="20 6 9 17 4 12"/></svg>Leased</span>';
+        } else if (v === 'Not Leased') {
+          cells[LEASED].innerHTML = '<span class="badge b-unleased">Not Leased</span>';
+        }
+      }
+
+      /* Not Ready / Past Dates flag */
+      if (NOTRDY >= 0 && cells[NOTRDY]) {
+        var v = (cells[NOTRDY].textContent || '').trim();
+        if (v === '1') {
+          cells[NOTRDY].innerHTML =
+            '<span style="display:inline-flex;align-items:center;gap:3px;">' +
+            '<span class="flag-dot"></span>' +
+            '<span style="font-size:11px;color:#DC2626;font-weight:600;">Flag</span>' +
+            '</span>';
+        } else if (v === '0') {
+          cells[NOTRDY].innerHTML = '<span style="color:#CBD5E1;font-size:13px;">—</span>';
+        }
+      }
+
+      /* MR Day Variance — red if negative, green if positive */
+      if (MRVAR >= 0 && cells[MRVAR]) {
+        var raw = (cells[MRVAR].textContent || '').trim();
+        var num = parseFloat(raw);
+        if (!isNaN(num) && raw !== '--') {
+          cells[MRVAR].innerHTML =
+            '<span class="' + (num < 0 ? 'var-neg' : 'var-pos') + '">' + raw + '</span>';
+        }
+      }
+    });
+
+    /* ── Helper: condition badge ── */
+    function condBadge(v) {
+      switch (v) {
+        case 'Vacant':    return '<span class="badge b-vacant">Vacant</span>';
+        case 'On Notice': return '<span class="badge b-notice">On Notice</span>';
+        case 'Down':      return '<span class="badge b-down">Down</span>';
+        case 'Model':     return '<span class="badge b-model">Model</span>';
+        default:          return v;
+      }
+    }
+  });
+}());
+</script>
+{% endblock %}
