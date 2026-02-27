@@ -1,0 +1,658 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OLYMPUS — Portfolio Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700;800;900&family=Figtree:wght@300;400;500;600;700;800&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0C1222;--bg2:#111829;--bg3:#162034;
+  --glass:rgba(14,22,40,.68);--glass2:rgba(18,28,48,.72);
+  --topbar-h:52px;
+  --bdr:rgba(201,162,77,.08);--bdr2:rgba(201,162,77,.15);--bdr3:rgba(201,162,77,.25);
+  --t1:#EDE8DF;--t2:#8E8A80;--t3:#524F48;--t4:#2E2C28;
+  --gold:#C9A24D;--gold2:#E0BC64;--gold3:#957628;--gold-glow:rgba(201,162,77,.15);--gold-glow2:rgba(201,162,77,.06);
+  --green:#40D89A;--green-glow:rgba(64,216,154,.12);
+  --sky:#5A9CF5;--red:#D9534F;--violet:#8B7FF5;--teal:#3ECCC2;--amber:#D99E40;--rose:#D96B8A;
+  --radius:14px;--radius-sm:8px;
+}
+html{scroll-behavior:smooth}
+body{font-family:'Figtree',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+
+/* === ANIMATED DOT GRID === */
+.dot-grid{position:fixed;inset:0;z-index:0;overflow:hidden;opacity:.4}
+.dot-grid::before{
+  content:'';position:absolute;inset:-20px;
+  background-image:radial-gradient(circle,rgba(201,162,77,.12) 1px,transparent 1px);
+  background-size:40px 40px;
+  animation:gridDrift 60s linear infinite;
+}
+@keyframes gridDrift{0%{transform:translate(0,0)}100%{transform:translate(40px,40px)}}
+
+/* === AMBIENT GLOW === */
+.glow-orb{position:fixed;border-radius:50%;filter:blur(120px);pointer-events:none;z-index:0}
+.glow-1{width:600px;height:600px;top:-200px;left:-100px;background:rgba(201,162,77,.035)}
+.glow-2{width:500px;height:500px;bottom:-150px;right:-100px;background:rgba(90,156,245,.02)}
+
+/* === TOP NAV BAR === */
+.acq-topnav{
+  position:fixed;top:0;left:0;right:0;z-index:200;
+  background:rgba(4,6,12,.88);backdrop-filter:blur(20px);
+  border-bottom:1px solid rgba(201,162,77,.1);
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 36px;height:52px;
+}
+.acq-nav-brand{display:flex;align-items:center;gap:10px}
+.acq-nav-icon{width:26px;height:26px;border:1.5px solid var(--gold);border-radius:6px;display:flex;align-items:center;justify-content:center}
+.acq-nav-icon svg{width:13px;height:13px;fill:var(--gold)}
+.acq-nav-title{font-family:'Playfair Display',serif;font-size:15px;font-weight:700;color:var(--t1);letter-spacing:-.2px}
+.acq-nav-links{display:flex;align-items:center;gap:4px}
+.acq-nav-link{
+  color:var(--t3);text-decoration:none;font-size:11px;font-weight:600;
+  letter-spacing:.06em;text-transform:uppercase;padding:6px 12px;
+  border-radius:6px;transition:all .2s;
+}
+.acq-nav-link:hover{color:var(--t1);background:rgba(201,162,77,.06)}
+.acq-nav-link.active{color:var(--gold)}
+.acq-nav-back{
+  display:flex;align-items:center;gap:6px;color:var(--t3);text-decoration:none;
+  font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  padding:6px 12px;border-radius:6px;border:1px solid var(--bdr);
+  transition:all .2s;
+}
+.acq-nav-back:hover{color:var(--gold);border-color:var(--bdr2)}
+
+.wrap{max-width:1480px;margin:0 auto;padding:68px 36px 80px;position:relative;z-index:1}
+
+/* === HERO BANNER === */
+.hero{padding:32px 0 44px;position:relative}
+.hero-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:40px}
+.hero-brand{display:flex;align-items:center;gap:14px}
+.hero-icon{width:36px;height:36px;border:2px solid var(--gold);border-radius:8px;display:flex;align-items:center;justify-content:center}
+.hero-icon svg{width:18px;height:18px;fill:var(--gold)}
+.hero-eyebrow{font-size:9px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:var(--gold);margin-bottom:2px}
+.hero-name{font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
+.hero-meta{font-size:10px;color:var(--t3);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hero-dot{width:3px;height:3px;border-radius:50%;background:var(--t4)}
+.hero-status{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);font-weight:600}
+.hero-status::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 2s ease infinite}
+@keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(64,216,154,.4)}50%{opacity:.7;box-shadow:0 0 0 6px rgba(64,216,154,0)}}
+
+/* === HERO METRICS === */
+.hero-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
+.hero-metrics::before{content:'';position:absolute;inset:-1px;border-radius:16px;padding:1px;background:linear-gradient(135deg,rgba(201,162,77,.2),rgba(201,162,77,.05),rgba(201,162,77,.15));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.hero-metrics{background:var(--glass);border-radius:16px;backdrop-filter:blur(20px);overflow:hidden}
+.hm{padding:30px 28px;position:relative;text-align:center;border-right:1px solid var(--bdr)}
+.hm:last-child{border-right:none}
+.hm-label{font-size:9px;font-weight:700;letter-spacing:2.2px;text-transform:uppercase;color:var(--t3);margin-bottom:12px}
+.hm-val{font-family:'Playfair Display',serif;font-size:42px;font-weight:800;line-height:1;color:var(--t1);letter-spacing:-1px}
+.hm-val .unit{font-size:22px;font-weight:600;color:var(--t2);margin-left:2px}
+.hm-val.gold{color:var(--gold)}
+.hm-val.green{color:var(--green)}
+.hm-sub{font-size:10.5px;color:var(--t3);margin-top:8px;font-weight:500}
+.hm-sub strong{color:var(--t2);font-weight:700}
+
+/* === KPI STRIP === */
+.kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
+.kpi{background:var(--glass);border:1px solid var(--bdr);border-radius:var(--radius);padding:20px;backdrop-filter:blur(12px);transition:all .35s;position:relative;overflow:hidden}
+.kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--gold3),transparent);opacity:0;transition:opacity .35s}
+.kpi:hover{border-color:var(--bdr2);transform:translateY(-2px);box-shadow:0 8px 32px rgba(201,162,77,.06)}
+.kpi:hover::before{opacity:1}
+.kpi-label{font-size:9px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;color:var(--t3);margin-bottom:8px}
+.kpi-val{font-family:'Playfair Display',serif;font-size:26px;font-weight:700;line-height:1;color:var(--t1)}
+.kpi-val.gold{color:var(--gold)}.kpi-val.green{color:var(--green)}
+.kpi-meta{font-size:10px;color:var(--t3);margin-top:7px}
+.kpi-meta strong{color:var(--t2);font-weight:700}
+.kpi-meta .g{color:var(--green);font-weight:700}
+
+/* === SECTION === */
+.sec{display:flex;align-items:center;gap:16px;margin:40px 0 20px}
+.sec-num{font-family:'Playfair Display',serif;font-size:14px;font-weight:700;color:var(--gold3)}
+.sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:var(--t3);white-space:nowrap}
+.sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
+
+/* === GLASS CARD === */
+.card{background:var(--glass);border:1px solid var(--bdr);border-radius:var(--radius);padding:28px;backdrop-filter:blur(12px);position:relative;transition:all .35s;overflow:hidden}
+.card::before{content:'';position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(201,162,77,.12),transparent 40%,transparent 60%,rgba(201,162,77,.08));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:0;transition:opacity .35s}
+.card:hover{border-color:var(--bdr2);box-shadow:0 4px 24px rgba(0,0,0,.2)}
+.card:hover::before{opacity:1}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
+.card-title{font-size:13px;font-weight:700;color:var(--t1);letter-spacing:.1px}
+.card-sub{font-size:10px;color:var(--t3);margin-top:3px}
+.card-badge{font-size:8.5px;font-weight:700;padding:5px 12px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
+.card-badge.warn{background:rgba(217,83,79,.06);color:var(--red);border-color:rgba(217,83,79,.12)}
+.chart-box{position:relative;width:100%;height:260px}
+.chart-box canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+.chart-box.tall{height:290px}
+
+/* === US CHOROPLETH MAP === */
+#geoMap{width:100%;height:230px;position:relative}
+#geoMap svg{width:100%;height:100%;display:block}
+.geo-tt{position:fixed;z-index:300;pointer-events:none;background:rgba(4,6,12,.96);border:1px solid rgba(201,162,77,.3);border-radius:9px;padding:9px 13px;font-size:11px;color:#EDE8DF;display:none;white-space:nowrap;line-height:1.65;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.geo-legend{display:flex;align-items:center;gap:8px;margin-top:10px}
+.geo-legend-bar{height:5px;flex:1;border-radius:3px;background:linear-gradient(90deg,rgba(201,162,77,.1) 0%,rgba(201,162,77,.5) 50%,rgba(201,162,77,1) 100%)}
+.geo-legend-lbl{font-size:8.5px;color:var(--t3);font-weight:600;white-space:nowrap}
+
+/* === GRIDS === */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.g73{display:grid;grid-template-columns:7fr 3fr;gap:14px;margin-bottom:14px}
+.g64{display:grid;grid-template-columns:3fr 2fr;gap:14px;margin-bottom:14px}
+
+/* === PERF === */
+.perf-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
+.perf-box{background:var(--bg2);border:1px solid var(--bdr);border-radius:var(--radius-sm);padding:18px 14px;text-align:center;position:relative;overflow:hidden}
+.perf-box::after{content:'';position:absolute;bottom:0;left:20%;right:20%;height:1px;background:linear-gradient(90deg,transparent,var(--gold3),transparent);opacity:.3}
+.perf-val{font-family:'Playfair Display',serif;font-size:24px;font-weight:700;line-height:1}
+.perf-val.green{color:var(--green)}.perf-val.gold{color:var(--gold)}.perf-val.sky{color:var(--sky)}
+.perf-lbl{font-size:8px;color:var(--t3);margin-top:7px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
+
+/* === PROGRESS === */
+.prog{margin-top:14px}
+.prog-head{display:flex;justify-content:space-between;margin-bottom:5px}
+.prog-label{font-size:10.5px;color:var(--t2)}
+.prog-value{font-size:11px;font-weight:700;color:var(--t1)}
+.prog-track{height:3px;background:var(--bg);border-radius:2px;overflow:hidden;position:relative}
+.prog-fill{height:100%;border-radius:2px;position:relative}
+.prog-fill::after{content:'';position:absolute;right:0;top:-1px;width:5px;height:5px;border-radius:50%;background:inherit;box-shadow:0 0 8px currentColor}
+
+/* === STAT ROWS === */
+.stat-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid rgba(201,162,77,.05)}
+.stat-row:last-child{border-bottom:none}
+.stat-left{display:flex;align-items:center;gap:10px;min-width:0}
+.stat-dot{width:8px;height:8px;border-radius:3px;flex-shrink:0}
+.stat-name{font-size:11.5px;color:var(--t2);font-weight:500}
+.stat-right{display:flex;gap:18px;align-items:baseline;flex-shrink:0}
+.stat-num{font-family:'Playfair Display',serif;font-size:14px;font-weight:700;color:var(--t1);min-width:48px;text-align:right}
+.stat-sub{font-size:9.5px;color:var(--t3);min-width:34px;text-align:right;font-weight:600}
+
+/* === DEAL ROWS === */
+.deal-row{display:flex;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid rgba(201,162,77,.05)}
+.deal-row:last-child{border-bottom:none}
+.deal-rank{font-family:'Playfair Display',serif;font-size:22px;font-weight:800;color:var(--t4);width:28px;text-align:center;flex-shrink:0}
+.deal-info{flex:1;min-width:0}
+.deal-name{font-size:12.5px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deal-loc{font-size:9.5px;color:var(--t3);margin-top:2px}
+.deal-val{text-align:right;flex-shrink:0}
+.deal-price{font-family:'Playfair Display',serif;font-size:16px;font-weight:700;color:var(--gold)}
+.deal-units{font-size:9px;color:var(--t3);font-weight:600;margin-top:1px}
+
+/* === TABLE === */
+.tbl-card{background:var(--glass);border:1px solid var(--bdr);border-radius:var(--radius);padding:28px;backdrop-filter:blur(12px);overflow:hidden;position:relative}
+.tbl-card::before{content:'';position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(201,162,77,.1),transparent 50%);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.tbl-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
+.tbl-tabs{display:flex;gap:0;margin-bottom:16px;border-bottom:1px solid var(--bdr)}
+.tbl-tab{background:none;border:none;font-family:inherit;font-size:12px;font-weight:600;color:var(--t3);padding:11px 22px;cursor:pointer;border-bottom:2px solid transparent;transition:all .25s;letter-spacing:.3px}
+.tbl-tab:hover{color:var(--t2)}.tbl-tab.on{color:var(--gold);border-bottom-color:var(--gold)}
+.search-box{background:var(--bg2);border:1px solid var(--bdr);color:var(--t1);padding:10px 14px 10px 38px;border-radius:var(--radius-sm);font-size:12px;font-family:inherit;width:280px;outline:none;transition:all .3s;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='%23524F48' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:14px center}
+.search-box:focus{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-glow2),0 0 20px var(--gold-glow2)}
+.search-box::placeholder{color:var(--t4)}
+.tbl-scroll{max-height:580px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(201,162,77,.1) transparent}
+.tbl-scroll::-webkit-scrollbar{width:4px}
+.tbl-scroll::-webkit-scrollbar-thumb{background:rgba(201,162,77,.15);border-radius:4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+thead{position:sticky;top:0;z-index:2}
+th{text-align:left;padding:11px 12px;font-size:8.5px;text-transform:uppercase;letter-spacing:1.4px;color:var(--t3);font-weight:700;border-bottom:1px solid var(--bdr);background:var(--bg2);cursor:pointer;white-space:nowrap;user-select:none;transition:color .2s}
+th:hover{color:var(--gold)}th.on{color:var(--gold)}
+td{padding:11px 12px;border-bottom:1px solid rgba(201,162,77,.04);color:var(--t2);white-space:nowrap}
+tr{transition:background .15s}
+tr:hover td{background:rgba(201,162,77,.03)}
+.td-name{color:var(--t1);font-weight:600;max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.pill{display:inline-block;padding:3px 10px;border-radius:5px;font-size:8.5px;font-weight:700;letter-spacing:.5px}
+.pill-gold{background:rgba(201,162,77,.12);color:var(--gold)}
+.pill-blue{background:rgba(90,156,245,.08);color:var(--sky)}
+.pill-green{background:rgba(64,216,154,.08);color:var(--green)}
+.pill-red{background:rgba(217,83,79,.08);color:var(--red)}
+.pill-muted{background:rgba(255,255,255,.04);color:var(--t2)}
+.r{text-align:right}
+.tbl-count{font-size:10px;color:var(--t3)}
+
+/* === FOOTER === */
+.ftr{margin-top:56px;padding-top:20px;border-top:1px solid var(--bdr);display:flex;justify-content:space-between;opacity:.5}
+.ftr-text{font-size:9px;color:var(--t4);letter-spacing:.5px}
+
+/* === ANIMATIONS === */
+@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+.reveal{opacity:0;transform:translateY(20px);transition:all .7s cubic-bezier(.22,.61,.36,1)}
+.reveal.visible{opacity:1;transform:translateY(0)}
+.hero{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) both}
+.hero-metrics{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) .2s both}
+
+@media(max-width:1300px){.hero-metrics{grid-template-columns:repeat(2,1fr)}.kpi-strip{grid-template-columns:repeat(2,1fr)}.g2,.g3,.g73,.g64{grid-template-columns:1fr}.perf-row{grid-template-columns:1fr 1fr}.acq-topnav{padding:0 16px}}
+@media(max-width:768px){.hero-top{flex-direction:column;gap:14px}.hero-metrics{grid-template-columns:1fr}.acq-nav-links{display:none}}
+
+/* ── Olympus AI panel ── */
+.ai-float-btn{position:fixed;top:calc(var(--topbar-h) + 16px);right:24px;z-index:999;display:flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;background:linear-gradient(135deg,#0d766e,#0a5a54);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:13px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(13,118,110,.35);transition:all .2s}
+.ai-float-btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(13,118,110,.45)}
+.ai-float-btn.active{background:linear-gradient(135deg,#0a5a54,#063832)}
+.ai-btn-label{white-space:nowrap}
+.ai-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.4);transition:all .3s}
+.ai-float-btn.active .ai-dot{background:#48C9B0;box-shadow:0 0 8px rgba(72,201,176,.6)}
+#aiPanel{position:fixed;top:0;right:0;bottom:0;width:0;overflow:hidden;transition:width .35s cubic-bezier(.4,0,.2,1);z-index:1000}
+#aiPanel.open{width:440px}
+.ai-panel-inner{width:440px;height:100%;background:linear-gradient(180deg,#1F3639 0%,#162d30 100%);border-left:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;font-family:'DM Sans',sans-serif}
+.ai-panel-header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,.07);display:flex;justify-content:space-between;align-items:center}
+.ai-panel-title{font-size:14px;font-weight:600;color:#F7FAFC;font-family:'Playfair Display',serif}
+.ai-panel-mode{font-size:10px;color:#94A3B8;text-transform:uppercase;letter-spacing:.1em}
+.ai-close-btn{background:none;border:none;color:#94A3B8;cursor:pointer;padding:4px;border-radius:6px}
+.ai-close-btn:hover{background:rgba(255,255,255,.06);color:#F7FAFC}
+.ai-tabs{display:flex;padding:12px 16px 0;gap:4px;border-bottom:1px solid rgba(255,255,255,.05)}
+.ai-tab{flex:1;padding:9px 4px;border:none;border-bottom:2px solid transparent;background:transparent;cursor:pointer;font-size:11px;font-weight:500;font-family:'DM Sans',sans-serif;color:#64748B;display:flex;align-items:center;justify-content:center;gap:5px;transition:all .2s;border-radius:8px 8px 0 0}
+.ai-tab.active{border-bottom-color:var(--tab-color);color:var(--tab-color);background:rgba(255,255,255,.04)}
+.ai-messages{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.ai-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px 0;text-align:center}
+.ai-empty-icon{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center}
+.ai-empty-title{font-size:14px;font-weight:600;color:#E2E8F0}
+.ai-empty-desc{font-size:12px;color:#64748B;max-width:240px;line-height:1.5}
+.quick-btn{padding:8px 12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:10px;cursor:pointer;text-align:left;font-size:12px;color:#94A3B8;font-family:'DM Sans',sans-serif;transition:all .2s;display:flex;flex-direction:column;gap:2px}
+.quick-btn:hover{background:rgba(255,255,255,.06);border-color:rgba(89,230,246,.25);color:#CBD5E1}
+.quick-btn-text{line-height:1.3}
+.quick-filter-badge{font-size:9px;color:#48C9B0;opacity:.8;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-pdf-btn{display:inline-flex;align-items:center;gap:5px;margin-top:6px;padding:5px 12px;background:rgba(167,139,250,.12);border:1px solid rgba(167,139,250,.3);border-radius:8px;color:#C4B5FD;font-size:11px;font-family:'DM Sans',sans-serif;cursor:pointer;transition:all .2s}
+.ai-pdf-btn:hover{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.5);color:#DDD6FE}
+.msg-user{align-self:flex-end;max-width:85%}
+.msg-asst{align-self:flex-start;max-width:95%}
+.bubble{padding:10px 14px;border-radius:12px;font-size:12.5px;line-height:1.6;white-space:pre-wrap}
+.bubble-user{background:rgba(13,118,110,.25);border:1px solid rgba(13,118,110,.4);color:#F0FDF4;border-radius:12px 12px 2px 12px}
+.bubble-asst{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);color:#CBD5E1;border-radius:12px 12px 12px 2px}
+.bubble-asst-label{font-size:10px;color:#64748B;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;display:flex;align-items:center;gap:5px}
+.ai-input-wrap{padding:12px 16px 16px;border-top:1px solid rgba(255,255,255,.06)}
+.ai-input-row{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:4px 6px 4px 16px;transition:border-color .2s}
+.ai-input-row:focus-within{border-color:rgba(13,118,110,.4)}
+.ai-input{flex:1;background:none;border:none;outline:none;color:#E2E8F0;font-size:13px;font-family:'DM Sans',sans-serif;padding:10px 0}
+.ai-input::placeholder{color:#475569}
+.ai-send{width:36px;height:36px;border-radius:8px;border:none;cursor:pointer;background:rgba(255,255,255,.06);color:#475569;display:flex;align-items:center;justify-content:center;transition:all .2s}
+.ai-send.ready{background:linear-gradient(135deg,#0d766e,#0d766e99);color:#fff}
+.ai-footer{font-size:10px;color:#334155;text-align:center;margin-top:8px}
+.ai-quick-bar{border-bottom:1px solid rgba(255,255,255,.05)}
+.ai-quick-toggle{width:100%;padding:9px 20px;background:none;border:none;cursor:pointer;display:flex;align-items:center;gap:7px;color:#475569;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-family:'DM Sans',sans-serif;transition:color .2s}
+.ai-quick-toggle:hover{color:#64748B}
+.ai-quick-toggle.open{color:#59E6F6}
+.ai-quick-chevron{margin-left:auto;transition:transform .25s}
+.ai-quick-toggle.open .ai-quick-chevron{transform:rotate(180deg)}
+.ai-quick-drawer{display:none;padding:4px 16px 12px;flex-direction:column;gap:5px}
+.ai-quick-drawer.open{display:flex}
+@media(max-width:500px){#aiPanel.open{width:100vw}.ai-panel-inner{width:100vw}.ai-btn-label{display:none}.ai-float-btn{padding:11px 14px;border-radius:50%}}
+</style>
+</head>
+<body>
+
+<div class="geo-tt" id="geoTooltip"></div>
+<div class="dot-grid"></div>
+<div class="glow-orb glow-1"></div>
+<div class="glow-orb glow-2"></div>
+
+<!-- TOP NAV BAR -->
+<div class="acq-topnav">
+  <div class="acq-nav-brand">
+    <div class="acq-nav-icon">
+      <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+    </div>
+    <span class="acq-nav-title">Portfolio Intelligence</span>
+  </div>
+  <div class="acq-nav-links">
+    <a href="/dashboard" class="acq-nav-link">Dashboard</a>
+    <a href="/overview/" class="acq-nav-link">Overview</a>
+    <a href="/financial-reporting/" class="acq-nav-link">Financial Reporting</a>
+    <a href="/demographics/" class="acq-nav-link">Demographics</a>
+    <a href="/acquisitions/" class="acq-nav-link active">Acquisitions</a>
+  </div>
+  <a href="/dashboard" class="acq-nav-back">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    Dashboard
+  </a>
+</div>
+
+<div class="wrap">
+
+<!-- HERO -->
+<div class="hero">
+  <div class="hero-top">
+    <div class="hero-brand">
+      <div class="hero-icon"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></div>
+      <div>
+        <div class="hero-eyebrow">Olympus Property Group</div>
+        <div class="hero-name">Portfolio Intelligence</div>
+      </div>
+    </div>
+    <div class="hero-meta">
+      <span class="hero-status">Live</span>
+      <div class="hero-dot"></div>
+      <span>February 2026</span>
+      <div class="hero-dot"></div>
+      <span>Confidential</span>
+    </div>
+  </div>
+  <div class="hero-metrics" id="heroMetrics"></div>
+</div>
+
+<!-- KPI STRIP -->
+<div class="kpi-strip reveal" id="kpis"></div>
+
+<!-- S1: ACQUISITION -->
+<div class="sec reveal"><span class="sec-num">01</span><span class="sec-label">Acquisition Activity</span><div class="sec-line"></div></div>
+<div class="g73 reveal">
+  <div class="card">
+    <div class="card-head">
+      <div><div class="card-title">Capital Deployment</div><div class="card-sub">Annual volume ($M) and deal count, 2010–present</div></div>
+      <div class="card-badge">16 vintages</div>
+    </div>
+    <div class="chart-box tall"><canvas id="cAcq"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div><div class="card-title">Largest Active Positions</div><div class="card-sub">Top 5 by total basis</div></div></div>
+    <div id="topDeals"></div>
+  </div>
+</div>
+
+<!-- S2: PROFILE -->
+<div class="sec reveal"><span class="sec-num">02</span><span class="sec-label">Portfolio Profile</span><div class="sec-line"></div></div>
+<div class="g3 reveal">
+  <div class="card"><div class="card-head"><div><div class="card-title">Price Per Unit Trend</div><div class="card-sub">Weighted avg PPU by vintage</div></div></div><div class="chart-box"><canvas id="cPPU"></canvas></div></div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Geographic Distribution</div><div class="card-sub">Active portfolio by state · hover for detail</div></div></div><div id="geoMap"></div><div class="geo-legend"><span class="geo-legend-lbl">Fewer units</span><div class="geo-legend-bar"></div><span class="geo-legend-lbl">More units</span></div></div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Vintage Profile</div><div class="card-sub">Year built, active owned</div></div></div><div class="chart-box"><canvas id="cYB"></canvas></div></div>
+</div>
+<div class="g3 reveal">
+  <div class="card"><div class="card-head"><div><div class="card-title">Market Exposure</div><div class="card-sub">Top markets by units</div></div></div><div id="stateSection" style="max-height:268px;overflow-y:auto"></div></div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div><div id="epSection" style="max-height:268px;overflow-y:auto"></div></div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing</div></div></div><div class="chart-box"><canvas id="cLTV"></canvas></div></div>
+</div>
+
+<!-- S3: CAPITAL -->
+<div class="sec reveal"><span class="sec-num">03</span><span class="sec-label">Debt &amp; Capital Structure</span><div class="sec-line"></div></div>
+<div class="g64 reveal">
+  <div class="card">
+    <div class="card-head">
+      <div><div class="card-title">Maturity Schedule</div><div class="card-sub">Outstanding principal by maturity year ($M)</div></div>
+      <div class="card-badge warn">$721M near-term</div>
+    </div>
+    <div class="chart-box tall"><canvas id="cMat"></canvas></div>
+  </div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Lender Composition</div><div class="card-sub">Debt by agency ($M)</div></div></div><div class="chart-box"><canvas id="cLender"></canvas></div></div>
+</div>
+
+<!-- S4: DISPOSITIONS -->
+<div class="sec reveal"><span class="sec-num">04</span><span class="sec-label">Disposition Track Record</span><div class="sec-line"></div></div>
+<div class="g2 reveal">
+  <div class="card">
+    <div class="card-head"><div><div class="card-title">Realized Returns</div><div class="card-sub">Performance across 69 dispositions</div></div></div>
+    <div class="perf-row" id="perfGrid"></div>
+    <div id="perfBars"></div>
+  </div>
+  <div class="card"><div class="card-head"><div><div class="card-title">Returns Scatter</div><div class="card-sub">EM vs. IRR per exit</div></div></div><div class="chart-box"><canvas id="cIRR"></canvas></div></div>
+</div>
+
+<!-- S5: TABLE -->
+<div class="sec reveal"><span class="sec-num">05</span><span class="sec-label">Asset-Level Detail</span><div class="sec-line"></div></div>
+<div class="tbl-card reveal">
+  <div class="tbl-header">
+    <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
+    <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
+  </div>
+  <div class="tbl-tabs">
+    <button class="tbl-tab on" data-tab="portfolio">Asset Overview</button>
+    <button class="tbl-tab" data-tab="loans">Loan Detail</button>
+    <button class="tbl-tab" data-tab="dispositions">Dispositions</button>
+  </div>
+  <div class="tbl-scroll" id="tblScroll"></div>
+</div>
+
+<div class="ftr">
+  <div class="ftr-text">OLYMPUS PROPERTY GROUP &nbsp;·&nbsp; MULTIFAMILY ACQUISITIONS INTELLIGENCE</div>
+  <div class="ftr-text">PREPARED FEBRUARY 2026 &nbsp;·&nbsp; CONFIDENTIAL</div>
+</div>
+
+</div><!-- /.wrap -->
+
+{% include "dashboard/partials/_ai_chat.html" %}
+
+<script>
+// ============================================================
+// DATA
+// ============================================================
+const D={"kpi":{"total_purchase":9160014333,"active_count":135,"owned_count":91,"total_units":36328,"avg_units":269,"avg_ppu":252147,"avg_yb":2016,"total_debt":3372678666,"loan_count":106,"avg_ltv":0.6104,"ltv_count":90,"avg_irr":0.3108,"avg_em":3.13,"max_irr":2.2199,"sold_count":69,"sold_irr_count":60,"total_sale":3435743479.05,"total_cost_sold":2322322369,"avg_hold":5.6,"wavg_rate":4.24,"near_term":721236617,"total_equity":2208044334,"total_lifetime":11482336702,"unique_states":17},"acq":{"labels":["2010","2011","2012","2013","2014","2015","2016","2017","2018","2019","2020","2021","2022","2023","2024","2025"],"volume":[38,41,106,127,503,416,927,590,837,692,230,1670,943,1667,1147,476],"counts":[3,2,4,5,13,9,18,12,15,11,5,23,12,20,15,10]},"ppu":{"labels":["2010","2011","2012","2013","2014","2015","2016","2017","2018","2019","2020","2021","2022","2023","2024","2025"],"data":[39403,65661,81541,88336,111269,157621,172743,178790,185468,229182,203894,280256,285405,287282,315528,202012]},"geo":{"labels":["TX","AZ","FL","CA","NM","GA","NC","OR","WA","TN","CO","UT"],"data":[10800,5833,5303,2397,2084,1963,1469,1255,1116,985,701,659]},"ltv":{"labels":["<50%","50-60%","60-70%","70-80%",">80%"],"data":[7,29,42,11,1]},"lender":{"labels":["Freddie","Fannie","Ares","NYL","LendingOne","M&T","Athene Annuity & Life Company","Other","Fidelity & Guaranty Life Insurance Company","Everlake Life Insurance Company"],"data":[1524,1438,90,81,56,49,44,42,25,23],"counts":[43,44,1,1,1,1,1,12,1,1]},"maturity":{"labels":["2026","2027","2028","2029","2030","2031","2032","2033","2034"],"data":[401,320,589,589,303,108,514,484,64]},"ep":{"labels":["Olympus","BX","MLG","DST","Pacific Life","Artemis","Developer"],"units":[14772,6355,736,598,556,360,264],"counts":[63,20,2,2,2,1,1]},"yb":{"labels":["Pre-2000","2000-09","2010-14","2015-19","2020+"],"data":[3,8,18,37,24]},"top5":[["Broadstone Corsair","San Diego","CA",360,136500000,"2017-09-12"],["Fivetwo at Highlands","Austin","TX",390,134000000,"2021-11-18"],["Icon Harbour Island","Tampa","FL",340,131500000,"2019-11-08"],["The Residences at Escaya","Chula Vista","CA",272,122500000,"2022-11-14"],["Fusion","Irvine","CA",280,118500000,"2018-11-07"]],"states":[["TX",26,8093,1619361450],["FL",10,3027,808545000],["AZ",11,2566,710700000],["NM",11,2084,515450000],["GA",7,1963,357900000],["NC",6,1469,360950000],["CA",4,1091,490000000],["TN",4,985,232050000],["UT",3,659,190125000],["WY",2,596,105650000],["CO",2,448,163500000],["ND",2,362,39000000]]};
+
+// TP = Active Portfolio
+const TP=[["Waterford","Keller","TX",187,2015,47000000,251337,0.5357,25177000,"Olympus","Fannie","2016-12-14"],["Olympus Town Center","Keller","TX",276,2001,61000000,221014,0.5709,34822000,"Pacific Life","Fannie","2017-02-17"],["Lakes of Stone Glen","Keller","TX",216,2001,42500000,196759,0.5474,23266000,"Olympus","Fannie","2017-02-17"],["Creekside at Hudson Oaks","Hudson Oaks","TX",338,2021,90000000,266272,0.5522,49700000,"Olympus","Fannie","2022-06-02"],["Sedona Ranch","Odessa","TX",268,2014,39000000,145522,0.6105,22693078,"Olympus","Freddie","2018-05-01"],["Sundance Creek","Midland","TX",300,2016,45000000,150000,0.6105,26183441,"Olympus","Freddie","2018-05-01"],["Olympus Willow Park","Willow Park","TX",258,2013,40650000,157558,0.7556,30425101,"Olympus","Fannie","2018-07-24"],["Olympus Grand Crossing","Katy","TX",351,2015,53700000,152991,0.6933,35691390,"Olympus","Freddie","2018-08-01"],["Alexan Auburn Lakes","Spring","TX",346,2014,47750000,138006,0.5084,24278000,"Olympus","Freddie","2018-08-28"],["Anatole on Briarwood","Midland","TX",250,2015,43250000,173000,0.5029,20866822,"Olympus","Freddie","2018-09-19"],["Falcon Landing","Katy","TX",386,2015,82000000,212435,0.5775,47353000,"BX","Freddie","2021-08-27"],["Broadstone Sierra Pines","The Woodlands","TX",341,2015,49000000,143695,0.6028,29462666,"Olympus","Fannie","2018-11-28"],["The Everett","Midland","TX",264,2022,43933450,166415,null,0,"Developer","Regions","2025-03-01"],["Grand Mason at Waterside Estates","Richmond","TX",229,2016,39000000,170306,0.7,27300000,"Olympus","Freddie","2021-07-15"],["Parkside at Memorial","Houston","TX",379,null,98200000,259103,0.5842,57369000,"Olympus","Freddie","2022-06-28"],["Carrington Oaks","Buda","TX",303,2015,49500000,163366,0.6459,39933000,"Olympus","Freddie","2019-12-03"],["Fivetwo at Highlands","Austin","TX",390,2019,134000000,343590,0.4011,53747000,"BX","Fannie","2021-11-18"],["Olympus 7th Street","Forth Worth","TX",189,1998,41500000,219577,0.6139,23180486,"BX","Fannie","2016-01-14"],["Olympus Woodbridge","Sachse","TX",381,2014,72500000,190289,0.6234,41511897,"BX","Freddie","2016-08-01"],["The Blvd at Frisco Square","Frisco","TX",282,2009,51500000,182624,0.5466,26336481,"BX","Freddie","2017-08-07"],["Tacara at Westover Hills","San Antonio","TX",312,2014,49928000,160026,0.6087,28974000,"BX","Freddie","2015-05-27"],["Olympus Las Colinas","Irving","TX",367,2006,83200000,226703,0.4219,32067242,"BX","Fannie","2016-08-29"],["Davis","Fort Worth","TX",392,2015,89750000,228954,0.4891,40064744,"BX","Freddie","2016-08-10"],["Olympus Midtown","Nashville","TN",170,2010,48000000,282353,0.5225,23256827,"BX","Fannie","2015-12-17"],["The Griff","Nashville","TN",255,2019,83000000,325490,0.5036,41800000,"Olympus","Fannie","2024-12-17"],["Olympus Steelyard","Chandler","AZ",301,2015,69250000,230066,0.6787,44767461,"Olympus","Freddie","2018-05-01"],["Encantada Santa Monica","Albuquerque","NM",280,2013,43200000,154286,0.7755,52500000,"Olympus","Freddie","2014-11-21"],["Olympus San Pedro","Albuquerque","NM",180,2015,32000000,177778,0.7594,22235856,"Olympus","Freddie","2016-09-07"],["Vive","Chandler","AZ",194,2015,41500000,213918,0.651,24870449,"Olympus","Freddie","2016-11-16"],["Legends at White Oak","Ooltewah","TN",312,2015,41800000,133974,0.75,28641255,"Olympus","Fannie","2016-09-16"],["Village at Apison Pike","Ooltewah","TN",248,2015,59250000,238911,0.65,38512000,"Olympus","Freddie","2021-12-15"],["Cielo","Charlotte","NC",205,2010,68600000,334634,0.4892,33558000,"BX","Fannie","2021-11-23"],["SouthPark Morrison","Charlotte","NC",214,2007,69000000,322430,0.3683,25411000,"BX","Fannie","2021-11-23"],["The Palmer","Charlotte","NC",318,2019,63000000,198113,0.65,40950000,"BX","Fannie","2020-10-08"],["Odyssey Lake","Brunswick","GA",232,2010,18150000,78233,0.7521,25502274,"Olympus","Fannie","2013-12-05"],["Cape House","Jacksonville","FL",480,1999,55075000,114740,0.7534,0,"BX","Fannie","2013-04-03"],["Hawthorne","Jacksonville","FL",239,2013,42000000,175732,0.9143,38400000,"Olympus","Freddie","2018-07-11"],["The Slate","Savannah","GA",272,2018,43750000,160846,0.6611,28925000,"BX","Freddie","2019-05-21"],["Canopy at Citrus Park","Tampa","FL",318,2018,69400000,218239,0.6571,44406400,"BX","Athene Annuity & Life Company","2019-10-16"],["Icon Harbour Island","Tampa","FL",340,2017,131500000,386765,0.616,81000000,"Olympus","NYL","2019-11-08"],["The Enclave","Brunswick","GA",192,2019,29500000,153646,0.661,19500000,"Olympus","Fannie","2020-04-14"],["Vintage at Destin","Destin","FL",282,2020,86450000,306560,0.6594,57005000,"Olympus","Fannie","2021-06-01"],["Town Lantana","Lantana","FL",360,2020,116200000,322778,0.4329,50303000,"BX","Fannie","2021-09-21"],["Capital Crest at Godley Station","Savannah","GA",203,2017,45000000,221675,0.6591,29658000,"Olympus","Fannie","2023-04-19"],["Carrington Square","Pooler","GA",288,2007,59500000,206597,0.4777,34784381,"MLG","Freddie","2017-04-20"],["Olympus Preserve Town Center","Jacksonville","FL",370,2021,97500000,263514,0.65,63375000,"Olympus","Freddie","2023-07-13"],["Alleia","Savannah","GA",328,2021,76500000,233232,0.6383,48827000,"Olympus","Fannie","2023-09-26"],["Olympus Fenwick","Savannah","GA",448,2007,85500000,190848,0.6531,55842000,"MLG","Fannie","2016-10-06"],["Primrose at Santa Rosa Beach","Santa Rosa Beach","FL",288,2022,83520000,290000,0.6565,54827000,"Olympus","Fannie","2023-10-27"],["Broadstone Gilbert Heritage","Gilbert","AZ",256,2018,60750000,237305,0.6449,39179000,"BX","Fannie","2019-02-07"],["Capitol Flats","Santa Fe","NM",139,2020,43150000,310432,0.6613,28535000,"Olympus","Fannie","2021-08-17"],["Broadstone Northpoint","Albuquerque","NM",226,2018,48500000,214602,0.6567,31850000,"Olympus","Freddie","2019-07-02"],["Markana","Albuquerque","NM",232,2018,54000000,232759,0.6571,35483000,"Olympus","Freddie","2020-11-04"],["Mountain Trail","Flagstaff","AZ",160,2017,44250000,276562,0.65,28762000,"Olympus","Fannie","2020-12-29"],["Broadstone Rodeo","Santa Fe","NM",188,2020,54000000,287234,0.6541,35322000,"Olympus","Fannie","2021-03-04"],["Reserve at Markana","Albuquerque","NM",135,2021,38000000,281481,0.65,24700000,"Olympus","Freddie","2021-06-28"],["Encore Tessera","Phoenix","AZ",240,2020,70000000,291667,0.5238,36664000,"BX","Fannie","2021-05-04"],["Sonoma Palms","Las Cruces","NM",192,2014,32000000,166667,0.65,20800000,"Olympus","Freddie","2021-09-02"],["Broadstone Highlands North","Albuquerque","NM",92,2021,35500000,385870,0.65,23075000,"Olympus","Everlake Life Insurance Company","2022-02-16"],["Markana de Santa Fe","Albuquerque","NM",180,2022,65100000,361667,0.6439,41920000,"Olympus","Freddie","2022-09-07"],["Trailside Apartments","Flagstaff","AZ",111,2020,35500000,319820,0.633,22471000,"Olympus","Fannie","2023-08-17"],["Aiya","Gilbert","AZ",360,2022,112000000,311111,0.5701,63849000,"Olympus","Freddie","2023-09-12"],["Olympus Chandler at the Park","Chandler","AZ",291,2023,94500000,324742,0.55,51975000,"Olympus","Freddie","2024-03-08"],["The Plaza Taos","Chandler","AZ",164,2023,55250000,336890,0.5822,32164000,"Olympus","Fannie","2024-05-16"],["Elevation Plaza Del Rio","Peoria","AZ",333,2019,90200000,270871,0.5116,56619000,"BX","Fannie","2019-04-01"],["The Heights at McArthur Park","Fayettville","NC",288,2009,61750000,214410,0.6142,37925000,"Olympus","Fannie","2022-03-31"],["Stone Gables","Raeford","NC",192,2013,41900000,218229,0.6552,27454000,"Olympus","Fannie","2022-07-27"],["Olympus at Jack Britt","Fayettville","NC",252,2014,56700000,225000,0.5952,33750000,"Olympus","Fannie","2023-03-22"],["930 Central Flats","St. Petersburg","FL",218,2019,81000000,371560,0.65,52314399,"Olympus","Fannie","2024-10-24"],["Fifteen","Miami","FL",132,2024,45900000,347727,0.5011,23000000,"Olympus","Freddie","2025-07-29"],["Arroyo Verde","Tucson","AZ",156,2024,37500000,240385,0.5,18750000,"Olympus","Freddie","2025-05-29"],["Markana Latitude","Albuquerque","NM",240,2024,70000000,291667,0.5,35000000,"Olympus","Freddie","2025-06-05"],["Broadstone Corsair","San Diego","CA",360,2015,136500000,379167,0.65,90000000,"Artemis","Freddie","2017-09-12"],["Fusion","Irvine","CA",280,2018,118500000,423214,0.6188,81427000,"Pacific Life","Fannie","2018-11-07"],["The Residences at Escaya","Chula Vista","CA",272,2019,122500000,450368,0.5,61250000,"Olympus","Freddie","2022-11-14"],["Angelene Apartments","West Hollywood","CA",179,2016,112500000,628492,0.5747,64650000,"Olympus","Freddie","2023-03-14"],["Olympus at Daybreak","South Jordan","UT",315,2010,69125000,219444,0.7118,46670621,"Olympus","Freddie","2018-02-28"],["Promenade at the District","South Jordan","UT",170,2012,41000000,241176,0.761,30274395,"Olympus","Freddie","2019-07-18"],["Terrameer","Herriman","UT",174,2014,80000000,459770,0.7,56000000,"Olympus","LendingOne","2021-11-30"],["Granite 550","Casper","WY",228,2017,39650000,173904,0.6557,26000000,"Olympus","Freddie","2020-05-15"],["Preserve at Greenway Park","Casper","WY",368,2011,66000000,179348,0.65,42900000,"Olympus","Fannie","2022-04-27"],["Rocket Pointe","Durango","CO",194,2019,79500000,409794,0.6497,51654000,"Olympus","Freddie","2021-12-16"],["The Lock at Flatiron","Broomfield","CO",254,2024,84000000,330709,0.5857,49200000,"Olympus","M&T","2025-06-11"],["Olympus at Ten Mile (12 Oaks at Ten Mile)","Merdian","ID",106,2021,38500000,363208,0.6494,25000000,"Olympus","Fidelity & Guaranty Life Insurance Company","2021-12-22"],["Cedar Park","Twin Falls","ID",112,2020,27500000,245536,0.5479,15068000,"Olympus","Fannie","2022-04-14"],["Canyon Falls","Twin Falls","ID",80,2019,20500000,256250,0.5367,11002000,"Olympus","Fannie","2022-04-14"],["University Commons","Williston","ND",218,2015,23600000,108257,0.5,11800000,"Olympus","Freddie","2025-05-21"],["Regency Apartments","Williston","ND",144,2015,15400000,106944,0.5,7700000,"Olympus","Freddie","2025-05-21"],["Coronado on Briarwood","Midland","TX",384,2020,76000000,197917,0.5558,42240000,"DST","","2025-11-07"],["Tradewinds Apartments","Midland","TX",214,2014,34250000,160047,0.5609,19021000,"DST","Fannie","2025-09-30"],["75 West","Dallas","TX",490,1999,115250000,235204,0.7809,90000000,"BX","Ares","2021-12-14"]];
+
+// TL = Loan Detail
+const TL=[["Tacara at Westover Hills","Freddie",28974000,28974000,"1.91% + SOFR",true,"2032-08-01",84,84,"Yield Maintenance"],["Olympus Midtown","Fannie",25078000,23256827,"4.47%",false,"2026-01-01",120,72,"Yield Maintenance"],["Olympus 7th Street","Fannie",25475000,23180486,"4.50%",false,"2026-02-01",120,60,"Yield Maintenance"],["Davis","Freddie",43900000,40064744,"3.83%",false,"2027-09-01",132,60,"Yield Maintenance"],["Broadstone Gilbert Heritage","Fannie",39179000,39179000,"3.96%",false,"2026-03-01",84,84,"Yield Maintenance"],["Olympus Los Colinas","Fannie",35100000,32067242,"3.77%",false,"2026-09-01",120,60,"Yield Maintenance"],["The Slate","Freddie",28925000,28925000,"3.59%",false,"2026-09-01",84,84,"Yield Maintenance"],["Olympus San Pedro","Freddie",24300000,22235856,"3.88%",false,"2026-10-01",120,60,"Yield Maintenance"],["Legends at White Oak","Fannie",31350000,28641255,"3.77%",false,"2026-10-01",120,60,"Yield Maintenance"],["Olympus Carrington","Freddie",28425000,26494123,"4.32%",false,"2027-05-01",120,60,"Yield Maintenance"],["Olympus Carrington (2nd)","Freddie",8513000,8290257,"7.32%",false,"2027-05-01",45,0,"Yield Maintenance"],["Olympus Blvd","Freddie",28150000,26336481,"4.04%",false,"2027-09-01",120,60,"Yield Maintenance"],["Olympus at Daybreak","Freddie",49200000,46670621,"4.23%",false,"2028-03-01",120,60,"Yield Maintenance"],["Olympus Steelyard","Freddie",47000000,44767461,"4.33%",false,"2028-05-01",120,60,"Yield Maintenance"],["Sedona Ranch","Freddie",23809000,22693078,"4.41%",false,"2028-06-01",120,60,"Yield Maintenance"],["Sundance Creek","Freddie",27471000,26183441,"4.41%",false,"2028-06-01",120,60,"Yield Maintenance"],["Olympus Willow Park","Fannie",30714000,30425101,"4.45%",false,"2028-08-01",120,84,"Yield Maintenance"],["Olympus Grand Crossing","Freddie",37232000,35691390,"4.55%",false,"2028-09-01",120,60,"Yield Maintenance"],["Alexan Auburn Lakes","Freddie",24278000,24278000,"4.09%",false,"2028-09-01",120,120,"Yield Maintenance"],["Anatole on Briarwood","Freddie",21750000,20866822,"4.45%",false,"2028-10-01",120,60,"Yield Maintenance"],["Broadstone Sierra Pines","Fannie",29537000,29462666,"4.76%",false,"2028-12-01",120,84,"Yield Maintenance"],["Icon Harbour Island","NYL",81000000,81000000,"3.26%",false,"2026-11-10",84,84,"Yield Maintenance"],["Odyssey Lake","Fannie",25800000,25502274,"4.06%",false,"2029-06-01",120,72,"Yield Maintenance"],["Broadstone Northpoint","Freddie",31850000,31850000,"3.97%",false,"2029-08-01",120,120,"Yield Maintenance"],["Promenade at the District","Freddie",31199000,30274395,"3.71%",false,"2029-08-01",120,60,"Yield Maintenance"],["Olympus Woodbridge","Freddie",45200000,41511897,"3.87%",false,"2026-12-01",120,60,"Yield Maintenance"],["Elevation Plaza Del Rio","Fannie",46150000,46150000,"3.28%",false,"2029-09-10",120,120,"Yield Maintenance"],["Elevation Plaza Del Rio (2nd)","Fannie",10469000,10469000,"7.63%",false,"2029-10-01",62,62,"Yield Maintenance"],["Canopy at Citrus Park","Athene Annuity & Life Company",45600000,44406400,"3.40%",false,"2029-11-01",120,60,"Yield Maintenance"],["Vive","Freddie",27017000,24870449,"4.04%",false,"2026-12-01",120,60,"Yield Maintenance"],["Carrington Oaks","Freddie",31970000,31970000,"3.62%",false,"2030-01-01",120,120,"Yield Maintenance"],["Carrington Oaks (2nd)","Freddie",7963000,7963000,"6.35%",false,"2030-01-01",62,62,"Yield Maintenance"],["The Enclave","Fannie",19500000,19500000,"3.01%",false,"2027-05-01",84,84,"Yield Maintenance"],["Granite 550","Freddie",26000000,26000000,"3.30%",false,"2030-06-01",120,120,"Yield Maintenance"],["930 Central Flats","Fannie",37562000,37226399,"2.79%",false,"2030-08-01",120,60,"Yield Maintenance"],["930 Central Flats (2nd)","Fannie",15088000,15088000,"7.09%",false,"2030-08-01",70,70,"Yield Maintenance"],["Fusion","Fannie",73326000,73326000,"2.42%",false,"2030-10-01",120,96,"Yield Maintenance"],["Markana","Freddie",35483000,35483000,"2.79%",false,"2027-12-01",84,84,"Yield Maintenance"],["Mountain Trail","Fannie",28762000,28762000,"2.59%",false,"2028-01-01",84,84,"Yield Maintenance"],["Broadstone Rodeo","Fannie",35322000,35322000,"3.12%",false,"2028-04-01",84,84,"Yield Maintenance"],["The Palmer","Fannie",40950000,40950000,"1.96%+SOFR",true,"2031-06-01",120,120,"Yield Maintenance"],["Vintage Destin","Fannie",57005000,57005000,"2.97%",false,"2028-06-01",84,84,"Yield Maintenance"],["Reserve at Markana","Freddie",24700000,24700000,"3.17%",false,"2028-07-01",84,84,"Yield Maintenance"],["Grand Mason","Freddie",27300000,27300000,"2.85%",false,"2028-08-01",84,84,"Yield Maintenance"],["Capital Flats","Fannie",28535000,28535000,"2.92%",false,"2028-09-01",84,84,"Yield Maintenance"],["Sonoma Palms","Freddie",20800000,20800000,"2.65%",false,"2028-10-01",84,84,"Yield Maintenance"],["Falcon Landing","Freddie",47353000,47353000,"2.70%",false,"2028-10-01",84,84,"Yield Maintenance"],["Hawthorne","Freddie",38400000,38400000,"3.09%",false,"2028-12-01",84,84,"Yield Maintenance"],["Terrameer","LendingOne",56000000,56000000,"3.45%",false,"2026-12-01",60,60,"Yield Maintenance"],["75 West","Ares",90000000,90000000,"2.25%+SOFR",true,"2027-02-09",60,60,"Yield Maintenance"],["Village Apison Pike","Freddie",38512000,38512000,"3.09%",false,"2029-01-01",84,84,"Yield Maintenance"],["Rocket Pointe","Freddie",51654000,51654000,"3.03%",false,"2029-01-01",84,84,"Yield Maintenance"],["12 Oak","Fidelity & Guaranty Life Insurance Company",25000000,25000000,"3.25%",false,"2027-01-01",60,60,"Yield Maintenance"],["Broadstone Highlands North","Everlake Life Insurance Company",23075000,23075000,"3.55%",false,"2032-03-01",120,120,"Yield Maintenance"],["Fusion (2nd)","Fannie",8101000,8101000,"5.81%",false,"2030-10-01",102,78,"Yield Maintenance"],["King's Quarter at Jack Britt","Fannie",33750000,33750000,"3.10%",false,"2029-04-01",84,48,"Yield Maintenance"],["The Heights at McArthur Park","Fannie",37925000,37925000,"3.71%",false,"2029-04-01",84,84,"Yield Maintenance"],["Canyon Falls","Fannie",11002000,11002000,"3.89%",false,"2029-05-01",84,84,"Yield Maintenance"],["Cedar Park","Fannie",15068000,15068000,"3.89%",false,"2029-05-01",84,84,"Yield Maintenance"],["Preserve at Greenway Park","Fannie",42900000,42900000,"3.69%",false,"2029-05-01",84,84,"Yeild Maintenance"],["Creekside Hudson Oaks","Fannie",49700000,49700000,"3.94%",false,"2032-07-01",120,120,"Yeild Maintenance"],["Parkside at Memorial","Freddie",57369000,57369000,"4.63%",false,"2032-07-01",120,120,"Yeild Maintenance"],["Cape House","Fannie",108926981,0,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["Cielo","Fannie",33558000,33558000,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["Encore Tessera","Fannie",36664000,36664000,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["FiveTwo at Highlands","Fannie",53747000,53747000,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["SouthPark Morrison","Fannie",25411000,25411000,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["Town Lantana","Fannie",50303000,50303000,"Combination of 4.79% Fixed &/or 30-Day Avg. SOFR+2.02%",true,"2032-08-01",120,120,"Yield Maintenance"],["Stone Gables","Fannie",27454000,27454000,"4.75%",false,"2029-08-01",84,84,"Yeild Maintenance"],["Markana de Santa Fe","Freddie",41920000,41920000,"4.66%",false,"2032-10-01",120,120,"Yeild Maintenance"],["Residences at Escaya","Freddie",61250000,61250000,"5.08%",false,"2032-12-01",120,120,"Yeild Maintenance"],["Olympus Waterford","Fannie",25177000,25177000,"5.87%",false,"2033-01-01",120,120,"Yield Maintenance"],["Olympus Stone Glen","Fannie",23266000,23266000,"5.87%",false,"2033-02-01",120,120,"Yield Maintenance"],["Olympus Town Center","Fannie",34822000,34822000,"5.87%",false,"2033-02-01",120,120,"Yield Maintenance"],["Angelene Apartments","Freddie",64650000,64650000,"5.05%",false,"2033-04-01",120,120,"Yield Maintenance"],["Capital Crest at Godley Station","Fannie",29658000,29658000,"5.27%",false,"2033-05-01",120,120,"Yield Maintenance"],["Presidium Town Center","Freddie",63375000,63375000,"5.14%",false,"2033-08-01",120,120,"Yield Maintenance"],["Trailside","Fannie",22471000,22471000,"5.42%",false,"2033-09-01",120,120,"Yield Maintenance"],["Olympus Fenwick (Recap Financing)","Fannie",55842000,55842000,"5.70%",false,"2033-09-01",120,120,"Yield Maintenance"],["Aiya","Freddie",63849000,63849000,"5.74%",false,"2034-10-01",132,132,"Yield Maintenance"],["Alleia","Fannie",48827000,48827000,"5.46%",false,"2033-10-01",120,120,"Yield Maintenance"],["Primrose at Santa Rosa Beach","Fannie",54827000,54827000,"5.80%",false,"2033-11-01",120,120,"Yield Maintenance"],["Alta Chandler at the Park","Freddie",51975000,51975000,"5.51%",false,"2032-04-01",96,96,"Yield Maintenance"],["The Plaza Taos","Fannie",32164000,32164000,"6.04%",false,"2031-06-01",84,84,"Yield Maintenance"],["Olympus Corsair","Freddie",90000000,90000000,"5.70%",false,"2029-09-18",60,60,"Yield Maintenance"],["Encantada Santa Monica","Freddie",52500000,52500000,"5.83%",false,"2029-11-01",60,60,"Yield Maintenance"],["The Griff","Fannie",41800000,41800000,"2.73%",false,"2030-07-01",120,120,"Yield Maintenance"],["Regency","Freddie",7700000,7700000,"5.23%",false,"2030-06-01",60,60,""],["University Commons","Freddie",11800000,11800000,"5.23%",false,"2030-06-01",60,60,""],["The Place at Arroyo Verde","Freddie",18750000,18750000,"5.29%",false,"2030-06-01",60,60,"Yield Maintenance"],["Markana Latitude","Freddie",35000000,35000000,"4.91%",false,"2031-07-01",72,72,"Yield Maintenance"],["Lock at Flatirons","M&T",49200000,49200000,"165+SOFR",true,"2027-06-11",48,48,""],["Fifteen","Freddie",23000000,23000000,"4.99%",false,"2030-08-01",60,60,""],["Tradewinds","Fannie",19021000,19021000,"4.95%",false,"2033-11-01",84,84,"Yield Maintenance"],["Coronado on Briarwood","",42240000,42240000,"5.05%",false,"2033-12-01",84,84,"Yield Maintenance"],["Redstone at SanTan","",42000000,0,"4.92%",false,"2029-04-10",180,48,"Yield Maintenance"],["Vistara at SanTan","",48129000,0,"4.09%",false,"2028-10-01",132,60,"Yield Maintenance"],["Vistara at SanTan (2nd)","",14363000,0,"6.11%",false,"2028-10-01",66,66,"Yield Maintenance"],["Mirador at River City","",23250000,0,"3.76%",false,"2024-11-01",120,60,"Yield Maintenance"],["Stovall at River City","",23250000,0,"3.75%",false,"2024-11-01",120,48,"Yield Maintenance"],["Bungalows at Lakin Park","",0,0,"N/A",false,"",0,0,""],["Allaso Peak","",0,0,"N/A",false,"",0,0,""],["Terra Apartments","",0,0,"N/A",false,"",0,0,""],["Avion Apartments","",0,0,"N/A",false,"",0,0,""],["Trailheads","",0,0,"N/A",false,"",0,0,""],["Desert Commons West","",0,0,"N/A",false,"",0,0,""]];
+
+// TS = Disposition History
+const TS=[["Northridge","Arlington","TX",126,2700000,4646957,21429,3.11,0.205,"2004-07-01","2007-12-18"],["Park Row East","Arlington","TX",205,5150000,6619439,25122,3.45,0.4021,"2003-10-01","2007-12-10"],["Collins Pointe","Arlington","TX",476,12300000,17254638,25840,8.62,1.072,"2005-06-03","2008-01-15"],["Copperfield","Fort Worth","TX",323,7732500,12608360.85,23940,4.0,0.3535,"2006-05-15","2011-01-18"],["Trails of Sanger","Sanger","TX",208,4900000,9609467,23558,6.09,2.2199,"2010-08-13","2012-02-28"],["Quail Landing","Oklamhoma City","OK",216,15800000,21450513,73148,1.93,0.497,"2011-04-14","2012-12-27"],["Mill Valley","Fort Worth","TX",312,7250000,9969281.2,23237,2.04,0.4185,"2010-11-23","2013-08-26"],["Promenade at Champions Forest","Houston","TX",404,24910000,37558444,61658,2.4,0.5973,"2011-08-26","2013-10-17"],["Riverchase","Tulsa","OK",432,14850000,20480293,34375,2.28,0.142,"2007-08-31","2014-07-16"],["Villas at LeBlanc Park","Fort Worth","TX",168,6000000,11261292,35714,4.84,0.379,"2008-12-31","2014-07-01"],["Preserve at Port Royal","Port Royal","SC",400,31250000,38000000,78125,1.76,0.2292,"2012-04-01","2015-08-01"],["The Overlook","Antioch","TN",452,26150000,51400000,57854,3.96,0.3146,"2010-05-01","2016-04-05"],["Crossroads","Phoenix","AZ",316,9850000,25200000,31171,5.51,0.3873,"2009-11-03","2016-08-30"],["Skyline","Dallas","TX",318,7500000,16000000,23585,4.17,0.1702,"2004-07-01","2016-09-15"],["Rancho Mirage","Irving","TX",310,19000000,41900000,61290,5.23,0.323,"2009-05-20","2017-01-31"],["Arborstone","Dallas","TX",536,13800000,36000000,25746,5.73,0.2272,"2006-08-30","2017-06-29"],["Southport","Tulsa","OK",240,10125000,13000000,42188,2.48,0.1167,"2007-08-01","2017-07-11"],["4343 at the Parkway","Dallas","TX",240,20650000,33750000,86042,2.94,0.3526,"2013-03-27","2017-11-09"],["Mandalay at Shadowlake","Houston","TX",294,17880000,31175000,60816,4.01,0.3781,"2012-02-29","2018-07-06"],["Kenwood Club at the Park","Katy","TX",320,28000000,41500000,87500,2.65,0.3258,"2014-10-29","2018-07-20"],["Westchase Forest","Houston","TX",400,23200000,45000000,58000,4.68,0.2367,"2009-10-21","2018-08-24"],["Presidio at Northeast Heights","Albuquerque","NM",200,21050000,29000000,105250,1.77,0.272,"2016-01-29","2018-08-31"],["The Woodlands","Tyler","TX",256,14600000,21350000,57031,2.33,0.2925,"2014-07-01","2018-09-17"],["Legends at Ridgeview Ranch","Plano","TX",480,59350000,84500000,123646,2.6,0.2822,"2014-10-15","2018-10-31"],["Sandshell at Fossil Creek","Fort Worth","TX",252,14825000,26800000,58829,3.02,0.3274,"2013-12-06","2018-11-15"],["Steeplechase","Knoxsville","TN",450,26250000,39500000,58333,1.87,0.1534,"2014-01-15","2018-12-28"],["Elevation Plaza del Rio (Development portion only)","Phoenix","AZ",333,46638262,69900000,140055,1.68,0.3553,"2018-01-01","2019-04-01"],["Tradewinds at Willowbrook","Houston","TX",374,31200000,46000000,83422,2.97,0.2493,"2012-10-17","2019-05-01"],["Promenade Jersey Village","Houston","TX",596,46500000,68000000,78020,2.65,0.2282,"2014-06-27","2019-07-01"],["1400 Chestnut (Development)","Chattanooga","TN",200,33036821,42200000,165184,1.81,0.2517,"2016-09-01","2019-09-10"],["Somerset Park","Tulsa","OK",424,17457000,27000000,41172,3.14,0.1829,"2008-06-30","2019-10-23"],["Olympus Chenal Valley","Little Rock","AR",216,18600000,25500000,86111,1.29,0.1148,"2017-06-01","2019-10-31"],["Sycamore Farms","Oklahoma City","OK",398,29000000,44000000,72864,4.63,0.18,"2008-01-15","2020-02-28"],["Olympus on Main (Development)","Carrollton","TX",352,47199971,61000000,134091,1.5,0.197,"2017-06-01","2020-04-06"],["Walden at Chatham Center","Savannah","GA",236,26000000,40000000,110169,3,0.2059,"2012-05-01","2020-09-29"],["Cactus Forty-2","Phoenix","AZ",200,36000000,56050000,180000,2.55,0.1875,"2015-06-09","2021-04-29"],["Olympus at Ross","Dallas","TX",368,68500000,75500000,186141,1.13,0.035,"2015-10-30","2021-07-13"],["Elevation","Chandler","AZ",163,28700000,56125000,176074,3.46,0.2499,"2015-09-02","2021-07-22"],["Olympus on Broadway (Development)","Carrollton","TX",390,19368749,34323794,49663,1.77,0.3571,"2018-12-01","2021-07-30"],["The Ranch at Shadow Lake","Houston","TX",624,65750000,101500000,105369,2.68,0.1838,"2015-05-22","2021-12-01"],["Broadstone Solaire","Albuquerque","NM",249,27050000,68500000,108635,5.59,0.5261,"2017-08-30","2021-12-07"],["Union at Carrollton (Recap)","Carrollton","TX",311,38500000,61000000,123794,null,null,"2014-12-08","2021-12-23"],["Tacara at Westover Hills (Recap)","San Antonio","TX",312,38500000,49928000,123397,null,null,"2015-05-27","2021-12-15"],["Olympus Midtown (Recap)","Nashville","TN",170,37400000,48000000,220000,null,null,"2015-12-17","2021-12-23"],["Olympus 7th Street (Recap)","Fort Worth","TX",189,32900000,41500000,174074,null,null,"2016-01-14","2021-12-23"],["Olympus Woodbridge (Recap)","Sachse","TX",381,56500000,72500000,148294,null,null,"2016-08-01","2021-12-15"],["The Blvd at Frisco Square (Recap)","Frisco","TX",282,40985000,51500000,145337,null,null,"2017-08-07","2021-12-15"],["The Davis (Recap)","Dallas","TX",392,61400000,89750000,156633,null,null,"2016-08-10","2022-04-07"],["Olympus Las Colinas (Recap)","Dallas","TX",367,53000000,83200000,144414,null,null,"2016-08-29","2022-04-07"],["Vintage Station North (Development)","Mount Juliet","TN",220,52000000,81383000,236364,3.47,0.7728,"2019-05-17","2022-12-08"],["Echo at Katy Ranch","Katy","TX",260,35100000,55000000,135000,2.01,0.2284,"2018-12-12","2022-05-18"],["The Mosaic","Dallas","TX",440,79000000,111000000,179545,2.5,0.2036,"2014-11-19","2022-07-19"],["Fusion (Recap)","Irvine","CA",280,118500000,155000000,423214,1.5,0.1165,"2018-11-07","2022-10-13"],["Olympus Waterford (Recap)","Keller","TX",187,32650000,47000000,174599,2.78,0.1961,"2016-12-14","2022-12-15"],["Olympus Stone Glen (Recap)","Keller","TX",216,25800000,42500000,119444,2.78,0.1961,"2017-02-17","2023-01-12"],["Olympus Town Center (Recap)","Keller","TX",276,41650000,61000000,150906,2.78,0.1961,"2017-02-17","2023-01-12"],["Olympus Carrington  (Recap)","Pooler","GA",288,37900000,59500000,131597,3.08,0.2177,"2017-04-20","2023-06-29"],["Olympus Hillwood","Murfreesboro","TN",354,46500000,83500000,131356,4.04,0.2361,"2016-03-21","2023-07-27"],["Olympus Falcon Landing (Recap)","Katy","TX",386,72100000,82000000,186788,null,null,"2021-08-27","2023-08-01"],["Wimberly at Deerwood","Jacksonville","FL",322,43500000,64650000,135093,2.83,0.1617,"2015-09-09","2023-08-23"],["Olympus Fenwick (Recap)","Savannah","GA",448,55500000,85500000,123884,3.01,0.193,"2016-10-06","2023-08-31"],["Olympus at Team Ranch","Benbrook","TX",248,35400000,50500000,142742,1.94,0.1647,"2019-05-23","2023-11-09"],["Elevation at the Village (Development)","Gilbert","AZ",214,47214066,66500000,220626,1.8,0.2417,"2021-02-05","2023-12-15"],["Ocio Plaza del Rio (Recap)","Peoria","AZ",333,69900000,90200000,209910,2.05,0.1805,"2019-04-01","2024-07-11"],["Union at Carrollton","Carrollton","TX",311,61000000,62000000,196141,2.42,0.3239,"2021-12-23","2024-08-30"],["Olympus Encantada - Santa Monica (Recap)","Albuquerque","NM",280,43200000,70000000,154286,4.71,0.2397,"2014-11-21","2024-10-31"],["Odyssey Lake (Recap)","Brunswick","GA",232,18150000,40000000,78233,6.17,0.3306,"2013-12-05","2024-11-01"],["Mirador at River City","Jacksonville","FL",276,31000000,45000000,112319,2.26,0.1345,"2014-10-31","2024-11-25"],["Stovall at River City","Jacksonville","FL",276,31000000,45000000,112319,2.26,0.1345,"2014-10-31","2024-11-25"]];
+
+// ============================================================
+// SCROLL REVEAL
+// ============================================================
+var obs=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting){e.target.classList.add('visible');obs.unobserve(e.target)}})},{threshold:.1,rootMargin:'0px 0px -40px 0px'});
+document.querySelectorAll('.reveal').forEach(function(el){obs.observe(el)});
+
+// ============================================================
+// HELPERS
+// ============================================================
+var fM=function(v){return v>=1e9?'$'+(v/1e9).toFixed(1)+'B':'$'+Math.round(v/1e6)+'M'};
+var fK=function(v){return '$'+Math.round(v/1000)+'K'};
+var fP=function(v){return (v*100).toFixed(1)+'%'};
+var fN=function(v){return v.toLocaleString()};
+var f$=function(v){return '$'+v.toLocaleString()};
+var K=D.kpi;
+
+// ============================================================
+// HERO METRICS
+// ============================================================
+document.getElementById('heroMetrics').innerHTML=[
+  {l:'Total AUM',v:'$9.2',u:'B',m:'135 active assets across 17 states'},
+  {l:'Total Units',v:'36,328',u:'',m:'Avg 269 units per property'},
+  {l:'Avg Exit IRR',v:'31.1',u:'%',c:'green',m:'3.13x avg equity multiple'},
+  {l:'Lifetime Deployed',v:'$11.5',u:'B',c:'gold',m:'204 transactions since 2003'},
+].map(function(h){return '<div class="hm"><div class="hm-label">'+h.l+'</div><div class="hm-val'+(h.c?' '+h.c:'')+'">'+h.v+'<span class="unit">'+h.u+'</span></div><div class="hm-sub">'+h.m+'</div></div>'}).join('');
+
+// ============================================================
+// KPI STRIP
+// ============================================================
+document.getElementById('kpis').innerHTML=[
+  {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
+  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
+  {l:'Debt Outstanding',v:fM(K.total_debt),m:'<strong>'+K.loan_count+'</strong> active loans'},
+  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
+].map(function(k){return '<div class="kpi"><div class="kpi-label">'+k.l+'</div><div class="kpi-val'+(k.c?' '+k.c:'')+'">'+k.v+'</div><div class="kpi-meta">'+k.m+'</div></div>'}).join('');
+
+// ============================================================
+// CHART GLOBALS
+// ============================================================
+Chart.defaults.color='#524F48';
+Chart.defaults.font.family="'Figtree',sans-serif";
+Chart.defaults.font.size=11;
+Chart.defaults.font.weight=400;
+Chart.defaults.plugins.legend.display=false;
+var GR={color:'rgba(201,162,77,.04)',drawBorder:false},NG={display:false};
+var TT={backgroundColor:'rgba(4,6,12,.94)',titleColor:'#EDE8DF',bodyColor:'#8E8A80',borderColor:'rgba(201,162,77,.15)',borderWidth:1,padding:{x:14,y:10},cornerRadius:10,titleFont:{weight:'700',size:12},bodyFont:{size:11},displayColors:false};
+var gold='#C9A24D',gold2='rgba(201,162,77,.25)',green='#40D89A',sky='#5A9CF5',red='#D9534F',violet='#8B7FF5',teal='#3ECCC2',amber='#D99E40',rose='#D96B8A';
+var P=[gold,'#DDB960',sky,green,teal,amber,violet,rose,red,'#98D65C','#5CE0D6','#B88AFA'];
+
+// ============================================================
+// CHARTS
+// ============================================================
+
+// Acquisition Bar+Line
+new Chart(document.getElementById('cAcq'),{type:'bar',data:{labels:D.acq.labels,datasets:[
+  {label:'Volume ($M)',data:D.acq.volume,backgroundColor:gold2,borderColor:gold,borderWidth:1,borderRadius:3,yAxisID:'y',barPercentage:.68,categoryPercentage:.8,borderSkipped:false},
+  {label:'Deals',data:D.acq.counts,type:'line',borderColor:teal,backgroundColor:'transparent',pointRadius:3,pointBackgroundColor:teal,tension:.35,yAxisID:'y1',borderWidth:2}
+]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:7,padding:14,font:{size:10,weight:'600'},usePointStyle:true,pointStyle:'circle',color:'#8E8A80'}},tooltip:{...TT,callbacks:{label:function(c){return c.dataset.label==='Volume ($M)'?'  $'+c.raw+'M':'  '+c.raw+' deals'}}}},scales:{y:{position:'left',grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{stepSize:5,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+
+// Top 5 Deals
+document.getElementById('topDeals').innerHTML=D.top5.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');
+
+// PPU Trend
+new Chart(document.getElementById('cPPU'),{type:'line',data:{labels:D.ppu.labels,datasets:[{data:D.ppu.data,borderColor:gold,backgroundColor:function(ctx){var g=ctx.chart.ctx.createLinearGradient(0,0,0,260);g.addColorStop(0,'rgba(201,162,77,.15)');g.addColorStop(1,'rgba(201,162,77,0)');return g},fill:true,tension:.4,pointRadius:3,pointBackgroundColor:gold,pointBorderColor:'transparent',borderWidth:2.5,pointHoverRadius:7,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:gold,pointHoverBorderWidth:3}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+fK(c.raw)+' per unit'}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+Math.round(v/1000)+'K'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+
+// Geographic Choropleth Map (D3 + TopoJSON)
+(function(){
+  var su={};
+  D.states.forEach(function(r){ su[r[0]]={units:r[2],assets:r[1],vol:r[3]}; });
+  var vals=D.states.map(function(r){return r[2];});
+  var maxU=vals.length?Math.max.apply(null,vals):1;
+  var tt=document.getElementById('geoTooltip');
+
+  var FIPS={
+    '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
+    '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
+    '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
+    '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
+    '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
+    '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
+    '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
+    '55':'WI','56':'WY'
+  };
+
+  function goldColor(intensity){
+    var a=intensity>0?(0.15+intensity*0.85).toFixed(2):'0.05';
+    return 'rgba(201,162,77,'+a+')';
+  }
+
+  fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+    .then(function(r){return r.json();})
+    .then(function(us){
+      var container=document.getElementById('geoMap');
+      var W=container.offsetWidth||520;
+      var H=container.offsetHeight||230;
+      var features=topojson.feature(us,us.objects.states);
+      var projection=d3.geoAlbersUsa().fitSize([W,H],features);
+      var pathGen=d3.geoPath().projection(projection);
+
+      var svg=d3.select('#geoMap').append('svg')
+        .attr('viewBox','0 0 '+W+' '+H)
+        .attr('preserveAspectRatio','xMidYMid meet');
+
+      svg.append('g').selectAll('path')
+        .data(features.features)
+        .join('path')
+          .attr('d',pathGen)
+          .attr('fill',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info||!info.units)return 'rgba(255,255,255,0.04)';
+            return goldColor(Math.pow(info.units/maxU,0.5));
+          })
+          .attr('stroke','rgba(201,162,77,0.18)')
+          .attr('stroke-width',0.5)
+          .style('cursor',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            return (abbr&&su[abbr])?'pointer':'default';
+          })
+          .on('mousemove',function(event,feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info)return;
+            tt.innerHTML='<strong style="color:#C9A24D;font-size:12px">'+abbr+'</strong><br>'+
+              fN(info.units)+' units &nbsp;&middot;&nbsp; '+info.assets+' assets<br>'+
+              '<span style="color:#8E8A80">$'+Math.round(info.vol/1e6)+'M total basis</span>';
+            tt.style.display='block';
+            var tw=tt.offsetWidth||180,th=tt.offsetHeight||70;
+            var vw=window.innerWidth,vh=window.innerHeight;
+            var tx=event.clientX+14,ty=event.clientY-10;
+            if(tx+tw>vw-8)tx=event.clientX-tw-14;
+            if(ty+th>vh-8)ty=event.clientY-th-10;
+            if(ty<8)ty=8;
+            tt.style.left=tx+'px';tt.style.top=ty+'px';
+          })
+          .on('mouseleave',function(){tt.style.display='none';});
+
+      // State borders
+      svg.append('path')
+        .datum(topojson.mesh(us,us.objects.states,function(a,b){return a!==b;}))
+        .attr('fill','none')
+        .attr('stroke','rgba(201,162,77,0.12)')
+        .attr('stroke-width',0.6)
+        .attr('d',pathGen);
+    })
+    .catch(function(){
+      document.getElementById('geoMap').innerHTML=
+        '<div style="text-align:center;padding:60px 20px;color:rgba(201,162,77,.4);font-size:12px;">Map unavailable.</div>';
+    });
+})();
+
+// Year Built
+var ybC=['#524F48',sky,teal,gold,green];
+new Chart(document.getElementById('cYB'),{type:'bar',data:{labels:D.yb.labels,datasets:[{data:D.yb.data,backgroundColor:ybC.map(function(c){return c+'44'}),borderColor:ybC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
+
+// State Exposure
+var stC=P;var tSU=D.states.reduce(function(s,r){return s+r[2]},0);
+document.getElementById('stateSection').innerHTML=D.states.map(function(r,i){var pct=((r[2]/tSU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+stC[i%12]+'"></div><div class="stat-name">'+r[0]+'</div></div><div class="stat-right"><div class="stat-sub">'+r[1]+'</div><div class="stat-num">'+fN(r[2])+'</div><div class="stat-sub">'+pct+'%</div></div></div>'}).join('');
+
+// Equity Partners
+var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
+document.getElementById('epSection').innerHTML=D.ep.labels.map(function(n,i){var p=((D.ep.units[i]/tEU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+epC[i%7]+'"></div><div class="stat-name">'+n+'</div></div><div class="stat-right"><div class="stat-sub">'+D.ep.counts[i]+'</div><div class="stat-num">'+fN(D.ep.units[i])+'</div><div class="stat-sub">'+p+'%</div></div></div>'}).join('');
+
+// LTV Buckets
+var lC=[green,sky,gold,amber,red];
+new Chart(document.getElementById('cLTV'),{type:'bar',data:{labels:D.ltv.labels,datasets:[{data:D.ltv.data,backgroundColor:lC.map(function(c){return c+'44'}),borderColor:lC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
+
+// Maturity Schedule
+var mC=D.maturity.labels.map(function(y){var n=+y;return n<=2026?red:n<=2027?amber:gold});
+new Chart(document.getElementById('cMat'),{type:'bar',data:{labels:D.maturity.labels,datasets:[{data:D.maturity.data,backgroundColor:mC.map(function(c){return c+'44'}),borderColor:mC,borderWidth:1.5,borderRadius:4,barPercentage:.6,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  $'+c.raw+'M maturing '+c.label}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10,weight:'600'}},border:{display:false}}}}});
+
+// Lender Doughnut
+new Chart(document.getElementById('cLender'),{type:'doughnut',data:{labels:D.lender.labels,datasets:[{data:D.lender.data,backgroundColor:P.slice(0,D.lender.labels.length),borderWidth:0,hoverOffset:5,spacing:1}]},options:{responsive:true,maintainAspectRatio:false,cutout:'60%',plugins:{legend:{display:true,position:'right',labels:{boxWidth:8,padding:6,font:{size:10,weight:'500'},color:'#8E8A80',usePointStyle:true,pointStyle:'rectRounded'}},tooltip:{...TT,callbacks:{label:function(c){return '  '+c.label+': $'+c.raw+'M ('+D.lender.counts[c.dataIndex]+' loans)'}}}}}});
+
+// Performance Grid
+document.getElementById('perfGrid').innerHTML=[
+  {v:fP(K.avg_irr),l:'Average IRR',c:'green'},
+  {v:K.avg_em+'x',l:'Avg Equity Multiple',c:'green'},
+  {v:fP(K.max_irr),l:'Best IRR',c:'sky'},
+  {v:fM(K.total_sale),l:'Gross Proceeds',c:'gold'},
+].map(function(p){return '<div class="perf-box"><div class="perf-val '+p.c+'">'+p.v+'</div><div class="perf-lbl">'+p.l+'</div></div>'}).join('');
+
+var gains=K.total_sale-K.total_cost_sold;
+document.getElementById('perfBars').innerHTML=
+  '<div class="prog"><div class="prog-head"><div class="prog-label">Total realized gains</div><div class="prog-value" style="color:var(--green)">'+fM(gains)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(gains/K.total_cost_sold*100)).toFixed(0)+'%;background:var(--green);color:var(--green)"></div></div></div>'+
+  '<div class="prog"><div class="prog-head"><div class="prog-label">Active net equity deployed</div><div class="prog-value">'+fM(K.total_equity)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.total_equity/K.total_purchase*100)).toFixed(0)+'%;background:var(--gold);color:var(--gold)"></div></div></div>'+
+  '<div class="prog"><div class="prog-head"><div class="prog-label">Near-term maturities (2026\u201327)</div><div class="prog-value" style="color:var(--red)">'+fM(K.near_term)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.near_term/K.total_debt*100)).toFixed(0)+'%;background:var(--red);color:var(--red)"></div></div></div>';
+
+// IRR Scatter
+var iD=TS.filter(function(r){return r[8]!=null&&r[7]!=null}).map(function(r){return{x:r[7],y:r[8]*100,name:r[0]}});
+new Chart(document.getElementById('cIRR'),{type:'scatter',data:{datasets:[{data:iD,backgroundColor:green+'55',borderColor:green,pointRadius:5.5,pointHoverRadius:9,borderWidth:1.5,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:green,pointHoverBorderWidth:2.5}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{title:function(items){return iD[items[0].dataIndex].name},label:function(c){return '  EM: '+c.raw.x.toFixed(2)+'x  \u00B7  IRR: '+c.raw.y.toFixed(1)+'%'}}}},scales:{x:{title:{display:true,text:'Equity Multiple',color:'#524F48',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v.toFixed(1)+'x'}},border:{display:false}},y:{title:{display:true,text:'IRR %',color:'#524F48',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v+'%'}},border:{display:false}}}}});
+
+// ============================================================
+// TABLE
+// ============================================================
+var tab='portfolio',sC=-1,sD=1,sq='';
+document.querySelectorAll('.tbl-tab').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.tbl-tab').forEach(function(t){t.classList.remove('on')});
+    b.classList.add('on');tab=b.dataset.tab;sC=-1;sD=1;renderTable();
+  });
+});
+
+function renderTable(){
+  sq=document.getElementById('searchBox').value.toLowerCase();
+  var el=document.getElementById('tblScroll'),cnt=document.getElementById('tblCount');
+  if(tab==='portfolio'){
+    var data=TP.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' active owned assets';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Acq Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+(r[11]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+  }else if(tab==='loans'){
+    var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' loans';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td class="r">'+f$(r[2])+'</td><td class="r">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+(r[6]||'\u2014')+'</td><td class="r">'+(r[7]||'\u2014')+'</td><td class="r">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+  }else{
+    var data=TS.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' dispositions';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Price','Sale Price','PPU','EM','IRR','Acq Date','Exit Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+f$(r[4])+'</td><td class="r">'+(r[5]?f$(r[5]):'\u2014')+'</td><td class="r">'+fK(r[6])+'</td><td class="r" style="'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td class="r" style="'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td><td>'+(r[10]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+  }
+}
+function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}
+renderTable();
+</script>
+</body>
+</html>

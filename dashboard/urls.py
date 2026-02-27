@@ -35,4 +35,6 @@ urlpatterns = [
     path('card-transactions/', views.card_transactions_analytics, name='card_transactions_analytics'),
     path('sso/login/', views.sso_login, name='sso_login'),
     path('ai-chat/', views.ai_chat, name='ai_chat'),
+    path('ai-report-pdf/', views.ai_report_pdf, name='ai_report_pdf'),
+    path('acquisitions/', views.acquisitions_dashboard, name='acquisitions_dashboard'),
 ]

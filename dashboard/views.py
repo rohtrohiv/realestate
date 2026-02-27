@@ -5109,21 +5109,21 @@ def _fetch_occupancy_chart_data(filter_clauses, filter_params, columns):
 		
 		# Get chart data grouped by type_not_ready_past_dates, filtered to specific categories
 		make_ready_sql = f"""
-			SELECT 
+			SELECT
 				{type_ident}::text as category,
 				COUNT(*) as cnt
 			FROM {OCCUPANCY_DRILL_VIEW}
 			{where_sql}
 			GROUP BY {type_ident}::text
-			HAVING {type_ident}::text IN %s
+			HAVING {type_ident}::text = ANY(%s)
 			ORDER BY cnt DESC
 		"""
-		
+
 		try:
 			with connection.cursor() as cur:
 				# Add target categories to params
 				params = list(filter_params) if filter_params else []
-				params.append(tuple(target_categories))
+				params.append(list(target_categories))
 				
 				cur.execute(make_ready_sql, params)
 				for row in cur.fetchall():
@@ -12076,17 +12076,77 @@ def demographics_analytics(request):
 	}
 	
 	# Screening history
+	# Criminal history: from demographics background check data
+	_s_criminal = queryset.filter(criminal_history='Yes').count()
+
+	# Eviction, broken lease, sued for rent: sourced from actual lease move-out
+	# records in analytics.fact_lease (more accurate than screening form fields)
+	from django.db import connection as _conn
+	_prop_names = list(queryset.values_list('property_name', flat=True).distinct())
+	with _conn.cursor() as _cur:
+		if _prop_names:
+			_placeholders = ','.join(['%s'] * len(_prop_names))
+			_cur.execute(f"""
+				SELECT
+					SUM(CASE WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 1 ELSE 0 END),
+					SUM(CASE WHEN fl.move_out_reason ILIKE '%%skip%%'
+					          OR fl.move_out_reason ILIKE '%%abandon%%' THEN 1 ELSE 0 END),
+					SUM(CASE WHEN fl.move_out_reason ILIKE '%%sued%%'
+					          OR fl.move_out_reason ILIKE '%%non-pay%%'
+					          OR fl.move_out_reason ILIKE '%%nonpay%%' THEN 1 ELSE 0 END)
+				FROM analytics.fact_lease fl
+				JOIN analytics.dim_unit du ON fl.site_id_property_unit_number = du.site_id_property_unit_number
+				WHERE du.property_name IN ({_placeholders})
+			""", _prop_names)
+			_row = _cur.fetchone()
+			_s_evicted = int(_row[0] or 0)
+			_s_broken  = int(_row[1] or 0)
+			_s_sued    = int(_row[2] or 0)
+		else:
+			# No property filter — count across full portfolio
+			_cur.execute("""
+				SELECT
+					SUM(CASE WHEN move_out_reason ILIKE '%%evict%%' THEN 1 ELSE 0 END),
+					SUM(CASE WHEN move_out_reason ILIKE '%%skip%%'
+					          OR move_out_reason ILIKE '%%abandon%%' THEN 1 ELSE 0 END),
+					SUM(CASE WHEN move_out_reason ILIKE '%%sued%%'
+					          OR move_out_reason ILIKE '%%non-pay%%'
+					          OR move_out_reason ILIKE '%%nonpay%%' THEN 1 ELSE 0 END)
+				FROM analytics.fact_lease
+				WHERE move_out_reason IS NOT NULL
+			""")
+			_row = _cur.fetchone()
+			_s_evicted = int(_row[0] or 0)
+			_s_broken  = int(_row[1] or 0)
+			_s_sued    = int(_row[2] or 0)
+
+	_base = total_residents or 1  # avoid div/0
+	# For screening rates use fact_lease total as denominator
+	_lease_base = max(_s_evicted + _s_broken + _s_sued + 1000, total_residents or 1)
 	screening_stats = {
-		'criminal_history': queryset.filter(criminal_history='Yes').count(),
-		'evicted': queryset.filter(has_been_evicted='Yes').count(),
-		'sued_rent': queryset.filter(has_been_sued_for_rent='Yes').count(),
-		'broken_lease': queryset.filter(has_broken_lease='Yes').count(),
+		'criminal_history':      _s_criminal,
+		'evicted':               _s_evicted,
+		'sued_rent':             _s_sued,
+		'broken_lease':          _s_broken,
+		'criminal_history_rate': round(_s_criminal / _base * 100, 2),
+		'evicted_rate':          round(_s_evicted   / _base * 100, 2),
+		'sued_rent_rate':        round(_s_sued      / _base * 100, 2),
+		'broken_lease_rate':     round(_s_broken    / _base * 100, 2),
 	}
 	
-	# Top properties by resident count
-	top_properties = queryset.values('property_name').annotate(
-		resident_count=Count('site_id_property_unit_number')
-	).order_by('-resident_count')[:10]
+	# Unit count for single-property subtitle — latest snapshot from lease trend data
+	selected_unit_count = None
+	if len(property_filter) == 1:
+		from dashboard.models import OlympusLeaseTrendAnalysis
+		_unit_row = (
+			OlympusLeaseTrendAnalysis.objects
+			.filter(property_name=property_filter[0], total_units__gt=0)
+			.order_by('-snapshotdate')
+			.values('total_units')
+			.first()
+		)
+		if _unit_row:
+			selected_unit_count = _unit_row['total_units']
 	
 	# Average ledger balance (now DecimalField)
 	avg_balance = queryset.filter(
@@ -12180,7 +12240,7 @@ def demographics_analytics(request):
 		'employment_data': employment_data,
 		'resident_types': resident_types,
 		'screening_stats': screening_stats,
-		'top_properties': top_properties,
+		'selected_unit_count': selected_unit_count,
 		'avg_balance': avg_balance,
 		'age_chart_json': json.dumps(age_chart_data),
 		'gender_chart_json': json.dumps(gender_chart_data),
@@ -12794,8 +12854,29 @@ def ai_chat(request):
 		body = json.loads(request.body)
 		user_message = (body.get('message') or '').strip()
 		mode = (body.get('mode') or 'chat').strip()
+		page = (body.get('page') or 'dashboard').strip()
+		filters_dict = body.get('filters') or {}
 	except (json.JSONDecodeError, KeyError):
 		return JsonResponse({'reply': 'Invalid request.'}, status=400)
+
+	# Build a natural-language filter context string
+	filter_parts = []
+	if filters_dict.get('property'): filter_parts.append(f"Property filter: {filters_dict['property']}")
+	if filters_dict.get('period'):   filter_parts.append(f"Period: {filters_dict['period']}")
+	if filters_dict.get('investor'): filter_parts.append(f"Investor: {filters_dict['investor']}")
+	if filters_dict.get('manager'):  filter_parts.append(f"Regional Manager: {filters_dict['manager']}")
+	if filters_dict.get('status'):   filter_parts.append(f"Resident status: {filters_dict['status']}")
+	filter_context = ('; '.join(filter_parts)) if filter_parts else 'No filters applied (full portfolio)'
+
+	page_labels = {
+		'dashboard':    'Property Dashboard (occupancy, rents, leasing, move-ins/outs)',
+		'overview':     'Portfolio Overview (high-level portfolio health and trends)',
+		'financial':    'Financial Reporting (revenue, delinquency, income trends)',
+		'demographics': 'Demographics Analytics (resident profiles, age, income, employment, screening)',
+		'cards':        'Corporate Card Spend (transaction history, category spend, vendor analysis)',
+		'analytics':    'Property Analytics (market rent, leasing velocity, applications, renewals)',
+	}
+	page_label = page_labels.get(page, 'Property Dashboard')
 
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
@@ -12812,13 +12893,44 @@ def ai_chat(request):
 			.filter(snapshotdate=snap_latest)
 			.exclude(investor__iexact='Livcor')
 		)
+
+		# Apply user-selected filters from the UI
+		_f_props = filters_dict.get('properties_list') or []
+		_f_prop  = (filters_dict.get('property') or '').strip()
+		_f_inv   = (filters_dict.get('investor') or '').strip()
+		_f_mgr   = (filters_dict.get('manager') or '').strip()
+		if _f_props:
+			base_snap = base_snap.filter(property_name__in=_f_props)
+		elif _f_prop and 'Properties' not in _f_prop:
+			base_snap = base_snap.filter(property_name__iexact=_f_prop)
+		if _f_inv:
+			base_snap = base_snap.filter(investor__iexact=_f_inv)
+		if _f_mgr:
+			base_snap = base_snap.filter(regional_area_manager__iexact=_f_mgr)
+
 		snap_agg = base_snap.aggregate(
 			total_properties=Count('property_number', distinct=True),
 			total_units=Sum('total_units'),
 			avg_occupancy=Avg('percentage_occupacy'),
-			total_move_ins=Sum('total_move_ins'),
-			total_move_outs=Sum('total_move_outs'),
 		)
+
+		# ── Current-month MTD move-ins/move-outs (sum of daily counts) ─────────
+		# total_move_ins/total_move_outs are daily counts per snapshot row — SUM across the month for MTD total
+		snap_month_start = snap_latest.replace(day=1)
+		_mtd_base = (
+			OlympusLeaseTrendAnalysis.objects
+			.filter(snapshotdate__gte=snap_month_start, snapshotdate__lte=snap_latest)
+			.exclude(investor__iexact='Livcor')
+		)
+		if _f_props:
+			_mtd_base = _mtd_base.filter(property_name__in=_f_props)
+		elif _f_prop and 'Properties' not in _f_prop:
+			_mtd_base = _mtd_base.filter(property_name__iexact=_f_prop)
+		if _f_inv:
+			_mtd_base = _mtd_base.filter(investor__iexact=_f_inv)
+		if _f_mgr:
+			_mtd_base = _mtd_base.filter(regional_area_manager__iexact=_f_mgr)
+		mtd_agg = _mtd_base.aggregate(total_move_ins=Sum('total_move_ins'), total_move_outs=Sum('total_move_outs'))
 
 		# ── Latest complete KPI month ─────────────────────────────────────────
 		kpi_latest = (
@@ -12827,15 +12939,24 @@ def ai_chat(request):
 			.exclude(investor__iexact='Livcor')
 			.aggregate(latest=Max('enddateofmonth'))['latest']
 		)
+		# Build shared KPI filter kwargs matching the user-selected filters
+		_kpi_extra = {}
+		if _f_props:
+			_kpi_extra['property_name__in'] = _f_props
+		elif _f_prop and 'Properties' not in _f_prop:
+			_kpi_extra['property_name__iexact'] = _f_prop
+		if _f_inv:
+			_kpi_extra['investor__iexact'] = _f_inv
+
 		kpi_agg = (
 			OlympusLeaseKpisTrendMonthly.objects
-			.filter(enddateofmonth=kpi_latest)
+			.filter(enddateofmonth=kpi_latest, **_kpi_extra)
 			.exclude(investor__iexact='Livcor')
 			.aggregate(total_revenue=Sum('total_rental_income'), avg_exposure=Avg('exposure'))
 		)
 		del_agg = (
 			OlympusLeaseKpisTrendMonthly.objects
-			.filter(enddateofmonth=kpi_latest, delinquency__gte=0, delinquency__lte=1)
+			.filter(enddateofmonth=kpi_latest, delinquency__gte=0, delinquency__lte=1, **_kpi_extra)
 			.exclude(investor__iexact='Livcor')
 			.aggregate(avg_delinquency=Avg('delinquency'))
 		)
@@ -12848,8 +12969,9 @@ def ai_chat(request):
 		avg_del     = round(float(del_agg.get('avg_delinquency') or 0) * 100, 2)
 		snap_date   = snap_latest.strftime('%B %d, %Y') if snap_latest else 'today'
 		kpi_month   = kpi_latest.strftime('%B %Y') if kpi_latest else 'latest month'
-		snap_move_ins  = snap_agg.get('total_move_ins') or 0
-		snap_move_outs = snap_agg.get('total_move_outs') or 0
+		snap_move_ins  = mtd_agg.get('total_move_ins') or 0
+		snap_move_outs = mtd_agg.get('total_move_outs') or 0
+		snap_cur_month = snap_latest.strftime('%B %Y')
 
 		# ── Per-property current data ─────────────────────────────────────────
 		prop_rows = (
@@ -12863,7 +12985,7 @@ def ai_chat(request):
 		# Latest KPI per property for delinquency/exposure/revenue
 		kpi_prop_rows = (
 			OlympusLeaseKpisTrendMonthly.objects
-			.filter(enddateofmonth=kpi_latest)
+			.filter(enddateofmonth=kpi_latest, **_kpi_extra)
 			.exclude(investor__iexact='Livcor')
 			.values('property_number', 'property_name', 'delinquency', 'exposure',
 			        'total_rental_income', 'average_turn_time')
@@ -12967,10 +13089,16 @@ def ai_chat(request):
 		kpi_trend_section = '\n'.join(reversed(kpi_trend_lines)) if kpi_trend_lines else '  (no KPI trend data)'
 
 		# ── Move-out reasons for latest complete KPI month ────────────────────
+		# Apply same property/investor filters as rest of the data
+		_moveout_q = _MoveoutModel.objects.filter(enddateofmonth=kpi_latest).exclude(investor__iexact='Livcor')
+		if _f_props:
+			_moveout_q = _moveout_q.filter(property_name__in=_f_props)
+		elif _f_prop and 'Properties' not in _f_prop:
+			_moveout_q = _moveout_q.filter(property_name__iexact=_f_prop)
+		if _f_inv:
+			_moveout_q = _moveout_q.filter(investor__iexact=_f_inv)
 		moveout_reasons_qs = list(
-			_MoveoutModel.objects
-			.filter(enddateofmonth=kpi_latest)
-			.exclude(investor__iexact='Livcor')
+			_moveout_q
 			.values('moveout_category')
 			.annotate(count=Sum('move_out_count'))
 			.order_by('-count')
@@ -12982,25 +13110,88 @@ def ai_chat(request):
 		]
 		moveout_section = (
 			f"  Total move-outs: {moveout_total}\n" + '\n'.join(moveout_reason_lines)
-			if moveout_reason_lines else '  (no move-out data for this month)'
+			if moveout_reason_lines else '  (no move-out data for this period/property)'
 		)
 
 		# ── Renewals & leasing activity for latest complete KPI month ─────────
+		# IMPORTANT: apply the same _kpi_extra filter so property-specific queries stay accurate
 		renewals_agg = (
 			OlympusLeaseKpisTrendMonthly.objects
-			.filter(enddateofmonth=kpi_latest)
+			.filter(enddateofmonth=kpi_latest, **_kpi_extra)
 			.exclude(investor__iexact='Livcor')
 			.aggregate(
 				total_expirations=Sum('expirations'),
 				total_renewed=Sum('renewed'),
-				avg_renewal_pct=Avg('renewel_conversion'),
 				total_service_requests=Sum('service_request'),
 			)
 		)
 		total_expirations = renewals_agg.get('total_expirations') or 0
 		total_renewed = renewals_agg.get('total_renewed') or 0
-		avg_renewal_pct = round(float(renewals_agg.get('avg_renewal_pct') or 0) * 100, 1)
+		# Compute renewal rate directly from counts (renewel_conversion field is often NULL)
+		renewal_rate = round(total_renewed / total_expirations * 100, 1) if total_expirations else 0
 		total_sr = renewals_agg.get('total_service_requests') or 0
+
+		# ── Per-property renewal history (last 12 months) – shown when a single property is filtered ──
+		prop_renewal_section = ''
+		if (_f_prop and 'Properties' not in _f_prop) or (len(_f_props) == 1):
+			_single_prop = _f_prop or _f_props[0]
+			prop_renewal_rows = (
+				OlympusLeaseKpisTrendMonthly.objects
+				.filter(property_name__iexact=_single_prop)
+				.exclude(investor__iexact='Livcor')
+				.order_by('-enddateofmonth')[:12]
+				.values('enddateofmonth', 'expirations', 'renewed', 'total_rental_income',
+				        'delinquency', 'exposure', 'average_turn_time', 'service_request')
+			)
+			renewal_history_lines = []
+			for r in prop_renewal_rows:
+				exp = r['expirations'] or 0
+				ren = r['renewed'] or 0
+				rate = round(ren/exp*100,1) if exp else 0
+				rev = f"${float(r['total_rental_income']):,.0f}" if r.get('total_rental_income') else 'N/A'
+				delin = f"{round(float(r['delinquency'])*100,1)}%" if r.get('delinquency') is not None and 0 <= float(r['delinquency']) <= 1 else 'N/A'
+				exp_  = f"{round(float(r['exposure'])*100,1)}%"  if r.get('exposure')    is not None and 0 <= float(r['exposure']) <= 1    else 'N/A'
+				renewal_history_lines.append(
+					f"  {r['enddateofmonth'].strftime('%b %Y')}: Expirations={exp} | Renewed={ren} | Rate={rate}% | Revenue={rev} | Delinq={delin} | Exposure={exp_}"
+				)
+			# Add monthly move-in/move-out totals from OlympusLeaseTrendAnalysis (SUM of daily counts per month)
+			from django.db.models.functions import TruncMonth as _TM2
+			movein_monthly = (
+				OlympusLeaseTrendAnalysis.objects
+				.filter(property_name__iexact=_single_prop)
+				.exclude(investor__iexact='Livcor')
+				.annotate(month=_TM2('snapshotdate'))
+				.values('month')
+				.annotate(move_ins=Sum('total_move_ins'), move_outs=Sum('total_move_outs'))
+				.order_by('-month')[:13]
+			)
+			# TruncMonth on a DateField returns a date object (not datetime), so skip .date()
+			movein_map = {r['month']: (r['move_ins'] or 0, r['move_outs'] or 0) for r in movein_monthly}
+
+			# Merge move-in data into renewal history lines
+			merged_lines = []
+			for r in prop_renewal_rows:
+				exp = r['expirations'] or 0
+				ren = r['renewed'] or 0
+				rate = round(ren/exp*100,1) if exp else 0
+				rev = f"${float(r['total_rental_income']):,.0f}" if r.get('total_rental_income') else 'N/A'
+				delin = f"{round(float(r['delinquency'])*100,1)}%" if r.get('delinquency') is not None and 0 <= float(r['delinquency']) <= 1 else 'N/A'
+				exp_  = f"{round(float(r['exposure'])*100,1)}%"    if r.get('exposure')    is not None and 0 <= float(r['exposure'])    <= 1 else 'N/A'
+				# Get matching move-in/out for this month from snapshot data
+				month_key = r['enddateofmonth'].replace(day=1)
+				mi, mo = movein_map.get(month_key, ('N/A', 'N/A'))
+				merged_lines.append(
+					f"  {r['enddateofmonth'].strftime('%b %Y')}: MoveIns={mi} | MoveOuts={mo} | "
+					f"Expirations={exp} | Renewed={ren} | Rate={rate}% | Revenue={rev} | Delinq={delin} | Exposure={exp_}"
+				)
+
+			if merged_lines:
+				prop_renewal_section = (
+					f"\n{_single_prop.upper()} — MONTHLY HISTORY (last 12 months, newest first):\n"
+					f"  (Move-ins/Move-outs = monthly totals from daily snapshot data)\n"
+					+ '\n'.join(merged_lines)
+					+ '\n'
+				)
 
 		portfolio_context = (
 			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
@@ -13008,14 +13199,15 @@ def ai_chat(request):
 
 			f"PORTFOLIO SUMMARY (Olympus-managed only, excludes Livcor):\n"
 			f"- Properties: {total_props} | Total Units: {total_units:,}\n"
-			f"- Current Avg Occupancy: {avg_occ}%\n"
-			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
-			f"- Avg Exposure: {avg_exp}% | Avg Delinquency: {avg_del}%\n"
-			f"- Move-ins (current month MTD as of {snap_date}): {snap_move_ins:,}\n"
-			f"- Move-outs (current month MTD as of {snap_date}): {snap_move_outs:,}\n\n"
+			f"- Current Avg Occupancy: {avg_occ}%  [snapshot date: {snap_date}]\n"
+			f"- Revenue ({kpi_month}): ${total_rev:,.0f}  [month: {kpi_month}]\n"
+			f"- Avg Exposure: {avg_exp}% | Avg Delinquency: {avg_del}%  [month: {kpi_month}]\n"
+			f"- Move-ins ({snap_cur_month} MTD, summed daily counts through {snap_date}): {snap_move_ins:,}\n"
+			f"- Move-outs ({snap_cur_month} MTD, summed daily counts through {snap_date}): {snap_move_outs:,}\n\n"
 
 			f"LEASING ACTIVITY ({kpi_month} – last complete month):\n"
-			f"- Lease Expirations: {total_expirations:,} | Renewals: {total_renewed:,} | Avg Renewal Rate: {avg_renewal_pct}%\n"
+			f"- Lease Expirations: {total_expirations:,} | Renewals: {total_renewed:,} | Renewal Rate: {renewal_rate}%\n"
+			f"  (Note: renewal rate = renewed ÷ expirations; renewel_conversion field is often NULL in source data)\n"
 			f"- Service Requests: {total_sr:,}\n\n"
 
 			f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
@@ -13024,25 +13216,35 @@ def ai_chat(request):
 
 			f"MONTHLY FINANCIAL TREND (last 12 months):\n{kpi_trend_section}\n\n"
 
-			f"ALL PROPERTIES – FINANCIAL, OCCUPANCY & LEASING (as of {snap_date}):\n"
+			+ (prop_renewal_section + '\n' if prop_renewal_section else '')
+
+			+ f"ALL PROPERTIES – FINANCIAL, OCCUPANCY & LEASING (as of {snap_date}):\n"
 			f"(Move-ins/Move-outs/NTV/Apps are current month MTD counts from the snapshot)\n"
 			f"{prop_section}\n\n"
 
 			f"ALL PROPERTIES – STAFF & CONTACT DIRECTORY (from Excel roster, updated daily):\n{staff_section}\n\n"
 
-			f"INSTRUCTIONS:\n"
-			f"- Current mode: {mode.upper()}\n"
-			f"- Answer concisely and professionally using the data above\n"
-			f"- For staff questions (accountant, business manager, phone, address, etc.) use the STAFF & CONTACT DIRECTORY section\n"
-			f"- For occupancy trends, use the monthly trend data — note the data is monthly snapshots, not weekly\n"
-			f"- Move-in/move-out counts in the property list are month-to-date for the current snapshot; move-out reasons and renewals are for the last complete month ({kpi_month})\n"
-			f"- Format numbers clearly (percentages with %, revenue with $ and commas)\n"
-			f"- If data for a specific request is not available above, say so clearly"
+			f"CRITICAL INSTRUCTIONS — READ CAREFULLY:\n"
+			f"- NEVER invent, estimate, or assume numbers. ONLY report exact figures shown in the data above.\n"
+			f"- If a number is not present in the data above, say clearly 'this data is not available'.\n"
+			f"- ALWAYS state the data period with every metric you report (e.g. 'as of {snap_date}', 'for {kpi_month}').\n"
+			f"- When filters are applied, ONLY use data from the filtered subset — do not mix in portfolio-wide totals.\n"
+			f"- Active filters: {filter_context}\n"
+			f"- Current mode: {mode.upper()} | Current page: {page_label}\n"
+			f"- Tailor your response to what is most relevant on the {page_label} page.\n"
+			f"- For staff questions use the STAFF & CONTACT DIRECTORY section.\n"
+			f"- Move-in/move-out counts are monthly totals (SUM of daily snapshot values). In the portfolio summary they are {snap_cur_month} MTD. In the per-property history they are full monthly totals.\n"
+			f"- Move-out reasons and renewals (expirations/renewed) are from the KPI table for {kpi_month}.\n"
+			f"- Format numbers clearly (percentages with %, revenue with $ and commas)."
 		)
-	except Exception:
+	except Exception as _ctx_exc:
+		import traceback as _tb
+		print("ai_chat portfolio context error:", _tb.format_exc())
 		portfolio_context = (
 			"You are Olympus AI, an intelligent assistant for Olympus Property Management. "
-			"Live portfolio data is temporarily unavailable — please try again shortly."
+			f"Live portfolio data failed to load (error: {_ctx_exc}). "
+			"Do NOT say the system is unavailable or make up data. "
+			"State that the data could not be retrieved and describe the error to the user."
 		)
 
 	try:
@@ -13058,3 +13260,191 @@ def ai_chat(request):
 		reply = f'Error communicating with AI: {e}'
 
 	return JsonResponse({'reply': reply})
+
+
+@login_required
+def ai_report_pdf(request):
+	"""Generate a PDF report overlaid on the Olympus letterhead."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed.'}, status=405)
+
+	import io
+	import textwrap
+	from datetime import date as _date
+	from django.http import HttpResponse
+	from reportlab.pdfgen import canvas as rl_canvas
+	from reportlab.lib.pagesizes import letter
+	from reportlab.lib.units import inch
+	from reportlab.lib import colors as rl_colors
+	from pypdf import PdfReader, PdfWriter
+	import os as _os
+	from django.conf import settings as _djsettings
+
+	try:
+		body = json.loads(request.body)
+		content  = (body.get('content')  or '').strip()
+		title    = (body.get('title')    or 'Olympus Portfolio Report').strip()
+		filters  = (body.get('filters')  or '').strip()
+		page_ctx = (body.get('page')     or '').strip()
+	except Exception:
+		return JsonResponse({'error': 'Invalid request.'}, status=400)
+
+	if not content:
+		return JsonResponse({'error': 'No report content provided.'}, status=400)
+
+	# ── Build content PDF with reportlab ──────────────────────────────────────
+	content_buf = io.BytesIO()
+	W, H = letter  # 612 x 792 pts
+	LEFT   = 1.0 * inch
+	RIGHT  = W - 1.0 * inch
+	TOP    = H - 2.1 * inch   # leave ~2.1" for letterhead header
+	BOTTOM = 0.85 * inch
+	LINE_H = 14   # leading for body text
+
+	c = rl_canvas.Canvas(content_buf, pagesize=letter)
+
+	def new_page(first=False):
+		if not first:
+			c.showPage()
+			# Subsequent pages: thin teal top rule only
+			c.setStrokeColorRGB(0.05, 0.46, 0.43)
+			c.setLineWidth(0.8)
+			c.line(LEFT, H - 0.55 * inch, RIGHT, H - 0.55 * inch)
+		return TOP if first else H - 0.9 * inch
+
+	y = new_page(first=True)
+
+	# Report title
+	c.setFont('Helvetica-Bold', 16)
+	c.setFillColorRGB(0.05, 0.22, 0.22)
+	c.drawString(LEFT, y, title)
+	y -= 22
+
+	# Date + filter line
+	today_str = _date.today().strftime('%B %d, %Y')
+	meta = today_str
+	if filters:
+		meta += '  ·  ' + filters
+	c.setFont('Helvetica', 9)
+	c.setFillColorRGB(0.35, 0.48, 0.52)
+	c.drawString(LEFT, y, meta)
+	y -= 8
+
+	# Divider under title block
+	c.setStrokeColorRGB(0.05, 0.46, 0.43)
+	c.setLineWidth(0.75)
+	c.line(LEFT, y, RIGHT, y)
+	y -= 18
+
+	# ── Render report content ─────────────────────────────────────────────────
+	import re as _re
+	max_chars = 92        # chars per line at 10pt
+	BULLET_GLYPH_X = LEFT + 2   # where the bullet dot sits
+	BULLET_TEXT_X  = LEFT + 14  # where bullet text starts (consistent indent)
+
+	def strip_md(text):
+		text = _re.sub(r'\*\*(.+?)\*\*', r'\1', text)
+		text = _re.sub(r'\*(.+?)\*',     r'\1', text)
+		text = _re.sub(r'`(.+?)`',       r'\1', text)
+		return text
+
+	def draw_heading(text, font_size):
+		"""Draw a section heading with extra top gap; no underline."""
+		nonlocal y
+		gap = 14 if font_size >= 13 else 10
+		y -= gap
+		if y < BOTTOM + font_size + 4:
+			y = new_page()
+		c.setFont('Helvetica-Bold', font_size)
+		c.setFillColorRGB(0.05, 0.22, 0.22)
+		c.drawString(LEFT, y, text)
+		y -= (font_size + 5)
+		c.setFont('Helvetica', 10)
+		c.setFillColorRGB(0.08, 0.12, 0.14)
+
+	for raw_line in content.splitlines():
+		stripped = raw_line.strip()
+
+		# H1: # Title
+		if _re.match(r'^#\s+', stripped):
+			draw_heading(strip_md(_re.sub(r'^#\s+', '', stripped)), 13)
+			continue
+
+		# H2: ## Title
+		if _re.match(r'^##\s+', stripped):
+			draw_heading(strip_md(_re.sub(r'^##\s+', '', stripped)), 11)
+			continue
+
+		# Standalone bold line: **Text** or **Text:**  → sub-heading (10pt bold)
+		if _re.match(r'^\*\*[^*]+\*\*\s*$', stripped) or _re.match(r'^\*\*[^*]+:\*\*\s*$', stripped):
+			draw_heading(strip_md(stripped), 10)
+			continue
+
+		# Bullet point: -, *, •
+		if _re.match(r'^[-*\u2022]\s+', stripped):
+			bullet_text = strip_md(_re.sub(r'^[-*\u2022]\s+', '', stripped))
+			for i, chunk in enumerate(textwrap.wrap(bullet_text, max_chars - 6)):
+				if y < BOTTOM + LINE_H:
+					y = new_page()
+				c.setFont('Helvetica', 10)
+				if i == 0:
+					c.setFillColorRGB(0.05, 0.46, 0.43)
+					c.drawString(BULLET_GLYPH_X, y, '\u2022')
+				c.setFillColorRGB(0.08, 0.12, 0.14)
+				c.drawString(BULLET_TEXT_X, y, chunk)
+				y -= LINE_H
+			continue
+
+		# Empty line → small gap
+		if not stripped:
+			y -= int(LINE_H * 0.4)
+			continue
+
+		# Normal paragraph
+		if y < BOTTOM + LINE_H:
+			y = new_page()
+		c.setFont('Helvetica', 10)
+		c.setFillColorRGB(0.08, 0.12, 0.14)
+		for chunk in textwrap.wrap(strip_md(stripped), max_chars):
+			if y < BOTTOM + LINE_H:
+				y = new_page()
+			c.drawString(LEFT, y, chunk)
+			y -= LINE_H
+
+	c.save()
+	content_buf.seek(0)
+
+	# ── Merge letterhead (page 1 only) with content PDF ───────────────────────
+	letterhead_path = _os.path.join(_djsettings.BASE_DIR, 'static', 'oly letterhead pdf.pdf')
+	output_buf = io.BytesIO()
+	try:
+		letterhead_reader = PdfReader(letterhead_path)
+		content_reader    = PdfReader(content_buf)
+		writer = PdfWriter()
+
+		for i, content_page in enumerate(content_reader.pages):
+			if i == 0 and letterhead_reader.pages:
+				# Merge letterhead as background under content
+				lh_page = letterhead_reader.pages[0]
+				lh_page.merge_page(content_page)
+				writer.add_page(lh_page)
+			else:
+				writer.add_page(content_page)
+
+		writer.write(output_buf)
+	except Exception:
+		# Fallback: return content PDF without letterhead
+		output_buf = content_buf
+
+	output_buf.seek(0)
+	filename = title.replace(' ', '_') + '.pdf'
+	response = HttpResponse(output_buf.read(), content_type='application/pdf')
+	response['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return response
+
+
+@login_required
+def acquisitions_dashboard(request):
+	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
+	return render(request, 'dashboard/acquisitions.html')
+
