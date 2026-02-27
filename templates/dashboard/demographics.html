@@ -156,6 +156,18 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .demo-wrap { transition: padding-left .28s; }
 .filter-pane-open .demo-wrap { padding-left: 280px; }
 
+/* ── Chart selector dropdown ── */
+.chart-select {
+    padding: 7px 28px 7px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%2364748B'/%3E%3C/svg%3E") no-repeat right 10px center;
+    appearance: none; -webkit-appearance: none;
+    font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 500;
+    color: var(--dark-teal); cursor: pointer; outline: none;
+    transition: border-color .2s, box-shadow .2s;
+}
+.chart-select:hover  { border-color: var(--accent); }
+.chart-select:focus  { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(13,118,110,.1); }
+
 /* Export button in header */
 .btn-export {
     padding: 7px 14px; border: 1px solid var(--border); border-radius: 8px;
@@ -495,53 +507,28 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 
   </div>
 
-  <!-- CHARTS: Age + Gender -->
+  <!-- UNIFIED CHART CARD -->
   <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Age &amp; Gender Distribution</span>
+    <span class="kpi-section-label">Distribution Analysis</span>
   </div>
-  <div class="charts-container">
-    <div class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Age Distribution</div>
-          <div class="chart-card-sub">Resident age ranges</div>
-        </div>
+  <div class="chart-card" style="height:380px;margin-bottom:24px;">
+    <div class="chart-card-hdr">
+      <div>
+        <div class="chart-card-title" id="chartTitle">Age Distribution</div>
+        <div class="chart-card-sub" id="chartSub">Resident age ranges</div>
       </div>
-      <div class="chart-canvas-wrap"><canvas id="ageChart"></canvas></div>
+      <select id="chartSelect" class="chart-select">
+        <option value="age">Age Distribution</option>
+        <option value="gender">Gender Distribution</option>
+        <option value="income">Income Distribution</option>
+        <option value="marital">Marital Status</option>
+      </select>
     </div>
-    <div class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Gender Distribution</div>
-          <div class="chart-card-sub">Breakdown by gender</div>
-        </div>
-      </div>
-      <div class="chart-canvas-wrap"><canvas id="genderChart"></canvas></div>
-    </div>
-  </div>
-
-  <!-- CHARTS: Income + Marital -->
-  <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Income &amp; Marital Status</span>
-  </div>
-  <div class="charts-container">
-    <div class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Income Distribution</div>
-          <div class="chart-card-sub">Annual income ranges</div>
-        </div>
-      </div>
-      <div class="chart-canvas-wrap"><canvas id="incomeChart"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Marital Status</div>
-          <div class="chart-card-sub">Distribution across residents</div>
-        </div>
-      </div>
-      <div class="chart-canvas-wrap"><canvas id="maritalChart"></canvas></div>
+    <div class="chart-canvas-wrap">
+      <canvas id="ageChart"></canvas>
+      <canvas id="genderChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
+      <canvas id="incomeChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
+      <canvas id="maritalChart" style="display:none;position:absolute;top:0;left:0;"></canvas>
     </div>
   </div>
 
@@ -833,17 +820,22 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   });
 
-  // ── CHART: Age Distribution ──
+  // ── CHARTS: build all 4, show/hide via dropdown ──
+  var chartMeta = {
+    age:     { title: 'Age Distribution',     sub: 'Resident age ranges' },
+    gender:  { title: 'Gender Distribution',  sub: 'Breakdown by gender' },
+    income:  { title: 'Income Distribution',  sub: 'Annual income ranges' },
+    marital: { title: 'Marital Status',       sub: 'Distribution across residents' }
+  };
+
+  // Age
   var ageData = JSON.parse('{{ age_chart_json|escapejs }}');
   ageData.datasets.forEach(function(ds) {
-    ds.backgroundColor = '#0d766e';
-    ds.borderColor     = '#0d766e';
-    ds.borderRadius    = 4;
-    ds.borderSkipped   = false;
+    ds.backgroundColor = '#0d766e'; ds.borderColor = '#0d766e';
+    ds.borderRadius = 4; ds.borderSkipped = false;
   });
   new Chart(document.getElementById('ageChart'), {
-    type: 'bar',
-    data: ageData,
+    type: 'bar', data: ageData,
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
@@ -854,34 +846,28 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
 
-  // ── CHART: Gender Distribution ──
+  // Gender
   var genderData = JSON.parse('{{ gender_chart_json|escapejs }}');
   genderData.datasets.forEach(function(ds) {
     ds.backgroundColor = ['#0d766e','#59E6F6','#C69A58','#64748B','#2563EB'];
-    ds.borderColor = '#FFFFFF';
-    ds.borderWidth = 2;
+    ds.borderColor = '#FFFFFF'; ds.borderWidth = 2;
   });
   new Chart(document.getElementById('genderChart'), {
-    type: 'doughnut',
-    data: genderData,
+    type: 'doughnut', data: genderData,
     options: {
-      responsive: true, maintainAspectRatio: false,
-      cutout: '60%',
+      responsive: true, maintainAspectRatio: false, cutout: '60%',
       plugins: { legend: { position: 'bottom', labels: { padding: 16, font: { size: 12 }, color: '#0F172A' } } }
     }
   });
 
-  // ── CHART: Income Distribution ──
+  // Income
   var incomeData = JSON.parse('{{ income_chart_json|escapejs }}');
   incomeData.datasets.forEach(function(ds) {
-    ds.backgroundColor = '#C69A58';
-    ds.borderColor     = '#C69A58';
-    ds.borderRadius    = 4;
-    ds.borderSkipped   = false;
+    ds.backgroundColor = '#C69A58'; ds.borderColor = '#C69A58';
+    ds.borderRadius = 4; ds.borderSkipped = false;
   });
   new Chart(document.getElementById('incomeChart'), {
-    type: 'bar',
-    data: incomeData,
+    type: 'bar', data: incomeData,
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
@@ -892,31 +878,41 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
 
-  // ── CHART: Marital Status (inline from queryset) ──
-  var maritalLabels = [{% for m in marital_dist %}'{{ m.marital_status|escapejs }}'{% if not forloop.last %},{% endif %}{% endfor %}];
-  var maritalValues = [{% for m in marital_dist %}{{ m.count }}{% if not forloop.last %},{% endif %}{% endfor %}];
+  // Marital
+  var mLabels = [{% for m in marital_dist %}'{{ m.marital_status|escapejs }}'{% if not forloop.last %},{% endif %}{% endfor %}];
+  var mValues = [{% for m in marital_dist %}{{ m.count }}{% if not forloop.last %},{% endif %}{% endfor %}];
   var mColors = ['#0d766e','#59E6F6','#C69A58','#2563EB','#64748B','#0B3A3F','#94A3B8'];
   new Chart(document.getElementById('maritalChart'), {
     type: 'bar',
-    data: {
-      labels: maritalLabels,
-      datasets: [{
-        data: maritalValues,
-        backgroundColor: mColors.slice(0, maritalLabels.length),
-        borderColor:     mColors.slice(0, maritalLabels.length),
-        borderRadius: 4,
-        borderSkipped: false
-      }]
-    },
+    data: { labels: mLabels, datasets: [{ data: mValues,
+      backgroundColor: mColors.slice(0,mLabels.length), borderColor: mColors.slice(0,mLabels.length),
+      borderRadius: 4, borderSkipped: false }] },
     options: {
-      indexAxis: 'y',
-      responsive: true, maintainAspectRatio: false,
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
         x: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', font: { size: 11 } } },
         y: { grid: { display: false }, ticks: { color: '#64748B', font: { size: 11 } } }
       }
     }
+  });
+
+  // ── CHART SWITCHER ──
+  var chartSelect   = document.getElementById('chartSelect');
+  var chartTitle    = document.getElementById('chartTitle');
+  var chartSub      = document.getElementById('chartSub');
+  var chartCanvases = { age: 'ageChart', gender: 'genderChart', income: 'incomeChart', marital: 'maritalChart' };
+
+  chartSelect.addEventListener('change', function() {
+    var val = this.value;
+    Object.keys(chartCanvases).forEach(function(key) {
+      var el = document.getElementById(chartCanvases[key]);
+      el.style.display = (key === val) ? '' : 'none';
+    });
+    chartTitle.textContent = chartMeta[val].title;
+    chartSub.textContent   = chartMeta[val].sub;
+    // Trigger resize so Chart.js fills the newly visible canvas correctly
+    window.dispatchEvent(new Event('resize'));
   });
 
 }); // end DOMContentLoaded
