@@ -44,6 +44,47 @@
         transition: padding-left .28s;
     }
 
+    .analytics-breadcrumbs {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: rgba(15, 23, 42, 0.68);
+        margin: 8px 0 18px;
+        padding-left: 72px;
+    }
+
+    .filter-open .financial-container .analytics-breadcrumbs {
+        padding-left: 0;
+    }
+
+    @media (max-width: 640px) {
+        .financial-container .analytics-breadcrumbs {
+            padding-left: 56px;
+        }
+    }
+
+    .analytics-breadcrumbs a {
+        color: var(--olympus-teal);
+        text-decoration: none;
+    }
+
+    .analytics-breadcrumbs a:hover {
+        text-decoration: underline;
+    }
+
+    .analytics-breadcrumbs .crumb-divider {
+        color: rgba(15, 23, 42, 0.35);
+    }
+
+    .analytics-breadcrumbs .current {
+        color: var(--olympus-dark-teal);
+    }
+
     /* Adjust container when filter panel is open */
     .filter-open .financial-container {
         padding-left: 280px;
@@ -491,6 +532,11 @@
         background: rgba(220, 38, 38, 0.08) !important;
     }
 
+    .variance-cell {
+        text-align: center !important;
+        font-weight: 600;
+    }
+
     .per-unit {
         color: var(--olympus-teal);
         font-weight: 600;
@@ -499,103 +545,79 @@
         min-width: 90px;
     }
 
-    /* Nested Table */
-    .nested-row {
-        display: none;
-        background: #F8FAFC;
-    }
-
-    .nested-row.show {
-        display: table-row;
-    }
-
-    .nested-content {
-        padding: 0;
-    }
-
-    .nested-header {
-        background: linear-gradient(135deg, var(--olympus-gold) 0%, #A67C3F 100%);
-        color: #FFFFFF;
-        padding: 12px 20px;
-        font-weight: 700;
-        font-size: 14px;
-        letter-spacing: 0.5px;
-    }
-
-    .breakdown-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 0;
-    }
-
-    .breakdown-table tbody td {
+    /* Inline breakdown rows */
+    .inline-breakdown td {
         padding: 12px 14px;
         font-size: 13px;
         border-bottom: 1px solid #E5E7EB;
-        text-align: center;
     }
 
-    .breakdown-table tbody td:first-child {
+    .inline-breakdown .category-cell {
         text-align: left;
-    }
-    
-    .breakdown-table tbody td.actual-amount,
-    .breakdown-table tbody td.per-unit {
-        padding-right: 18px;
-    }
-    
-    .breakdown-table tbody td:first-child {
-        text-align: left;
-        position: sticky;
-        left: 0;
-        background: inherit;
-        z-index: 1;
-    }
-
-    .breakdown-table tbody tr:hover {
-        background: rgba(198, 154, 88, 0.08);
-    }
-
-    /* Hierarchical category rows */
-    .parent-category-row {
-        background: #F3F6F8 !important;
-        font-weight: 700 !important;
-        border-top: 2px solid #0E555A;
-    }
-
-    .parent-category-row:hover {
-        background: #E8ECEF !important;
-    }
-
-    .sub-category-row {
-        background: #FAFBFC !important;
         font-weight: 600;
     }
 
-    .sub-category-row:hover {
-        background: #F3F6F8 !important;
+    .inline-breakdown.parent-row td {
+        background: #F3F6F8;
     }
 
-    .line-item-row {
-        background: white !important;
+    .inline-breakdown.sub-row td {
+        background: #FAFBFC;
     }
 
-    .line-item-row:hover {
-        background: rgba(89, 230, 246, 0.08) !important;
+    .inline-breakdown .category-cell.parent {
+        color: var(--olympus-dark-teal);
+        padding-left: 24px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
     }
 
-    .category-expand-btn, .sub-expand-btn {
-        transition: all 0.2s ease;
-    }
-
-    .category-expand-btn:hover, .sub-expand-btn:hover {
-        transform: scale(1.1);
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-    }
-
-    .category-cell {
+    .inline-breakdown .category-cell.sub {
+        padding-left: 48px;
+        color: #1F2937;
         font-weight: 600;
-        color: var(--olympus-teal);
+    }
+
+    .inline-breakdown .category-cell.item {
+        padding-left: 72px;
+        color: #475569;
+        font-weight: 500;
+    }
+
+    .inline-expand-spacer {
+        display: inline-block;
+        width: 26px;
+        height: 26px;
+        margin-right: 8px;
+    }
+
+    .inline-breakdown.item-row td {
+        background: #fff;
+    }
+
+    .inline-breakdown.empty td {
+        background: #fff7ed;
+        color: #92400e;
+        font-size: 13px;
+        text-align: left;
+    }
+
+    .inline-expand-btn {
+        width: 26px;
+        height: 26px;
+        border: none;
+        border-radius: 6px;
+        margin-right: 8px;
+        background: var(--olympus-teal);
+        color: white;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background 0.2s, transform 0.2s;
+    }
+
+    .inline-expand-btn:hover {
+        background: var(--olympus-dark-teal);
+        transform: scale(1.05);
     }
 
     /* Checkbox */
@@ -642,6 +664,11 @@
 {% include 'dashboard/partials/_filter_panel.html' with filter_action_url='/financial-reporting/' %}
 
 <div class="financial-container">
+        <nav class="analytics-breadcrumbs" aria-label="Breadcrumb">
+            <a href="/">Home</a>
+            <span class="crumb-divider">/</span>
+            <span class="current">Financial Reporting</span>
+        </nav>
     <div class="page-header">
         <h1>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -764,7 +791,8 @@
             <tbody id="propertyTable">
                 {% for community in communities %}
                 <tr class="main-row" 
-                    data-community="{{ community.name }}">
+                    data-community="{{ community.name }}"
+                    data-community-index="{{ forloop.counter0 }}">
                     <td style="text-align: center;">
                         <input type="checkbox" class="compare-checkbox">
                     </td>
@@ -775,20 +803,10 @@
                     {% for period in period_labels %}
                     <td class="actual-amount">${{ community.periods|get_item:period|get_item:"actual"|floatformat:0|intcomma }}</td>
                     <td class="{% if community.periods|get_item:period|get_item:"variance" >= 0 %}variance-positive{% else %}variance-negative{% endif %}">
-                        {{ community.periods|get_item:period|get_item:"variance"|floatformat:2 }} %
+                            {{ community.periods|get_item:period|get_item:"variance"|floatformat:0 }} %
                     </td>
                     <td class="per-unit">${{ community.periods|get_item:period|get_item:"per_unit"|floatformat:0|intcomma }}</td>
                     {% endfor %}
-                </tr>
-                <tr class="nested-row" data-community-index="{{ forloop.counter0 }}" data-loaded="false">
-                    <td colspan="{{ period_labels|length|mul:3|add:3 }}" class="nested-content">
-                        <div class="nested-header">Financial Breakdown - {{ community.name }}</div>
-                        <div class="breakdown-loading" style="text-align: center; padding: 40px; color: #64748B;">
-                            <div style="font-size: 16px; margin-bottom: 10px;">Loading breakdown data...</div>
-                            <div style="font-size: 14px;">This will only take a moment</div>
-                        </div>
-                        <div class="breakdown-content" style="display: none;"></div>
-                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -803,238 +821,228 @@
 const communityBreakdownData = {{ communities_json|safe }};
 const periodLabels = {{ period_labels|safe }};
 
-// Load and render breakdown data for a community
-function loadBreakdownData(nestedRow) {
-    const communityIndex = parseInt(nestedRow.dataset.communityIndex);
-    const community = communityBreakdownData[communityIndex];
-    
-    if (!community || !community.periods) {
-        console.error('No data found for community index:', communityIndex);
-        return;
+const roundNumber = (value) => {
+    const numeric = Number(value || 0);
+    if (Number.isNaN(numeric)) {
+        return 0;
     }
-    
-    const loadingDiv = nestedRow.querySelector('.breakdown-loading');
-    const contentDiv = nestedRow.querySelector('.breakdown-content');
-    
-    // Generate breakdown HTML
-    let html = '<table class="breakdown-table" style="width: 100%; border-collapse: collapse; table-layout: auto;">';
-    
-    // Get first period data to build structure
-    const firstPeriodLabel = periodLabels[0];
-    const firstPeriodData = community.periods[firstPeriodLabel];
-    
-    if (!firstPeriodData || !firstPeriodData.breakdown) {
-        loadingDiv.textContent = 'No breakdown data available';
-        nestedRow.dataset.loaded = 'true';
-        return;
+    return Math.round(numeric);
+};
+
+const formatCurrency = (value) => {
+    const numeric = roundNumber(value);
+    return `$${numeric.toLocaleString('en-US')}`;
+};
+
+const formatVariance = (value) => {
+    const baseValue = Number(value || 0);
+    const numeric = roundNumber(baseValue);
+    return {
+        text: `${numeric}%`,
+        color: baseValue >= 0 ? '#28a745' : '#dc3545'
+    };
+};
+
+const getParentPeriodData = (community, periodLabel, parentIndex) => {
+    const periodData = community.periods[periodLabel];
+    if (!periodData || !Array.isArray(periodData.breakdown)) {
+        return null;
     }
-    
-    // Add a header row that labels each period (so expanded rows align to period columns)
-    html += '<thead>';
-    html += `<tr style="background:#0E555A; color:white;">
-                <th style="padding:10px 12px; text-align:left; border-right:1px solid #dee2e6; min-width:200px;">Category</th>`;
+    return periodData.breakdown[parentIndex] || null;
+};
+
+const getSubPeriodData = (community, periodLabel, parentIndex, subIndex) => {
+    const parentData = getParentPeriodData(community, periodLabel, parentIndex);
+    if (!parentData) {
+        return null;
+    }
+    const subCategories = parentData.sub_categories || [];
+    return subCategories[subIndex] || null;
+};
+
+const getItemPeriodData = (community, periodLabel, parentIndex, subIndex, itemIndex) => {
+    const subData = getSubPeriodData(community, periodLabel, parentIndex, subIndex);
+    if (!subData) {
+        return null;
+    }
+    const items = subData.items || [];
+    return items[itemIndex] || null;
+};
+
+const buildPeriodCells = (community, resolver, rowClass = '') => {
+    let html = '';
     periodLabels.forEach(periodLabel => {
-        html += `<th colspan="3" style="text-align:center; padding:8px; border-right:1px solid #dee2e6;">${periodLabel}</th>`;
+        const metrics = resolver(periodLabel) || {};
+        const actual = formatCurrency(metrics.actual);
+        const perUnit = formatCurrency(metrics.per_unit);
+        const variance = formatVariance(metrics.variance);
+        html += `<td class="actual-amount ${rowClass}">${actual}</td>`;
+        html += `<td class="variance-cell ${rowClass}" style="color:${variance.color};">${variance.text}</td>`;
+        html += `<td class="per-unit ${rowClass}">${perUnit}</td>`;
     });
-    html += '</tr>';
-    // Sub-header for Actual / Period % Var / Per Unit under each period
-    html += '<tr style="background:#f3f6f8; color:#1F2937;">';
-    html += '<th style="padding:6px 12px; text-align:left; border-right:1px solid #dee2e6;"> </th>';
-    periodLabels.forEach(() => {
-        html += '<th style="text-align:center; padding:6px; min-width:120px;">Actual</th>';
-        html += '<th style="text-align:center; padding:6px; min-width:100px;">Period % Var</th>';
-        html += '<th style="text-align:center; padding:6px; min-width:90px;">Per Unit</th>';
-    });
-    html += '</tr>';
-    html += '</thead><tbody>';
+    return html;
+};
 
-    // Iterate through breakdown array (not object)
-    firstPeriodData.breakdown.forEach((parentItem, parentIndex) => {
-        const parentName = parentItem.parent;
-        const parentId = `parent-${communityIndex}-${parentIndex}`;
-        
-        // Parent category header row
-        html += `<tr class="parent-category-row" style="background: #f8f9fa; border-bottom: 2px solid #dee2e6;">`;
-        html += `<td style="padding: 12px; font-weight: bold; border-right: 1px solid #dee2e6; min-width: 200px;">`;
-        html += `<button class="category-expand-btn" onclick="toggleCategoryRows(this, '${parentId}')" 
-                        style="background: #0E555A; color: white; border: none; border-radius: 3px; 
-                               width: 25px; height: 25px; cursor: pointer; margin-right: 8px; font-size: 16px; 
-                               font-weight: bold; line-height: 1;">+</button>`;
-        html += `${parentName}</td>`;
-        
-        // Parent totals for each period
-        periodLabels.forEach(periodLabel => {
-            const periodData = community.periods[periodLabel];
-            const parentPeriodData = periodData.breakdown[parentIndex] || {};
-            
-                html += `<td style="text-align: center; padding: 8px; border-right: 1px solid #dee2e6; min-width: 120px;">
-                        $${(parentPeriodData.actual || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                     </td>`;
-                html += `<td style="text-align: center; padding: 8px; border-right: 1px solid #dee2e6; min-width: 100px; 
-                        color: ${(parentPeriodData.variance || 0) >= 0 ? '#28a745' : '#dc3545'};">
-                        ${(parentPeriodData.variance || 0).toFixed(1)}%
-                     </td>`;
-                html += `<td style="text-align: center; padding: 8px; border-right: 2px solid #dee2e6; min-width: 90px;">
-                        $${(parentPeriodData.per_unit || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                     </td>`;
+const buildItemRow = (community, communityIndex, parentIndex, subIndex, parentKey, subKey, item, itemIndex) => {
+    const label = (item && item.name) ? item.name : 'Detail';
+    return `
+        <tr class="inline-breakdown item-row" data-inline-parent="${communityIndex}" data-inline-parent-ref="${parentKey}" data-inline-sub-ref="${subKey}" style="display:none;">
+            <td></td>
+            <td></td>
+            <td class="category-cell item">${label}</td>
+            ${buildPeriodCells(community, periodLabel => getItemPeriodData(community, periodLabel, parentIndex, subIndex, itemIndex) || {})}
+        </tr>
+    `;
+};
+
+const buildSubRow = (community, communityIndex, parentIndex, parentKey, subItem, subIndex) => {
+    const subKey = `${parentKey}-sub-${subIndex}`;
+    const hasItems = Array.isArray(subItem.items) && subItem.items.length > 0;
+    const subLabel = subItem.name || 'Other';
+    const toggleControl = hasItems
+        ? `<button type="button" class="inline-expand-btn" data-collapsed="true" onclick="toggleInlineSub(this, '${subKey}')">+</button>`
+        : '<span class="inline-expand-spacer"></span>';
+    let html = `
+        <tr class="inline-breakdown sub-row" data-inline-parent="${communityIndex}" data-inline-parent-ref="${parentKey}" data-inline-sub-key="${subKey}" style="display:none;">
+            <td></td>
+            <td></td>
+            <td class="category-cell sub">
+                ${toggleControl}
+                ${subLabel}
+            </td>
+            ${buildPeriodCells(community, periodLabel => getSubPeriodData(community, periodLabel, parentIndex, subIndex) || {})}
+        </tr>
+    `;
+    if (hasItems) {
+        subItem.items.forEach((item, itemIndex) => {
+            html += buildItemRow(community, communityIndex, parentIndex, subIndex, parentKey, subKey, item, itemIndex);
         });
-        html += `</tr>`;
-        
-        // Sub-categories
-        if (parentItem.sub_categories && Array.isArray(parentItem.sub_categories)) {
-            parentItem.sub_categories.forEach((subItem, subIndex) => {
-                const subName = subItem.name;
-                const subId = `sub-${communityIndex}-${parentIndex}-${subIndex}`;
-                
-                // Sub-category header row
-                html += `<tr class="sub-category-row category-detail-${parentId}" style="display: none; background: #e9ecef;">`;
-                html += `<td style="padding: 10px 12px 10px 40px; font-weight: 600; border-right: 1px solid #dee2e6;">`;
-                html += `<button class="sub-expand-btn" onclick="toggleSubItems(this, '${subId}')" 
-                                style="background: #C69A58; color: white; border: none; border-radius: 3px; 
-                                       width: 22px; height: 22px; cursor: pointer; margin-right: 8px; font-size: 14px; 
-                                       font-weight: bold; line-height: 1;">+</button>`;
-                html += `${subName}</td>`;
-                
-                // Sub-category totals for each period
-                periodLabels.forEach(periodLabel => {
-                    const periodData = community.periods[periodLabel];
-                    const parentPeriodData = periodData.breakdown[parentIndex] || {};
-                    const subPeriodData = (parentPeriodData.sub_categories && parentPeriodData.sub_categories[subIndex]) || {};
-                    
-                          html += `<td style="text-align: center; padding: 8px; border-right: 1px solid #dee2e6;">
-                                $${(subPeriodData.actual || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                             </td>`;
-                          html += `<td style="text-align: center; padding: 8px; border-right: 1px solid #dee2e6; 
-                                color: ${(subPeriodData.variance || 0) >= 0 ? '#28a745' : '#dc3545'};">
-                                ${(subPeriodData.variance || 0).toFixed(1)}%
-                             </td>`;
-                          html += `<td style="text-align: center; padding: 8px; border-right: 2px solid #dee2e6;">
-                                $${(subPeriodData.per_unit || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                             </td>`;
-                });
-                html += `</tr>`;
-                
-                // Line items
-                if (subItem.items && Array.isArray(subItem.items)) {
-                    subItem.items.forEach(item => {
-                        html += `<tr class="line-item-row sub-detail-${subId}" style="display: none; background: white;">`;
-                        html += `<td style="padding: 8px 12px 8px 70px; color: #6c757d; border-right: 1px solid #dee2e6;">${item.name}</td>`;
-                        
-                        // Line item values for each period
-                        periodLabels.forEach(periodLabel => {
-                            const periodData = community.periods[periodLabel];
-                            const parentPeriodData = periodData.breakdown[parentIndex] || {};
-                            const subPeriodData = (parentPeriodData.sub_categories && parentPeriodData.sub_categories[subIndex]) || {};
-                            const lineItem = (subPeriodData.items && subPeriodData.items.find(i => i.name === item.name)) || {};
-                            
-                                     html += `<td style="text-align: center; padding: 8px; color: #6c757d; border-right: 1px solid #dee2e6;">
-                                        $${(lineItem.actual || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                                     </td>`;
-                                     html += `<td style="text-align: center; padding: 8px; border-right: 1px solid #dee2e6; 
-                                        color: ${(lineItem.variance || 0) >= 0 ? '#28a745' : '#dc3545'};">
-                                        ${(lineItem.variance || 0).toFixed(1)}%
-                                     </td>`;
-                                     html += `<td style="text-align: center; padding: 8px; color: #6c757d; border-right: 2px solid #dee2e6;">
-                                        $${(lineItem.per_unit || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                                     </td>`;
-                        });
-                        html += `</tr>`;
-                    });
-                }
-            });
-        }
+    }
+    return html;
+};
+
+const buildParentRow = (community, communityIndex, parentItem, parentIndex) => {
+    const parentKey = `parent-${communityIndex}-${parentIndex}`;
+    let html = `
+        <tr class="inline-breakdown parent-row" data-inline-parent="${communityIndex}" data-inline-parent-key="${parentKey}">
+            <td></td>
+            <td></td>
+            <td class="category-cell parent">
+                <button type="button" class="inline-expand-btn" data-collapsed="true" onclick="toggleInlineParent(this, '${parentKey}')">+</button>
+                ${parentItem.parent}
+            </td>
+            ${buildPeriodCells(community, periodLabel => getParentPeriodData(community, periodLabel, parentIndex) || {})}
+        </tr>
+    `;
+    if (Array.isArray(parentItem.sub_categories)) {
+        parentItem.sub_categories.forEach((subItem, subIndex) => {
+            html += buildSubRow(community, communityIndex, parentIndex, parentKey, subItem, subIndex);
+        });
+    }
+    return html;
+};
+
+function renderInlineBreakdown(mainRow) {
+    const communityIndex = parseInt(mainRow.dataset.communityIndex, 10);
+    if (Number.isNaN(communityIndex)) {
+        return;
+    }
+    const community = communityBreakdownData[communityIndex];
+    if (!community || !community.periods) {
+        return;
+    }
+    const firstPeriodLabel = periodLabels[0];
+    const firstPeriodData = firstPeriodLabel ? community.periods[firstPeriodLabel] : null;
+    const breakdownSeed = firstPeriodData && Array.isArray(firstPeriodData.breakdown) ? firstPeriodData.breakdown : [];
+    let rowsHtml = '';
+    if (!breakdownSeed.length) {
+        const metricColspan = 1 + (periodLabels.length * 3);
+        rowsHtml = `
+            <tr class="inline-breakdown empty" data-inline-parent="${communityIndex}">
+                <td></td>
+                <td></td>
+                <td colspan="${metricColspan}" class="category-cell">No breakdown data available for this community.</td>
+            </tr>
+        `;
+        mainRow.insertAdjacentHTML('afterend', rowsHtml);
+        return;
+    }
+    breakdownSeed.forEach((parentItem, parentIndex) => {
+        rowsHtml += buildParentRow(community, communityIndex, parentItem, parentIndex);
     });
-    
-    html += '</table>';
-    
-    // Insert generated HTML and mark as loaded
-    contentDiv.innerHTML = html;
-    loadingDiv.style.display = 'none';
-    contentDiv.style.display = 'block';
-    nestedRow.dataset.loaded = 'true';
+    mainRow.insertAdjacentHTML('afterend', rowsHtml);
 }
 
-// Toggle expand/collapse for financial breakdown with lazy loading
+function collapseInlineBreakdown(mainRow) {
+    const communityIndex = mainRow.dataset.communityIndex;
+    if (communityIndex === undefined) {
+        return;
+    }
+    const inlineRows = document.querySelectorAll(`tr.inline-breakdown[data-inline-parent="${communityIndex}"]`);
+    inlineRows.forEach(row => row.remove());
+    mainRow.classList.remove('expanded');
+    const btn = mainRow.querySelector('.expand-btn');
+    if (btn) {
+        btn.textContent = '+';
+        btn.style.background = '#0E555A';
+    }
+}
+
+// Toggle expand/collapse for financial breakdown inline rows
 function toggleRow(btn) {
-    const mainRow = btn.closest('tr');
-    const nestedRow = mainRow.nextElementSibling;
-    
-    if (nestedRow && nestedRow.classList.contains('nested-row')) {
-        const isShowing = nestedRow.classList.contains('show');
-        
-        if (isShowing) {
-            // Collapsing
-            nestedRow.classList.remove('show');
-            nestedRow.style.display = 'none';
-            btn.textContent = '+';
-            btn.style.background = '#0E555A';
-        } else {
-            // Expanding
-            nestedRow.classList.add('show');
-            nestedRow.style.display = 'table-row';
-            btn.textContent = '−';
-            btn.style.background = '#C69A58';
-            
-            // Load breakdown data if not already loaded
-            if (nestedRow.dataset.loaded === 'false') {
-                loadBreakdownData(nestedRow);
+    const mainRow = btn.closest('tr.main-row');
+    if (!mainRow) {
+        return;
+    }
+    const isExpanded = mainRow.classList.contains('expanded');
+    if (isExpanded) {
+        collapseInlineBreakdown(mainRow);
+        return;
+    }
+    renderInlineBreakdown(mainRow);
+    mainRow.classList.add('expanded');
+    btn.textContent = '−';
+    btn.style.background = '#C69A58';
+}
+
+function toggleInlineParent(btn, parentKey) {
+    const isCollapsed = btn.dataset.collapsed === 'true';
+    const childRows = document.querySelectorAll(`[data-inline-parent-ref="${parentKey}"]`);
+    if (isCollapsed) {
+        childRows.forEach(row => {
+            if (row.dataset.inlineSubRef) {
+                row.style.display = 'none';
+                return;
             }
-        }
+            row.style.display = 'table-row';
+        });
+        btn.dataset.collapsed = 'false';
+        btn.textContent = '−';
+    } else {
+        childRows.forEach(row => {
+            row.style.display = 'none';
+            const nestedToggle = row.querySelector('.inline-expand-btn');
+            if (nestedToggle) {
+                nestedToggle.dataset.collapsed = 'true';
+                nestedToggle.textContent = '+';
+            }
+        });
+        btn.dataset.collapsed = 'true';
+        btn.textContent = '+';
     }
 }
 
-// Toggle parent category rows (Income, Operating Revenue, etc.)
-function toggleCategoryRows(btn, categoryId) {
-    const rows = document.querySelectorAll(`.category-detail-${categoryId}`);
-    
-    if (rows.length === 0) {
-        console.warn('No rows found for category:', categoryId);
+function toggleInlineSub(btn, subKey) {
+    const childRows = document.querySelectorAll(`[data-inline-sub-ref="${subKey}"]`);
+    if (!childRows.length) {
         return;
     }
-    
-    const isHidden = rows[0].style.display === 'none' || rows[0].style.display === '';
-    
-    rows.forEach(row => {
-        row.style.display = isHidden ? 'table-row' : 'none';
-        
-        // Also hide all sub-items when collapsing parent
-        if (!isHidden) {
-            // Find all sub-detail rows related to this category
-            const parentIdParts = categoryId.split('-');
-            const subPrefix = `sub-detail-sub-${parentIdParts[1]}-${parentIdParts[2]}`;
-            const subRows = document.querySelectorAll(`[class*="${subPrefix}"]`);
-            subRows.forEach(subRow => subRow.style.display = 'none');
-            
-            // Reset sub-category buttons
-            const subBtns = row.querySelectorAll('.sub-expand-btn');
-            subBtns.forEach(subBtn => {
-                subBtn.textContent = '+';
-                subBtn.style.background = '#C69A58';
-            });
-        }
+    const isCollapsed = btn.dataset.collapsed === 'true';
+    childRows.forEach(row => {
+        row.style.display = isCollapsed ? 'table-row' : 'none';
     });
-    
-    btn.textContent = isHidden ? '−' : '+';
-    btn.style.background = isHidden ? '#C69A58' : '#0E555A';
-}
-
-// Toggle sub-category line items
-function toggleSubItems(btn, subId) {
-    const rows = document.querySelectorAll(`.sub-detail-${subId}`);
-    
-    if (rows.length === 0) {
-        console.warn('No rows found for sub-category:', subId);
-        return;
-    }
-    
-    const isHidden = rows[0].style.display === 'none' || rows[0].style.display === '';
-    
-    rows.forEach(row => {
-        row.style.display = isHidden ? 'table-row' : 'none';
-    });
-    
-    btn.textContent = isHidden ? '−' : '+';
-    btn.style.background = isHidden ? '#59E6F6' : '#C69A58';
+    btn.dataset.collapsed = isCollapsed ? 'false' : 'true';
+    btn.textContent = isCollapsed ? '−' : '+';
 }
 
 // Toggle period dropdown
@@ -1058,28 +1066,11 @@ document.getElementById('searchInput').addEventListener('keyup', function() {
     
     rows.forEach(row => {
         const community = row.getAttribute('data-community').toLowerCase();
-        const nestedRow = row.nextElementSibling;
-        
         if (community.includes(filter)) {
-            // Show matching row
             row.style.display = 'table-row';
-            
-            // Handle nested row visibility
-            if (nestedRow && nestedRow.classList.contains('nested-row')) {
-                // If it was expanded (has 'show' class), keep it expanded
-                if (nestedRow.classList.contains('show')) {
-                    nestedRow.style.display = 'table-row';
-                } else {
-                    // If it wasn't expanded, keep it hidden
-                    nestedRow.style.display = 'none';
-                }
-            }
         } else {
-            // Hide non-matching row and its nested content
+            collapseInlineBreakdown(row);
             row.style.display = 'none';
-            if (nestedRow && nestedRow.classList.contains('nested-row')) {
-                nestedRow.style.display = 'none';
-            }
         }
     });
 });
@@ -1149,13 +1140,14 @@ function sortTable(column) {
         }
     });
     
-    // Re-append rows in sorted order (with their nested rows)
+    // Re-append rows in sorted order along with any inline breakdown rows
     rows.forEach(row => {
-        const nestedRow = row.nextElementSibling;
+        const communityIndex = row.dataset.communityIndex;
+        const inlineRows = communityIndex !== undefined
+            ? Array.from(document.querySelectorAll(`tr.inline-breakdown[data-inline-parent="${communityIndex}"]`))
+            : [];
         table.appendChild(row);
-        if (nestedRow && nestedRow.classList.contains('nested-row')) {
-            table.appendChild(nestedRow);
-        }
+        inlineRows.forEach(inlineRow => table.appendChild(inlineRow));
     });
 }
 
@@ -1252,9 +1244,9 @@ function exportToCSV(event) {
         
         periods.forEach(periodLabel => {
             const periodData = community.periods[periodLabel] || {};
-            const actual = (periodData.actual || 0).toFixed(2);
-            const variance = (periodData.variance || 0).toFixed(1);
-            const perUnit = (periodData.per_unit || 0).toFixed(2);
+            const actual = roundNumber(periodData.actual);
+            const variance = roundNumber(periodData.variance);
+            const perUnit = roundNumber(periodData.per_unit);
             
             csvContent += `${actual},${variance}%,${perUnit},`;
         });
@@ -1268,15 +1260,16 @@ function exportToCSV(event) {
             // Iterate through breakdown structure
             firstPeriodData.breakdown.forEach(parentItem => {
                 const parentName = parentItem.parent.replace(/,/g, '');
+                const parentIndex = firstPeriodData.breakdown.indexOf(parentItem);
                 
                 // Parent category row
                 csvContent += `"  ${parentName}",`;
-                periods.forEach((periodLabel, idx) => {
+                periods.forEach(periodLabel => {
                     const periodData = community.periods[periodLabel];
-                    const parentData = periodData.breakdown[firstPeriodData.breakdown.indexOf(parentItem)] || {};
-                    const actual = (parentData.actual || 0).toFixed(2);
-                    const variance = (parentData.variance || 0).toFixed(1);
-                    const perUnit = (parentData.per_unit || 0).toFixed(2);
+                    const parentData = periodData.breakdown[parentIndex] || {};
+                    const actual = roundNumber(parentData.actual);
+                    const variance = roundNumber(parentData.variance);
+                    const perUnit = roundNumber(parentData.per_unit);
                     
                     csvContent += `${actual},${variance}%,${perUnit},`;
                 });
@@ -1286,40 +1279,21 @@ function exportToCSV(event) {
                 if (parentItem.sub_categories && parentItem.sub_categories.length > 0) {
                     parentItem.sub_categories.forEach(subItem => {
                         const subName = subItem.name.replace(/,/g, '');
+                        const subIndex = parentItem.sub_categories.indexOf(subItem);
                         
                         csvContent += `"    ${subName}",`;
-                        periods.forEach((periodLabel, idx) => {
+                        periods.forEach(periodLabel => {
                             const periodData = community.periods[periodLabel];
-                            const parentData = periodData.breakdown[firstPeriodData.breakdown.indexOf(parentItem)] || {};
-                            const subData = (parentData.sub_categories && parentData.sub_categories[parentItem.sub_categories.indexOf(subItem)]) || {};
-                            const actual = (subData.actual || 0).toFixed(2);
-                            const variance = (subData.variance || 0).toFixed(1);
-                            const perUnit = (subData.per_unit || 0).toFixed(2);
+                            const parentData = periodData.breakdown[parentIndex] || {};
+                            const subData = (parentData.sub_categories && parentData.sub_categories[subIndex]) || {};
+                            const actual = roundNumber(subData.actual);
+                            const variance = roundNumber(subData.variance);
+                            const perUnit = roundNumber(subData.per_unit);
                             
                             csvContent += `${actual},${variance}%,${perUnit},`;
                         });
                         csvContent += '\n';
                         
-                        // Line items
-                        if (subItem.items && subItem.items.length > 0) {
-                            subItem.items.forEach(item => {
-                                const itemName = item.name.replace(/,/g, '');
-                                
-                                csvContent += `"      ${itemName}",`;
-                                periods.forEach((periodLabel, idx) => {
-                                    const periodData = community.periods[periodLabel];
-                                    const parentData = periodData.breakdown[firstPeriodData.breakdown.indexOf(parentItem)] || {};
-                                    const subData = (parentData.sub_categories && parentData.sub_categories[parentItem.sub_categories.indexOf(subItem)]) || {};
-                                    const lineItem = (subData.items && subData.items.find(i => i.name === item.name)) || {};
-                                    const actual = (lineItem.actual || 0).toFixed(2);
-                                    const variance = (lineItem.variance || 0).toFixed(1);
-                                    const perUnit = (lineItem.per_unit || 0).toFixed(2);
-                                    
-                                    csvContent += `${actual},${variance}%,${perUnit},`;
-                                });
-                                csvContent += '\n';
-                            });
-                        }
                     });
                 }
             });
@@ -1369,20 +1343,6 @@ function exportToCSV(event) {
             // Set month mode as default
             if (window.OlympusFilterPanel && window.OlympusFilterPanel.setMode) {
                 window.OlympusFilterPanel.setMode('month');
-            }
-            
-            // Initialize default selections for first visit (Olympus investor)
-            const urlParams = new URLSearchParams(window.location.search);
-            const hasFilters = urlParams.has('investor') || urlParams.has('regional_manager') || urlParams.has('community') || urlParams.has('period_month');
-            
-            if (!hasFilters) {
-                // Check "Olympus" investor by default
-                const olympusCheckbox = document.querySelector('input[name="investor"][value="Olympus"]');
-                if (olympusCheckbox && !olympusCheckbox.checked) {
-                    olympusCheckbox.checked = true;
-                    // Trigger change event to update the dropdown
-                    olympusCheckbox.dispatchEvent(new Event('change'));
-                }
             }
         }, 200);
     });

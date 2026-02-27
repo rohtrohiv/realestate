@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}{% block drillthrough_title %}Drill-Through{% endblock %} · Olympus{% endblock %}
-
+{% block title %}{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %} · Olympus{% endblock %}
 {% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -271,7 +270,6 @@
   .filter-pane  { width:100%; }
   .filter-backdrop { left:0; }
 }
-
 {% block extra_drillthrough_styles %}{% endblock %}
 </style>
 {% endblock %}
