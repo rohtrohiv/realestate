@@ -12,6 +12,131 @@ from django.db import connection
 
 from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
 
+_DRILL_VIEW = 'web_ai.total_unit_occupancy_drill_through'
+
+
+def _compute_live_occupancy(selected_community=None, selected_investor=None,
+                            selected_regional_manager=None,
+                            allowed_property_numbers=None, allowed_property_names=None):
+    """Calculate occupancy from the unit-level materialized view.
+
+    Uses the same methodology as the exposure drill-through page:
+    nonoccupiable = rows where type IS NOT NULL AND type NOT IN ('NTV Leased','NTV Not Leased')
+    occupancy = (total_units - nonoccupiable) / total_units * 100
+
+    Returns the occupancy percentage as a float, or None on failure.
+    """
+    # Introspect columns
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+            ['web_ai', 'total_unit_occupancy_drill_through'],
+        )
+        columns = [r[0] for r in cur.fetchall()]
+
+    if not columns:
+        return None
+
+    # Resolve the status/type column
+    type_col = None
+    for candidate in ['type', 'unit_type', 'Unit Type', 'Vacant Status']:
+        for c in columns:
+            if c and c.lower() == candidate.lower():
+                type_col = c
+                break
+        if type_col:
+            break
+    if not type_col:
+        return None
+
+    # Build filter clauses
+    clauses = []
+    params = []
+
+    # RLS: restrict to allowed properties
+    if allowed_property_numbers is not None:
+        prop_col = next((c for c in columns if c and 'property' in c.lower() and 'number' in c.lower()), None)
+        community_col = next((c for c in columns if c and c.lower() == 'community'), None)
+        if prop_col and allowed_property_numbers:
+            phs = ','.join(['%s'] * len(allowed_property_numbers))
+            clauses.append(f'TRIM("{prop_col}"::text) IN ({phs})')
+            params.extend(str(n) for n in allowed_property_numbers)
+        elif community_col and allowed_property_numbers:
+            parts = []
+            for n in allowed_property_numbers:
+                parts.append(f'TRIM("{community_col}"::text) ILIKE %s')
+                params.append(f'{n}-%')
+            clauses.append('(' + ' OR '.join(parts) + ')')
+        elif allowed_property_numbers:
+            return None  # Cannot apply RLS
+
+    # Community filter
+    if selected_community:
+        comm_col = next((c for c in columns if c and c.lower() == 'community'), None)
+        if not comm_col:
+            comm_col = next((c for c in columns if c and 'property' in c.lower() and 'name' in c.lower()), None)
+        if comm_col:
+            phs = ','.join(['%s'] * len(selected_community))
+            clauses.append(f'TRIM("{comm_col}"::text) IN ({phs})')
+            params.extend(selected_community)
+
+    # Investor filter
+    if selected_investor:
+        inv_col = next((c for c in columns if c and c.lower() == 'investor'), None)
+        if inv_col:
+            phs = ','.join(['%s'] * len(selected_investor))
+            clauses.append(f'TRIM("{inv_col}"::text) IN ({phs})')
+            params.extend(selected_investor)
+
+    # Regional manager filter
+    if selected_regional_manager:
+        rm_col = next((c for c in columns if c and 'regional' in c.lower() and 'manager' in c.lower()), None)
+        if rm_col:
+            phs = ','.join(['%s'] * len(selected_regional_manager))
+            clauses.append(f'TRIM("{rm_col}"::text) IN ({phs})')
+            params.extend(selected_regional_manager)
+
+    # Exclude rows with null/empty property_name (matches exposure drill-through)
+    prop_name_col = next((c for c in columns if c and 'property' in c.lower() and 'name' in c.lower()), None)
+    prop_name_filter = ''
+    if prop_name_col:
+        prop_name_filter = f'"{prop_name_col}" IS NOT NULL AND TRIM("{prop_name_col}"::text) <> \'\''
+
+    where = ''
+    all_clauses = list(clauses)
+    if prop_name_filter:
+        all_clauses.append(prop_name_filter)
+    if all_clauses:
+        where = ' WHERE ' + ' AND '.join(all_clauses)
+
+    # Total units
+    with connection.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) FROM {_DRILL_VIEW}{where}", params)
+        live_total = cur.fetchone()[0] or 0
+
+    if not live_total:
+        return None
+
+    # Nonoccupiable units
+    type_ident = f'"{type_col}"'
+    nonocc_sql = (
+        f"SELECT COUNT(*) FROM {_DRILL_VIEW} "
+        f"WHERE {type_ident} IS NOT NULL "
+        f"AND {type_ident}::text NOT IN ('NTV Leased', 'NTV Not Leased')"
+    )
+    if prop_name_filter:
+        nonocc_sql += ' AND ' + prop_name_filter
+    if clauses:
+        nonocc_sql += ' AND ' + ' AND '.join(clauses)
+
+    with connection.cursor() as cur:
+        cur.execute(nonocc_sql, params)
+        nonoccupiable = cur.fetchone()[0] or 0
+
+    return round(((live_total - nonoccupiable) / live_total) * 100.0, 2)
+
+
 def _parse_month_start(pm: str):
     if not pm:
         return None
@@ -492,10 +617,28 @@ class DashboardService:
             'total_properties': total_properties,
             'total_units': total_units,
             'occupied_units': occupied_units,
-            'avg_occupancy': f"{avg_occupancy:.2f}%",
+            'avg_occupancy': f"{avg_occupancy:.1f}%",
             # legacy template key expected by _kpi_cards.html
-            'occupancy': f"{avg_occupancy:.2f}%",
+            'occupancy': f"{avg_occupancy:.1f}%",
         }
+
+        # ── Override occupancy with live unit-level calculation ──────────────
+        # Match the exposure drill-through methodology: query the unit-level
+        # materialized view and count nonoccupiable units (status NOT IN
+        # ('NTV Leased', 'NTV Not Leased')).
+        try:
+            live_occ = _compute_live_occupancy(
+                selected_community=selected_community,
+                selected_investor=selected_investor,
+                selected_regional_manager=selected_regional_manager,
+                allowed_property_numbers=self.allowed_property_numbers,
+                allowed_property_names=self.allowed_property_names,
+            )
+            if live_occ is not None:
+                kpi['avg_occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy'] = f"{live_occ:.1f}%"
+        except Exception as exc:
+            print('Live occupancy override failed, using snapshot value:', exc)
 
         # Capture the snapshot date used for KPI (latest snapshot within the selected period)
         kpi_snapshot_date = None
@@ -1370,10 +1513,10 @@ class DashboardPageService:
                 'total_properties': int(row[0] or 0),
                 'total_units': int(row[1] or 0),
                 'occupied_units': int(row[2] or 0),
-                'avg_occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
-                'occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
+                'avg_occupancy': f"{round(float(row[3] or 0), 1):.1f}%",
+                'occupancy': f"{round(float(row[3] or 0), 1):.1f}%",
             }
-        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.00%', 'occupancy': '0.00%'}
+        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.0%', 'occupancy': '0.0%'}
 
     def _get_snapshot_range(self, where_sql, params):
         range_sql = f"SELECT MIN(snapshot_date), MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis {where_sql};"
@@ -1735,11 +1878,43 @@ class DashboardPageService:
                 'total_properties': int(latest_year.get('total_properties') or 0),
                 'total_units': int(latest_year.get('total_units_sum') or 0),
                 'occupied_units': int(latest_year.get('total_occupied_units') or 0),
-                'avg_occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
-                'occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
+                'avg_occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.1f}%",
+                'occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.1f}%",
             }
         else:
             kpi = self._fetch_kpi(where_sql, params)
+
+        # ── Override occupancy with live unit-level calculation ──────────────
+        # Match the exposure drill-through methodology.
+        try:
+            sel_comm = self.params.getlist('community') if hasattr(self.params, 'getlist') else (
+                self.params.get('community', []) if isinstance(self.params.get('community', ''), list) else
+                [self.params.get('community', '')] if self.params.get('community', '') else []
+            )
+            sel_inv = self.params.getlist('investor') if hasattr(self.params, 'getlist') else (
+                self.params.get('investor', []) if isinstance(self.params.get('investor', ''), list) else
+                [self.params.get('investor', '')] if self.params.get('investor', '') else []
+            )
+            sel_mgr = self.params.getlist('regional_manager') if hasattr(self.params, 'getlist') else (
+                self.params.get('regional_manager', []) if isinstance(self.params.get('regional_manager', ''), list) else
+                [self.params.get('regional_manager', '')] if self.params.get('regional_manager', '') else []
+            )
+            sel_comm = [c for c in sel_comm if c]
+            sel_inv = [i for i in sel_inv if i]
+            sel_mgr = [m for m in sel_mgr if m]
+
+            live_occ = _compute_live_occupancy(
+                selected_community=sel_comm,
+                selected_investor=sel_inv,
+                selected_regional_manager=sel_mgr,
+                allowed_property_numbers=self.allowed_property_numbers,
+                allowed_property_names=self.allowed_property_names,
+            )
+            if live_occ is not None:
+                kpi['avg_occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy'] = f"{live_occ:.1f}%"
+        except Exception as exc:
+            print('Live occupancy override failed (DashboardPageService), using snapshot value:', exc)
 
         prop_values = rows
         paginator = Paginator(prop_values, 10)

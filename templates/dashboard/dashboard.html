@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Property Analytics - Olympus{% endblock %}
+{% block title %}Property Dashboard | Olympus{% endblock %}
 
 {% block period_indicator %}{% endblock %}
 
@@ -587,45 +587,6 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .dash-title { font-size:24px; font-weight:700; color:#0F172A; margin:0; font-family:'Playfair Display',Georgia,serif; line-height:1.2; }
 .dash-sub { font-size:12px; color:#64748B; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
 
-/* Property count tooltip */
-.prop-count-tip {
-    position: relative; display: inline-block;
-    border-bottom: 1px dashed #94A3B8; cursor: pointer;
-}
-.prop-count-tip.open .prop-tip-box { display: flex; }
-.units-drill-link {
-    color: #64748B; text-decoration: none; border-bottom: 1px solid #94A3B8;
-    transition: color .15s;
-}
-.units-drill-link:hover { color: #0d766e; border-color: #0d766e; }
-.prop-tip-box {
-    display: none; flex-direction: column; gap: 2px;
-    position: absolute; top: calc(100% + 8px); left: 0;
-    background: #1E293B; border-radius: 8px;
-    padding: 10px 12px; z-index: 9999;
-    min-width: 220px; max-width: 300px;
-    max-height: min(70vh, 520px); overflow-y: auto;
-    box-shadow: 0 8px 24px rgba(0,0,0,.25);
-    text-transform: none; letter-spacing: 0;
-    scrollbar-width: thin;
-    scrollbar-color: #475569 #1E293B;
-}
-.prop-tip-box::-webkit-scrollbar { width: 6px; }
-.prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
-.prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
-.prop-tip-box::-webkit-scrollbar-thumb:hover { background: #64748B; }
-.prop-tip-hdr {
-    font-size: 11px; font-weight: 600; color: #94A3B8;
-    text-transform: uppercase; letter-spacing: .08em;
-    padding-bottom: 6px; border-bottom: 1px solid #334155;
-    margin-bottom: 4px; white-space: nowrap;
-}
-.prop-tip-item {
-    font-size: 12px; color: #E2E8F0; padding: 2px 0;
-    border-bottom: 1px solid #334155; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
-}
-.prop-tip-item:last-child { border-bottom: none; }
 .dash-nav { display:flex; gap:8px; flex-wrap:wrap; }
 .dash-nav-link {
     display:flex; align-items:center; gap:6px; padding:7px 14px; border-radius:8px;
@@ -1165,19 +1126,8 @@ a.card.kpi:hover, div.card.kpi:hover {
             <div style="padding-top:42px;">
               <h1 class="dash-title">Property Dashboard</h1>
               <div class="dash-sub">{{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
-                <span class="prop-count-tip" id="propCountTip">
-                  {{ kpi.total_properties }} Properties
-                  <span class="prop-tip-box">
-                    {% if selected_communities %}
-                      <span class="prop-tip-hdr">{{ kpi.total_properties }} Selected</span>
-                      {% for p in selected_communities %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}
-                    {% else %}
-                      <span class="prop-tip-hdr">All {{ kpi.total_properties }} Properties</span>
-                      {% for p in communities %}{% with pname=p.property_name %}{% if pname %}<span class="prop-tip-item">{{ pname }}</span>{% endif %}{% endwith %}{% endfor %}
-                    {% endif %}
-                  </span>
-                </span>
-                &nbsp;·&nbsp;<a href="{{ total_unit_drill_url }}" class="units-drill-link">{{ kpi.total_units|default:"—" }} Units</a>
+                {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% else %}{{ kpi.total_properties }} Properties{% endif %}
+                &nbsp;·&nbsp;{{ kpi.total_units|default:"—" }} Units
               </div>
             </div>
             <div class="dash-nav">
@@ -2666,33 +2616,9 @@ a.card.kpi:hover, div.card.kpi:hover {
     });
     </script>
 
-    <!-- Advanced Modal for Property List -->
-<div id="property-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
-    <div class="modal-content" style="background:#fff;border-radius:16px;max-width:600px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
-        <button onclick="closePropertyModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;">&times;</button>
-        <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Property List <span style="font-size:16px;color:#0d766e;font-weight:500;">({{ period_display_label }})</span></h2>
-            <div style="margin-bottom:16px;display:flex;align-items:center;gap:12px;">
-                <input id="property-search" type="text" placeholder="🔍 Search properties..." style="flex:1;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:16px;outline:none;transition:box-shadow 0.2s;box-shadow:0 2px 8px rgba(13,118,110,0.07);" onfocus="this.style.boxShadow='0 2px 12px rgba(13,118,110,0.18)'" onblur="this.style.boxShadow='0 2px 8px rgba(13,118,110,0.07)'" />
-            </div>
-        <div style="max-height:400px;overflow-y:auto;text-align: center;">
-            <table style="width:100%;border-collapse:collapse;">
-                <thead>
-                    <tr style="background:#e3e8f7;">
-                        <th style="padding:8px 12px;white-space:nowrap;">Property Number</th>
-                        <th style="padding:8px 12px;">Property Name</th>
-                    </tr>
-                </thead>
-                <tbody>
-                        {% for row in all_properties %}
-                        <tr class="property-row">
-                            <td style="padding:8px 12px;">{{ row.property_number }}</td>
-                            <td style="padding:8px 12px;">{{ row.property_name }}</td>
-                        </tr>
-                        {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
+    <!-- Property List Modal (shared partial) -->
+    {% include "dashboard/partials/_property_list_modal.html" %}
+
     <!-- Client-side behavior: when period selection changes, update investor dropdown instantly -->
     <script>
     (function(){
@@ -2817,29 +2743,9 @@ a.card.kpi:hover, div.card.kpi:hover {
         });
     })();
     </script>
-</div>
-        <script>
-        // Property modal search/filter functionality
-        document.addEventListener('DOMContentLoaded', function() {
-            var propertySearchInput = document.getElementById('property-search');
-            if (propertySearchInput) {
-                propertySearchInput.addEventListener('input', function() {
-                    var filter = this.value.toLowerCase();
-                    var rows = document.querySelectorAll('.property-row');
-                    rows.forEach(function(row) {
-                        var text = row.textContent.toLowerCase();
-                        row.style.display = text.includes(filter) ? '' : 'none';
-                    });
-                });
-            }
-        });
-        </script>
 <script>
 function openPropertyModal() {
-    document.getElementById('property-modal').style.display = 'flex';
-}
-function closePropertyModal() {
-    document.getElementById('property-modal').style.display = 'none';
+    document.getElementById('drill-property-modal').style.display = 'flex';
 }
 // Legacy card click handlers (cards may have been removed; guard with null check)
 const _propCard  = document.getElementById('total-properties-card');
@@ -2848,19 +2754,6 @@ if (_propCard)  _propCard.addEventListener('click', openPropertyModal);
 if (_unitsCard) _unitsCard.addEventListener('click', function() {
     document.getElementById('units-modal').style.display = 'flex';
 });
-
-// Header "X Properties" click-to-toggle tooltip
-(function() {
-    const tip = document.getElementById('propCountTip');
-    if (!tip) return;
-    tip.addEventListener('click', function(e) {
-        e.stopPropagation();
-        tip.classList.toggle('open');
-    });
-    document.addEventListener('click', function() {
-        tip.classList.remove('open');
-    });
-})();
 
 function closeUnitsModal() {
     document.getElementById('units-modal').style.display = 'none';

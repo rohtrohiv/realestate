@@ -1,85 +1,140 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% block drillthrough_title %}Trade Out Analysis{% endblock %}
 {% block drill_page_title %}Trade Out Analysis{% endblock %}
-{% block drill_subtitle %}Lease Renewals &amp; New Leases &nbsp;·&nbsp; Trade-Out Performance{% if filters.start_date_display %} &nbsp;·&nbsp; {{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}{% endif %}{% endblock %}
+{% block drill_subtitle %}{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if pagination.total_count %}{{ pagination.total_count }} Records{% else %}--{% endif %}{% endblock %}
 
 {% block metric_cards %}
 <!-- Renewals Group -->
 <div class="metric-group-label">Renewals</div>
 <article class="metric-card accent-teal">
-  <span>Total Renewals</span>
+  <div class="mc-top">
+    <span>Total Renewals</span>
+    <div class="mc-icon" data-tip="Total number of lease renewals executed during the selected date range.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.renewals|floatformat:0|default:'0' }}</strong>
   {% with metrics.yoy.renewals as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Leases renewed this period</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 <article class="metric-card accent-teal">
-  <span>Renewal Rate</span>
+  <div class="mc-top">
+    <span>Renewal Conversion</span>
+    <div class="mc-icon" data-tip="Percentage of expiring leases that were renewed during the selected period.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.renewal_percentage|floatformat:2|default:'0' }}%</strong>
   {% with metrics.yoy.renewal_percentage as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Of expiring leases renewed</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 <article class="metric-card accent-teal">
-  <span>Avg Trade-Out $</span>
+  <div class="mc-top">
+    <span>Avg Trade-Out $</span>
+    <div class="mc-icon" data-tip="Average dollar difference between the new renewal rent and the prior lease rent.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.renewal_trade_out_avg_dollar|floatformat:0|default:'0' }}</strong>
   {% with metrics.yoy.renewal_avg_dollar as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Average dollar trade-out</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 <article class="metric-card accent-teal">
-  <span>Avg Trade-Out %</span>
+  <div class="mc-top">
+    <span>Avg Trade-Out %</span>
+    <div class="mc-icon" data-tip="Average percentage change between the new renewal rent and the prior lease rent.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.renewal_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
   {% with metrics.yoy.renewal_avg_pct as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Average percent trade-out</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 
 <!-- New Leases Group -->
 <div class="metric-group-label">New Leases</div>
-<article class="metric-card accent-blue">
-  <span>Total New Leases</span>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Total New Leases</span>
+    <div class="mc-icon" data-tip="Total number of new leases signed during the selected date range.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.new_leases|floatformat:0|default:'0' }}</strong>
   {% with metrics.yoy.new_leases as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>New leases signed this period</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
-<article class="metric-card accent-blue">
-  <span>Avg Trade-Out $</span>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out $</span>
+    <div class="mc-icon" data-tip="Average dollar difference between the new lease rent and the prior lease rent for new move-ins.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+    </div>
+  </div>
   <strong>${{ metrics.new_lease_trade_out_avg_dollar|floatformat:0|default:'0' }}</strong>
   {% with metrics.yoy.new_avg_dollar as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Average dollar trade-out</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
-<article class="metric-card accent-blue">
-  <span>Avg Trade-Out %</span>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out %</span>
+    <div class="mc-icon" data-tip="Average percentage change between the new lease rent and the prior lease rent for new move-ins.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+    </div>
+  </div>
   <strong>{{ metrics.new_lease_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
   {% with metrics.yoy.new_avg_pct as y %}{% if y %}
-  <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% vs prior year
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  <small>Average percent trade-out</small>
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
-{% if metrics.yoy.py_label %}<div style="grid-column:1/-1;font-size:10px;color:#94a3b8;padding-top:2px;">Compared to {{ metrics.yoy.py_label }}</div>{% endif %}
 {% endblock %}
 
 {% block metrics_section %}
@@ -150,13 +205,36 @@ document.addEventListener('DOMContentLoaded', function() {
 {% block extra_filters %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
-<style>
+/* Card top row with label + icon */
+.mc-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:14px; }
+.mc-icon { color:#0d766e; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
+.mc-icon::after {
+  content:attr(data-tip); position:absolute; right:0; top:calc(100% + 8px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:10px 14px; border-radius:8px; width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  text-transform:none; letter-spacing:0; font-weight:400;
+  white-space:normal; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.mc-icon:hover::after { opacity:1; }
+/* YoY tooltip showing current vs prior values */
+.yoy-tip-wrap { position:relative; display:inline-block; cursor:help; }
+.yoy-tip {
+  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  white-space:nowrap; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.yoy-tip-wrap:hover .yoy-tip { opacity:1; }
 .negative { color:#dc2626; font-weight:600; }
 .positive { color:#16a34a; font-weight:600; }
-</style>
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
 {% if trade_out_chart_has_data and not no_property_access %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>

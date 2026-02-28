@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %} · Olympus{% endblock %}
+{% block title %}{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %} | Olympus{% endblock %}
 {% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -178,7 +178,7 @@
   font-size:24px; font-weight:700; color:#0F172A; margin:0;
 }
 .drill-header .drill-sub {
-  font-size:12px; color:#64748B; letter-spacing:.1em; text-transform:uppercase; margin-top:4px;
+  font-size:12px; color:#94A3B8; letter-spacing:.06em; text-transform:uppercase; margin-top:6px; font-weight:400;
 }
 .drill-nav { display:flex; gap:8px; flex-wrap:wrap; }
 .drill-nav-link {
@@ -288,15 +288,17 @@
   border-radius:6px; font-weight:600; font-size:12px; cursor:not-allowed;
 }
 .table-card footer .page-indicator { font-weight:600; color:#0F172A; font-size:12px; }
-.table-scroll { width:100%; overflow:auto; }
+.table-scroll { width:100%; overflow:auto; max-height:75vh; }
 .table-scroll table { width:100%; border-collapse:collapse; font-size:13px; }
 .table-scroll th {
-  background:#F8FAFC; color:#64748B; text-align:left;
+  background:#F8FAFC; color:#64748B; text-align:center;
   padding:11px 16px; font-size:11px; text-transform:uppercase;
   letter-spacing:.06em; border-bottom:1px solid #E5E7EB;
   position:sticky; top:0; z-index:1; white-space:nowrap;
 }
-.table-scroll td { padding:11px 16px; border-bottom:1px solid #F1F5F9; color:#0F172A; white-space:nowrap; }
+.table-scroll th:first-child { text-align:left; }
+.table-scroll td { padding:11px 16px; border-bottom:1px solid #F1F5F9; color:#0F172A; white-space:nowrap; text-align:center; }
+.table-scroll td:first-child { text-align:left; }
 .table-scroll tr:last-child td { border-bottom:none; }
 .table-scroll tbody tr { transition:background .1s; }
 .table-scroll tbody tr:hover td { background:#F0FDF9; }
@@ -461,6 +463,8 @@
     {% endblock %}
 
     {% block charts_section %}{% endblock %}
+
+    {% block pre_table %}{% endblock %}
 
     {% block data_table %}
       {% include "dashboard/partials/_drillthrough_data_table.html" %}

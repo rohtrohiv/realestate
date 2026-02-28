@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block title %}Portfolio Overview – Olympus{% endblock %}
+{% block title %}Portfolio Overview | Olympus{% endblock %}
 
 {% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -49,6 +49,30 @@
 .kpi-card .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; }
 .kpi-change { font-size: 12px; font-weight: 600; color: #0d766e; display: flex; align-items: center; gap: 3px; }
 .kpi-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── KPI icon tooltips ── */
+.kpi-tip-wrap { position: relative; cursor: pointer; }
+.kpi-tip {
+  display: none; position: absolute; right: 0; top: calc(100% + 8px);
+  background: #1E293B; color: #E2E8F0; font-size: 12px; line-height: 1.5;
+  padding: 10px 14px; border-radius: 8px; width: 220px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 100;
+  text-transform: none; letter-spacing: 0; font-weight: 400;
+  pointer-events: none;
+}
+.kpi-tip-wrap:hover .kpi-tip { display: block; }
+
+/* YoY tooltip showing current vs prior values */
+.yoy-tip-wrap-ov { position:relative; display:inline-block; cursor:help; }
+.yoy-tip-ov {
+  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  white-space:nowrap; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.yoy-tip-wrap-ov:hover .yoy-tip-ov { opacity:1; }
 
 /* ── Charts row ── */
 .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -158,8 +182,11 @@
     <div>
       <h1 class="serif">Portfolio Overview</h1>
       <div class="sub">
-        {% if period_display %}As of {{ period_display }}{% endif %}
-        &nbsp;·&nbsp; {{ total_properties }} Properties
+        {% if period_display %}{{ period_display }}{% endif %}
+        &nbsp;·&nbsp;
+        {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% elif total_properties %}{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}{% else %}--{% endif %}
+        &nbsp;·&nbsp;
+        {% if portfolio_unit_count %}{{ portfolio_unit_count|floatformat:"0" }} Units{% else %}{{ total_units|floatformat:"0" }} Units{% endif %}
       </div>
     </div>
     <div class="ov-nav">
@@ -184,11 +211,12 @@
     <div class="card-dark kpi-card" style="--accent:#2E86C1">
       <div class="kpi-top">
         <div class="kpi-label">Total Units</div>
-        <div class="kpi-icon">
+        <div class="kpi-icon kpi-tip-wrap">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22V12h6v10M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01"/></svg>
+          <span class="kpi-tip">Total number of apartment units across all properties in the active portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{{ total_units|floatformat:"0" }}</div>
+      <div class="kpi-value">{% if portfolio_unit_count %}{{ portfolio_unit_count|floatformat:"0" }}{% else %}{{ total_units|floatformat:"0" }}{% endif %}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Active Portfolio
@@ -198,11 +226,12 @@
     <div class="card-dark kpi-card" style="--accent:#48C9B0">
       <div class="kpi-top">
         <div class="kpi-label">Communities</div>
-        <div class="kpi-icon">
+        <div class="kpi-icon kpi-tip-wrap">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <span class="kpi-tip">Number of distinct apartment communities (properties) in the portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{{ total_properties }}</div>
+      <div class="kpi-value">{% if property_list %}{{ property_list|length }}{% else %}{{ total_properties }}{% endif %}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Properties
@@ -212,8 +241,9 @@
     <div class="card-dark kpi-card" style="--accent:#E8B74A">
       <div class="kpi-top">
         <div class="kpi-label">Avg Occupancy</div>
-        <div class="kpi-icon">
+        <div class="kpi-icon kpi-tip-wrap">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          <span class="kpi-tip">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
         </div>
       </div>
       <div class="kpi-value">{{ avg_occupancy }}%</div>
@@ -226,8 +256,9 @@
     <div class="card-dark kpi-card" style="--accent:#7DCEA0">
       <div class="kpi-top">
         <div class="kpi-label">Monthly Revenue</div>
-        <div class="kpi-icon">
+        <div class="kpi-icon kpi-tip-wrap">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+          <span class="kpi-tip">Total gross rental income for the most recent complete month across all properties.</span>
         </div>
       </div>
       <div class="kpi-value">${{ total_revenue_m }}M</div>
@@ -264,35 +295,47 @@
 
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;">
 
-      <!-- Exposure -->
-      {% with color=avg_exposure|floatformat:"1" %}
+      <!-- Exposure (8 Wks) -->
       <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
-          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Exposure</div>
-          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Exposure (8 Wks)</div>
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span class="kpi-tip">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:32px;font-weight:700;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_exposure }}%</div>
-        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">8-week forward exposure</div>
+        <div style="font-size:32px;font-weight:700;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
+        {% if health_yoy.exposure %}
+        <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}pp YoY</div>
+          {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
+        {% endif %}
         <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
           {% if avg_exposure > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
           {% elif avg_exposure > 7 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
           {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
         </div>
       </div>
-      {% endwith %}
 
       <!-- Delinquency -->
       <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
           <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Delinquency</div>
-          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span class="kpi-tip">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
           </div>
         </div>
         <div style="font-size:32px;font-weight:700;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_delinquency }}%</div>
-        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Past-due rent balance</div>
+        {% if health_yoy.delinquency %}
+        <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}pp YoY</div>
+          {% if health_yoy.delinquency.curr and health_yoy.delinquency.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.delinquency.curr }} · Prior: {{ health_yoy.delinquency.prior }}</div>{% endif %}
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
+        {% endif %}
         <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
           {% if avg_delinquency > 5 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
           {% elif avg_delinquency > 2 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
@@ -304,12 +347,19 @@
       <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
           <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Service Requests</div>
-          <div style="width:30px;height:30px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;">
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E86C1" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+            <span class="kpi-tip">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
           </div>
         </div>
         <div style="font-size:32px;font-weight:700;color:#1E3A5F;font-family:'Playfair Display',serif;line-height:1;">{{ total_service }}</div>
-        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Open work orders</div>
+        {% if health_yoy.service_requests %}
+        <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.service_requests.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.service_requests.up %}▲{% else %}▼{% endif %} {{ health_yoy.service_requests.pct }}% YoY</div>
+          {% if health_yoy.service_requests.curr and health_yoy.service_requests.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.service_requests.curr }} · Prior: {{ health_yoy.service_requests.prior }}</div>{% endif %}
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
+        {% endif %}
         <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:#2E86C1;">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
           Current period
@@ -320,12 +370,19 @@
       <div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
           <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Avg Turn Time</div>
-          <div style="width:30px;height:30px;border-radius:8px;background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
           </div>
         </div>
         <div style="font-size:32px;font-weight:700;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_turn }}<span style="font-size:16px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
-        <div style="margin-top:8px;font-size:11px;color:#94A3B8;">Unit turnover time</div>
+        {% if health_yoy.avg_turn_time %}
+        <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
+          {% if health_yoy.avg_turn_time.curr and health_yoy.avg_turn_time.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.avg_turn_time.curr }} days · Prior: {{ health_yoy.avg_turn_time.prior }} days</div>{% endif %}
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
+        {% endif %}
         <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
           {% if avg_turn > 14 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Slow
           {% elif avg_turn > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Average
@@ -498,6 +555,7 @@
 {% endblock %}
 
 {% block extra_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>

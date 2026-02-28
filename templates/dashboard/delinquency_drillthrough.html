@@ -1,10 +1,19 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
-{% block drillthrough_title %}Delinquency Drill-Through{% endblock %}
+{% block drillthrough_title %}Delinquency{% endblock %}
 {% block drill_page_title %}Delinquency{% endblock %}
-{% block drill_subtitle %}{% if period_display %}{{ period_display }}{% endif %}{% if num_properties %} &nbsp;·&nbsp; <span class="prop-count-tip" id="propCountTip">{% if filters.community %}{{ filters.community|length }} PROPERT{% if filters.community|length == 1 %}Y{% else %}IES{% endif %}{% else %}{{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %}<span class="prop-tip-box">{% if filters.community %}<span class="prop-tip-hdr">{{ filters.community|length }} Selected</span>{% for p in filters.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% else %}<span class="prop-tip-hdr">All {{ num_properties }} Properties</span>{% for opt in filter_options.community %}{% if opt %}<span class="prop-tip-item">{{ opt }}</span>{% endif %}{% endfor %}{% endif %}</span></span>{% endif %}{% if metrics.unit_count %} &nbsp;·&nbsp; {{ metrics.unit_count|intcomma }} UNITS{% endif %}{% endblock %}
+{% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
 
 {% block metric_cards %}
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Delinquent As Of</span>
+    <div class="kpi-icon-plain" data-tip="The snapshot date of the most recent delinquency data available for the selected properties.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    </div>
+  </div>
+  <strong>{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
+</article>
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Total Delinquent</span>
@@ -23,7 +32,6 @@
     {% if metrics.health.total_delinquent == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Improving{% elif metrics.health.total_delinquent == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Elevated{% endif %}
   </div>
   {% endif %}
-  <small>Sum of all delinquent amounts</small>
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
@@ -43,17 +51,6 @@
     {% if metrics.health.total_prepaid == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.total_prepaid == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Declining{% endif %}
   </div>
   {% endif %}
-  <small>Sum of prepaid amounts</small>
-</article>
-<article class="metric-card">
-  <div class="kpi-card-top">
-    <span>Delinquent As Of</span>
-    <div class="kpi-icon-plain" data-tip="The snapshot date of the most recent delinquency data available for the selected properties.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-    </div>
-  </div>
-  <strong>{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
-  <small>Current snapshot date</small>
 </article>
 {% endblock %}
 
@@ -319,19 +316,7 @@ section.charts-grid .chart-card {
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
-<script>
-(function() {
-  var tip = document.getElementById('propCountTip');
-  if (!tip) return;
-  tip.addEventListener('click', function(e) {
-    e.stopPropagation();
-    tip.classList.toggle('open');
-  });
-  document.addEventListener('click', function() {
-    tip.classList.remove('open');
-  });
-})();
-</script>
+{% include "dashboard/partials/_property_list_modal.html" %}
 {% if chart_data %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>

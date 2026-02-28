@@ -1,33 +1,17 @@
 {% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
 {% block drillthrough_title %}Service Requests{% endblock %}
 {% block drill_page_title %}Service Requests{% endblock %}
-{% block drill_subtitle %}{{ period_display }}{% if num_properties or filters.community %} &nbsp;·&nbsp;
-<span class="prop-count-tip" id="propCountTip">{% if filters.community %}{{ filters.community|length }} PROPERT{% if filters.community|length == 1 %}Y{% else %}IES{% endif %}{% else %}{{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %}<span class="prop-tip-box">{% if filters.community %}<span class="prop-tip-hdr">{{ filters.community|length }} Selected</span>{% for p in filters.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% else %}<span class="prop-tip-hdr">All {{ num_properties }} Properties</span>{% for p in filter_options.community %}{% if p %}<span class="prop-tip-item">{{ p }}</span>{% endif %}{% endfor %}{% endif %}</span></span>{% endif %}{% if metrics.unit_count %} &nbsp;·&nbsp; {{ metrics.unit_count }} UNITS{% endif %}{% endblock %}
+{% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
 
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
 {% block extra_drillthrough_styles %}
-/* ── Match Property Dashboard look & feel ── */
-body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
-.container { padding: 0 24px 48px !important; }
-
-/* Metric cards — teal left accent to match dashboard KPI financial cards */
-.metric-card {
-  border-left: 3px solid #0d766e !important;
-}
+/* Metric card icon layout */
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
 }
-.metric-card span {
-  font-size: 11px; font-weight: 700; letter-spacing: .1em;
-  text-transform: uppercase; color: #64748B; margin-bottom: 0;
-}
-.metric-card strong {
-  font-size: 32px; font-weight: 700; color: #0F172A;
-  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
-}
-.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
 
 /* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
 .kpi-icon-plain {
@@ -142,6 +126,18 @@ section.charts-grid .chart-card {
 .kpi-healthy { color: #059669; }
 .kpi-watch   { color: #D97706; }
 .kpi-alert   { color: #DC2626; }
+
+/* YoY tooltip showing current vs prior values */
+.yoy-tip-wrap { position:relative; display:inline-block; cursor:help; }
+.yoy-tip {
+  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  white-space:nowrap; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.yoy-tip-wrap:hover .yoy-tip { opacity:1; }
 {% endblock %}
 
 {% block metric_cards %}
@@ -154,11 +150,14 @@ section.charts-grid .chart-card {
   </div>
   <strong>{{ metrics.total_requests|floatformat:0|default:'0' }}</strong>
   {% if metrics.yoy.total_requests %}
-  <div class="yoy-badge" style="color:#64748B;">
-    {% if metrics.yoy.total_requests.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_requests.pct }}% vs {{ metrics.yoy.py_label }}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge" style="color:#64748B;">
+      {% if metrics.yoy.total_requests.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_requests.pct }}% YoY
+    </div>
+    {% if metrics.yoy.total_requests.curr and metrics.yoy.total_requests.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_requests.curr }} · Prior: {{ metrics.yoy.total_requests.prior }}</div>{% endif %}
   </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <small>All service requests</small>
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
@@ -169,14 +168,17 @@ section.charts-grid .chart-card {
   </div>
   <strong>{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_percentage %}
-  <div class="yoy-badge {% if metrics.yoy.completed_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if metrics.yoy.completed_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_percentage.pct }}% vs {{ metrics.yoy.py_label }}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.completed_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if metrics.yoy.completed_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_percentage.pct }}% YoY
+    </div>
+    {% if metrics.yoy.completed_percentage.curr and metrics.yoy.completed_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_percentage.curr }} · Prior: {{ metrics.yoy.completed_percentage.prior }}</div>{% endif %}
   </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
   <div class="kpi-status {% if metrics.health.completed == 'healthy' %}kpi-healthy{% elif metrics.health.completed == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
     {% if metrics.health.completed == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.completed == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Needs Attention{% endif %}
   </div>
-  <small>Completion rate</small>
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
@@ -187,14 +189,17 @@ section.charts-grid .chart-card {
   </div>
   <strong>{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
   {% if metrics.yoy.avg_time_spent %}
-  <div class="yoy-badge {% if metrics.yoy.avg_time_spent.up %}yoy-down{% else %}yoy-up{% endif %}">
-    {% if metrics.yoy.avg_time_spent.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_time_spent.pct }}% vs {{ metrics.yoy.py_label }}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.avg_time_spent.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.avg_time_spent.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_time_spent.pct }}% YoY
+    </div>
+    {% if metrics.yoy.avg_time_spent.curr and metrics.yoy.avg_time_spent.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_time_spent.curr }} days · Prior: {{ metrics.yoy.avg_time_spent.prior }} days</div>{% endif %}
   </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
   <div class="kpi-status {% if metrics.health.avg_time == 'healthy' %}kpi-healthy{% elif metrics.health.avg_time == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
     {% if metrics.health.avg_time == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.avg_time == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above Threshold{% endif %}
   </div>
-  <small>Average resolution time</small>
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
@@ -205,14 +210,17 @@ section.charts-grid .chart-card {
   </div>
   <strong>{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_mobile_percentage %}
-  <div class="yoy-badge {% if metrics.yoy.completed_mobile_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if metrics.yoy.completed_mobile_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_mobile_percentage.pct }}% vs {{ metrics.yoy.py_label }}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.completed_mobile_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if metrics.yoy.completed_mobile_percentage.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.completed_mobile_percentage.pct }}% YoY
+    </div>
+    {% if metrics.yoy.completed_mobile_percentage.curr and metrics.yoy.completed_mobile_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_mobile_percentage.curr }} · Prior: {{ metrics.yoy.completed_mobile_percentage.prior }}</div>{% endif %}
   </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
   <div class="kpi-status {% if metrics.health.mobile == 'healthy' %}kpi-healthy{% elif metrics.health.mobile == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
     {% if metrics.health.mobile == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.mobile == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Low Adoption{% endif %}
   </div>
-  <small>Facilities Plus completion</small>
 </article>
 {% endblock %}
 
@@ -264,48 +272,32 @@ section.charts-grid .chart-card {
 {% endblock %}
 
 {% block criteria_date_filters %}
-<div class="criteria-date-filters">
-  <div class="criteria-filter-box">
-    <h4>Service Requests Criteria</h4>
-    <div class="radio-group">
-      <label>
-        <input type="radio" name="criteria" value="created" {% if filters.criteria == 'created' or not filters.criteria %}checked{% endif %} form="drillthroughFilterForm">
-        <span>Created Date Time</span>
-      </label>
-      </div>
-      <div class="radio-group">
-      <label>
-        <input type="radio" name="criteria" value="completed" {% if filters.criteria == 'completed' %}checked{% endif %} form="drillthroughFilterForm">
-        <span>Completed Date Time</span>
-      </label>
-    </div>
+<div class="pane-criteria-section">
+  <div class="pane-section-label">Service Requests Criteria</div>
+  <div class="pane-radio-group">
+    <label class="pane-radio-label">
+      <input type="radio" name="criteria" value="created" {% if filters.criteria == 'created' or not filters.criteria %}checked{% endif %} form="drillthroughFilterForm">
+      Created Date Time
+    </label>
+    <label class="pane-radio-label">
+      <input type="radio" name="criteria" value="completed" {% if filters.criteria == 'completed' %}checked{% endif %} form="drillthroughFilterForm">
+      Completed Date Time
+    </label>
   </div>
-  <div class="date-filter-box">
-    <h4 id="dateRangeHeader">{% if filters.criteria == 'completed' %}Completed{% else %}Created{% endif %} Date Time</h4>
-    <div class="date-inputs">
-      <input type="date" name="start_date" id="start_date" value="{{ filters.start_date }}" placeholder="Start Date" form="drillthroughFilterForm">
-      <span>to</span>
-      <input type="date" name="end_date" id="end_date" value="{{ filters.end_date }}" placeholder="End Date" form="drillthroughFilterForm">
-    </div>
+</div>
+<div class="pane-date-section">
+  <div class="pane-section-label" id="dateRangeHeader">{% if filters.criteria == 'completed' %}Completed{% else %}Created{% endif %} Date Time</div>
+  <div class="pane-date-inputs">
+    <input type="date" name="start_date" id="start_date" value="{{ filters.start_date }}" form="drillthroughFilterForm">
+    <div class="pane-date-sep">to</div>
+    <input type="date" name="end_date" id="end_date" value="{{ filters.end_date }}" form="drillthroughFilterForm">
   </div>
 </div>
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
 {{ block.super }}
-<script>
-(function() {
-  var tip = document.getElementById('propCountTip');
-  if (!tip) return;
-  tip.addEventListener('click', function(e) {
-    e.stopPropagation();
-    tip.classList.toggle('open');
-  });
-  document.addEventListener('click', function() {
-    tip.classList.remove('open');
-  });
-})();
-</script>
+{% include "dashboard/partials/_property_list_modal.html" %}
 {% if chart_has_data and not no_property_access %}
 {% load static %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>

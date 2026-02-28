@@ -46,34 +46,34 @@
                 letter-spacing: 0.3px;
                 text-transform: uppercase;
                 padding: 16px 14px;
-                border-bottom: 2px solid #C69A58;
+                border-bottom: 2px solid #59E6F6;
                 transition: all 0.2s ease;
             }
-            #property-table thead th .sort-indicator { 
-                font-size: 14px; 
-                color: #C69A58; 
+            #property-table thead th .sort-indicator {
+                font-size: 14px;
+                color: #59E6F6;
                 margin-left:6px;
                 transition: transform 0.2s ease;
             }
-            #property-table thead th:hover { 
+            #property-table thead th:hover {
                 background: linear-gradient(135deg, #115E64 0%, #0D4248 100%);
                 /* Avoid translate to prevent sub-pixel layout shifts that can re-trigger repaints */
                 transform: none;
             }
             #property-table thead th[aria-sort="ascending"],
-            #property-table thead th[aria-sort="descending"] { 
-                background: linear-gradient(135deg, #C69A58 0%, #A67C3F 100%);
-                color: #ffffff;
+            #property-table thead th[aria-sort="descending"] {
+                background: linear-gradient(135deg, #115E64 0%, #0D4248 100%);
+                color: #59E6F6;
             }
             /* Enhanced shadow for sticky header */
-            #property-table thead th::after{ 
-                content:''; 
-                position:absolute; 
-                left:0; 
-                right:0; 
-                bottom:-2px; 
-                height:2px; 
-                box-shadow:0 4px 12px rgba(14,85,90,0.15); 
+            #property-table thead th::after{
+                content:'';
+                position:absolute;
+                left:0;
+                right:0;
+                bottom:-2px;
+                height:2px;
+                box-shadow:0 4px 12px rgba(14,85,90,0.15);
                 z-index:4;
             }
             /* Modern table body styling */
@@ -131,6 +131,7 @@
                 color: #DC2626;
                 font-weight: 700;
             }
+
         </style>
         <div class="property-table-scroll">
             <!-- Embed full properties JSON for client-side search/sort -->
@@ -262,28 +263,27 @@
                 const start = (currentPage-1)*pageSize;
                 const pageItems = paginationDisabled ? filtered.slice() : filtered.slice(start, start+pageSize);
                 
-                // Update record count as clickable prop-count-tip in subtitle
+                // Update record count as clickable link that opens property modal
                 const recordCount = document.getElementById('table-record-count');
                 if (recordCount) {
                     const total = fullData.length;
                     const showing = filtered.length;
                     const isFiltered = showing !== total;
-                    const displayList = isFiltered ? filtered : fullData;
-                    const hdrText = isFiltered
-                        ? `${showing.toLocaleString()} of ${total.toLocaleString()} Properties`
-                        : `All ${total.toLocaleString()} Properties`;
                     const countLabel = isFiltered
                         ? `${showing.toLocaleString()} OF ${total.toLocaleString()} PROPERTIES`
                         : `${total.toLocaleString()} PROPERTIES`;
-                    const itemsHtml = displayList.map(r => `<span class="prop-tip-item">${r.property_name || ''}</span>`).join('');
-                    recordCount.innerHTML = ` &nbsp;·&nbsp; <span class="prop-count-tip" id="tablePropCountTip">${countLabel}<span class="prop-tip-box"><span class="prop-tip-hdr">${hdrText}</span>${itemsHtml}</span></span>`;
-                    const tip = document.getElementById('tablePropCountTip');
-                    if (tip) {
-                        tip.addEventListener('click', function(e) {
-                            e.stopPropagation();
-                            tip.classList.toggle('open');
-                        });
+                    recordCount.innerHTML = ` &nbsp;·&nbsp; <span style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="openTablePropModal()">${countLabel}</span>`;
+
+                    // Build modal table rows from current filtered/full list
+                    const displayList = isFiltered ? filtered : fullData;
+                    const modalBody = document.getElementById('table-prop-modal-body');
+                    const modalCount = document.getElementById('table-prop-modal-count');
+                    if (modalBody) {
+                        modalBody.innerHTML = displayList.map((r, i) =>
+                            `<tr class="table-prop-modal-row" style="border-bottom:1px solid #f0f0f0;"><td style="padding:8px 14px;color:#666;font-size:14px;">${i+1}</td><td style="padding:8px 14px;font-size:14px;">${r.property_name || ''}</td></tr>`
+                        ).join('') || '<tr><td colspan="2" style="padding:16px;text-align:center;color:#999;">No properties found</td></tr>';
                     }
+                    if (modalCount) modalCount.textContent = `(${displayList.length})`;
                 }
                 
                 if (!pageItems.length){
@@ -547,3 +547,47 @@
         </script>
     </div>
 </div>
+
+<!-- Property List Modal (matches Property Dashboard style) -->
+<div id="table-prop-modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:16px;max-width:520px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
+    <button onclick="document.getElementById('table-prop-modal').style.display='none'" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;">&times;</button>
+    <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:22px;font-weight:700;">Properties <span id="table-prop-modal-count" style="font-size:15px;color:#0d766e;font-weight:500;"></span></h2>
+    <div style="margin-bottom:14px;">
+      <input id="table-prop-modal-search" type="text" placeholder="Search properties..." style="width:100%;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:15px;outline:none;box-sizing:border-box;" />
+    </div>
+    <div style="max-height:380px;overflow-y:auto;">
+      <table style="width:100%;border-collapse:collapse;">
+        <thead>
+          <tr style="background:#e8f0f0;">
+            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#0B3A3F;text-transform:uppercase;letter-spacing:.5px;">#</th>
+            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#0B3A3F;text-transform:uppercase;letter-spacing:.5px;">Property Name</th>
+          </tr>
+        </thead>
+        <tbody id="table-prop-modal-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function openTablePropModal(){
+    document.getElementById('table-prop-modal').style.display = 'flex';
+}
+(function(){
+    var searchInput = document.getElementById('table-prop-modal-search');
+    if(searchInput){
+        searchInput.addEventListener('input', function(){
+            var q = this.value.toLowerCase();
+            document.querySelectorAll('.table-prop-modal-row').forEach(function(row){
+                row.style.display = row.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+            });
+        });
+    }
+    var modal = document.getElementById('table-prop-modal');
+    if(modal){
+        modal.addEventListener('click', function(e){
+            if(e.target === modal) modal.style.display = 'none';
+        });
+    }
+})();
+</script>

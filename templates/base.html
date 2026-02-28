@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>{% block title %}Olympus{% endblock %}</title>
-  <link rel="icon" type="image/jpeg" href="{% static 'OlyLogo.jpg' %}v=3" />
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}" />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     /* Brand variables */
@@ -127,11 +127,11 @@
   
   /* Overlay / drawer (hidden by default) */
   /* Drawer and overlay start below the fixed topbar */
-  .overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:60}
+  .overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:200}
   .drawer{
     position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;background:var(--nav-bg);color:var(--nav-text);
     transform:translateX(-100%);transition:.25s;box-shadow:2px 0 20px rgba(0,0,0,.25);padding:12px 12px 18px 12px;
-    overflow:auto;
+    overflow:auto;z-index:210;
   }
   .drawer.open{transform:translateX(0)}
   .overlay.open{display:block}

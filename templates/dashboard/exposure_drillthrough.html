@@ -1,8 +1,8 @@
 {% extends "dashboard/drillthrough_base.html" %}
 
-{% block drillthrough_title %}Exposure{% endblock %}
+{% block drillthrough_title %}Property Dashboard{% endblock %}
 {% block drill_page_title %}Exposure{% endblock %}
-{% block drill_subtitle %}Unit-Level Exposure &amp; Leasing Records&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.exposure_as_of %}{{ metrics.exposure_as_of }}{% else %}--{% endif %}{% if filters.community %}&nbsp;&nbsp;·&nbsp;&nbsp;<span class="subtitle-chip" data-names="{% for c in filters.community %}{{ c }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{{ filters.community|length }} Communit{{ filters.community|length|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_subtitle %}As of {% if metrics.exposure_as_of %}{{ metrics.exposure_as_of }}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ metrics.total_properties }} Propert{{ metrics.total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}{% if filters.community %}&nbsp;&nbsp;·&nbsp;&nbsp;<span class="subtitle-chip" data-names="{% for c in filters.community %}{{ c }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{{ filters.community|length }} Communit{{ filters.community|length|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
 <style>
@@ -146,6 +146,18 @@
 }
 .subtitle-chip:hover::after { opacity: 1; }
 
+/* YoY tooltip showing current vs prior values */
+.yoy-tip-wrap { position:relative; display:inline-block; cursor:help; }
+.yoy-tip {
+  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  white-space:nowrap; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.yoy-tip-wrap:hover .yoy-tip { opacity:1; }
+
 /* ── Always-visible horizontal scrollbar + sticky header ── */
 .table-scroll {
   overflow-x: scroll !important;
@@ -187,13 +199,16 @@
     <span>Current Occupancy</span>
     <strong>{{ metrics.current_occupancy|default:'--' }}</strong>
     {% if metrics.yoy.current_occupancy %}
-      <div class="yoy-badge {% if metrics.yoy.current_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-        {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %}
-        {{ metrics.yoy.current_occupancy.pct }}% YoY
+      <div class="yoy-tip-wrap">
+        <div class="yoy-badge {% if metrics.yoy.current_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
+          {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %}
+          {{ metrics.yoy.current_occupancy.pct }}% YoY
+        </div>
+        {% if metrics.yoy.current_occupancy.curr and metrics.yoy.current_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.current_occupancy.curr }} · Prior: {{ metrics.yoy.current_occupancy.prior }}</div>{% endif %}
       </div>
       <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-    <small>Current occupancy rate</small>
+
   </article>
 
   {# ── 2. Units Not Leased — up is BAD (more units unleased) ── #}
@@ -208,13 +223,16 @@
     <span>Units Not Leased</span>
     <strong>{{ metrics.units_not_leased|default:'--' }}</strong>
     {% if metrics.yoy.units_not_leased %}
-      <div class="yoy-badge {% if metrics.yoy.units_not_leased.up %}yoy-down{% else %}yoy-up{% endif %}">
-        {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %}
-        {{ metrics.yoy.units_not_leased.pct }}% YoY
+      <div class="yoy-tip-wrap">
+        <div class="yoy-badge {% if metrics.yoy.units_not_leased.up %}yoy-down{% else %}yoy-up{% endif %}">
+          {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %}
+          {{ metrics.yoy.units_not_leased.pct }}% YoY
+        </div>
+        {% if metrics.yoy.units_not_leased.curr and metrics.yoy.units_not_leased.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.units_not_leased.curr }} · Prior: {{ metrics.yoy.units_not_leased.prior }}</div>{% endif %}
       </div>
       <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-    <small>Available for leasing</small>
+
   </article>
 
   {# ── 3. Exposure 8 Weeks — up is BAD (higher exposure = worse) ── #}
@@ -227,13 +245,16 @@
     <span>Exposure 8 Weeks</span>
     <strong>{{ metrics.exposure_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.exposure_8_weeks %}
-      <div class="yoy-badge {% if metrics.yoy.exposure_8_weeks.up %}yoy-down{% else %}yoy-up{% endif %}">
-        {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %}
-        {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
+      <div class="yoy-tip-wrap">
+        <div class="yoy-badge {% if metrics.yoy.exposure_8_weeks.up %}yoy-down{% else %}yoy-up{% endif %}">
+          {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %}
+          {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
+        </div>
+        {% if metrics.yoy.exposure_8_weeks.curr and metrics.yoy.exposure_8_weeks.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.exposure_8_weeks.curr }} · Prior: {{ metrics.yoy.exposure_8_weeks.prior }}</div>{% endif %}
       </div>
       <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-    <small>Projected exposure</small>
+
   </article>
 
   {# ── 4. Forecasted Occupancy — up is GOOD ── #}
@@ -248,13 +269,16 @@
     <span>Forecasted Occ. 8 Wks</span>
     <strong>{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.forecasted_occupancy %}
-      <div class="yoy-badge {% if metrics.yoy.forecasted_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-        {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %}
-        {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
+      <div class="yoy-tip-wrap">
+        <div class="yoy-badge {% if metrics.yoy.forecasted_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
+          {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %}
+          {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
+        </div>
+        {% if metrics.yoy.forecasted_occupancy.curr and metrics.yoy.forecasted_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.forecasted_occupancy.curr }} · Prior: {{ metrics.yoy.forecasted_occupancy.prior }}</div>{% endif %}
       </div>
       <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-    <small>8-week projection</small>
+
   </article>
 
 {% endblock %}
@@ -348,4 +372,6 @@
   });
 }());
 </script>
+
+{% include "dashboard/partials/_property_list_modal.html" %}
 {% endblock %}
