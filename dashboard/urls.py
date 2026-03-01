@@ -37,4 +37,5 @@ urlpatterns = [
     path('ai-chat/', views.ai_chat, name='ai_chat'),
     path('ai-report-pdf/', views.ai_report_pdf, name='ai_report_pdf'),
     path('acquisitions/', views.acquisitions_dashboard, name='acquisitions_dashboard'),
+    path('api/property-snapshots/', views.property_snapshots_api, name='property_snapshots_api'),
 ]

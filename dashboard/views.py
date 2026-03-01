@@ -7164,6 +7164,12 @@ def _build_exposure_drill_context(request):
 	except Exception:
 		property_list = []
 
+	# Generate chart data (reuses occupancy chart builder — same materialized view)
+	if not no_access:
+		chart_data = _fetch_occupancy_chart_data(filter_clauses, filter_params, columns)
+	else:
+		chart_data = '{"availability": {"labels": [], "values": []}, "vacant_status": {"labels": [], "values": []}}'
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -7180,6 +7186,7 @@ def _build_exposure_drill_context(request):
 		'no_property_access': no_access,
 		'property_list': property_list,
 		'total_properties': summary.get('total_properties', len(property_list)),
+		'chart_data': chart_data,
 	}
 
 
@@ -7895,6 +7902,139 @@ def _prepare_delinquency_drill_query(request):
 	}
 
 
+def _fetch_delinquency_leaderboard(filter_clauses, filter_params, columns):
+	"""Build leaderboard data for delinquency by property, state, and regional manager.
+
+	Returns a JSON string with keys: by_property, by_state, by_manager.
+	Each value is a list of dicts: [{name, total, count}, ...] ranked descending.
+	"""
+	import json
+	from collections import defaultdict
+
+	result = {
+		'by_property': [],
+		'by_state': [],
+		'by_manager': [],
+	}
+
+	prop_col = _find_column_by_keywords(columns, ['property', 'name'])
+	total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
+	manager_col = _find_column_by_keywords(columns, ['regional', 'manager'])
+	unit_col = (
+		_find_exact_column(columns, 'Unit_Number/Name')
+		or _find_column_by_keywords(columns, ['unit', 'number', 'name'])
+		or _find_column_by_keywords(columns, ['unit', 'number'])
+	)
+
+	if not prop_col or not total_col:
+		return json.dumps(result)
+
+	where_sql = ''
+	if filter_clauses:
+		where_sql = ' WHERE ' + ' AND '.join(filter_clauses)
+
+	total_expr = f"(NULLIF(REGEXP_REPLACE({_quote_ident(total_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric"
+	unit_count_expr = f"COUNT(DISTINCT {_quote_ident(unit_col)})" if unit_col else "COUNT(*)"
+
+	# ── By Property (top 10) ──
+	try:
+		prop_sql = (
+			f"SELECT {_quote_ident(prop_col)}::text AS prop, "
+			f"SUM({total_expr}) AS total, "
+			f"{unit_count_expr} AS cnt "
+			f"FROM {DELINQUENCY_DRILL_VIEW}{where_sql} "
+			f"GROUP BY {_quote_ident(prop_col)}::text "
+			f"HAVING SUM({total_expr}) > 0 "
+			f"ORDER BY total DESC LIMIT 10"
+		)
+		with connection.cursor() as cur:
+			cur.execute(prop_sql, filter_params)
+			for row in cur.fetchall():
+				name, total, count = row
+				if name and name.strip():
+					result['by_property'].append({
+						'name': name.strip(),
+						'total': round(float(total or 0), 2),
+						'count': int(count or 0),
+					})
+	except Exception as exc:
+		print(f'Delinquency leaderboard by property failed: {exc}')
+
+	# ── By Regional Manager (top 10) ──
+	if manager_col:
+		try:
+			mgr_sql = (
+				f"SELECT {_quote_ident(manager_col)}::text AS mgr, "
+				f"SUM({total_expr}) AS total, "
+				f"{unit_count_expr} AS cnt "
+				f"FROM {DELINQUENCY_DRILL_VIEW}{where_sql} "
+				f"AND {_quote_ident(manager_col)} IS NOT NULL "
+				f"AND TRIM({_quote_ident(manager_col)}::text) <> '' "
+				f"GROUP BY {_quote_ident(manager_col)}::text "
+				f"HAVING SUM({total_expr}) > 0 "
+				f"ORDER BY total DESC LIMIT 10"
+			)
+			# Need to handle the case where where_sql is empty (no AND prefix)
+			if not filter_clauses:
+				mgr_sql = (
+					f"SELECT {_quote_ident(manager_col)}::text AS mgr, "
+					f"SUM({total_expr}) AS total, "
+					f"{unit_count_expr} AS cnt "
+					f"FROM {DELINQUENCY_DRILL_VIEW} "
+					f"WHERE {_quote_ident(manager_col)} IS NOT NULL "
+					f"AND TRIM({_quote_ident(manager_col)}::text) <> '' "
+					f"GROUP BY {_quote_ident(manager_col)}::text "
+					f"HAVING SUM({total_expr}) > 0 "
+					f"ORDER BY total DESC LIMIT 10"
+				)
+			with connection.cursor() as cur:
+				cur.execute(mgr_sql, filter_params)
+				for row in cur.fetchall():
+					name, total, count = row
+					if name and name.strip():
+						result['by_manager'].append({
+							'name': name.strip(),
+							'total': round(float(total or 0), 2),
+							'count': int(count or 0),
+						})
+		except Exception as exc:
+			print(f'Delinquency leaderboard by manager failed: {exc}')
+
+	# ── By State (derived from property → state map) ──
+	try:
+		# Get ALL property totals (not limited) to aggregate by state
+		state_sql = (
+			f"SELECT {_quote_ident(prop_col)}::text AS prop, "
+			f"SUM({total_expr}) AS total, "
+			f"{unit_count_expr} AS cnt "
+			f"FROM {DELINQUENCY_DRILL_VIEW}{where_sql} "
+			f"GROUP BY {_quote_ident(prop_col)}::text "
+			f"HAVING SUM({total_expr}) > 0"
+		)
+		state_totals = defaultdict(lambda: {'total': 0.0, 'count': 0})
+		with connection.cursor() as cur:
+			cur.execute(state_sql, filter_params)
+			for row in cur.fetchall():
+				prop_name, total, count = row
+				if not prop_name or not prop_name.strip():
+					continue
+				state = _PROPERTY_STATE_MAP.get(prop_name.strip(), 'Unknown')
+				state_totals[state]['total'] += float(total or 0)
+				state_totals[state]['count'] += int(count or 0)
+
+		sorted_states = sorted(state_totals.items(), key=lambda x: x[1]['total'], reverse=True)[:10]
+		for state_name, data in sorted_states:
+			result['by_state'].append({
+				'name': state_name,
+				'total': round(data['total'], 2),
+				'count': data['count'],
+			})
+	except Exception as exc:
+		print(f'Delinquency leaderboard by state failed: {exc}')
+
+	return json.dumps(result)
+
+
 def _build_delinquency_drill_context(request):
 	"""Build complete context for delinquency drill-through view."""
 	query_info = _prepare_delinquency_drill_query(request)
@@ -8429,6 +8569,12 @@ def _build_delinquency_drill_context(request):
 	except Exception:
 		chart_data = json.dumps({'trend': {'labels': [], 'values': []}, 'aged': {'labels': [], 'values': [], 'total': 0}, 'label': ''})
 
+	# Build leaderboard data (by property, state, regional manager)
+	try:
+		leaderboard_data = _fetch_delinquency_leaderboard(filter_clauses, filter_params, columns)
+	except Exception:
+		leaderboard_data = json.dumps({'by_property': [], 'by_state': [], 'by_manager': []})
+
 	# --- Subtitle: period display from fiscal filter ---
 	_del_fiscal = active_filters.get('fiscal_as_of_month_year', '')
 	del_period_display = ''
@@ -8514,6 +8660,7 @@ def _build_delinquency_drill_context(request):
 		'delinquency_group_count': group_count,
 		'delinquency_entry_count': entry_count,
 		'chart_data': chart_data,
+		'leaderboard_data': leaderboard_data,
 		'rls_active': rls_active,
 		'allowed_property_numbers': allowed_numbers_info,
 		'allowed_property_names': allowed_names_info,
@@ -12850,6 +12997,145 @@ def dashboard(request):
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
 	return render(request, 'dashboard/dashboard.html', context)
+
+
+@login_required
+def property_snapshots_api(request):
+	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded)."""
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	snap = {}
+
+	# Extract UI filters once (shared across all query sections)
+	inv_list = [v for v in request.GET.getlist('investor') if v]
+	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
+	comm_list = [v for v in request.GET.getlist('community') if v]
+
+	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
+	try:
+		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+		if allowed_property_numbers is not None:
+			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
+		elif allowed_property_names is not None:
+			kpi_qs = kpi_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else kpi_qs.none()
+		if inv_list:
+			kpi_qs = kpi_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			kpi_qs = kpi_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			kpi_qs = kpi_qs.filter(property_name__in=comm_list)
+		latest = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+		if latest:
+			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
+				'property_name', 'exposure', 'delinquency',
+				'renewel_conversion', 'service_request', 'average_turn_time',
+			))
+			occ, exp, deli, rc, sr, att = [], [], [], [], [], []
+			for r in rows:
+				name = r['property_name']
+				if not name:
+					continue
+				if r['exposure'] is not None:
+					exp.append({'name': name, 'value': round(float(r['exposure']) * 100, 2)})
+				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
+					deli.append({'name': name, 'value': round(float(r['delinquency']) * 100, 2)})
+				if r['renewel_conversion'] is not None:
+					rc.append({'name': name, 'value': round(float(r['renewel_conversion']), 2)})
+				if r['service_request'] is not None:
+					sr.append({'name': name, 'value': int(r['service_request'])})
+				if r['average_turn_time'] is not None:
+					att.append({'name': name, 'value': int(r['average_turn_time'])})
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
+			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
+			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
+			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
+	except Exception:
+		pass
+
+	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
+	try:
+		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		if allowed_property_numbers is not None:
+			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
+		elif allowed_property_names is not None:
+			occ_qs = occ_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else occ_qs.none()
+		if inv_list:
+			occ_qs = occ_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			occ_qs = occ_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			occ_qs = occ_qs.filter(property_name__in=comm_list)
+		occ_latest = occ_qs.aggregate(latest=Max('snapshotdate'))['latest']
+		if occ_latest:
+			occ_rows_raw = list(occ_qs.filter(snapshotdate=occ_latest).values(
+				'property_name', 'total_units', 'occupied_units',
+			))
+			occ_rows = []
+			for r in occ_rows_raw:
+				name = r['property_name']
+				total = r['total_units'] or 0
+				occupied = r['occupied_units'] or 0
+				if name and total > 0:
+					occ_rows.append({'name': name, 'value': round(occupied / total * 100, 2)})
+			snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
+	except Exception:
+		pass
+
+	# ── Financial KPIs from FinanceKpiScorecard ──
+	try:
+		fin_qs = FinanceKpiScorecard.objects.exclude(investor__icontains='livcor')
+		if allowed_property_numbers is not None:
+			fin_qs = fin_qs.filter(property_id__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
+		elif allowed_property_names is not None:
+			fin_qs = fin_qs.filter(community__in=allowed_property_names) if allowed_property_names else fin_qs.none()
+		if inv_list:
+			fin_qs = fin_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			fin_qs = fin_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			fin_qs = fin_qs.filter(community__in=comm_list)
+		fin_latest = fin_qs.aggregate(latest=Max('month_end_date'))['latest']
+		if fin_latest:
+			fin_rows = list(fin_qs.filter(month_end_date=fin_latest).values(
+				'community', 'executed_rent_yoy', 'in_place_rent_per_sqft',
+				'yoy_operating_revenue', 'yoy_operating_expense', 'noi_percent_revenue',
+			))
+			er, ipr, yor, ye, noi = [], [], [], [], []
+			for fr in fin_rows:
+				fname = fr['community']
+				if not fname:
+					continue
+				if fr['executed_rent_yoy'] is not None:
+					er.append({'name': fname, 'value': round(float(fr['executed_rent_yoy']), 2)})
+				if fr['in_place_rent_per_sqft'] is not None:
+					ipr.append({'name': fname, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
+				if fr['yoy_operating_revenue'] is not None:
+					yor.append({'name': fname, 'value': round(float(fr['yoy_operating_revenue']), 2)})
+				if fr['yoy_operating_expense'] is not None:
+					ye.append({'name': fname, 'value': round(float(fr['yoy_operating_expense']), 2)})
+				if fr['noi_percent_revenue'] is not None:
+					noi.append({'name': fname, 'value': round(float(fr['noi_percent_revenue']), 2)})
+			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er}
+			snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr}
+			snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': yor}
+			snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': ye}
+			snap['noi_percent_revenue'] = {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': noi}
+	except Exception:
+		pass
+
+	# Fill defaults for any missing keys
+	defaults = [
+		('occupancy', 'Occupancy', '%'), ('exposure', 'Exposure (8 wks)', '%'),
+		('delinquency', 'Delinquency', '%'), ('renewal_conversion', 'Renewal Conversion', '%'),
+		('service_requests', 'Service Requests', ''), ('avg_turn_time', 'Avg Turn Time', ' days'),
+		('executed_rent_yoy', 'Executed Rent YoY', '%'), ('in_place_rent_per_sqft', 'In-Place Rent / Sq.Ft.', ''),
+		('yoy_operating_revenue', 'YoY Operating Revenue', '%'), ('yoy_expense', 'YoY Expense', '%'),
+		('noi_percent_revenue', 'NOI as % of Revenue', '%'),
+	]
+	for k, lbl, u in defaults:
+		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
+
+	return JsonResponse(snap)
 
 
 # ─────────────────────────────────────────────────────────────────────────────────

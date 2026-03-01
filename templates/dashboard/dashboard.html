@@ -657,7 +657,8 @@ a.card.kpi, div.card.kpi {
     cursor: pointer;
 }
 a.card.kpi:hover, div.card.kpi:hover {
-    box-shadow: 0 4px 14px rgba(0,0,0,.12) !important;
+    background: color-mix(in srgb, var(--kpi-accent, #0d766e) 10%, #fff) !important;
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--kpi-accent, #0d766e) 18%, transparent) !important;
     transform: translateY(-2px);
     border-color: var(--kpi-accent, #0d766e) !important;
 }
@@ -726,7 +727,7 @@ a.card.kpi:hover, div.card.kpi:hover {
     box-shadow: 0 1px 3px rgba(0,0,0,.05) !important;
     transition: box-shadow .2s, transform .2s;
 }
-.chart-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.08) !important; transform: translateY(-1px); }
+.chart-card:hover { background: color-mix(in srgb, #0d766e 6%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.1) !important; transform: translateY(-2px); }
 
 /* ── Charts section header ── */
 .charts-section-hdr {
@@ -792,6 +793,75 @@ a.card.kpi:hover, div.card.kpi:hover {
 /* Move drill-through button into header */
 .chart-card-hdr .chart-details-wrap { margin: 0; }
 .chart-card-hdr .chart-details-btn { margin: 0; }
+
+/* ── Property Snapshot button & modal ── */
+.kpi-prop-btn {
+    background: none; border: 1px solid #D1D5DB; border-radius: 5px;
+    padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
+    transition: all .2s;
+}
+.kpi-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+#property-snapshot-modal {
+    position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
+    display: none; align-items: center; justify-content: center;
+}
+#property-snapshot-modal .snap-content {
+    background: #fff; border-radius: 14px; width: 680px; max-width: 94vw;
+    max-height: 85vh; overflow-y: auto; padding: 28px 32px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+}
+#property-snapshot-modal .snap-close {
+    float: right; background: none; border: none; font-size: 26px;
+    cursor: pointer; color: #64748B; line-height: 1;
+}
+#property-snapshot-modal .snap-close:hover { color: #0B3A3F; }
+#property-snapshot-modal h2 { margin: 0 0 16px; color: #0B3A3F; font-size: 20px; font-weight: 700; }
+#snapshot-search {
+    width: 100%; padding: 8px 12px; border: 1px solid #D1D5DB; border-radius: 8px;
+    font-size: 14px; margin-bottom: 14px; outline: none;
+}
+#snapshot-search:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,0.15); }
+#snapshot-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#snapshot-table thead th {
+    background: #F8FAFC; padding: 8px 10px; text-align: left; font-weight: 600;
+    color: #475569; border-bottom: 2px solid #E2E8F0; cursor: pointer; user-select: none;
+    white-space: nowrap;
+}
+#snapshot-table thead th:hover { color: #0d766e; }
+#snapshot-table thead th .sort-arrow { font-size: 10px; margin-left: 4px; opacity: 0.5; }
+#snapshot-table thead th.active-sort .sort-arrow { opacity: 1; color: #0d766e; }
+#snapshot-table tbody td {
+    padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #1F3639;
+}
+#snapshot-table tbody tr:hover { background: #f0fdfa; }
+.snap-rank {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 700;
+    background: #E2E8F0; color: #475569;
+}
+.snap-rank.top3 { background: #0d766e; color: #fff; }
+
+/* ── KPI Insight button & popover ── */
+.card.kpi { position: relative; }
+.kpi-insight-btn {
+    position: absolute; bottom: 10px; right: 10px;
+    background: none; border: 1px solid #E2E8F0; border-radius: 50%;
+    width: 26px; height: 26px; display: flex; align-items: center;
+    justify-content: center; cursor: pointer; color: #94A3B8;
+    transition: all .2s; z-index: 2;
+}
+.kpi-insight-btn:hover { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
+.kpi-insight-btn.active { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
+#kpi-insight-pop {
+    position: fixed; z-index: 1200; display: none;
+    background: #fff; border-radius: 10px; padding: 16px 18px;
+    width: 300px; box-shadow: 0 8px 30px rgba(0,0,0,0.18);
+    border: 1px solid #E2E8F0; font-size: 13px; line-height: 1.5;
+}
+.insight-hdr { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.insight-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.insight-level { font-weight: 700; font-size: 13px; color: #0F172A; }
+.insight-body { color: #475569; font-size: 12px; line-height: 1.6; }
 </style>
 {% endblock %}
 
@@ -4001,6 +4071,349 @@ document.addEventListener('DOMContentLoaded', function() {
         </div>
     </div>
 </div>
+
+<!-- ── Property Snapshot Modal ── -->
+<div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
+    <div class="snap-content">
+        <button class="snap-close" onclick="event.stopPropagation();closePropertySnapshot();">&times;</button>
+        <h2 id="snapshot-title">Property Snapshot</h2>
+        <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
+        <table id="snapshot-table">
+            <thead>
+                <tr>
+                    <th style="width:40px;">#</th>
+                    <th data-sort="name" onclick="sortSnapshot('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
+                    <th data-sort="value" onclick="sortSnapshot('value');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
+                </tr>
+            </thead>
+            <tbody id="snapshot-tbody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+// ── Property Snapshot logic (lazy-loaded via AJAX) ──
+var _snapshotData = null;  // null = not yet fetched
+var _snapSortKey = 'value';
+var _snapSortAsc = false;
+var _snapCurrentKey = '';
+var _snapFetching = false;
+var _snapModalOpen = false;
+
+function _getSnapshotUrl() {
+    // Build URL preserving current dashboard filters
+    var params = new URLSearchParams(window.location.search);
+    return '/api/property-snapshots/?' + params.toString();
+}
+
+function openPropertySnapshot(kpiKey) {
+    _snapCurrentKey = kpiKey;
+    _snapModalOpen = true;
+    _snapSortKey = 'value';
+    _snapSortAsc = false;
+    document.getElementById('snapshot-search').value = '';
+    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
+    document.querySelector('#snapshot-table thead th[data-sort="value"]').classList.add('active-sort');
+    document.querySelector('#snapshot-table thead th[data-sort="value"] .sort-arrow').innerHTML = '&#9660;';
+
+    if (_snapshotData) {
+        // Data already cached — show immediately
+        _showSnapshot(kpiKey);
+    } else {
+        // Show modal with loading state, then fetch
+        document.getElementById('snapshot-title').textContent = 'Loading...';
+        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">Loading property data...</td></tr>';
+        document.getElementById('property-snapshot-modal').style.display = 'flex';
+        _fetchSnapshots(kpiKey);
+    }
+}
+
+function _fetchSnapshots(kpiKey) {
+    if (_snapFetching) return;
+    _snapFetching = true;
+    fetch(_getSnapshotUrl(), { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            _snapshotData = data;
+            _snapFetching = false;
+            // Only populate if the modal is still open (user didn't close it mid-fetch)
+            if (_snapModalOpen) _showSnapshot(kpiKey);
+        })
+        .catch(function() {
+            _snapFetching = false;
+            if (_snapModalOpen) {
+                document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#DC2626;">Failed to load data. Please try again.</td></tr>';
+            }
+        });
+}
+
+function _showSnapshot(kpiKey) {
+    var kpi = _snapshotData[kpiKey];
+    if (!kpi || !kpi.rows || !kpi.rows.length) {
+        document.getElementById('snapshot-title').textContent = 'No Data';
+        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available for this KPI.</td></tr>';
+        document.getElementById('property-snapshot-modal').style.display = 'flex';
+        return;
+    }
+    document.getElementById('snapshot-title').textContent = kpi.label + ' by Property';
+    renderSnapshotTable(kpi.rows);
+    document.getElementById('property-snapshot-modal').style.display = 'flex';
+}
+
+function closePropertySnapshot() {
+    _snapModalOpen = false;
+    var modal = document.getElementById('property-snapshot-modal');
+    // Immediately block pointer events so nothing falls through to cards behind
+    modal.style.pointerEvents = 'none';
+    // Hide after a micro-delay so the click event fully completes before the
+    // overlay is removed — prevents accidental navigation to <a> KPI cards.
+    setTimeout(function() {
+        modal.style.display = 'none';
+        modal.style.pointerEvents = '';
+    }, 60);
+}
+
+function renderSnapshotTable(rows) {
+    var sorted = rows.slice().sort(function(a, b) {
+        var va = a[_snapSortKey], vb = b[_snapSortKey];
+        if (_snapSortKey === 'name') {
+            va = (va || '').toLowerCase(); vb = (vb || '').toLowerCase();
+            return _snapSortAsc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
+        }
+        va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
+        return _snapSortAsc ? va - vb : vb - va;
+    });
+    var kpi = _snapshotData[_snapCurrentKey] || {};
+    var unit = kpi.unit || '';
+    var prefix = kpi.prefix || '';
+    var tbody = document.getElementById('snapshot-tbody');
+    var html = '';
+    for (var i = 0; i < sorted.length; i++) {
+        var r = sorted[i];
+        var rankCls = i < 3 ? 'snap-rank top3' : 'snap-rank';
+        var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: unit === '%' ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
+        html += '<tr><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
+        html += '<td>' + r.name + '</td>';
+        html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+    }
+    tbody.innerHTML = html;
+}
+
+function sortSnapshot(key) {
+    if (_snapSortKey === key) {
+        _snapSortAsc = !_snapSortAsc;
+    } else {
+        _snapSortKey = key;
+        _snapSortAsc = key === 'name';
+    }
+    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
+    var activeTh = document.querySelector('#snapshot-table thead th[data-sort="' + key + '"]');
+    if (activeTh) {
+        activeTh.classList.add('active-sort');
+        activeTh.querySelector('.sort-arrow').innerHTML = _snapSortAsc ? '&#9650;' : '&#9660;';
+    }
+    filterSnapshotTable();
+}
+
+function filterSnapshotTable() {
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi) return;
+    var q = document.getElementById('snapshot-search').value.toLowerCase();
+    var filtered = kpi.rows.filter(function(r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
+    renderSnapshotTable(filtered);
+}
+
+// Invalidate cache when page filters change (full page reload handles this naturally,
+// but clear the cache to be safe if the page was navigated via back/forward)
+window.addEventListener('pageshow', function() { _snapshotData = null; });
+// Close modal on Escape key
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && _snapModalOpen) closePropertySnapshot();
+});
+</script>
+
+<!-- ── KPI Insight Popover ── -->
+<div id="kpi-insight-pop">
+    <div class="insight-hdr">
+        <span class="insight-dot"></span>
+        <span class="insight-level"></span>
+    </div>
+    <div class="insight-body"></div>
+</div>
+
+<script>
+// ── KPI Insight logic ──
+var _insightOpenBtn = null;
+
+function _parseKpiVal(text) {
+    if (!text) return NaN;
+    var clean = text.replace(/[$,%\s]/g, '').replace(/,/g, '');
+    return parseFloat(clean);
+}
+
+var _insightConfig = {
+    occupancy: {
+        dir: 'higher', good: 95, warn: 93,
+        strong: 'Occupancy at or above 95% is excellent. Strong resident retention and leasing velocity are keeping units filled across the portfolio.',
+        watch: 'Occupancy between 93-95% is slightly below the industry benchmark. Review leasing pipeline speed, renewal offer timing, and marketing spend to close the gap.',
+        improve: 'Occupancy below 93% signals a leasing challenge. Consider competitive pricing adjustments, targeted concessions, or increased marketing to drive demand.'
+    },
+    exposure: {
+        dir: 'lower', good: 5, warn: 7,
+        strong: 'Exposure under 5% means the leasing team is effectively pre-leasing upcoming vacancies. Proactive outreach to NTV residents is keeping future vacancy low.',
+        watch: 'Exposure between 5-7% is manageable but bears watching. Accelerate pre-leasing efforts on upcoming move-outs and prioritize vacant-not-leased units.',
+        improve: 'Exposure above 7% signals leasing urgency. Prioritize vacant-not-leased and NTV-not-leased units, and consider pricing or concession adjustments to drive traffic.'
+    },
+    renewal_conversion: {
+        dir: 'higher', good: 55, warn: 45,
+        strong: 'More than half of expiring leases are renewing, indicating solid retention. Residents are choosing to stay, which reduces turnover costs.',
+        watch: 'Renewal conversion between 45-55% is moderate. Review renewal offer timing, pricing competitiveness, and resident satisfaction to improve retention.',
+        improve: 'Conversion below 45% means more residents are leaving than staying. Evaluate renewal incentives, resident engagement programs, and renewal offer lead times.'
+    },
+    trade_out: {
+        dir: 'static',
+        strong: 'Trade out analysis compares renewal lease rents to new lease rents. A positive trade-out means new leases are priced higher than renewals, indicating strong market demand. Click through for the detailed breakdown.',
+        watch: '', improve: ''
+    },
+    service_requests: {
+        dir: 'lower', good: 7000, warn: 9000,
+        strong: 'Open work order volume is well-managed. The maintenance team is keeping up with demand and resolving issues efficiently.',
+        watch: 'Open work orders are elevated. Review vendor capacity, parts availability, and technician scheduling to prevent backlogs from growing.',
+        improve: 'High volume of open work orders may indicate deferred maintenance, staffing gaps, or vendor bottlenecks. Prioritize aging tickets and consider additional resources.'
+    },
+    avg_turn_time: {
+        dir: 'lower', good: 10, warn: 14,
+        strong: 'Units are turned in 10 days or less. The maintenance team is efficiently preparing units for new residents, minimizing vacancy loss.',
+        watch: 'Turn time between 10-14 days is acceptable but look for bottlenecks. Review the make-ready process, vendor scheduling, and scope consistency.',
+        improve: 'Turn time above 14 days is adding to vacancy loss. Review vendor scheduling, scope consistency, parts inventory, and consider pre-staging make-ready work.'
+    },
+    delinquency: {
+        dir: 'lower', good: 2, warn: 5,
+        strong: 'Delinquency under 2% reflects healthy collections and timely rent payments. Keep up proactive payment reminders and resident outreach.',
+        watch: 'Delinquency between 2-5% requires attention. Tighten collections follow-up cadence, enforce payment plan agreements, and review resident communication.',
+        improve: 'Delinquency above 5% is elevated. Prioritize collections outreach on the oldest balances, consider structured payment plans, and review screening criteria for new applicants.'
+    },
+    executed_rent_yoy: {
+        dir: 'higher', good: 0, warn: -2,
+        strong: 'Executed rents are growing year over year. The pricing strategy is effectively capturing market demand and maintaining revenue growth.',
+        watch: 'Rent growth is flat to slightly negative. Review market comps, concession levels, and whether pricing is aligned with local demand.',
+        improve: 'Executed rents are declining over 2% year over year. Assess market positioning, reduce unnecessary concessions, and review competitive pricing.'
+    },
+    in_place_rent_per_sqft: {
+        dir: 'static',
+        strong: 'In-place rent per square foot reflects the current average across occupied units. Track this metric over time and compare against local market comps to ensure rents remain competitive.',
+        watch: '', improve: ''
+    },
+    yoy_operating_revenue: {
+        dir: 'higher', good: 0, warn: -2,
+        strong: 'Total operating revenue is growing year over year. Top-line performance is healthy, driven by rental income and ancillary fees.',
+        watch: 'Revenue is flat to slightly declining. Review occupancy trends, rental rate growth, and other income sources (fees, parking, amenities) for improvement opportunities.',
+        improve: 'Revenue declining over 2% year over year warrants investigation. Check for occupancy loss, excessive concessions, and declining fee income.'
+    },
+    yoy_expense: {
+        dir: 'lower', good: 3, warn: 5,
+        strong: 'Expense growth under 3% is well-controlled. Cost management practices are effective and operational efficiency is strong.',
+        watch: 'Expense growth between 3-5% is moderate. Review controllable line items like R&M, contract services, and utilities for savings opportunities.',
+        improve: 'Expense growth above 5% is outpacing typical benchmarks. Deep-dive into R&M, insurance, utilities, payroll, and contract services to identify and address cost drivers.'
+    },
+    noi_percent_revenue: {
+        dir: 'higher', good: 55, warn: 45,
+        strong: 'NOI margin above 55% indicates efficient operations. Revenue is well above operating expenses, leaving strong net income before debt service.',
+        watch: 'NOI margin between 45-55% is typical for multifamily but has room for improvement. Look for expense reductions or revenue enhancements to widen the margin.',
+        improve: 'NOI margin below 45% suggests tight margins. Focus on both revenue growth (occupancy, rents, fees) and expense management to improve operational efficiency.'
+    }
+};
+
+function toggleKpiInsight(evt, key) {
+    var btn = evt.currentTarget;
+    var pop = document.getElementById('kpi-insight-pop');
+
+    // If same button is open, close it
+    if (_insightOpenBtn === btn) {
+        _closeInsight();
+        return;
+    }
+
+    // Close any open popover first
+    if (_insightOpenBtn) _closeInsight();
+
+    var cfg = _insightConfig[key];
+    if (!cfg) return;
+
+    // Determine the insight level
+    var level, color, title, body;
+    if (cfg.dir === 'static') {
+        level = 'info'; color = '#2E86C1'; title = 'Insight';
+        body = cfg.strong;
+    } else {
+        // Parse value from the card's .value element
+        var card = btn.closest('.card.kpi');
+        var valEl = card ? card.querySelector('.value') : null;
+        var val = valEl ? _parseKpiVal(valEl.textContent) : NaN;
+
+        if (isNaN(val)) {
+            level = 'info'; color = '#64748B'; title = 'No Data';
+            body = 'Unable to determine performance level. The value may not be available for the selected period.';
+        } else if (cfg.dir === 'higher') {
+            if (val >= cfg.good) { level = 'strong'; color = '#059669'; title = 'Strong Performance'; body = cfg.strong; }
+            else if (val >= cfg.warn) { level = 'watch'; color = '#D97706'; title = 'Monitor Closely'; body = cfg.watch; }
+            else { level = 'improve'; color = '#DC2626'; title = 'Opportunity to Improve'; body = cfg.improve; }
+        } else { // lower is better
+            if (val <= cfg.good) { level = 'strong'; color = '#059669'; title = 'Strong Performance'; body = cfg.strong; }
+            else if (val <= cfg.warn) { level = 'watch'; color = '#D97706'; title = 'Monitor Closely'; body = cfg.watch; }
+            else { level = 'improve'; color = '#DC2626'; title = 'Opportunity to Improve'; body = cfg.improve; }
+        }
+    }
+
+    // Populate popover
+    pop.querySelector('.insight-dot').style.background = color;
+    pop.querySelector('.insight-level').textContent = title;
+    pop.querySelector('.insight-body').textContent = body;
+
+    // Position popover above the button
+    var rect = btn.getBoundingClientRect();
+    var popW = 300;
+    var left = rect.left + rect.width / 2 - popW / 2;
+    // Keep within viewport
+    if (left < 8) left = 8;
+    if (left + popW > window.innerWidth - 8) left = window.innerWidth - popW - 8;
+    var top = rect.top - 8;
+    pop.style.left = left + 'px';
+    pop.style.display = 'block';
+    // Measure popover height, then position above button
+    var popH = pop.offsetHeight;
+    top = rect.top - popH - 8;
+    if (top < 8) top = rect.bottom + 8; // flip below if not enough space above
+    pop.style.top = top + 'px';
+
+    btn.classList.add('active');
+    _insightOpenBtn = btn;
+}
+
+function _closeInsight() {
+    var pop = document.getElementById('kpi-insight-pop');
+    pop.style.display = 'none';
+    if (_insightOpenBtn) {
+        _insightOpenBtn.classList.remove('active');
+        _insightOpenBtn = null;
+    }
+}
+
+// Close popover when clicking outside
+document.addEventListener('click', function(e) {
+    if (_insightOpenBtn && !e.target.closest('#kpi-insight-pop') && !e.target.closest('.kpi-insight-btn')) {
+        _closeInsight();
+    }
+});
+// Close on Escape
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && _insightOpenBtn) _closeInsight();
+});
+// Close on scroll (popover is fixed-position)
+window.addEventListener('scroll', function() {
+    if (_insightOpenBtn) _closeInsight();
+}, true);
+</script>
 
 <script>
 // Helper function to toggle month chip selection
