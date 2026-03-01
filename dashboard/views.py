@@ -11514,8 +11514,6 @@ def dashboard(request):
 		# For pooled averages (avg_turn_time, renewal_conv, exposure, delinquency) compute numerator/denominator
 		turn_num = 0.0
 		turn_den = 0
-		rc_num = 0.0
-		rc_den = 0
 		exp_num = 0.0
 		exp_den = 0
 		del_num = 0.0
@@ -11582,10 +11580,6 @@ def dashboard(request):
 			if avg_turn is not None and cnt:
 				turn_num += float(avg_turn) * cnt
 				turn_den += cnt
-			rc = r.get('renewal_conv_avg')
-			if rc is not None and cnt:
-				rc_num += float(rc) * cnt
-				rc_den += cnt
 
 		# Build chart payloads
 		chart_renewals = {
@@ -11721,35 +11715,147 @@ def dashboard(request):
 		if turn_den:
 			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
 		
-		if rc_den:
-			# Renewal conversion is stored as decimal in DB (0.85), convert to percentage (85%)
-			kpi_overrides['renewal_conversion'] = round((rc_num / rc_den) * 100, 1)
-		else:
-			# renewel_conversion is NULL for the selected period (month not yet closed).
-			# Fall back to the most recent complete month's portfolio-wide average,
-			# using the same property filters but without the period restriction.
-			try:
-				# Use order_by + first() to get the latest date without needing Max import
-				latest_rc_row = (
-					renewals_chart_qs
-					.filter(renewel_conversion__isnull=False)
-					.order_by('-enddateofmonth')
-					.values('enddateofmonth')
-					.first()
-				)
-				print(f'[RENEWAL_CONV] latest_rc_row={latest_rc_row}')
-				if latest_rc_row:
-					latest_rc_date = latest_rc_row['enddateofmonth']
-					avg_rc = (
-						renewals_chart_qs
-						.filter(enddateofmonth=latest_rc_date, renewel_conversion__isnull=False)
-						.aggregate(v=Avg('renewel_conversion'))
-					)['v']
-					print(f'[RENEWAL_CONV] latest_rc_date={latest_rc_date}, avg_rc={avg_rc}')
-					if avg_rc is not None:
-						kpi_overrides['renewal_conversion'] = round(float(avg_rc) * 100, 1)
-			except Exception as _rc_exc:
-				print(f'[RENEWAL_CONV] fallback failed: {_rc_exc}')
+		# ── Renewal conversion from fact_lease_expiration_renewal ──
+		# Formula: Renewed / Total Expirations * 100
+		# Filters by lease_end_date for the selected period, falls back to
+		# import_type='Current' when no period is selected.
+		try:
+			import calendar as _rc_cal
+			from django.db import connection as _conn
+			# Resolve active filters to property_numbers using the same KPI queryset
+			_filter_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+			if allowed_property_numbers is not None:
+				_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
+			elif allowed_property_names is not None:
+				_filter_qs = _filter_qs.filter(property_name__in=(allowed_property_names or []))
+			if community_list and community_list[0]:
+				_filter_qs = _filter_qs.filter(property_name__in=community_list)
+			if inv_list and inv_list[0]:
+				_filter_qs = _filter_qs.filter(investor__in=inv_list)
+			if regional_list and regional_list[0]:
+				_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
+			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+
+			rc_where = []
+			rc_params = []
+			if _prop_nums:
+				placeholders = ','.join(['%s'] * len(_prop_nums))
+				rc_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+				rc_params.extend(_prop_nums)
+
+			# Build date filter from selected period
+			_rc_date_clauses = []
+			if sel_mode == 'month' and selected_months:
+				for pm in selected_months:
+					mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+					if mm:
+						mon_abbr, yr = mm.groups()
+						try:
+							mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
+							_rc_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+							rc_params.extend([mon_num, int(yr)])
+						except Exception:
+							pass
+			elif sel_mode == 'quarter' and selected_quarters:
+				for pq in selected_quarters:
+					parts = re.split('[-_]', pq)
+					qpart = parts[0].upper()
+					yr = parts[-1]
+					try:
+						qnum = int(re.sub('[^0-9]', '', qpart))
+						start_month = (qnum - 1) * 3 + 1
+						for m in range(start_month, start_month + 3):
+							_rc_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+							rc_params.extend([m, int(yr)])
+					except Exception:
+						pass
+			elif sel_mode == 'year' and selected_years:
+				for py in selected_years:
+					if py and py != 'all' and str(py).isdigit():
+						_rc_date_clauses.append("EXTRACT(YEAR FROM r.lease_end_date) = %s")
+						rc_params.append(int(py))
+
+			rc_where.append("r.import_type = 'Current'")
+			if _rc_date_clauses:
+				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
+
+			rc_sql = f"""
+				SELECT COUNT(*) AS total,
+				       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+				FROM analytics.fact_lease_expiration_renewal r
+				WHERE {' AND '.join(rc_where)}
+			"""
+			with _conn.cursor() as _cur:
+				_cur.execute(rc_sql, rc_params)
+				rc_row = _cur.fetchone()
+			if rc_row and rc_row[0] and rc_row[0] > 0:
+				kpi_overrides['renewal_conversion'] = round(rc_row[1] / rc_row[0] * 100, 1)
+				kpi_overrides['renewal_renewed_count'] = rc_row[1]
+				kpi_overrides['renewal_expirations_count'] = rc_row[0]
+				print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
+
+				# ── Prior-year renewal conversion for YoY comparison ──
+				rc_py_where = ["r.import_type = 'Current'"]
+				rc_py_params = []
+				if _prop_nums:
+					ph = ','.join(['%s'] * len(_prop_nums))
+					rc_py_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({ph})")
+					rc_py_params.extend(_prop_nums)
+
+				_rc_py_date_clauses = []
+				if sel_mode == 'month' and selected_months:
+					for pm in selected_months:
+						mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+						if mm:
+							mon_abbr, yr = mm.groups()
+							try:
+								mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
+								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+								rc_py_params.extend([mon_num, int(yr) - 1])
+							except Exception:
+								pass
+				elif sel_mode == 'quarter' and selected_quarters:
+					for pq in selected_quarters:
+						parts = re.split('[-_]', pq)
+						qpart = parts[0].upper()
+						yr = parts[-1]
+						try:
+							qnum = int(re.sub('[^0-9]', '', qpart))
+							start_month = (qnum - 1) * 3 + 1
+							for m in range(start_month, start_month + 3):
+								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+								rc_py_params.extend([m, int(yr) - 1])
+						except Exception:
+							pass
+				elif sel_mode == 'year' and selected_years:
+					for py in selected_years:
+						if py and py != 'all' and str(py).isdigit():
+							_rc_py_date_clauses.append("EXTRACT(YEAR FROM r.lease_end_date) = %s")
+							rc_py_params.append(int(py) - 1)
+
+				if _rc_py_date_clauses:
+					rc_py_where.append(f"({' OR '.join(_rc_py_date_clauses)})")
+					rc_py_sql = f"""
+						SELECT COUNT(*) AS total,
+						       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+						FROM analytics.fact_lease_expiration_renewal r
+						WHERE {' AND '.join(rc_py_where)}
+					"""
+					with _conn.cursor() as _cur_py:
+						_cur_py.execute(rc_py_sql, rc_py_params)
+						rc_py_row = _cur_py.fetchone()
+					if rc_py_row and rc_py_row[0] and rc_py_row[0] > 0:
+						py_rate = round(rc_py_row[1] / rc_py_row[0] * 100, 1)
+						cy_rate = kpi_overrides['renewal_conversion']
+						yoy_diff = round(cy_rate - py_rate, 1)
+						kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
+						kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
+						kpi_overrides['renewal_yoy_show'] = True
+						print(f'[RENEWAL_CONV_YOY] py_rate={py_rate}%, cy_rate={cy_rate}%, diff={yoy_diff}%')
+
+		except Exception as _rc_exc:
+			import traceback; traceback.print_exc()
+			print(f'[RENEWAL_CONV] calculation failed: {_rc_exc}')
 
 		# Build delinquency trend chart
 		# For more accurate data, collect delinquency per period
@@ -11819,23 +11925,38 @@ def dashboard(request):
 			'data': service_requests_data
 		}
 
-		# Build renewal conversion trend chart
-		renewal_conversion_data = []
-		for r in rows:
-			rc_sum = r.get('renewal_conv_avg')
-			cnt = int(r.get('cnt') or 1)
-			if rc_sum is not None and cnt > 0:
-				# Average renewal conversion for this period
-				# DB stores as decimal (0.85), convert to percentage (85%)
-				avg_rc = (float(rc_sum) * cnt / cnt) * 100  # weighted average
-				renewal_conversion_data.append(round(avg_rc, 1))
-			else:
-				renewal_conversion_data.append(0.0)
-		
-		chart_renewal_conversion = {
-			'labels': labels,
-			'data': renewal_conversion_data
-		}
+		# Build renewal conversion trend chart from fact_lease_expiration_renewal
+		# Groups by lease_end_date month, trailing 14 months
+		chart_renewal_conversion = {'labels': [], 'data': []}
+		try:
+			from django.db import connection as _conn2
+			rc_chart_where = ["r.lease_end_date >= (CURRENT_DATE - INTERVAL '14 months')"]
+			rc_chart_params = []
+			# Reuse _prop_nums resolved above from dashboard filters
+			if _prop_nums:
+				placeholders = ','.join(['%s'] * len(_prop_nums))
+				rc_chart_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+				rc_chart_params.extend(_prop_nums)
+			rc_chart_sql = f"""
+				SELECT TO_CHAR(r.lease_end_date, 'Mon-YY') AS lbl,
+				       COUNT(*) AS total,
+				       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+				FROM analytics.fact_lease_expiration_renewal r
+				WHERE {' AND '.join(rc_chart_where)}
+				GROUP BY DATE_TRUNC('month', r.lease_end_date), TO_CHAR(r.lease_end_date, 'Mon-YY')
+				ORDER BY DATE_TRUNC('month', r.lease_end_date)
+			"""
+			with _conn2.cursor() as _cur2:
+				_cur2.execute(rc_chart_sql, rc_chart_params)
+				rc_chart_rows = _cur2.fetchall()
+			rc_labels = []
+			rc_data = []
+			for lbl, total, renewed in rc_chart_rows:
+				rc_labels.append(lbl)
+				rc_data.append(round(renewed / total * 100, 1) if total else 0.0)
+			chart_renewal_conversion = {'labels': rc_labels, 'data': rc_data}
+		except Exception as _rc_chart_exc:
+			print(f'[RENEWAL_CONV_CHART] failed: {_rc_chart_exc}')
 		# NOTE: KPI overrides and chart payloads will be applied to the template context
 		# after the primary context dict is built further below. We store them in
 		# local variables here (chart_renewals, chart_expense, chart_delinquency, chart_exposure,
@@ -13103,6 +13224,1130 @@ def demographics_export_csv(request):
 		])
 
 	return response
+
+
+def renewal_conversion_export(request):
+	"""Export renewal/expiration data from fact_lease_expiration_renewal as CSV.
+
+	Respects the same dashboard filters (investor, regional_manager, community,
+	period_mode, period_month) and RLS property access controls.
+	Filters by lease_end_date for the selected month(s).
+	"""
+	import csv, calendar, re
+	from django.http import HttpResponse
+	from django.db import connection
+	from datetime import datetime
+
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# Resolve filters to property_numbers (same logic as the KPI card)
+	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+	if allowed_property_numbers is not None:
+		_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
+	elif allowed_property_names is not None:
+		_filter_qs = _filter_qs.filter(property_name__in=(allowed_property_names or []))
+
+	inv_list = request.GET.getlist('investor')
+	regional_list = request.GET.getlist('regional_manager')
+	community_list = request.GET.getlist('community')
+	if community_list and community_list[0]:
+		_filter_qs = _filter_qs.filter(property_name__in=community_list)
+	if inv_list and inv_list[0]:
+		_filter_qs = _filter_qs.filter(investor__in=inv_list)
+	if regional_list and regional_list[0]:
+		_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
+	_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+
+	rc_where = []
+	rc_params = []
+	if _prop_nums:
+		placeholders = ','.join(['%s'] * len(_prop_nums))
+		rc_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+		rc_params.extend(_prop_nums)
+
+	# ── Period / month filter on lease_end_date ──
+	period_mode = request.GET.get('period_mode', '')
+	period_months = request.GET.getlist('period_month')
+	period_quarters = request.GET.getlist('period_quarter')
+	period_years = request.GET.getlist('period_year')
+
+	date_clauses = []
+	if period_mode == 'month' and period_months:
+		for pm in period_months:
+			mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+			if mm:
+				mon_abbr, yr = mm.groups()
+				try:
+					mon_num = list(calendar.month_abbr).index(mon_abbr)
+					date_clauses.append(f"(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+					rc_params.extend([mon_num, int(yr)])
+				except Exception:
+					pass
+	elif period_mode == 'quarter' and period_quarters:
+		for pq in period_quarters:
+			parts = re.split('[-_]', pq)
+			qpart = parts[0].upper()
+			yr = parts[-1]
+			try:
+				qnum = int(re.sub('[^0-9]', '', qpart))
+				start_month = (qnum - 1) * 3 + 1
+				for m in range(start_month, start_month + 3):
+					date_clauses.append(f"(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+					rc_params.extend([m, int(yr)])
+			except Exception:
+				pass
+	elif period_mode == 'year' and period_years:
+		for py in period_years:
+			if py and py != 'all' and py.isdigit():
+				date_clauses.append(f"EXTRACT(YEAR FROM r.lease_end_date) = %s")
+				rc_params.append(int(py))
+
+	rc_where.append("r.import_type = 'Current'")
+	if date_clauses:
+		rc_where.append(f"({' OR '.join(date_clauses)})")
+
+	where_sql = f"WHERE {' AND '.join(rc_where)}" if rc_where else ""
+
+	sql = f"""
+		WITH prop AS (
+			SELECT DISTINCT ON (property_number) property_number, property_name
+			FROM analytics.dim_info_property
+			WHERE property_number IS NOT NULL
+			ORDER BY property_number, modified_date DESC NULLS LAST
+		)
+		SELECT d.property_name,
+		       r.site_id_property_unit_number,
+		       r.floor_plan,
+		       r.name,
+		       r.actual_rent::numeric,
+		       r.other_billings::numeric,
+		       r.last_increase,
+		       r.last_increase_amount::numeric,
+		       r.move_in_date,
+		       r.lease_end_date,
+		       r.decision,
+		       r.new_lease_start_date,
+		       r.new_lease_end_date,
+		       r.new_lease_term,
+		       r.new_rent::numeric,
+		       r.new_other_billings::numeric,
+		       r.leasing_consultant,
+		       r.insert_date
+		FROM analytics.fact_lease_expiration_renewal r
+		LEFT JOIN prop d ON d.property_number = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int
+		{where_sql}
+		ORDER BY d.property_name, r.lease_end_date
+	"""
+
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, rc_params)
+			rows = cur.fetchall()
+	except Exception as exc:
+		print(f'[RENEWAL_EXPORT] failed: {exc}')
+		return HttpResponse('Failed to export renewal data.', status=500)
+
+	response = HttpResponse(content_type='text/csv')
+	timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+	response['Content-Disposition'] = f'attachment; filename="renewal_conversion_{timestamp}.csv"'
+
+	writer = csv.writer(response)
+	writer.writerow([
+		'Property Name', 'Site ID / Unit', 'Floor Plan', 'Resident Name',
+		'Actual Rent', 'Other Billings', 'Last Increase Date', 'Last Increase Amount',
+		'Move In Date', 'Lease End Date', 'Decision',
+		'New Lease Start', 'New Lease End', 'New Lease Term',
+		'New Rent', 'New Other Billings', 'Leasing Consultant', 'Insert Date',
+	])
+	for row in rows:
+		writer.writerow([v if v is not None else '' for v in row])
+
+	return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Renewal Tracking Drillthrough
+# ─────────────────────────────────────────────────────────────────────────────
+
+ROAR_CTE = '''
+WITH latest_snapshot AS (
+    SELECT MAX(insert_date)::date AS max_date
+    FROM analytics.fact_unit_renewel_offer_analysis_snapshot
+),
+prop AS (
+    SELECT DISTINCT ON (property_number) property_number, property_name
+    FROM analytics.dim_info_property
+    WHERE property_number IS NOT NULL
+    ORDER BY property_number, modified_date DESC NULLS LAST
+),
+roar_pivoted AS (
+    SELECT
+        r."Property_Name",
+        SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int AS property_number,
+        r.site_id_property_unit_number,
+        r."Floor_Plan",
+        r."Unit_Type",
+        r."Current_Lease_Expiration",
+        MAX(r."Current_Lease_Effective Rent") AS current_effective_rent,
+        MAX(r."Current_Lease_Term") AS current_lease_term,
+        MAX(CASE WHEN r."Term" = '12' THEN r."Renewal_Offers_Rent" END) AS offer_12_month,
+        MAX(CASE WHEN r."Term" = 'MTM' THEN r."Renewal_Offers_Rent" END) AS offer_mtm,
+        MIN(r."Renewal_Offers_Rent") AS best_rate
+    FROM analytics.fact_unit_renewel_offer_analysis_snapshot r, latest_snapshot ls
+    WHERE r.insert_date::date = ls.max_date
+    GROUP BY r."Property_Name", r.site_id_property_unit_number,
+             r."Floor_Plan", r."Unit_Type", r."Current_Lease_Expiration"
+)
+'''
+
+RENEWAL_TRACKING_PAGE_SIZE = 100
+
+
+def _build_renewal_tracking_filters(request):
+	"""Resolve filter parameters and build WHERE clauses for renewal tracking."""
+	from datetime import date
+	from dateutil.relativedelta import relativedelta
+
+	community_list = request.GET.getlist('community')
+	investor_list = request.GET.getlist('investor')
+	regional_list = request.GET.getlist('regional_manager')
+	floor_plan_list = request.GET.getlist('floor_plan')
+	decision_list = request.GET.getlist('decision')
+	expiry_start = request.GET.get('expiry_start', '')
+	expiry_end = request.GET.get('expiry_end', '')
+
+	# Default expiry range: current month through +2 months
+	if not expiry_start and not expiry_end:
+		today = date.today()
+		expiry_start = today.replace(day=1).isoformat()
+		expiry_end = (today.replace(day=1) + relativedelta(months=3) - relativedelta(days=1)).isoformat()
+
+	# Resolve property filters to property_numbers via KPI table
+	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	if allowed_property_numbers is not None:
+		_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
+	elif allowed_property_names is not None:
+		_filter_qs = _filter_qs.filter(property_name__in=(allowed_property_names or []))
+	if community_list and community_list[0]:
+		_filter_qs = _filter_qs.filter(property_name__in=community_list)
+	if investor_list and investor_list[0]:
+		_filter_qs = _filter_qs.filter(investor__in=investor_list)
+	if regional_list and regional_list[0]:
+		_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
+	_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+
+	where_clauses = []
+	params = []
+
+	# Property number filter (RLS + user filters combined)
+	if _prop_nums:
+		ph = ','.join(['%s'] * len(_prop_nums))
+		where_clauses.append(f"rp.property_number IN ({ph})")
+		params.extend(_prop_nums)
+	elif allowed_property_numbers is not None or allowed_property_names is not None:
+		# RLS active but no matching properties
+		where_clauses.append('1=0')
+
+	if floor_plan_list and floor_plan_list[0]:
+		ph = ','.join(['%s'] * len(floor_plan_list))
+		where_clauses.append(f'rp."Floor_Plan" IN ({ph})')
+		params.extend(floor_plan_list)
+	if decision_list and decision_list[0]:
+		ph = ','.join(['%s'] * len(decision_list))
+		where_clauses.append(f'ler.decision IN ({ph})')
+		params.extend(decision_list)
+	if expiry_start:
+		where_clauses.append('rp."Current_Lease_Expiration" >= %s')
+		params.append(expiry_start)
+	if expiry_end:
+		where_clauses.append('rp."Current_Lease_Expiration" <= %s')
+		params.append(expiry_end)
+
+	where_sql = (' AND '.join(where_clauses)) if where_clauses else '1=1'
+
+	return {
+		'where_sql': where_sql,
+		'params': params,
+		'filters': {
+			'community': community_list,
+			'investor': investor_list,
+			'regional_manager': regional_list,
+			'floor_plan': floor_plan_list,
+			'decision': decision_list,
+			'expiry_start': expiry_start,
+			'expiry_end': expiry_end,
+		},
+		'prop_nums': _prop_nums,
+	}
+
+
+@login_required
+def renewal_tracking_drillthrough(request):
+	"""Renewal Tracking drillthrough -- unit-level renewal offer analysis from ROAR snapshot."""
+	import json
+	from django.db import connection
+	from django.urls import reverse
+	from urllib.parse import urlencode
+
+	ctx = _apply_sso_context({}, request)
+	flt = _build_renewal_tracking_filters(request)
+	where_sql = flt['where_sql']
+	params = flt['params']
+	filters = flt['filters']
+	prop_nums = flt.get('prop_nums', [])
+
+	with connection.cursor() as cur:
+		# ── 1. Metrics ──
+		metrics_sql = ROAR_CTE + f"""
+		SELECT
+			COUNT(*) AS total_units,
+			AVG(rp.current_effective_rent) AS avg_eff_rent,
+			AVG(rp.offer_12_month) AS avg_12mo_offer,
+			AVG(CASE WHEN ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				THEN ler.new_rent::numeric - ler.actual_rent::numeric
+				ELSE NULL END) AS avg_inc_dollar,
+			AVG(CASE WHEN ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+				THEN (ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100
+				ELSE NULL END) AS avg_inc_pct
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql}
+		"""
+		cur.execute(metrics_sql, params)
+		m = cur.fetchone()
+		total_units = m[0] or 0
+
+		# Renewal rate from decision data
+		rate_sql = ROAR_CTE + f"""
+		SELECT
+			COUNT(*) AS total,
+			COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql}
+		"""
+		cur.execute(rate_sql, params)
+		rate_row = cur.fetchone()
+		renewed_count = rate_row[1] or 0
+		renewal_rate = round(renewed_count / rate_row[0] * 100, 1) if rate_row[0] else 0
+
+		# Full-year expirations (same property filters, but Jan 1 – Dec 31 of expiry_start year)
+		_exp_start = filters.get('expiry_start', '')
+		_yr = _exp_start[:4] if _exp_start else str(date.today().year)
+		yr_start = f'{_yr}-01-01'
+		yr_end = f'{_yr}-12-31'
+		# Build property-only WHERE (no date or decision filters)
+		yr_where_parts = []
+		yr_params = []
+		if prop_nums:
+			ph = ','.join(['%s'] * len(prop_nums))
+			yr_where_parts.append(f"rp.property_number IN ({ph})")
+			yr_params.extend(prop_nums)
+		yr_where_parts.append('rp."Current_Lease_Expiration" >= %s')
+		yr_params.append(yr_start)
+		yr_where_parts.append('rp."Current_Lease_Expiration" <= %s')
+		yr_params.append(yr_end)
+		yr_where = ' AND '.join(yr_where_parts) if yr_where_parts else '1=1'
+		yr_sql = ROAR_CTE + f"SELECT COUNT(*) FROM roar_pivoted rp WHERE {yr_where}"
+		cur.execute(yr_sql, yr_params)
+		full_year_expirations = cur.fetchone()[0] or 0
+		exp_pct_of_year = round(total_units / full_year_expirations * 100, 1) if full_year_expirations else 0
+
+		metrics = {
+			'total_expirations': total_units,
+			'renewal_rate': renewal_rate,
+			'renewed_count': renewed_count,
+			'avg_increase_dollar': round(float(m[3] or 0), 0),
+			'avg_increase_pct': round(float(m[4] or 0), 1),
+			'avg_current_eff_rent': round(float(m[1] or 0), 0),
+			'avg_12_month_offer': round(float(m[2] or 0), 0),
+			'full_year_expirations': full_year_expirations,
+			'exp_pct_of_year': exp_pct_of_year,
+		}
+
+		# ── 2. Decision Distribution Chart ──
+		decision_sql = ROAR_CTE + f"""
+		SELECT ler.decision, COUNT(*) AS cnt
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql} AND ler.decision IS NOT NULL
+		GROUP BY ler.decision
+		ORDER BY cnt DESC
+		"""
+		cur.execute(decision_sql, params)
+		dec_rows = cur.fetchall()
+		decision_chart = {
+			'labels': [r[0] for r in dec_rows],
+			'values': [r[1] for r in dec_rows],
+		}
+
+		# Build decision breakdown (YOY now uses KPI data, computed later)
+		_dec_colors = {
+			'Renewed': ('#D1FAE5', '#065F46'), 'Vacating': ('#FEE2E2', '#991B1B'),
+			'MTM': ('#DBEAFE', '#1E40AF'), 'Unknown': ('#F1F5F9', '#475569'),
+			'Moved out': ('#FEF3C7', '#92400E'), 'Transferring': ('#EDE9FE', '#5B21B6'),
+			'NTV': ('#FEE2E2', '#991B1B'), 'Renew': ('#D1FAE5', '#065F46'),
+			'Transfer': ('#EDE9FE', '#5B21B6'), 'Pending': ('#FEF3C7', '#92400E'),
+			'In Process Renewal': ('#FED7AA', '#9A3412'), 'Lease Break': ('#FECACA', '#991B1B'),
+		}
+		_dec_total = sum(decision_chart['values']) or 1
+		decision_breakdown = []
+		for l, c in zip(decision_chart['labels'], decision_chart['values']):
+			cur_pct = round(c / _dec_total * 100, 1)
+			decision_breakdown.append({
+				'label': l, 'count': c,
+				'pct': cur_pct,
+				'bg': _dec_colors.get(l, ('#F1F5F9', '#475569'))[0],
+				'fg': _dec_colors.get(l, ('#F1F5F9', '#475569'))[1],
+			})
+
+		# ── 3. Floor Plan Comparison Chart ──
+		fp_sql = ROAR_CTE + f"""
+		SELECT
+			rp."Floor_Plan",
+			COUNT(*) AS cnt,
+			ROUND(AVG(rp.current_effective_rent)) AS avg_current,
+			ROUND(AVG(rp.offer_12_month)) AS avg_offer
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql}
+			AND rp."Floor_Plan" IS NOT NULL AND rp.offer_12_month IS NOT NULL
+		GROUP BY rp."Floor_Plan"
+		HAVING COUNT(*) >= 3
+		ORDER BY AVG(rp.current_effective_rent) DESC
+		LIMIT 20
+		"""
+		cur.execute(fp_sql, params)
+		fp_rows = cur.fetchall()
+		floor_plan_chart = {
+			'labels': [r[0] for r in fp_rows],
+			'current': [int(r[2] or 0) for r in fp_rows],
+			'offer': [int(r[3] or 0) for r in fp_rows],
+		}
+
+		# ── 4. Paginated Data Table ──
+		page = int(request.GET.get('page', 1))
+		offset = (page - 1) * RENEWAL_TRACKING_PAGE_SIZE
+
+		count_sql = ROAR_CTE + f"""
+		SELECT COUNT(*)
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql}
+		"""
+		cur.execute(count_sql, params)
+		total_count = cur.fetchone()[0]
+		total_pages = max(1, (total_count + RENEWAL_TRACKING_PAGE_SIZE - 1) // RENEWAL_TRACKING_PAGE_SIZE)
+		page = min(page, total_pages)
+
+		data_sql = ROAR_CTE + f"""
+		SELECT
+			COALESCE(d.property_name, rp."Property_Name") AS property_name,
+			SPLIT_PART(rp.site_id_property_unit_number, '-', 3) AS unit,
+			rp."Floor_Plan",
+			rp."Unit_Type",
+			ler.name AS resident_name,
+			ler.move_in_date,
+			CASE WHEN ler.move_in_date IS NOT NULL
+				THEN EXTRACT(YEAR FROM AGE(CURRENT_DATE, ler.move_in_date)) * 12
+					+ EXTRACT(MONTH FROM AGE(CURRENT_DATE, ler.move_in_date))
+				ELSE NULL END AS tenure_months,
+			rp."Current_Lease_Expiration",
+			rp.current_effective_rent,
+			ler.actual_rent::numeric AS actual_rent,
+			rp.current_lease_term,
+			rp.offer_12_month,
+			ler.new_rent::numeric AS new_rent,
+			ler.new_lease_term,
+			CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL
+				THEN rp.best_rate - ler.actual_rent::numeric
+				WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+				WHEN ler.actual_rent IS NOT NULL
+				THEN ler.new_rent::numeric - ler.actual_rent::numeric
+				ELSE NULL END AS dollar_increase,
+			CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+				THEN ROUND((rp.best_rate - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+				WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+				WHEN ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+				THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+				ELSE NULL END AS pct_increase,
+			rp.best_rate,
+			(SELECT r2."Term"
+			 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
+			 WHERE r2.site_id_property_unit_number = rp.site_id_property_unit_number
+			   AND r2.insert_date::date = ls2.max_date
+			   AND r2."Renewal_Offers_Rent" = rp.best_rate
+			 LIMIT 1) AS best_rate_term,
+			rp.offer_mtm,
+			ler.last_increase,
+			ler.last_increase_amount::numeric,
+			ler.decision,
+			rp.site_id_property_unit_number
+		FROM roar_pivoted rp
+		LEFT JOIN prop d ON d.property_number = rp.property_number
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = rp."Current_Lease_Expiration"
+		WHERE {where_sql}
+		ORDER BY COALESCE(d.property_name, rp."Property_Name"), rp."Current_Lease_Expiration"
+		LIMIT %s OFFSET %s
+		"""
+		cur.execute(data_sql, params + [RENEWAL_TRACKING_PAGE_SIZE, offset])
+		data_rows = cur.fetchall()
+
+		# ── 5. Filter Options ──
+		cur.execute("SELECT DISTINCT property_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE property_name IS NOT NULL AND property_name <> '' ORDER BY property_name")
+		community_options = [r[0] for r in cur.fetchall()]
+		cur.execute("SELECT DISTINCT investor FROM web_ai.olympus_lease_kpis_trend_monthly WHERE investor IS NOT NULL AND investor <> '' ORDER BY investor")
+		investor_options = [r[0] for r in cur.fetchall()]
+		cur.execute("SELECT DISTINCT regional_area_manager FROM web_ai.olympus_lease_kpis_trend_monthly WHERE regional_area_manager IS NOT NULL AND regional_area_manager <> '' ORDER BY regional_area_manager")
+		regional_options = [r[0] for r in cur.fetchall()]
+
+		fp_opts_sql = ROAR_CTE + """
+		SELECT DISTINCT rp."Floor_Plan" FROM roar_pivoted rp
+		WHERE rp."Floor_Plan" IS NOT NULL ORDER BY rp."Floor_Plan"
+		"""
+		cur.execute(fp_opts_sql)
+		floor_plan_options = [r[0] for r in cur.fetchall()]
+
+		cur.execute("SELECT DISTINCT decision FROM analytics.fact_lease_expiration_renewal WHERE import_type = 'Current' AND decision IS NOT NULL ORDER BY decision")
+		decision_options = [r[0] for r in cur.fetchall()]
+
+	# Load existing override data BEFORE formatting (needed for table columns)
+	from dashboard.models import RenewalTrackingOverride
+	_site_units = [row[22] for row in data_rows if len(row) > 22 and row[22]]
+	overrides_map = {}
+	if _site_units:
+		for ov in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=_site_units):
+			key = f"{ov.site_id_property_unit_number}|{ov.lease_expiration.isoformat()}"
+			overrides_map[key] = {
+				'override_offer': str(ov.override_offer) if ov.override_offer is not None else '',
+				'override_pct_increase': str(ov.override_pct_increase) if ov.override_pct_increase is not None else '',
+				'contact_1': ov.contact_1 or '',
+				'contact_2': ov.contact_2 or '',
+				'contact_3': ov.contact_3 or '',
+				'contact_4': ov.contact_4 or '',
+				'actual_offer': str(ov.actual_offer) if ov.actual_offer is not None else '',
+				'term_chosen': ov.term_chosen or '',
+				'concession': ov.concession or '',
+				'notes': ov.notes or '',
+				'renewal_decision': ov.renewal_decision or '',
+				'agent_assigned': ov.agent_assigned or '',
+				'updated_by': ov.updated_by or '',
+				'updated_at': ov.updated_at.strftime('%m/%d/%Y %I:%M %p') if ov.updated_at else '',
+			}
+
+	# Format table rows
+	# Column indices: 0=Property, 1=Unit, 2=FloorPlan, 3=UnitType, 4=Resident,
+	#   5=MoveIn, 6=Tenure, 7=LeaseEnd, 8=CurrEffRent, 9=ActualRent, 10=CurrentTerm,
+	#   11=12moOffer, 12=NewRent, 13=NewLeaseTerm, 14=$Inc, 15=%Inc,
+	#   16=BestRate, 17=BestRateTerm, 18=MTM, 19=LastIncDate, 20=LastIncAmt, 21=Decision
+	#   22=OverrideOffer, 23=Override%, 24=1stContact, 25=2ndContact, 26=3rdContact, 27=4thContact,
+	#   28=ActualOffer, 29=TermChosen, 30=Concession, 31=Notes, 32=RenewalDecision, 33=AgentAssigned
+	table_rows = []
+	for row in data_rows:
+		site_unit = row[22] if len(row) > 22 else ''
+		lease_exp_raw = row[7]  # Current_Lease_Expiration (raw date)
+		lease_exp_str = lease_exp_raw.strftime('%Y-%m-%d') if hasattr(lease_exp_raw, 'strftime') else str(lease_exp_raw) if lease_exp_raw else ''
+		formatted = []
+		for i, val in enumerate(row[:22]):
+			if val is None:
+				formatted.append('-')
+			elif i in (5, 7, 19):  # dates
+				formatted.append(val.strftime('%m/%d/%Y') if hasattr(val, 'strftime') else str(val))
+			elif i == 6:  # tenure (months → "Xy Zm")
+				try:
+					m = int(val)
+					y, rm = divmod(m, 12)
+					formatted.append(f'{y}y {rm}m' if y else f'{rm}m')
+				except (ValueError, TypeError):
+					formatted.append(str(val))
+			elif i in (8, 9, 11, 12, 16, 18):  # currency
+				try:
+					formatted.append(f'${int(val):,}')
+				except (ValueError, TypeError):
+					formatted.append(str(val))
+			elif i in (10, 13, 17):  # term columns (months)
+				try:
+					t = str(val).strip()
+					if t.upper() == 'MTM':
+						formatted.append('MTM')
+					else:
+						v = int(float(t))
+						formatted.append(f'{v} mo' if v else '-')
+				except (ValueError, TypeError):
+					formatted.append(str(val))
+			elif i in (14, 20):  # $ increase / last inc/dec amount
+				try:
+					v = int(val)
+					formatted.append(f'+${v:,}' if v >= 0 else f'-${abs(v):,}')
+				except (ValueError, TypeError):
+					formatted.append(str(val))
+			elif i == 15:  # % increase
+				try:
+					v = float(val)
+					formatted.append(f'+{v:.1f}%' if v >= 0 else f'{v:.1f}%')
+				except (ValueError, TypeError):
+					formatted.append(str(val))
+			else:
+				formatted.append(str(val).strip() or '-')
+
+		# Append 12 override columns (22-33)
+		ov_key = f"{site_unit}|{lease_exp_str}" if site_unit else ''
+		ov = overrides_map.get(ov_key, {})
+		ov_offer = ov.get('override_offer', '')
+		try:
+			formatted.append(f'${int(float(ov_offer)):,}' if ov_offer else '-')
+		except (ValueError, TypeError):
+			formatted.append('-')
+		ov_pct = ov.get('override_pct_increase', '')
+		try:
+			formatted.append(f'{float(ov_pct):.1f}%' if ov_pct else '-')
+		except (ValueError, TypeError):
+			formatted.append('-')
+		formatted.append(ov.get('contact_1', '') or '-')
+		formatted.append(ov.get('contact_2', '') or '-')
+		formatted.append(ov.get('contact_3', '') or '-')
+		formatted.append(ov.get('contact_4', '') or '-')
+		ov_actual = ov.get('actual_offer', '')
+		try:
+			formatted.append(f'${int(float(ov_actual)):,}' if ov_actual else '-')
+		except (ValueError, TypeError):
+			formatted.append('-')
+		formatted.append(ov.get('term_chosen', '') or '-')
+		formatted.append(ov.get('concession', '') or '-')
+		formatted.append(ov.get('notes', '') or '-')
+		formatted.append(ov.get('renewal_decision', '') or '-')
+		formatted.append(ov.get('agent_assigned', '') or '-')
+
+		table_rows.append({'values': formatted, 'site_unit': site_unit or '', 'lease_exp': lease_exp_str})
+
+	table_columns = [
+		{'label': 'Property Name'},
+		{'label': 'Unit'},
+		{'label': 'Floor Plan'},
+		{'label': 'Unit Type'},
+		{'label': 'Resident'},
+		{'label': 'Move-In'},
+		{'label': 'Tenure'},
+		{'label': 'Lease End'},
+		{'label': 'Current Eff. Rent'},
+		{'label': 'Actual Rent'},
+		{'label': 'Current Term'},
+		{'label': '12-Mo Offer'},
+		{'label': 'New Rent'},
+		{'label': 'New Lease Term'},
+		{'label': '$ Increase'},
+		{'label': '% Increase'},
+		{'label': 'Best Rate'},
+		{'label': 'Best Rate Term'},
+		{'label': 'MTM Offer'},
+		{'label': 'Last Inc/Dec Date'},
+		{'label': 'Last Inc/Dec Amt'},
+		{'label': 'Decision'},
+		{'label': 'Override Offer'},
+		{'label': 'Override %'},
+		{'label': '1st Contact'},
+		{'label': '2nd Contact'},
+		{'label': '3rd Contact'},
+		{'label': '4th Contact'},
+		{'label': 'Actual Offer'},
+		{'label': 'Term Chosen'},
+		{'label': 'Concession'},
+		{'label': 'Notes'},
+		{'label': 'Renewal Decision'},
+		{'label': 'Agent Assigned'},
+	]
+
+	# Build pagination
+	base_qs = request.GET.copy()
+	base_qs.pop('page', None)
+	base_url = request.path + '?' + base_qs.urlencode() + '&' if base_qs else request.path + '?'
+
+	pagination = {
+		'page': page,
+		'total_pages': total_pages,
+		'total_count': total_count,
+		'start_index': offset + 1,
+		'end_index': min(offset + RENEWAL_TRACKING_PAGE_SIZE, total_count),
+		'has_prev': page > 1,
+		'has_next': page < total_pages,
+		'prev_url': f'{base_url}page={page - 1}' if page > 1 else '',
+		'next_url': f'{base_url}page={page + 1}' if page < total_pages else '',
+	}
+
+	# Build filter blocks for the filter pane
+	filter_blocks = [
+		{'key': 'community', 'label': 'Property / Community', 'options': community_options, 'selected': filters.get('community', []), 'multi': True},
+		{'key': 'investor', 'label': 'Investor', 'options': investor_options, 'selected': filters.get('investor', []), 'multi': True},
+		{'key': 'regional_manager', 'label': 'Regional Manager', 'options': regional_options, 'selected': filters.get('regional_manager', []), 'multi': True},
+		{'key': 'floor_plan', 'label': 'Floor Plan', 'options': floor_plan_options, 'selected': filters.get('floor_plan', []), 'multi': True},
+		{'key': 'decision', 'label': 'Decision', 'options': decision_options, 'selected': filters.get('decision', []), 'multi': True},
+	]
+
+	export_qs = request.GET.copy()
+	export_qs.pop('page', None)
+	export_url = reverse('renewal_tracking_drillthrough_export') + ('?' + export_qs.urlencode() if export_qs else '')
+
+	# ── Total units for selected properties (latest complete snapshot) ──
+	if prop_nums:
+		import datetime as _dt_mod
+		_prop_set = list(set(prop_nums))
+		# Find the best recent snapshot (most properties with occupancy data)
+		_abs_latest = OlympusLeaseTrendAnalysis.objects.aggregate(
+			latest=models.Max('snapshotdate'))['latest']
+		_snap_date = _abs_latest
+		if _abs_latest:
+			_best = OlympusLeaseTrendAnalysis.objects.filter(
+				snapshotdate__gte=_abs_latest - _dt_mod.timedelta(days=3),
+				percentage_occupacy__gt=0,
+			).values('snapshotdate').annotate(
+				cnt=models.Count('property_number', distinct=True)
+			).order_by('-cnt', '-snapshotdate').first()
+			if _best:
+				_snap_date = _best['snapshotdate']
+		_active_qs = OlympusLeaseTrendAnalysis.objects.filter(
+			property_number__in=_prop_set,
+			snapshotdate=_snap_date,
+			percentage_occupacy__gt=0,
+		)
+		_active_prop_count = _active_qs.values('property_number').distinct().count()
+		total_property_units = _active_qs.aggregate(
+			total=models.Sum('total_units'))['total'] or 0
+	else:
+		_active_prop_count = 0
+		total_property_units = 0
+
+	# ── Property display for subtitle ──
+	community_list = filters.get('community', [])
+	community_selected = [c for c in community_list if c]  # filter empty strings
+	if len(community_selected) == 1:
+		property_display = community_selected[0]
+	elif len(community_selected) > 1:
+		property_display = f'{len(community_selected)} Properties'
+	else:
+		# Use active property count (with occupancy data)
+		unique_props = _active_prop_count
+		property_display = f'{unique_props} Properties' if unique_props != 1 else (
+			OlympusLeaseKpisTrendMonthly.objects.filter(property_number=prop_nums[0])
+			.values_list('property_name', flat=True).first() or f'{unique_props} Properties'
+		)
+
+	# ── Format expiry dates for display (YYYY-MM-DD → MM/DD/YYYY) ──
+	from datetime import datetime as _dt
+	def _fmt_date(s):
+		try:
+			return _dt.strptime(s, '%Y-%m-%d').strftime('%m/%d/%Y')
+		except (ValueError, TypeError):
+			return s or ''
+	expiry_start_display = _fmt_date(filters.get('expiry_start', ''))
+	expiry_end_display = _fmt_date(filters.get('expiry_end', ''))
+
+	# ── Renewals Chart (prior year of selected period, filtered by properties) ──
+	# Uses raw SQL because the column "rent_renewal_increase_%" contains a literal %
+	# which psycopg3 misinterprets as a placeholder when using the ORM.
+	from dateutil.relativedelta import relativedelta
+	_exp_s_raw = filters.get('expiry_start', '')
+	_exp_e_raw = filters.get('expiry_end', '')
+	# Default to current 3-month window if no filters
+	if _exp_s_raw and _exp_e_raw:
+		_sel_start_dt = _dt.strptime(_exp_s_raw, '%Y-%m-%d').date()
+		_sel_end_dt = _dt.strptime(_exp_e_raw, '%Y-%m-%d').date()
+	else:
+		_sel_start_dt = date.today().replace(day=1)
+		_sel_end_dt = (_sel_start_dt + relativedelta(months=3)) - timedelta(days=1)
+	# Prior year range
+	_chart_start = (_sel_start_dt - relativedelta(years=1)).replace(day=1)
+	_chart_end_dt = _sel_end_dt - relativedelta(years=1)
+	# Label for the chart subtitle (e.g. "Feb 2025 – Apr 2025")
+	import calendar as _cal
+	_chart_period_label = (
+		f"{_cal.month_abbr[_chart_start.month]} {_chart_start.year}"
+		f" \u2013 {_cal.month_abbr[_chart_end_dt.month]} {_chart_end_dt.year}"
+	)
+	_chart_sql = """
+		SELECT EXTRACT(YEAR FROM enddateofmonth)::int AS r_year,
+		       EXTRACT(MONTH FROM enddateofmonth)::int AS r_month,
+		       COALESCE(SUM(expirations), 0) AS expirations_sum,
+		       COALESCE(SUM(renewed), 0) AS renewed_sum,
+		       COALESCE(AVG("rent_renewal_increase_%%"), 0) AS rent_pct
+		FROM "web_ai"."olympus_lease_kpis_trend_monthly"
+		WHERE enddateofmonth >= %s AND enddateofmonth <= %s
+	"""
+	_chart_params = [_chart_start, _chart_end_dt]
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_chart_sql += f" AND property_number IN ({_ph})"
+		_chart_params.extend(list(set(prop_nums)))
+	_chart_sql += " GROUP BY r_year, r_month ORDER BY r_year, r_month"
+	_r_labels, _r_exp, _r_ren, _r_pct, _r_conv = [], [], [], [], []
+	with connection.cursor() as _chart_cur:
+		_chart_cur.execute(_chart_sql, _chart_params)
+		for row in _chart_cur.fetchall():
+			mon_abbr = _cal.month_abbr[row[1]]
+			yr_short = str(row[0])[2:]
+			_r_labels.append(f'{mon_abbr}-{yr_short}')
+			exp_val = row[2] or 0
+			ren_val = row[3] or 0
+			_r_exp.append(exp_val)
+			_r_ren.append(ren_val)
+			_r_pct.append(round(row[4] or 0, 1))
+			_r_conv.append(round(ren_val / exp_val * 100, 1) if exp_val else 0)
+
+	chart_renewals = {
+		'labels': _r_labels,
+		'datasets': [
+			{
+				'label': 'Expirations',
+				'type': 'bar',
+				'data': _r_exp,
+				'backgroundColor': '#2563EB',
+				'borderColor': '#2563EB',
+				'yAxisID': 'y',
+			},
+			{
+				'label': 'Renewed',
+				'type': 'bar',
+				'data': _r_ren,
+				'backgroundColor': '#A5B4FC',
+				'borderColor': '#A5B4FC',
+				'yAxisID': 'y',
+			},
+			{
+				'label': 'Rent Renewal Increase %',
+				'type': 'line',
+				'data': _r_pct,
+				'borderColor': '#22C55E',
+				'backgroundColor': 'transparent',
+				'pointBackgroundColor': '#22C55E',
+				'borderWidth': 2,
+				'pointRadius': 4,
+				'tension': 0.3,
+				'yAxisID': 'y1',
+			},
+			{
+				'label': 'Renewal Conversion %',
+				'type': 'line',
+				'data': _r_conv,
+				'borderColor': '#F59E0B',
+				'backgroundColor': 'transparent',
+				'pointBackgroundColor': '#F59E0B',
+				'borderWidth': 2,
+				'pointRadius': 4,
+				'tension': 0.3,
+				'yAxisID': 'y1',
+			},
+		],
+	}
+
+	# ── YOY from KPI data (same source as chart) ──
+	# Uses raw SQL for the same psycopg3 "rent_renewal_increase_%" escaping reason.
+	_exp_s = filters.get('expiry_start', '')
+	_exp_e = filters.get('expiry_end', '')
+	_kpi_yoy = {}
+	if _exp_s and _exp_e:
+		_sel_start = _dt.strptime(_exp_s, '%Y-%m-%d').date().replace(day=1)
+		_sel_end = _dt.strptime(_exp_e, '%Y-%m-%d').date()
+		_yoy_base_sql = """
+			SELECT COALESCE(SUM(expirations), 0),
+			       COALESCE(SUM(renewed), 0),
+			       COALESCE(AVG("rent_renewal_increase_%%"), 0)
+			FROM "web_ai"."olympus_lease_kpis_trend_monthly"
+			WHERE enddateofmonth >= %s AND enddateofmonth <= %s
+		"""
+		_yoy_prop_clause = ''
+		_yoy_prop_params = []
+		if prop_nums:
+			_ph = ','.join(['%s'] * len(set(prop_nums)))
+			_yoy_prop_clause = f" AND property_number IN ({_ph})"
+			_yoy_prop_params = list(set(prop_nums))
+		with connection.cursor() as _yoy_cur:
+			# Current period
+			_yoy_cur.execute(_yoy_base_sql + _yoy_prop_clause, [_sel_start, _sel_end] + _yoy_prop_params)
+			_cur_row = _yoy_cur.fetchone()
+			_cur_exp = _cur_row[0] or 0
+			_cur_ren = _cur_row[1] or 0
+			_cur_conv = round(_cur_ren / _cur_exp * 100, 1) if _cur_exp else 0
+			_cur_pct = round(float(_cur_row[2] or 0), 1)
+			# Prior year
+			_py_start = _sel_start - relativedelta(years=1)
+			_py_end = _sel_end - relativedelta(years=1)
+			_yoy_cur.execute(_yoy_base_sql + _yoy_prop_clause, [_py_start, _py_end] + _yoy_prop_params)
+			_py_row = _yoy_cur.fetchone()
+			_py_exp = _py_row[0] or 0
+			_py_ren = _py_row[1] or 0
+			_py_conv = round(_py_ren / _py_exp * 100, 1) if _py_exp else 0
+			_py_pct = round(float(_py_row[2] or 0), 1)
+		# YOY diffs
+		_kpi_yoy = {
+			'expirations': _cur_exp - _py_exp,
+			'expirations_pct': round((_cur_exp - _py_exp) / _py_exp * 100, 1) if _py_exp else 0,
+			'conversion': round(_cur_conv - _py_conv, 1),
+			'rent_pct': round(_cur_pct - _py_pct, 1),
+		}
+
+	context = {
+		'page_title': 'Renewal Tracker',
+		'drillthrough_page_title': 'Renewal Tracker',
+		'metrics': metrics,
+		'decision_chart_json': json.dumps(decision_chart),
+		'floor_plan_chart_json': json.dumps(floor_plan_chart),
+		'table_rows': table_rows,
+		'table_columns': table_columns,
+		'pagination': pagination,
+		'export_url': export_url,
+		'filters': filters,
+		'filter_blocks': filter_blocks,
+		'count_label': 'units',
+		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
+		'drill_reset_url': reverse('renewal_tracking_drillthrough'),
+		'overrides_json': json.dumps(overrides_map),
+		'property_display': property_display,
+		'expiry_start_display': expiry_start_display,
+		'expiry_end_display': expiry_end_display,
+		'decision_breakdown': decision_breakdown,
+		'today_display': _dt.now().strftime('%m/%d/%Y'),
+		'total_property_units': total_property_units,
+		'chart_renewals_json': json.dumps(chart_renewals),
+		'chart_period_label': _chart_period_label,
+		'kpi_yoy': _kpi_yoy,
+	}
+	context = _apply_sso_context(context, request)
+	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
+
+
+@login_required
+def renewal_tracking_drillthrough_export(request):
+	"""CSV export for renewal tracking drillthrough."""
+	import csv
+	from django.db import connection
+	from django.http import HttpResponse
+	from datetime import datetime
+
+	_apply_sso_context({}, request)
+	flt = _build_renewal_tracking_filters(request)
+
+	data_sql = ROAR_CTE + f"""
+	SELECT
+		COALESCE(d.property_name, rp."Property_Name") AS property_name,
+		SPLIT_PART(rp.site_id_property_unit_number, '-', 3) AS unit,
+		rp."Floor_Plan",
+		rp."Unit_Type",
+		ler.name AS resident_name,
+		ler.move_in_date,
+		CASE WHEN ler.move_in_date IS NOT NULL
+			THEN EXTRACT(YEAR FROM AGE(CURRENT_DATE, ler.move_in_date)) * 12
+				+ EXTRACT(MONTH FROM AGE(CURRENT_DATE, ler.move_in_date))
+			ELSE NULL END AS tenure_months,
+		rp."Current_Lease_Expiration",
+		rp.current_effective_rent,
+		ler.actual_rent::numeric AS actual_rent,
+		rp.current_lease_term,
+		rp.offer_12_month,
+		ler.new_rent::numeric AS new_rent,
+		ler.new_lease_term,
+		CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL
+			THEN rp.best_rate - ler.actual_rent::numeric
+			WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+			WHEN ler.actual_rent IS NOT NULL
+			THEN ler.new_rent::numeric - ler.actual_rent::numeric
+			ELSE NULL END AS dollar_increase,
+		CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+			THEN ROUND((rp.best_rate - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+			WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+			WHEN ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+			THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+			ELSE NULL END AS pct_increase,
+		rp.best_rate,
+		(SELECT r2."Term"
+		 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
+		 WHERE r2.site_id_property_unit_number = rp.site_id_property_unit_number
+		   AND r2.insert_date::date = ls2.max_date
+		   AND r2."Renewal_Offers_Rent" = rp.best_rate
+		 LIMIT 1) AS best_rate_term,
+		rp.offer_mtm,
+		ler.last_increase,
+		ler.last_increase_amount::numeric,
+		ler.decision,
+		rp.site_id_property_unit_number
+	FROM roar_pivoted rp
+	LEFT JOIN prop d ON d.property_number = rp.property_number
+	LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+		AND ler.import_type = 'Current'
+		AND ler.lease_end_date = rp."Current_Lease_Expiration"
+	WHERE {flt['where_sql']}
+	ORDER BY COALESCE(d.property_name, rp."Property_Name"), rp."Current_Lease_Expiration"
+	"""
+
+	try:
+		with connection.cursor() as cur:
+			cur.execute(data_sql, flt['params'])
+			rows = cur.fetchall()
+	except Exception as exc:
+		print(f'[RENEWAL_TRACKING_EXPORT] failed: {exc}')
+		return HttpResponse('Failed to export renewal tracking data.', status=500)
+
+	response = HttpResponse(content_type='text/csv')
+	timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+	response['Content-Disposition'] = f'attachment; filename="renewal_tracking_{timestamp}.csv"'
+
+	# Load overrides for export rows
+	from dashboard.models import RenewalTrackingOverride
+	site_units_export = set()
+	for row in rows:
+		if len(row) > 22 and row[22]:
+			site_units_export.add(row[22])
+	overrides_export = {}
+	if site_units_export:
+		for ov in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=list(site_units_export)):
+			key = f"{ov.site_id_property_unit_number}|{ov.lease_expiration.isoformat()}"
+			overrides_export[key] = ov
+
+	writer = csv.writer(response)
+	writer.writerow([
+		'Property Name', 'Unit', 'Floor Plan', 'Unit Type', 'Resident',
+		'Move-In', 'Tenure', 'Lease End', 'Current Eff. Rent', 'Actual Rent', 'Current Term', '12-Mo Offer', 'New Rent', 'New Lease Term',
+		'$ Increase', '% Increase', 'Best Rate', 'Best Rate Term', 'MTM Offer', 'Last Inc/Dec Date', 'Last Inc/Dec Amt', 'Decision',
+		'Override Offer', 'Override % Increase', '1st Contact', '2nd Contact', '3rd Contact', '4th Contact',
+		'Actual Offer', 'Term Chosen', 'Concession', 'Notes', 'Renewal Decision', 'Agent Assigned',
+	])
+	for row in rows:
+		display_vals = [v if v is not None else '' for v in row[:22]]
+		site_unit = row[22] if len(row) > 22 else ''
+		lease_exp = row[7]
+		lease_exp_str = lease_exp.isoformat() if hasattr(lease_exp, 'isoformat') else str(lease_exp) if lease_exp else ''
+		ov_key = f"{site_unit}|{lease_exp_str}"
+		ov = overrides_export.get(ov_key)
+		if ov:
+			display_vals.extend([
+				ov.override_offer or '', ov.override_pct_increase or '',
+				ov.contact_1 or '', ov.contact_2 or '', ov.contact_3 or '', ov.contact_4 or '',
+				ov.actual_offer or '', ov.term_chosen or '', ov.concession or '',
+				ov.notes or '', ov.renewal_decision or '', ov.agent_assigned or '',
+			])
+		else:
+			display_vals.extend([''] * 12)
+		writer.writerow(display_vals)
+
+	return response
+
+
+@login_required
+def renewal_tracking_save(request):
+	"""AJAX endpoint to save renewal tracking override data."""
+	import json as _json
+	from dashboard.models import RenewalTrackingOverride
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		body = _json.loads(request.body)
+	except (ValueError, TypeError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	site_unit = body.get('site_unit', '').strip()
+	lease_exp = body.get('lease_exp', '').strip()
+	if not site_unit or not lease_exp:
+		return JsonResponse({'error': 'Missing site_unit or lease_exp'}, status=400)
+
+	ALLOWED_FIELDS = {
+		'override_offer', 'override_pct_increase',
+		'contact_1', 'contact_2', 'contact_3', 'contact_4',
+		'actual_offer', 'term_chosen', 'concession', 'notes',
+		'renewal_decision', 'agent_assigned',
+	}
+
+	updates = {}
+	fields = body.get('fields', {})
+	for key, val in fields.items():
+		if key not in ALLOWED_FIELDS:
+			continue
+		if key in ('override_offer', 'override_pct_increase', 'actual_offer'):
+			updates[key] = float(val) if val not in (None, '') else None
+		else:
+			updates[key] = str(val) if val is not None else ''
+
+	if not updates:
+		return JsonResponse({'error': 'No valid fields'}, status=400)
+
+	updates['updated_by'] = getattr(request.user, 'email', '') or str(request.user)
+
+	from datetime import date as _date
+	lease_date = _date.fromisoformat(lease_exp)
+
+	obj, created = RenewalTrackingOverride.objects.update_or_create(
+		site_id_property_unit_number=site_unit,
+		lease_expiration=lease_date,
+		defaults=updates,
+	)
+	return JsonResponse({'status': 'ok', 'created': created})
+
+
+@login_required
+def renewal_tracking_agents(request):
+	"""Return list of staff/agents for a given property number."""
+	from django.db import connection
+
+	prop_num = request.GET.get('property', '').strip()
+	if not prop_num:
+		return JsonResponse({'agents': []})
+
+	agents = set()
+	try:
+		with connection.cursor() as cur:
+			# Staff from dim_info_property
+			cur.execute("""
+				SELECT business_manager, asst_manager
+				FROM analytics.dim_info_property
+				WHERE property_number = %s
+				ORDER BY modified_date DESC NULLS LAST LIMIT 1
+			""", [int(prop_num)])
+			row = cur.fetchone()
+			if row:
+				for v in row:
+					if v and str(v).strip():
+						agents.add(str(v).strip())
+			# Leasing consultants from fact_lease_expiration_renewal
+			cur.execute("""
+				SELECT DISTINCT leasing_consultant
+				FROM analytics.fact_lease_expiration_renewal
+				WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = %s
+				  AND import_type = 'Current'
+				  AND leasing_consultant IS NOT NULL AND leasing_consultant <> ''
+			""", [int(prop_num)])
+			for r in cur.fetchall():
+				if r[0] and str(r[0]).strip():
+					agents.add(str(r[0]).strip())
+	except Exception as exc:
+		print(f'[RENEWAL_TRACKING_AGENTS] failed: {exc}')
+
+	return JsonResponse({'agents': sorted(agents)})
 
 
 # ─────────────────────────────────────────────────────────────────────────────

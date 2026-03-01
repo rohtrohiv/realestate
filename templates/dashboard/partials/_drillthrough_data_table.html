@@ -20,6 +20,13 @@
             <a class="export-link" href="{{ export_url }}">Download CSV</a>
           {% endif %}
         {% endif %}
+        <div class="column-toggle-wrap" style="position:relative;">
+          <button type="button" class="column-toggle-btn js-column-toggle-btn" aria-label="Show/hide columns">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/></svg>
+            Columns
+          </button>
+          <div class="column-dropdown js-column-dropdown" style="display:none;"></div>
+        </div>
         <div class="table-search">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3a8 8 0 0 1 6.32 12.9l3.39 3.38a1 1 0 0 1-1.42 1.42l-3.38-3.39A8 8 0 1 1 11 3m0 2a6 6 0 1 0 4.24 10.24A6 6 0 0 0 11 5"/></svg>
           <input type="search" class="js-drill-table-search" placeholder="Search rows" aria-label="Search rows" {% if not table_rows %}disabled{% endif %}>
@@ -52,7 +59,7 @@
           <thead>
             <tr>
               {% for col in table_columns %}
-                <th scope="col">
+                <th scope="col" data-col-index="{{ forloop.counter0 }}" data-col-label="{{ col.label }}">
                   <button type="button" class="table-sort" data-sort-index="{{ forloop.counter0 }}" aria-label="Sort by {{ col.label }}">
                     {{ col.label }}
                     <span class="sort-indicator" aria-hidden="true">↕</span>
@@ -66,9 +73,9 @@
               {% with row.values as cells %}
                 {% if cells %}
                   {% with row.detail_url as detail_url %}
-                    <tr{% if detail_url %} data-detail-url="{{ detail_url }}"{% endif %}>
+                    <tr{% if detail_url %} data-detail-url="{{ detail_url }}"{% endif %}{% if row.site_unit %} data-site-unit="{{ row.site_unit }}" data-lease-exp="{{ row.lease_exp }}"{% endif %}>
                       {% for value in cells %}
-                        <td>{{ value }}</td>
+                        <td data-col-index="{{ forloop.counter0 }}">{{ value }}</td>
                       {% endfor %}
                     </tr>
                   {% endwith %}
@@ -76,7 +83,7 @@
                   {% with row as cells %}
                     <tr>
                       {% for value in cells %}
-                        <td>{{ value }}</td>
+                        <td data-col-index="{{ forloop.counter0 }}">{{ value }}</td>
                       {% endfor %}
                     </tr>
                   {% endwith %}

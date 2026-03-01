@@ -38,19 +38,23 @@
   </a>
 
   <!-- ── Renewal Conversion ── -->
-  <div class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#059669; cursor:pointer;" onclick="openRenewalConversionChartModal()">
+  <a href="{% url 'renewal_tracking_drillthrough' %}" class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#059669;">
     <div class="kpi-card-top">
       <div class="label">Renewal Conversion</div>
-      <div class="kpi-icon-plain" data-tip="The percentage of expiring leases that were successfully renewed during the selected period. A higher rate indicates stronger resident retention.">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+      <div class="kpi-icon-plain" data-tip="Click to view renewal tracker. Shows renewal offers, decisions, and rent analysis per unit.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       </div>
     </div>
-    <div class="value">{{ kpi.renewal_conversion }}%</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Of expiring leases
+    <div class="value">{{ kpi.renewal_conversion|default:"0" }}%</div>
+    {% if kpi.renewal_yoy_show %}
+    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.renewal_yoy_up %}#059669{% else %}#DC2626{% endif %};">
+      {% if kpi.renewal_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy_pct }}% vs prior year
     </div>
-  </div>
+    {% endif %}
+    <div class="kpi-status" style="font-size:12px;color:#0B3A3F;font-weight:500;">
+      {{ kpi.renewal_renewed_count|default:"0" }} Renewals / {{ kpi.renewal_expirations_count|default:"0" }} Expirations
+    </div>
+  </a>
 
   <!-- ── Trade Out Analysis ── -->
   <a href="{% url 'trade_out_drillthrough' %}" class="card kpi" id="trade-out-card" style="--kpi-accent:#6D28D9;">

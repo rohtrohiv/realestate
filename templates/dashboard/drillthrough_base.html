@@ -235,7 +235,7 @@
 /* ── Data Table ── */
 .table-card {
   background:#FFFFFF; border:1px solid #E5E7EB; border-radius:12px;
-  box-shadow:0 1px 3px rgba(0,0,0,.05); overflow:hidden;
+  box-shadow:0 1px 3px rgba(0,0,0,.05); overflow:visible;
 }
 .table-card header {
   padding:18px 24px; border-bottom:1px solid #E5E7EB;
@@ -254,6 +254,41 @@
   border-radius:8px; font-size:12px; font-weight:600; text-decoration:none; transition:background .15s;
 }
 .table-card header .export-link:hover { background:#0a5e58; }
+/* Column toggle button */
+.column-toggle-btn {
+  display:inline-flex; align-items:center; gap:5px;
+  background:#fff; color:#334155; padding:8px 14px;
+  border:1px solid #E5E7EB; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; transition:border-color .15s, background .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.column-toggle-btn:hover { background:#F8FAFC; border-color:#CBD5E1; }
+.column-toggle-btn svg { width:14px; height:14px; }
+/* Column dropdown */
+.column-dropdown {
+  position:absolute; top:100%; right:0; margin-top:4px;
+  background:#fff; border:1px solid #E5E7EB; border-radius:8px;
+  padding:6px 0; box-shadow:0 4px 16px rgba(0,0,0,.1); z-index:50;
+  max-height:420px; overflow-y:auto; min-width:200px;
+}
+.column-dropdown label {
+  display:flex; align-items:center; gap:8px;
+  padding:6px 14px; font-size:13px; cursor:pointer; white-space:nowrap;
+  font-family:'DM Sans',system-ui,sans-serif; color:#334155;
+}
+.column-dropdown label:hover { background:#F1F5F9; }
+.column-dropdown input[type="checkbox"] { accent-color:#0d766e; width:15px; height:15px; cursor:pointer; }
+/* Column hidden */
+.col-hidden { display:none !important; }
+/* Drag reorder */
+th[draggable="true"] { cursor:grab; }
+th.dragging { opacity:0.4; }
+th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
+/* Column resize */
+.col-resize-handle { position:absolute; right:0; top:0; bottom:0; width:5px; cursor:col-resize; background:transparent; z-index:2; }
+.col-resize-handle:hover, .col-resize-handle:active { background:#2563eb; opacity:0.4; }
+.drill-table { table-layout:fixed; }
+.drill-table th, .drill-table td { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .table-card .table-tools { display:flex; align-items:center; gap:10px; margin-left:auto; flex-wrap:wrap; justify-content:flex-end; }
 .table-card .table-search { position:relative; flex:1 1 240px; max-width:320px; min-width:200px; }
 .table-card .table-search input {
@@ -288,14 +323,30 @@
   border-radius:6px; font-weight:600; font-size:12px; cursor:not-allowed;
 }
 .table-card footer .page-indicator { font-weight:600; color:#0F172A; font-size:12px; }
-.table-scroll { width:100%; overflow:auto; }
-.table-scroll table { width:100%; border-collapse:collapse; font-size:13px; }
+.table-scroll { width:100%; overflow-x:auto; position:relative; scrollbar-width:thin; }
+
+/* ── Sticky horizontal scrollbar ── */
+.sticky-scrollbar {
+  position:fixed; bottom:0; z-index:90;
+  overflow-x:auto; overflow-y:hidden;
+  height:14px; scrollbar-width:thin;
+  background:rgba(248,250,252,.85); backdrop-filter:blur(4px);
+  border-top:1px solid #E5E7EB;
+}
+.sticky-scrollbar-inner { height:1px; }
+.sticky-scrollbar::-webkit-scrollbar { height:10px; }
+.sticky-scrollbar::-webkit-scrollbar-track { background:rgba(241,245,249,.9); }
+.sticky-scrollbar::-webkit-scrollbar-thumb { background:#94A3B8; border-radius:5px; }
+.sticky-scrollbar::-webkit-scrollbar-thumb:hover { background:#64748B; }
+.table-scroll table { min-width:100%; width:max-content; border-collapse:separate; border-spacing:0; font-size:13px; }
 .table-scroll th {
   background:#F8FAFC; color:#64748B; text-align:left;
   padding:11px 16px; font-size:11px; text-transform:uppercase;
   letter-spacing:.06em; border-bottom:1px solid #E5E7EB;
-  position:sticky; top:0; z-index:1; white-space:nowrap;
+  white-space:nowrap;
 }
+/* JS sticky clone */
+.js-sticky-clone th { background:#F8FAFC; }
 .table-scroll td { padding:11px 16px; border-bottom:1px solid #F1F5F9; color:#0F172A; white-space:nowrap; }
 .table-scroll tr:last-child td { border-bottom:none; }
 .table-scroll tbody tr { transition:background .1s; }
@@ -471,7 +522,7 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{% static 'dashboard/drill_table.js' %}?v=1"></script>
+<script src="{% static 'dashboard/drill_table.js' %}?v=5"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
 
@@ -619,6 +670,73 @@ document.addEventListener('DOMContentLoaded', function(){
 
     updateLabel();
   });
+})();
+</script>
+<script>
+/* ── Sticky horizontal scrollbar (always visible at viewport bottom) ── */
+(function(){
+  'use strict';
+  var scrollEl = document.querySelector('.table-scroll');
+  if(!scrollEl) return;
+
+  var bar = document.createElement('div');
+  bar.className = 'sticky-scrollbar';
+  var inner = document.createElement('div');
+  inner.className = 'sticky-scrollbar-inner';
+  bar.appendChild(inner);
+  document.body.appendChild(bar);
+
+  var syncing = false;
+
+  function syncSize(){
+    var rect = scrollEl.getBoundingClientRect();
+    bar.style.left = rect.left + 'px';
+    bar.style.width = rect.width + 'px';
+    inner.style.width = scrollEl.scrollWidth + 'px';
+  }
+
+  function isRealBarVisible(){
+    var rect = scrollEl.getBoundingClientRect();
+    /* real scrollbar is at the very bottom of the scrollEl container */
+    return rect.bottom <= window.innerHeight;
+  }
+
+  function update(){
+    syncSize();
+    /* Hide if the real scrollbar is already visible or table doesn't overflow */
+    if(scrollEl.scrollWidth <= scrollEl.clientWidth || isRealBarVisible()){
+      bar.style.display = 'none';
+    } else {
+      bar.style.display = '';
+    }
+  }
+
+  /* Sync scroll positions bidirectionally */
+  scrollEl.addEventListener('scroll', function(){
+    if(syncing) return;
+    syncing = true;
+    bar.scrollLeft = scrollEl.scrollLeft;
+    syncing = false;
+  });
+  bar.addEventListener('scroll', function(){
+    if(syncing) return;
+    syncing = true;
+    scrollEl.scrollLeft = bar.scrollLeft;
+    syncing = false;
+  });
+
+  window.addEventListener('scroll', update, {passive:true});
+  window.addEventListener('resize', update);
+  /* Also update on any mutation (column toggle, reorder, etc.) */
+  if(window.MutationObserver){
+    new MutationObserver(function(){ requestAnimationFrame(update); })
+      .observe(scrollEl, {childList:true, subtree:true, attributes:true});
+  }
+
+  /* Initial */
+  update();
+  /* Re-check after table JS finishes */
+  setTimeout(update, 500);
 })();
 </script>
 {% block extra_drillthrough_scripts %}{% endblock %}
