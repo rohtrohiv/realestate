@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load humanize %}
 {% block title %}Property Dashboard | Olympus{% endblock %}
 
 {% block period_indicator %}{% endblock %}
@@ -1209,7 +1210,7 @@ a.card.kpi:hover, div.card.kpi:hover {
               <h1 class="dash-title">Property Dashboard</h1>
               <div class="dash-sub">{{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
                 {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% else %}{{ kpi.total_properties }} Properties{% endif %}
-                &nbsp;·&nbsp;{{ kpi.total_units|default:"—" }} Units
+                &nbsp;·&nbsp;{{ kpi.total_units|default:"—"|intcomma }} Units
               </div>
             </div>
           </div>
