@@ -120,7 +120,7 @@ body{font-family:'Figtree',sans-serif;background:var(--bg);color:var(--t1);min-h
 /* === GLASS CARD === */
 .card{background:var(--glass);border:1px solid var(--bdr);border-radius:var(--radius);padding:28px;backdrop-filter:blur(12px);position:relative;transition:all .35s;overflow:hidden}
 .card::before{content:'';position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(201,162,77,.12),transparent 40%,transparent 60%,rgba(201,162,77,.08));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:0;transition:opacity .35s}
-.card:hover{border-color:var(--bdr2);box-shadow:0 4px 24px rgba(0,0,0,.2)}
+.card:hover{border-color:var(--bdr2);box-shadow:0 4px 24px rgba(0,0,0,.2);background:color-mix(in srgb,rgba(201,162,77,.15) 30%,var(--glass))}
 .card:hover::before{opacity:1}
 .card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
 .card-title{font-size:13px;font-weight:700;color:var(--t1);letter-spacing:.1px}

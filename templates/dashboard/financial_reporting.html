@@ -5,36 +5,33 @@
 
 {% block title %}Financial Reporting - Olympus{% endblock %}
 
-{% block period_indicator %}
-{% if period_indicator %}
-<div class="period-indicator" title="{{ period_indicator_title }}">
-    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-        <line x1="16" y1="2" x2="16" y2="6"></line>
-        <line x1="8" y1="2" x2="8" y2="6"></line>
-        <line x1="3" y1="10" x2="21" y2="10"></line>
-    </svg>
-    <span class="label">Periods:</span>
-    <span class="value">{{ period_indicator }}</span>
-</div>
-{% endif %}
-{% endblock %}
+{% block period_indicator %}{% endblock %}
 
 {% block extra_head %}
-<!-- Filter Panel CSS -->
-<link rel="stylesheet" href="{% static 'dashboard/filter_panel.css' %}">
+<!-- Google Fonts (match Dashboard) -->
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
-    /* Financial Reporting specific styles matching Olympus design system */
+    /* Financial Reporting — aligned with Dashboard design system */
     :root {
-        --olympus-teal: #0E555A;
-        --olympus-dark-teal: #0B3A3F;
+        --page-bg: #F8FAFC;
+        --card-bg: #FFFFFF;
+        --border: #E5E7EB;
+        --text: #0F172A;
+        --muted: #64748B;
+        --radius: 12px;
+        --accent: #0d766e;
+        --accent-dark: #0a5a54;
+        --olympus-teal: #0d766e;
+        --olympus-dark-teal: #0a5a54;
         --olympus-gold: #C69A58;
         --olympus-cyan: #59E6F6;
-        --olympus-bg: #F3F6F8;
+        --olympus-bg: #F8FAFC;
     }
 
     body {
-        background: #F3F6F8;
+        background: #F8FAFC !important;
+        font-family: 'DM Sans', Inter, system-ui, sans-serif !important;
+        color: #0F172A !important;
     }
 
     .financial-container {
@@ -49,11 +46,12 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 8px;
-        font-size: 13px;
+        font-size: 12px;
+        font-family: 'DM Sans', Inter, sans-serif;
         font-weight: 600;
         letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: rgba(15, 23, 42, 0.68);
+        color: var(--muted);
         margin: 8px 0 18px;
         padding-left: 72px;
     }
@@ -69,7 +67,7 @@
     }
 
     .analytics-breadcrumbs a {
-        color: var(--olympus-teal);
+        color: var(--accent);
         text-decoration: none;
     }
 
@@ -82,7 +80,7 @@
     }
 
     .analytics-breadcrumbs .current {
-        color: var(--olympus-dark-teal);
+        color: var(--text);
     }
 
     /* Adjust container when filter panel is open */
@@ -111,71 +109,68 @@
         }
     }
 
-    .page-header {
-        margin-bottom: 32px;
-        padding-bottom: 20px;
-        border-bottom: 3px solid var(--olympus-teal);
+    .page-header-row {
+        display: flex; align-items: center; justify-content: space-between; width: 100%;
+    }
+    .fr-back-link {
+        display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;
+        border-radius: 8px; background: rgba(13,118,110,.05); border: 1px solid rgba(13,118,110,.35);
+        color: #0d766e; text-decoration: none; font-size: 12px; font-weight: 500;
+        transition: all .15s; font-family: 'Playfair Display', Georgia, serif;
+        flex-shrink: 0;
+    }
+    .fr-back-link:hover { background: rgba(13,118,110,.12); }
+
+    .financial-container .page-header {
+        display: flex !important;
+        flex-direction: column !important;
+        padding: 48px 0 22px !important;
+        border-bottom: 1px solid #E5E7EB !important;
+        margin-bottom: 24px !important;
     }
 
-    .page-header h1 {
-        color: var(--olympus-dark-teal);
-        font-size: 32px;
-        font-weight: 700;
-        margin: 0;
-        display: flex;
-        align-items: center;
-        gap: 16px;
-    }
-    
-    .page-header .subtitle {
-        color: #64748B;
-        font-size: 14px;
-        font-weight: 400;
-        margin-top: 8px;
+    .financial-container .page-header h1 {
+        color: #0F172A !important;
+        font-size: 24px !important;
+        font-weight: 700 !important;
+        margin: 0 !important;
+        font-family: 'Playfair Display', Georgia, serif !important;
+        line-height: 1.2 !important;
+        display: flex !important;
+        align-items: center !important;
+        gap: 12px !important;
     }
 
-    .page-header h1 svg {
-        width: 36px;
-        height: 36px;
-        color: var(--olympus-teal);
+    .financial-container .page-header .subtitle {
+        color: #64748B !important;
+        font-size: 13px !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
+        font-weight: 600 !important;
+        margin-top: 6px !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.5px !important;
+    }
+
+    .financial-container .page-header h1 svg {
+        width: 28px !important;
+        height: 28px !important;
+        color: #0d766e !important;
     }
 
     .no-access-message {
         margin-top: 24px;
-        background: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 12px;
-        padding: 32px;
-        text-align: center;
-        color: #1F2937;
-    }
-
-    .no-access-message p {
-        margin: 8px 0 0;
-        color: #64748B;
-    }
-
-    /* Search Bar */
-    .search-container {
-        display: flex;
-        justify-content: flex-end;
-        margin-bottom: 20px;
-        transition: padding-right .28s;
-    }
-
-    .filter-open .search-container {
-        padding-right: 12px;
     }
 
     /* Active Filters Display */
     .active-filters-bar {
-        background: white;
-        border: 1px solid #E5E7EB;
-        border-radius: 8px;
+        background: #FFFFFF !important;
+        border: 1px solid #E5E7EB !important;
+        border-radius: 12px !important;
         padding: 16px 20px;
         margin-bottom: 24px;
-        display: none; /* Hidden by default, shown when filters active */
+        display: none;
         animation: slideDown 0.3s ease-out;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.05) !important;
     }
 
     .active-filters-bar.show {
@@ -183,14 +178,8 @@
     }
 
     @keyframes slideDown {
-        from {
-            opacity: 0;
-            transform: translateY(-10px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
+        from { opacity: 0; transform: translateY(-10px); }
+        to   { opacity: 1; transform: translateY(0); }
     }
 
     .active-filters-header {
@@ -201,11 +190,12 @@
     }
 
     .active-filters-title {
-        font-size: 13px;
-        font-weight: 600;
-        color: #64748B;
+        font-size: 11px;
+        font-family: 'DM Sans', Inter, sans-serif;
+        font-weight: 700;
+        color: var(--muted);
         text-transform: uppercase;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.08em;
         display: flex;
         align-items: center;
         gap: 8px;
@@ -218,12 +208,13 @@
 
     .clear-all-filters-btn {
         background: transparent;
-        border: 1px solid #E5E7EB;
-        color: #64748B;
-        padding: 6px 12px;
-        border-radius: 6px;
-        font-size: 13px;
-        font-weight: 500;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        padding: 6px 14px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-family: 'DM Sans', Inter, sans-serif;
+        font-weight: 600;
         cursor: pointer;
         transition: all 0.2s;
     }
@@ -244,30 +235,31 @@
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        background: linear-gradient(135deg, #0E555A 0%, #0B3A3F 100%);
-        color: white;
-        padding: 8px 12px;
-        border-radius: 6px;
-        font-size: 13px;
-        font-weight: 500;
-        box-shadow: 0 2px 4px rgba(14, 85, 90, 0.15);
+        background: linear-gradient(135deg, #0d766e 0%, #0a5a54 100%) !important;
+        color: white !important;
+        padding: 7px 14px !important;
+        border-radius: 20px !important;
+        font-size: 12px !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
+        font-weight: 600;
+        box-shadow: 0 2px 6px rgba(13,118,110,0.2);
         transition: all 0.2s;
     }
 
     .filter-chip-active:hover {
         transform: translateY(-1px);
-        box-shadow: 0 4px 8px rgba(14, 85, 90, 0.25);
+        box-shadow: 0 4px 10px rgba(13,118,110,0.3);
     }
 
     .filter-chip-label {
-        font-size: 11px;
-        opacity: 0.8;
+        font-size: 10px;
+        opacity: 0.85;
         text-transform: uppercase;
-        letter-spacing: 0.3px;
+        letter-spacing: 0.04em;
     }
 
     .filter-chip-value {
-        font-weight: 600;
+        font-weight: 700;
     }
 
     .filter-chip-remove {
@@ -294,47 +286,182 @@
 
     .search-container {
         display: flex;
-        gap: 16px;
         align-items: center;
-        margin-bottom: 24px;
+        justify-content: flex-end;
+        margin-bottom: 20px;
     }
 
-    .search-input {
-        width: 320px;
-        padding: 12px 16px 12px 44px;
-        border: 2px solid #E5E7EB;
-        border-radius: 10px;
-        background: #FFFFFF;
-        font-size: 14px;
-        position: relative;
-        transition: all 0.2s;
+    /* ── Floating Filters button (matches Dashboard) ── */
+    .fr-filter-toggle {
+        position: fixed; left: 24px; top: calc(var(--topbar-h, 64px) + 16px);
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 11px 18px; border-radius: 12px;
+        background: linear-gradient(135deg, #0d766e, #0a5a54);
+        border: 1px solid rgba(255,255,255,.15);
+        color: #fff; font-size: 13px; font-weight: 600;
+        font-family: 'DM Sans', Inter, sans-serif;
+        cursor: pointer; box-shadow: 0 4px 16px rgba(13,118,110,.35);
+        z-index: 90; transition: left .28s ease, transform .18s, box-shadow .2s;
+        white-space: nowrap;
+    }
+    .fr-filter-toggle:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(13,118,110,.45); }
+    .fr-filter-toggle.panel-open { left: calc(260px + 16px); transform: translateY(0); }
+    .fr-filter-toggle .filter-icon { width: 15px; height: 15px; color: #fff; flex-shrink: 0; }
+
+    /* ── Slide-out Filter Pane (matches Dashboard dark theme) ── */
+    .fr-filter-pane {
+        position: fixed; left: 0; top: var(--topbar-h, 64px); bottom: 0; width: 260px;
+        background: linear-gradient(180deg, #1F3639 0%, #162d30 100%);
+        border-right: 1px solid rgba(255,255,255,.08);
+        box-shadow: 4px 0 32px rgba(0,0,0,.4);
+        transform: translateX(-100%); transition: transform .28s ease-in-out;
+        z-index: 80; padding: 0; overflow-y: auto;
+    }
+    .fr-filter-pane.open { transform: translateX(0); }
+
+    .fr-filter-pane-header {
+        padding: 18px 16px 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+        display: flex; justify-content: space-between; align-items: center;
+    }
+    .fr-filter-pane-title { font-size: 15px; font-weight: 600; color: #F7FAFC; font-family: 'Playfair Display', serif; }
+    .fr-filter-pane-sub { font-size: 10px; color: #64748B; text-transform: uppercase; letter-spacing: .08em; margin-top: 2px; }
+    .fr-filter-close {
+        background: none; border: none; color: #64748B; cursor: pointer; padding: 4px;
+        border-radius: 6px; transition: all .15s;
+    }
+    .fr-filter-close:hover { color: #F7FAFC; background: rgba(255,255,255,.08); }
+
+    /* ── Filter section blocks ── */
+    .fr-filter-section {
+        background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+        border-radius: 10px; padding: 8px; margin-bottom: 12px;
+    }
+    .fr-filter-section-label {
+        font-size: 10px; font-weight: 600; color: #64748B;
+        text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; display: block;
+        padding: 0 4px;
     }
 
-    .search-wrapper {
-        position: relative;
-        flex: 0 0 auto;
+    /* ── Chips ── */
+    .filter-chips{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;min-height:0}
+    .filter-chip{
+        display:inline-flex;align-items:center;gap:4px;padding:4px 8px;
+        background:rgba(89,230,246,.1);border:1px solid rgba(89,230,246,.25);border-radius:12px;
+        font-size:11px;font-weight:600;color:#CBD5E1;
     }
+    .filter-chip-remove{
+        cursor:pointer;padding:0 4px;color:#59E6F6;font-weight:700;
+        border:none;background:none;font-size:14px;line-height:1;
+    }
+    .filter-chip-remove:hover{color:#dc2626}
+
+    /* ── Custom dropdown with checkboxes ── */
+    .custom-dropdown { position: relative; width: 100%; }
+    .dropdown-toggle {
+        width: 100%; padding: 10px 12px; border-radius: 8px;
+        border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.04);
+        font-weight: 700; text-align: left; cursor: pointer;
+        display: flex; align-items: center; justify-content: space-between;
+        font-size: 13px; color: #CBD5E1; transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .dropdown-toggle:hover { border-color: rgba(89,230,246,.3); }
+    .dropdown-toggle:focus { outline: none; border-color: rgba(89,230,246,.3); box-shadow: 0 0 0 3px rgba(89,230,246,.1); }
+    .dropdown-toggle::after { content: '\25BC'; font-size: 10px; color: #475569; transition: transform 0.2s; }
+    .dropdown-toggle.open::after { transform: rotate(180deg); }
+    .dropdown-toggle .placeholder { color: #475569; }
+    .dropdown-toggle .selected-count { color: #59E6F6; font-weight: 700; }
+
+    .dropdown-menu {
+        position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+        background: #1a3236; border: 1px solid rgba(255,255,255,.1);
+        border-radius: 8px; box-shadow: 0 8px 32px rgba(0,0,0,.55);
+        max-height: 280px; overflow-y: auto; z-index: 100; display: none;
+    }
+    .dropdown-menu.open { display: block; }
+    .dropdown-menu-item {
+        padding: 10px 12px; cursor: pointer; display: flex; align-items: center;
+        gap: 10px; border-bottom: 1px solid rgba(255,255,255,.05); transition: background 0.15s;
+    }
+    .dropdown-menu-item:last-child { border-bottom: none; }
+    .dropdown-menu-item:hover { background: rgba(255,255,255,.06); }
+    .dropdown-menu-item input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; accent-color: #59E6F6; }
+    .dropdown-menu-item label { flex: 1; cursor: pointer; font-size: 13px; color: #CBD5E1; font-weight: 500; user-select: none; }
+
+    .dropdown-search {
+        position: sticky; top: 0; background: #1a3236; padding: 8px;
+        border-bottom: 1px solid rgba(255,255,255,.07); z-index: 1;
+    }
+    .dropdown-search input {
+        width: 100%; padding: 8px 10px; border: 1px solid rgba(255,255,255,.09);
+        border-radius: 6px; font-size: 12px; outline: none;
+        background: rgba(255,255,255,.05); color: #E2E8F0; box-sizing: border-box;
+    }
+    .dropdown-search input::placeholder { color: #475569; }
+    .dropdown-search input:focus { border-color: rgba(89,230,246,.3); box-shadow: 0 0 0 2px rgba(89,230,246,.1); }
+
+    .dropdown-actions {
+        position: sticky; bottom: 0; background: #162d30; padding: 8px;
+        border-top: 1px solid rgba(255,255,255,.07); display: flex; gap: 6px; z-index: 1;
+    }
+    .dropdown-actions button {
+        flex: 1; padding: 6px 10px; border: 1px solid rgba(255,255,255,.09);
+        border-radius: 6px; background: rgba(255,255,255,.04); font-size: 11px;
+        font-weight: 600; cursor: pointer; transition: all 0.15s; color: #59E6F6;
+    }
+    .dropdown-actions button:hover { background: rgba(89,230,246,.1); border-color: rgba(89,230,246,.3); }
+
+    /* ── Apply / Clear buttons ── */
+    .filter-actions { display: flex; padding: 8px 0; }
+    .filter-apply-btn {
+        flex:1;padding:9px 14px;border-radius:8px;border:none;cursor:pointer;
+        background:linear-gradient(135deg,#0d766e,#0a5a54);color:#fff;
+        font-weight:700;font-size:12px;letter-spacing:.04em;transition:all .2s;
+    }
+    .filter-apply-btn:hover { background:linear-gradient(135deg,#0a5a54,#063832); }
+    .filter-clear-btn {
+        flex:1;padding:9px 14px;border-radius:8px;cursor:pointer;
+        background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+        color:#94A3B8;font-weight:600;font-size:12px;transition:all .2s;
+    }
+    .filter-clear-btn:hover { background:rgba(255,255,255,.1);color:#CBD5E1; }
+
+    /* ── Period mode toggle ── */
+    .period-mode-btn {
+        background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.09);
+        color:#94A3B8; cursor:pointer; transition:all .15s;
+    }
+    .period-mode-btn[aria-pressed="true"], .period-mode-btn.active-mode {
+        background:rgba(89,230,246,.12); color:#59E6F6; border-color:rgba(89,230,246,.35);
+    }
+
+    /* Backdrop when panel is open */
+    .fr-filter-backdrop {
+        position: fixed; inset: 0; background: rgba(0,0,0,.25);
+        z-index: 79; display: none;
+    }
+    .fr-filter-backdrop.open { display: block; }
 
     .export-csv-btn {
         display: flex;
         align-items: center;
         gap: 8px;
         padding: 10px 20px;
-        background: var(--olympus-teal);
-        color: white;
+        background: linear-gradient(135deg, #0d766e, #0a5a54) !important;
+        color: white !important;
         border: none;
-        border-radius: 6px;
-        font-size: 14px;
-        font-weight: 500;
+        border-radius: 8px !important;
+        font-size: 13px !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
+        font-weight: 600 !important;
         cursor: pointer;
         transition: all 0.2s;
         white-space: nowrap;
+        box-shadow: 0 2px 8px rgba(13,118,110,0.25);
     }
 
     .export-csv-btn:hover {
-        background: var(--olympus-dark-teal);
         transform: translateY(-1px);
-        box-shadow: 0 4px 8px rgba(14, 85, 90, 0.3);
+        box-shadow: 0 4px 14px rgba(13,118,110,0.4);
     }
 
     .export-csv-btn:active {
@@ -345,28 +472,13 @@
         flex-shrink: 0;
     }
 
-    .search-icon {
-        position: absolute;
-        left: 14px;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 20px;
-        height: 20px;
-        color: #64748B;
-    }
-
-    .search-input:focus {
-        outline: none;
-        border-color: var(--olympus-teal);
-        box-shadow: 0 0 0 3px rgba(14, 85, 90, 0.1);
-    }
 
     /* Table Styles */
     .table-wrapper {
-        background: #FFFFFF;
-        border-radius: 16px;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.08);
-        border: 1px solid #E5E7EB;
+        background: #FFFFFF !important;
+        border-radius: 12px !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.05) !important;
+        border: 1px solid #E5E7EB !important;
         overflow-x: auto;
         will-change: scroll-position;
         transform: translateZ(0);
@@ -377,18 +489,20 @@
         white-space: nowrap;
         border-collapse: collapse;
         table-layout: auto;
+        font-family: 'DM Sans', Inter, sans-serif !important;
     }
 
     .financial-table thead th {
-        background: linear-gradient(135deg, var(--olympus-teal) 0%, var(--olympus-dark-teal) 100%);
-        color: #FFFFFF;
-        padding: 16px 14px;
+        background: linear-gradient(135deg, #0d766e 0%, #0a5a54 100%) !important;
+        color: #FFFFFF !important;
+        padding: 14px 14px !important;
         text-align: left;
-        font-size: 13px;
-        font-weight: 700;
+        font-size: 11px !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
+        font-weight: 700 !important;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
-        border-bottom: 3px solid var(--olympus-gold);
+        letter-spacing: 0.06em;
+        border-bottom: 2px solid #C69A58 !important;
     }
 
     /* Sortable column headers */
@@ -396,12 +510,12 @@
         cursor: pointer;
         user-select: none;
         position: relative;
-        padding-right: 30px;
+        padding-right: 26px;
         transition: background 0.2s;
     }
 
     .financial-table thead th.sortable:hover {
-        background: linear-gradient(135deg, #0B4A4F 0%, #082E32 100%);
+        background: linear-gradient(135deg, #0a5a54 0%, #084e48 100%);
     }
 
     .financial-table thead th.sortable::after {
@@ -409,7 +523,7 @@
         position: absolute;
         right: 3px;
         opacity: 0.5;
-        font-size: 14px;
+        font-size: 13px;
     }
 
     .financial-table thead th.sortable.sort-asc::after {
@@ -425,72 +539,73 @@
     }
 
     .financial-table thead th:first-child {
-        width: 60px;
+        width: 50px;
         text-align: center;
     }
 
     .financial-table thead th:nth-child(2) {
-        width: 60px;
+        width: 50px;
         text-align: center;
     }
 
     .financial-table tbody tr {
-        border-bottom: 1px solid #F3F4F6;
-        transition: all 0.2s;
+        border-bottom: 1px solid #F1F5F9;
+        transition: background 0.15s;
     }
 
     .financial-table tbody tr:hover {
-        background: linear-gradient(90deg, rgba(89,230,246,0.08) 0%, rgba(14,85,90,0.05) 100%);
+        background: rgba(13,118,110,0.04);
     }
 
     .financial-table tbody td {
-        padding: 16px 14px;
-        color: #1F2937;
-        font-size: 14px;
+        padding: 13px 14px;
+        color: #0F172A;
+        font-size: 13px !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
     }
-    
+
     /* Column group visual distinction */
     .financial-table thead th:nth-child(3n+4) {
-        border-left: 3px solid #C69A58;
+        border-left: 2px solid var(--olympus-gold);
     }
-    
+
     .financial-table tbody td:nth-child(3n+4) {
-        border-left: 3px solid #E5E7EB;
-        background: rgba(14, 85, 90, 0.02);
+        border-left: 2px solid #F1F5F9;
+        background: rgba(13,118,110,0.015);
     }
-    
+
     .financial-table tbody td:nth-child(3n+5) {
-        background: rgba(14, 85, 90, 0.02);
+        background: rgba(13,118,110,0.015);
     }
-    
+
     .financial-table tbody td:nth-child(3n+6) {
-        background: rgba(14, 85, 90, 0.02);
-        border-right: 2px solid #E5E7EB;
+        background: rgba(13,118,110,0.015);
+        border-right: 1px solid #F1F5F9;
     }
-    
+
     /* Breakdown table column groups */
     .breakdown-table tbody td:nth-child(3n+2) {
-        border-left: 3px solid #E5E7EB;
-        background: rgba(198, 154, 88, 0.03);
+        border-left: 2px solid #F1F5F9;
+        background: rgba(198, 154, 88, 0.02);
     }
-    
+
     .breakdown-table tbody td:nth-child(3n+3) {
-        background: rgba(198, 154, 88, 0.03);
+        background: rgba(198, 154, 88, 0.02);
     }
-    
+
     .breakdown-table tbody td:nth-child(3n+4) {
-        background: rgba(198, 154, 88, 0.03);
-        border-right: 2px solid #E5E7EB;
+        background: rgba(198, 154, 88, 0.02);
+        border-right: 1px solid #F1F5F9;
     }
 
     .expand-btn {
-        width: 32px;
-        height: 32px;
-        background: var(--olympus-teal);
-        color: #FFFFFF;
-        border: none;
-        border-radius: 6px;
-        font-size: 20px;
+        width: 28px !important;
+        height: 28px !important;
+        background: #0d766e !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 6px !important;
+        font-size: 18px !important;
         font-weight: 700;
         cursor: pointer;
         transition: all 0.2s;
@@ -501,19 +616,20 @@
     }
 
     .expand-btn:hover {
-        background: var(--olympus-gold);
-        transform: scale(1.1);
+        background: #C69A58 !important;
+        transform: scale(1.05);
     }
 
     .community-name {
-        font-weight: 700;
-        color: var(--olympus-dark-teal);
+        font-weight: 600 !important;
+        color: #0F172A !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
     }
 
     .actual-amount {
-        font-weight: 700;
-        color: #059669;
-        font-family: 'Segoe UI', monospace;
+        font-weight: 700 !important;
+        color: #059669 !important;
+        font-family: 'DM Sans', Inter, sans-serif !important;
         text-align: center !important;
         padding-right: 0 !important;
     }
@@ -522,14 +638,14 @@
         color: #059669;
         font-weight: 600;
         text-align: center !important;
-        background: rgba(5, 150, 105, 0.08) !important;
+        background: rgba(5, 150, 105, 0.06) !important;
     }
 
     .variance-negative {
         color: #DC2626;
         font-weight: 600;
         text-align: center !important;
-        background: rgba(220, 38, 38, 0.08) !important;
+        background: rgba(220, 38, 38, 0.06) !important;
     }
 
     .variance-cell {
@@ -538,8 +654,8 @@
     }
 
     .per-unit {
-        color: var(--olympus-teal);
-        font-weight: 600;
+        color: #0d766e !important;
+        font-weight: 600 !important;
         text-align: center !important;
         padding-right: 0 !important;
         min-width: 90px;
@@ -547,9 +663,10 @@
 
     /* Inline breakdown rows */
     .inline-breakdown td {
-        padding: 12px 14px;
-        font-size: 13px;
-        border-bottom: 1px solid #E5E7EB;
+        padding: 10px 14px;
+        font-size: 12px;
+        font-family: 'DM Sans', Inter, sans-serif;
+        border-bottom: 1px solid #F1F5F9;
     }
 
     .inline-breakdown .category-cell {
@@ -558,7 +675,7 @@
     }
 
     .inline-breakdown.parent-row td {
-        background: #F3F6F8;
+        background: var(--page-bg);
     }
 
     .inline-breakdown.sub-row td {
@@ -566,21 +683,23 @@
     }
 
     .inline-breakdown .category-cell.parent {
-        color: var(--olympus-dark-teal);
+        color: var(--text);
         padding-left: 24px;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.06em;
+        font-size: 11px;
+        font-weight: 700;
     }
 
     .inline-breakdown .category-cell.sub {
         padding-left: 48px;
-        color: #1F2937;
+        color: var(--text);
         font-weight: 600;
     }
 
     .inline-breakdown .category-cell.item {
         padding-left: 72px;
-        color: #475569;
+        color: var(--muted);
         font-weight: 500;
     }
 
@@ -603,51 +722,48 @@
     }
 
     .inline-expand-btn {
-        width: 26px;
-        height: 26px;
+        width: 24px;
+        height: 24px;
         border: none;
-        border-radius: 6px;
+        border-radius: 5px;
         margin-right: 8px;
-        background: var(--olympus-teal);
+        background: var(--accent);
         color: white;
         font-weight: 700;
+        font-size: 14px;
         cursor: pointer;
         transition: background 0.2s, transform 0.2s;
     }
 
     .inline-expand-btn:hover {
-        background: var(--olympus-dark-teal);
+        background: var(--accent-dark);
         transform: scale(1.05);
     }
 
     /* Checkbox */
     .compare-checkbox {
-        width: 20px;
-        height: 20px;
-        accent-color: var(--olympus-teal);
+        width: 18px;
+        height: 18px;
+        accent-color: var(--accent);
         cursor: pointer;
     }
 
-    /* Overlay when filter panel is open */
-    .filter-open .financial-container::before {
-        content: '';
-        position: fixed;
-        left: 260px;
-        top: var(--topbar-h);
-        bottom: 0;
-        right: 0;
-        pointer-events: none;
-        background: rgba(3,11,12,0.28);
-        z-index: 70;
-        transition: opacity .28s;
-        opacity: 1;
+    /* No-access card */
+    .no-access-message {
+        background: var(--card-bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 32px;
+        text-align: center;
+        color: var(--text);
+        font-family: 'DM Sans', Inter, sans-serif;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
     }
 
-    @media (max-width: 1200px) {
-        .filter-open .financial-container::before {
-            left: 260px;
-        }
+    .no-access-message p {
+        color: var(--muted);
     }
+
 </style>
 {% endblock %}
 
@@ -660,90 +776,21 @@
     </div>
 </div>
 
-<!-- Include Filter Panel Partial -->
-{% include 'dashboard/partials/_filter_panel.html' with filter_action_url='/financial-reporting/' %}
 
 <div class="financial-container">
-        <nav class="analytics-breadcrumbs" aria-label="Breadcrumb">
-            <a href="/">Home</a>
-            <span class="crumb-divider">/</span>
-            <span class="current">Financial Reporting</span>
-        </nav>
     <div class="page-header">
-        <h1>
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
-            </svg>
-            Financial Reporting
-        </h1>
+        <div class="page-header-row">
+            <h1>Financial Reporting</h1>
+            <a href="{% url 'dashboard' %}" class="fr-back-link">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+                Back
+            </a>
+        </div>
         <div class="subtitle">
-            Showing {{ communities|length }} {% if total_communities and total_communities > 100 %}of {{ total_communities }}{% endif %} communities
+            {% if period_indicator %}{{ period_indicator }}&nbsp;&nbsp;&middot;&nbsp;&nbsp;{% endif %}{{ communities|length }} Propert{{ communities|length|pluralize:"y,ies" }}{% if total_units %}&nbsp;&nbsp;&middot;&nbsp;&nbsp;{{ total_units|intcomma }} Units{% endif %}
         </div>
     </div>
 
-    <!-- Active Filters Bar -->
-    <div class="active-filters-bar {% if selected_years or selected_quarters or selected_months or selected_investors or selected_regional_managers or selected_communities %}show{% endif %}" id="activeFiltersBar">
-        <div class="active-filters-header">
-            <div class="active-filters-title">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"></path>
-                </svg>
-                Active Filters
-            </div>
-            <button type="button" class="clear-all-filters-btn" onclick="clearAllActiveFilters()">
-                Clear All Filters
-            </button>
-        </div>
-        <div class="active-filters-content" id="activeFiltersContent">
-            {% for year in selected_years %}
-            <div class="filter-chip-active" data-filter-type="period_year" data-filter-value="{{ year }}">
-                <span class="filter-chip-label">Year:</span>
-                <span class="filter-chip-value">{{ year }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('period_year', '{{ year }}')" aria-label="Remove year filter">×</button>
-            </div>
-            {% endfor %}
-            
-            {% for quarter in selected_quarters %}
-            <div class="filter-chip-active" data-filter-type="period_quarter" data-filter-value="{{ quarter }}">
-                <span class="filter-chip-label">Quarter:</span>
-                <span class="filter-chip-value">{{ quarter }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('period_quarter', '{{ quarter }}')" aria-label="Remove quarter filter">×</button>
-            </div>
-            {% endfor %}
-            
-            {% for month in selected_months %}
-            <div class="filter-chip-active" data-filter-type="period_month" data-filter-value="{{ month }}">
-                <span class="filter-chip-label">Month:</span>
-                <span class="filter-chip-value">{{ month }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('period_month', '{{ month }}')" aria-label="Remove month filter">×</button>
-            </div>
-            {% endfor %}
-            
-            {% for investor in selected_investors %}
-            <div class="filter-chip-active" data-filter-type="investor" data-filter-value="{{ investor }}">
-                <span class="filter-chip-label">Investor:</span>
-                <span class="filter-chip-value">{{ investor }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('investor', '{{ investor }}')" aria-label="Remove {{ investor }} filter">×</button>
-            </div>
-            {% endfor %}
-            
-            {% for rm in selected_regional_managers %}
-            <div class="filter-chip-active" data-filter-type="regional_manager" data-filter-value="{{ rm }}">
-                <span class="filter-chip-label">Regional Manager:</span>
-                <span class="filter-chip-value">{{ rm }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('regional_manager', '{{ rm }}')" aria-label="Remove {{ rm }} filter">×</button>
-            </div>
-            {% endfor %}
-            
-            {% for community in selected_communities %}
-            <div class="filter-chip-active" data-filter-type="community" data-filter-value="{{ community }}">
-                <span class="filter-chip-label">Community:</span>
-                <span class="filter-chip-value">{{ community }}</span>
-                <button type="button" class="filter-chip-remove" onclick="removeFilter('community', '{{ community }}')" aria-label="Remove {{ community }} filter">×</button>
-            </div>
-            {% endfor %}
-        </div>
-    </div>
 
 {% if no_property_access %}
     <div class="no-access-message">
@@ -751,15 +798,258 @@
         <p>You do not have access to financial reporting data for the properties assigned to your account.</p>
     </div>
 {% else %}
-    <!-- Search Bar -->
-    <div class="search-container">
-        <div class="search-wrapper">
-            <svg class="search-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <circle cx="11" cy="11" r="8"></circle>
-                <path d="m21 21-4.35-4.35"></path>
-            </svg>
-            <input type="text" class="search-input" id="searchInput" placeholder="Search community...">
+    <!-- Floating Filters toggle (matches Dashboard) -->
+    <button type="button" class="fr-filter-toggle" id="frFilterToggle">
+        <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>Filters</span>
+    </button>
+
+    <!-- Filter backdrop -->
+    <div class="fr-filter-backdrop" id="frFilterBackdrop"></div>
+
+    <!-- Slide-out Filter Pane (matches Dashboard) -->
+    <aside class="fr-filter-pane" id="frFilterPane" aria-hidden="true">
+        <div class="fr-filter-pane-header">
+            <div style="display:flex;align-items:center;gap:10px;">
+                <div style="width:34px;height:34px;border-radius:8px;background:rgba(89,230,246,.12);border:1px solid rgba(89,230,246,.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#59E6F6" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                </div>
+                <div>
+                    <div class="fr-filter-pane-title">Filters</div>
+                    <div class="fr-filter-pane-sub">Refine your portfolio view</div>
+                </div>
+            </div>
+            <button class="fr-filter-close" id="frFilterClose" aria-label="Close filters">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
         </div>
+
+        <!-- Top Action Buttons -->
+        <div class="filter-actions" style="padding:12px 16px 8px;gap:8px;">
+            <button type="button" id="frApplyFiltersTop" class="filter-apply-btn">Apply Filters</button>
+            <button type="button" id="frClearFiltersTop" class="filter-clear-btn">Clear All</button>
+        </div>
+
+        <div style="padding:0 12px 12px;">
+
+        <!-- PERIOD -->
+        <div class="fr-filter-section">
+            <span class="fr-filter-section-label">Period</span>
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+                <button type="button" class="period-mode-btn" data-mode="year" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Year</button>
+                <button type="button" class="period-mode-btn" data-mode="quarter" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Quarter</button>
+                <button type="button" class="period-mode-btn" data-mode="month" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Month</button>
+            </div>
+
+            <!-- Year dropdown -->
+            <div id="frYearDropdownContainer" class="custom-dropdown" style="display:block;">
+                <button type="button" class="dropdown-toggle" id="frYearDropdownToggle">
+                    <span class="placeholder">Select years...</span>
+                </button>
+                <div class="dropdown-menu" id="frYearDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search years..." id="frYearSearchInput"></div>
+                    <div id="frYearDropdownItems">
+                        {% for year, data in period_options.items %}
+                        <div class="dropdown-menu-item">
+                            <input type="checkbox" id="fr-year-{{ year }}" value="{{ year }}" {% if selected_years and year|stringformat:"s" in selected_years %}checked{% endif %}>
+                            <label for="fr-year-{{ year }}">{{ year }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="year">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="year">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterPeriodYear" multiple style="display:none;">
+                    {% for year, data in period_options.items %}
+                    <option value="{{ year }}" {% if selected_years and year|stringformat:"s" in selected_years %}selected{% endif %}>{{ year }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frYearChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+
+            <!-- Quarter dropdown -->
+            <div id="frQuarterDropdownContainer" class="custom-dropdown" style="display:none;margin-top:8px;">
+                <button type="button" class="dropdown-toggle" id="frQuarterDropdownToggle">
+                    <span class="placeholder">Select quarters...</span>
+                </button>
+                <div class="dropdown-menu" id="frQuarterDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search quarters..." id="frQuarterSearchInput"></div>
+                    <div id="frQuarterDropdownItems">
+                        {% for year, data in period_options.items %}
+                            {% for quarter, months in data.quarters.items %}
+                            <div class="dropdown-menu-item">
+                                {% with option_value=quarter|add:"-"|add:year %}
+                                <input type="checkbox" id="fr-quarter-{{ quarter }}-{{ year }}" value="{{ option_value }}" {% if selected_quarters and option_value in selected_quarters %}checked{% endif %}>
+                                <label for="fr-quarter-{{ quarter }}-{{ year }}">{{ quarter }} {{ year }}</label>
+                                {% endwith %}
+                            </div>
+                            {% endfor %}
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="quarter">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="quarter">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterPeriodQuarter" multiple style="display:none;">
+                    {% for year, data in period_options.items %}
+                        {% for quarter, months in data.quarters.items %}
+                            {% with option_value=quarter|add:"-"|add:year %}
+                            <option value="{{ option_value }}" {% if selected_quarters and option_value in selected_quarters %}selected{% endif %}>{{ quarter }} {{ year }}</option>
+                            {% endwith %}
+                        {% endfor %}
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frQuarterChips" class="filter-chips" style="margin-top:8px;display:none;flex-wrap:wrap;gap:6px;"></div>
+
+            <!-- Month dropdown -->
+            <div id="frMonthDropdownContainer" class="custom-dropdown" style="display:none;margin-top:8px;">
+                <button type="button" class="dropdown-toggle" id="frMonthDropdownToggle">
+                    <span class="placeholder">Select months...</span>
+                </button>
+                <div class="dropdown-menu" id="frMonthDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search months..." id="frMonthSearchInput"></div>
+                    <div id="frMonthDropdownItems">
+                        {% for year, data in period_options.items %}
+                            {% for quarter, months in data.quarters.items %}
+                                {% for month in months %}
+                                <div class="dropdown-menu-item">
+                                    {% with option_value=month|add:"-"|add:year %}
+                                    <input type="checkbox" id="fr-month-{{ month }}-{{ year }}" value="{{ option_value }}" {% if selected_months and option_value in selected_months %}checked{% endif %}>
+                                    <label for="fr-month-{{ month }}-{{ year }}">{{ month }} {{ year }}</label>
+                                    {% endwith %}
+                                </div>
+                                {% endfor %}
+                            {% endfor %}
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="month">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="month">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterPeriodMonth" multiple style="display:none;">
+                    {% for year, data in period_options.items %}
+                        {% for quarter, months in data.quarters.items %}
+                            {% for month in months %}
+                                {% with option_value=month|add:"-"|add:year %}
+                                <option value="{{ option_value }}" {% if selected_months and option_value in selected_months %}selected{% endif %}>{{ month }} {{ year }}</option>
+                                {% endwith %}
+                            {% endfor %}
+                        {% endfor %}
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frMonthChips" class="filter-chips" style="margin-top:8px;display:none;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <!-- INVESTOR -->
+        <div class="fr-filter-section">
+            <span class="fr-filter-section-label">Investor</span>
+            <div id="frInvestorDropdownContainer" class="custom-dropdown">
+                <button type="button" class="dropdown-toggle" id="frInvestorDropdownToggle">
+                    <span class="placeholder">Select investors...</span>
+                </button>
+                <div class="dropdown-menu" id="frInvestorDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search investors..." id="frInvestorSearchInput"></div>
+                    <div id="frInvestorDropdownItems">
+                        {% for inv in investors %}
+                        <div class="dropdown-menu-item">
+                            <input type="checkbox" id="fr-investor-{{ forloop.counter }}" value="{{ inv }}" {% if selected_investors and inv in selected_investors %}checked{% endif %}>
+                            <label for="fr-investor-{{ forloop.counter }}">{{ inv }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="investor">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="investor">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterInvestor" multiple style="display:none;">
+                    {% for inv in investors %}
+                    <option value="{{ inv }}" {% if selected_investors and inv in selected_investors %}selected{% endif %}>{{ inv }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frInvestorChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <!-- REGIONAL MANAGER -->
+        <div class="fr-filter-section">
+            <span class="fr-filter-section-label">Regional Manager</span>
+            <div id="frRegionalDropdownContainer" class="custom-dropdown">
+                <button type="button" class="dropdown-toggle" id="frRegionalDropdownToggle">
+                    <span class="placeholder">Select regional managers...</span>
+                </button>
+                <div class="dropdown-menu" id="frRegionalDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search regional managers..." id="frRegionalSearchInput"></div>
+                    <div id="frRegionalDropdownItems">
+                        {% for rm in regional_managers %}
+                        <div class="dropdown-menu-item">
+                            <input type="checkbox" id="fr-regional-{{ forloop.counter }}" value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}checked{% endif %}>
+                            <label for="fr-regional-{{ forloop.counter }}">{{ rm }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="regional">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="regional">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterRegional" multiple style="display:none;">
+                    {% for rm in regional_managers %}
+                    <option value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}selected{% endif %}>{{ rm }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frRegionalChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <!-- COMMUNITY -->
+        <div class="fr-filter-section">
+            <span class="fr-filter-section-label">Community</span>
+            <div id="frCommunityDropdownContainer" class="custom-dropdown">
+                <button type="button" class="dropdown-toggle" id="frCommunityDropdownToggle">
+                    <span class="placeholder">Select communities...</span>
+                </button>
+                <div class="dropdown-menu" id="frCommunityDropdownMenu">
+                    <div class="dropdown-search"><input type="text" placeholder="Search communities..." id="frCommunitySearchInput"></div>
+                    <div id="frCommunityDropdownItems">
+                        {% for comm in all_communities %}
+                        <div class="dropdown-menu-item">
+                            <input type="checkbox" id="fr-community-{{ forloop.counter }}" value="{{ comm }}" {% if selected_communities and comm in selected_communities %}checked{% endif %}>
+                            <label for="fr-community-{{ forloop.counter }}">{{ comm }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                        <button type="button" class="fr-select-all-btn" data-dropdown="community">Select All</button>
+                        <button type="button" class="fr-clear-all-btn" data-dropdown="community">Clear All</button>
+                    </div>
+                </div>
+                <select id="frFilterCommunity" multiple style="display:none;">
+                    {% for comm in all_communities %}
+                    <option value="{{ comm }}" {% if selected_communities and comm in selected_communities %}selected{% endif %}>{{ comm }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="frCommunityChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <!-- Bottom Action Buttons -->
+        <div class="filter-actions" style="margin-top:6px;gap:8px;">
+            <button type="button" id="frApplyFilters" class="filter-apply-btn">Apply Filters</button>
+            <button type="button" id="frClearFilters" class="filter-clear-btn">Clear All</button>
+        </div>
+
+        </div><!-- end inner padding wrapper -->
+    </aside>
+
+    <!-- Export CSV (right-aligned) -->
+    <div class="search-container">
         <button type="button" class="export-csv-btn" onclick="exportToCSV(event)" title="Export data to CSV">
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="18" height="18">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
@@ -984,7 +1274,7 @@ function collapseInlineBreakdown(mainRow) {
     const btn = mainRow.querySelector('.expand-btn');
     if (btn) {
         btn.textContent = '+';
-        btn.style.background = '#0E555A';
+        btn.style.background = '#0d766e';
     }
 }
 
@@ -1059,21 +1349,267 @@ document.addEventListener('click', function(e) {
     }
 });
 
-// Search functionality
-document.getElementById('searchInput').addEventListener('keyup', function() {
-    const filter = this.value.toLowerCase();
-    const rows = document.querySelectorAll('#propertyTable tr.main-row');
-    
-    rows.forEach(row => {
-        const community = row.getAttribute('data-community').toLowerCase();
-        if (community.includes(filter)) {
-            row.style.display = 'table-row';
-        } else {
-            collapseInlineBreakdown(row);
-            row.style.display = 'none';
+// ── Filter pane logic (matches Dashboard) ──
+(function(){
+    const filterToggle = document.getElementById('frFilterToggle');
+    const filterPane = document.getElementById('frFilterPane');
+    const filterClose = document.getElementById('frFilterClose');
+    const backdrop = document.getElementById('frFilterBackdrop');
+
+    function setFilter(open){
+        if(!filterPane) return;
+        filterPane.classList.toggle('open', open);
+        filterPane.setAttribute('aria-hidden', !open);
+        if(filterToggle) filterToggle.classList.toggle('panel-open', open);
+        if(backdrop) backdrop.classList.toggle('open', open);
+    }
+    if(filterToggle) filterToggle.addEventListener('click', function(e){ e.stopPropagation(); setFilter(!filterPane.classList.contains('open')); });
+    if(filterClose) filterClose.addEventListener('click', function(e){ e.stopPropagation(); setFilter(false); });
+    if(backdrop) backdrop.addEventListener('click', function(){ setFilter(false); });
+    document.addEventListener('keydown', function(e){ if(e.key==='Escape' && filterPane.classList.contains('open')) setFilter(false); });
+
+    // ── Render chips ──
+    function renderChips(selectEl, chipsContainerId){
+        const container = document.getElementById(chipsContainerId);
+        if(!container || !selectEl) return;
+        container.innerHTML = '';
+        Array.from(selectEl.selectedOptions).forEach(function(opt){
+            const chip = document.createElement('div');
+            chip.className = 'filter-chip';
+            chip.innerHTML = '<span>'+opt.textContent+'</span><button type="button" class="filter-chip-remove" data-value="'+opt.value+'" aria-label="Remove '+opt.textContent+'">×</button>';
+            container.appendChild(chip);
+            chip.querySelector('.filter-chip-remove').addEventListener('click', function(ev){
+                ev.stopPropagation(); ev.preventDefault();
+                opt.selected = false;
+                var cb = document.querySelector('#frFilterPane input[type="checkbox"][value="'+CSS.escape(opt.value)+'"]');
+                if(cb) cb.checked = false;
+                // Update toggle text
+                var map = {frYearChips:'frYearDropdownToggle',frQuarterChips:'frQuarterDropdownToggle',frMonthChips:'frMonthDropdownToggle',frInvestorChips:'frInvestorDropdownToggle',frRegionalChips:'frRegionalDropdownToggle',frCommunityChips:'frCommunityDropdownToggle'};
+                var tid = map[chipsContainerId];
+                if(tid){
+                    var tgl = document.getElementById(tid);
+                    if(tgl){
+                        var sel = Array.from(selectEl.selectedOptions);
+                        if(sel.length===0) tgl.innerHTML='<span class="placeholder">'+( tgl.dataset.placeholder||'Select...')+'</span>';
+                        else if(sel.length===1) tgl.innerHTML='<span class="selected-count">'+sel[0].textContent+'</span>';
+                        else tgl.innerHTML='<span class="selected-count">'+sel.length+' selected</span>';
+                    }
+                }
+                selectEl.dispatchEvent(new Event('change'));
+            });
+        });
+    }
+
+    // ── Custom dropdown init ──
+    function initCustomDropdown(toggleId, menuId, selectId, chipsId, searchInputId){
+        var toggle = document.getElementById(toggleId);
+        var menu = document.getElementById(menuId);
+        var select = document.getElementById(selectId);
+        var searchInput = document.getElementById(searchInputId);
+        if(!toggle || !menu || !select) return null;
+
+        // Toggle open/close
+        toggle.addEventListener('click', function(e){
+            e.stopPropagation();
+            var isOpen = menu.classList.contains('open');
+            // Close all other dropdowns in filter pane
+            document.querySelectorAll('#frFilterPane .dropdown-menu.open').forEach(function(m){ if(m!==menu){ m.classList.remove('open'); if(m.previousElementSibling) m.previousElementSibling.classList.remove('open'); } });
+            menu.classList.toggle('open'); toggle.classList.toggle('open');
+            if(!isOpen && searchInput) setTimeout(function(){ searchInput.focus(); }, 100);
+        });
+
+        // Checkbox → sync select
+        menu.querySelectorAll('input[type="checkbox"]').forEach(function(cb){
+            cb.addEventListener('change', function(){
+                var option = select.querySelector('option[value="'+this.value+'"]');
+                if(option) { option.selected = this.checked; select.dispatchEvent(new Event('change')); }
+                updateToggleText(); renderChips(select, chipsId);
+            });
+            var lbl = cb.nextElementSibling;
+            if(lbl) lbl.addEventListener('click', function(e){ e.preventDefault(); cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); });
+        });
+
+        // Search
+        if(searchInput){
+            searchInput.addEventListener('input', function(){
+                var term = this.value.toLowerCase();
+                menu.querySelectorAll('.dropdown-menu-item').forEach(function(item){
+                    var lbl = item.querySelector('label');
+                    if(lbl) item.style.display = lbl.textContent.toLowerCase().includes(term) ? 'flex' : 'none';
+                });
+            });
+            searchInput.addEventListener('click', function(e){ e.stopPropagation(); });
+        }
+
+        function updateToggleText(){
+            var sel = Array.from(select.selectedOptions);
+            var ph = toggle.dataset.placeholder || 'Select...';
+            if(sel.length===0) toggle.innerHTML = '<span class="placeholder">'+ph+'</span>';
+            else if(sel.length===1) toggle.innerHTML = '<span class="selected-count">'+sel[0].textContent+'</span>';
+            else toggle.innerHTML = '<span class="selected-count">'+sel.length+' selected</span>';
+        }
+
+        // Store placeholder
+        var phEl = toggle.querySelector('.placeholder');
+        if(phEl) toggle.dataset.placeholder = phEl.textContent;
+
+        // Initial sync
+        updateToggleText();
+        Array.from(select.selectedOptions).forEach(function(opt){
+            var cb = menu.querySelector('input[value="'+opt.value+'"]');
+            if(cb) cb.checked = true;
+        });
+        select.addEventListener('change', function(){ updateToggleText(); renderChips(select, chipsId); });
+
+        return { toggle:toggle, menu:menu, select:select, updateToggleText:updateToggleText };
+    }
+
+    // Initialize all 6 dropdowns
+    var yearDropdown = initCustomDropdown('frYearDropdownToggle','frYearDropdownMenu','frFilterPeriodYear','frYearChips','frYearSearchInput');
+    var quarterDropdown = initCustomDropdown('frQuarterDropdownToggle','frQuarterDropdownMenu','frFilterPeriodQuarter','frQuarterChips','frQuarterSearchInput');
+    var monthDropdown = initCustomDropdown('frMonthDropdownToggle','frMonthDropdownMenu','frFilterPeriodMonth','frMonthChips','frMonthSearchInput');
+    var investorDropdown = initCustomDropdown('frInvestorDropdownToggle','frInvestorDropdownMenu','frFilterInvestor','frInvestorChips','frInvestorSearchInput');
+    var regionalDropdown = initCustomDropdown('frRegionalDropdownToggle','frRegionalDropdownMenu','frFilterRegional','frRegionalChips','frRegionalSearchInput');
+    var communityDropdown = initCustomDropdown('frCommunityDropdownToggle','frCommunityDropdownMenu','frFilterCommunity','frCommunityChips','frCommunitySearchInput');
+
+    // ── Select All / Clear All ──
+    document.querySelectorAll('.fr-select-all-btn').forEach(function(btn){
+        btn.addEventListener('click', function(e){
+            e.stopPropagation();
+            var dd = this.dataset.dropdown;
+            var menu = document.getElementById('fr'+dd.charAt(0).toUpperCase()+dd.slice(1)+'DropdownMenu');
+            var selectMap = {year:'frFilterPeriodYear',quarter:'frFilterPeriodQuarter',month:'frFilterPeriodMonth',investor:'frFilterInvestor',regional:'frFilterRegional',community:'frFilterCommunity'};
+            var select = document.getElementById(selectMap[dd]);
+            if(menu && select){
+                menu.querySelectorAll('.dropdown-menu-item:not([style*="display: none"]) input[type="checkbox"]').forEach(function(cb){
+                    cb.checked = true;
+                    var opt = select.querySelector('option[value="'+cb.value+'"]');
+                    if(opt) opt.selected = true;
+                });
+                var dds = {year:yearDropdown,quarter:quarterDropdown,month:monthDropdown,investor:investorDropdown,regional:regionalDropdown,community:communityDropdown};
+                if(dds[dd]) dds[dd].updateToggleText();
+                var chipsMap = {year:'frYearChips',quarter:'frQuarterChips',month:'frMonthChips',investor:'frInvestorChips',regional:'frRegionalChips',community:'frCommunityChips'};
+                renderChips(select, chipsMap[dd]);
+            }
+        });
+    });
+    document.querySelectorAll('.fr-clear-all-btn').forEach(function(btn){
+        btn.addEventListener('click', function(e){
+            e.stopPropagation();
+            var dd = this.dataset.dropdown;
+            var menu = document.getElementById('fr'+dd.charAt(0).toUpperCase()+dd.slice(1)+'DropdownMenu');
+            var selectMap = {year:'frFilterPeriodYear',quarter:'frFilterPeriodQuarter',month:'frFilterPeriodMonth',investor:'frFilterInvestor',regional:'frFilterRegional',community:'frFilterCommunity'};
+            var select = document.getElementById(selectMap[dd]);
+            if(menu && select){
+                menu.querySelectorAll('input[type="checkbox"]').forEach(function(cb){
+                    cb.checked = false;
+                    var opt = select.querySelector('option[value="'+cb.value+'"]');
+                    if(opt) opt.selected = false;
+                });
+                var dds = {year:yearDropdown,quarter:quarterDropdown,month:monthDropdown,investor:investorDropdown,regional:regionalDropdown,community:communityDropdown};
+                if(dds[dd]) dds[dd].updateToggleText();
+                var chipsMap = {year:'frYearChips',quarter:'frQuarterChips',month:'frMonthChips',investor:'frInvestorChips',regional:'frRegionalChips',community:'frCommunityChips'};
+                renderChips(select, chipsMap[dd]);
+            }
+        });
+    });
+
+    // Close dropdowns on outside click
+    document.addEventListener('click', function(e){
+        if(!e.target.closest('.custom-dropdown')){
+            document.querySelectorAll('#frFilterPane .dropdown-menu.open').forEach(function(menu){
+                menu.classList.remove('open');
+                if(menu.previousElementSibling) menu.previousElementSibling.classList.remove('open');
+            });
         }
     });
-});
+
+    // ── Period mode toggle ──
+    var periodModeBtns = document.querySelectorAll('#frFilterPane .period-mode-btn');
+    var selYear = document.getElementById('frFilterPeriodYear');
+    var selQuarter = document.getElementById('frFilterPeriodQuarter');
+    var selMonth = document.getElementById('frFilterPeriodMonth');
+    var yearContainer = document.getElementById('frYearDropdownContainer');
+    var quarterContainer = document.getElementById('frQuarterDropdownContainer');
+    var monthContainer = document.getElementById('frMonthDropdownContainer');
+    var yearChipsEl = document.getElementById('frYearChips');
+    var quarterChipsEl = document.getElementById('frQuarterChips');
+    var monthChipsEl = document.getElementById('frMonthChips');
+    var activeMode = 'month';
+
+    function setMode(mode){
+        activeMode = mode;
+        periodModeBtns.forEach(function(b){ b.classList.toggle('active-mode', b.dataset.mode===mode); b.setAttribute('aria-pressed', b.dataset.mode===mode); });
+        // Close all dropdowns
+        document.querySelectorAll('#frFilterPane .dropdown-menu.open').forEach(function(m){ m.classList.remove('open'); if(m.previousElementSibling) m.previousElementSibling.classList.remove('open'); });
+        if(yearContainer) yearContainer.style.display = (mode==='year') ? 'block' : 'none';
+        if(yearChipsEl) yearChipsEl.style.display = (mode==='year') ? 'flex' : 'none';
+        if(quarterContainer) quarterContainer.style.display = (mode==='quarter') ? 'block' : 'none';
+        if(quarterChipsEl) quarterChipsEl.style.display = (mode==='quarter') ? 'flex' : 'none';
+        if(monthContainer) monthContainer.style.display = (mode==='month') ? 'block' : 'none';
+        if(monthChipsEl) monthChipsEl.style.display = (mode==='month') ? 'flex' : 'none';
+    }
+    periodModeBtns.forEach(function(b){ b.addEventListener('click', function(){ setMode(b.dataset.mode); }); });
+
+    // Initialize mode from server
+    var serverPeriodMode = "{{ period_mode|default:'month' }}";
+
+    function detectAndInit(){
+        if(serverPeriodMode === 'quarter'){
+            setMode('quarter');
+            renderChips(selQuarter, 'frQuarterChips');
+            if(quarterDropdown) quarterDropdown.updateToggleText();
+        } else if(serverPeriodMode === 'year'){
+            setMode('year');
+            renderChips(selYear, 'frYearChips');
+            if(yearDropdown) yearDropdown.updateToggleText();
+        } else {
+            setMode('month');
+            renderChips(selMonth, 'frMonthChips');
+            if(monthDropdown) monthDropdown.updateToggleText();
+        }
+        // Render chips for non-period filters
+        renderChips(document.getElementById('frFilterInvestor'), 'frInvestorChips');
+        renderChips(document.getElementById('frFilterRegional'), 'frRegionalChips');
+        renderChips(document.getElementById('frFilterCommunity'), 'frCommunityChips');
+    }
+    detectAndInit();
+
+    // ── Apply Filters ──
+    function applyFilters(){
+        var overlay = document.getElementById('loadingOverlay');
+        if(overlay) overlay.style.display = 'flex';
+        var params = new URLSearchParams();
+        params.set('period_mode', activeMode);
+        if(activeMode==='year'){
+            Array.from(selYear.selectedOptions).forEach(function(o){ if(o.value) params.append('period_year', o.value); });
+        } else if(activeMode==='quarter'){
+            Array.from(selQuarter.selectedOptions).forEach(function(o){ if(o.value) params.append('period_quarter', o.value); });
+        } else {
+            Array.from(selMonth.selectedOptions).forEach(function(o){ if(o.value) params.append('period_month', o.value); });
+        }
+        Array.from(document.getElementById('frFilterInvestor').selectedOptions).forEach(function(o){ if(o.value) params.append('investor', o.value); });
+        Array.from(document.getElementById('frFilterRegional').selectedOptions).forEach(function(o){ if(o.value) params.append('regional_manager', o.value); });
+        Array.from(document.getElementById('frFilterCommunity').selectedOptions).forEach(function(o){ if(o.value) params.append('community', o.value); });
+        window.location.href = '/financial-reporting/?' + params.toString();
+    }
+
+    function clearFilters(){
+        var overlay = document.getElementById('loadingOverlay');
+        if(overlay) overlay.style.display = 'flex';
+        window.location.href = '/financial-reporting/';
+    }
+
+    // Bind Apply/Clear buttons (top + bottom)
+    var applyBtn = document.getElementById('frApplyFilters');
+    var applyBtnTop = document.getElementById('frApplyFiltersTop');
+    var clearBtn = document.getElementById('frClearFilters');
+    var clearBtnTop = document.getElementById('frClearFiltersTop');
+    if(applyBtn) applyBtn.addEventListener('click', applyFilters);
+    if(applyBtnTop) applyBtnTop.addEventListener('click', applyFilters);
+    if(clearBtn) clearBtn.addEventListener('click', clearFilters);
+    if(clearBtnTop) clearBtnTop.addEventListener('click', clearFilters);
+})();
 
 // Sorting functionality
 let currentSortColumn = null;
@@ -1333,19 +1869,5 @@ function exportToCSV(event) {
 {% block extra_scripts %}
 <!-- Filter Panel JavaScript -->
 <script>
-    // Set the filter action URL for this page
-    window.filterActionUrl = '/financial-reporting/';
-    
-    // Override period mode to default to month for financial reporting
-    document.addEventListener('DOMContentLoaded', function() {
-        // Wait for filter_panel.js to initialize
-        setTimeout(function() {
-            // Set month mode as default
-            if (window.OlympusFilterPanel && window.OlympusFilterPanel.setMode) {
-                window.OlympusFilterPanel.setMode('month');
-            }
-        }, 200);
-    });
 </script>
-<script src="{% static 'dashboard/filter_panel.js' %}"></script>
 {% endblock %}

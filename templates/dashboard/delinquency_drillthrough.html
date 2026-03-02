@@ -17,40 +17,52 @@
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Total Delinquent</span>
-    <div class="kpi-icon-plain" data-tip="The total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="kpi-icon-plain" data-tip="The total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      </div>
+      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_delinquent')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
+        </svg>
+      </button>
     </div>
   </div>
   <strong>${{ metrics.total_delinquent|default_if_none:0|floatformat:2|intcomma }}</strong>
-  {% if metrics.yoy.total_delinquent %}
-  <div class="yoy-badge {% if metrics.yoy.total_delinquent.up %}yoy-down{% else %}yoy-up{% endif %}">
-    {% if metrics.yoy.total_delinquent.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_delinquent.pct }}% vs {{ metrics.yoy.py_label }}
+  {% with metrics.yoy.total_delinquent as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
-  {% endif %}
-  {% if metrics.health.total_delinquent %}
-  <div class="kpi-status {% if metrics.health.total_delinquent == 'healthy' %}kpi-healthy{% elif metrics.health.total_delinquent == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.total_delinquent == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Improving{% elif metrics.health.total_delinquent == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Elevated{% endif %}
-  </div>
-  {% endif %}
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Total Prepaid</span>
-    <div class="kpi-icon-plain" data-tip="The total dollar amount of prepaid credits held across all residents for the selected properties.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="kpi-icon-plain" data-tip="The total dollar amount of prepaid credits held across all residents for the selected properties.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+      </div>
+      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_prepaid')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
+        </svg>
+      </button>
     </div>
   </div>
   <strong>${{ metrics.total_prepaid|default_if_none:0|floatformat:2|intcomma }}</strong>
-  {% if metrics.yoy.total_prepaid %}
-  <div class="yoy-badge {% if metrics.yoy.total_prepaid.up %}yoy-up{% else %}yoy-down{% endif %}">
-    {% if metrics.yoy.total_prepaid.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_prepaid.pct }}% vs {{ metrics.yoy.py_label }}
+  {% with metrics.yoy.total_prepaid as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
-  {% endif %}
-  {% if metrics.health.total_prepaid %}
-  <div class="kpi-status {% if metrics.health.total_prepaid == 'healthy' %}kpi-healthy{% elif metrics.health.total_prepaid == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.total_prepaid == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.total_prepaid == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Declining{% endif %}
-  </div>
-  {% endif %}
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
 {% endblock %}
 
@@ -63,6 +75,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
 .metric-card {
   border-left: 3px solid #0d766e !important;
 }
+.metric-card:hover { background: color-mix(in srgb, #0d766e 10%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.15) !important; }
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
@@ -104,6 +117,83 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
 }
 .kpi-icon-plain:hover::after,
 .kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Property Snapshot button (house icon) */
+.delinq-prop-btn {
+  background: none; border: 1px solid #D1D5DB; border-radius: 5px;
+  padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
+  transition: all .2s;
+}
+.delinq-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+
+/* Snapshot modal */
+#delinq-snap-modal {
+  position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
+  display: none; align-items: center; justify-content: center;
+}
+#delinq-snap-modal .snap-content {
+  background: #fff; border-radius: 14px; width: 680px; max-width: 94vw;
+  max-height: 85vh; overflow-y: auto; padding: 28px 32px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+}
+#delinq-snap-modal .snap-close {
+  float: right; background: none; border: none; font-size: 26px;
+  cursor: pointer; color: #64748B; line-height: 1;
+}
+#delinq-snap-modal .snap-close:hover { color: #0B3A3F; }
+#delinq-snap-modal h2 { margin: 0 0 16px; color: #0B3A3F; font-size: 20px; font-weight: 700; }
+#delinq-snap-search {
+  width: 100%; padding: 8px 12px; border: 1px solid #D1D5DB; border-radius: 8px;
+  font-size: 14px; margin-bottom: 14px; outline: none;
+}
+#delinq-snap-search:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,0.15); }
+#delinq-snap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#delinq-snap-table thead th {
+  background: #F8FAFC; padding: 8px 10px; text-align: left; font-weight: 600;
+  color: #475569; border-bottom: 2px solid #E2E8F0; cursor: pointer; user-select: none;
+  white-space: nowrap;
+}
+#delinq-snap-table thead th:hover { color: #0d766e; }
+#delinq-snap-table thead th .sort-arrow { font-size: 10px; margin-left: 4px; opacity: 0.5; }
+#delinq-snap-table thead th.active-sort .sort-arrow { opacity: 1; color: #0d766e; }
+#delinq-snap-table tbody td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #1F3639; }
+#delinq-snap-table tbody tr:hover { background: #f0fdfa; }
+.snap-rank {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 700;
+  background: #E2E8F0; color: #475569;
+}
+.snap-rank.top3 { background: #0d766e; color: #fff; }
+
+/* Collapsible leaderboard wrapper */
+.lb-collapse-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  cursor: pointer; padding: 16px 20px; background: #F8FAFC;
+  border: 1px solid #E2E8F0; border-radius: 10px; margin-bottom: 0;
+  transition: all .2s;
+}
+.lb-collapse-hdr:hover { background: #F1F5F9; }
+.lb-collapse-hdr.open { border-radius: 10px 10px 0 0; margin-bottom: 0; border-bottom: 1px solid #E5E7EB; }
+.lb-collapse-left { display: flex; align-items: center; gap: 10px; }
+.lb-collapse-title {
+  font-size: 16px; font-weight: 700; color: #0F172A;
+  font-family: 'Playfair Display', Georgia, serif;
+}
+.lb-collapse-sub { font-size: 12px; color: #64748B; }
+.lb-collapse-arrow {
+  width: 20px; height: 20px; color: #64748B; transition: transform .25s;
+  flex-shrink: 0;
+}
+.lb-collapse-hdr.open .lb-collapse-arrow { transform: rotate(180deg); }
+.lb-collapse-body {
+  display: none; border: 1px solid #E2E8F0; border-top: none;
+  border-radius: 0 0 10px 10px; padding: 24px; background: #fff;
+}
+.lb-collapse-body.open { display: block; }
+
+/* Leaderboard side-by-side row */
+.leaderboard-row { display: flex; gap: 24px; }
+.leaderboard-row > .del-charts-section { flex: 1; min-width: 0; }
 
 /* Charts section outer wrapper */
 .del-charts-section { display: flex; flex-direction: column; gap: 20px; }
@@ -208,6 +298,46 @@ section.charts-grid .chart-card {
 .detail-wrapper .subhead{font-size:12px;font-weight:600;color:#0f172a;margin-bottom:8px}
 .empty-state{font-size:13px;color:#475569}
 .table-card footer .pager a.disabled{background:rgba(18,124,138,.05);color:rgba(100,116,139,.8);border-color:rgba(148,163,184,.5);pointer-events:none;cursor:not-allowed}
+/* ── Leaderboard tabs ── */
+.lb-tabs {
+  display:flex; gap:0; margin-bottom:16px;
+  border-bottom:1px solid #E5E7EB;
+}
+.lb-tab {
+  background:none; border:none; font-family:inherit;
+  font-size:13px; font-weight:600; color:#64748B;
+  padding:11px 22px; cursor:pointer;
+  border-bottom:2px solid transparent;
+  transition:all .2s; letter-spacing:.02em;
+}
+.lb-tab:hover { color:#0d766e; }
+.lb-tab.active { color:#0d766e; border-bottom-color:#0d766e; }
+
+/* ── Leaderboard ranked table ── */
+.lb-table { border-collapse:collapse; }
+.lb-table thead th {
+  font-size:11px; font-weight:700; color:#64748B;
+  text-transform:uppercase; letter-spacing:.08em;
+  padding:8px 12px; border-bottom:1px solid #E5E7EB;
+}
+.lb-table tbody td {
+  padding:10px 12px; font-size:13px; color:#0F172A;
+  border-bottom:1px solid #F1F5F9;
+}
+.lb-table tbody tr:hover { background:#F8FAFC; }
+.lb-sortable, .plb-sortable { cursor:pointer; user-select:none; white-space:nowrap; }
+.lb-sortable:hover, .plb-sortable:hover { color:#0d766e; }
+.lb-sortable.active-sort, .plb-sortable.active-sort { color:#0d766e; }
+.lb-sort-arrow { font-size:9px; margin-left:3px; display:inline-block; }
+.lb-rank {
+  font-family:'Playfair Display',Georgia,serif;
+  font-size:18px; font-weight:800; color:#0d766e;
+  width:32px; text-align:center;
+}
+
+@media (max-width:1024px){
+  .leaderboard-row { flex-direction: column; }
+}
 @media (max-width:768px){
   #delinquencyTableCard header{flex-direction:column;align-items:flex-start}
   .table-card .table-tools{width:100%;margin-left:0;justify-content:flex-start}
@@ -217,6 +347,83 @@ section.charts-grid .chart-card {
 }
 {% endblock %}
 {% block charts_section %}
+{% if leaderboard_data or prepaid_leaderboard_data %}
+<div style="margin-bottom:24px;">
+  <div class="lb-collapse-hdr" id="lbCollapseToggle" onclick="toggleLeaderboards()">
+    <div class="lb-collapse-left">
+      <span class="lb-collapse-title">Leaderboards</span>
+      <span class="lb-collapse-sub">Delinquency &amp; Prepaid Top 10</span>
+    </div>
+    <svg class="lb-collapse-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+  </div>
+  <div class="lb-collapse-body" id="lbCollapseBody">
+    <div class="leaderboard-row">
+      {% if leaderboard_data %}
+      <div class="del-charts-section">
+    <div class="del-charts-hdr">
+      <div>
+        <div class="charts-section-title">Delinquency Leaderboard</div>
+        <div class="charts-section-sub" id="lbSubtitle">Top 10 by Total Delinquent Balance</div>
+      </div>
+    </div>
+    <div class="lb-tabs">
+      <button class="lb-tab active" data-dim="by_property">Property</button>
+      <button class="lb-tab" data-dim="by_state">State</button>
+      <button class="lb-tab" data-dim="by_manager">Regional Manager</button>
+    </div>
+    <article class="chart-card" style="padding:24px;height:auto;">
+      <div>
+        <table class="lb-table" id="leaderboardTable">
+          <thead>
+            <tr>
+              <th style="width:40px;">#</th>
+              <th>Name</th>
+              <th class="lb-sortable" data-sort="total" style="text-align:right;">Total Delinquent <span class="lb-sort-arrow">&#9660;</span></th>
+              <th class="lb-sortable" data-sort="count" style="text-align:right;">Residents <span class="lb-sort-arrow"></span></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </article>
+  </div>
+  {% endif %}
+
+  {% if prepaid_leaderboard_data %}
+  <div class="del-charts-section">
+    <div class="del-charts-hdr">
+      <div>
+        <div class="charts-section-title">Prepaid Leaderboard</div>
+        <div class="charts-section-sub" id="plbSubtitle">Top 10 by Total Prepaid Balance</div>
+      </div>
+    </div>
+    <div class="lb-tabs" id="plbTabs">
+      <button class="lb-tab active" data-dim="by_property">Property</button>
+      <button class="lb-tab" data-dim="by_state">State</button>
+      <button class="lb-tab" data-dim="by_manager">Regional Manager</button>
+    </div>
+    <article class="chart-card" style="padding:24px;height:auto;">
+      <div>
+        <table class="lb-table" id="prepaidLeaderboardTable">
+          <thead>
+            <tr>
+              <th style="width:40px;">#</th>
+              <th>Name</th>
+              <th class="plb-sortable" data-sort="total" style="text-align:right;">Total Prepaid <span class="lb-sort-arrow">&#9660;</span></th>
+              <th class="plb-sortable" data-sort="count" style="text-align:right;">Residents <span class="lb-sort-arrow"></span></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </article>
+  </div>
+  {% endif %}
+    </div><!-- .leaderboard-row -->
+  </div><!-- .lb-collapse-body -->
+</div><!-- collapsible wrapper -->
+{% endif %}
+
 {% if chart_data %}
 <div class="del-charts-section">
   <div class="del-charts-hdr">
@@ -465,6 +672,195 @@ document.addEventListener('DOMContentLoaded', function(){
       plugins: [valuePlugin]
     });
   }
+});
+</script>
+{% endif %}
+<script>
+function toggleLeaderboards(){
+  var hdr = document.getElementById('lbCollapseToggle');
+  var body = document.getElementById('lbCollapseBody');
+  hdr.classList.toggle('open');
+  body.classList.toggle('open');
+}
+</script>
+{% if leaderboard_data %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  var lbData = JSON.parse('{{ leaderboard_data|escapejs }}');
+  var lbTabs = document.querySelectorAll('.lb-tab');
+  var lbTbody = document.querySelector('#leaderboardTable tbody');
+  var lbSubtitle = document.getElementById('lbSubtitle');
+  var lbSortHeaders = document.querySelectorAll('.lb-sortable');
+
+  var lbCurrentDim = 'by_property';
+  var lbSortKey = 'total';
+  var lbSortAsc = false; /* false = descending (highest first) */
+
+  function formatCurrency(val){
+    return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
+  }
+
+  function updateSortArrows(){
+    lbSortHeaders.forEach(function(th){
+      var arrow = th.querySelector('.lb-sort-arrow');
+      if(th.getAttribute('data-sort') === lbSortKey){
+        th.classList.add('active-sort');
+        arrow.innerHTML = lbSortAsc ? '&#9650;' : '&#9660;';
+      } else {
+        th.classList.remove('active-sort');
+        arrow.innerHTML = '';
+      }
+    });
+    /* Update subtitle */
+    var colName = lbSortKey === 'total' ? 'Total Delinquent Balance' : 'Resident Count';
+    lbSubtitle.textContent = (lbSortAsc ? 'Bottom' : 'Top') + ' 10 by ' + colName;
+  }
+
+  function buildLeaderboard(dimension){
+    lbCurrentDim = dimension;
+    var items = (lbData[dimension] || []).slice(); /* shallow copy for sorting */
+
+    if(!items.length){
+      lbTbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:24px;">No data available for this view.</td></tr>';
+      return;
+    }
+
+    /* Sort items */
+    items.sort(function(a, b){
+      var av = Number(a[lbSortKey] || 0);
+      var bv = Number(b[lbSortKey] || 0);
+      return lbSortAsc ? av - bv : bv - av;
+    });
+
+    /* Take top/bottom 10 */
+    items = items.slice(0, 10);
+
+    /* Build ranked table */
+    var html = '';
+    items.forEach(function(item, idx){
+      html += '<tr>';
+      html += '<td class="lb-rank">' + (idx + 1) + '</td>';
+      html += '<td>' + item.name + '</td>';
+      html += '<td style="text-align:right;font-weight:600;">' + formatCurrency(item.total) + '</td>';
+      html += '<td style="text-align:right;">' + (item.count || 0).toLocaleString() + '</td>';
+      html += '</tr>';
+    });
+    lbTbody.innerHTML = html;
+    updateSortArrows();
+  }
+
+  /* Sort header click handlers */
+  lbSortHeaders.forEach(function(th){
+    th.addEventListener('click', function(){
+      var key = th.getAttribute('data-sort');
+      if(lbSortKey === key){
+        lbSortAsc = !lbSortAsc; /* toggle direction */
+      } else {
+        lbSortKey = key;
+        lbSortAsc = false; /* new column defaults to descending */
+      }
+      buildLeaderboard(lbCurrentDim);
+    });
+  });
+
+  /* Tab click handlers */
+  lbTabs.forEach(function(tab){
+    tab.addEventListener('click', function(){
+      lbTabs.forEach(function(t){ t.classList.remove('active'); });
+      tab.classList.add('active');
+      buildLeaderboard(tab.getAttribute('data-dim'));
+    });
+  });
+
+  /* Default to property view */
+  buildLeaderboard('by_property');
+});
+</script>
+{% endif %}
+{% if prepaid_leaderboard_data %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  var plbData = JSON.parse('{{ prepaid_leaderboard_data|escapejs }}');
+  var plbTabs = document.querySelectorAll('#plbTabs .lb-tab');
+  var plbTbody = document.querySelector('#prepaidLeaderboardTable tbody');
+  var plbSubtitle = document.getElementById('plbSubtitle');
+  var plbSortHeaders = document.querySelectorAll('.plb-sortable');
+
+  var plbCurrentDim = 'by_property';
+  var plbSortKey = 'total';
+  var plbSortAsc = false;
+
+  function plbFormatCurrency(val){
+    return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
+  }
+
+  function plbUpdateSortArrows(){
+    plbSortHeaders.forEach(function(th){
+      var arrow = th.querySelector('.lb-sort-arrow');
+      if(th.getAttribute('data-sort') === plbSortKey){
+        th.classList.add('active-sort');
+        arrow.innerHTML = plbSortAsc ? '&#9650;' : '&#9660;';
+      } else {
+        th.classList.remove('active-sort');
+        arrow.innerHTML = '';
+      }
+    });
+    var colName = plbSortKey === 'total' ? 'Total Prepaid Balance' : 'Resident Count';
+    plbSubtitle.textContent = (plbSortAsc ? 'Bottom' : 'Top') + ' 10 by ' + colName;
+  }
+
+  function buildPrepaidLeaderboard(dimension){
+    plbCurrentDim = dimension;
+    var items = (plbData[dimension] || []).slice();
+
+    if(!items.length){
+      plbTbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:24px;">No data available for this view.</td></tr>';
+      return;
+    }
+
+    items.sort(function(a, b){
+      var av = Number(a[plbSortKey] || 0);
+      var bv = Number(b[plbSortKey] || 0);
+      return plbSortAsc ? av - bv : bv - av;
+    });
+
+    items = items.slice(0, 10);
+
+    var html = '';
+    items.forEach(function(item, idx){
+      html += '<tr>';
+      html += '<td class="lb-rank">' + (idx + 1) + '</td>';
+      html += '<td>' + item.name + '</td>';
+      html += '<td style="text-align:right;font-weight:600;">' + plbFormatCurrency(item.total) + '</td>';
+      html += '<td style="text-align:right;">' + (item.count || 0).toLocaleString() + '</td>';
+      html += '</tr>';
+    });
+    plbTbody.innerHTML = html;
+    plbUpdateSortArrows();
+  }
+
+  plbSortHeaders.forEach(function(th){
+    th.addEventListener('click', function(){
+      var key = th.getAttribute('data-sort');
+      if(plbSortKey === key){
+        plbSortAsc = !plbSortAsc;
+      } else {
+        plbSortKey = key;
+        plbSortAsc = false;
+      }
+      buildPrepaidLeaderboard(plbCurrentDim);
+    });
+  });
+
+  plbTabs.forEach(function(tab){
+    tab.addEventListener('click', function(){
+      plbTabs.forEach(function(t){ t.classList.remove('active'); });
+      tab.classList.add('active');
+      buildPrepaidLeaderboard(tab.getAttribute('data-dim'));
+    });
+  });
+
+  buildPrepaidLeaderboard('by_property');
 });
 </script>
 {% endif %}
@@ -746,5 +1142,117 @@ document.addEventListener('DOMContentLoaded', function(){
 
   refreshTable();
 });
+</script>
+
+<!-- ── Property Snapshot Modal ── -->
+<div id="delinq-snap-modal" onclick="if(event.target===this)closeDelinqSnapshot();">
+  <div class="snap-content">
+    <button class="snap-close" onclick="closeDelinqSnapshot();">&times;</button>
+    <h2 id="delinq-snap-title">Property Snapshot</h2>
+    <input type="text" id="delinq-snap-search" placeholder="Search properties..." oninput="filterDelinqSnapshot();">
+    <table id="delinq-snap-table">
+      <thead>
+        <tr>
+          <th style="width:40px;">#</th>
+          <th data-sort="name" onclick="sortDelinqSnap('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
+          <th data-sort="value" onclick="sortDelinqSnap('value');" class="active-sort" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
+        </tr>
+      </thead>
+      <tbody id="delinq-snap-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function(){
+  // Aggregate delinquency groups by property
+  var groupData = JSON.parse('{{ delinquency_groups_json|default:"[]"|escapejs }}');
+  var propertyMap = {};
+  groupData.forEach(function(g){
+    var pname = g.property || 'Unknown';
+    if(!propertyMap[pname]) propertyMap[pname] = {total_delinquent:0, total_prepaid:0};
+    propertyMap[pname].total_delinquent += parseFloat(g.total_delinquent) || 0;
+    propertyMap[pname].total_prepaid += parseFloat(g.total_prepaid) || 0;
+  });
+  var snapData = {
+    total_delinquent: {label:'Total Delinquent', prefix:'$', unit:'', rows:[]},
+    total_prepaid:    {label:'Total Prepaid',    prefix:'$', unit:'', rows:[]}
+  };
+  Object.keys(propertyMap).forEach(function(name){
+    snapData.total_delinquent.rows.push({name:name, value: Math.round(propertyMap[name].total_delinquent*100)/100});
+    snapData.total_prepaid.rows.push({name:name, value: Math.round(propertyMap[name].total_prepaid*100)/100});
+  });
+
+  var _dSnapKey = '', _dSnapSortKey = 'value', _dSnapSortAsc = false, _dSnapOpen = false;
+
+  window.openDelinqSnapshot = function(key){
+    _dSnapKey = key;
+    _dSnapOpen = true;
+    _dSnapSortKey = 'value'; _dSnapSortAsc = false;
+    document.getElementById('delinq-snap-search').value = '';
+    document.querySelectorAll('#delinq-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
+    var valTh = document.querySelector('#delinq-snap-table thead th[data-sort="value"]');
+    if(valTh){valTh.classList.add('active-sort'); valTh.querySelector('.sort-arrow').innerHTML='&#9660;';}
+    var kpi = snapData[key];
+    if(!kpi||!kpi.rows.length){
+      document.getElementById('delinq-snap-title').textContent = 'No Data';
+      document.getElementById('delinq-snap-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available.</td></tr>';
+    } else {
+      document.getElementById('delinq-snap-title').textContent = kpi.label + ' by Property';
+      renderDelinqSnap(kpi.rows);
+    }
+    document.getElementById('delinq-snap-modal').style.display = 'flex';
+  };
+
+  window.closeDelinqSnapshot = function(){
+    _dSnapOpen = false;
+    document.getElementById('delinq-snap-modal').style.display = 'none';
+  };
+
+  window.renderDelinqSnap = function(rows){
+    var sorted = rows.slice().sort(function(a,b){
+      var va=a[_dSnapSortKey], vb=b[_dSnapSortKey];
+      if(_dSnapSortKey==='name'){
+        va=(va||'').toLowerCase(); vb=(vb||'').toLowerCase();
+        return _dSnapSortAsc?(va<vb?-1:va>vb?1:0):(va>vb?-1:va<vb?1:0);
+      }
+      va=parseFloat(va)||0; vb=parseFloat(vb)||0;
+      return _dSnapSortAsc?va-vb:vb-va;
+    });
+    var kpi = snapData[_dSnapKey]||{};
+    var prefix = kpi.prefix||'', unit = kpi.unit||'';
+    var html = '';
+    for(var i=0;i<sorted.length;i++){
+      var r=sorted[i];
+      var rankCls = i<3?'snap-rank top3':'snap-rank';
+      var displayVal = prefix + (typeof r.value==='number'? r.value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):r.value) + unit;
+      html += '<tr><td><span class="'+rankCls+'">'+(i+1)+'</span></td>';
+      html += '<td>'+r.name+'</td>';
+      html += '<td style="text-align:right;font-weight:600;">'+displayVal+'</td></tr>';
+    }
+    document.getElementById('delinq-snap-tbody').innerHTML = html;
+  };
+
+  window.sortDelinqSnap = function(key){
+    if(_dSnapSortKey===key){_dSnapSortAsc=!_dSnapSortAsc;}
+    else{_dSnapSortKey=key;_dSnapSortAsc=key==='name';}
+    document.querySelectorAll('#delinq-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
+    var th = document.querySelector('#delinq-snap-table thead th[data-sort="'+key+'"]');
+    if(th){th.classList.add('active-sort'); th.querySelector('.sort-arrow').innerHTML=_dSnapSortAsc?'&#9650;':'&#9660;';}
+    filterDelinqSnapshot();
+  };
+
+  window.filterDelinqSnapshot = function(){
+    var kpi = snapData[_dSnapKey];
+    if(!kpi) return;
+    var q = document.getElementById('delinq-snap-search').value.toLowerCase();
+    var filtered = kpi.rows.filter(function(r){return !q||r.name.toLowerCase().indexOf(q)!==-1;});
+    renderDelinqSnap(filtered);
+  };
+
+  document.addEventListener('keydown', function(e){
+    if(e.key==='Escape'&&_dSnapOpen) closeDelinqSnapshot();
+  });
+})();
 </script>
 {% endblock %}

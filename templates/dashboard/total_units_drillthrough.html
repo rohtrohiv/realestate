@@ -65,6 +65,26 @@
 .table-scroll tr[data-detail-url]:hover td{background:#eef2ff}
 .empty-state{padding:18px 24px;border-radius:12px;background:#fff4f1;color:#b45309;font-weight:600}
 @media (max-width:768px){.filter-panel,.table-card header{padding:16px}.filter-panel{flex-direction:column}.filter-actions{flex-direction:column;width:100%}}
+/* Property snapshot button */
+.tu-prop-btn{background:none;border:1px solid #D1D5DB;border-radius:5px;padding:3px 5px;cursor:pointer;color:#94A3B8;line-height:1;transition:all .2s}
+.tu-prop-btn:hover{color:#0d766e;border-color:#0d766e;background:#f0fdfa}
+/* Snapshot modal */
+#tu-snap-modal{position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center}
+#tu-snap-modal .snap-content{background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:28px 32px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+#tu-snap-modal .snap-close{float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#64748B;line-height:1}
+#tu-snap-modal .snap-close:hover{color:#0B3A3F}
+#tu-snap-modal h2{margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700}
+#tu-snap-search{width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none}
+#tu-snap-search:focus{border-color:#0d766e;box-shadow:0 0 0 2px rgba(13,118,110,.15)}
+#tu-snap-table{width:100%;border-collapse:collapse;font-size:13px}
+#tu-snap-table thead th{background:#F8FAFC;padding:8px 10px;text-align:left;font-weight:600;color:#475569;border-bottom:2px solid #E2E8F0;cursor:pointer;user-select:none;white-space:nowrap}
+#tu-snap-table thead th:hover{color:#0d766e}
+#tu-snap-table thead th .sort-arrow{font-size:10px;margin-left:4px;opacity:.5}
+#tu-snap-table thead th.active-sort .sort-arrow{opacity:1;color:#0d766e}
+#tu-snap-table tbody td{padding:7px 10px;border-bottom:1px solid #F1F5F9;color:#1F3639}
+#tu-snap-table tbody tr:hover{background:#f0fdfa}
+.snap-rank{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:700;background:#E2E8F0;color:#475569}
+.snap-rank.top3{background:#0d766e;color:#fff}
 </style>
 {% endblock %}
 {% block content %}
@@ -108,13 +128,20 @@
 
   <section class="metrics-grid" style="margin-top:8px;">
     <article class="metric-card">
-      <span class="label">
-        Unit Count
-        <span class="info" tabindex="0" aria-label="Unit count definition">
-          i
-          <span class="info-tooltip">Distinct units returned after filters, excluding Livcor investor properties.</span>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <span class="label">
+          Unit Count
         </span>
-      </span>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <span class="info" tabindex="0" aria-label="Unit count definition">
+            i
+            <span class="info-tooltip">Distinct units returned after filters, excluding Livcor investor properties.</span>
+          </span>
+          <button class="tu-prop-btn" onclick="openTuSnapshot('unit_count')" title="View by property">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+        </div>
+      </div>
       <strong>{{ metrics.unit_count|default:'--'|intcomma }}</strong>
       <small>
         {% if metrics.unit_count %}
@@ -129,13 +156,20 @@
       </small>
     </article>
     <article class="metric-card">
-      <span class="label">
-        Occupancy
-        <span class="info" tabindex="0" aria-label="Occupancy definition">
-          i
-          <span class="info-tooltip">Percent occupied based on resident presence: (total units minus vacant units) divided by total units.</span>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <span class="label">
+          Occupancy
         </span>
-      </span>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <span class="info" tabindex="0" aria-label="Occupancy definition">
+            i
+            <span class="info-tooltip">Percent occupied based on resident presence: (total units minus vacant units) divided by total units.</span>
+          </span>
+          <button class="tu-prop-btn" onclick="openTuSnapshot('occupancy')" title="View by property">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+        </div>
+      </div>
       <strong>
         {% if metrics.occupancy_pct %}
           {{ metrics.occupancy_pct }}%
@@ -146,13 +180,20 @@
       <small>Derived from resident presence</small>
     </article>
     <article class="metric-card">
-      <span class="label">
-        Exposure · 8 Weeks
-        <span class="info" tabindex="0" aria-label="Exposure definition">
-          i
-          <span class="info-tooltip">Share of units that are Vacant Not Leased or NTV with move-outs scheduled inside the next 56 days.</span>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <span class="label">
+          Exposure · 8 Weeks
         </span>
-      </span>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <span class="info" tabindex="0" aria-label="Exposure definition">
+            i
+            <span class="info-tooltip">Share of units that are Vacant Not Leased or NTV with move-outs scheduled inside the next 56 days.</span>
+          </span>
+          <button class="tu-prop-btn" onclick="openTuSnapshot('occupancy')" title="View by property">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+        </div>
+      </div>
       <strong>
         {% if metrics.exposure_8_weeks is not None %}
           {{ metrics.exposure_8_weeks|floatformat:2 }}%
@@ -169,24 +210,38 @@
       </small>
     </article>
     <article class="metric-card">
-      <span class="label">
-        Vacant Units
-        <span class="info" tabindex="0" aria-label="Vacant units definition">
-          i
-          <span class="info-tooltip">Vacant when type is Vacant Not Leased (Ready or Not Ready); also counts Vacant Leased (Ready or Not Ready) units where scheduled move-in is today or later.</span>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <span class="label">
+          Vacant Units
         </span>
-      </span>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <span class="info" tabindex="0" aria-label="Vacant units definition">
+            i
+            <span class="info-tooltip">Vacant when type is Vacant Not Leased (Ready or Not Ready); also counts Vacant Leased (Ready or Not Ready) units where scheduled move-in is today or later.</span>
+          </span>
+          <button class="tu-prop-btn" onclick="openTuSnapshot('vacant_units')" title="View by property">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+        </div>
+      </div>
       <strong>{{ metrics.vacant_units|default:'--' }}</strong>
       <small>Vacant not leased and vacant leased units with future move-ins</small>
     </article>
     <article class="metric-card">
-      <span class="label">
-        NTV
-        <span class="info" tabindex="0" aria-label="Notice to vacate definition">
-          i
-          <span class="info-tooltip">Counts units flagged Notice to Vacate in either NTV Leased or NTV Not Leased status.</span>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <span class="label">
+          NTV
         </span>
-      </span>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <span class="info" tabindex="0" aria-label="Notice to vacate definition">
+            i
+            <span class="info-tooltip">Counts units flagged Notice to Vacate in either NTV Leased or NTV Not Leased status.</span>
+          </span>
+          <button class="tu-prop-btn" onclick="openTuSnapshot('ntv_units')" title="View by property">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+        </div>
+      </div>
       <strong>{{ metrics.ntv_units|default:'--' }}</strong>
       <small>Includes NTV leased and not leased statuses</small>
     </article>
@@ -317,6 +372,119 @@ document.addEventListener('DOMContentLoaded', function(){
     });
   });
 });
+</script>
+
+<!-- ── Property Snapshot Modal ── -->
+<div id="tu-snap-modal" onclick="if(event.target===this)closeTuSnapshot();">
+  <div class="snap-content">
+    <button class="snap-close" onclick="closeTuSnapshot();">&times;</button>
+    <h2 id="tu-snap-title">Property Snapshot</h2>
+    <input type="text" id="tu-snap-search" placeholder="Search properties..." oninput="filterTuSnapshot();">
+    <table id="tu-snap-table">
+      <thead>
+        <tr>
+          <th style="width:40px;">#</th>
+          <th data-sort="name" onclick="sortTuSnap('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
+          <th data-sort="value" onclick="sortTuSnap('value');" class="active-sort" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
+        </tr>
+      </thead>
+      <tbody id="tu-snap-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function(){
+  var rawData = JSON.parse('{{ property_snapshot_json|default:"[]"|escapejs }}');
+  var snapData = {
+    unit_count:   {label:'Unit Count',   prefix:'', unit:'',  rows:[]},
+    occupancy:    {label:'Occupancy',    prefix:'', unit:'%', rows:[]},
+    vacant_units: {label:'Vacant Units', prefix:'', unit:'',  rows:[]},
+    ntv_units:    {label:'NTV',          prefix:'', unit:'',  rows:[]}
+  };
+  rawData.forEach(function(p){
+    var name = p.property_name || 'Unknown';
+    var units = parseInt(p.unit_count) || 0;
+    var occupied = parseInt(p.occupied_units) || 0;
+    var vacant = parseInt(p.vacant_units) || 0;
+    var ntv = parseInt(p.ntv_units) || 0;
+    var occ = units > 0 ? Math.round((occupied / units) * 10000) / 100 : 0;
+    snapData.unit_count.rows.push({name:name, value:units});
+    snapData.occupancy.rows.push({name:name, value:occ});
+    snapData.vacant_units.rows.push({name:name, value:vacant});
+    snapData.ntv_units.rows.push({name:name, value:ntv});
+  });
+
+  var _tuKey='', _tuSortKey='value', _tuSortAsc=false, _tuOpen=false;
+
+  window.openTuSnapshot = function(key){
+    _tuKey=key; _tuOpen=true; _tuSortKey='value'; _tuSortAsc=false;
+    document.getElementById('tu-snap-search').value='';
+    document.querySelectorAll('#tu-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
+    var valTh=document.querySelector('#tu-snap-table thead th[data-sort="value"]');
+    if(valTh){valTh.classList.add('active-sort');valTh.querySelector('.sort-arrow').innerHTML='&#9660;';}
+    var kpi=snapData[key];
+    if(!kpi||!kpi.rows.length){
+      document.getElementById('tu-snap-title').textContent='No Data';
+      document.getElementById('tu-snap-tbody').innerHTML='<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available.</td></tr>';
+    } else {
+      document.getElementById('tu-snap-title').textContent=kpi.label+' by Property';
+      renderTuSnap(kpi.rows);
+    }
+    document.getElementById('tu-snap-modal').style.display='flex';
+  };
+
+  window.closeTuSnapshot = function(){
+    _tuOpen=false;
+    document.getElementById('tu-snap-modal').style.display='none';
+  };
+
+  window.renderTuSnap = function(rows){
+    var sorted=rows.slice().sort(function(a,b){
+      var va=a[_tuSortKey],vb=b[_tuSortKey];
+      if(_tuSortKey==='name'){
+        va=(va||'').toLowerCase();vb=(vb||'').toLowerCase();
+        return _tuSortAsc?(va<vb?-1:va>vb?1:0):(va>vb?-1:va<vb?1:0);
+      }
+      va=parseFloat(va)||0;vb=parseFloat(vb)||0;
+      return _tuSortAsc?va-vb:vb-va;
+    });
+    var kpi=snapData[_tuKey]||{};
+    var prefix=kpi.prefix||'',unit=kpi.unit||'';
+    var html='';
+    for(var i=0;i<sorted.length;i++){
+      var r=sorted[i];
+      var rankCls=i<3?'snap-rank top3':'snap-rank';
+      var frac=unit==='%'?2:0;
+      var displayVal=prefix+(typeof r.value==='number'?r.value.toLocaleString(undefined,{minimumFractionDigits:frac,maximumFractionDigits:frac}):r.value)+unit;
+      html+='<tr><td><span class="'+rankCls+'">'+(i+1)+'</span></td>';
+      html+='<td>'+r.name+'</td>';
+      html+='<td style="text-align:right;font-weight:600;">'+displayVal+'</td></tr>';
+    }
+    document.getElementById('tu-snap-tbody').innerHTML=html;
+  };
+
+  window.sortTuSnap = function(key){
+    if(_tuSortKey===key){_tuSortAsc=!_tuSortAsc;}
+    else{_tuSortKey=key;_tuSortAsc=key==='name';}
+    document.querySelectorAll('#tu-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
+    var th=document.querySelector('#tu-snap-table thead th[data-sort="'+key+'"]');
+    if(th){th.classList.add('active-sort');th.querySelector('.sort-arrow').innerHTML=_tuSortAsc?'&#9650;':'&#9660;';}
+    filterTuSnapshot();
+  };
+
+  window.filterTuSnapshot = function(){
+    var kpi=snapData[_tuKey];
+    if(!kpi)return;
+    var q=document.getElementById('tu-snap-search').value.toLowerCase();
+    var filtered=kpi.rows.filter(function(r){return !q||r.name.toLowerCase().indexOf(q)!==-1;});
+    renderTuSnap(filtered);
+  };
+
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'&&_tuOpen)closeTuSnapshot();
+  });
+})();
 </script>
 {% endblock %}
 {% endblock %}

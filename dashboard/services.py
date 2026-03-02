@@ -620,6 +620,7 @@ class DashboardService:
             'avg_occupancy': f"{avg_occupancy:.1f}%",
             # legacy template key expected by _kpi_cards.html
             'occupancy': f"{avg_occupancy:.1f}%",
+            'occupancy_raw': round(avg_occupancy, 1),
         }
 
         # ── Override occupancy with live unit-level calculation ──────────────
@@ -637,6 +638,7 @@ class DashboardService:
             if live_occ is not None:
                 kpi['avg_occupancy'] = f"{live_occ:.1f}%"
                 kpi['occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy_raw'] = round(live_occ, 1)
         except Exception as exc:
             print('Live occupancy override failed, using snapshot value:', exc)
 
@@ -1509,14 +1511,16 @@ class DashboardPageService:
             cur.execute(kpi_sql, params)
             row = cur.fetchone()
         if row:
+            _occ = round(float(row[3] or 0), 1)
             return {
                 'total_properties': int(row[0] or 0),
                 'total_units': int(row[1] or 0),
                 'occupied_units': int(row[2] or 0),
-                'avg_occupancy': f"{round(float(row[3] or 0), 1):.1f}%",
-                'occupancy': f"{round(float(row[3] or 0), 1):.1f}%",
+                'avg_occupancy': f"{_occ:.1f}%",
+                'occupancy': f"{_occ:.1f}%",
+                'occupancy_raw': _occ,
             }
-        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.0%', 'occupancy': '0.0%'}
+        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.0%', 'occupancy': '0.0%', 'occupancy_raw': 0.0}
 
     def _get_snapshot_range(self, where_sql, params):
         range_sql = f"SELECT MIN(snapshot_date), MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis {where_sql};"
@@ -1874,12 +1878,14 @@ class DashboardPageService:
 
         if yearly_rows:
             latest_year = yearly_rows[0]
+            _occ_val = latest_year.get('weighted_occupancy_pct') or 0
             kpi = {
                 'total_properties': int(latest_year.get('total_properties') or 0),
                 'total_units': int(latest_year.get('total_units_sum') or 0),
                 'occupied_units': int(latest_year.get('total_occupied_units') or 0),
-                'avg_occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.1f}%",
-                'occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.1f}%",
+                'avg_occupancy': f"{_occ_val:.1f}%",
+                'occupancy': f"{_occ_val:.1f}%",
+                'occupancy_raw': round(float(_occ_val), 1),
             }
         else:
             kpi = self._fetch_kpi(where_sql, params)
@@ -1913,6 +1919,7 @@ class DashboardPageService:
             if live_occ is not None:
                 kpi['avg_occupancy'] = f"{live_occ:.1f}%"
                 kpi['occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy_raw'] = round(live_occ, 1)
         except Exception as exc:
             print('Live occupancy override failed (DashboardPageService), using snapshot value:', exc)
 

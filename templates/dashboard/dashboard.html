@@ -587,13 +587,22 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .dash-title { font-size:24px; font-weight:700; color:#0F172A; margin:0; font-family:'Playfair Display',Georgia,serif; line-height:1.2; }
 .dash-sub { font-size:12px; color:#64748B; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
 
-.dash-nav { display:flex; gap:8px; flex-wrap:wrap; }
-.dash-nav-link {
-    display:flex; align-items:center; gap:6px; padding:7px 14px; border-radius:8px;
-    background:#F8FAFC; border:1px solid #E5E7EB; color:#475569;
-    text-decoration:none; font-size:12px; font-weight:500; transition:all .15s;
+/* ── Portfolio Summary ── */
+.portfolio-summary {
+  background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
+  padding: 14px 20px; margin-bottom: 20px;
 }
-.dash-nav-link:hover { border-color:#0d766e; color:#0d766e; background:rgba(13,118,110,.04); }
+.portfolio-summary-title {
+  font-size: 13px; font-weight: 700; color: #0F172A; margin: 0 0 4px;
+  letter-spacing: .02em;
+}
+.portfolio-summary-text {
+  font-size: 12.5px; color: #475569; line-height: 1.6; margin: 0;
+}
+.ps-strong { color: #059669; font-weight: 600; }
+.ps-watch  { color: #D97706; font-weight: 600; }
+.ps-weak   { color: #DC2626; font-weight: 600; }
+
 
 /* ── Main div — becomes a column so header sits above KPI grid ── */
 .main { flex-direction:column !important; align-items:stretch !important; padding-top:0 !important; }
@@ -801,6 +810,30 @@ a.card.kpi:hover, div.card.kpi:hover {
     transition: all .2s;
 }
 .kpi-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+
+/* ── KPI Insight button & popover ── */
+.card.kpi { position: relative; }
+.kpi-insight-btn {
+    position: absolute; bottom: 10px; right: 10px;
+    background: none; border: 1px solid #E2E8F0; border-radius: 50%;
+    width: 26px; height: 26px; display: flex; align-items: center;
+    justify-content: center; cursor: pointer; color: #94A3B8;
+    transition: all .2s; z-index: 2;
+}
+.kpi-insight-btn:hover { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
+.kpi-insight-btn.active { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
+
+#kpi-insight-pop {
+    position: fixed; z-index: 1200; display: none;
+    background: #fff; border-radius: 10px; padding: 16px 18px;
+    width: 300px; box-shadow: 0 8px 30px rgba(0,0,0,0.18);
+    border: 1px solid #E2E8F0; font-size: 13px; line-height: 1.5;
+}
+.insight-hdr { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.insight-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.insight-level { font-weight: 700; font-size: 13px; color: #0F172A; }
+.insight-body { color: #475569; font-size: 12px; line-height: 1.6; }
+
 #property-snapshot-modal {
     position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
     display: none; align-items: center; justify-content: center;
@@ -841,27 +874,6 @@ a.card.kpi:hover, div.card.kpi:hover {
 }
 .snap-rank.top3 { background: #0d766e; color: #fff; }
 
-/* ── KPI Insight button & popover ── */
-.card.kpi { position: relative; }
-.kpi-insight-btn {
-    position: absolute; bottom: 10px; right: 10px;
-    background: none; border: 1px solid #E2E8F0; border-radius: 50%;
-    width: 26px; height: 26px; display: flex; align-items: center;
-    justify-content: center; cursor: pointer; color: #94A3B8;
-    transition: all .2s; z-index: 2;
-}
-.kpi-insight-btn:hover { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
-.kpi-insight-btn.active { color: #F59E0B; border-color: #F59E0B; background: #FFFBEB; }
-#kpi-insight-pop {
-    position: fixed; z-index: 1200; display: none;
-    background: #fff; border-radius: 10px; padding: 16px 18px;
-    width: 300px; box-shadow: 0 8px 30px rgba(0,0,0,0.18);
-    border: 1px solid #E2E8F0; font-size: 13px; line-height: 1.5;
-}
-.insight-hdr { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.insight-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-.insight-level { font-weight: 700; font-size: 13px; color: #0F172A; }
-.insight-body { color: #475569; font-size: 12px; line-height: 1.6; }
 </style>
 {% endblock %}
 
@@ -1200,20 +1212,18 @@ a.card.kpi:hover, div.card.kpi:hover {
                 &nbsp;·&nbsp;{{ kpi.total_units|default:"—" }} Units
               </div>
             </div>
-            <div class="dash-nav">
-              <a href="{% url 'overview_page' %}" class="dash-nav-link">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                Overview
-              </a>
-              <a href="{% url 'financial_reporting' %}" class="dash-nav-link">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-                Financials
-              </a>
-              <a href="{% url 'advanced_analytics' %}" class="dash-nav-link">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                Analytics
-              </a>
-            </div>
+          </div>
+
+          <!-- Portfolio Summary -->
+          <div class="portfolio-summary">
+            <p class="portfolio-summary-title">Portfolio Summary</p>
+            <p class="portfolio-summary-text">
+              Portfolio performance remains stable with
+              {% if kpi.occupancy_raw >= 95 %}<span class="ps-strong">strong occupancy ({{ kpi.occupancy }})</span>{% elif kpi.occupancy_raw >= 93 %}<span class="ps-watch">moderate occupancy ({{ kpi.occupancy }})</span>{% else %}<span class="ps-weak">low occupancy ({{ kpi.occupancy }})</span>{% endif %}.
+              {% if kpi.exposure <= 5 %}Exposure is <span class="ps-strong">healthy</span>{% elif kpi.exposure <= 7 %}Exposure is <span class="ps-watch">worth monitoring</span>{% else %}Exposure is <span class="ps-weak">elevated</span>{% endif %} at {{ kpi.exposure|floatformat:1 }}%.
+              {% if kpi.delinquency <= 2 %}Delinquency is <span class="ps-strong">well-controlled</span>{% elif kpi.delinquency <= 5 %}Delinquency <span class="ps-watch">requires monitoring</span>{% else %}Delinquency is <span class="ps-weak">above threshold</span>{% endif %} at {{ kpi.delinquency|floatformat:1 }}%.
+              {% if kpi.renewal_conversion >= 55 %}Renewal conversion is <span class="ps-strong">strong</span> at {{ kpi.renewal_conversion }}%.{% elif kpi.renewal_conversion >= 45 %}Renewal conversion is <span class="ps-watch">moderate</span> at {{ kpi.renewal_conversion }}%.{% else %}Renewal conversion <span class="ps-weak">needs attention</span> at {{ kpi.renewal_conversion }}%.{% endif %}
+            </p>
           </div>
 
           {% include 'dashboard/partials/_kpi_cards.html' %}
@@ -4072,6 +4082,230 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>
 </div>
 
+<!-- ── KPI Insight Popover ── -->
+<div id="kpi-insight-pop">
+  <div class="insight-hdr">
+    <span class="insight-dot"></span>
+    <span class="insight-level"></span>
+  </div>
+  <div class="insight-body"></div>
+</div>
+
+<script>
+// ── KPI Insight logic ──
+var _insightOpen = null;
+
+function _parseKpiVal(text) {
+    if (!text) return NaN;
+    return parseFloat(text.replace(/[$,%\s]/g, '').replace(/,/g, ''));
+}
+
+var _insightConfig = {
+    occupancy: {
+        thresholds: [95, 93], dir: 'higher',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Occupancy is at or above 95% — the portfolio is well-leased with minimal vacancy drag on revenue.',
+            'Occupancy is between 93–95%. Consider reviewing marketing spend, pricing strategy, or lease renewal incentives to push higher.',
+            'Occupancy is below 93%. Investigate properties with the highest vacancy and develop targeted lease-up plans.'
+        ]
+    },
+    exposure: {
+        thresholds: [5, 7], dir: 'lower',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Exposure is 5% or less — upcoming vacancy risk is well-controlled across the portfolio.',
+            'Exposure is between 5–7%. Review properties with high NTV counts and consider early renewal outreach.',
+            'Exposure exceeds 7%. Prioritize retention campaigns and pre-leasing efforts on high-exposure communities.'
+        ]
+    },
+    renewal_conversion: {
+        thresholds: [55, 45], dir: 'higher',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Renewal conversion is above 55% — the portfolio is retaining residents effectively.',
+            'Renewal conversion is between 45–55%. Evaluate renewal pricing and resident satisfaction to improve retention.',
+            'Renewal conversion is below 45%. Significant turnover risk — review lease renewal offers and resident engagement strategies.'
+        ]
+    },
+    trade_out: {
+        static: true,
+        labels: ['Benchmark Insight'],
+        colors: ['#2E86C1'],
+        messages: [
+            'Review renewal vs new lease rents at the property level. Positive trade-out (new leases > renewals) signals strong market demand; negative trade-out may indicate pricing pressure.'
+        ]
+    },
+    service_requests: {
+        thresholds: [7000, 9000], dir: 'lower',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Open work orders are at a healthy level — maintenance operations appear well-staffed and responsive.',
+            'Open service requests are elevated. Check for backlogs at specific properties or staffing gaps.',
+            'Service request volume is high. Investigate root causes — aging assets, staffing shortages, or recurring issue types.'
+        ]
+    },
+    avg_turn_time: {
+        thresholds: [10, 14], dir: 'lower',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Average turn time is 10 days or less — units are being turned and re-leased quickly.',
+            'Turn time is 10–14 days. Review vendor scheduling and make-ready processes for improvement.',
+            'Turn time exceeds 14 days. Slow turns directly impact revenue — evaluate maintenance workflows and vendor capacity.'
+        ]
+    },
+    delinquency: {
+        thresholds: [2, 5], dir: 'lower',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Delinquency is 2% or less — collections performance is strong across the portfolio.',
+            'Delinquency is between 2–5%. Monitor aging balances and ensure consistent follow-up on past-due accounts.',
+            'Delinquency exceeds 5%. Review collections procedures and consider targeted outreach to high-balance residents.'
+        ]
+    },
+    executed_rent_yoy: {
+        thresholds: [0, -2], dir: 'higher',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Executed rents are growing year-over-year — pricing power is healthy.',
+            'Executed rent growth is flat to slightly negative. Review market comps and pricing strategies.',
+            'Executed rents are declining more than 2% YoY. Investigate market conditions and consider concession adjustments.'
+        ]
+    },
+    in_place_rent_per_sqft: {
+        static: true,
+        labels: ['Benchmark Insight'],
+        colors: ['#0d766e'],
+        messages: [
+            'Compare in-place rent per sq ft across your portfolio and against local market benchmarks to identify properties with upside potential or pricing risk.'
+        ]
+    },
+    yoy_operating_revenue: {
+        thresholds: [0, -2], dir: 'higher',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Operating revenue is growing year-over-year — the portfolio is generating increasing income.',
+            'Revenue growth is flat to slightly negative. Evaluate rent growth, vacancy loss, and ancillary income.',
+            'Revenue is declining more than 2% YoY. Investigate occupancy, rent concessions, and loss-to-lease drivers.'
+        ]
+    },
+    yoy_expense: {
+        thresholds: [3, 5], dir: 'lower',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'Operating expense growth is below 3% — cost management is effective.',
+            'Expense growth is between 3–5%. Review line-item trends for controllable cost categories.',
+            'Expenses are growing more than 5% YoY. Identify top cost drivers and evaluate vendor contracts, staffing, and utilities.'
+        ]
+    },
+    noi_percent_revenue: {
+        thresholds: [55, 45], dir: 'higher',
+        labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
+        colors: ['#059669', '#D97706', '#DC2626'],
+        messages: [
+            'NOI margin is above 55% — the portfolio is operating efficiently with strong net income.',
+            'NOI margin is between 45–55%. Look for opportunities to grow revenue or reduce controllable expenses.',
+            'NOI margin is below 45%. Significant margin compression — conduct a detailed expense audit and revenue analysis.'
+        ]
+    }
+};
+
+function toggleKpiInsight(evt, key) {
+    evt.preventDefault();
+    evt.stopPropagation();
+
+    var pop = document.getElementById('kpi-insight-pop');
+    var btn = evt.currentTarget;
+
+    // Close if same popover is open
+    if (_insightOpen === key) {
+        pop.style.display = 'none';
+        btn.classList.remove('active');
+        _insightOpen = null;
+        return;
+    }
+
+    // Remove active class from any previously active button
+    var prev = document.querySelector('.kpi-insight-btn.active');
+    if (prev) prev.classList.remove('active');
+
+    var cfg = _insightConfig[key];
+    if (!cfg) return;
+
+    var level = 0; // 0=strong/static, 1=watch, 2=improve
+
+    if (!cfg.static) {
+        // Find the card's .value text
+        var card = btn.closest('.card.kpi');
+        var valEl = card ? card.querySelector('.value') : null;
+        var raw = valEl ? valEl.textContent.trim() : '';
+        var num = _parseKpiVal(raw);
+
+        if (!isNaN(num)) {
+            if (cfg.dir === 'higher') {
+                if (num >= cfg.thresholds[0]) level = 0;
+                else if (num >= cfg.thresholds[1]) level = 1;
+                else level = 2;
+            } else {
+                if (num <= cfg.thresholds[0]) level = 0;
+                else if (num <= cfg.thresholds[1]) level = 1;
+                else level = 2;
+            }
+        }
+    }
+
+    // Populate popover
+    pop.querySelector('.insight-dot').style.background = cfg.colors[level];
+    pop.querySelector('.insight-level').textContent = cfg.labels[level];
+    pop.querySelector('.insight-body').textContent = cfg.messages[level];
+
+    // Position above the button
+    var rect = btn.getBoundingClientRect();
+    var popW = 300;
+    var left = rect.left + rect.width / 2 - popW / 2;
+    var top = rect.top - 10;
+
+    // Keep within viewport
+    if (left < 8) left = 8;
+    if (left + popW > window.innerWidth - 8) left = window.innerWidth - popW - 8;
+
+    pop.style.left = left + 'px';
+    pop.style.top = 'auto';
+    pop.style.display = 'block';
+
+    // Measure popover height, then position above button
+    var popH = pop.offsetHeight;
+    top = rect.top - popH - 8;
+    if (top < 8) {
+        // Not enough room above, show below
+        top = rect.bottom + 8;
+    }
+    pop.style.top = top + 'px';
+
+    btn.classList.add('active');
+    _insightOpen = key;
+}
+
+// Close popover on outside click
+document.addEventListener('click', function(e) {
+    if (_insightOpen && !e.target.closest('#kpi-insight-pop') && !e.target.closest('.kpi-insight-btn')) {
+        document.getElementById('kpi-insight-pop').style.display = 'none';
+        var prev = document.querySelector('.kpi-insight-btn.active');
+        if (prev) prev.classList.remove('active');
+        _insightOpen = null;
+    }
+});
+</script>
+
 <!-- ── Property Snapshot Modal ── -->
 <div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
     <div class="snap-content">
@@ -4230,189 +4464,6 @@ window.addEventListener('pageshow', function() { _snapshotData = null; });
 document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && _snapModalOpen) closePropertySnapshot();
 });
-</script>
-
-<!-- ── KPI Insight Popover ── -->
-<div id="kpi-insight-pop">
-    <div class="insight-hdr">
-        <span class="insight-dot"></span>
-        <span class="insight-level"></span>
-    </div>
-    <div class="insight-body"></div>
-</div>
-
-<script>
-// ── KPI Insight logic ──
-var _insightOpenBtn = null;
-
-function _parseKpiVal(text) {
-    if (!text) return NaN;
-    var clean = text.replace(/[$,%\s]/g, '').replace(/,/g, '');
-    return parseFloat(clean);
-}
-
-var _insightConfig = {
-    occupancy: {
-        dir: 'higher', good: 95, warn: 93,
-        strong: 'Occupancy at or above 95% is excellent. Strong resident retention and leasing velocity are keeping units filled across the portfolio.',
-        watch: 'Occupancy between 93-95% is slightly below the industry benchmark. Review leasing pipeline speed, renewal offer timing, and marketing spend to close the gap.',
-        improve: 'Occupancy below 93% signals a leasing challenge. Consider competitive pricing adjustments, targeted concessions, or increased marketing to drive demand.'
-    },
-    exposure: {
-        dir: 'lower', good: 5, warn: 7,
-        strong: 'Exposure under 5% means the leasing team is effectively pre-leasing upcoming vacancies. Proactive outreach to NTV residents is keeping future vacancy low.',
-        watch: 'Exposure between 5-7% is manageable but bears watching. Accelerate pre-leasing efforts on upcoming move-outs and prioritize vacant-not-leased units.',
-        improve: 'Exposure above 7% signals leasing urgency. Prioritize vacant-not-leased and NTV-not-leased units, and consider pricing or concession adjustments to drive traffic.'
-    },
-    renewal_conversion: {
-        dir: 'higher', good: 55, warn: 45,
-        strong: 'More than half of expiring leases are renewing, indicating solid retention. Residents are choosing to stay, which reduces turnover costs.',
-        watch: 'Renewal conversion between 45-55% is moderate. Review renewal offer timing, pricing competitiveness, and resident satisfaction to improve retention.',
-        improve: 'Conversion below 45% means more residents are leaving than staying. Evaluate renewal incentives, resident engagement programs, and renewal offer lead times.'
-    },
-    trade_out: {
-        dir: 'static',
-        strong: 'Trade out analysis compares renewal lease rents to new lease rents. A positive trade-out means new leases are priced higher than renewals, indicating strong market demand. Click through for the detailed breakdown.',
-        watch: '', improve: ''
-    },
-    service_requests: {
-        dir: 'lower', good: 7000, warn: 9000,
-        strong: 'Open work order volume is well-managed. The maintenance team is keeping up with demand and resolving issues efficiently.',
-        watch: 'Open work orders are elevated. Review vendor capacity, parts availability, and technician scheduling to prevent backlogs from growing.',
-        improve: 'High volume of open work orders may indicate deferred maintenance, staffing gaps, or vendor bottlenecks. Prioritize aging tickets and consider additional resources.'
-    },
-    avg_turn_time: {
-        dir: 'lower', good: 10, warn: 14,
-        strong: 'Units are turned in 10 days or less. The maintenance team is efficiently preparing units for new residents, minimizing vacancy loss.',
-        watch: 'Turn time between 10-14 days is acceptable but look for bottlenecks. Review the make-ready process, vendor scheduling, and scope consistency.',
-        improve: 'Turn time above 14 days is adding to vacancy loss. Review vendor scheduling, scope consistency, parts inventory, and consider pre-staging make-ready work.'
-    },
-    delinquency: {
-        dir: 'lower', good: 2, warn: 5,
-        strong: 'Delinquency under 2% reflects healthy collections and timely rent payments. Keep up proactive payment reminders and resident outreach.',
-        watch: 'Delinquency between 2-5% requires attention. Tighten collections follow-up cadence, enforce payment plan agreements, and review resident communication.',
-        improve: 'Delinquency above 5% is elevated. Prioritize collections outreach on the oldest balances, consider structured payment plans, and review screening criteria for new applicants.'
-    },
-    executed_rent_yoy: {
-        dir: 'higher', good: 0, warn: -2,
-        strong: 'Executed rents are growing year over year. The pricing strategy is effectively capturing market demand and maintaining revenue growth.',
-        watch: 'Rent growth is flat to slightly negative. Review market comps, concession levels, and whether pricing is aligned with local demand.',
-        improve: 'Executed rents are declining over 2% year over year. Assess market positioning, reduce unnecessary concessions, and review competitive pricing.'
-    },
-    in_place_rent_per_sqft: {
-        dir: 'static',
-        strong: 'In-place rent per square foot reflects the current average across occupied units. Track this metric over time and compare against local market comps to ensure rents remain competitive.',
-        watch: '', improve: ''
-    },
-    yoy_operating_revenue: {
-        dir: 'higher', good: 0, warn: -2,
-        strong: 'Total operating revenue is growing year over year. Top-line performance is healthy, driven by rental income and ancillary fees.',
-        watch: 'Revenue is flat to slightly declining. Review occupancy trends, rental rate growth, and other income sources (fees, parking, amenities) for improvement opportunities.',
-        improve: 'Revenue declining over 2% year over year warrants investigation. Check for occupancy loss, excessive concessions, and declining fee income.'
-    },
-    yoy_expense: {
-        dir: 'lower', good: 3, warn: 5,
-        strong: 'Expense growth under 3% is well-controlled. Cost management practices are effective and operational efficiency is strong.',
-        watch: 'Expense growth between 3-5% is moderate. Review controllable line items like R&M, contract services, and utilities for savings opportunities.',
-        improve: 'Expense growth above 5% is outpacing typical benchmarks. Deep-dive into R&M, insurance, utilities, payroll, and contract services to identify and address cost drivers.'
-    },
-    noi_percent_revenue: {
-        dir: 'higher', good: 55, warn: 45,
-        strong: 'NOI margin above 55% indicates efficient operations. Revenue is well above operating expenses, leaving strong net income before debt service.',
-        watch: 'NOI margin between 45-55% is typical for multifamily but has room for improvement. Look for expense reductions or revenue enhancements to widen the margin.',
-        improve: 'NOI margin below 45% suggests tight margins. Focus on both revenue growth (occupancy, rents, fees) and expense management to improve operational efficiency.'
-    }
-};
-
-function toggleKpiInsight(evt, key) {
-    var btn = evt.currentTarget;
-    var pop = document.getElementById('kpi-insight-pop');
-
-    // If same button is open, close it
-    if (_insightOpenBtn === btn) {
-        _closeInsight();
-        return;
-    }
-
-    // Close any open popover first
-    if (_insightOpenBtn) _closeInsight();
-
-    var cfg = _insightConfig[key];
-    if (!cfg) return;
-
-    // Determine the insight level
-    var level, color, title, body;
-    if (cfg.dir === 'static') {
-        level = 'info'; color = '#2E86C1'; title = 'Insight';
-        body = cfg.strong;
-    } else {
-        // Parse value from the card's .value element
-        var card = btn.closest('.card.kpi');
-        var valEl = card ? card.querySelector('.value') : null;
-        var val = valEl ? _parseKpiVal(valEl.textContent) : NaN;
-
-        if (isNaN(val)) {
-            level = 'info'; color = '#64748B'; title = 'No Data';
-            body = 'Unable to determine performance level. The value may not be available for the selected period.';
-        } else if (cfg.dir === 'higher') {
-            if (val >= cfg.good) { level = 'strong'; color = '#059669'; title = 'Strong Performance'; body = cfg.strong; }
-            else if (val >= cfg.warn) { level = 'watch'; color = '#D97706'; title = 'Monitor Closely'; body = cfg.watch; }
-            else { level = 'improve'; color = '#DC2626'; title = 'Opportunity to Improve'; body = cfg.improve; }
-        } else { // lower is better
-            if (val <= cfg.good) { level = 'strong'; color = '#059669'; title = 'Strong Performance'; body = cfg.strong; }
-            else if (val <= cfg.warn) { level = 'watch'; color = '#D97706'; title = 'Monitor Closely'; body = cfg.watch; }
-            else { level = 'improve'; color = '#DC2626'; title = 'Opportunity to Improve'; body = cfg.improve; }
-        }
-    }
-
-    // Populate popover
-    pop.querySelector('.insight-dot').style.background = color;
-    pop.querySelector('.insight-level').textContent = title;
-    pop.querySelector('.insight-body').textContent = body;
-
-    // Position popover above the button
-    var rect = btn.getBoundingClientRect();
-    var popW = 300;
-    var left = rect.left + rect.width / 2 - popW / 2;
-    // Keep within viewport
-    if (left < 8) left = 8;
-    if (left + popW > window.innerWidth - 8) left = window.innerWidth - popW - 8;
-    var top = rect.top - 8;
-    pop.style.left = left + 'px';
-    pop.style.display = 'block';
-    // Measure popover height, then position above button
-    var popH = pop.offsetHeight;
-    top = rect.top - popH - 8;
-    if (top < 8) top = rect.bottom + 8; // flip below if not enough space above
-    pop.style.top = top + 'px';
-
-    btn.classList.add('active');
-    _insightOpenBtn = btn;
-}
-
-function _closeInsight() {
-    var pop = document.getElementById('kpi-insight-pop');
-    pop.style.display = 'none';
-    if (_insightOpenBtn) {
-        _insightOpenBtn.classList.remove('active');
-        _insightOpenBtn = null;
-    }
-}
-
-// Close popover when clicking outside
-document.addEventListener('click', function(e) {
-    if (_insightOpenBtn && !e.target.closest('#kpi-insight-pop') && !e.target.closest('.kpi-insight-btn')) {
-        _closeInsight();
-    }
-});
-// Close on Escape
-document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && _insightOpenBtn) _closeInsight();
-});
-// Close on scroll (popover is fixed-position)
-window.addEventListener('scroll', function() {
-    if (_insightOpenBtn) _closeInsight();
-}, true);
 </script>
 
 <script>

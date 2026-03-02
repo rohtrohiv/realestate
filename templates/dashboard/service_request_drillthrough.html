@@ -7,6 +7,10 @@
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
 {% block extra_drillthrough_styles %}
+/* Metric cards — teal left accent with pastel hover */
+.metric-card { border-left: 3px solid #0d766e !important; }
+.metric-card:hover { background: color-mix(in srgb, #0d766e 10%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.15) !important; }
+
 /* Metric card icon layout */
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -127,25 +131,75 @@ section.charts-grid .chart-card {
 .kpi-watch   { color: #D97706; }
 .kpi-alert   { color: #DC2626; }
 
-/* YoY tooltip showing current vs prior values */
-.yoy-tip-wrap { position:relative; display:inline-block; cursor:help; }
-.yoy-tip {
-  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
-  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
-  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
-  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
-  white-space:nowrap; pointer-events:none;
-  opacity:0; transition:opacity .18s;
+
+/* ── House-icon property snapshot button ── */
+.metric-card .kpi-card-top { position: relative; }
+.sr-icon-col {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
 }
-.yoy-tip-wrap:hover .yoy-tip { opacity:1; }
+.sr-prop-btn {
+  background: none; border: 1px solid #E2E8F0; border-radius: 50%;
+  width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: #94A3B8; transition: all .2s; padding: 0;
+}
+.sr-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+
+/* ── Property snapshot modal ── */
+#sr-snap-modal {
+  display:none; position:fixed; inset:0; z-index:2000;
+  background:rgba(15,23,42,.45); align-items:center; justify-content:center;
+}
+#sr-snap-modal.open { display:flex; }
+.sr-snap-box {
+  background:#fff; border-radius:14px; width:440px; max-height:82vh;
+  box-shadow:0 20px 60px rgba(0,0,0,.28); display:flex; flex-direction:column; overflow:hidden;
+}
+.sr-snap-hdr {
+  padding:18px 22px 14px; border-bottom:1px solid #E5E7EB;
+  display:flex; align-items:center; justify-content:space-between;
+}
+.sr-snap-hdr h3 { margin:0; font-size:16px; font-weight:700; color:#0F172A; }
+.sr-snap-close {
+  background:none; border:none; font-size:22px; cursor:pointer; color:#94A3B8;
+  line-height:1; padding:0 2px;
+}
+.sr-snap-close:hover { color:#0F172A; }
+.sr-snap-toolbar {
+  padding:10px 22px; display:flex; gap:8px; align-items:center; border-bottom:1px solid #F1F5F9;
+}
+.sr-snap-search {
+  flex:1; padding:7px 12px; border:1px solid #E2E8F0; border-radius:8px;
+  font-size:13px; outline:none; font-family:inherit;
+}
+.sr-snap-search:focus { border-color:#0d766e; }
+.sr-snap-sort {
+  padding:7px 10px; border:1px solid #E2E8F0; border-radius:8px;
+  font-size:12px; cursor:pointer; background:#F8FAFC; font-family:inherit;
+}
+.sr-snap-list { overflow-y:auto; padding:6px 0; flex:1; }
+.sr-snap-row {
+  display:flex; justify-content:space-between; align-items:center;
+  padding:9px 22px; font-size:13px; border-bottom:1px solid #F8FAFC; gap:12px;
+}
+.sr-snap-row:hover { background:#F8FAFC; }
+.sr-snap-row.top3 { background:#f0fdfa; }
+.sr-snap-row .prop-name {
+  flex:1; color:#334155; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.sr-snap-row .prop-val { font-weight:600; color:#0F172A; white-space:nowrap; }
 {% endblock %}
 
 {% block metric_cards %}
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Total # of Requests</span>
-    <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+    <div class="sr-icon-col">
+      <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+      </div>
+      <button class="sr-prop-btn" onclick="openSrSnapshot('total_requests')" title="View by property">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
     </div>
   </div>
   <strong>{{ metrics.total_requests|floatformat:0|default:'0' }}</strong>
@@ -162,8 +216,13 @@ section.charts-grid .chart-card {
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Completed %</span>
-    <div class="kpi-icon-plain" data-tip="The percentage of service requests that have been completed with a recorded completion date, indicating the overall resolution rate.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    <div class="sr-icon-col">
+      <div class="kpi-icon-plain" data-tip="The percentage of service requests that have been completed with a recorded completion date, indicating the overall resolution rate.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+      </div>
+      <button class="sr-prop-btn" onclick="openSrSnapshot('completed_pct')" title="View by property">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
     </div>
   </div>
   <strong>{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
@@ -183,8 +242,13 @@ section.charts-grid .chart-card {
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>Avg Time Spent (Days)</span>
-    <div class="kpi-icon-plain" data-tip="The average number of days taken to resolve service requests, from creation to completion. Lower values indicate faster resolution times.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    <div class="sr-icon-col">
+      <div class="kpi-icon-plain" data-tip="The average number of days taken to resolve service requests, from creation to completion. Lower values indicate faster resolution times.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+      <button class="sr-prop-btn" onclick="openSrSnapshot('avg_time')" title="View by property">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
     </div>
   </div>
   <strong>{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
@@ -204,8 +268,13 @@ section.charts-grid .chart-card {
 <article class="metric-card">
   <div class="kpi-card-top">
     <span>% Completed Mobile</span>
-    <div class="kpi-icon-plain" data-tip="The percentage of service requests completed via the Facilities Plus mobile app, reflecting the team's adoption of mobile-first maintenance workflows.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+    <div class="sr-icon-col">
+      <div class="kpi-icon-plain" data-tip="The percentage of service requests completed via the Facilities Plus mobile app, reflecting the team's adoption of mobile-first maintenance workflows.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/><line x1="7" y1="5" x2="17" y2="5"/><line x1="7" y1="17" x2="17" y2="17"/></svg>
+      </div>
+      <button class="sr-prop-btn" onclick="openSrSnapshot('mobile_pct')" title="View by property">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
     </div>
   </div>
   <strong>{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
@@ -330,4 +399,111 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 {% endif %}
+
+<!-- Property Snapshot Modal -->
+<div id="sr-snap-modal" onclick="if(event.target===this)closeSrSnapshot()">
+  <div class="sr-snap-box">
+    <div class="sr-snap-hdr">
+      <h3 id="sr-snap-title">Properties</h3>
+      <button class="sr-snap-close" onclick="closeSrSnapshot()">&times;</button>
+    </div>
+    <div class="sr-snap-toolbar">
+      <input class="sr-snap-search" type="text" placeholder="Search properties…" oninput="filterSrSnapshot(this.value)">
+      <select class="sr-snap-sort" onchange="sortSrSnapshot(this.value)">
+        <option value="value_desc">Value ↓</option>
+        <option value="value_asc">Value ↑</option>
+        <option value="name_asc">Name A-Z</option>
+        <option value="name_desc">Name Z-A</option>
+      </select>
+    </div>
+    <div class="sr-snap-list" id="sr-snap-list"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var _snapData = [];
+  try { _snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  var _activeMetric = '';
+  var _sortMode = 'value_desc';
+  var _searchTerm = '';
+
+  var _titles = {
+    total_requests: 'Total Requests by Property',
+    completed_pct:  'Completed % by Property',
+    avg_time:       'Avg Time Spent (Days) by Property',
+    mobile_pct:     '% Completed Mobile by Property'
+  };
+
+  function _getVal(item, metric) {
+    if (metric === 'total_requests') return item.total_requests || 0;
+    if (metric === 'completed_pct')  return item.completed_pct || 0;
+    if (metric === 'avg_time')       return item.avg_time || 0;
+    if (metric === 'mobile_pct')     return item.mobile_pct || 0;
+    return 0;
+  }
+
+  function _fmtVal(v, metric) {
+    if (metric === 'total_requests') return v.toLocaleString();
+    if (metric === 'completed_pct')  return v.toFixed(1) + '%';
+    if (metric === 'avg_time')       return v.toFixed(2);
+    if (metric === 'mobile_pct')     return v.toFixed(1) + '%';
+    return String(v);
+  }
+
+  function _render() {
+    var items = _snapData.map(function(d){ return {name: d.name, val: _getVal(d, _activeMetric)}; });
+    if (_searchTerm) {
+      var q = _searchTerm.toLowerCase();
+      items = items.filter(function(d){ return d.name.toLowerCase().indexOf(q) !== -1; });
+    }
+    if (_sortMode === 'value_desc')    items.sort(function(a,b){ return b.val - a.val; });
+    else if (_sortMode === 'value_asc') items.sort(function(a,b){ return a.val - b.val; });
+    else if (_sortMode === 'name_asc')  items.sort(function(a,b){ return a.name.localeCompare(b.name); });
+    else if (_sortMode === 'name_desc') items.sort(function(a,b){ return b.name.localeCompare(a.name); });
+
+    // Top 3 by value (descending)
+    var sorted = items.slice().sort(function(a,b){ return b.val - a.val; });
+    var top3 = {};
+    for (var i = 0; i < Math.min(3, sorted.length); i++) top3[sorted[i].name] = true;
+
+    var html = '';
+    for (var j = 0; j < items.length; j++) {
+      var cls = top3[items[j].name] ? ' top3' : '';
+      html += '<div class="sr-snap-row' + cls + '">'
+            + '<span class="prop-name">' + items[j].name + '</span>'
+            + '<span class="prop-val">' + _fmtVal(items[j].val, _activeMetric) + '</span>'
+            + '</div>';
+    }
+    document.getElementById('sr-snap-list').innerHTML = html;
+  }
+
+  window.openSrSnapshot = function(metric) {
+    _activeMetric = metric;
+    _searchTerm = '';
+    _sortMode = 'value_desc';
+    document.getElementById('sr-snap-title').textContent = _titles[metric] || 'Properties';
+    var search = document.querySelector('#sr-snap-modal .sr-snap-search');
+    if (search) search.value = '';
+    var sort = document.querySelector('#sr-snap-modal .sr-snap-sort');
+    if (sort) sort.value = 'value_desc';
+    _render();
+    document.getElementById('sr-snap-modal').classList.add('open');
+  };
+
+  window.closeSrSnapshot = function() {
+    document.getElementById('sr-snap-modal').classList.remove('open');
+  };
+
+  window.filterSrSnapshot = function(val) {
+    _searchTerm = val;
+    _render();
+  };
+
+  window.sortSrSnapshot = function(mode) {
+    _sortMode = mode;
+    _render();
+  };
+})();
+</script>
 {% endblock %}
