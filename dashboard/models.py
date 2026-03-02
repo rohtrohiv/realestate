@@ -507,7 +507,6 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	"""Unmanaged materialized view for unit occupancy drill-through data."""
 	# Primary identifier columns
 	property_name = models.TextField(blank=True, null=True)
-	property_number = models.IntegerField(blank=True, null=True)
 	unit = models.TextField(blank=True, null=True)
 	unit_identifier = models.TextField(blank=True, null=True)
 	onesite_id = models.TextField(blank=True, null=True)
@@ -538,7 +537,7 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	days_until_vacant = models.IntegerField(blank=True, null=True)
 	
 	# Financial
-	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='Market Rent')
 	lease_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	lease_term = models.IntegerField(blank=True, null=True)

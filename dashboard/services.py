@@ -512,8 +512,7 @@ class DashboardService:
         # When multiple months are selected, show aggregated monthly data instead of snapshots
         if period_mode == 'month' and has_multiple_periods:
             # Build aggregated monthly data from period_qs (all days in selected months)
-            from django.db.models import Avg, Max
-            from django.db.models.functions import ExtractYear, ExtractMonth
+            # Note: Avg, Max, Sum, Q, F already imported at module level (line 9)
             import calendar as month_calendar
             
             # Group by property and month, then aggregate
@@ -643,12 +642,12 @@ class DashboardService:
                 mr_agg = (
                     TotalUnitOccupancyDrillThrough.objects
                     .filter(market_rent__isnull=False)
-                    .values('property_number')
+                    .values('property_name')
                     .annotate(avg_market_rent=Avg('market_rent'))
                 )
                 market_rent_map = {
-                    r['property_number']: round(float(r['avg_market_rent']))
-                    for r in mr_agg if r['avg_market_rent'] is not None
+                    r['property_name']: round(float(r['avg_market_rent']))
+                    for r in mr_agg if r['avg_market_rent'] is not None and r['property_name']
                 }
                 print(f'[MARKET_RENT_MAP] entries={len(market_rent_map)}, sample={list(market_rent_map.items())[:3]}')
             except Exception as _mre:
@@ -789,7 +788,7 @@ class DashboardService:
                     'period_label': r.get('period_label'),
                     'occupancy_pct': (r.get('occupancy_pct') if r.get('occupancy_pct') is not None else r.get('percentage_occupacy')),
                     'effective_rent': _round_currency(r.get('effective_rent')),
-                    'market_rent': _round_currency(r.get('market_rent')) or market_rent_map.get(r.get('property_number')),
+                    'market_rent': _round_currency(r.get('market_rent')) or market_rent_map.get(r.get('property_name')),
                     'total_move_ins': r.get('total_move_ins') or 0,
                     # prefer aggregated move-out totals from the moveout reasons table when available
                     'total_move_outs': (mo_map.get(r.get('property_number')) if mo_map.get(r.get('property_number')) is not None else (r.get('total_move_outs') or 0)),
