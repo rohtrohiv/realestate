@@ -122,6 +122,24 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 		db_table = '"web_ai"."olympus_lease_kpis_trend_monthly"'
 
 
+class FactLeaseExpirationRenewal(models.Model):
+	"""Unmanaged model for analytics.fact_lease_expiration_renewal.
+
+	Lease expiration/renewal decisions used for the renewal conversion KPI.
+	Each row represents a lease with a decision (Renewed, Vacating, MTM, etc.).
+	"""
+	lease_exp_re_id = models.IntegerField(primary_key=True)
+	site_id_property_unit_number = models.CharField(max_length=255, blank=True, null=True)
+	decision = models.CharField(max_length=100, blank=True, null=True)
+	lease_end_date = models.DateField(blank=True, null=True)
+	import_type = models.CharField(max_length=50, blank=True, null=True)
+	insert_date = models.DateTimeField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"analytics"."fact_lease_expiration_renewal"'
+
+
 class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
 	"""Unmanaged mapping for the move-out reasons monthly table.
 
@@ -489,7 +507,6 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	"""Unmanaged materialized view for unit occupancy drill-through data."""
 	# Primary identifier columns
 	property_name = models.TextField(blank=True, null=True)
-	property_number = models.IntegerField(blank=True, null=True)
 	unit = models.TextField(blank=True, null=True)
 	unit_identifier = models.TextField(blank=True, null=True)
 	onesite_id = models.TextField(blank=True, null=True)
@@ -520,7 +537,7 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	days_until_vacant = models.IntegerField(blank=True, null=True)
 	
 	# Financial
-	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='Market Rent')
 	lease_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	lease_term = models.IntegerField(blank=True, null=True)
@@ -931,3 +948,28 @@ class Demographics(models.Model):
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."demographics"'
+
+
+class RenewalTrackingOverride(models.Model):
+	"""User-editable override data for renewal tracking drillthrough rows.
+	Keyed by site_id_property_unit_number + lease_expiration."""
+	site_id_property_unit_number = models.CharField(max_length=50)
+	lease_expiration = models.DateField()
+	override_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	override_pct_increase = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+	contact_1 = models.TextField(blank=True, default='')
+	contact_2 = models.TextField(blank=True, default='')
+	contact_3 = models.TextField(blank=True, default='')
+	contact_4 = models.TextField(blank=True, default='')
+	actual_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	term_chosen = models.CharField(max_length=20, blank=True, default='')
+	concession = models.TextField(blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	renewal_decision = models.CharField(max_length=20, blank=True, default='')
+	agent_assigned = models.CharField(max_length=100, blank=True, default='')
+	updated_by = models.CharField(max_length=150, blank=True, default='')
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		db_table = 'renewal_tracking_override'
+		unique_together = ('site_id_property_unit_number', 'lease_expiration')

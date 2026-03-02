@@ -6360,6 +6360,24 @@ function renderServiceRequestsChartInModal(customData = null) {
     });
 }
 
+// ========== Renewal Conversion CSV Download ==========
+function downloadRenewalConversionCSV() {
+    try {
+        var params = new URLSearchParams(window.location.search);
+        var exportParams = new URLSearchParams();
+        ['investor', 'regional_manager', 'community', 'period_mode', 'period_month', 'period_quarter', 'period_year'].forEach(function(key) {
+            params.getAll(key).forEach(function(v) { if(v) exportParams.append(key, v); });
+        });
+        var qs = exportParams.toString();
+        var url = '/renewal-conversion/export/' + (qs ? '?' + qs : '');
+        console.log('[RENEWAL_EXPORT] Downloading:', url);
+        window.open(url, '_blank');
+    } catch(e) {
+        console.error('[RENEWAL_EXPORT] Error:', e);
+        alert('Failed to download: ' + e.message);
+    }
+}
+
 // ========== Renewal Conversion Modal Functions ==========
 
 let renewalConversionModalChart = null;
