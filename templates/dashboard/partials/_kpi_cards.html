@@ -69,9 +69,6 @@
     </div>
     <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'renewal_conversion');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
     {% endif %}
-    <div class="kpi-status" style="font-size:12px;color:#0B3A3F;font-weight:500;">
-      {{ kpi.renewal_renewed_count|default:"0" }} Renewals / {{ kpi.renewal_expirations_count|default:"0" }} Expirations
-    </div>
   </a>
 
   <!-- ── Trade Out Analysis ── -->
@@ -153,6 +150,11 @@
       </div>
     </div>
     <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
+    {% if kpi.delinquency_yoy_show %}
+    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.delinquency_yoy_up %}#DC2626{% else %}#059669{% endif %};">
+      {% if kpi.delinquency_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.delinquency_yoy_pct }}% vs prior year
+    </div>
+    {% endif %}
     <div class="kpi-status">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.delinquency > 2 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
       {% if kpi.delinquency > 5 %}Above threshold{% elif kpi.delinquency > 2 %}Watch{% else %}Healthy{% endif %}

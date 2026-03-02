@@ -13393,7 +13393,52 @@ def dashboard(request):
 			print(f"del_den (count): {del_den}")
 			print(f"Result (del_num/del_den) * 100: {kpi_overrides['delinquency']}")
 			print(f"{'*'*60}\n")
-		
+
+		# ── Delinquency YoY (prior year comparison) ──
+		if del_den and 'delinquency' in kpi_overrides:
+			try:
+				from django.db.models import Q as _DelQ
+				_del_py_q = _DelQ()
+				if sel_mode == 'month' and selected_months:
+					for pm in selected_months:
+						_mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+						if _mm:
+							try:
+								_mon = list(_calendar.month_abbr).index(_mm.group(1))
+								_del_py_q |= _DelQ(enddateofmonth__month=_mon, enddateofmonth__year=int(_mm.group(2)) - 1)
+							except Exception:
+								pass
+				elif sel_mode == 'quarter' and selected_quarters:
+					for pq in selected_quarters:
+						_parts = re.split('[-_]', pq)
+						try:
+							_qn = int(re.sub('[^0-9]', '', _parts[0].upper()))
+							_yr = int(_parts[-1])
+							for _m in range((_qn - 1) * 3 + 1, (_qn - 1) * 3 + 4):
+								_del_py_q |= _DelQ(enddateofmonth__month=_m, enddateofmonth__year=_yr - 1)
+						except Exception:
+							pass
+				elif sel_mode == 'year' and selected_years:
+					for _yr in selected_years:
+						if _yr and _yr != 'all' and str(_yr).isdigit():
+							_del_py_q |= _DelQ(enddateofmonth__year=int(_yr) - 1)
+				if _del_py_q:
+					_del_py_agg = renewals_chart_qs.filter(_del_py_q).aggregate(
+						_dsum=Sum('delinquency'), _dcnt=Count('property_number')
+					)
+					_py_dsum = _del_py_agg.get('_dsum')
+					_py_dcnt = _del_py_agg.get('_dcnt') or 0
+					if _py_dsum is not None and _py_dcnt > 0:
+						_py_del = round(float(_py_dsum) / _py_dcnt * 100, 3)
+						_cy_del = kpi_overrides['delinquency']
+						_del_diff = round(_cy_del - _py_del, 1)
+						kpi_overrides['delinquency_yoy_pct'] = abs(_del_diff)
+						kpi_overrides['delinquency_yoy_up'] = _del_diff >= 0
+						kpi_overrides['delinquency_yoy_show'] = True
+						print(f'[DELINQ_YOY] py={_py_del}%, cy={_cy_del}%, diff={_del_diff}pp')
+			except Exception as _del_yoy_exc:
+				print(f'[DELINQ_YOY] failed: {_del_yoy_exc}')
+
 		# Calculate avg_turn_time from OlympusLeaseKpisTrendMonthly aggregated data
 		if turn_den:
 			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
