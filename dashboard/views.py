@@ -13333,8 +13333,8 @@ def dashboard(request):
 					'datasets': [
 						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
 						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
-						{'label': 'Rent Renewal Increase Percentage', 'type': 'line', 'data': _r_pct, 'borderColor': '#22C55E', 'backgroundColor': 'transparent', 'pointBackgroundColor': '#22C55E', 'borderWidth': 2, 'pointRadius': 4, 'tension': 0.3, 'yAxisID': 'y1'},
-						{'label': 'Renewal Conversion %', 'type': 'line', 'data': _r_conv, 'borderColor': '#F59E0B', 'backgroundColor': 'transparent', 'pointBackgroundColor': '#F59E0B', 'borderWidth': 2, 'pointRadius': 4, 'tension': 0.3, 'yAxisID': 'y1'},
+						{'label': 'Rent Renewal Increase Percentage', 'type': 'bar', 'data': _r_pct, 'backgroundColor': '#22C55E', 'borderColor': '#22C55E', 'borderWidth': 1, 'yAxisID': 'y1'},
+						{'label': 'Renewal Conversion %', 'type': 'bar', 'data': _r_conv, 'backgroundColor': '#F59E0B', 'borderColor': '#F59E0B', 'borderWidth': 1, 'yAxisID': 'y1'},
 					]
 				}
 		except Exception:
@@ -15580,25 +15580,24 @@ def renewal_tracking_drillthrough(request):
 		renewed_count = rate_row[1] or 0
 		renewal_rate = round(renewed_count / rate_row[0] * 100, 1) if rate_row[0] else 0
 
-		# Full-year expirations (same property filters, but Jan 1 – Dec 31 of expiry_start year)
+		# Full-year expirations from fact_lease (captures all historical + future expirations,
+		# unlike ROAR which only has the current snapshot and misses already-expired units).
 		_exp_start = filters.get('expiry_start', '')
 		_yr = _exp_start[:4] if _exp_start else str(date.today().year)
 		yr_start = f'{_yr}-01-01'
 		yr_end = f'{_yr}-12-31'
-		# Build property-only WHERE (no date or decision filters)
-		yr_where_parts = []
-		yr_params = []
+		yr_fact_sql = """
+			SELECT COUNT(*)
+			FROM analytics.fact_lease_expiration_renewal ler
+			WHERE ler.import_type = 'Current'
+			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
+		"""
+		yr_params = [yr_start, yr_end]
 		if prop_nums:
-			ph = ','.join(['%s'] * len(prop_nums))
-			yr_where_parts.append(f"rp.property_number IN ({ph})")
-			yr_params.extend(prop_nums)
-		yr_where_parts.append('rp."Current_Lease_Expiration" >= %s')
-		yr_params.append(yr_start)
-		yr_where_parts.append('rp."Current_Lease_Expiration" <= %s')
-		yr_params.append(yr_end)
-		yr_where = ' AND '.join(yr_where_parts) if yr_where_parts else '1=1'
-		yr_sql = ROAR_CTE + f"SELECT COUNT(*) FROM roar_pivoted rp WHERE {yr_where}"
-		cur.execute(yr_sql, yr_params)
+			_ph = ','.join(['%s'] * len(set(prop_nums)))
+			yr_fact_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+			yr_params.extend(list(set(prop_nums)))
+		cur.execute(yr_fact_sql, yr_params)
 		full_year_expirations = cur.fetchone()[0] or 0
 		exp_pct_of_year = round(total_units / full_year_expirations * 100, 1) if full_year_expirations else 0
 
@@ -16005,136 +16004,246 @@ def renewal_tracking_drillthrough(request):
 	expiry_start_display = _fmt_date(filters.get('expiry_start', ''))
 	expiry_end_display = _fmt_date(filters.get('expiry_end', ''))
 
-	# ── Renewals Chart (prior year of selected period, filtered by properties) ──
-	# Uses raw SQL because the column "rent_renewal_increase_%" contains a literal %
-	# which psycopg3 misinterprets as a placeholder when using the ORM.
+	# ── Renewals Chart (chunked Trend / Forecast) ──
+	# Groups data into chunks matching the selected period length.
+	# E.g. if user selects 3 months (Mar-May 2026), Trend shows 4 × 3-month
+	# bars going 12 months back; Forecast shows 4 × 3-month bars going forward.
 	from dateutil.relativedelta import relativedelta
+	import calendar as _cal
 	_exp_s_raw = filters.get('expiry_start', '')
 	_exp_e_raw = filters.get('expiry_end', '')
-	# Default to current 3-month window if no filters
 	if _exp_s_raw and _exp_e_raw:
 		_sel_start_dt = _dt.strptime(_exp_s_raw, '%Y-%m-%d').date()
 		_sel_end_dt = _dt.strptime(_exp_e_raw, '%Y-%m-%d').date()
 	else:
 		_sel_start_dt = date.today().replace(day=1)
 		_sel_end_dt = (_sel_start_dt + relativedelta(months=3)) - timedelta(days=1)
-	# Prior year range
-	_chart_start = (_sel_start_dt - relativedelta(years=1)).replace(day=1)
-	_chart_end_dt = _sel_end_dt - relativedelta(years=1)
-	# Label for the chart subtitle (e.g. "Feb 2025 – Apr 2025")
-	import calendar as _cal
-	_chart_period_label = (
-		f"{_cal.month_abbr[_chart_start.month]} {_chart_start.year}"
-		f" \u2013 {_cal.month_abbr[_chart_end_dt.month]} {_chart_end_dt.year}"
-	)
-	_chart_sql = """
-		SELECT EXTRACT(YEAR FROM enddateofmonth)::int AS r_year,
-		       EXTRACT(MONTH FROM enddateofmonth)::int AS r_month,
-		       COALESCE(SUM(expirations), 0) AS expirations_sum,
-		       COALESCE(SUM(renewed), 0) AS renewed_sum,
-		       COALESCE(AVG("rent_renewal_increase_%%"), 0) AS rent_pct
-		FROM "web_ai"."olympus_lease_kpis_trend_monthly"
-		WHERE enddateofmonth >= %s AND enddateofmonth <= %s
-	"""
-	_chart_params = [_chart_start, _chart_end_dt]
+
+	_sel_start_m = _sel_start_dt.replace(day=1)
+	# Number of months in the selected period (the "chunk size")
+	_chunk_months = ((_sel_end_dt.year - _sel_start_m.year) * 12
+	                 + _sel_end_dt.month - _sel_start_m.month + 1)
+	_chunk_months = max(_chunk_months, 1)
+	_num_chunks = max(12 // _chunk_months, 1)  # how many chunks fit in 12 months
+
+	# Property filter clause for fact_lease-only queries (trend/historical)
+	_prop_clause_fact = ''
+	_prop_params_fact = []
 	if prop_nums:
 		_ph = ','.join(['%s'] * len(set(prop_nums)))
-		_chart_sql += f" AND property_number IN ({_ph})"
-		_chart_params.extend(list(set(prop_nums)))
-	_chart_sql += " GROUP BY r_year, r_month ORDER BY r_year, r_month"
-	_r_labels, _r_exp, _r_ren, _r_pct, _r_conv = [], [], [], [], []
-	with connection.cursor() as _chart_cur:
-		_chart_cur.execute(_chart_sql, _chart_params)
-		for row in _chart_cur.fetchall():
-			mon_abbr = _cal.month_abbr[row[1]]
-			yr_short = str(row[0])[2:]
-			_r_labels.append(f'{mon_abbr}-{yr_short}')
-			exp_val = row[2] or 0
-			ren_val = row[3] or 0
-			_r_exp.append(exp_val)
-			_r_ren.append(ren_val)
-			_r_pct.append(round(row[4] or 0, 1))
-			_r_conv.append(round(ren_val / exp_val * 100, 1) if exp_val else 0)
+		_prop_clause_fact = f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+		_prop_params_fact = list(set(prop_nums))
 
-	chart_renewals = {
-		'labels': _r_labels,
-		'datasets': [
-			{
-				'label': 'Expirations',
-				'type': 'bar',
-				'data': _r_exp,
-				'backgroundColor': '#2563EB',
-				'borderColor': '#2563EB',
-				'yAxisID': 'y',
-			},
-			{
-				'label': 'Renewed',
-				'type': 'bar',
-				'data': _r_ren,
-				'backgroundColor': '#A5B4FC',
-				'borderColor': '#A5B4FC',
-				'yAxisID': 'y',
-			},
-			{
-				'label': 'Rent Renewal Increase %',
-				'type': 'line',
-				'data': _r_pct,
-				'borderColor': '#22C55E',
-				'backgroundColor': 'transparent',
-				'pointBackgroundColor': '#22C55E',
-				'borderWidth': 2,
-				'pointRadius': 4,
-				'tension': 0.3,
-				'yAxisID': 'y1',
-			},
-			{
-				'label': 'Renewal Conversion %',
-				'type': 'line',
-				'data': _r_conv,
-				'borderColor': '#F59E0B',
-				'backgroundColor': 'transparent',
-				'pointBackgroundColor': '#F59E0B',
-				'borderWidth': 2,
-				'pointRadius': 4,
-				'tension': 0.3,
-				'yAxisID': 'y1',
-			},
-		],
-	}
+	# Property + floor_plan filter clauses for ROAR-based queries (forecast)
+	_roar_prop_clause = ''
+	_roar_prop_params = []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_roar_prop_clause += f" AND rp.property_number IN ({_ph})"
+		_roar_prop_params.extend(list(set(prop_nums)))
+	_floor_plan_list = filters.get('floor_plan', [])
+	if _floor_plan_list and _floor_plan_list[0]:
+		_ph = ','.join(['%s'] * len(_floor_plan_list))
+		_roar_prop_clause += f' AND rp."Floor_Plan" IN ({_ph})'
+		_roar_prop_params.extend(_floor_plan_list)
 
-	# ── YOY from KPI data (same source as chart) ──
-	# Uses raw SQL for the same psycopg3 "rent_renewal_increase_%" escaping reason.
+	def _build_chunk_label(start_d, end_d):
+		"""E.g. 'Mar-May 25' or 'Jun 25' for single month."""
+		if start_d.month == end_d.month and start_d.year == end_d.year:
+			return f"{_cal.month_abbr[start_d.month]} {str(start_d.year)[2:]}"
+		if start_d.year == end_d.year:
+			return f"{_cal.month_abbr[start_d.month]}-{_cal.month_abbr[end_d.month]} {str(start_d.year)[2:]}"
+		return f"{_cal.month_abbr[start_d.month]} {str(start_d.year)[2:]}-{_cal.month_abbr[end_d.month]} {str(end_d.year)[2:]}"
+
+	def _build_chunked_chart(direction):
+		"""Build chart data for 'trend' (backwards) or 'forecast' (forwards).
+
+		Forecast uses the ROAR snapshot (same as page metrics) so numbers match.
+		Trend uses fact_lease_expiration_renewal directly since the ROAR snapshot
+		only has the current state and cannot provide historical expirations.
+		"""
+		# Compute chunk boundaries
+		chunks = []  # list of (start_date, end_date)
+		if direction == 'trend':
+			# Going backwards from the month before selection
+			cursor = _sel_start_m - relativedelta(months=_chunk_months * _num_chunks)
+			for i in range(_num_chunks):
+				c_start = cursor + relativedelta(months=_chunk_months * i)
+				c_end = c_start + relativedelta(months=_chunk_months) - timedelta(days=1)
+				chunks.append((c_start, c_end))
+		else:
+			# Going forwards from selection start
+			for i in range(_num_chunks):
+				c_start = _sel_start_m + relativedelta(months=_chunk_months * i)
+				c_end = c_start + relativedelta(months=_chunk_months) - timedelta(days=1)
+				chunks.append((c_start, c_end))
+
+		if not chunks:
+			return {'labels': [], 'datasets': []}
+
+		# Query the full date range in one shot
+		full_start = chunks[0][0]
+		full_end = chunks[-1][1]
+
+		if direction == 'forecast':
+			# ── FORECAST: use ROAR snapshot + fact_lease join (matches page metrics) ──
+			_sql = ROAR_CTE + """
+				SELECT EXTRACT(YEAR FROM rp."Current_Lease_Expiration")::int AS r_year,
+				       EXTRACT(MONTH FROM rp."Current_Lease_Expiration")::int AS r_month,
+				       COUNT(*) AS expirations,
+				       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                     AND ler.actual_rent::numeric > 0
+				                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+				                     / ler.actual_rent::numeric * 100 END) AS sum_inc_pct,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                       AND ler.actual_rent::numeric > 0
+				                  THEN 1 END) AS cnt_inc_pct,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                THEN ler.new_rent::numeric - ler.actual_rent::numeric END) AS sum_inc_amt,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                  THEN 1 END) AS cnt_inc_amt
+				FROM roar_pivoted rp
+				LEFT JOIN analytics.fact_lease_expiration_renewal ler
+				    ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+				    AND ler.import_type = 'Current'
+				    AND ler.lease_end_date = rp."Current_Lease_Expiration"
+				WHERE rp."Current_Lease_Expiration" >= %s
+				  AND rp."Current_Lease_Expiration" <= %s
+			""" + _roar_prop_clause + """
+				GROUP BY r_year, r_month
+				ORDER BY r_year, r_month
+			"""
+			_params = [full_start, full_end] + _roar_prop_params
+		else:
+			# ── TREND: use fact_lease directly (historical data) ──
+			_sql = """
+				SELECT EXTRACT(YEAR FROM ler.lease_end_date)::int AS r_year,
+				       EXTRACT(MONTH FROM ler.lease_end_date)::int AS r_month,
+				       COUNT(*) AS expirations,
+				       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                     AND ler.actual_rent::numeric > 0
+				                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+				                     / ler.actual_rent::numeric * 100 END) AS sum_inc_pct,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                       AND ler.actual_rent::numeric > 0
+				                  THEN 1 END) AS cnt_inc_pct,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                THEN ler.new_rent::numeric - ler.actual_rent::numeric END) AS sum_inc_amt,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                  THEN 1 END) AS cnt_inc_amt
+				FROM analytics.fact_lease_expiration_renewal ler
+				WHERE ler.import_type = 'Current'
+				  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
+			""" + _prop_clause_fact + """
+				GROUP BY r_year, r_month
+				ORDER BY r_year, r_month
+			"""
+			_params = [full_start, full_end] + _prop_params_fact
+
+		# Fetch monthly data into dict
+		monthly = {}
+		with connection.cursor() as _cur:
+			_cur.execute(_sql, _params)
+			for row in _cur.fetchall():
+				monthly[(int(row[0]), int(row[1]))] = {
+					'exp': row[2] or 0,
+					'ren': row[3] or 0,
+					'sum_pct': float(row[4] or 0),
+					'cnt_pct': row[5] or 0,
+					'sum_amt': float(row[6] or 0),
+					'cnt_amt': row[7] or 0,
+				}
+
+		# Aggregate each chunk
+		labels, d_exp, d_ren, d_pct, d_conv, d_amt = [], [], [], [], [], []
+		for c_start, c_end in chunks:
+			labels.append(_build_chunk_label(c_start, c_end))
+			tot_exp, tot_ren = 0, 0
+			tot_sum_pct, tot_cnt_pct = 0.0, 0
+			tot_sum_amt, tot_cnt_amt = 0.0, 0
+			m = c_start
+			while m <= c_end:
+				d = monthly.get((m.year, m.month), {})
+				tot_exp += d.get('exp', 0)
+				tot_ren += d.get('ren', 0)
+				tot_sum_pct += d.get('sum_pct', 0)
+				tot_cnt_pct += d.get('cnt_pct', 0)
+				tot_sum_amt += d.get('sum_amt', 0)
+				tot_cnt_amt += d.get('cnt_amt', 0)
+				m += relativedelta(months=1)
+			d_exp.append(tot_exp)
+			d_ren.append(tot_ren)
+			d_pct.append(round(tot_sum_pct / tot_cnt_pct, 1) if tot_cnt_pct else 0)
+			d_conv.append(round(tot_ren / tot_exp * 100, 1) if tot_exp else 0)
+			d_amt.append(round(tot_sum_amt / tot_cnt_amt, 0) if tot_cnt_amt else 0)
+
+		period_label = (
+			f"{_cal.month_abbr[full_start.month]} {full_start.year}"
+			f" \u2013 {_cal.month_abbr[full_end.month]} {full_end.year}"
+		)
+		return {
+			'labels': labels,
+			'period_label': period_label,
+			'datasets': [
+				{'label': 'Expirations', 'type': 'bar', 'data': d_exp, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
+				{'label': 'Renewed', 'type': 'bar', 'data': d_ren, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
+				{'label': 'Rent Renewal Increase %', 'type': 'bar', 'data': d_pct, 'backgroundColor': '#22C55E', 'borderColor': '#22C55E', 'borderWidth': 1, 'yAxisID': 'y1'},
+				{'label': 'Renewal Conversion %', 'type': 'bar', 'data': d_conv, 'backgroundColor': '#F59E0B', 'borderColor': '#F59E0B', 'borderWidth': 1, 'yAxisID': 'y1'},
+				{'label': 'Rent Renewal Increase $', 'type': 'bar', 'data': d_amt, 'backgroundColor': '#EC4899', 'borderColor': '#EC4899', 'borderWidth': 1, 'yAxisID': 'y2'},
+			],
+		}
+
+	chart_trend = _build_chunked_chart('trend')
+	chart_forecast = _build_chunked_chart('forecast')
+	_chart_period_label = chart_trend.get('period_label', '')
+	_fc_period_label = chart_forecast.get('period_label', '')
+
+	# ── YOY comparison ──
+	# Current period: use already-computed ROAR metrics (matches page numbers).
+	# Prior year: use fact_lease (ROAR snapshot only has current state).
 	_exp_s = filters.get('expiry_start', '')
 	_exp_e = filters.get('expiry_end', '')
 	_kpi_yoy = {}
 	if _exp_s and _exp_e:
 		_sel_start = _dt.strptime(_exp_s, '%Y-%m-%d').date().replace(day=1)
 		_sel_end = _dt.strptime(_exp_e, '%Y-%m-%d').date()
-		_yoy_base_sql = """
-			SELECT COALESCE(SUM(expirations), 0),
-			       COALESCE(SUM(renewed), 0),
-			       COALESCE(AVG("rent_renewal_increase_%%"), 0)
-			FROM "web_ai"."olympus_lease_kpis_trend_monthly"
-			WHERE enddateofmonth >= %s AND enddateofmonth <= %s
+		# Current period from already-computed metrics
+		_cur_exp = metrics['total_expirations']
+		_cur_ren = metrics['renewed_count']
+		_cur_conv = metrics['renewal_rate']
+		_cur_pct = metrics['avg_increase_pct']
+		# Prior year from fact_lease
+		_py_start = _sel_start - relativedelta(years=1)
+		_py_end = _sel_end - relativedelta(years=1)
+		_py_fact_sql = """
+			SELECT COUNT(*) AS expirations,
+			       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+			       AVG(CASE WHEN ler.decision = 'Renewed'
+			                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+			                     AND ler.actual_rent::numeric > 0
+			                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+			                     / ler.actual_rent::numeric * 100 END) AS avg_inc_pct
+			FROM analytics.fact_lease_expiration_renewal ler
+			WHERE ler.import_type = 'Current'
+			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 		"""
-		_yoy_prop_clause = ''
-		_yoy_prop_params = []
+		_py_params = [_py_start, _py_end]
 		if prop_nums:
 			_ph = ','.join(['%s'] * len(set(prop_nums)))
-			_yoy_prop_clause = f" AND property_number IN ({_ph})"
-			_yoy_prop_params = list(set(prop_nums))
+			_py_fact_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+			_py_params.extend(list(set(prop_nums)))
 		with connection.cursor() as _yoy_cur:
-			# Current period
-			_yoy_cur.execute(_yoy_base_sql + _yoy_prop_clause, [_sel_start, _sel_end] + _yoy_prop_params)
-			_cur_row = _yoy_cur.fetchone()
-			_cur_exp = _cur_row[0] or 0
-			_cur_ren = _cur_row[1] or 0
-			_cur_conv = round(_cur_ren / _cur_exp * 100, 1) if _cur_exp else 0
-			_cur_pct = round(float(_cur_row[2] or 0), 1)
-			# Prior year
-			_py_start = _sel_start - relativedelta(years=1)
-			_py_end = _sel_end - relativedelta(years=1)
-			_yoy_cur.execute(_yoy_base_sql + _yoy_prop_clause, [_py_start, _py_end] + _yoy_prop_params)
+			_yoy_cur.execute(_py_fact_sql, _py_params)
 			_py_row = _yoy_cur.fetchone()
 			_py_exp = _py_row[0] or 0
 			_py_ren = _py_row[1] or 0
@@ -16170,8 +16279,10 @@ def renewal_tracking_drillthrough(request):
 		'decision_breakdown': decision_breakdown,
 		'today_display': _dt.now().strftime('%m/%d/%Y'),
 		'total_property_units': total_property_units,
-		'chart_renewals_json': json.dumps(chart_renewals),
-		'chart_period_label': _chart_period_label,
+		'chart_trend_json': json.dumps(chart_trend),
+		'chart_forecast_json': json.dumps(chart_forecast),
+		'chart_trend_period_label': _chart_period_label,
+		'chart_forecast_period_label': _fc_period_label,
 		'kpi_yoy': _kpi_yoy,
 	}
 	context = _apply_sso_context(context, request)

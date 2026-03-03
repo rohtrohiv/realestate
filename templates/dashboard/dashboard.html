@@ -6578,27 +6578,16 @@ function renderRenewalConversionChartInModal(customData = null) {
         renewalConversionModalChart.destroy();
     }
     
-    // Determine chart type based on number of data points
-    var dataLength = (chartData.data || []).length;
-    var chartType = dataLength === 1 ? 'bar' : 'line';
-    
     renewalConversionModalChart = new Chart(ctx, {
-        type: chartType,
+        type: 'bar',
         data: {
             labels: chartData.labels || [],
             datasets: [{
                 label: 'Renewal Conversion %',
                 data: chartData.data || [],
-                backgroundColor: chartType === 'bar' ? '#10B981' : 'rgba(16, 185, 129, 0.2)',
+                backgroundColor: '#10B981',
                 borderColor: '#10B981',
-                borderWidth: chartType === 'bar' ? 1 : 3,
-                fill: chartType === 'line',
-                tension: 0.4,
-                pointBackgroundColor: '#10B981',
-                pointBorderColor: '#fff',
-                pointBorderWidth: 2,
-                pointRadius: 5,
-                pointHoverRadius: 7
+                borderWidth: 1
             }]
         },
         options: {
