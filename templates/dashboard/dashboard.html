@@ -3035,7 +3035,7 @@ function closeUnitsChartModal() {
 // Initialize units modal period selector
 function initializeUnitsModalPeriodSelector() {
     // Initialize year selection with current years from server context
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     // eslint-disable-next-line
     var initialYear = '{{ selected_year|default:"" }}';
     
@@ -4710,7 +4710,7 @@ function openOccupancyChartModal(initialTab = 'occupancy') {
 // Initialize modal period selector with current page values
 function initializeModalPeriodSelector() {
     // Initialize year selection with current years from server context
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     // eslint-disable-next-line
     var initialYear = '{{ selected_year|default:"" }}';
     
@@ -5204,7 +5204,7 @@ function closeDelinquencyChartModal() {
 
 function initializeDelinquencyModalPeriodSelector() {
     // Initialize with current years from server context
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     // eslint-disable-next-line
     var initialYear = '{{ selected_year|default:"" }}';
     
@@ -5393,7 +5393,7 @@ function renderDelinquencyChartInModal(customData = null) {
     // Use provided data or fetch from page context
     let chartData = customData;
     if (!chartData) {
-        chartData = JSON.parse('{{ delinquency_chart_data|safe }}');
+        chartData = JSON.parse('{{ delinquency_chart_data|escapejs }}');
     }
     
     if (delinquencyModalChart) {
@@ -5507,7 +5507,7 @@ function closeExposureChartModal() {
 }
 
 function initializeExposureModalPeriodSelector() {
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     var initialYear = '{{ selected_year|default:"" }}';
     if (selectedYearsFromServer && selectedYearsFromServer.length > 0) {
         setSelectedExposureYears(selectedYearsFromServer.map(y => String(y)));
@@ -5681,7 +5681,7 @@ function renderExposureChartInModal(customData = null) {
     if (!ctx) return;
     let chartData = customData;
     if (!chartData) {
-        chartData = JSON.parse('{{ exposure_chart_data|safe }}');
+        chartData = JSON.parse('{{ exposure_chart_data|escapejs }}');
     }
     if (exposureModalChart) {
         exposureModalChart.destroy();
@@ -5793,7 +5793,7 @@ function closeAvgTurnTimeChartModal() {
 }
 
 function initializeAvgTurnTimeModalPeriodSelector() {
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     var initialYear = '{{ selected_year|default:"" }}';
     if (selectedYearsFromServer && selectedYearsFromServer.length > 0) {
         setSelectedAvgTurnTimeYears(selectedYearsFromServer.map(y => String(y)));
@@ -5967,7 +5967,7 @@ function renderAvgTurnTimeChartInModal(customData = null) {
     if (!ctx) return;
     let chartData = customData;
     if (!chartData) {
-        chartData = JSON.parse('{{ avg_turn_time_chart_data|safe }}');
+        chartData = JSON.parse('{{ avg_turn_time_chart_data|escapejs }}');
     }
     if (avgTurnTimeModalChart) {
         avgTurnTimeModalChart.destroy();
@@ -6088,7 +6088,7 @@ function closeServiceRequestsChartModal() {
 }
 
 function initializeServiceRequestsModalPeriodSelector() {
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     var initialYear = '{{ selected_year|default:"" }}';
     if (selectedYearsFromServer && selectedYearsFromServer.length > 0) {
         setSelectedServiceRequestsYears(selectedYearsFromServer.map(y => String(y)));
@@ -6262,7 +6262,7 @@ function renderServiceRequestsChartInModal(customData = null) {
     if (!ctx) return;
     let chartData = customData;
     if (!chartData) {
-        chartData = JSON.parse('{{ service_requests_chart_data|safe }}');
+        chartData = JSON.parse('{{ service_requests_chart_data|escapejs }}');
     }
     if (serviceRequestsModalChart) {
         serviceRequestsModalChart.destroy();
@@ -6398,7 +6398,7 @@ function closeRenewalConversionChartModal() {
 }
 
 function initializeRenewalConversionModalPeriodSelector() {
-    var selectedYearsFromServer = JSON.parse('{{ selected_years|safe }}');
+    var selectedYearsFromServer = JSON.parse('{{ selected_years|escapejs }}');
     var initialYear = '{{ selected_year|default:"" }}';
     if (selectedYearsFromServer && selectedYearsFromServer.length > 0) {
         setSelectedRenewalConversionYears(selectedYearsFromServer.map(y => String(y)));
@@ -6572,7 +6572,7 @@ function renderRenewalConversionChartInModal(customData = null) {
     if (!ctx) return;
     let chartData = customData;
     if (!chartData) {
-        chartData = JSON.parse('{{ renewal_conversion_chart_data|safe }}');
+        chartData = JSON.parse('{{ renewal_conversion_chart_data|escapejs }}');
     }
     if (renewalConversionModalChart) {
         renewalConversionModalChart.destroy();

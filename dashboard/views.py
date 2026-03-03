@@ -12892,11 +12892,9 @@ def dashboard(request):
 	except Exception as exc:
 		print(f'In-Place Rent/SqFt override from portfolio table failed: {exc}')
 
-	# Option B: keep KPIs/charts filtered by user selection but present an unfiltered
-	# properties list for the table/modals so the client-managed table doesn't get
-	# replaced when filters change KPI cards. Build an unfiltered param set by
-	# removing filter keys (investor, regional_manager, community) and request an
-	# unfiltered properties_list from the same service.
+	# Build unfiltered dropdown data using the lightweight get_filter_options() call.
+	# This avoids running the full KPI/chart/occupancy pipeline a second time just
+	# to populate the investor/manager/community dropdowns.
 	unfiltered_params = dict(params) if isinstance(params, dict) else dict(params.items())
 	for fk in ('investor', 'regional_manager', 'community'):
 		unfiltered_params.pop(fk, None)
@@ -12905,7 +12903,7 @@ def dashboard(request):
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
 	)
-	svc_unfiltered_ctx = svc_unfiltered.get_context()
+	svc_unfiltered_ctx = svc_unfiltered.get_filter_options()
 
 	# build inv_reg_to_communities mapping from service-provided maps (use unfiltered maps)
 	investor_properties = svc_unfiltered_ctx.get('investor_properties', {})
@@ -17791,8 +17789,11 @@ def _load_acquisitions_excel():
 		'top5': [], 'states': [],
 	}
 
+	import warnings
 	try:
-		wb = openpyxl.load_workbook(_ACQUISITIONS_EXCEL_PATH, read_only=True, data_only=True)
+		with warnings.catch_warnings():
+			warnings.simplefilter('ignore', UserWarning)
+			wb = openpyxl.load_workbook(_ACQUISITIONS_EXCEL_PATH, read_only=True, data_only=True)
 	except Exception:
 		return EMPTY_D, [], [], []
 

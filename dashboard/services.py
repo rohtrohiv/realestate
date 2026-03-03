@@ -6,13 +6,44 @@ import calendar
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import IntegerField, Max, Avg, Q, Sum, F, OuterRef, Subquery
+from django.db.models import IntegerField, Max, Avg, Q, Sum, F, OuterRef, Subquery, FloatField
+from django.db.models.functions import Cast
 from django.db.models.functions import ExtractYear, ExtractMonth
 from django.db import connection
 
 from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
 
 _DRILL_VIEW = 'web_ai.total_unit_occupancy_drill_through'
+
+# Module-level cache for the column introspection result so information_schema
+# is only queried once per process lifetime instead of on every request.
+_DRILL_VIEW_COLUMNS_CACHE: list | None = None
+_DRILL_VIEW_TYPE_COL_CACHE: str | None = None
+
+
+def _get_drill_view_columns():
+    """Return (columns, type_col) for the drill-through view, cached after first call."""
+    global _DRILL_VIEW_COLUMNS_CACHE, _DRILL_VIEW_TYPE_COL_CACHE
+    if _DRILL_VIEW_COLUMNS_CACHE is not None:
+        return _DRILL_VIEW_COLUMNS_CACHE, _DRILL_VIEW_TYPE_COL_CACHE
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+            ['web_ai', 'total_unit_occupancy_drill_through'],
+        )
+        columns = [r[0] for r in cur.fetchall()]
+    type_col = None
+    for candidate in ['type', 'unit_type', 'Unit Type', 'Vacant Status']:
+        for c in columns:
+            if c and c.lower() == candidate.lower():
+                type_col = c
+                break
+        if type_col:
+            break
+    _DRILL_VIEW_COLUMNS_CACHE = columns
+    _DRILL_VIEW_TYPE_COL_CACHE = type_col
+    return columns, type_col
 
 
 def _compute_live_occupancy(selected_community=None, selected_investor=None,
@@ -26,27 +57,11 @@ def _compute_live_occupancy(selected_community=None, selected_investor=None,
 
     Returns the occupancy percentage as a float, or None on failure.
     """
-    # Introspect columns
-    with connection.cursor() as cur:
-        cur.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
-            ['web_ai', 'total_unit_occupancy_drill_through'],
-        )
-        columns = [r[0] for r in cur.fetchall()]
+    columns, type_col = _get_drill_view_columns()
 
     if not columns:
         return None
 
-    # Resolve the status/type column
-    type_col = None
-    for candidate in ['type', 'unit_type', 'Unit Type', 'Vacant Status']:
-        for c in columns:
-            if c and c.lower() == candidate.lower():
-                type_col = c
-                break
-        if type_col:
-            break
     if not type_col:
         return None
 
@@ -156,6 +171,22 @@ def _add_months(d: date, months: int) -> date:
     m = (d.month - 1 + months) % 12 + 1
     return date(y, m, 1)
 
+def _rls_hash(allowed_property_numbers, allowed_property_names) -> str:
+    """Return a short MD5 digest of the RLS restriction.
+
+    Keeps cache keys well under the 250-char memcached/Redis limit regardless
+    of how many property numbers or names the user can access.
+    Shared by DashboardService and DashboardPageService.
+    """
+    import hashlib
+    raw = (
+        ','.join(str(n) for n in (allowed_property_numbers or []))
+        or ','.join(allowed_property_names or [])
+        or 'all'
+    )
+    return hashlib.md5(raw.encode()).hexdigest()
+
+
 class DashboardService:
     """Service object that encapsulates dashboard-related queries and computations.
 
@@ -190,7 +221,17 @@ class DashboardService:
         """Return structured periods dict used by the UI: {year: {months: [...], quarters: {...}}}
 
         This encapsulates the DB query that extracts distinct year/month pairs.
+        Result is cached in Django's cache backend for 1 hour (periods change only
+        when new data is loaded, at most once per day).
         """
+        # Build a cache key scoped to the property-access restriction.
+        # Hash the property list so the key stays under 250 chars regardless
+        # of how many properties the user can access.
+        cache_key = f'dashboard_periods_v1_{self._rls_hash()}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         periods = {}
         base_qs = OlympusLeaseTrendAnalysis.objects.all()
         base_qs = self._filter_queryset(base_qs)
@@ -223,6 +264,8 @@ class DashboardService:
                 "months": sorted(periods[year]["months"], key=lambda m: datetime.strptime(m, "%b")),
                 "quarters": {q: sorted(periods[year]["quarters"][q], key=lambda m: datetime.strptime(m, "%b")) for q in sorted(periods[year]["quarters"].keys())}
             }
+
+        cache.set(cache_key, sorted_periods, timeout=3600)  # 1 hour
         return sorted_periods
 
     def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
@@ -236,6 +279,9 @@ class DashboardService:
                 return queryset.none()
             return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
         return queryset
+
+    def _rls_hash(self) -> str:
+        return _rls_hash(self.allowed_property_numbers, self.allowed_property_names)
 
     def _get_previous_month_period(self, sorted_periods):
         """Calculate the previous month's period string from available data.
@@ -788,20 +834,14 @@ class DashboardService:
                     TotalUnitOccupancyDrillThrough.objects
                     .filter(market_rent__isnull=False)
                     .values('property_name')
-                    .annotate(avg_market_rent=Avg('market_rent'))
+                    .annotate(avg_market_rent=Avg(Cast('market_rent', FloatField())))
                 )
                 market_rent_map = {
                     r['property_name']: round(float(r['avg_market_rent']))
                     for r in mr_agg if r['avg_market_rent'] is not None and r['property_name']
                 }
-                print(f'[MARKET_RENT_MAP] entries={len(market_rent_map)}, sample={list(market_rent_map.items())[:3]}')
-            except Exception as _mre:
-                print(f'[MARKET_RENT_MAP] exception: {_mre}')
+            except Exception:
                 market_rent_map = {}
-
-            # Debug: log market_rent values from primary source for first few properties
-            _sample_mr = [(r.get('property_number'), r.get('market_rent')) for r in prop_list[:5]]
-            print(f'[MARKET_RENT] primary source sample (prop_num, market_rent): {_sample_mr}')
 
             # Fetch delinquency data for the selected period
             delinq_map = {}
@@ -1377,6 +1417,9 @@ class DashboardPageService:
             return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
         return queryset
 
+    def _rls_hash(self) -> str:
+        return _rls_hash(self.allowed_property_numbers, self.allowed_property_names)
+
     def _build_where(self):
         where = []
         params = []
@@ -1843,7 +1886,76 @@ class DashboardPageService:
 
         return chart_rent, chart_occrev, chart_properties
 
+    def get_filter_options(self):
+        """Return only the investor/manager/community dropdown data and the
+        investor_properties / property_managers / investor_managers mappings.
+
+        This is a lightweight alternative to a full get_context() call and is
+        used by the view to build the unfiltered dropdown lists without running
+        the expensive KPI, chart, and occupancy queries a second time.
+
+        Result is cached per RLS identity for 30 minutes.
+        """
+        cache_key = f'dashboard_filter_options_v1_{self._rls_hash()}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        base_qs = OlympusLeaseTrendAnalysis.objects.all()
+        base_qs = self._filter_queryset(base_qs)
+        distinct_rows = list(
+            base_qs.values('investor', 'regional_area_manager', 'property_name').distinct()
+        )
+
+        prop_set, inv_set, mgr_set = set(), set(), set()
+        investor_properties: dict = {}
+        investor_managers: dict = {}
+        property_managers: dict = {}
+        for row in distinct_rows:
+            inv  = (row.get('investor') or '').strip()
+            rm   = (row.get('regional_area_manager') or '').strip()
+            prop = (row.get('property_name') or '').strip()
+            if prop: prop_set.add(prop)
+            if inv:  inv_set.add(inv)
+            if rm:   mgr_set.add(rm)
+            if inv:
+                investor_properties.setdefault(inv, set()).add(prop)
+                investor_managers.setdefault(inv, set()).add(rm)
+            if prop:
+                property_managers.setdefault(prop, set()).add(rm)
+
+        result = {
+            'properties':          sorted(p for p in prop_set if p),
+            'investors':           sorted(i for i in inv_set if i),
+            'managers':            sorted(m for m in mgr_set if m),
+            'investor_properties': {k: sorted(p for p in v if p) for k, v in investor_properties.items()},
+            'investor_managers':   {k: sorted(m for m in v) for k, v in investor_managers.items()},
+            'property_managers':   {k: sorted(m for m in v) for k, v in property_managers.items()},
+        }
+        cache.set(cache_key, result, timeout=1800)  # 30 minutes
+        return result
+
+    def _context_cache_key(self):
+        """Build a stable, short cache key from all params + RLS identity."""
+        import hashlib, json as _json
+        # Normalise params to a plain dict; handle both QueryDict and plain dict
+        if hasattr(self.params, 'lists'):
+            raw = {k: self.params.getlist(k) for k in self.params}
+        elif hasattr(self.params, 'items'):
+            raw = dict(self.params.items())
+        else:
+            raw = {}
+        payload = _json.dumps({'p': raw, 'rls': self._rls_hash()}, sort_keys=True, default=str)
+        digest = hashlib.md5(payload.encode()).hexdigest()
+        return f'dashboard_ctx_v1_{digest}'
+
     def get_context(self):
+        # --- cache check ---
+        _cache_key = self._context_cache_key()
+        _cached = cache.get(_cache_key)
+        if _cached is not None:
+            return _cached
+
         svc = DashboardService(
             self.params,
             allowed_property_numbers=self.allowed_property_numbers,
@@ -1861,7 +1973,9 @@ class DashboardPageService:
 
         use_sql_summary = (period_mode == 'year' and str(period_year).lower() == 'all')
         if not use_sql_summary:
-            return svc.get_context()
+            result = svc.get_context()
+            cache.set(_cache_key, result, timeout=300)  # 5 minutes
+            return result
 
         where_sql, params = self._build_where()
         rows = self._fetch_unique_properties_raw(where_sql, params)
@@ -1995,7 +2109,7 @@ class DashboardPageService:
         else:
             chart_rent, chart_occrev, chart_properties = self._build_charts_from_rows(rows, period_mode, period_year, period_month)
 
-        return {
+        result = {
             'periods': sorted_periods,
             'period_mode': period_mode,
             'period_year': period_year,
@@ -2014,6 +2128,8 @@ class DashboardPageService:
             'chart_occrev': chart_occrev,
             'chart_properties': chart_properties,
         }
+        cache.set(_cache_key, result, timeout=300)  # 5 minutes
+        return result
 
 
 
