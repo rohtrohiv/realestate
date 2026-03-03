@@ -542,6 +542,14 @@
         if(!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return;
         // Skip download links (CSV exports, etc.) - they don't trigger page navigation
         if(a.hasAttribute('download') || href.includes('/export') || href.includes('download') || a.classList.contains('export-link')) return;
+        // Skip if a button inside the link was clicked — the button handles its own action
+        // (e.g. kpi-insight-btn inside an <a> card). The capture phase fires before the
+        // button's stopPropagation(), so we must guard here explicitly.
+        if(e.target.closest('button')) return;
+        // Skip if any fullscreen modal is currently open — the click is for the modal,
+        // not the underlying link (handles snap modal, chart modals, etc.)
+        var snapModal = document.getElementById('property-snapshot-modal');
+        if(snapModal && snapModal.style.display === 'flex') return;
         // External links/open-in-new-tab are left untouched
         const target = a.getAttribute('target');
         const isExternal = a.hostname && a.hostname !== location.hostname;

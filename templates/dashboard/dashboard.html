@@ -4310,7 +4310,7 @@ document.addEventListener('click', function(e) {
 <!-- ── Property Snapshot Modal ── -->
 <div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
     <div class="snap-content">
-        <button class="snap-close" onclick="event.stopPropagation();closePropertySnapshot();">&times;</button>
+        <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
         <h2 id="snapshot-title">Property Snapshot</h2>
         <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
         <table id="snapshot-table">
@@ -4398,14 +4398,12 @@ function _showSnapshot(kpiKey) {
 function closePropertySnapshot() {
     _snapModalOpen = false;
     var modal = document.getElementById('property-snapshot-modal');
-    // Immediately block pointer events so nothing falls through to cards behind
-    modal.style.pointerEvents = 'none';
-    // Hide after a micro-delay so the click event fully completes before the
-    // overlay is removed — prevents accidental navigation to <a> KPI cards.
-    setTimeout(function() {
-        modal.style.display = 'none';
-        modal.style.pointerEvents = '';
-    }, 60);
+    modal.style.display = 'none';
+    // Clear loading overlay — a rapid double-click on the close button can let
+    // a second click fall through to the underlying <a> KPI card, showing the
+    // overlay; hide it immediately so it doesn't stay stuck.
+    var overlay = document.getElementById('globalLoadingOverlay');
+    if (overlay) { overlay.style.display = 'none'; overlay.setAttribute('aria-hidden', 'true'); }
 }
 
 function renderSnapshotTable(rows) {

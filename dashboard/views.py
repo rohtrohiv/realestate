@@ -14205,11 +14205,111 @@ def property_snapshots_api(request):
 					sr.append({'name': name, 'value': int(r['service_request'])})
 				if r['average_turn_time'] is not None:
 					att.append({'name': name, 'value': int(r['average_turn_time'])})
-			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
 			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
 			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
 			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
+	except Exception:
+		pass
+
+	# ── Exposure from total_unit_occupancy_drill_through ──
+	try:
+		drill_cols = _get_total_unit_drill_columns()
+
+		prop_col_exp = (
+			_find_exact_column(drill_cols, 'property_name')
+			or _find_column_by_keywords(drill_cols, ['property', 'name'])
+			or _find_column_by_keywords(drill_cols, ['community'])
+		)
+		unit_type_col = next((c for c in [
+			_find_exact_column(drill_cols, 'type'),
+			_find_exact_column(drill_cols, 'Unit Type'),
+			_find_exact_column(drill_cols, 'Vacant Status'),
+			_find_column_by_keywords(drill_cols, ['vacant', 'status']),
+			_find_column_by_keywords(drill_cols, ['unit', 'type']),
+			_find_column_by_keywords(drill_cols, TOTAL_UNIT_METRIC_HINTS['unit_type']),
+		] if c), None)
+		move_out_col = next((c for c in [
+			_find_exact_column(drill_cols, 'move_out_date'),
+			_find_exact_column(drill_cols, 'move_out'),
+			_find_column_by_keywords(drill_cols, ['move', 'out', 'date']),
+			_find_column_by_keywords(drill_cols, ['move', 'out']),
+		] if c), None)
+
+		inv_col_exp = _find_column_by_keywords(drill_cols, ['investor'])
+		if prop_col_exp and unit_type_col and move_out_col:
+			pident_exp = _quote_ident(prop_col_exp)
+			tident = _quote_ident(unit_type_col)
+			mident = _quote_ident(move_out_col)
+			cutoff = (date.today() + timedelta(days=56)).strftime('%Y-%m-%d')
+			rls_clauses_exp = []
+			rls_params_exp = []
+			# _get_user_property_access always returns lists (never None).
+			# Prefer property_name filtering — this view has property_name but may not have property_number.
+			if allowed_property_names:
+				ph = ','.join(['%s'] * len(allowed_property_names))
+				rls_clauses_exp.append(f"TRIM({pident_exp}::text) IN ({ph})")
+				rls_params_exp.extend(allowed_property_names)
+			elif allowed_property_numbers:
+				# Fallback: try property_number column, then community ILIKE
+				pnum_col = _find_column_by_keywords(drill_cols, ['property', 'number'])
+				if pnum_col:
+					ph = ','.join(['%s'] * len(allowed_property_numbers))
+					rls_clauses_exp.append(f"TRIM({_quote_ident(pnum_col)}::text) IN ({ph})")
+					rls_params_exp.extend(str(n) for n in allowed_property_numbers)
+				else:
+					comm_col_rls = _find_column_by_keywords(drill_cols, ['community'])
+					if comm_col_rls:
+						clause_parts = [f"TRIM({_quote_ident(comm_col_rls)}::text) ILIKE %s" for _ in allowed_property_numbers]
+						rls_clauses_exp.append('(' + ' OR '.join(clause_parts) + ')')
+						rls_params_exp.extend(f'{n}-%' for n in allowed_property_numbers)
+					else:
+						rls_clauses_exp.append('1=0')
+			else:
+				# Both lists empty → user has no assigned properties → deny all
+				rls_clauses_exp.append('1=0')
+			if inv_col_exp:
+				rls_clauses_exp.append(f"LOWER(TRIM({_quote_ident(inv_col_exp)}::text)) NOT LIKE %s")
+				rls_params_exp.append('%livcor%')
+			if inv_list and inv_col_exp:
+				ph = ','.join(['%s'] * len(inv_list))
+				rls_clauses_exp.append(f"{_quote_ident(inv_col_exp)} IN ({ph})")
+				rls_params_exp.extend(inv_list)
+			if comm_list:
+				ph = ','.join(['%s'] * len(comm_list))
+				rls_clauses_exp.append(f"TRIM({pident_exp}::text) IN ({ph})")
+				rls_params_exp.extend(comm_list)
+			where_exp = (' WHERE ' + ' AND '.join(rls_clauses_exp)) if rls_clauses_exp else ''
+			exp_sql = f"""
+				SELECT
+					{pident_exp} AS property_name,
+					COUNT(*) AS total_units,
+					COUNT(*) FILTER (
+						WHERE {tident} IN (%s, %s)
+						  AND {mident}::date <= %s
+					) AS vacant_not_leased,
+					COUNT(*) FILTER (
+						WHERE {tident} = %s
+						  AND {mident}::date <= %s
+					) AS ntv_not_leased
+				FROM {TOTAL_UNIT_DRILL_VIEW}
+				{where_exp}
+				GROUP BY {pident_exp}
+				ORDER BY {pident_exp}
+			"""
+			exp_params = [
+				VACANT_NOT_LEASED_STATUSES[0], VACANT_NOT_LEASED_STATUSES[1], cutoff,
+				NTV_NOT_LEASED_STATUS, cutoff,
+			] + rls_params_exp
+			with connection.cursor() as cur:
+				cur.execute(exp_sql, exp_params)
+				exp_rows = []
+				for name, total, vacant, ntv in cur.fetchall():
+					if not name or not total:
+						continue
+					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
+					exp_rows.append({'name': name, 'value': exp_pct})
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception:
 		pass
 
@@ -14364,7 +14464,6 @@ def property_snapshots_api(request):
 	_need_rev = not snap.get('yoy_operating_revenue', {}).get('rows')
 	_need_exp = not snap.get('yoy_expense', {}).get('rows')
 	_need_noi = not snap.get('noi_percent_revenue', {}).get('rows')
-	print(f'[Snapshot fallback] need_rev={_need_rev}, need_exp={_need_exp}, need_noi={_need_noi}')
 	if _need_rev or _need_exp or _need_noi:
 		try:
 			from django.utils.dateparse import parse_date
@@ -14381,7 +14480,6 @@ def property_snapshots_api(request):
 				fin_qs = fin_qs.filter(property_name__in=comm_list)
 
 			curr_month = fin_qs.aggregate(latest=Max('enddateofmonth'))['latest']
-			print(f'[Snapshot fallback] curr_month={curr_month}')
 			if curr_month:
 				prior_month = curr_month.replace(year=curr_month.year - 1)
 				# Find closest prior year month
@@ -14407,14 +14505,6 @@ def property_snapshots_api(request):
 						if r['property_name']
 					}
 
-				print(f'[Snapshot fallback] prior_actual={prior_actual}, curr_props={len(curr_data)}, prior_props={len(prior_data)}')
-				# Sample first 3 current rows to check data
-				_sample = list(curr_data.items())[:3]
-				for _sname, _srow in _sample:
-					print(f'[Snapshot fallback] SAMPLE curr: {_sname} -> income={_srow.get("total_rental_income")}, expense={_srow.get("total_operating_expense")}')
-				_psample = list(prior_data.items())[:3]
-				for _sname, _srow in _psample:
-					print(f'[Snapshot fallback] SAMPLE prior: {_sname} -> income={_srow.get("total_rental_income")}, expense={_srow.get("total_operating_expense")}')
 				rev_rows, exp_rows, noi_rows = [], [], []
 				for name, curr in curr_data.items():
 					prior = prior_data.get(name, {})
@@ -14431,7 +14521,6 @@ def property_snapshots_api(request):
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
 						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
 
-				print(f'[Snapshot fallback] rev_rows={len(rev_rows)}, exp_rows={len(exp_rows)}, noi_rows={len(noi_rows)}')
 				if rev_rows:
 					snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': rev_rows}
 				if exp_rows:
