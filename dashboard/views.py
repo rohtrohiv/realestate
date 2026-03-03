@@ -17757,8 +17757,334 @@ def ai_report_pdf(request):
 	return response
 
 
+def _load_acquisitions_excel():
+	"""Read the portfolio Excel and return (D, TP, TL, TS) for the acquisitions dashboard."""
+	import os
+	import re
+	import openpyxl
+	from collections import defaultdict
+	from datetime import date as _date
+
+	_ACQUISITIONS_EXCEL_PATH = os.path.join(
+		os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+		'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+	)
+
+	EMPTY_D = {
+		'kpi': {
+			'total_purchase': 0, 'active_count': 0, 'owned_count': 0,
+			'total_units': 0, 'avg_units': 0, 'avg_ppu': 0, 'avg_yb': 0,
+			'total_debt': 0, 'loan_count': 0, 'avg_ltv': 0, 'ltv_count': 0,
+			'avg_irr': 0, 'avg_em': 0, 'max_irr': 0, 'sold_count': 0,
+			'sold_irr_count': 0, 'total_sale': 0, 'total_cost_sold': 0,
+			'avg_hold': 0, 'wavg_rate': 0, 'near_term': 0, 'total_equity': 0,
+			'total_lifetime': 0, 'unique_states': 0, 'total_aum': 0,
+		},
+		'acq': {'labels': [], 'volume': [], 'counts': []},
+		'ppu': {'labels': [], 'data': []},
+		'geo': {'labels': [], 'data': []},
+		'ltv': {'labels': ['<50%', '50-60%', '60-70%', '70-80%', '>80%'], 'data': [0, 0, 0, 0, 0]},
+		'lender': {'labels': [], 'data': [], 'counts': []},
+		'maturity': {'labels': [], 'data': []},
+		'ep': {'labels': [], 'units': [], 'counts': []},
+		'yb': {'labels': ['Pre-2000', '2000-09', '2010-14', '2015-19', '2020+'], 'data': [0, 0, 0, 0, 0]},
+		'top5': [], 'states': [],
+	}
+
+	try:
+		wb = openpyxl.load_workbook(_ACQUISITIONS_EXCEL_PATH, read_only=True, data_only=True)
+	except Exception:
+		return EMPTY_D, [], [], []
+
+	# ── Read Portfolio sheet ──
+	ws_p = wb['Portfolio']
+	active_rows, disposed_rows = [], []
+	for row in ws_p.iter_rows(min_row=2, values_only=True):
+		if not row[1]:
+			continue
+		if row[25]:  # Disposition Date present → disposed
+			disposed_rows.append(row)
+		else:
+			active_rows.append(row)
+
+	# ── Read Loan List sheet ──
+	ws_l = wb['Loan List']
+	loan_rows = []
+	loan_by_name = defaultdict(list)
+	for row in ws_l.iter_rows(min_row=2, values_only=True):
+		if not row[1]:
+			continue
+		loan_rows.append(row)
+		loan_by_name[str(row[1]).strip()].append(row)
+	wb.close()
+
+	def _f(v, default=0.0):
+		try: return float(v) if v is not None else default
+		except: return default
+
+	def _i(v, default=0):
+		try: return int(float(v)) if v is not None else default
+		except: return default
+
+	def _ds(v):
+		if v is None: return ''
+		if hasattr(v, 'strftime'): return v.strftime('%Y-%m-%d')
+		return str(v)[:10]
+
+	# ── TP: active portfolio ──
+	# [name, city, state, units, year_built, purchase_price, ppu, ltv, current_debt, equity_partner, lender, loan_maturity]
+	TP = []
+	for r in active_rows:
+		name = str(r[1]).strip()
+		loans = loan_by_name.get(name, [])
+		lender = str(r[14]).strip() if r[14] else (str(loans[0][3]).strip() if loans else '')
+		loan_mat = _ds(loans[0][6]) if loans else ''
+		TP.append([
+			name,
+			str(r[2]).strip() if r[2] else '',
+			str(r[3]).strip() if r[3] else '',
+			_i(r[5]),
+			_i(r[4]),
+			_f(r[7]),
+			_f(r[8]),
+			_f(r[15]) if r[15] is not None else None,
+			_f(r[17]),
+			str(r[13]).strip() if r[13] else '',
+			lender,
+			loan_mat,
+		])
+
+	# ── TL: loan list ──
+	# [name, lender, orig_balance, current_balance, rate_str, is_floating, maturity, term, io, prepayment]
+	TL = []
+	for r in loan_rows:
+		rate_str = str(r[5]).strip() if r[5] else ''
+		is_floating = any(x in rate_str.upper() for x in ('SOFR', 'LIBOR', 'PRIME', '+'))
+		TL.append([
+			str(r[1]).strip(),
+			str(r[3]).strip() if r[3] else '',
+			_f(r[4]),
+			_f(r[10]),
+			rate_str,
+			is_floating,
+			_ds(r[6]),
+			_i(r[7]),
+			_i(r[8]),
+			str(r[9]).strip() if r[9] else '',
+		])
+
+	# ── TS: disposition history ──
+	# [name, city, state, units, cost, sale_price, sale_ppu, hold_years, irr, acq_date, sale_date]
+	TS = []
+	for r in disposed_rows:
+		acq_dt, sale_dt = r[6], r[25]
+		hold_years = 0.0
+		if acq_dt and sale_dt and hasattr(acq_dt, 'year') and hasattr(sale_dt, 'year'):
+			hold_years = round((sale_dt - acq_dt).days / 365.25, 2)
+		TS.append([
+			str(r[1]).strip(),
+			str(r[2]).strip() if r[2] else '',
+			str(r[3]).strip() if r[3] else '',
+			_i(r[5]),
+			_f(r[7]),
+			_f(r[26]),
+			_f(r[27]),
+			hold_years,
+			_f(r[29]),
+			_ds(r[6]),
+			_ds(r[25]),
+		])
+
+	# ── Aggregated KPIs ──
+	all_units   = [_i(r[5]) for r in active_rows if r[5]]
+	all_ppu     = [_f(r[8]) for r in active_rows if r[8]]
+	all_yb      = [_i(r[4]) for r in active_rows if r[4]]
+	all_ltv     = [_f(r[15]) for r in active_rows if r[15]]
+	all_purchase_active = [_f(r[7]) for r in active_rows if r[7]]
+	all_est_val = [_f(r[18]) for r in active_rows if r[18]]
+	all_eq      = [_f(r[22]) for r in active_rows if r[22]]
+
+	all_irr    = [_f(r[29]) for r in disposed_rows if r[29]]
+	all_em     = [_f(r[28]) for r in disposed_rows if r[28]]
+	all_sale   = [_f(r[26]) for r in disposed_rows if r[26]]
+	all_cost_sold = [_f(r[7]) for r in disposed_rows if r[7]]
+
+	hold_periods = []
+	for r in disposed_rows:
+		if r[6] and r[25] and hasattr(r[6], 'year') and hasattr(r[25], 'year'):
+			hold_periods.append((r[25] - r[6]).days / 365.25)
+
+	loan_balances = [_f(r[10]) for r in loan_rows if r[10]]
+	total_debt = sum(loan_balances)
+
+	loan_rates = []
+	for r in loan_rows:
+		rate_str = str(r[5]).strip() if r[5] else ''
+		m = re.search(r'([\d.]+)\s*%', rate_str)
+		if m and _f(r[10]) > 0:
+			loan_rates.append((_f(m.group(1)), _f(r[10])))
+	wavg_rate = round(
+		sum(rt * bal for rt, bal in loan_rates) / sum(bal for _, bal in loan_rates), 2
+	) if loan_rates else 0.0
+
+	today = _date.today()
+	near_term = sum(
+		_f(r[10]) for r in loan_rows
+		if r[6] and hasattr(r[6], 'year')
+		and 0 <= (r[6].year - today.year) * 12 + (r[6].month - today.month) <= 18
+	)
+
+	# State summary (active)
+	state_map = defaultdict(lambda: [0, 0, 0.0])
+	for r in active_rows:
+		st = str(r[3]).strip() if r[3] else ''
+		if st:
+			state_map[st][0] += 1
+			state_map[st][1] += _i(r[5])
+			state_map[st][2] += _f(r[7])
+	states_sorted = sorted(state_map.items(), key=lambda x: -x[1][1])
+
+	# Acquisition volume by year (all transactions)
+	acq_by_year = defaultdict(lambda: [0.0, 0])
+	for r in active_rows + disposed_rows:
+		if r[6] and hasattr(r[6], 'year') and r[7]:
+			yr = str(r[6].year)
+			acq_by_year[yr][0] += _f(r[7]) / 1e6
+			acq_by_year[yr][1] += 1
+	acq_years = sorted(acq_by_year.keys())
+
+	# PPU trend by year (active)
+	ppu_by_year = defaultdict(list)
+	for r in active_rows:
+		if r[6] and hasattr(r[6], 'year') and r[8]:
+			ppu_by_year[str(r[6].year)].append(_f(r[8]))
+	ppu_years = sorted(ppu_by_year.keys())
+
+	# LTV buckets
+	ltv_buckets = [0, 0, 0, 0, 0]
+	for ltv in all_ltv:
+		if ltv < 0.5: ltv_buckets[0] += 1
+		elif ltv < 0.6: ltv_buckets[1] += 1
+		elif ltv < 0.7: ltv_buckets[2] += 1
+		elif ltv < 0.8: ltv_buckets[3] += 1
+		else: ltv_buckets[4] += 1
+
+	# Lender distribution (active, by units)
+	lender_map = defaultdict(lambda: [0, 0])
+	for r in active_rows:
+		ldr = str(r[14]).strip() if r[14] else 'Unknown'
+		lender_map[ldr][0] += _i(r[5])
+		lender_map[ldr][1] += 1
+	top_lenders = sorted(lender_map.items(), key=lambda x: -x[1][0])[:10]
+
+	# Debt maturity by year
+	mat_by_year = defaultdict(float)
+	for r in loan_rows:
+		if r[6] and hasattr(r[6], 'year') and r[10]:
+			mat_by_year[str(r[6].year)] += _f(r[10])
+	mat_years = sorted(mat_by_year.keys())
+
+	# Equity partner (active)
+	ep_map = defaultdict(lambda: [0, 0])
+	for r in active_rows:
+		ep = str(r[13]).strip() if r[13] else 'Unknown'
+		ep_map[ep][0] += _i(r[5])
+		ep_map[ep][1] += 1
+	top_ep = sorted(ep_map.items(), key=lambda x: -x[1][0])
+
+	# Year-built buckets (active)
+	yb_buckets = [0, 0, 0, 0, 0]
+	for r in active_rows:
+		yb = _i(r[4])
+		if yb < 2000: yb_buckets[0] += 1
+		elif yb < 2010: yb_buckets[1] += 1
+		elif yb < 2015: yb_buckets[2] += 1
+		elif yb < 2020: yb_buckets[3] += 1
+		elif yb >= 2020: yb_buckets[4] += 1
+
+	# Top 5 by purchase price (active)
+	top5 = sorted(
+		[(str(r[1]).strip(), str(r[2] or '').strip(), str(r[3] or '').strip(),
+		  _i(r[5]), _f(r[7]), _ds(r[6]))
+		 for r in active_rows if r[7]],
+		key=lambda x: -x[4]
+	)[:5]
+
+	all_purchases_ever = [_f(r[7]) for r in active_rows + disposed_rows if r[7]]
+
+	D = {
+		'kpi': {
+			'total_purchase':  sum(all_purchase_active),
+			'active_count':    len(active_rows),
+			'owned_count':     sum(1 for r in active_rows if r[13] and 'olympus' in str(r[13]).lower()),
+			'total_units':     sum(all_units),
+			'avg_units':       round(sum(all_units) / len(all_units)) if all_units else 0,
+			'avg_ppu':         round(sum(all_ppu) / len(all_ppu)) if all_ppu else 0,
+			'avg_yb':          round(sum(all_yb) / len(all_yb)) if all_yb else 0,
+			'total_debt':      total_debt,
+			'loan_count':      sum(1 for r in loan_rows if _f(r[10]) > 0),
+			'avg_ltv':         round(sum(all_ltv) / len(all_ltv), 4) if all_ltv else 0,
+			'ltv_count':       len(all_ltv),
+			'avg_irr':         round(sum(all_irr) / len(all_irr), 4) if all_irr else 0,
+			'avg_em':          round(sum(all_em) / len(all_em), 2) if all_em else 0,
+			'max_irr':         round(max(all_irr), 4) if all_irr else 0,
+			'sold_count':      len(disposed_rows),
+			'sold_irr_count':  len(all_irr),
+			'total_sale':      sum(all_sale),
+			'total_cost_sold': sum(all_cost_sold),
+			'avg_hold':        round(sum(hold_periods) / len(hold_periods), 1) if hold_periods else 0,
+			'wavg_rate':       wavg_rate,
+			'near_term':       near_term,
+			'total_equity':    sum(all_eq),
+			'total_lifetime':  sum(all_purchases_ever),
+			'unique_states':   len(state_map),
+			'total_aum':       sum(all_est_val) if all_est_val else sum(all_purchase_active),
+		},
+		'acq': {
+			'labels': acq_years,
+			'volume': [round(acq_by_year[y][0]) for y in acq_years],
+			'counts': [acq_by_year[y][1] for y in acq_years],
+		},
+		'ppu': {
+			'labels': ppu_years,
+			'data':   [round(sum(ppu_by_year[y]) / len(ppu_by_year[y])) for y in ppu_years],
+		},
+		'geo': {
+			'labels': [s[0] for s in states_sorted],
+			'data':   [s[1][1] for s in states_sorted],
+		},
+		'ltv':    {'labels': ['<50%', '50-60%', '60-70%', '70-80%', '>80%'], 'data': ltv_buckets},
+		'lender': {
+			'labels': [l[0] for l in top_lenders],
+			'data':   [l[1][0] for l in top_lenders],
+			'counts': [l[1][1] for l in top_lenders],
+		},
+		'maturity': {
+			'labels': mat_years,
+			'data':   [round(mat_by_year[y] / 1e6) for y in mat_years],
+		},
+		'ep': {
+			'labels': [e[0] for e in top_ep],
+			'units':  [e[1][0] for e in top_ep],
+			'counts': [e[1][1] for e in top_ep],
+		},
+		'yb':     {'labels': ['Pre-2000', '2000-09', '2010-14', '2015-19', '2020+'], 'data': yb_buckets},
+		'top5':   top5,
+		'states': [[s[0], s[1][0], s[1][1], round(s[1][2])] for s in states_sorted],
+	}
+
+	return D, TP, TL, TS
+
+
 @login_required
 def acquisitions_dashboard(request):
 	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
-	return render(request, 'dashboard/acquisitions.html')
+	import json
+	D, TP, TL, TS = _load_acquisitions_excel()
+	return render(request, 'dashboard/acquisitions.html', {
+		'D_json': json.dumps(D),
+		'TP_json': json.dumps(TP),
+		'TL_json': json.dumps(TL),
+		'TS_json': json.dumps(TS),
+	})
 
