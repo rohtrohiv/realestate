@@ -146,12 +146,6 @@
 .activity-section-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
 .activity-title { font-size:22px; font-weight:700; color:#F7FAFC; font-family:'Playfair Display',Georgia,serif; margin:0; }
 .activity-sub { font-size:11px; color:#64748B; text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
-.activity-view-all {
-  padding:7px 16px; border-radius:8px; border:1px solid rgba(89,230,246,.25);
-  background:rgba(89,230,246,.07); color:#59E6F6; font-size:11px; font-weight:600;
-  cursor:pointer; transition:all .2s; letter-spacing:.04em; text-transform:uppercase;
-}
-.activity-view-all:hover { background:rgba(89,230,246,.14); border-color:rgba(89,230,246,.4); }
 .activity-grid {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
 }
@@ -499,10 +493,9 @@
         <div class="activity-title">Recent Activity</div>
         <div class="activity-sub">Latest updates across portfolio</div>
       </div>
-      <button class="activity-view-all">View All</button>
     </div>
 
-    <div class="activity-grid">
+    <div class="activity-grid" id="activityGrid">
 
       {% for item in activity_feed %}
       <div class="activity-item">
@@ -530,6 +523,45 @@
 
     </div>
   </div>
+
+  <script>
+  (function(){
+    var ICONS = {
+      move_in:  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>',
+      service:  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>',
+      move_out: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
+    };
+    var grid = document.getElementById('activityGrid');
+    if(!grid) return;
+    function render(items){
+      grid.style.transition = 'opacity .4s ease';
+      grid.style.opacity = '0';
+      setTimeout(function(){
+        grid.innerHTML = '';
+        if(!items.length){
+          grid.innerHTML = '<div class="activity-item" style="grid-column:1/-1;justify-content:center;"><div class="activity-body" style="text-align:center;"><div class="activity-text" style="color:#475569;">No recent activity data available.</div></div></div>';
+        } else {
+          items.forEach(function(it){
+            var d = document.createElement('div');
+            d.className = 'activity-item';
+            d.innerHTML =
+              '<div class="activity-icon" style="background:'+it.icon_bg+';color:'+it.icon_color+'">'+(ICONS[it.type]||'')+'</div>'+
+              '<div class="activity-body"><div class="activity-text">'+it.text+'</div><div class="activity-time">'+it.time+'</div></div>';
+            grid.appendChild(d);
+          });
+        }
+        grid.style.opacity = '1';
+      }, 400);
+    }
+    function refresh(){
+      fetch('/api/activity-feed/')
+        .then(function(r){ return r.json(); })
+        .then(function(data){ if(data.items) render(data.items); })
+        .catch(function(){});
+    }
+    setInterval(refresh, 60000);
+  })();
+  </script>
 
 </div><!-- .ov-root -->
 

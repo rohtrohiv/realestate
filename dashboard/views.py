@@ -9469,7 +9469,7 @@ SERVICE_REQUEST_DRILL_VIEW = 'web_ai.service_request_drill_through'
 SERVICE_REQUEST_DRILL_PAGE_SIZE = 500
 
 SERVICE_REQUEST_FILTER_FIELDS = [
-	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
+	{'key': 'property_name', 'label': 'Property', 'keywords': ['property', 'name'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
@@ -10637,11 +10637,20 @@ def service_request_drillthrough_export(request):
 	response = HttpResponse(content_type='text/csv')
 	response['Content-Disposition'] = f'attachment; filename="{filename}"'
 
+	# Columns that should be forced to text in Excel (prevent numeric conversion)
+	text_force_aliases = {'request_number', 'unit_number'}
+
 	writer = csv.writer(response)
 	writer.writerow([col['label'] for col in display_columns])
 	for raw in rows:
 		row_dict = dict(zip(alias_order, raw))
-		writer.writerow([_format_service_request_value(alias, row_dict.get(alias)) for alias in alias_order])
+		csv_row = []
+		for alias in alias_order:
+			val = _format_service_request_value(alias, row_dict.get(alias))
+			if alias in text_force_aliases and val and val != '--':
+				val = f'="{val}"'
+			csv_row.append(val)
+		writer.writerow(csv_row)
 
 	return response
 
@@ -16824,6 +16833,88 @@ def _load_property_excel_data():
 		return {}
 
 
+def _build_activity_feed():
+	"""Build the Recent Activity feed from fact_lease_report + service requests."""
+	from .models import ServiceRequestDrillThrough
+	feed = []
+	try:
+		act_today  = date.today()
+		act_back7  = act_today - timedelta(days=7)
+		act_fwd7   = act_today + timedelta(days=7)
+		_tomorrow  = act_today + timedelta(days=1)
+
+		_mi_sql = '''
+			SELECT dip.property_name,
+			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+			FROM analytics.fact_lease_report flr
+			JOIN analytics.dim_info_property dip
+			  ON dip.property_number = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+			WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" <= %s
+			  AND (dip.investor IS NULL OR dip.investor NOT ILIKE 'Livcor')
+			GROUP BY dip.property_name
+			ORDER BY cnt DESC
+			LIMIT 5
+		'''
+		# 1a) Move-ins last 7 days
+		with connection.cursor() as _ac:
+			_ac.execute(_mi_sql, [act_back7, act_today])
+			for pn, cnt in _ac.fetchall():
+				if not pn: continue
+				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}", 'time': 'Last 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+		# 1b) Move-ins next 7 days
+		with connection.cursor() as _ac:
+			_ac.execute(_mi_sql, [_tomorrow, act_fwd7])
+			for pn, cnt in _ac.fetchall():
+				if not pn: continue
+				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} will move in at {pn}", 'time': 'Next 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+
+		# 2a) Service requests completed last 7 days
+		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=act_back7, created_date__lte=act_today, status='Complete').exclude(investor__iexact='Livcor').values('property_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
+			pn, cnt = row['property_name'] or 'Unknown Property', row['cnt']
+			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}", 'time': 'Last 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+		# 2b) Service requests pending next 7 days
+		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=_tomorrow, created_date__lte=act_fwd7).exclude(status='Complete').exclude(investor__iexact='Livcor').values('property_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
+			pn, cnt = row['property_name'] or 'Unknown Property', row['cnt']
+			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+
+		_mo_sql = '''
+			SELECT dip.property_name,
+			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+			FROM analytics.fact_lease_report flr
+			JOIN analytics.dim_info_property dip
+			  ON dip.property_number = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+			WHERE flr."ActualMoveOutDate" >= %s AND flr."ActualMoveOutDate" <= %s
+			  AND (dip.investor IS NULL OR dip.investor NOT ILIKE 'Livcor')
+			GROUP BY dip.property_name
+			ORDER BY cnt DESC
+			LIMIT 5
+		'''
+		# 3a) Move-outs last 7 days
+		with connection.cursor() as _ac:
+			_ac.execute(_mo_sql, [act_back7, act_today])
+			for pn, cnt in _ac.fetchall():
+				if not pn: continue
+				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}", 'time': 'Last 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+		# 3b) Move-outs next 7 days
+		with connection.cursor() as _ac:
+			_ac.execute(_mo_sql, [_tomorrow, act_fwd7])
+			for pn, cnt in _ac.fetchall():
+				if not pn: continue
+				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+	except Exception:
+		pass
+	return feed
+
+
+@login_required
+def activity_feed_api(request):
+	"""JSON endpoint for auto-refreshing the Recent Activity feed."""
+	import random
+	feed = _build_activity_feed()
+	random.shuffle(feed)
+	return JsonResponse({'items': feed})
+
+
 @login_required
 def overview_page(request):
 	"""High-level portfolio overview page inspired by the Olympus AI dashboard design."""
@@ -16995,83 +17086,8 @@ def overview_page(request):
 			'exposure':    round(agg['exp_sum'] / agg['exp_count'], 2) if agg['exp_count'] else None,
 		})
 
-	# ── Recent Activity feed (composite from live DB views) ──
-	activity_feed = []
-	try:
-		from .models import AvgTurnTimeDrillThrough, ServiceRequestDrillThrough, TotalUnitOccupancyDrillThrough
-		from collections import defaultdict
-		act_cutoff = date.today() - timedelta(days=30)
-		act_today  = date.today()
-
-		# 1) Recent move-ins (AvgTurnTimeDrillThrough) — deduplicate by unit+date
-		mi_rows = (AvgTurnTimeDrillThrough.objects
-			.filter(move_in_date__gte=act_cutoff, move_in_date__lte=act_today)
-			.exclude(investor__iexact='Livcor')
-			.values('property_name', 'unit', 'move_in_date')
-			.distinct())
-		mi_by_prop = defaultdict(lambda: {'cnt': 0, 'latest': None})
-		for row in mi_rows:
-			pn = row['property_name'] or 'Unknown Property'
-			mi_by_prop[pn]['cnt'] += 1
-			d = row['move_in_date']
-			if d and (mi_by_prop[pn]['latest'] is None or d > mi_by_prop[pn]['latest']):
-				mi_by_prop[pn]['latest'] = d
-		for pn, agg in sorted(mi_by_prop.items(), key=lambda x: -x[1]['cnt'])[:3]:
-			cnt = agg['cnt']
-			d   = agg['latest']
-			days_ago = (act_today - d).days if d else 30
-			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
-			activity_feed.append({
-				'type':       'move_in',
-				'text':       f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}",
-				'time':       time_str,
-				'icon_color': '#5DADE2',
-				'icon_bg':    'rgba(46,134,193,.18)',
-			})
-
-		# 2) Completed service requests (ServiceRequestDrillThrough, status='Complete')
-		sr_qs = (ServiceRequestDrillThrough.objects
-			.filter(created_date__gte=act_cutoff, created_date__lte=act_today, status='Complete')
-			.exclude(investor__iexact='Livcor')
-			.values('property_name')
-			.annotate(cnt=Count('request_number'), latest=Max('created_date'))
-			.order_by('-cnt')[:3])
-		for row in sr_qs:
-			pn  = row['property_name'] or 'Unknown Property'
-			cnt = row['cnt']
-			d   = row['latest']
-			days_ago = (act_today - d).days if d else 30
-			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
-			activity_feed.append({
-				'type':       'service',
-				'text':       f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}",
-				'time':       time_str,
-				'icon_color': '#E8B74A',
-				'icon_bg':    'rgba(232,183,74,.15)',
-			})
-
-		# 3) Recent move-outs (TotalUnitOccupancyDrillThrough, move_out_date in last 30 days)
-		mo_qs = (TotalUnitOccupancyDrillThrough.objects
-			.filter(move_out_date__gte=act_cutoff, move_out_date__lte=act_today)
-			.exclude(investor__iexact='Livcor')
-			.values('property_name')
-			.annotate(cnt=Count('unit'), latest=Max('move_out_date'))
-			.order_by('-cnt')[:2])
-		for row in mo_qs:
-			pn  = row['property_name'] or 'Unknown Property'
-			cnt = row['cnt']
-			d   = row['latest']
-			days_ago = (act_today - d).days if d else 30
-			time_str = 'Today' if days_ago == 0 else (f'{days_ago}d ago' if days_ago <= 7 else 'This month')
-			activity_feed.append({
-				'type':       'move_out',
-				'text':       f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}",
-				'time':       time_str,
-				'icon_color': '#F87171',
-				'icon_bg':    'rgba(220,38,38,.12)',
-			})
-	except Exception:
-		pass  # Fall back to empty feed gracefully
+	# ── Recent Activity feed ──
+	activity_feed = _build_activity_feed()
 
 	# ── Property list & unit count from dashboard source ──
 	property_list = []
@@ -17901,9 +17917,41 @@ def _load_acquisitions_excel():
 	ws_l = wb['Loan List']
 	loan_rows = []
 	loan_by_name = defaultdict(list)
+	_today = _date.today()
 	for row in ws_l.iter_rows(min_row=2, values_only=True):
 		if not row[1]:
 			continue
+		# Col K (idx 10) has CUMPRINC formulas that openpyxl can't evaluate.
+		# Replicate: =E + IFERROR(CUMPRINC(F/12, 360, E, 1, DATEDIF(C,TODAY(),"m")-I, 0), 0)
+		row = list(row)
+		if row[10] is None or row[10] == 0:
+			try:
+				pv = float(row[4]) if row[4] else 0        # Col E: original loan amount
+				rate_raw = row[5]
+				annual_rate = None
+				if isinstance(rate_raw, (int, float)) and rate_raw > 0:
+					annual_rate = float(rate_raw)
+				loan_dt = row[2]                            # Col C: loan date
+				io_months = int(float(row[8])) if row[8] else 0  # Col I: IO months
+				if pv > 0 and annual_rate and annual_rate > 0 and loan_dt and hasattr(loan_dt, 'year'):
+					# Replicate Excel DATEDIF(loan_dt, TODAY(), "m") — count complete months
+					months_elapsed = (_today.year - loan_dt.year) * 12 + (_today.month - loan_dt.month)
+					if _today.day < loan_dt.day:
+						months_elapsed -= 1
+					amort_months = months_elapsed - io_months
+					if amort_months <= 0:
+						row[10] = pv  # Still in IO period
+					else:
+						r = annual_rate / 12
+						n = 360
+						pmt = pv * r / (1 - (1 + r) ** (-n))
+						bal = pv * (1 + r) ** amort_months - pmt * ((1 + r) ** amort_months - 1) / r
+						row[10] = max(bal, 0)
+				elif pv > 0:
+					row[10] = pv  # Fallback to original amount if rate/date missing
+			except Exception:
+				pass
+		row = tuple(row)
 		loan_rows.append(row)
 		loan_by_name[str(row[1]).strip()].append(row)
 	wb.close()
@@ -17987,9 +18035,22 @@ def _load_acquisitions_excel():
 
 	# ── Aggregated KPIs ──
 	all_units   = [_i(r[5]) for r in active_rows if r[5]]
-	all_ppu     = [_f(r[8]) for r in active_rows if r[8]]
+	# Col I (PPU) has formula =Purchase Price/Unit Count; compute if None
+	all_ppu     = []
+	for r in active_rows:
+		if r[8] is not None:
+			all_ppu.append(_f(r[8]))
+		elif _f(r[7]) > 0 and _i(r[5]) > 0:
+			all_ppu.append(_f(r[7]) / _i(r[5]))
 	all_yb      = [_i(r[4]) for r in active_rows if r[4]]
-	all_ltv     = [_f(r[15]) for r in active_rows if r[15]]
+	# Col P (LTV) has formula =Initial Loan Balance/Purchase Price; compute if None
+	all_ltv     = []
+	for r in active_rows:
+		ltv = r[15]
+		if ltv is not None:
+			all_ltv.append(_f(ltv))
+		elif _f(r[16]) > 0 and _f(r[7]) > 0:
+			all_ltv.append(_f(r[16]) / _f(r[7]))
 	all_purchase_active = [_f(r[7]) for r in active_rows if r[7]]
 	all_est_val = [_f(r[18]) for r in active_rows if r[18]]
 	all_eq      = [_f(r[22]) for r in active_rows if r[22]]
@@ -18009,14 +18070,28 @@ def _load_acquisitions_excel():
 
 	loan_rates = []
 	for r in loan_rows:
-		rate_str = str(r[5]).strip() if r[5] else ''
-		m = re.search(r'([\d.]+)\s*%', rate_str)
-		if m and _f(r[10]) > 0:
-			loan_rates.append((_f(m.group(1)), _f(r[10])))
+		bal = _f(r[10])
+		if bal <= 0:
+			continue
+		rate_raw = r[5]
+		rate_str = str(rate_raw).strip() if rate_raw else ''
+		# Skip floating-rate loans (SOFR, LIBOR, PRIME, spread notation)
+		is_floating = any(x in rate_str.upper() for x in ('SOFR', 'LIBOR', 'PRIME', '+'))
+		if is_floating:
+			continue
+		# Handle float rates (e.g. 0.0587 = 5.87%) and string rates (e.g. "5.87%")
+		rate_pct = None
+		if isinstance(rate_raw, (int, float)) and rate_raw > 0:
+			rate_pct = float(rate_raw) * 100 if rate_raw < 1 else float(rate_raw)
+		else:
+			m = re.search(r'([\d.]+)\s*%', rate_str)
+			if m:
+				rate_pct = _f(m.group(1))
+		if rate_pct is not None and rate_pct > 0:
+			loan_rates.append((rate_pct, bal))
 	wavg_rate = round(
 		sum(rt * bal for rt, bal in loan_rates) / sum(bal for _, bal in loan_rates), 2
 	) if loan_rates else 0.0
-
 	today = _date.today()
 	near_term = sum(
 		_f(r[10]) for r in loan_rows

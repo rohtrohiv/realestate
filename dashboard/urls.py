@@ -43,4 +43,5 @@ urlpatterns = [
     path('ai-report-pdf/', views.ai_report_pdf, name='ai_report_pdf'),
     path('acquisitions/', views.acquisitions_dashboard, name='acquisitions_dashboard'),
     path('api/property-snapshots/', views.property_snapshots_api, name='property_snapshots_api'),
+    path('api/activity-feed/', views.activity_feed_api, name='activity_feed_api'),
 ]
