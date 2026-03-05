@@ -12,18 +12,24 @@
 <style>
 *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
 :root{
-  --bg:#F8FAFC;--bg2:#F1F5F9;--bg3:#E2E8F0;
+  --bg:#FCFCFA;--bg2:#FAFAF8;--bg3:#F5F5F3;
   --glass:#FFFFFF;--glass2:#FFFFFF;
   --topbar-h:80px;--nav-bg:#1F3639;--nav-text:#F7FAFC;--aqua:#59E6F6;
-  --bdr:#E5E7EB;--bdr2:#D1D5DB;--bdr3:#9CA3AF;
-  --t1:#0F172A;--t2:#475569;--t3:#64748B;--t4:#94A3B8;
-  --gold:#0d766e;--gold2:#10948a;--gold3:#0a5a54;--gold-glow:rgba(13,118,110,.15);--gold-glow2:rgba(13,118,110,.06);
-  --green:#059669;--green-glow:rgba(5,150,105,.12);
-  --sky:#2E86C1;--red:#DC2626;--violet:#8B7FF5;--teal:#3ECCC2;--amber:#D97706;--rose:#D96B8A;
-  --radius:12px;--radius-sm:8px;
+  --bdr:#EDEDEB;--bdr2:#D5D5D2;--bdr3:#A3A39E;
+  --t1:#1C1C1A;--t2:#6B6B66;--t3:#A3A39E;--t4:#A3A39E;
+  --gold:#243B5E;--gold2:#3A567F;--gold3:#1C2E47;--gold-glow:rgba(36,59,94,.15);--gold-glow2:rgba(36,59,94,.06);
+  --accent-gold:#C4960F;
+  --green:#22915A;--green-glow:rgba(34,145,90,.12);
+  --sky:#3B7DD8;--red:#D44040;--violet:#7B44C9;--teal:#1A9A88;--amber:#D47820;--rose:#B0446E;
+  --radius:14px;--radius-sm:8px;
 }
 html{scroll-behavior:smooth}
 body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+
+/* ── Page edge shading (matches dashboard) ── */
+.page-shade{position:fixed;top:0;bottom:0;width:48px;z-index:9999;pointer-events:none}
+.page-shade-l{left:0;background:linear-gradient(to right,rgba(15,23,42,.18),transparent)}
+.page-shade-r{right:0;background:linear-gradient(to left,rgba(15,23,42,.18),transparent)}
 
 
 /* === TOP BAR (shared with dashboard) === */
@@ -69,15 +75,15 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .loading-text{font-weight:600;color:#052F30;font-size:12px}
 @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
-.wrap{max-width:1480px;margin:0 auto;padding:96px 36px 80px;position:relative;z-index:1}
+.wrap{width:100%;margin:0 auto;padding:96px 36px 80px;position:relative;z-index:1}
 
 /* === HERO BANNER === */
 .hero{padding:32px 0 44px;position:relative}
 .hero-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:40px}
 .hero-brand{display:flex;align-items:center;gap:14px}
-.hero-icon{width:36px;height:36px;border:2px solid #C9A24D;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(201,162,77,.06)}
-.hero-icon svg{width:18px;height:18px;fill:#C9A24D}
-.hero-eyebrow{font-size:9px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:#C9A24D;margin-bottom:2px}
+.hero-icon{width:36px;height:36px;border:2px solid var(--accent-gold);border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(196,150,15,.06)}
+.hero-icon svg{width:18px;height:18px;fill:var(--accent-gold)}
+.hero-eyebrow{font-size:9px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:var(--accent-gold);margin-bottom:2px}
 .hero-name{font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
 .hero-meta{font-size:10px;color:var(--t3);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .hero-dot{width:3px;height:3px;border-radius:50%;background:var(--t4)}
@@ -87,25 +93,25 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 
 /* === HERO METRICS === */
 .hero-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
-.hero-metrics{background:#FFFFFF;border-radius:16px;border:1px solid rgba(201,162,77,.18);box-shadow:0 4px 16px rgba(201,162,77,.18),0 2px 6px rgba(201,162,77,.12);overflow:hidden}
-.hm{padding:30px 28px;position:relative;text-align:center;border-right:1px solid var(--bdr)}
+.hero-metrics{background:#FFFFFF;border-radius:12px;border:1px solid #E5E7EB;box-shadow:0 1px 4px rgba(0,0,0,.05);overflow:hidden}
+.hm{padding:14px 24px;position:relative;text-align:left;border-right:1px solid #E5E7EB}
 .hm:last-child{border-right:none}
-.hm-label{font-size:9px;font-weight:700;letter-spacing:2.2px;text-transform:uppercase;color:var(--t3);margin-bottom:12px}
-.hm-val{font-family:'Playfair Display',serif;font-size:42px;font-weight:800;line-height:1;color:var(--t1);letter-spacing:-1px}
+.hm-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#64748B;margin-bottom:8px}
+.hm-val{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;line-height:1.1;color:#0F172A}
 .hm-val .unit{font-size:22px;font-weight:600;color:var(--t2);margin-left:2px}
-.hm-val.gold{color:var(--gold)}
+.hm-val.gold{color:var(--accent-gold)}
 .hm-val.green{color:var(--green)}
-.hm-sub{font-size:10.5px;color:var(--t3);margin-top:8px;font-weight:500}
+.hm-sub{font-size:12px;color:#64748B;margin-top:6px;font-weight:500}
 .hm-sub strong{color:var(--t2);font-weight:700}
 
 /* === KPI STRIP === */
 .kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
-.kpi{background:#FFFFFF;border:1px solid rgba(201,162,77,.18);border-radius:var(--radius);padding:20px;transition:all .35s;position:relative;overflow:hidden;box-shadow:0 4px 16px rgba(201,162,77,.18),0 2px 6px rgba(201,162,77,.12)}
-.kpi:hover{border-color:rgba(201,162,77,.35);transform:translateY(-2px);box-shadow:0 8px 28px rgba(201,162,77,.25)}
-.kpi-label{font-size:9px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;color:var(--t3);margin-bottom:8px}
-.kpi-val{font-family:'Playfair Display',serif;font-size:26px;font-weight:700;line-height:1;color:var(--t1)}
-.kpi-val.gold{color:var(--gold)}.kpi-val.green{color:var(--green)}
-.kpi-meta{font-size:10px;color:var(--t3);margin-top:7px}
+.kpi{background:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;padding:14px 24px;transition:box-shadow .2s,transform .2s;position:relative;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.kpi:hover{background:color-mix(in srgb,#0d766e 10%,#fff);box-shadow:0 6px 20px rgba(13,118,110,.15);transform:translateY(-2px);border-color:#0d766e}
+.kpi-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#64748B;margin-bottom:4px}
+.kpi-val{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;line-height:1.1;color:#0F172A;margin-bottom:8px}
+.kpi-val.gold{color:var(--accent-gold)}.kpi-val.green{color:var(--green)}
+.kpi-meta{font-size:12px;color:#64748B;margin-top:6px}
 .kpi-meta strong{color:var(--t2);font-weight:700}
 .kpi-meta .g{color:var(--green);font-weight:700}
 
@@ -116,16 +122,11 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
 
 /* === GLASS CARD === */
-.card{background:var(--glass);border:1px solid var(--bdr);border-radius:var(--radius);padding:28px;backdrop-filter:blur(12px);position:relative;transition:all .35s;overflow:hidden}
-.card::before{content:'';position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(201,162,77,.12),transparent 40%,transparent 60%,rgba(201,162,77,.08));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:0;transition:opacity .35s}
-.card:hover{border-color:var(--bdr2);box-shadow:0 4px 24px rgba(0,0,0,.2);background:color-mix(in srgb,rgba(201,162,77,.15) 30%,var(--glass))}
-.card:hover::before{opacity:1}
-/* Light theme overrides */
-.card{background:#FFFFFF;border:1px solid rgba(201,162,77,.18);box-shadow:0 4px 16px rgba(201,162,77,.18),0 2px 6px rgba(201,162,77,.12)}
-.card:hover{border-color:rgba(201,162,77,.35);box-shadow:0 8px 28px rgba(201,162,77,.25);transform:translateY(-2px)}
-.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
-.card-title{font-size:13px;font-weight:700;color:var(--t1);letter-spacing:.1px}
-.card-sub{font-size:10px;color:var(--t3);margin-top:3px}
+.card{background:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;padding:24px;position:relative;transition:box-shadow .2s,transform .2s;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.card:hover{background:color-mix(in srgb,#0d766e 6%,#fff);box-shadow:0 6px 20px rgba(13,118,110,.1);transform:translateY(-2px)}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px}
+.card-title{font-size:15px;font-weight:700;color:#0F172A;font-family:'Playfair Display',Georgia,serif;letter-spacing:0}
+.card-sub{font-size:11px;color:#64748B;margin-top:3px}
 .card-badge{font-size:8.5px;font-weight:700;padding:5px 12px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
 .card-badge.warn{background:rgba(220,38,38,.06);color:var(--red);border-color:rgba(220,38,38,.12)}
 .chart-box{position:relative;width:100%;height:260px}
@@ -137,7 +138,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 #geoMap svg{width:100%;height:100%;display:block}
 .geo-tt{position:fixed;z-index:300;pointer-events:none;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:9px;padding:9px 13px;font-size:11px;color:#0F172A;display:none;white-space:nowrap;line-height:1.65;box-shadow:0 4px 12px rgba(0,0,0,.12)}
 .geo-legend{display:flex;align-items:center;gap:8px;margin-top:10px}
-.geo-legend-bar{height:5px;flex:1;border-radius:3px;background:linear-gradient(90deg,rgba(13,118,110,.1) 0%,rgba(13,118,110,.5) 50%,rgba(13,118,110,1) 100%)}
+.geo-legend-bar{height:5px;flex:1;border-radius:3px;background:linear-gradient(90deg,rgba(36,59,94,.1) 0%,rgba(36,59,94,.5) 50%,rgba(36,59,94,1) 100%)}
 .geo-legend-lbl{font-size:8.5px;color:var(--t3);font-weight:600;white-space:nowrap}
 
 /* === GRIDS === */
@@ -150,7 +151,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .perf-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
 .perf-box{background:var(--bg2);border:1px solid var(--bdr);border-radius:var(--radius-sm);padding:18px 14px;text-align:center;position:relative;overflow:hidden}
 .perf-val{font-family:'Playfair Display',serif;font-size:24px;font-weight:700;line-height:1}
-.perf-val.green{color:var(--green)}.perf-val.gold{color:var(--gold)}.perf-val.sky{color:var(--sky)}
+.perf-val.green{color:var(--green)}.perf-val.gold{color:var(--accent-gold)}.perf-val.sky{color:var(--sky)}
 .perf-lbl{font-size:8px;color:var(--t3);margin-top:7px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
 
 /* === PROGRESS === */
@@ -180,22 +181,22 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .deal-name{font-size:12.5px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .deal-loc{font-size:9.5px;color:var(--t3);margin-top:2px}
 .deal-val{text-align:right;flex-shrink:0}
-.deal-price{font-family:'Playfair Display',serif;font-size:16px;font-weight:700;color:var(--gold)}
+.deal-price{font-family:'Playfair Display',serif;font-size:16px;font-weight:700;color:var(--accent-gold)}
 .deal-units{font-size:9px;color:var(--t3);font-weight:600;margin-top:1px}
 
 /* === TABLE === */
-.tbl-card{background:#FFFFFF;border:1px solid rgba(201,162,77,.18);border-radius:var(--radius);padding:28px;overflow:hidden;position:relative;box-shadow:0 4px 16px rgba(201,162,77,.18),0 2px 6px rgba(201,162,77,.12)}
+.tbl-card{background:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;padding:24px;overflow:hidden;position:relative;box-shadow:0 1px 4px rgba(0,0,0,.05)}
 .tbl-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
 .tbl-tabs{display:flex;gap:0;margin-bottom:16px;border-bottom:1px solid var(--bdr)}
 .tbl-tab{background:none;border:none;font-family:inherit;font-size:12px;font-weight:600;color:var(--t3);padding:11px 22px;cursor:pointer;border-bottom:2px solid transparent;transition:all .25s;letter-spacing:.3px}
-.tbl-tab:hover{color:var(--t2)}.tbl-tab.on{color:var(--gold);border-bottom-color:var(--gold)}
+.tbl-tab:hover{color:var(--t2)}.tbl-tab.on{color:var(--gold);border-bottom-color:var(--accent-gold)}
 .search-box{background:var(--bg2);border:1px solid var(--bdr);color:var(--t1);padding:10px 14px 10px 38px;border-radius:var(--radius-sm);font-size:12px;font-family:inherit;width:280px;outline:none;transition:all .3s;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='%2364748B' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:14px center}
 .search-box:focus{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-glow2)}
 .search-box::placeholder{color:var(--t4)}
-.tbl-scroll{max-height:580px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(13,118,110,.15) transparent}
+.tbl-scroll{max-height:580px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(36,59,94,.15) transparent}
 .tbl-scroll::-webkit-scrollbar{width:4px}
-.tbl-scroll::-webkit-scrollbar-thumb{background:rgba(13,118,110,.2);border-radius:4px}
+.tbl-scroll::-webkit-scrollbar-thumb{background:rgba(36,59,94,.2);border-radius:4px}
 table{width:100%;border-collapse:collapse;font-size:12px}
 thead{position:sticky;top:0;z-index:2}
 th{text-align:left;padding:11px 12px;font-size:8.5px;text-transform:uppercase;letter-spacing:1.4px;color:var(--t3);font-weight:700;border-bottom:1px solid var(--bdr);background:var(--bg2);cursor:pointer;white-space:nowrap;user-select:none;transition:color .2s}
@@ -205,7 +206,7 @@ tr{transition:background .15s}
 tr:hover td{background:#F8FAFC}
 .td-name{color:var(--t1);font-weight:600;max-width:210px;overflow:hidden;text-overflow:ellipsis}
 .pill{display:inline-block;padding:3px 10px;border-radius:5px;font-size:8.5px;font-weight:700;letter-spacing:.5px}
-.pill-gold{background:rgba(13,118,110,.08);color:var(--gold)}
+.pill-gold{background:rgba(36,59,94,.08);color:var(--gold)}
 .pill-blue{background:rgba(46,134,193,.08);color:var(--sky)}
 .pill-green{background:rgba(5,150,105,.08);color:var(--green)}
 .pill-red{background:rgba(220,38,38,.08);color:var(--red)}
@@ -226,6 +227,18 @@ tr:hover td{background:#F8FAFC}
 
 @media(max-width:1300px){.hero-metrics{grid-template-columns:repeat(2,1fr)}.kpi-strip{grid-template-columns:repeat(2,1fr)}.g2,.g3,.g73,.g64{grid-template-columns:1fr}.perf-row{grid-template-columns:1fr 1fr}}
 @media(max-width:768px){.hero-top{flex-direction:column;gap:14px}.hero-metrics{grid-template-columns:1fr}.topbar-nav{display:none}}
+
+/* === PAGE HEADER + TABS === */
+.page-header{display:flex;flex-direction:column;margin-bottom:24px;padding:42px 0 0;width:100%}
+.page-title{font-size:24px;font-weight:700;color:#0F172A;margin:0;font-family:'Playfair Display',Georgia,serif;line-height:1.2}
+.page-sub{font-size:12px;color:#64748B;letter-spacing:.08em;text-transform:uppercase;margin-top:4px}
+.tab-nav{display:flex;gap:0;border-bottom:2px solid var(--bdr);margin-top:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.tab-nav::-webkit-scrollbar{display:none}
+.tab-btn{background:none;border:none;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;color:var(--t3);padding:13px 24px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:all .25s;letter-spacing:.3px;white-space:nowrap}
+.tab-btn:hover{color:var(--t2)}
+.tab-btn.active{color:var(--gold);border-bottom-color:var(--accent-gold)}
+.tab-panel{display:none}.tab-panel.active{display:block;animation:fadeUp .35s ease both}
+@media(max-width:768px){.tab-btn{padding:11px 16px;font-size:12px}}
 
 /* ── Olympus AI panel ── */
 .ai-float-btn{position:fixed;top:calc(var(--topbar-h) + 16px);right:24px;z-index:999;display:flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;background:#1F3639;border:1px solid rgba(255,255,255,.15);color:#fff;font-size:13px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(31,54,57,.35);transition:all .2s}
@@ -283,6 +296,8 @@ tr:hover td{background:#F8FAFC}
 </style>
 </head>
 <body>
+<div class="page-shade page-shade-l"></div>
+<div class="page-shade page-shade-r"></div>
 
 <div class="geo-tt" id="geoTooltip"></div>
 
@@ -355,94 +370,133 @@ tr:hover td{background:#F8FAFC}
 
 <div class="wrap">
 
-<!-- HERO -->
-<div class="hero">
-  <div class="hero-top">
-    <div class="hero-brand">
-      <div class="hero-icon"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></div>
-      <div>
-        <div class="hero-eyebrow">Olympus Property Group</div>
-        <div class="hero-name">Portfolio Intelligence</div>
-      </div>
-    </div>
+<!-- PAGE HEADER -->
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Acquisitions</h1>
+    <div class="page-sub" id="pageSub">Portfolio Intelligence &middot; Olympus Property Group</div>
   </div>
+  <nav class="tab-nav" id="tabNav">
+    <button class="tab-btn active" data-tab="overview">Overview</button>
+    <button class="tab-btn" data-tab="acquisitions">Acquisitions</button>
+    <button class="tab-btn" data-tab="geography">Geography</button>
+    <button class="tab-btn" data-tab="debt">Debt &amp; Loans</button>
+    <button class="tab-btn" data-tab="dispositions">Dispositions</button>
+    <button class="tab-btn" data-tab="portfolio">Portfolio</button>
+  </nav>
+</div>
+
+<!-- TAB: OVERVIEW -->
+<div class="tab-panel active" id="tab-overview">
   <div class="hero-metrics" id="heroMetrics"></div>
-</div>
-
-<!-- KPI STRIP -->
-<div class="kpi-strip reveal" id="kpis"></div>
-
-<!-- S1: ACQUISITION -->
-<div class="sec reveal"><span class="sec-num">01</span><span class="sec-label">Acquisition Activity</span><div class="sec-line"></div></div>
-<div class="g73 reveal">
-  <div class="card">
-    <div class="card-head">
-      <div><div class="card-title">Capital Deployment</div><div class="card-sub">Annual volume ($M) and deal count, 2010–present</div></div>
-      <div class="card-badge">16 vintages</div>
+  <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
+  <div class="g2" style="margin-top:20px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Largest Active Positions</div><div class="card-sub">Top 5 by total basis</div></div></div>
+      <div id="topDeals"></div>
     </div>
-    <div class="chart-box tall"><canvas id="cAcq"></canvas></div>
-  </div>
-  <div class="card">
-    <div class="card-head"><div><div class="card-title">Largest Active Positions</div><div class="card-sub">Top 5 by total basis</div></div></div>
-    <div id="topDeals"></div>
-  </div>
-</div>
-
-<!-- S2: PROFILE -->
-<div class="sec reveal"><span class="sec-num">02</span><span class="sec-label">Portfolio Profile</span><div class="sec-line"></div></div>
-<div class="g3 reveal">
-  <div class="card"><div class="card-head"><div><div class="card-title">Price Per Unit Trend</div><div class="card-sub">Weighted avg PPU by vintage</div></div></div><div class="chart-box"><canvas id="cPPU"></canvas></div></div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Geographic Distribution</div><div class="card-sub">Active portfolio by state · hover for detail</div></div></div><div id="geoMap"></div><div class="geo-legend"><span class="geo-legend-lbl">Fewer units</span><div class="geo-legend-bar"></div><span class="geo-legend-lbl">More units</span></div></div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Vintage Profile</div><div class="card-sub">Year built, active owned</div></div></div><div class="chart-box"><canvas id="cYB"></canvas></div></div>
-</div>
-<div class="g3 reveal">
-  <div class="card"><div class="card-head"><div><div class="card-title">Market Exposure</div><div class="card-sub">Top markets by units</div></div></div><div id="stateSection" style="max-height:268px;overflow-y:auto"></div></div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div><div id="epSection" style="max-height:268px;overflow-y:auto"></div></div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing</div></div></div><div class="chart-box"><canvas id="cLTV"></canvas></div></div>
-</div>
-
-<!-- S3: CAPITAL -->
-<div class="sec reveal"><span class="sec-num">03</span><span class="sec-label">Debt &amp; Capital Structure</span><div class="sec-line"></div></div>
-<div class="g64 reveal">
-  <div class="card">
-    <div class="card-head">
-      <div><div class="card-title">Maturity Schedule</div><div class="card-sub">Outstanding principal by maturity year ($M)</div></div>
-      <div class="card-badge warn">$721M near-term</div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div>
+      <div id="epSection" style="max-height:268px;overflow-y:auto"></div>
     </div>
-    <div class="chart-box tall"><canvas id="cMat"></canvas></div>
   </div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Lender Composition</div><div class="card-sub">Debt by agency ($M)</div></div></div><div class="chart-box"><canvas id="cLender"></canvas></div></div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing across active portfolio</div></div></div>
+    <div class="chart-box"><canvas id="cLTV"></canvas></div>
+  </div>
 </div>
 
-<!-- S4: DISPOSITIONS -->
-<div class="sec reveal"><span class="sec-num">04</span><span class="sec-label">Disposition Track Record</span><div class="sec-line"></div></div>
-<div class="g2 reveal">
-  <div class="card">
-    <div class="card-head"><div><div class="card-title">Realized Returns</div><div class="card-sub">Performance across 69 dispositions</div></div></div>
-    <div class="perf-row" id="perfGrid"></div>
-    <div id="perfBars"></div>
+<!-- TAB: ACQUISITIONS -->
+<div class="tab-panel" id="tab-acquisitions">
+  <div class="kpi-strip" id="acqKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head">
+        <div><div class="card-title">Capital Deployment</div><div class="card-sub">Annual volume ($M) and deal count</div></div>
+        <div class="card-badge" id="acqBadge"></div>
+      </div>
+      <div class="chart-box tall"><canvas id="cAcq"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Price Per Unit Trend</div><div class="card-sub">Weighted avg PPU by vintage</div></div></div>
+      <div class="chart-box"><canvas id="cPPU"></canvas></div>
+    </div>
   </div>
-  <div class="card"><div class="card-head"><div><div class="card-title">Returns Scatter</div><div class="card-sub">EM vs. IRR per exit</div></div></div><div class="chart-box"><canvas id="cIRR"></canvas></div></div>
 </div>
 
-<!-- S5: TABLE -->
-<div class="sec reveal"><span class="sec-num">05</span><span class="sec-label">Asset-Level Detail</span><div class="sec-line"></div></div>
-<div class="tbl-card reveal">
-  <div class="tbl-header">
-    <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
-    <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
+<!-- TAB: GEOGRAPHY -->
+<div class="tab-panel" id="tab-geography">
+  <div class="kpi-strip" id="geoKpis"></div>
+  <div class="g64" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Geographic Distribution</div><div class="card-sub">Active portfolio by state &middot; hover for detail</div></div></div>
+      <div id="geoMap"></div>
+      <div class="geo-legend"><span class="geo-legend-lbl">Fewer units</span><div class="geo-legend-bar"></div><span class="geo-legend-lbl">More units</span></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Market Exposure</div><div class="card-sub">Top markets by units</div></div></div>
+      <div id="stateSection" style="max-height:340px;overflow-y:auto"></div>
+    </div>
   </div>
-  <div class="tbl-tabs">
-    <button class="tbl-tab on" data-tab="portfolio">Asset Overview</button>
-    <button class="tbl-tab" data-tab="loans">Loan Detail</button>
-    <button class="tbl-tab" data-tab="dispositions">Dispositions</button>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><div><div class="card-title">Vintage Profile</div><div class="card-sub">Year built, active owned</div></div></div>
+    <div class="chart-box"><canvas id="cYB"></canvas></div>
   </div>
-  <div class="tbl-scroll" id="tblScroll"></div>
+</div>
+
+<!-- TAB: DEBT & LOANS -->
+<div class="tab-panel" id="tab-debt">
+  <div class="kpi-strip" id="debtKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head">
+        <div><div class="card-title">Maturity Schedule</div><div class="card-sub">Outstanding principal by maturity year ($M)</div></div>
+        <div class="card-badge warn" id="debtBadge"></div>
+      </div>
+      <div class="chart-box tall"><canvas id="cMat"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Lender Composition</div><div class="card-sub">Debt by agency ($M)</div></div></div>
+      <div class="chart-box"><canvas id="cLender"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: DISPOSITIONS -->
+<div class="tab-panel" id="tab-dispositions">
+  <div class="kpi-strip" id="dispKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Realized Returns</div><div class="card-sub">Performance across dispositions</div></div></div>
+      <div class="perf-row" id="perfGrid"></div>
+      <div id="perfBars"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Returns Scatter</div><div class="card-sub">EM vs. IRR per exit</div></div></div>
+      <div class="chart-box"><canvas id="cIRR"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: PORTFOLIO -->
+<div class="tab-panel" id="tab-portfolio">
+  <div class="tbl-card">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
+      <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
+    </div>
+    <div class="tbl-tabs">
+      <button class="tbl-tab on" data-subtab="portfolio">Asset Overview</button>
+      <button class="tbl-tab" data-subtab="loans">Loan Detail</button>
+      <button class="tbl-tab" data-subtab="dispositions">Dispositions</button>
+    </div>
+    <div class="tbl-scroll" id="tblScroll"></div>
+  </div>
 </div>
 
 <div class="ftr">
   <div class="ftr-text">OLYMPUS PROPERTY GROUP &nbsp;·&nbsp; MULTIFAMILY ACQUISITIONS INTELLIGENCE</div>
-  <div class="ftr-text">PREPARED FEBRUARY 2026 &nbsp;·&nbsp; CONFIDENTIAL</div>
+  <div class="ftr-text">PREPARED MARCH 2026 &nbsp;·&nbsp; CONFIDENTIAL</div>
 </div>
 
 </div><!-- /.wrap -->
@@ -454,21 +508,9 @@ tr:hover td{background:#F8FAFC}
 // DATA
 // ============================================================
 const D={{ D_json|safe }};
-
-// TP = Active Portfolio
 const TP={{ TP_json|safe }};
-
-// TL = Loan Detail
 const TL={{ TL_json|safe }};
-
-// TS = Disposition History
 const TS={{ TS_json|safe }};
-
-// ============================================================
-// SCROLL REVEAL
-// ============================================================
-var obs=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting){e.target.classList.add('visible');obs.unobserve(e.target)}})},{threshold:.1,rootMargin:'0px 0px -40px 0px'});
-document.querySelectorAll('.reveal').forEach(function(el){obs.observe(el)});
 
 // ============================================================
 // HELPERS
@@ -480,25 +522,18 @@ var fN=function(v){return v.toLocaleString()};
 var f$=function(v){return '$'+v.toLocaleString()};
 var K=D.kpi;
 
-// ============================================================
-// HERO METRICS
-// ============================================================
-document.getElementById('heroMetrics').innerHTML=[
-  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1):'$'+Math.round(K.total_aum/1e6)),u:(K.total_aum>=1e9?'B':'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
-  {l:'Total Units',v:K.total_units.toLocaleString(),u:'',m:'Avg '+K.avg_units+' units per property'},
-  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1),u:'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
-  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1):'$'+Math.round(K.total_lifetime/1e6)),u:(K.total_lifetime>=1e9?'B':'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
-].map(function(h){return '<div class="hm"><div class="hm-label">'+h.l+'</div><div class="hm-val'+(h.c?' '+h.c:'')+'">'+h.v+'<span class="unit">'+h.u+'</span></div><div class="hm-sub">'+h.m+'</div></div>'}).join('');
+// Populate page subtitle with pertinent data
+(function(){
+  var parts=[];
+  if(K.active_count)parts.push(fN(K.active_count)+' PROPERTIES');
+  if(K.total_units)parts.push(fN(K.total_units)+' UNITS');
+  if(K.unique_states)parts.push(K.unique_states+' STATES');
+  if(K.loan_count)parts.push(fN(K.loan_count)+' LOANS');
+  var el=document.getElementById('pageSub');
+  if(el&&parts.length)el.textContent=parts.join('  \u00B7  ');
+})();
 
-// ============================================================
-// KPI STRIP
-// ============================================================
-document.getElementById('kpis').innerHTML=[
-  {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
-  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
-  {l:'Debt Outstanding',v:fM(K.total_debt),m:'<strong>'+K.loan_count+'</strong> active loans'},
-  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
-].map(function(k){return '<div class="kpi"><div class="kpi-label">'+k.l+'</div><div class="kpi-val'+(k.c?' '+k.c:'')+'">'+k.v+'</div><div class="kpi-meta">'+k.m+'</div></div>'}).join('');
+function kpiHTML(items){return items.map(function(k){return '<div class="kpi"><div class="kpi-label">'+k.l+'</div><div class="kpi-val'+(k.c?' '+k.c:'')+'">'+k.v+'</div><div class="kpi-meta">'+k.m+'</div></div>'}).join('')}
 
 // ============================================================
 // CHART GLOBALS
@@ -508,120 +543,67 @@ Chart.defaults.font.family="'DM Sans','Figtree',sans-serif";
 Chart.defaults.font.size=11;
 Chart.defaults.font.weight=400;
 Chart.defaults.plugins.legend.display=false;
-var GR={color:'rgba(0,0,0,.05)',drawBorder:false},NG={display:false};
-var TT={backgroundColor:'#FFFFFF',titleColor:'#0F172A',bodyColor:'#475569',borderColor:'#E5E7EB',borderWidth:1,padding:{x:14,y:10},cornerRadius:10,titleFont:{weight:'700',size:12},bodyFont:{size:11},displayColors:false};
-var gold='#0d766e',gold2='rgba(13,118,110,.25)',green='#059669',sky='#2E86C1',red='#DC2626',violet='#8B7FF5',teal='#3ECCC2',amber='#D97706',rose='#D96B8A';
-var P=[gold,'#10948a',sky,green,teal,amber,violet,rose,red,'#059669','#3ECCC2','#8B7FF5'];
+var GR={color:'rgba(0,0,0,.04)',drawBorder:false},NG={display:false};
+var TT={backgroundColor:'#FFFFFF',titleColor:'#1C1C1A',bodyColor:'#6B6B66',borderColor:'#EDEDEB',borderWidth:1,padding:{x:14,y:10},cornerRadius:10,titleFont:{weight:'700',size:12},bodyFont:{size:11},displayColors:false};
+var gold='#243B5E',gold2='rgba(36,59,94,.25)',green='#22915A',sky='#3B7DD8',red='#D44040',violet='#7B44C9',teal='#1A9A88',amber='#D47820',rose='#B0446E';
+var P=[gold,sky,teal,violet,amber,green,'#C4960F',rose,red,'#3A567F','#1A9A88','#7B44C9'];
 
 // ============================================================
-// CHARTS
+// TAB SWITCHING
 // ============================================================
+var tabInited={overview:true};
+document.querySelectorAll('#tabNav .tab-btn').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var tabId=btn.dataset.tab;
+    document.querySelectorAll('#tabNav .tab-btn').forEach(function(b){b.classList.remove('active')});
+    document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.remove('active')});
+    btn.classList.add('active');
+    document.getElementById('tab-'+tabId).classList.add('active');
+    if(!tabInited[tabId]){tabInited[tabId]=true;initTab(tabId)}
+    else{resizeTabCharts(tabId)}
+  });
+});
 
-// Acquisition Bar+Line
-new Chart(document.getElementById('cAcq'),{type:'bar',data:{labels:D.acq.labels,datasets:[
-  {label:'Volume ($M)',data:D.acq.volume,backgroundColor:gold2,borderColor:gold,borderWidth:1,borderRadius:3,yAxisID:'y',barPercentage:.68,categoryPercentage:.8,borderSkipped:false},
-  {label:'Deals',data:D.acq.counts,type:'line',borderColor:teal,backgroundColor:'transparent',pointRadius:3,pointBackgroundColor:teal,tension:.35,yAxisID:'y1',borderWidth:2}
-]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:7,padding:14,font:{size:10,weight:'600'},usePointStyle:true,pointStyle:'circle',color:'#64748B'}},tooltip:{...TT,callbacks:{label:function(c){return c.dataset.label==='Volume ($M)'?'  $'+c.raw+'M':'  '+c.raw+' deals'}}}},scales:{y:{position:'left',grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{stepSize:5,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+function initTab(id){
+  switch(id){
+    case 'acquisitions':initAcqTab();break;
+    case 'geography':initGeoTab();break;
+    case 'debt':initDebtTab();break;
+    case 'dispositions':initDispTab();break;
+    case 'portfolio':renderTable();break;
+  }
+}
+
+function resizeTabCharts(tabId){
+  var panel=document.getElementById('tab-'+tabId);
+  if(!panel)return;
+  panel.querySelectorAll('canvas').forEach(function(cv){
+    var chart=Chart.getChart(cv);
+    if(chart)chart.resize();
+  });
+}
+
+// ============================================================
+// OVERVIEW TAB (renders immediately)
+// ============================================================
+// Hero Metrics
+document.getElementById('heroMetrics').innerHTML=[
+  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1):'$'+Math.round(K.total_aum/1e6)),u:(K.total_aum>=1e9?'B':'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),u:'',m:'Avg '+K.avg_units+' units per property'},
+  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1),u:'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
+  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1):'$'+Math.round(K.total_lifetime/1e6)),u:(K.total_lifetime>=1e9?'B':'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
+].map(function(h){return '<div class="hm"><div class="hm-label">'+h.l+'</div><div class="hm-val'+(h.c?' '+h.c:'')+'">'+h.v+'<span class="unit">'+h.u+'</span></div><div class="hm-sub">'+h.m+'</div></div>'}).join('');
+
+// KPI Strip
+document.getElementById('kpis').innerHTML=kpiHTML([
+  {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
+  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
+  {l:'Debt Outstanding',v:fM(K.total_debt),m:'<strong>'+K.loan_count+'</strong> active loans'},
+  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
+]);
 
 // Top 5 Deals
 document.getElementById('topDeals').innerHTML=D.top5.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');
-
-// PPU Trend
-new Chart(document.getElementById('cPPU'),{type:'line',data:{labels:D.ppu.labels,datasets:[{data:D.ppu.data,borderColor:gold,backgroundColor:function(ctx){var g=ctx.chart.ctx.createLinearGradient(0,0,0,260);g.addColorStop(0,'rgba(13,118,110,.15)');g.addColorStop(1,'rgba(13,118,110,0)');return g},fill:true,tension:.4,pointRadius:3,pointBackgroundColor:gold,pointBorderColor:'transparent',borderWidth:2.5,pointHoverRadius:7,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:gold,pointHoverBorderWidth:3}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+fK(c.raw)+' per unit'}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+Math.round(v/1000)+'K'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
-
-// Geographic Choropleth Map (D3 + TopoJSON)
-(function(){
-  var su={};
-  D.states.forEach(function(r){ su[r[0]]={units:r[2],assets:r[1],vol:r[3]}; });
-  var vals=D.states.map(function(r){return r[2];});
-  var maxU=vals.length?Math.max.apply(null,vals):1;
-  var tt=document.getElementById('geoTooltip');
-
-  var FIPS={
-    '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
-    '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
-    '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
-    '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
-    '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
-    '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
-    '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
-    '55':'WI','56':'WY'
-  };
-
-  function goldColor(intensity){
-    var a=intensity>0?(0.15+intensity*0.85).toFixed(2):'0.05';
-    return 'rgba(13,118,110,'+a+')';
-  }
-
-  fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
-    .then(function(r){return r.json();})
-    .then(function(us){
-      var container=document.getElementById('geoMap');
-      var W=container.offsetWidth||520;
-      var H=container.offsetHeight||230;
-      var features=topojson.feature(us,us.objects.states);
-      var projection=d3.geoAlbersUsa().fitSize([W,H],features);
-      var pathGen=d3.geoPath().projection(projection);
-
-      var svg=d3.select('#geoMap').append('svg')
-        .attr('viewBox','0 0 '+W+' '+H)
-        .attr('preserveAspectRatio','xMidYMid meet');
-
-      svg.append('g').selectAll('path')
-        .data(features.features)
-        .join('path')
-          .attr('d',pathGen)
-          .attr('fill',function(feat){
-            var abbr=FIPS[String(feat.id).padStart(2,'0')];
-            var info=abbr?su[abbr]:null;
-            if(!info||!info.units)return 'rgba(0,0,0,0.04)';
-            return goldColor(Math.pow(info.units/maxU,0.5));
-          })
-          .attr('stroke','rgba(13,118,110,0.18)')
-          .attr('stroke-width',0.5)
-          .style('cursor',function(feat){
-            var abbr=FIPS[String(feat.id).padStart(2,'0')];
-            return (abbr&&su[abbr])?'pointer':'default';
-          })
-          .on('mousemove',function(event,feat){
-            var abbr=FIPS[String(feat.id).padStart(2,'0')];
-            var info=abbr?su[abbr]:null;
-            if(!info)return;
-            tt.innerHTML='<strong style="color:#0d766e;font-size:12px">'+abbr+'</strong><br>'+
-              fN(info.units)+' units &nbsp;&middot;&nbsp; '+info.assets+' assets<br>'+
-              '<span style="color:#64748B">$'+Math.round(info.vol/1e6)+'M total basis</span>';
-            tt.style.display='block';
-            var tw=tt.offsetWidth||180,th=tt.offsetHeight||70;
-            var vw=window.innerWidth,vh=window.innerHeight;
-            var tx=event.clientX+14,ty=event.clientY-10;
-            if(tx+tw>vw-8)tx=event.clientX-tw-14;
-            if(ty+th>vh-8)ty=event.clientY-th-10;
-            if(ty<8)ty=8;
-            tt.style.left=tx+'px';tt.style.top=ty+'px';
-          })
-          .on('mouseleave',function(){tt.style.display='none';});
-
-      // State borders
-      svg.append('path')
-        .datum(topojson.mesh(us,us.objects.states,function(a,b){return a!==b;}))
-        .attr('fill','none')
-        .attr('stroke','rgba(13,118,110,0.12)')
-        .attr('stroke-width',0.6)
-        .attr('d',pathGen);
-    })
-    .catch(function(){
-      document.getElementById('geoMap').innerHTML=
-        '<div style="text-align:center;padding:60px 20px;color:#94A3B8;font-size:12px;">Map unavailable.</div>';
-    });
-})();
-
-// Year Built
-var ybC=['#94A3B8',sky,teal,gold,green];
-new Chart(document.getElementById('cYB'),{type:'bar',data:{labels:D.yb.labels,datasets:[{data:D.yb.data,backgroundColor:ybC.map(function(c){return c+'44'}),borderColor:ybC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
-
-// State Exposure
-var stC=P;var tSU=D.states.reduce(function(s,r){return s+r[2]},0);
-document.getElementById('stateSection').innerHTML=D.states.map(function(r,i){var pct=((r[2]/tSU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+stC[i%12]+'"></div><div class="stat-name">'+r[0]+'</div></div><div class="stat-right"><div class="stat-sub">'+r[1]+'</div><div class="stat-num">'+fN(r[2])+'</div><div class="stat-sub">'+pct+'%</div></div></div>'}).join('');
 
 // Equity Partners
 var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
@@ -631,51 +613,204 @@ document.getElementById('epSection').innerHTML=D.ep.labels.map(function(n,i){var
 var lC=[green,sky,gold,amber,red];
 new Chart(document.getElementById('cLTV'),{type:'bar',data:{labels:D.ltv.labels,datasets:[{data:D.ltv.data,backgroundColor:lC.map(function(c){return c+'44'}),borderColor:lC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
 
-// Maturity Schedule
-var mC=D.maturity.labels.map(function(y){var n=+y;return n<=2026?red:n<=2027?amber:gold});
-new Chart(document.getElementById('cMat'),{type:'bar',data:{labels:D.maturity.labels,datasets:[{data:D.maturity.data,backgroundColor:mC.map(function(c){return c+'44'}),borderColor:mC,borderWidth:1.5,borderRadius:4,barPercentage:.6,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  $'+c.raw+'M maturing '+c.label}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10,weight:'600'}},border:{display:false}}}}});
+// ============================================================
+// ACQUISITIONS TAB (deferred)
+// ============================================================
+function initAcqTab(){
+  // KPIs
+  var peakIdx=0;D.acq.volume.forEach(function(v,i){if(v>D.acq.volume[peakIdx])peakIdx=i});
+  var recentVol=0,recentDeals=0;
+  D.acq.labels.forEach(function(yr,i){if(+yr>=2023){recentVol+=D.acq.volume[i];recentDeals+=D.acq.counts[i]}});
+  var totalDeals=D.acq.counts.reduce(function(s,v){return s+v},0);
+  document.getElementById('acqKpis').innerHTML=kpiHTML([
+    {l:'Peak Year',v:D.acq.labels[peakIdx],c:'gold',m:D.acq.counts[peakIdx]+' deals \u00B7 $'+D.acq.volume[peakIdx]+'M'},
+    {l:'2023\u201325 Activity',v:'$'+recentVol+'M',m:recentDeals+' deals in last 3 years'},
+    {l:'Total All-Time Deals',v:totalDeals.toString(),m:D.acq.labels[0]+'\u2013'+D.acq.labels[D.acq.labels.length-1]},
+    {l:'Total Units',v:fN(K.total_units),m:K.active_count+' active properties'},
+  ]);
+  document.getElementById('acqBadge').textContent=D.acq.labels.length+' vintages';
 
-// Lender Doughnut
-new Chart(document.getElementById('cLender'),{type:'doughnut',data:{labels:D.lender.labels,datasets:[{data:D.lender.data,backgroundColor:P.slice(0,D.lender.labels.length),borderWidth:0,hoverOffset:5,spacing:1}]},options:{responsive:true,maintainAspectRatio:false,cutout:'60%',plugins:{legend:{display:true,position:'right',labels:{boxWidth:8,padding:6,font:{size:10,weight:'500'},color:'#8E8A80',usePointStyle:true,pointStyle:'rectRounded'}},tooltip:{...TT,callbacks:{label:function(c){return '  '+c.label+': $'+c.raw+'M ('+D.lender.counts[c.dataIndex]+' loans)'}}}}}});
+  // Capital Deployment chart
+  new Chart(document.getElementById('cAcq'),{type:'bar',data:{labels:D.acq.labels,datasets:[
+    {label:'Volume ($M)',data:D.acq.volume,backgroundColor:gold2,borderColor:gold,borderWidth:1,borderRadius:3,yAxisID:'y',barPercentage:.68,categoryPercentage:.8,borderSkipped:false},
+    {label:'Deals',data:D.acq.counts,type:'line',borderColor:teal,backgroundColor:'transparent',pointRadius:3,pointBackgroundColor:teal,tension:.35,yAxisID:'y1',borderWidth:2}
+  ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:7,padding:14,font:{size:10,weight:'600'},usePointStyle:true,pointStyle:'circle',color:'#64748B'}},tooltip:{...TT,callbacks:{label:function(c){return c.dataset.label==='Volume ($M)'?'  $'+c.raw+'M':'  '+c.raw+' deals'}}}},scales:{y:{position:'left',grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{stepSize:5,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
 
-// Performance Grid
-document.getElementById('perfGrid').innerHTML=[
-  {v:fP(K.avg_irr),l:'Average IRR',c:'green'},
-  {v:K.avg_em+'x',l:'Avg Equity Multiple',c:'green'},
-  {v:fP(K.max_irr),l:'Best IRR',c:'sky'},
-  {v:fM(K.total_sale),l:'Gross Proceeds',c:'gold'},
-].map(function(p){return '<div class="perf-box"><div class="perf-val '+p.c+'">'+p.v+'</div><div class="perf-lbl">'+p.l+'</div></div>'}).join('');
-
-var gains=K.total_sale-K.total_cost_sold;
-document.getElementById('perfBars').innerHTML=
-  '<div class="prog"><div class="prog-head"><div class="prog-label">Total realized gains</div><div class="prog-value" style="color:var(--green)">'+fM(gains)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(gains/K.total_cost_sold*100)).toFixed(0)+'%;background:var(--green);color:var(--green)"></div></div></div>'+
-  '<div class="prog"><div class="prog-head"><div class="prog-label">Active net equity deployed</div><div class="prog-value">'+fM(K.total_equity)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.total_equity/K.total_purchase*100)).toFixed(0)+'%;background:var(--gold);color:var(--gold)"></div></div></div>'+
-  '<div class="prog"><div class="prog-head"><div class="prog-label">Near-term maturities (2026\u201327)</div><div class="prog-value" style="color:var(--red)">'+fM(K.near_term)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.near_term/K.total_debt*100)).toFixed(0)+'%;background:var(--red);color:var(--red)"></div></div></div>';
-
-// IRR Scatter
-var iD=TS.filter(function(r){return r[8]!=null&&r[7]!=null}).map(function(r){return{x:r[7],y:r[8]*100,name:r[0]}});
-new Chart(document.getElementById('cIRR'),{type:'scatter',data:{datasets:[{data:iD,backgroundColor:green+'55',borderColor:green,pointRadius:5.5,pointHoverRadius:9,borderWidth:1.5,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:green,pointHoverBorderWidth:2.5}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{title:function(items){return iD[items[0].dataIndex].name},label:function(c){return '  EM: '+c.raw.x.toFixed(2)+'x  \u00B7  IRR: '+c.raw.y.toFixed(1)+'%'}}}},scales:{x:{title:{display:true,text:'Equity Multiple',color:'#64748B',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v.toFixed(1)+'x'}},border:{display:false}},y:{title:{display:true,text:'IRR %',color:'#64748B',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v+'%'}},border:{display:false}}}}});
+  // PPU Trend chart
+  new Chart(document.getElementById('cPPU'),{type:'line',data:{labels:D.ppu.labels,datasets:[{data:D.ppu.data,borderColor:gold,backgroundColor:function(ctx){var g=ctx.chart.ctx.createLinearGradient(0,0,0,260);g.addColorStop(0,'rgba(36,59,94,.15)');g.addColorStop(1,'rgba(36,59,94,0)');return g},fill:true,tension:.4,pointRadius:3,pointBackgroundColor:gold,pointBorderColor:'transparent',borderWidth:2.5,pointHoverRadius:7,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:gold,pointHoverBorderWidth:3}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+fK(c.raw)+' per unit'}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+Math.round(v/1000)+'K'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+}
 
 // ============================================================
-// TABLE
+// GEOGRAPHY TAB (deferred)
 // ============================================================
-var tab='portfolio',sC=-1,sD=1,sq='';
+function initGeoTab(){
+  // KPIs — top 3 markets
+  var top3=D.states.slice(0,3);
+  var geoItems=top3.map(function(s,i){return {l:'#'+(i+1)+' Market',v:s[0],c:i===0?'gold':'',m:s[1]+' props \u00B7 '+fN(s[2])+' units'}});
+  geoItems.push({l:'Total Markets',v:K.unique_states.toString(),m:'States with active holdings'});
+  document.getElementById('geoKpis').innerHTML=kpiHTML(geoItems);
+
+  // State exposure list
+  var stC=P;var tSU=D.states.reduce(function(s,r){return s+r[2]},0);
+  document.getElementById('stateSection').innerHTML=D.states.map(function(r,i){var pct=((r[2]/tSU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+stC[i%12]+'"></div><div class="stat-name">'+r[0]+'</div></div><div class="stat-right"><div class="stat-sub">'+r[1]+'</div><div class="stat-num">'+fN(r[2])+'</div><div class="stat-sub">'+pct+'%</div></div></div>'}).join('');
+
+  // Geo choropleth map (D3)
+  (function(){
+    var su={};
+    D.states.forEach(function(r){su[r[0]]={units:r[2],assets:r[1],vol:r[3]};});
+    var vals=D.states.map(function(r){return r[2];});
+    var maxU=vals.length?Math.max.apply(null,vals):1;
+    var tt=document.getElementById('geoTooltip');
+    var FIPS={
+      '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
+      '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
+      '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
+      '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
+      '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
+      '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
+      '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
+      '55':'WI','56':'WY'
+    };
+    function goldColor(intensity){
+      var a=intensity>0?(0.15+intensity*0.85).toFixed(2):'0.05';
+      return 'rgba(36,59,94,'+a+')';
+    }
+    fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+      .then(function(r){return r.json();})
+      .then(function(us){
+        var container=document.getElementById('geoMap');
+        var W=container.offsetWidth||520;
+        var H=container.offsetHeight||230;
+        var features=topojson.feature(us,us.objects.states);
+        var projection=d3.geoAlbersUsa().fitSize([W,H],features);
+        var pathGen=d3.geoPath().projection(projection);
+        var svg=d3.select('#geoMap').append('svg')
+          .attr('viewBox','0 0 '+W+' '+H)
+          .attr('preserveAspectRatio','xMidYMid meet');
+        svg.append('g').selectAll('path')
+          .data(features.features).join('path')
+          .attr('d',pathGen)
+          .attr('fill',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info||!info.units)return 'rgba(0,0,0,0.04)';
+            return goldColor(Math.pow(info.units/maxU,0.5));
+          })
+          .attr('stroke','rgba(36,59,94,0.18)')
+          .attr('stroke-width',0.5)
+          .style('cursor',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            return (abbr&&su[abbr])?'pointer':'default';
+          })
+          .on('mousemove',function(event,feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info)return;
+            tt.innerHTML='<strong style="color:#243B5E;font-size:12px">'+abbr+'</strong><br>'+
+              fN(info.units)+' units &nbsp;&middot;&nbsp; '+info.assets+' assets<br>'+
+              '<span style="color:#64748B">$'+Math.round(info.vol/1e6)+'M total basis</span>';
+            tt.style.display='block';
+            var tw=tt.offsetWidth||180,tth=tt.offsetHeight||70;
+            var vw=window.innerWidth,vh=window.innerHeight;
+            var tx=event.clientX+14,ty=event.clientY-10;
+            if(tx+tw>vw-8)tx=event.clientX-tw-14;
+            if(ty+tth>vh-8)ty=event.clientY-tth-10;
+            if(ty<8)ty=8;
+            tt.style.left=tx+'px';tt.style.top=ty+'px';
+          })
+          .on('mouseleave',function(){tt.style.display='none';});
+        svg.append('path')
+          .datum(topojson.mesh(us,us.objects.states,function(a,b){return a!==b;}))
+          .attr('fill','none')
+          .attr('stroke','rgba(36,59,94,0.12)')
+          .attr('stroke-width',0.6)
+          .attr('d',pathGen);
+      })
+      .catch(function(){
+        document.getElementById('geoMap').innerHTML=
+          '<div style="text-align:center;padding:60px 20px;color:#94A3B8;font-size:12px;">Map unavailable.</div>';
+      });
+  })();
+
+  // Year Built chart
+  var ybC=['#94A3B8',sky,teal,gold,green];
+  new Chart(document.getElementById('cYB'),{type:'bar',data:{labels:D.yb.labels,datasets:[{data:D.yb.data,backgroundColor:ybC.map(function(c){return c+'44'}),borderColor:ybC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
+}
+
+// ============================================================
+// DEBT & LOANS TAB (deferred)
+// ============================================================
+function initDebtTab(){
+  // KPIs
+  document.getElementById('debtKpis').innerHTML=kpiHTML([
+    {l:'Debt Outstanding',v:fM(K.total_debt),c:'gold',m:'<strong>'+K.loan_count+'</strong> active loans'},
+    {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
+    {l:'Near-Term Maturities',v:fM(K.near_term),c:'',m:'Maturing 2026\u201327'},
+    {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
+  ]);
+  document.getElementById('debtBadge').textContent=fM(K.near_term)+' near-term';
+
+  // Maturity Schedule chart
+  var mC=D.maturity.labels.map(function(y){var n=+y;return n<=2026?red:n<=2027?amber:gold});
+  new Chart(document.getElementById('cMat'),{type:'bar',data:{labels:D.maturity.labels,datasets:[{data:D.maturity.data,backgroundColor:mC.map(function(c){return c+'44'}),borderColor:mC,borderWidth:1.5,borderRadius:4,barPercentage:.6,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  $'+c.raw+'M maturing '+c.label}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10,weight:'600'}},border:{display:false}}}}});
+
+  // Lender Doughnut chart
+  new Chart(document.getElementById('cLender'),{type:'doughnut',data:{labels:D.lender.labels,datasets:[{data:D.lender.data,backgroundColor:P.slice(0,D.lender.labels.length),borderWidth:0,hoverOffset:5,spacing:1}]},options:{responsive:true,maintainAspectRatio:false,cutout:'60%',plugins:{legend:{display:true,position:'right',labels:{boxWidth:8,padding:6,font:{size:10,weight:'500'},color:'#8E8A80',usePointStyle:true,pointStyle:'rectRounded'}},tooltip:{...TT,callbacks:{label:function(c){return '  '+c.label+': $'+c.raw+'M ('+D.lender.counts[c.dataIndex]+' loans)'}}}}}});
+}
+
+// ============================================================
+// DISPOSITIONS TAB (deferred)
+// ============================================================
+function initDispTab(){
+  // KPIs
+  document.getElementById('dispKpis').innerHTML=kpiHTML([
+    {l:'Dispositions',v:K.sold_count.toString(),c:'gold',m:'Total properties sold'},
+    {l:'Total Proceeds',v:fM(K.total_sale),m:'Gross sale price'},
+    {l:'Avg Exit IRR',v:fP(K.avg_irr),c:'green',m:'On realized exits'},
+    {l:'Avg Equity Multiple',v:K.avg_em+'x',c:'green',m:'On realized exits'},
+  ]);
+
+  // Performance Grid
+  document.getElementById('perfGrid').innerHTML=[
+    {v:fP(K.avg_irr),l:'Average IRR',c:'green'},
+    {v:K.avg_em+'x',l:'Avg Equity Multiple',c:'green'},
+    {v:fP(K.max_irr),l:'Best IRR',c:'sky'},
+    {v:fM(K.total_sale),l:'Gross Proceeds',c:'gold'},
+  ].map(function(p){return '<div class="perf-box"><div class="perf-val '+p.c+'">'+p.v+'</div><div class="perf-lbl">'+p.l+'</div></div>'}).join('');
+
+  var gains=K.total_sale-K.total_cost_sold;
+  document.getElementById('perfBars').innerHTML=
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Total realized gains</div><div class="prog-value" style="color:var(--green)">'+fM(gains)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(gains/K.total_cost_sold*100)).toFixed(0)+'%;background:var(--green);color:var(--green)"></div></div></div>'+
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Active net equity deployed</div><div class="prog-value">'+fM(K.total_equity)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.total_equity/K.total_purchase*100)).toFixed(0)+'%;background:var(--gold);color:var(--gold)"></div></div></div>'+
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Near-term maturities (2026\u201327)</div><div class="prog-value" style="color:var(--red)">'+fM(K.near_term)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.near_term/K.total_debt*100)).toFixed(0)+'%;background:var(--red);color:var(--red)"></div></div></div>';
+
+  // IRR Scatter chart
+  var iD=TS.filter(function(r){return r[8]!=null&&r[7]!=null}).map(function(r){return{x:r[7],y:r[8]*100,name:r[0]}});
+  new Chart(document.getElementById('cIRR'),{type:'scatter',data:{datasets:[{data:iD,backgroundColor:green+'55',borderColor:green,pointRadius:5.5,pointHoverRadius:9,borderWidth:1.5,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:green,pointHoverBorderWidth:2.5}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{title:function(items){return iD[items[0].dataIndex].name},label:function(c){return '  EM: '+c.raw.x.toFixed(2)+'x  \u00B7  IRR: '+c.raw.y.toFixed(1)+'%'}}}},scales:{x:{title:{display:true,text:'Equity Multiple',color:'#64748B',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v.toFixed(1)+'x'}},border:{display:false}},y:{title:{display:true,text:'IRR %',color:'#64748B',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v+'%'}},border:{display:false}}}}});
+}
+
+// ============================================================
+// TABLE (Portfolio tab — deferred, uses data-subtab)
+// ============================================================
+var tblTab='portfolio',sC=-1,sD=1,sq='';
 document.querySelectorAll('.tbl-tab').forEach(function(b){
   b.addEventListener('click',function(){
     document.querySelectorAll('.tbl-tab').forEach(function(t){t.classList.remove('on')});
-    b.classList.add('on');tab=b.dataset.tab;sC=-1;sD=1;renderTable();
+    b.classList.add('on');tblTab=b.dataset.subtab;sC=-1;sD=1;renderTable();
   });
 });
 
 function renderTable(){
-  sq=document.getElementById('searchBox').value.toLowerCase();
+  var searchEl=document.getElementById('searchBox');
+  if(!searchEl)return;
+  sq=searchEl.value.toLowerCase();
   var el=document.getElementById('tblScroll'),cnt=document.getElementById('tblCount');
-  if(tab==='portfolio'){
+  if(tblTab==='portfolio'){
     var data=TP.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' active owned assets';
     el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Acq Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+(r[11]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
-  }else if(tab==='loans'){
+  }else if(tblTab==='loans'){
     var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' loans';
@@ -688,7 +823,6 @@ function renderTable(){
   }
 }
 function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}
-renderTable();
 </script>
 
 <!-- Topbar JS (hamburger, profile, loading) -->

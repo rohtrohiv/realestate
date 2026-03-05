@@ -11789,6 +11789,577 @@ def avg_turn_time_drillthrough_csv(request):
 
 
 # ============================================================================
+# Vacancy Cost Drill-Through Views
+# ============================================================================
+
+VACANCY_COST_FILTER_FIELDS = [
+	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
+	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
+	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager'], 'multi': True},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
+]
+
+
+def _vacancy_status_badge(status):
+	"""Return an HTML badge for invoice status display in data tables."""
+	from django.utils.safestring import mark_safe
+	colors = {
+		'Approved': '#059669',
+		'Pending': '#D97706',
+		'Mixed': '#6366F1',
+		'No Invoices': '#94A3B8',
+		'Other': '#64748B',
+	}
+	color = colors.get(status, '#64748B')
+	html = (
+		f'<span style="display:inline-block;padding:2px 10px;border-radius:12px;'
+		f'font-size:11px;font-weight:600;color:#fff;background:{color};">'
+		f'{status}</span>'
+	)
+	return mark_safe(html)
+
+
+def _build_vacancy_cost_drill_context(request):
+	"""Build context for vacancy cost drill-through — currently vacant units."""
+	import json
+	from datetime import date as _date
+
+	columns = _get_avg_turn_time_drill_columns()
+	if not columns:
+		return {
+			'metrics': {}, 'unit_data': [], 'filters': {},
+			'filter_blocks': [], 'chart_data': '{}', 'chart_has_data': False,
+			'error': 'The avg turn time drill-through view is currently unavailable.',
+			'community_count': 0, 'total_units_in_scope': 0,
+			'table_columns': [], 'table_rows': [],
+		}
+
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	if allowed_property_numbers is None and allowed_property_names is None:
+		allowed_numbers = []
+		allowed_names = []
+		rls_active = False
+	else:
+		allowed_numbers = sorted({int(p) for p in (allowed_property_numbers or []) if p is not None})
+		allowed_names = sorted({str(name).strip() for name in (allowed_property_names or []) if name})
+		rls_active = True
+
+	# Find key columns
+	property_number_col = (
+		_find_exact_column(columns, 'property_number')
+		or _find_column_by_keywords(columns, ['property', 'number'])
+	)
+	property_name_col = (
+		_find_exact_column(columns, 'property_name')
+		or _find_column_by_keywords(columns, ['property', 'name'])
+		or _find_column_by_keywords(columns, ['community'])
+	)
+	community_col = _find_column_by_keywords(columns, ['community'])
+	investor_col = _find_column_by_keywords(columns, ['investor'])
+	vacant_days_col = _find_column_by_keywords(columns, ['vacant', 'days'])
+	capx_col = _find_column_by_keywords(columns, ['capx', 'expense'])
+	rehab_col = _find_column_by_keywords(columns, ['rehab', 'expense'])
+	standard_col = _find_column_by_keywords(columns, ['standard', 'expense'])
+	one_site_col = _find_exact_column(columns, 'OneSiteID-Property-Unit')
+	move_out_col = _find_exact_column(columns, 'Previous Lease Move Out')
+	move_in_col = _find_exact_column(columns, 'move_in_date')
+	invoice_status_col = _find_exact_column(columns, 'invoice_status')
+	sum_line_item_col = _find_exact_column(columns, 'sum_of_line_item_total')
+	floor_plan_col = _find_exact_column(columns, 'Floor Plan')
+	unit_col = _find_exact_column(columns, 'unit')
+
+	# Get filter options
+	filter_options = _fetch_avg_turn_time_filter_options(
+		columns,
+		property_number_col=property_number_col,
+		property_name_col=property_name_col,
+		community_col=community_col,
+		allowed_numbers=allowed_numbers,
+		allowed_names=allowed_names,
+	)
+
+	# Build filter clauses
+	filter_clauses = []
+	filter_params = []
+	active_filters = {}
+
+	# Core vacancy filter: only truly vacated units (moved out already, no new move-in)
+	if move_in_col:
+		filter_clauses.append(f"{_quote_ident(move_in_col)} IS NULL")
+	if move_out_col:
+		filter_clauses.append(f"{_quote_ident(move_out_col)} <= CURRENT_DATE")
+
+	# RLS
+	property_filter_clauses = []
+	property_filter_params = []
+	if allowed_numbers and property_number_col:
+		number_params = [str(num) for num in allowed_numbers]
+		placeholders = ','.join(['%s'] * len(number_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(number_params)
+	elif allowed_numbers and community_col:
+		number_params = [f"{num}-%" for num in allowed_numbers]
+		community_ident = _quote_ident(community_col)
+		clause = ' OR '.join([f"TRIM({community_ident}::text) ILIKE %s" for _ in number_params])
+		property_filter_clauses.append('(' + clause + ')')
+		property_filter_params.extend(number_params)
+	if allowed_names and property_name_col:
+		name_params = [str(name) for name in allowed_names]
+		placeholders = ','.join(['%s'] * len(name_params))
+		property_filter_clauses.append(f"TRIM({_quote_ident(property_name_col)}::text) IN ({placeholders})")
+		property_filter_params.extend(name_params)
+
+	if rls_active:
+		if property_filter_clauses:
+			filter_clauses.append('(' + ' OR '.join(property_filter_clauses) + ')')
+			filter_params.extend(property_filter_params)
+		else:
+			filter_clauses.append('1=0')
+
+	# No date range for current vacancy view (date filters reserved for Trend/Forecast)
+
+	# Multi-select filters
+	for field in VACANCY_COST_FILTER_FIELDS:
+		values = _extract_filter_list(request, request.GET, field['key'])
+		clean = [v.strip() for v in values if v and v.strip() and v.strip().lower() != 'all'] if values else []
+		if field.get('multi'):
+			active_filters[field['key']] = [v for v in values if v] if values else []
+		else:
+			active_filters[field['key']] = values[0] if values else ''
+		if not clean:
+			continue
+		col = None
+		if 'exact' in field:
+			col = _find_exact_column(columns, field['exact'])
+		else:
+			col = _find_column_by_keywords(columns, field.get('keywords', []))
+		if not col:
+			continue
+		clause_parts = []
+		for val in clean:
+			clause_parts.append(f"{_quote_ident(col)} ILIKE %s")
+			filter_params.append(f"%{val}%")
+		if clause_parts:
+			filter_clauses.append('(' + ' OR '.join(clause_parts) + ')')
+
+	# Livcor exclusion
+	if investor_col:
+		inv_raw = active_filters.get('investor', '')
+		inv_selected = inv_raw[0] if isinstance(inv_raw, list) and inv_raw else (inv_raw or '')
+		if not inv_selected or (isinstance(inv_selected, str) and inv_selected.strip().lower() in ['', 'all']):
+			investor_ident = _quote_ident(investor_col)
+			filter_clauses.append(f"({investor_ident} IS NULL OR ({investor_ident}::text NOT ILIKE %s AND {investor_ident}::text NOT ILIKE %s))")
+			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
+
+	# ── Column identifiers ──
+	pn_ident = _quote_ident(property_name_col) if property_name_col else "'Unknown'"
+	os_ident = _quote_ident(one_site_col) if one_site_col else "''"
+	vd_ident = _quote_ident(vacant_days_col) if vacant_days_col else '0'
+	cx_ident = _quote_ident(capx_col) if capx_col else '0'
+	rh_ident = _quote_ident(rehab_col) if rehab_col else '0'
+	st_ident = _quote_ident(standard_col) if standard_col else '0'
+	ut_ident = _quote_ident(unit_col) if unit_col else "''"
+	fp_ident = _quote_ident(floor_plan_col) if floor_plan_col else "''"
+	mo_ident = _quote_ident(move_out_col) if move_out_col else 'NULL'
+	is_ident = _quote_ident(invoice_status_col) if invoice_status_col else 'NULL'
+	sl_ident = _quote_ident(sum_line_item_col) if sum_line_item_col else '0'
+	cost_type_col = _find_exact_column(columns, 'cost_type')
+	gl_desc_col = _find_exact_column(columns, 'gl_description')
+	ct_ident = _quote_ident(cost_type_col) if cost_type_col else "''"
+	gl_ident = _quote_ident(gl_desc_col) if gl_desc_col else "''"
+
+	where_sql = ' AND '.join(filter_clauses) if filter_clauses else '1=1'
+
+	# ── Query 1: Unit-level data (one row per unit) ──
+	unit_sql = f"""
+		SELECT DISTINCT ON ({os_ident})
+			{pn_ident} AS property_name,
+			{ut_ident} AS unit,
+			{fp_ident} AS floor_plan,
+			{mo_ident} AS move_out_date,
+			COALESCE({vd_ident}, 0) AS vacant_days,
+			COALESCE({cx_ident}, 0) AS capx_expense,
+			COALESCE({rh_ident}, 0) AS rehab_expense,
+			COALESCE({st_ident}, 0) AS standard_expense,
+			COALESCE({cx_ident}, 0) + COALESCE({rh_ident}, 0) + COALESCE({st_ident}, 0) AS turn_cost,
+			{os_ident} AS onesite_id
+		FROM {AVG_TURN_TIME_DRILL_VIEW}
+		WHERE {where_sql}
+		ORDER BY {os_ident}, {pn_ident}
+	"""
+
+	# ── Query 2: Invoice status aggregation per unit ──
+	status_sql = f"""
+		SELECT {os_ident} AS onesite_id,
+			CASE
+				WHEN COUNT(*) FILTER (WHERE {is_ident} IS NOT NULL) = 0
+					THEN 'No Invoices'
+				WHEN COUNT(*) FILTER (WHERE {is_ident} ILIKE '%%Pending%%') > 0
+					 AND COUNT(*) FILTER (WHERE {is_ident} = 'Approved') > 0
+					THEN 'Mixed'
+				WHEN COUNT(*) FILTER (WHERE {is_ident} ILIKE '%%Pending%%') > 0
+					THEN 'Pending'
+				WHEN COUNT(*) FILTER (WHERE {is_ident} = 'Approved') =
+					 COUNT(*) FILTER (WHERE {is_ident} IS NOT NULL)
+					THEN 'Approved'
+				ELSE 'Other'
+			END AS unit_status,
+			COALESCE(SUM(CASE WHEN {is_ident} = 'Approved'
+				THEN {sl_ident} ELSE 0 END), 0) AS approved_cost,
+			COALESCE(SUM(CASE WHEN {is_ident} ILIKE '%%Pending%%'
+				THEN {sl_ident} ELSE 0 END), 0) AS pending_cost
+		FROM {AVG_TURN_TIME_DRILL_VIEW}
+		WHERE {where_sql}
+		GROUP BY {os_ident}
+	"""
+
+	# ── Query 3: Line items per unit (for cost tooltips) ──
+	# Count how many units share each line item (same gl + amount + date + property)
+	# and divide the amount to get the per-unit share.
+	inv_date_col = _find_exact_column(columns, 'invoice_date')
+	id_ident = _quote_ident(inv_date_col) if inv_date_col else 'NULL'
+	lineitem_sql = f"""
+		SELECT onesite_id, cost_type, gl_description,
+			   line_total / GREATEST(unit_share_count, 1) AS per_unit_amount,
+			   unit_share_count
+		FROM (
+			SELECT {os_ident} AS onesite_id,
+				COALESCE({ct_ident}, '') AS cost_type,
+				COALESCE({gl_ident}, '') AS gl_description,
+				COALESCE({sl_ident}, 0) AS line_total,
+				COUNT(*) OVER (
+					PARTITION BY {pn_ident}, {gl_ident}, {sl_ident}, {id_ident}
+				) AS unit_share_count
+			FROM {AVG_TURN_TIME_DRILL_VIEW}
+			WHERE {where_sql}
+			  AND {sl_ident} IS NOT NULL AND {sl_ident} != 0
+		) sub
+		ORDER BY onesite_id, cost_type, gl_description
+	"""
+
+	unit_rows = []
+	status_map = {}
+	lineitem_map = {}  # {onesite_id: {'CapEx': [items], 'Standard': [items], ...}}
+	try:
+		with connection.cursor() as cur:
+			cur.execute(unit_sql, filter_params)
+			unit_rows = cur.fetchall()
+	except Exception as exc:
+		print('Vacancy cost unit query failed:', exc)
+
+	try:
+		with connection.cursor() as cur:
+			cur.execute(status_sql, filter_params)
+			for srow in cur.fetchall():
+				status_map[str(srow[0]).strip()] = {
+					'unit_status': srow[1],
+					'approved_cost': float(srow[2] or 0),
+					'pending_cost': float(srow[3] or 0),
+				}
+	except Exception as exc:
+		print('Vacancy cost status query failed:', exc)
+
+	try:
+		with connection.cursor() as cur:
+			cur.execute(lineitem_sql, filter_params)
+			for li_row in cur.fetchall():
+				oid = str(li_row[0]).strip()
+				ctype = str(li_row[1]).strip()
+				gl = str(li_row[2]).strip()
+				per_unit = float(li_row[3] or 0)
+				share_count = int(li_row[4] or 1)
+				if oid not in lineitem_map:
+					lineitem_map[oid] = {}
+				if ctype not in lineitem_map[oid]:
+					lineitem_map[oid][ctype] = []
+				item = {'gl': gl, 'amount': round(per_unit, 2)}
+				if share_count > 1:
+					item['shared'] = share_count
+				lineitem_map[oid][ctype].append(item)
+	except Exception as exc:
+		print('Vacancy cost lineitem query failed:', exc)
+
+	# Merge unit data with status
+	unit_data = []
+	for row in unit_rows:
+		onesite_id = str(row[9]).strip()
+		status_info = status_map.get(onesite_id, {
+			'unit_status': 'No Invoices', 'approved_cost': 0, 'pending_cost': 0,
+		})
+		move_out_val = row[3]
+		if move_out_val:
+			try:
+				move_out_display = move_out_val.strftime('%b %d, %Y') if hasattr(move_out_val, 'strftime') else str(move_out_val)
+			except Exception:
+				move_out_display = str(move_out_val)
+		else:
+			move_out_display = '-'
+
+		unit_data.append({
+			'community': str(row[0] or '').strip(),
+			'unit': str(row[1] or '').strip(),
+			'floor_plan': str(row[2] or '').strip(),
+			'move_out_date': move_out_val,
+			'move_out_display': move_out_display,
+			'vacant_days': int(row[4] or 0),
+			'capx_expense': round(float(row[5] or 0), 2),
+			'rehab_expense': round(float(row[6] or 0), 2),
+			'standard_expense': round(float(row[7] or 0), 2),
+			'turn_cost': round(float(row[8] or 0), 2),
+			'unit_status': status_info['unit_status'],
+			'approved_cost': round(status_info['approved_cost'], 2),
+			'pending_cost': round(status_info['pending_cost'], 2),
+			'onesite_id': onesite_id,
+		})
+
+	# Summary metrics
+	total_vacant_units = len(unit_data)
+	total_turn_cost = sum(u['turn_cost'] for u in unit_data)
+	avg_turn_cost = round(total_turn_cost / total_vacant_units, 2) if total_vacant_units else 0
+	total_pending = sum(u['pending_cost'] for u in unit_data)
+	total_approved = sum(u['approved_cost'] for u in unit_data)
+
+	summary = {
+		'total_vacant_units': total_vacant_units,
+		'total_turn_cost': round(total_turn_cost, 2),
+		'avg_turn_cost': avg_turn_cost,
+		'total_pending': round(total_pending, 2),
+		'total_approved': round(total_approved, 2),
+	}
+
+	# Chart data
+	community_chart = {}
+	for u in unit_data:
+		comm = u['community']
+		if comm not in community_chart:
+			community_chart[comm] = {'approved': 0, 'pending': 0}
+		community_chart[comm]['approved'] += u['approved_cost']
+		community_chart[comm]['pending'] += u['pending_cost']
+
+	top_communities = sorted(
+		community_chart.items(),
+		key=lambda x: x[1]['approved'] + x[1]['pending'],
+		reverse=True,
+	)[:20]
+
+	total_capx = sum(u['capx_expense'] for u in unit_data)
+	total_rehab = sum(u['rehab_expense'] for u in unit_data)
+	total_standard = sum(u['standard_expense'] for u in unit_data)
+
+	chart_payload = {
+		'community_bar': {
+			'labels': [c[0] for c in top_communities],
+			'approved': [round(c[1]['approved'], 2) for c in top_communities],
+			'pending': [round(c[1]['pending'], 2) for c in top_communities],
+		},
+		'cost_breakdown': {
+			'labels': ['CapEx', 'Rehab', 'Standard'],
+			'values': [round(total_capx, 2), round(total_rehab, 2), round(total_standard, 2)],
+		},
+	}
+
+	chart_bar_height = max(300, len(top_communities) * 32)
+
+	# Filter blocks for template
+	filter_blocks = []
+	for field in VACANCY_COST_FILTER_FIELDS:
+		key = field['key']
+		filter_blocks.append({
+			'key': key,
+			'label': field['label'],
+			'multi': field.get('multi', False),
+			'options': filter_options.get(key, []),
+			'selected': active_filters.get(key, ''),
+		})
+
+	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	reset_base = reverse('vacancy_cost_drillthrough')
+	if request.GET.get('return_url'):
+		from urllib.parse import urlencode
+		drill_reset_url = f"{reset_base}?{urlencode({'return_url': request.GET.get('return_url')})}"
+	else:
+		drill_reset_url = reset_base
+
+	export_base = reverse('vacancy_cost_drillthrough_export')
+	qs = request.GET.urlencode()
+	export_url = f"{export_base}?{qs}" if qs else export_base
+
+	# Build table for _drillthrough_data_table.html partial
+	table_columns = [
+		{'label': 'Community'},
+		{'label': 'Unit'},
+		{'label': 'Floor Plan'},
+		{'label': 'Move Out Date'},
+		{'label': 'Vacant Days'},
+		{'label': 'CapEx'},
+		{'label': 'Rehab'},
+		{'label': 'Standard'},
+		{'label': 'Total Turn Cost'},
+		{'label': 'Status'},
+	]
+	def _cost_cell_html(amount, items):
+		"""Wrap a cost amount in a tooltip span showing line item breakdown.
+		Each item has 'gl', 'amount' (per-unit share), and optional 'shared' count."""
+		from html import escape as h
+		display = f"${amount:,.0f}"
+		if not items:
+			return display
+		rows_html = ''
+		for it in items:
+			gl_label = h(it['gl'])
+			if it.get('shared', 1) > 1:
+				gl_label += f' <span style="opacity:.6;font-size:10px;">(1/{it["shared"]})</span>'
+			rows_html += (
+				f'<tr><td style="padding:2px 10px 2px 0;white-space:nowrap;">{gl_label}</td>'
+				f'<td style="padding:2px 0;text-align:right;white-space:nowrap;">${it["amount"]:,.2f}</td></tr>'
+			)
+		total = sum(it['amount'] for it in items)
+		rows_html += (
+			f'<tr style="border-top:1px solid rgba(255,255,255,.25);">'
+			f'<td style="padding:4px 10px 0 0;font-weight:700;">Total</td>'
+			f'<td style="padding:4px 0 0;text-align:right;font-weight:700;">${total:,.2f}</td></tr>'
+		)
+		tip = f'<table style="border-collapse:collapse;font-size:11.5px;">{rows_html}</table>'
+		# Encode for safe attribute embedding
+		safe_tip = tip.replace('&', '&amp;').replace('"', '&quot;')
+		return mark_safe(
+			f'<span class="cost-tip" data-cost-tip="{safe_tip}"'
+			f' style="cursor:help;text-decoration:underline;text-decoration-style:dotted;">'
+			f'{display}</span>'
+		)
+
+	sorted_units = sorted(unit_data, key=lambda x: x['turn_cost'], reverse=True)
+	table_rows = []
+	for u in sorted_units:
+		oid = u['onesite_id']
+		li = lineitem_map.get(oid, {})
+		capx_items = li.get('CapEx', [])
+		rehab_items = li.get('Rehab', [])
+		std_items = li.get('Standard', [])
+		# Total Turn Cost tooltip: all line items combined
+		all_items = capx_items + rehab_items + std_items
+		table_rows.append([
+			u['community'],
+			u['unit'],
+			u['floor_plan'],
+			u['move_out_display'],
+			u['vacant_days'],
+			_cost_cell_html(u['capx_expense'], capx_items),
+			_cost_cell_html(u['rehab_expense'], rehab_items),
+			_cost_cell_html(u['standard_expense'], std_items),
+			_cost_cell_html(u['turn_cost'], all_items),
+			_vacancy_status_badge(u['unit_status']),
+		])
+
+	communities_list = sorted(set(u['community'] for u in unit_data))
+
+	return {
+		'metrics': summary,
+		'unit_data': unit_data,
+		'filters': active_filters,
+		'filter_options': filter_options,
+		'filter_blocks': filter_blocks,
+		'filter_fields': [{'key': f['key'], 'label': f['label'], 'multi': f.get('multi', False)} for f in VACANCY_COST_FILTER_FIELDS],
+		'chart_data': json.dumps(chart_payload),
+		'chart_has_data': bool(unit_data),
+		'chart_bar_height': chart_bar_height,
+		'dashboard_return_url': dashboard_return_url,
+		'drill_reset_url': drill_reset_url,
+		'export_url': export_url,
+		'community_count': len(communities_list),
+		'total_units_in_scope': total_vacant_units,
+		'property_list': communities_list,
+		'unit_list': [{'community': u['community'], 'unit': u['unit'], 'vacant_days': u['vacant_days'], 'turn_cost': u['turn_cost']} for u in unit_data],
+		'table_columns': table_columns,
+		'table_rows': table_rows,
+		'count_label': 'vacant units',
+		'empty_label': 'vacant units',
+		'rls_active': rls_active,
+	}
+
+
+@login_required
+def vacancy_cost_drillthrough_view(request):
+	"""View for vacancy cost drill-through page."""
+	context = _build_vacancy_cost_drill_context(request)
+	context = _apply_sso_context(context, request)
+	context['drillthrough_page_title'] = 'Vacancy Cost Analysis'
+	return render(request, 'dashboard/vacancy_cost_drillthrough.html', context)
+
+
+@login_required
+def vacancy_cost_drillthrough_csv(request):
+	"""Export vacant unit data as CSV or Excel."""
+	from datetime import datetime as _dt
+	context = _build_vacancy_cost_drill_context(request)
+	unit_data = context.get('unit_data', [])
+	export_format = request.GET.get('format', 'csv').lower()
+	timestamp = _dt.now().strftime('%Y%m%d_%H%M%S')
+
+	headers = [
+		'Community', 'Unit', 'Floor Plan', 'Move Out Date',
+		'Vacant Days', 'CapEx', 'Rehab', 'Standard',
+		'Total Turn Cost', 'Approved Cost', 'Pending Cost', 'Status',
+	]
+	rows = []
+	for u in sorted(unit_data, key=lambda x: x['turn_cost'], reverse=True):
+		rows.append([
+			u['community'], u['unit'], u['floor_plan'], u['move_out_display'],
+			u['vacant_days'], u['capx_expense'], u['rehab_expense'],
+			u['standard_expense'], u['turn_cost'],
+			u['approved_cost'], u['pending_cost'], u['unit_status'],
+		])
+
+	if export_format == 'xlsx':
+		try:
+			import openpyxl
+			from openpyxl.utils import get_column_letter
+			from openpyxl.styles import Font
+			from io import BytesIO
+
+			wb = openpyxl.Workbook()
+			ws = wb.active
+			ws.title = 'Vacant Units'
+			bold_font = Font(bold=True)
+			for col_idx, h in enumerate(headers, 1):
+				cell = ws.cell(row=1, column=col_idx, value=h)
+				cell.font = bold_font
+			for row_idx, row in enumerate(rows, 2):
+				for col_idx, val in enumerate(row, 1):
+					ws.cell(row=row_idx, column=col_idx, value=val)
+			for col_idx in range(1, len(headers) + 1):
+				col_letter = get_column_letter(col_idx)
+				max_len = len(headers[col_idx - 1])
+				for row_idx in range(2, min(len(rows) + 2, 52)):
+					cell_val = ws.cell(row=row_idx, column=col_idx).value
+					if cell_val is not None:
+						max_len = max(max_len, len(str(cell_val)))
+				ws.column_dimensions[col_letter].width = min(max_len + 3, 40)
+			ws.freeze_panes = 'A2'
+
+			buf = BytesIO()
+			wb.save(buf)
+			buf.seek(0)
+			response = HttpResponse(
+				buf.getvalue(),
+				content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+			)
+			response['Content-Disposition'] = f'attachment; filename="vacant_units_{timestamp}.xlsx"'
+			return response
+		except ImportError:
+			pass  # Fall through to CSV
+
+	response = HttpResponse(content_type='text/csv')
+	response['Content-Disposition'] = f'attachment; filename="vacant_units_{timestamp}.csv"'
+	writer = csv.writer(response)
+	writer.writerow(headers)
+	for row in rows:
+		writer.writerow(row)
+	return response
+
+
+# ============================================================================
 # Trade Out Drill-Through Views
 # ============================================================================
 
@@ -13239,8 +13810,8 @@ def dashboard(request):
 		chart_renewals = {
 			'labels': labels,
 			'datasets': [
-				{'label': 'Expiration', 'type': 'bar', 'data': expirations, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
-				{'label': 'Renewed', 'type': 'bar', 'data': renewals, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
+				{'label': 'Expiration', 'type': 'bar', 'data': expirations, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A', 'yAxisID': 'y'},
+				{'label': 'Renewed', 'type': 'bar', 'data': renewals, 'backgroundColor': '#48C9B0', 'borderColor': '#48C9B0', 'yAxisID': 'y'},
 			]
 		}
 
@@ -13338,10 +13909,10 @@ def dashboard(request):
 				chart_renewals = {
 					'labels': _r_labels,
 					'datasets': [
-						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
-						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
-						{'label': 'Rent Renewal Increase Percentage', 'type': 'bar', 'data': _r_pct, 'backgroundColor': '#22C55E', 'borderColor': '#22C55E', 'borderWidth': 1, 'yAxisID': 'y1'},
-						{'label': 'Renewal Conversion %', 'type': 'bar', 'data': _r_conv, 'backgroundColor': '#F59E0B', 'borderColor': '#F59E0B', 'borderWidth': 1, 'yAxisID': 'y1'},
+						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A', 'yAxisID': 'y'},
+						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#48C9B0', 'borderColor': '#48C9B0', 'yAxisID': 'y'},
+						{'label': 'Rent Renewal Increase %', 'type': 'line', 'data': _r_pct, 'borderColor': '#2E86C1', 'backgroundColor': 'rgba(46,134,193,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#2E86C1', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
+						{'label': 'Renewal Conversion %', 'type': 'line', 'data': _r_conv, 'borderColor': '#C69A58', 'backgroundColor': 'rgba(198,154,88,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#C69A58', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
 					]
 				}
 		except Exception:

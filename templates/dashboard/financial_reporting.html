@@ -53,7 +53,7 @@
         text-transform: uppercase;
         color: var(--muted);
         margin: 8px 0 18px;
-        padding-left: 72px;
+        padding-left: 0;
     }
 
     .filter-open .financial-container .analytics-breadcrumbs {
@@ -284,12 +284,7 @@
         transform: scale(1.1);
     }
 
-    .search-container {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        margin-bottom: 20px;
-    }
+    /* .search-container removed — export moved to .fr-table-toolbar */
 
     /* ── Floating Filters button (matches Dashboard) ── */
     .fr-filter-toggle {
@@ -473,6 +468,31 @@
     }
 
 
+    /* Table toolbar */
+    .fr-table-toolbar {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 18px 24px; border-bottom: 1px solid #E5E7EB;
+        flex-wrap: wrap; gap: 10px;
+    }
+    .fr-table-toolbar-left div:first-child {
+        font-size: 15px; font-weight: 700; color: #0F172A;
+        font-family: 'Playfair Display', Georgia, serif;
+    }
+    .fr-table-toolbar-left span {
+        font-size: 12px; color: #64748B;
+    }
+    .fr-table-toolbar-right {
+        display: flex; align-items: center; gap: 10px;
+    }
+    .fr-table-toolbar .export-csv-btn {
+        padding: 8px 16px !important;
+        font-size: 12px !important;
+        box-shadow: none !important;
+    }
+    .fr-table-toolbar .export-csv-btn:hover {
+        box-shadow: 0 2px 8px rgba(13,118,110,.2) !important;
+    }
+
     /* Table Styles */
     .table-wrapper {
         background: #FFFFFF !important;
@@ -493,16 +513,16 @@
     }
 
     .financial-table thead th {
-        background: linear-gradient(135deg, #0d766e 0%, #0a5a54 100%) !important;
-        color: #FFFFFF !important;
-        padding: 14px 14px !important;
+        background: #F8FAFC !important;
+        color: #64748B !important;
+        padding: 12px 14px !important;
         text-align: left;
         font-size: 11px !important;
         font-family: 'DM Sans', Inter, sans-serif !important;
         font-weight: 700 !important;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        border-bottom: 2px solid #C69A58 !important;
+        border-bottom: 1px solid #E5E7EB !important;
     }
 
     /* Sortable column headers */
@@ -515,7 +535,8 @@
     }
 
     .financial-table thead th.sortable:hover {
-        background: linear-gradient(135deg, #0a5a54 0%, #084e48 100%);
+        color: #0d766e !important;
+        background: #F0FDF9 !important;
     }
 
     .financial-table thead th.sortable::after {
@@ -529,21 +550,16 @@
     .financial-table thead th.sortable.sort-asc::after {
         content: '▲';
         opacity: 1;
-        color: var(--olympus-cyan);
+        color: #0d766e;
     }
 
     .financial-table thead th.sortable.sort-desc::after {
         content: '▼';
         opacity: 1;
-        color: var(--olympus-cyan);
+        color: #0d766e;
     }
 
     .financial-table thead th:first-child {
-        width: 50px;
-        text-align: center;
-    }
-
-    .financial-table thead th:nth-child(2) {
         width: 50px;
         text-align: center;
     }
@@ -564,51 +580,26 @@
         font-family: 'DM Sans', Inter, sans-serif !important;
     }
 
-    /* Column group visual distinction */
+    /* Column group visual distinction — subtle */
     .financial-table thead th:nth-child(3n+4) {
-        border-left: 2px solid var(--olympus-gold);
+        border-left: 1px solid #E5E7EB;
     }
 
     .financial-table tbody td:nth-child(3n+4) {
-        border-left: 2px solid #F1F5F9;
-        background: rgba(13,118,110,0.015);
-    }
-
-    .financial-table tbody td:nth-child(3n+5) {
-        background: rgba(13,118,110,0.015);
-    }
-
-    .financial-table tbody td:nth-child(3n+6) {
-        background: rgba(13,118,110,0.015);
-        border-right: 1px solid #F1F5F9;
-    }
-
-    /* Breakdown table column groups */
-    .breakdown-table tbody td:nth-child(3n+2) {
-        border-left: 2px solid #F1F5F9;
-        background: rgba(198, 154, 88, 0.02);
-    }
-
-    .breakdown-table tbody td:nth-child(3n+3) {
-        background: rgba(198, 154, 88, 0.02);
-    }
-
-    .breakdown-table tbody td:nth-child(3n+4) {
-        background: rgba(198, 154, 88, 0.02);
-        border-right: 1px solid #F1F5F9;
+        border-left: 1px solid #F1F5F9;
     }
 
     .expand-btn {
-        width: 28px !important;
-        height: 28px !important;
-        background: #0d766e !important;
-        color: #FFFFFF !important;
-        border: none !important;
+        width: 26px !important;
+        height: 26px !important;
+        background: transparent !important;
+        color: #0d766e !important;
+        border: 1.5px solid #0d766e !important;
         border-radius: 6px !important;
-        font-size: 18px !important;
+        font-size: 16px !important;
         font-weight: 700;
         cursor: pointer;
-        transition: all 0.2s;
+        transition: all 0.15s;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -616,7 +607,7 @@
     }
 
     .expand-btn:hover {
-        background: #C69A58 !important;
+        background: rgba(13,118,110,.08) !important;
         transform: scale(1.05);
     }
 
@@ -628,7 +619,7 @@
 
     .actual-amount {
         font-weight: 700 !important;
-        color: #059669 !important;
+        color: #0F172A !important;
         font-family: 'DM Sans', Inter, sans-serif !important;
         text-align: center !important;
         padding-right: 0 !important;
@@ -675,11 +666,15 @@
     }
 
     .inline-breakdown.parent-row td {
-        background: var(--page-bg);
+        background: #FFFFFF;
+        border-left: 3px solid transparent;
+    }
+    .inline-breakdown.parent-row td:first-child {
+        border-left: 3px solid #0d766e;
     }
 
     .inline-breakdown.sub-row td {
-        background: #FAFBFC;
+        background: #FFFFFF;
     }
 
     .inline-breakdown .category-cell.parent {
@@ -711,7 +706,7 @@
     }
 
     .inline-breakdown.item-row td {
-        background: #fff;
+        background: #FAFBFC;
     }
 
     .inline-breakdown.empty td {
@@ -722,31 +717,24 @@
     }
 
     .inline-expand-btn {
-        width: 24px;
-        height: 24px;
-        border: none;
+        width: 22px;
+        height: 22px;
+        border: 1.5px solid #0d766e;
         border-radius: 5px;
         margin-right: 8px;
-        background: var(--accent);
-        color: white;
+        background: transparent;
+        color: #0d766e;
         font-weight: 700;
-        font-size: 14px;
+        font-size: 13px;
         cursor: pointer;
-        transition: background 0.2s, transform 0.2s;
+        transition: all 0.15s;
     }
 
     .inline-expand-btn:hover {
-        background: var(--accent-dark);
+        background: rgba(13,118,110,.08);
         transform: scale(1.05);
     }
 
-    /* Checkbox */
-    .compare-checkbox {
-        width: 18px;
-        height: 18px;
-        accent-color: var(--accent);
-        cursor: pointer;
-    }
 
     /* No-access card */
     .no-access-message {
@@ -1048,26 +1036,29 @@
         </div><!-- end inner padding wrapper -->
     </aside>
 
-    <!-- Export CSV (right-aligned) -->
-    <div class="search-container">
-        <button type="button" class="export-csv-btn" onclick="exportToCSV(event)" title="Export data to CSV">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="18" height="18">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
-            </svg>
-            Export CSV
-        </button>
-    </div>
-
     <!-- Financial Table -->
     <div class="table-wrapper">
+        <div class="fr-table-toolbar">
+            <div class="fr-table-toolbar-left">
+                <div>Financial Data</div>
+                <span>{{ communities|length }} Communit{{ communities|length|pluralize:"y,ies" }}{% if period_labels %} · {{ period_labels|length }} Period{{ period_labels|length|pluralize }}{% endif %}</span>
+            </div>
+            <div class="fr-table-toolbar-right">
+                <button type="button" class="export-csv-btn" onclick="exportToCSV(event)" title="Export data to CSV">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                    Export CSV
+                </button>
+            </div>
+        </div>
         <table class="financial-table">
             <thead>
                 <tr>
-                    <th rowspan="2">Select</th>
                     <th rowspan="2"></th>
                     <th rowspan="2" class="sortable" data-sort="community" onclick="sortTable('community')">Community</th>
                     {% for period in period_labels %}
-                    <th colspan="3" style="text-align: center; background: #0E555A; color: white;">{{ period }}</th>
+                    <th colspan="3" style="text-align: center; background: #E8F5F3 !important; color: #0d766e !important; border-left: 1px solid #E5E7EB;">{{ period }}</th>
                     {% endfor %}
                 </tr>
                 <tr>
@@ -1083,9 +1074,6 @@
                 <tr class="main-row" 
                     data-community="{{ community.name }}"
                     data-community-index="{{ forloop.counter0 }}">
-                    <td style="text-align: center;">
-                        <input type="checkbox" class="compare-checkbox">
-                    </td>
                     <td>
                         <button class="expand-btn" onclick="toggleRow(this)">+</button>
                     </td>
@@ -1178,7 +1166,6 @@ const buildItemRow = (community, communityIndex, parentIndex, subIndex, parentKe
     return `
         <tr class="inline-breakdown item-row" data-inline-parent="${communityIndex}" data-inline-parent-ref="${parentKey}" data-inline-sub-ref="${subKey}" style="display:none;">
             <td></td>
-            <td></td>
             <td class="category-cell item">${label}</td>
             ${buildPeriodCells(community, periodLabel => getItemPeriodData(community, periodLabel, parentIndex, subIndex, itemIndex) || {})}
         </tr>
@@ -1194,7 +1181,6 @@ const buildSubRow = (community, communityIndex, parentIndex, parentKey, subItem,
         : '<span class="inline-expand-spacer"></span>';
     let html = `
         <tr class="inline-breakdown sub-row" data-inline-parent="${communityIndex}" data-inline-parent-ref="${parentKey}" data-inline-sub-key="${subKey}" style="display:none;">
-            <td></td>
             <td></td>
             <td class="category-cell sub">
                 ${toggleControl}
@@ -1215,7 +1201,6 @@ const buildParentRow = (community, communityIndex, parentItem, parentIndex) => {
     const parentKey = `parent-${communityIndex}-${parentIndex}`;
     let html = `
         <tr class="inline-breakdown parent-row" data-inline-parent="${communityIndex}" data-inline-parent-key="${parentKey}">
-            <td></td>
             <td></td>
             <td class="category-cell parent">
                 <button type="button" class="inline-expand-btn" data-collapsed="true" onclick="toggleInlineParent(this, '${parentKey}')">+</button>
@@ -1656,7 +1641,7 @@ function sortTable(column) {
             const colMatch = column.match(/^(actual|variance|perunit)-(\d+)$/);
             if (colMatch) {
                 const [, type, periodIndex] = colMatch;
-                const colIndex = 3 + (parseInt(periodIndex) - 1) * 3 + (type === 'actual' ? 0 : type === 'variance' ? 1 : 2);
+                const colIndex = 2 + (parseInt(periodIndex) - 1) * 3 + (type === 'actual' ? 0 : type === 'variance' ? 1 : 2);
                 
                 const cellA = rowA.querySelectorAll('td')[colIndex];
                 const cellB = rowB.querySelectorAll('td')[colIndex];
