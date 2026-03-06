@@ -45,7 +45,6 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
       {% if kpi.exposure > 10 %}Above threshold{% elif kpi.exposure > 7 %}Watch{% else %}Healthy{% endif %}
     </div>
-    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openExposureChartModal();">↗ View Trend</button>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'exposure');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -105,7 +104,6 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
       Open work orders
     </div>
-    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openServiceRequestsChartModal();">↗ View Trend</button>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'service_requests');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -127,7 +125,6 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.avg_turn_time > 10 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
       {% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %} days
     </div>
-    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openAvgTurnTimeChartModal();">↗ View Trend</button>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'avg_turn_time');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -159,7 +156,6 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.delinquency > 2 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
       {% if kpi.delinquency > 5 %}Above threshold{% elif kpi.delinquency > 2 %}Watch{% else %}Healthy{% endif %}
     </div>
-    <button class="kpi-trend-btn" onclick="event.preventDefault(); event.stopPropagation(); openDelinquencyChartModal();">↗ View Trend</button>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'delinquency');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 

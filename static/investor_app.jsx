@@ -62,9 +62,9 @@ window.App = function App(){
       <div style={{maxWidth:1400,margin:"0 auto",padding:"0 32px"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"16px 0",flexWrap:"wrap",gap:12}}>
           <div style={{display:"flex",alignItems:"center",gap:14}}>
-            <div style={{width:36,height:36,borderRadius:9,background:`linear-gradient(135deg,${C.goldL},${C.gold})`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,fontWeight:800,color:"#fff",fontFamily:"'Fraunces',serif",cursor:"pointer"}} onClick={()=>go("portfolio")}>O</div>
+            <img src="/static/OlyLogo.jpg" alt="Olympus Property" style={{height:44,width:"auto",borderRadius:6,cursor:"pointer"}} onClick={()=>go("portfolio")} />
             <div>
-              <h1 style={{margin:0,fontSize:17,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif",letterSpacing:"-0.01em",cursor:"pointer"}} onClick={()=>go("portfolio")}>Olympus Property Group</h1>
+              <h1 style={{margin:0,fontSize:17,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif",letterSpacing:"-0.01em",cursor:"pointer"}} onClick={()=>go("portfolio")}>Olympus Property</h1>
               <div style={{fontSize:10.5,color:C.txL,letterSpacing:"1px",textTransform:"uppercase",marginTop:1}}>Financial Dashboard · 2025 Actuals + 2026 Budget</div>
             </div>
           </div>
@@ -395,15 +395,7 @@ function Portfolio({onSelect}){
       const bigPct=Math.round(biggest.kpis.noi/p.total_noi*100);
       if(bigPct>25) insights.push({icon:"🏢",color:C.navy,text:`${biggest.short} generates ${bigPct}% of portfolio NOI (${f$(biggest.kpis.noi)}), making it the most significant asset in the portfolio.`});
 
-      return insights.length>0?(<div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden"}}>
-        <div onClick={()=>setInsightsOpen(!insightsOpen)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 20px",cursor:"pointer",userSelect:"none"}}
-          onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-          <div><div style={{fontSize:13.5,fontWeight:650,color:C.navy,letterSpacing:"0.01em"}}>Key Insights</div>
-            <div style={{fontSize:11,color:C.txL,marginTop:2}}>Auto-generated from portfolio data · {insights.length} insight{insights.length>1?"s":""}</div></div>
-          <span style={{fontSize:16,color:C.txL,transition:"transform .2s",transform:insightsOpen?"rotate(180deg)":"rotate(0deg)"}}>▾</span>
-        </div>
-        {insightsOpen&&<div style={{padding:"0 20px 16px",display:"flex",flexDirection:"column",gap:8}}>{insights.map((ins,i)=><Insight key={i} icon={ins.icon} color={ins.color}>{ins.text}</Insight>)}</div>}
-      </div>):null;
+      return null;
     })()}
 
     {/* KPI toggle */}
@@ -598,15 +590,7 @@ function PropSummary({prop,pc}){
         if(concPct>3) insights.push({icon:"🏷️",color:C.orange,text:`Concessions total ${f$(concTotal)} (${concPct}% of revenue), suggesting pricing pressure or aggressive leasing incentives.`});
       }
 
-      return insights.length>0?(<div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden"}}>
-        <div onClick={()=>setInsightsOpen(!insightsOpen)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 20px",cursor:"pointer",userSelect:"none"}}
-          onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-          <div><div style={{fontSize:13.5,fontWeight:650,color:C.navy,letterSpacing:"0.01em"}}>Key Insights</div>
-            <div style={{fontSize:11,color:C.txL,marginTop:2}}>{insights.length} insight{insights.length>1?"s":""} generated from property data</div></div>
-          <span style={{fontSize:16,color:C.txL,transition:"transform .2s",transform:insightsOpen?"rotate(180deg)":"rotate(0deg)"}}>▾</span>
-        </div>
-        {insightsOpen&&<div style={{padding:"0 20px 16px",display:"flex",flexDirection:"column",gap:8}}>{insights.map((ins,i)=><Insight key={i} icon={ins.icon} color={ins.color}>{ins.text}</Insight>)}</div>}
-      </div>):null;
+      return null;
     })()}
     <div style={{display:"grid",gridTemplateColumns:"5fr 3fr",gap:16}}>
       <Card title="Monthly Revenue vs NOI" sub="Jan–Dec 2025">

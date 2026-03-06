@@ -495,7 +495,7 @@ select[multiple] option:checked {
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
 @media (max-width:900px){.grid-2{grid-template-columns:1fr}}
 
-.chart-card{background:var(--card-bg);border:1px solid rgba(229, 231, 235, 0.5);border-radius:var(--radius);padding:16px;height:290px}
+.chart-card{background:var(--card-bg);border:1px solid rgba(229, 231, 235, 0.5);border-radius:var(--radius);padding:16px;height:400px}
 /* Responsive chart container and canvas */
 .charts-container {
     width: 100%;
@@ -509,7 +509,7 @@ select[multiple] option:checked {
     border: 1px solid rgba(229, 231, 235, 0.5);
     border-radius: var(--radius);
     padding: 16px;
-    height: 290px;
+    height: 400px;
     display: flex;
     align-items: stretch;
     box-sizing: border-box;
@@ -530,14 +530,14 @@ select[multiple] option:checked {
 }
 @media (max-width: 1200px) {
     .charts-container { gap: 16px; }
-    .chart-card { height: 275px; }
+    .chart-card { height: 380px; }
 }
 @media (max-width: 900px) {
     .charts-container { grid-template-columns: 1fr; gap: 14px; }
-    .chart-card { height: 255px; }
+    .chart-card { height: 360px; }
 }
 @media (max-width: 600px) {
-    .chart-card { height: 240px; }
+    .chart-card { height: 340px; }
 }
 
 .empty{height:360px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;
@@ -2430,6 +2430,28 @@ a.card.kpi:hover, div.card.kpi:hover {
                     ds.barPercentage = 0.7;
                 }
             });
+            // Set order so lines render on top of bars (lower order = drawn last = on top)
+            (renewalsChartData.datasets || []).forEach(ds => {
+                if (ds.type === 'line') {
+                    ds.order = 1;
+                } else {
+                    ds.order = 2;
+                }
+            });
+            // Build stacked HTML legend in the chart card header
+            (function(){
+                const hdr = document.getElementById('chartRenewals').closest('.chart-card').querySelector('.chart-card-hdr');
+                const legendDiv = document.createElement('div');
+                legendDiv.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:auto;';
+                (renewalsChartData.datasets || []).forEach(function(ds){
+                    const color = ds.borderColor || ds.backgroundColor || '#64748B';
+                    const item = document.createElement('div');
+                    item.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:11px;color:#64748B;white-space:nowrap;';
+                    item.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + color + ';flex-shrink:0;"></span>' + (ds.label || '');
+                    legendDiv.appendChild(item);
+                });
+                hdr.appendChild(legendDiv);
+            })();
             new Chart(document.getElementById('chartRenewals'),{
                 type:'bar',
                 data: renewalsChartData,
@@ -2439,27 +2461,9 @@ a.card.kpi:hover, div.card.kpi:hover {
                     layout:{ padding:{ top:0, bottom:4, left:4, right:4 } },
                     plugins:{
                         title:{ display:false },
-                        legend:{
-                            display:true, position:'top',
-                            labels:{
-                                usePointStyle:true, pointStyle:'circle',
-                                boxWidth:7, boxHeight:7, padding:6, font:{ size:13 },
-                                color:'#000000',
-                                generateLabels: function(chart){
-                                    const orig = Chart.defaults.plugins.legend.labels.generateLabels;
-                                    const labels = orig(chart);
-                                    labels.forEach(l => {
-                                        const ds = chart.data.datasets[l.datasetIndex];
-                                        l.fillStyle = ds.borderColor;
-                                        l.strokeStyle = ds.borderColor;
-                                        l.lineWidth = 0;
-                                    });
-                                    return labels;
-                                }
-                            }
-                        },
+                        legend:{ display:false },
                         datalabels:{
-                            display: function(ctx){ return ctx.dataset.type === 'line'; },
+                            display: false,
                             anchor:'end',
                             align:'top',
                             offset: 2,
