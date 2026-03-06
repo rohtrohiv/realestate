@@ -46,4 +46,8 @@ urlpatterns = [
     path('api/activity-feed/', views.activity_feed_api, name='activity_feed_api'),
     path('drillthrough/vacancy-cost/', views.vacancy_cost_drillthrough_view, name='vacancy_cost_drillthrough'),
     path('drillthrough/vacancy-cost/export/', views.vacancy_cost_drillthrough_csv, name='vacancy_cost_drillthrough_export'),
+    path('market-rent/', views.market_rent_page, name='market_rent_page'),
+    path('market-rent/search/', views.market_rent_search, name='market_rent_search'),
+    path('investor/', views.investor_dashboard, name='investor_dashboard'),
+    path('api/investor-data/', views.investor_dashboard_data, name='investor_dashboard_data'),
 ]

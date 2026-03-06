@@ -20,6 +20,7 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.core.cache import cache
 from django.utils.safestring import mark_safe
+from django.views.decorators.csrf import csrf_exempt
 try:
 	from django_auth_adfs.backend import AdfsBaseBackend
 except ImportError:  # pragma: no cover - optional dependency
@@ -9988,6 +9989,13 @@ def _prepare_service_request_drill_query(request):
 		investor_ident = _quote_ident(investor_col)
 		filter_clauses.append(f"({investor_ident} IS NULL OR ({investor_ident}::text NOT ILIKE %s AND {investor_ident}::text NOT ILIKE %s))")
 		filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
+
+	# Exclude Canceled service requests from all totals
+	status_col = _find_column_by_keywords(columns, ['status'])
+	if status_col:
+		status_ident = _quote_ident(status_col)
+		filter_clauses.append(f"({status_ident} IS NULL OR {status_ident}::text NOT ILIKE %s)")
+		filter_params.append('Canceled')
 	
 	# Handle criteria filter (created vs completed)
 	criteria = request.GET.get('criteria', 'created').strip().lower()
@@ -13810,8 +13818,8 @@ def dashboard(request):
 		chart_renewals = {
 			'labels': labels,
 			'datasets': [
-				{'label': 'Expiration', 'type': 'bar', 'data': expirations, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A', 'yAxisID': 'y'},
-				{'label': 'Renewed', 'type': 'bar', 'data': renewals, 'backgroundColor': '#48C9B0', 'borderColor': '#48C9B0', 'yAxisID': 'y'},
+				{'label': 'Expiration', 'type': 'bar', 'data': expirations, 'backgroundColor': '#7BBEC3', 'borderColor': '#7BBEC3', 'yAxisID': 'y'},
+				{'label': 'Renewed', 'type': 'bar', 'data': renewals, 'backgroundColor': '#A8E6D5', 'borderColor': '#A8E6D5', 'yAxisID': 'y'},
 			]
 		}
 
@@ -13909,8 +13917,8 @@ def dashboard(request):
 				chart_renewals = {
 					'labels': _r_labels,
 					'datasets': [
-						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A', 'yAxisID': 'y'},
-						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#48C9B0', 'borderColor': '#48C9B0', 'yAxisID': 'y'},
+						{'label': 'Expiration', 'type': 'bar', 'data': _r_exp, 'backgroundColor': '#7BBEC3', 'borderColor': '#7BBEC3', 'yAxisID': 'y'},
+						{'label': 'Renewed', 'type': 'bar', 'data': _r_ren, 'backgroundColor': '#A8E6D5', 'borderColor': '#A8E6D5', 'yAxisID': 'y'},
 						{'label': 'Rent Renewal Increase %', 'type': 'line', 'data': _r_pct, 'borderColor': '#2E86C1', 'backgroundColor': 'rgba(46,134,193,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#2E86C1', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
 						{'label': 'Renewal Conversion %', 'type': 'line', 'data': _r_conv, 'borderColor': '#C69A58', 'backgroundColor': 'rgba(198,154,88,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#C69A58', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
 					]
@@ -18429,6 +18437,308 @@ def ai_report_pdf(request):
 	response = HttpResponse(output_buf.read(), content_type='application/pdf')
 	response['Content-Disposition'] = f'attachment; filename="{filename}"'
 	return response
+
+
+
+
+# ---------- Market Rent Comparison page ----------
+
+
+
+@login_required
+def investor_dashboard(request):
+    """Investor Financial Dashboard - Portfolio and Property level financials."""
+    context = {
+        'page_title': 'Investor Financial Dashboard',
+        'sso_profile': getattr(request, 'sso_profile', {}),
+        'sso_group_names': getattr(request, 'sso_group_names', {}),
+    }
+    return render(request, 'dashboard/investor_dashboard.html', context)
+
+
+@login_required
+def investor_dashboard_data(request):
+    """API endpoint: return financial dashboard JSON data."""
+    import os
+    data_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        'static', 'financial_data.json'
+    )
+    try:
+        with open(data_path, 'r', encoding='utf-8') as f:
+            import json as _json
+            data = _json.load(f)
+        return JsonResponse(data, safe=False)
+    except FileNotFoundError:
+        return JsonResponse({'error': 'Financial data not found.'}, status=404)
+
+
+@login_required
+def market_rent_page(request):
+	"""Render the Market Rent Comparison page."""
+	_apply_sso_context({}, request)
+	from django.db.models import Max
+	import json as _json
+
+
+	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+	snap_qs = OlympusLeaseTrendAnalysis.objects.filter(
+		snapshotdate=snap_latest, percentage_occupacy__gt=0
+	).values('property_name', 'total_units', 'occupied_units', 'percentage_occupacy', 'effective_rent')
+	snap_map = {r['property_name']: r for r in snap_qs}
+
+
+	excel_data = _load_property_excel_data()
+	locations = {}
+	for pname, info in excel_data.items():
+		city = (info.get('city') or '').strip()
+		state = (info.get('state') or '').strip()
+		if not state:
+			state = _PROPERTY_STATE_MAP.get(pname, '')
+		loc_key = f"{city}, {state}" if city else state
+		if not loc_key.strip(', '):
+			continue
+		snap = snap_map.get(pname, {})
+		locations.setdefault(loc_key, []).append({
+			'name': pname,
+			'units': snap.get('total_units') or 0,
+			'occupancy': round(float(snap.get('percentage_occupacy') or 0), 1),
+			'eff_rent': round(float(snap.get('effective_rent') or 0), 0),
+		})
+	for pname, st in _PROPERTY_STATE_MAP.items():
+		if pname in excel_data or not st:
+			continue
+		snap = snap_map.get(pname, {})
+		if not snap:
+			continue
+		locations.setdefault(st, []).append({
+			'name': pname,
+			'units': snap.get('total_units') or 0,
+			'occupancy': round(float(snap.get('percentage_occupacy') or 0), 1),
+			'eff_rent': round(float(snap.get('effective_rent') or 0), 0),
+		})
+
+
+	context = {
+		'page_title': 'Market Rent Comparison',
+		'locations_json': _json.dumps(sorted(locations.keys())),
+		'properties_by_location_json': _json.dumps(locations),
+		'sso_profile': getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/market_rent.html', context)
+
+
+
+
+def _fix_markdown_tables(md):
+    import re as _re
+    lines = md.splitlines()
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        # Detect header: must have at least 3 pipe chars
+        if line.count('|') >= 3 and i + 1 < len(lines) and _re.match(r'^[|\s:\-]+$', lines[i+1].strip()):
+            # Found a table header + separator
+            col_count = line.count('|') - 1
+            out.append(lines[i])   # header
+            out.append(lines[i+1]) # separator
+            i += 2
+            # Now collect data rows
+            cells = []
+            while i < len(lines):
+                row_line = lines[i].strip()
+                if row_line == '':
+                    # Empty line: flush cells and end table
+                    if cells:
+                        while len(cells) < col_count:
+                            cells.append('')
+                        out.append('| ' + ' | '.join(cells[:col_count]) + ' |')
+                        cells = cells[col_count:]
+                    out.append(lines[i])
+                    i += 1
+                    break
+                # Check if it looks like a complete table row
+                if row_line.count('|') >= col_count:
+                    # Flush any pending cells first
+                    if cells:
+                        while len(cells) < col_count:
+                            cells.append('')
+                        out.append('| ' + ' | '.join(cells[:col_count]) + ' |')
+                        cells = []
+                    out.append(lines[i])
+                    i += 1
+                    continue
+                # Check if line starts new non-table content (heading, etc)
+                if row_line.startswith('#') or (row_line.startswith('*') and not row_line.startswith('$')):
+                    if cells:
+                        while len(cells) < col_count:
+                            cells.append('')
+                        out.append('| ' + ' | '.join(cells[:col_count]) + ' |')
+                        cells = []
+                    break
+                # It is a cell value - strip leading/trailing pipes
+                val = row_line.lstrip('|').rstrip('|').strip()
+                if val:
+                    cells.append(val)
+                if len(cells) >= col_count:
+                    out.append('| ' + ' | '.join(cells[:col_count]) + ' |')
+                    cells = cells[col_count:]
+                i += 1
+            # Flush remaining cells
+            if cells:
+                while len(cells) < col_count:
+                    cells.append('')
+                out.append('| ' + ' | '.join(cells[:col_count]) + ' |')
+        else:
+            out.append(lines[i])
+            i += 1
+    return chr(10).join(out)
+
+@csrf_exempt
+def market_rent_search(request):
+    """POST API: Use Claude with web search to find competing rents for a location."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+
+    import anthropic as _anthropic
+    from django.conf import settings as _settings
+
+    api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'AI is not configured. Please add ANTHROPIC_API_KEY to .env.'}, status=500)
+
+    try:
+        body = json.loads(request.body)
+        location = (body.get('location') or '').strip()
+    except (json.JSONDecodeError, KeyError):
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+
+    if not location:
+        return JsonResponse({'error': 'Please provide a location.'}, status=400)
+
+    # Match Olympus properties to this location
+    excel_data = _load_property_excel_data()
+    loc_lower = location.lower()
+
+    # Parse location input: e.g. "Buda, TX" -> city="buda", state="tx"
+    loc_parts = [p.strip() for p in loc_lower.replace(',', ' ').split() if p.strip()]
+    # Detect 2-letter state abbreviation
+    loc_state = ''
+    loc_city_parts = []
+    for part in loc_parts:
+        if len(part) == 2 and part.isalpha():
+            loc_state = part
+        else:
+            loc_city_parts.append(part)
+    loc_city = ' '.join(loc_city_parts)
+
+    matched = []
+    for pname, state_abbr in _PROPERTY_STATE_MAP.items():
+        ep = excel_data.get(pname, {})
+        city = ep.get('city', '')
+        addr = ep.get('address', '')
+
+        # Match: city must match (if provided), state must match (if provided)
+        city_match = not loc_city or loc_city in city.lower() or loc_city in pname.lower()
+        state_match = not loc_state or loc_state == state_abbr.lower()
+        if city_match and state_match and (loc_city or loc_state):
+            matched.append({'name': pname, 'state': state_abbr, 'city': city, 'address': addr})
+
+    # Fallback: if no matches with strict city, try broader match on full location string
+    if not matched:
+        for pname, state_abbr in _PROPERTY_STATE_MAP.items():
+            ep = excel_data.get(pname, {})
+            city = ep.get('city', '')
+            addr = ep.get('address', '')
+            searchable = f"{pname} {city} {state_abbr}".lower()
+            if loc_lower.replace(',', ' ').strip() in searchable:
+                matched.append({'name': pname, 'state': state_abbr, 'city': city, 'address': addr})
+
+    # Get snapshot data for matched properties
+    snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+    for mp in matched:
+        snap = (OlympusLeaseTrendAnalysis.objects
+            .filter(snapshotdate=snap_latest, property_name__iexact=mp['name'])
+            .values('total_units', 'occupied_units', 'percentage_occupacy', 'effective_rent', 'market_rent')
+            .order_by('property_name')[:1])
+        snap = snap[0] if snap else {}
+        mp['units'] = snap.get('total_units') or 0
+        mp['occupancy'] = round(float(snap.get('percentage_occupacy') or 0), 1)
+        mp['eff_rent'] = round(float(snap.get('effective_rent') or 0), 0)
+        mp['mkt_rent'] = round(float(snap.get('market_rent') or 0), 0)
+
+    # Build prompt
+    prop_lines = []
+    for mp in matched:
+        prop_lines.append(
+            f"- {mp['name']} ({mp['city']}, {mp['state']}): "
+            f"{mp['units']} units, {mp['occupancy']}% occupied, "
+            f"Eff Rent ${mp['eff_rent']:,.0f}, Mkt Rent ${mp['mkt_rent']:,.0f}, "
+            f"Address: {mp['address']}"
+        )
+
+    if prop_lines:
+        props_text = "\n".join(prop_lines)
+    else:
+        props_text = f"No Olympus properties matched for {location}. Please search for general market data in this area."
+
+    system_prompt = (
+        "You are a market research analyst for Olympus Property. "
+        "Research competing apartments using web search. "
+        "For each competitor find: name, units, year built, "
+        "rent by bedroom (Studio, 1BR, 2BR, 3BR), and concessions."
+        "\n\nFORMATTING RULES:"
+        "\n1. For EACH Olympus property use heading: ### City — Property (X units, eff ,XXX)"
+        "\n2. Then a markdown table of competitors"
+        "\n3. Then 1-2 lines of commentary"
+        "\n4. End with ### Market Takeaways"
+        "\n\nCRITICAL TABLE FORMAT - each row MUST be ONE line with pipes:"
+        "\n| Competitor | Units | Year | Studio | 1BR | 2BR | 3BR | Concessions |"
+        "\n|---|---|---|---|---|---|---|---|"
+        "\n| Sunset Ridge | 250 | 2021 | N/A | ,100-,300 | ,400-,600 | ,700 | 1 month free |"
+        "\n| Oak Creek | 180 | 2008 | 50 | ,050 | ,350 | N/A | None |"
+        "\n\nIMPORTANT: Put ALL cell values for one competitor on ONE line separated by |."
+        " NEVER put a cell value on its own line. "
+        "Find 3-6 competitors per property. Use N/A if unavailable."
+    )
+
+    user_prompt = (
+        f"Research competing apartment rents near {location}.\n\n"
+        f"Here are our Olympus properties in this area:\n{props_text}\n\n"
+        f"Please search for competing apartment communities near each of our properties "
+        f"and compile a comparison of their rents by bedroom type, concessions, and amenities."
+    )
+
+    # Call Claude with web search
+    try:
+        client = _anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model='claude-sonnet-4-20250514',
+            max_tokens=16000,
+            system=system_prompt,
+            tools=[{'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': 20}],
+            messages=[{'role': 'user', 'content': user_prompt}],
+        )
+
+        # Extract text blocks from response
+        result_parts = []
+        for block in response.content:
+            if hasattr(block, 'text'):
+                result_parts.append(block.text)
+
+        result_text = "\n".join(result_parts)
+        result_text = _fix_markdown_tables(result_text)
+
+        return JsonResponse({
+            'result': result_text,
+            'matched_properties': len(matched),
+            'location': location,
+        })
+
+    except Exception as e:
+        return JsonResponse({'error': f'AI request failed: {str(e)}'}, status=500)
 
 
 def _load_acquisitions_excel():

@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Market Rent Comparison | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.mr-container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+.mr-header { background: linear-gradient(135deg, #0E555A 0%, #1a8a7d 50%, #48C9B0 100%); border-radius: 16px; padding: 32px 40px; margin-bottom: 28px; color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.25); }
+.mr-header h1 { margin: 0 0 6px; font-size: 28px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.mr-header p { margin: 0; font-size: 14px; opacity: .85; }
+.mr-search-panel { background: #fff; border-radius: 12px; padding: 24px 32px; box-shadow: 0 2px 12px rgba(0,0,0,.06); margin-bottom: 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.mr-search-panel label { font-weight: 600; font-size: 14px; color: #334155; white-space: nowrap; }
+.mr-search-input { flex: 1; min-width: 250px; padding: 10px 16px; border: 1.5px solid #CBD5E1; border-radius: 8px; font-size: 14px; outline: none; transition: border-color .2s; }
+.mr-search-input:focus { border-color: #0E555A; box-shadow: 0 0 0 3px rgba(14,85,90,.12); }
+.mr-search-btn { background: #0E555A; color: #fff; border: none; padding: 10px 28px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .2s; white-space: nowrap; }
+.mr-search-btn:hover { background: #0a4246; }
+.mr-search-btn:disabled { background: #94A3B8; cursor: not-allowed; }
+.mr-loading { display: none; text-align: center; padding: 60px 20px; }
+.mr-loading.active { display: block; }
+.mr-spinner { width: 48px; height: 48px; border: 4px solid #E2E8F0; border-top-color: #0E555A; border-radius: 50%; animation: mr-spin 1s linear infinite; margin: 0 auto 20px; }
+@keyframes mr-spin { to { transform: rotate(360deg); } }
+.mr-loading-text { font-size: 15px; color: #475569; font-weight: 500; }
+.mr-loading-sub { font-size: 13px; color: #94A3B8; margin-top: 8px; }
+.mr-results { display: none; }
+.mr-results.active { display: block; }
+.mr-results-card { background: #fff; border-radius: 12px; padding: 32px 36px; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+.mr-results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #E2E8F0; }
+.mr-results-header h2 { margin: 0; font-size: 20px; color: #0E555A; font-family: "Playfair Display", Georgia, serif; }
+.mr-results-meta { font-size: 12px; color: #94A3B8; }
+.mr-content h2, .mr-content h3, .mr-content h4 { font-size: 14.5px; font-weight: 700; color: #1F2937; margin: 28px 0 4px; padding: 10px 14px; background: #F3F4F6; border-left: 4px solid #0E555A; border-radius: 0 6px 6px 0; font-family: "DM Sans", Inter, system-ui, sans-serif; }
+.mr-content h2:first-child, .mr-content h3:first-child { margin-top: 0; }
+.mr-content h1 { font-size: 18px; font-weight: 700; color: #0E555A; margin: 0 0 16px; font-family: "Playfair Display", Georgia, serif; }
+.mr-content p { font-size: 13.5px; line-height: 1.6; color: #4B5563; margin: 6px 0 14px; }
+.mr-content table { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: 13px; border: 1px solid #D1D5DB; }
+.mr-content thead th { background: #E5E7EB; color: #374151; padding: 8px 12px; text-align: left; font-weight: 700; font-size: 12px; border: 1px solid #D1D5DB; white-space: nowrap; }
+.mr-content tbody td { padding: 7px 12px; border: 1px solid #E5E7EB; color: #374151; font-size: 12.5px; }
+.mr-content tbody td:first-child { font-weight: 600; }
+.mr-content tbody tr:nth-child(even) { background: #F9FAFB; }
+.mr-content tbody tr:hover { background: #F0F4F8; }
+.mr-content strong { color: #111827; }
+.mr-content ul, .mr-content ol { margin: 4px 0 14px 20px; font-size: 13.5px; color: #4B5563; }
+.mr-content li { margin-bottom: 3px; line-height: 1.5; }
+.mr-error { display: none; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: 16px 24px; color: #991B1B; font-size: 14px; }
+.mr-error.active { display: block; }
+.mr-empty { text-align: center; padding: 40px; color: #64748B; font-size: 15px; }
+.mr-empty svg { width: 64px; height: 64px; opacity: .4; margin-bottom: 12px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="mr-container">
+  <div class="mr-header">
+    <h1>Market Rent Comparison</h1>
+    <p>Search competing apartment rents by city, state, or region. AI-powered research with real-time web data.</p>
+  </div>
+  <div class="mr-search-panel">
+    <label for="mr-location">Location:</label>
+    <input type="text" id="mr-location" class="mr-search-input" list="mr-locations-list" placeholder="e.g. Albuquerque, NM or Salt Lake City, UT">
+    <datalist id="mr-locations-list"></datalist>
+    <button id="mr-search-btn" class="mr-search-btn" onclick="doMarketSearch()">Search Competitors</button>
+  </div>
+  <div id="mr-loading" class="mr-loading">
+    <div class="mr-spinner"></div>
+    <div class="mr-loading-text" id="mr-loading-text">Searching for competing properties...</div>
+    <div class="mr-loading-sub">This may take 30-60 seconds as AI researches current market data</div>
+  </div>
+  <div id="mr-error" class="mr-error"></div>
+  <div id="mr-results" class="mr-results">
+    <div class="mr-results-card">
+      <div class="mr-results-header">
+        <h2 id="mr-results-title">Results</h2>
+        <span class="mr-results-meta" id="mr-results-meta"></span>
+      </div>
+      <div class="mr-content" id="mr-content"></div>
+    </div>
+  </div>
+  <div id="mr-empty" class="mr-empty">
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+    </svg>
+    <p>Enter a city, state, or region above to search for competing apartment rents near our properties.</p>
+  </div>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+var LOCATIONS = {{ locations_json|safe }};
+var PROPS_BY_LOC = {{ properties_by_location_json|safe }};
+(function() {
+  var dl = document.getElementById('mr-locations-list');
+  LOCATIONS.forEach(function(loc) {
+    var opt = document.createElement('option');
+    opt.value = loc;
+    dl.appendChild(opt);
+  });
+})();
+var LOADING_MSGS = [
+  'Searching for competing properties...',
+  'Analyzing rent data in the area...',
+  'Comparing unit types and pricing...',
+  'Compiling market comparison tables...',
+  'Gathering concession information...',
+  'Finalizing research results...'
+];
+var loadingInterval = null;
+function showLoading() {
+  document.getElementById('mr-loading').classList.add('active');
+  document.getElementById('mr-results').classList.remove('active');
+  document.getElementById('mr-error').classList.remove('active');
+  document.getElementById('mr-empty').style.display = 'none';
+  var idx = 0;
+  var el = document.getElementById('mr-loading-text');
+  loadingInterval = setInterval(function() {
+    idx = (idx + 1) % LOADING_MSGS.length;
+    el.textContent = LOADING_MSGS[idx];
+  }, 5000);
+}
+function hideLoading() {
+  document.getElementById('mr-loading').classList.remove('active');
+  if (loadingInterval) { clearInterval(loadingInterval); loadingInterval = null; }
+}
+function showError(msg) {
+  hideLoading();
+  var el = document.getElementById('mr-error');
+  el.textContent = msg;
+  el.classList.add('active');
+}
+function fixMarkdownTables(md) {
+  // Fix AI output where table rows are split across multiple lines
+  var lines = md.split(String.fromCharCode(10));
+  var result = [];
+  var inTable = false;
+  var colCount = 0;
+  var currentCells = [];
+
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+
+    // Detect table header row
+    if (line.match(/^\|.*\|.*\|/) && !inTable) {
+      inTable = true;
+      colCount = (line.match(/\|/g) || []).length - 1;
+      result.push(lines[i]);
+      continue;
+    }
+
+    // Detect separator row
+    if (inTable && line.match(/^\|[\s-:|]+\|$/)) {
+      result.push(lines[i]);
+      continue;
+    }
+
+    // If in table, check if this line is a complete row
+    if (inTable) {
+      if (line === '' || (!line.startsWith('|') && !currentCells.length && !line.match(/^[\$\d\w]/))) {
+        // End of table
+        inTable = false;
+        colCount = 0;
+        result.push(lines[i]);
+        continue;
+      }
+
+      // Check if it's a complete table row (has enough pipes)
+      var pipeCount = (line.match(/\|/g) || []).length;
+      if (pipeCount >= colCount) {
+        // Complete row, push as-is
+        result.push(lines[i]);
+        continue;
+      }
+
+      // Incomplete row - collect cells
+      var cellText = line.replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').trim();
+      if (cellText) currentCells.push(cellText);
+
+      // If we have enough cells for a row, combine them
+      if (currentCells.length >= colCount) {
+        result.push('| ' + currentCells.slice(0, colCount).join(' | ') + ' |');
+        currentCells = currentCells.slice(colCount);
+      }
+    } else {
+      result.push(lines[i]);
+    }
+  }
+
+  // Flush remaining cells
+  if (currentCells.length > 0) {
+    while (currentCells.length < colCount) currentCells.push('');
+    result.push('| ' + currentCells.join(' | ') + ' |');
+  }
+
+  return result.join(String.fromCharCode(10));
+}
+function showResults(data) {
+  hideLoading();
+  document.getElementById('mr-results').classList.add('active');
+  document.getElementById('mr-results-title').textContent = 'Market Rent Comparison — ' + data.location;
+  document.getElementById('mr-results-meta').textContent =
+    data.matched_properties + ' Olympus propert' + (data.matched_properties === 1 ? 'y' : 'ies') + ' found';
+  document.getElementById('mr-content').innerHTML = marked.parse(fixMarkdownTables(data.result));
+}
+function doMarketSearch() {
+  var location = document.getElementById('mr-location').value.trim();
+  if (!location) { alert('Please enter a location.'); return; }
+  var btn = document.getElementById('mr-search-btn');
+  btn.disabled = true;
+  btn.textContent = 'Searching...';
+  showLoading();
+  fetch('/market-rent/search/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+    body: JSON.stringify({ location: location })
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(data) {
+    btn.disabled = false;
+    btn.textContent = 'Search Competitors';
+    if (data.error) { showError(data.error); }
+    else { showResults(data); }
+  })
+  .catch(function(err) {
+    btn.disabled = false;
+    btn.textContent = 'Search Competitors';
+    showError('Network error: ' + err.message);
+  });
+}
+function getCsrfToken() {
+  var cookies = document.cookie.split(';');
+  for (var i = 0; i < cookies.length; i++) {
+    var c = cookies[i].trim();
+    if (c.indexOf('csrftoken=') === 0) return c.substring(10);
+  }
+  return '';
+}
+document.getElementById('mr-location').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') doMarketSearch();
+});
+</script>
+{% endblock %}

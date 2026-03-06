@@ -2436,15 +2436,15 @@ a.card.kpi:hover, div.card.kpi:hover {
                 options:{
                     responsive:true,
                     maintainAspectRatio:false,
-                    layout:{ padding:{ top:24, bottom:4, left:4, right:4 } },
+                    layout:{ padding:{ top:0, bottom:4, left:4, right:4 } },
                     plugins:{
                         title:{ display:false },
                         legend:{
                             display:true, position:'top',
                             labels:{
                                 usePointStyle:true, pointStyle:'circle',
-                                boxWidth:7, boxHeight:7, padding:10, font:{ size:11 },
-                                color:'#64748B',
+                                boxWidth:7, boxHeight:7, padding:6, font:{ size:13 },
+                                color:'#000000',
                                 generateLabels: function(chart){
                                     const orig = Chart.defaults.plugins.legend.labels.generateLabels;
                                     const labels = orig(chart);
@@ -2464,7 +2464,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                             align:'top',
                             offset: 2,
                             font:{ size:10, weight:'600' },
-                            color: function(ctx){ return ctx.dataset.borderColor; },
+                            color: '#000000',
                             formatter: function(v){ return v != null ? v + '%' : ''; }
                         }
                     },
@@ -2509,16 +2509,12 @@ a.card.kpi:hover, div.card.kpi:hover {
             // Normalize into {labels, datasets:[{data}]}
             let barData = null;
             try{
-                if(moveoutChartData && Array.isArray(moveoutChartData.datasets) && moveoutChartData.datasets.length > 1){
+                if(moveoutChartData && Array.isArray(moveoutChartData.datasets) && moveoutChartData.datasets.length >= 1){
                     const labels = moveoutChartData.datasets.map(ds => ds.label || '');
                     const data   = moveoutChartData.datasets.map(ds =>
                         Array.isArray(ds.data) ? ds.data.reduce((a,v) => a+(Number(v)||0), 0) : 0
                     );
                     barData = {labels, datasets:[{data}]};
-                } else if(moveoutChartData && Array.isArray(moveoutChartData.datasets) && moveoutChartData.datasets.length === 1){
-                    const ds     = moveoutChartData.datasets[0];
-                    const labels = (moveoutChartData.labels && moveoutChartData.labels.length) ? moveoutChartData.labels : (ds.labels || []);
-                    barData = {labels, datasets:[{data: ds.data || []}]};
                 } else {
                     barData = moveoutChartData;
                 }
