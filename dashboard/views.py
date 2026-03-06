@@ -2809,6 +2809,16 @@ def _prepare_total_unit_drill_query(request):
 		else:
 			filter_clauses.append('1=0')
 
+	# Exclude Livcor unless user explicitly selected it
+	if investor_col:
+		inv_selected = active_filters.get('investor', [])
+		inv_selected_upper = [str(v).upper() for v in inv_selected] if inv_selected else []
+		livcor_selected = any(x in inv_selected_upper for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
+		if not livcor_selected:
+			inv_ident = _quote_ident(investor_col)
+			filter_clauses.append(f"({inv_ident} IS NULL OR ({inv_ident}::text NOT ILIKE %s AND {inv_ident}::text NOT ILIKE %s))")
+			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
+
 	return {
 		'error': False,
 		'columns': columns,
@@ -7839,7 +7849,7 @@ def _fetch_delinquency_filter_options(
 			continue
 		ident = _quote_ident(col)
 		agg_parts.append(
-			f"ARRAY_AGG(DISTINCT {ident}) FILTER (WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> '')"
+			f"ARRAY_AGG(DISTINCT {ident}::text) FILTER (WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> '')"
 		)
 		field_keys.append(field['key'])
 		field_cols[field['key']] = col
@@ -8230,11 +8240,9 @@ def _prepare_delinquency_drill_query(request):
 		else:
 			filter_clauses.append('1=0')
 	
-	# Note: investor-based exclusions (e.g., Livcor) are applied later after
-	# processing explicit filter selections so that choosing an investor like
-	# 'Livcor' will return results. We intentionally do not add unconditional
-	# exclusions here.
-	
+	# Exclude Livcor properties unless user explicitly selected Livcor as investor filter
+	investor_col = _find_column_by_keywords(columns, ['investor'])
+
 	for field in DELINQUENCY_FILTER_FIELDS:
 		values = _extract_filter_list(request, request.GET, field['key'])
 		clean = [v.strip() for v in values if v and v.strip() and v.strip().lower() != 'all'] if values else []
@@ -8279,6 +8287,32 @@ def _prepare_delinquency_drill_query(request):
 							filter_params.append(parsed)
 					if ds_clause_parts:
 						filter_clauses.append('(' + ' OR '.join(ds_clause_parts) + ')')
+
+	# Handle specific snapshot date filter (from "Delinquent As Of" card date picker)
+	snapshot_date_str = request.GET.get('snapshot_date', '').strip() if hasattr(request, 'GET') else ''
+	if snapshot_date_str:
+		ds_col = (
+			_find_exact_column(columns, 'delinquent_as_of_date')
+			or _find_exact_column(columns, 'delinquent_as_of')
+		)
+		if ds_col:
+			try:
+				snapshot_date_parsed = datetime.strptime(snapshot_date_str, '%Y-%m-%d').date()
+				filter_clauses.append(f"{_quote_ident(ds_col)}::date = %s")
+				filter_params.append(snapshot_date_parsed)
+				active_filters['snapshot_date'] = snapshot_date_str
+			except ValueError:
+				pass
+
+	# Exclude Livcor unless user explicitly selected it
+	if investor_col:
+		inv_selected = active_filters.get('investor', [])
+		inv_selected_upper = [str(v).upper() for v in inv_selected] if inv_selected else []
+		livcor_selected = any(x in inv_selected_upper for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
+		if not livcor_selected:
+			inv_ident = _quote_ident(investor_col)
+			filter_clauses.append(f"({inv_ident} IS NULL OR ({inv_ident}::text NOT ILIKE %s AND {inv_ident}::text NOT ILIKE %s))")
+			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
 
 	return {
 		'error': False,
@@ -8667,10 +8701,12 @@ def _build_delinquency_drill_context(request):
 	_t_summary = _t.time()
 	summary = _fetch_delinquency_summary(filter_clauses, filter_params, columns)
 
-	# YoY comparison
+	# YoY comparison — prepare params now, execute in parallel below
 	_fiscal_val = active_filters.get('fiscal_as_of_month_year', '')
-	summary['yoy'] = {}
-	summary['health'] = {}
+	_yoy_ready = False
+	_py_label = ''
+	_py_clauses = []
+	_py_params = []
 	if _fiscal_val:
 		try:
 			_curr_date = _parse_fiscal_to_date(_fiscal_val)
@@ -8678,7 +8714,6 @@ def _build_delinquency_drill_context(request):
 				_py_date = date(_curr_date.year - 1, _curr_date.month, 1)
 				_py_label = _py_date.strftime('%b %Y')
 
-				# Build prior-year fiscal string by replacing the year portion.
 				_fv = str(_fiscal_val).strip()
 				if re.match(r'^\d{6}$', _fv):
 					_py_fiscal_str = _fv[:2] + str(_py_date.year)
@@ -8687,9 +8722,6 @@ def _build_delinquency_drill_context(request):
 				else:
 					_py_fiscal_str = re.sub(r'\d{4}', str(_py_date.year), _fv)
 
-				# Rebuild prior-year filter from scratch: keep non-fiscal
-				# clauses as-is; replace fiscal clauses with prior-year values.
-				# This avoids fragile param-value matching.
 				_fiscal_col = None
 				for _ff in DELINQUENCY_FILTER_FIELDS:
 					if _ff['key'] == 'fiscal_as_of_month_year':
@@ -8702,64 +8734,28 @@ def _build_delinquency_drill_context(request):
 					_find_exact_column(columns, 'delinquent_as_of_date')
 					or _find_exact_column(columns, 'delinquent_as_of')
 				)
-				_py_clauses = []
-				_py_params = []
 				_fiscal_ident = _quote_ident(_fiscal_col) if _fiscal_col else None
 				_date_ident = _quote_ident(_delinq_date_col) if _delinq_date_col else None
-				_src_idx = 0  # tracks position in filter_params
+				_src_idx = 0
 				for clause in filter_clauses:
-					# Count how many %s placeholders this clause consumes
 					_n_ph = clause.count('%s')
 					_clause_params = filter_params[_src_idx:_src_idx + _n_ph]
 					if _fiscal_ident and _fiscal_ident in clause and '=' in clause and 'DATE_TRUNC' not in clause:
-						# Fiscal month string clause → replace with prior year
 						_py_clauses.append(clause)
 						_py_params.append(_py_fiscal_str)
 					elif _date_ident and _date_ident in clause and 'DATE_TRUNC' in clause:
-						# Delinquent-as-of date clause → replace with prior year date
 						_py_clauses.append(clause)
 						_py_params.append(_py_date)
 					else:
-						# Non-fiscal clause (property filter, investor, etc.) → keep as-is
 						_py_clauses.append(clause)
 						_py_params.extend(_clause_params)
 					_src_idx += _n_ph
-
-				print(f'Delinquency YoY: curr={_fiscal_val!r} py={_py_fiscal_str!r} py_date={_py_date} py_params={_py_params!r}')
-				_py_sum = _fetch_delinquency_summary(_py_clauses, _py_params, columns)
-				print(f'Delinquency YoY result: prior_delinquent={_py_sum["total_delinquent"]}, prior_prepaid={_py_sum["total_prepaid"]}')
-
-				def _del_yoy(cur, prev):
-					try:
-						cur, prev = float(cur), float(prev)
-						if prev == 0:
-							return None
-						pct = round(abs((cur - prev) / prev * 100), 1)
-						c_str = f"${cur:,.2f}"
-						p_str = f"${prev:,.2f}"
-						return {'up': cur >= prev, 'pct': pct, 'curr': c_str, 'prior': p_str}
-					except Exception:
-						return None
-				_td_yoy = _del_yoy(summary['total_delinquent'], _py_sum['total_delinquent'])
-				_tp_yoy = _del_yoy(summary['total_prepaid'], _py_sum['total_prepaid'])
-				summary['yoy'] = {
-					'total_delinquent': _td_yoy,
-					'total_prepaid': _tp_yoy,
-					'py_label': _py_label,
-				}
-				if _td_yoy:
-					summary['health']['total_delinquent'] = (
-						'healthy' if not _td_yoy['up'] else ('watch' if _td_yoy['pct'] < 5 else 'alert')
-					)
-				if _tp_yoy:
-					summary['health']['total_prepaid'] = (
-						'healthy' if _tp_yoy['up'] else ('watch' if _tp_yoy['pct'] < 5 else 'alert')
-					)
+				_yoy_ready = True
 		except Exception as _del_yoy_ex:
 			import traceback
-			print('Delinquency YoY computation failed:', _del_yoy_ex)
+			print('Delinquency YoY param preparation failed:', _del_yoy_ex)
 			traceback.print_exc()
-	_timings['summary_yoy'] = _t.time() - _t_summary
+	_timings['summary_yoy_prep'] = _t.time() - _t_summary
 
 	# Use COUNT(*) from summary for pagination (no separate count query)
 	total_records = summary.get('total_record_count', 0)
@@ -8838,15 +8834,62 @@ def _build_delinquency_drill_context(request):
 			print('Delinquency portfolio stats failed:', _del_pe)
 		return {'num_properties': del_num_properties, 'unit_count': del_unit_count}
 
-	with ThreadPoolExecutor(max_workers=3) as pool:
+	def _task_yoy():
+		if not _yoy_ready:
+			return {'yoy': {}, 'health': {}}
+		try:
+			_py_sum = _fetch_delinquency_summary(_py_clauses, _py_params, columns)
+			print(f'Delinquency YoY result: prior_delinquent={_py_sum["total_delinquent"]}, prior_prepaid={_py_sum["total_prepaid"]}')
+			return {'yoy_sum': _py_sum}
+		except Exception as _yoy_ex:
+			import traceback
+			print('Delinquency YoY query failed:', _yoy_ex)
+			traceback.print_exc()
+			return {'yoy': {}, 'health': {}}
+
+	with ThreadPoolExecutor(max_workers=4) as pool:
 		fut_data = pool.submit(_run_in_thread, _task_data_query)
 		fut_trend = pool.submit(_run_in_thread, _task_trend)
 		fut_portfolio = pool.submit(_run_in_thread, _task_portfolio_stats)
+		fut_yoy = pool.submit(_run_in_thread, _task_yoy)
 
 	result = fut_data.result()
 	trend = fut_trend.result()
 	portfolio = fut_portfolio.result()
 	_timings['parallel_all'] = _t.time() - _t_parallel
+
+	# Process YoY results from parallel execution
+	summary['yoy'] = {}
+	summary['health'] = {}
+	_yoy_result = fut_yoy.result()
+	if 'yoy_sum' in _yoy_result:
+		_py_sum = _yoy_result['yoy_sum']
+		def _del_yoy(cur, prev):
+			try:
+				cur, prev = float(cur), float(prev)
+				if prev == 0:
+					return None
+				pct = round(abs((cur - prev) / prev * 100), 1)
+				c_str = f"${cur:,.2f}"
+				p_str = f"${prev:,.2f}"
+				return {'up': cur >= prev, 'pct': pct, 'curr': c_str, 'prior': p_str}
+			except Exception:
+				return None
+		_td_yoy = _del_yoy(summary['total_delinquent'], _py_sum['total_delinquent'])
+		_tp_yoy = _del_yoy(summary['total_prepaid'], _py_sum['total_prepaid'])
+		summary['yoy'] = {
+			'total_delinquent': _td_yoy,
+			'total_prepaid': _tp_yoy,
+			'py_label': _py_label,
+		}
+		if _td_yoy:
+			summary['health']['total_delinquent'] = (
+				'healthy' if not _td_yoy['up'] else ('watch' if _td_yoy['pct'] < 5 else 'alert')
+			)
+		if _tp_yoy:
+			summary['health']['total_prepaid'] = (
+				'healthy' if _tp_yoy['up'] else ('watch' if _tp_yoy['pct'] < 5 else 'alert')
+			)
 
 	# Build aged receivables chart from summary data (no extra query needed)
 	aged = {
@@ -9349,6 +9392,35 @@ def _build_delinquency_drill_context(request):
 		property_list = []
 		total_properties = 0
 
+	# Fetch available daily snapshot dates for the selected fiscal month
+	_snapshot_dates_json = '[]'
+	try:
+		ds_col = (
+			_find_exact_column(columns, 'delinquent_as_of_date')
+			or _find_exact_column(columns, 'delinquent_as_of')
+		)
+		if ds_col:
+			# Build filter clauses WITHOUT the snapshot_date filter itself
+			_sd_clauses = [c for c in filter_clauses if f'{_quote_ident(ds_col)}::date = %s' not in c]
+			_sd_params_skip = len(filter_clauses) - len(_sd_clauses)
+			_sd_params = list(filter_params)
+			# If we added a snapshot_date param, it's the last one before any after it
+			if active_filters.get('snapshot_date') and _sd_params_skip > 0:
+				# Find and remove the snapshot_date param
+				_snap_val = datetime.strptime(active_filters['snapshot_date'], '%Y-%m-%d').date()
+				for _ri in range(len(_sd_params) - 1, -1, -1):
+					if _sd_params[_ri] == _snap_val:
+						_sd_params.pop(_ri)
+						break
+			_sd_where = ' WHERE ' + ' AND '.join(_sd_clauses) if _sd_clauses else ''
+			_sd_sql = f"SELECT DISTINCT {_quote_ident(ds_col)}::date AS d FROM {DELINQUENCY_DRILL_VIEW}{_sd_where} ORDER BY d DESC"
+			with connection.cursor() as cur:
+				cur.execute(_sd_sql, _sd_params)
+				_sd_rows = cur.fetchall()
+			_snapshot_dates_json = json.dumps([r[0].strftime('%Y-%m-%d') for r in _sd_rows if r[0]])
+	except Exception as _sd_ex:
+		print('Snapshot dates query failed:', _sd_ex)
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -9388,6 +9460,8 @@ def _build_delinquency_drill_context(request):
 		'num_properties': del_num_properties,
 		'property_list': property_list,
 		'total_properties': total_properties,
+		'snapshot_dates_json': _snapshot_dates_json,
+		'selected_snapshot_date': active_filters.get('snapshot_date', ''),
 	}
 
 
@@ -10089,6 +10163,16 @@ def _prepare_service_request_drill_query(request):
 			filter_clauses.append(f"{_quote_ident(category_col)} ILIKE %s")
 			filter_params.append(f"%{drill_category}%")
 			active_filters['drill_category'] = drill_category
+
+	# Exclude Livcor unless user explicitly selected it
+	if investor_col:
+		inv_selected = active_filters.get('investor', [])
+		inv_selected_upper = [str(v).upper() for v in inv_selected] if inv_selected else []
+		livcor_selected = any(x in inv_selected_upper for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
+		if not livcor_selected:
+			inv_ident = _quote_ident(investor_col)
+			filter_clauses.append(f"({inv_ident} IS NULL OR ({inv_ident}::text NOT ILIKE %s AND {inv_ident}::text NOT ILIKE %s))")
+			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
 
 	return {
 		'error': False,
@@ -11318,6 +11402,16 @@ def _prepare_avg_turn_time_drill_query(request):
 		if not inv_selected or (isinstance(inv_selected, str) and inv_selected.strip().lower() in ['', 'all']):
 			investor_ident = _quote_ident(investor_col)
 			filter_clauses.append(f"({investor_ident} IS NULL OR ({investor_ident}::text NOT ILIKE %s AND {investor_ident}::text NOT ILIKE %s))")
+			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
+
+	# Exclude Livcor unless user explicitly selected it
+	if investor_col:
+		inv_selected = active_filters.get('investor', [])
+		inv_selected_upper = [str(v).upper() for v in inv_selected] if inv_selected else []
+		livcor_selected = any(x in inv_selected_upper for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
+		if not livcor_selected:
+			inv_ident = _quote_ident(investor_col)
+			filter_clauses.append(f"({inv_ident} IS NULL OR ({inv_ident}::text NOT ILIKE %s AND {inv_ident}::text NOT ILIKE %s))")
 			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
 
 	return {

@@ -5,14 +5,29 @@
 {% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
+<article class="metric-card" style="position:relative;">
   <div class="kpi-card-top">
     <span>Delinquent As Of</span>
-    <div class="kpi-icon-plain" data-tip="The snapshot date of the most recent delinquency data available for the selected properties.">
+    <div class="kpi-icon-plain snapshot-date-trigger" id="snapshotDateTrigger" data-tip="Click to open calendar and select a daily snapshot date." style="cursor:pointer;">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
     </div>
   </div>
-  <strong>{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
+  <strong id="snapshotDateDisplay">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
+  <!-- Snapshot calendar picker -->
+  <div id="snapshotCalendar" class="snap-cal" style="display:none;">
+    <div class="snap-cal-nav">
+      <button type="button" id="calPrev" class="snap-cal-arrow">&#8249;</button>
+      <span id="calMonthLabel" class="snap-cal-month"></span>
+      <button type="button" id="calNext" class="snap-cal-arrow">&#8250;</button>
+    </div>
+    <div class="snap-cal-weekdays">
+      <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+    </div>
+    <div class="snap-cal-grid" id="calGrid"></div>
+    <div class="snap-cal-footer">
+      <button type="button" id="calShowLatest" class="snap-cal-latest">Show Latest</button>
+    </div>
+  </div>
 </article>
 <article class="metric-card">
   <div class="kpi-card-top">
@@ -64,6 +79,10 @@
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
+{% endblock %}
+
+{% block filter_panel_extra_fields %}
+{% if selected_snapshot_date %}<input type="hidden" name="snapshot_date" value="{{ selected_snapshot_date }}">{% endif %}
 {% endblock %}
 
 {% block extra_drillthrough_styles %}
@@ -345,6 +364,73 @@ section.charts-grid .chart-card {
   .delinquency-table thead th{font-size:11px;padding:10px}
   .detail-wrapper table{font-size:11px;min-width:640px}
 }
+
+/* -- Snapshot calendar picker on Delinquent As Of card -- */
+.snapshot-date-trigger:hover { opacity:1 !important; color:#0a5f59 !important; }
+.snapshot-date-trigger.active { opacity:1 !important; color:#0a5f59 !important; }
+.snap-cal {
+  position:absolute; top:100%; left:50%; transform:translateX(-50%); z-index:100;
+  background:#fff; border:1px solid #e2e8f0; border-radius:12px;
+  box-shadow:0 8px 24px rgba(0,0,0,.14); margin-top:6px;
+  width:280px; padding:12px; font-family:'DM Sans',system-ui,sans-serif;
+}
+.snap-cal-nav {
+  display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;
+}
+.snap-cal-arrow {
+  border:none; background:none; font-size:20px; color:#64748B; cursor:pointer;
+  width:28px; height:28px; border-radius:6px; display:flex; align-items:center;
+  justify-content:center; transition:background .15s, color .15s;
+}
+.snap-cal-arrow:hover { background:#f0fdfa; color:#0d766e; }
+.snap-cal-arrow:disabled { opacity:.3; cursor:default; }
+.snap-cal-arrow:disabled:hover { background:none; color:#64748B; }
+.snap-cal-month {
+  font-size:14px; font-weight:700; color:#1e293b; letter-spacing:.02em;
+}
+.snap-cal-weekdays {
+  display:grid; grid-template-columns:repeat(7,1fr); text-align:center;
+  margin-bottom:4px;
+}
+.snap-cal-weekdays span {
+  font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase;
+  letter-spacing:.06em; padding:4px 0;
+}
+.snap-cal-grid {
+  display:grid; grid-template-columns:repeat(7,1fr); gap:2px;
+}
+.snap-cal-grid .cal-day {
+  aspect-ratio:1; display:flex; align-items:center; justify-content:center;
+  font-size:13px; color:#cbd5e1; border-radius:8px; border:none; background:none;
+  cursor:default; font-family:inherit; padding:0;
+}
+.snap-cal-grid .cal-day.has-data {
+  color:#334155; font-weight:600; cursor:pointer; transition:background .15s, color .15s;
+}
+.snap-cal-grid .cal-day.has-data:hover {
+  background:#e0f7f5; color:#0d766e;
+}
+.snap-cal-grid .cal-day.has-data.selected {
+  background:#0d766e; color:#fff; font-weight:700;
+}
+.snap-cal-grid .cal-day.has-data.latest {
+  position:relative;
+}
+.snap-cal-grid .cal-day.has-data.latest::after {
+  content:''; position:absolute; bottom:3px; left:50%; transform:translateX(-50%);
+  width:4px; height:4px; border-radius:50%; background:#0d766e;
+}
+.snap-cal-grid .cal-day.has-data.selected.latest::after { background:#fff; }
+.snap-cal-grid .cal-day.empty { visibility:hidden; }
+.snap-cal-footer {
+  margin-top:8px; padding-top:8px; border-top:1px solid #f1f5f9; text-align:center;
+}
+.snap-cal-latest {
+  border:none; background:none; color:#64748B; font-size:12px; cursor:pointer;
+  font-family:'DM Sans',system-ui,sans-serif; padding:4px 10px; border-radius:6px;
+  transition:background .15s, color .15s;
+}
+.snap-cal-latest:hover { background:#f0fdfa; color:#0d766e; }
 {% endblock %}
 {% block charts_section %}
 {% if leaderboard_data or prepaid_leaderboard_data %}
@@ -524,6 +610,125 @@ section.charts-grid .chart-card {
 
 {% block extra_drillthrough_scripts %}
 {% include "dashboard/partials/_property_list_modal.html" %}
+
+<!-- Snapshot Calendar Picker -->
+<script>
+(function(){
+  var trigger = document.getElementById('snapshotDateTrigger');
+  var cal     = document.getElementById('snapshotCalendar');
+  var grid    = document.getElementById('calGrid');
+  var label   = document.getElementById('calMonthLabel');
+  var prevBtn = document.getElementById('calPrev');
+  var nextBtn = document.getElementById('calNext');
+  var latestBtn = document.getElementById('calShowLatest');
+  if(!trigger || !cal || !grid) return;
+
+  var dates = JSON.parse('{{ snapshot_dates_json|escapejs }}');
+  var selected = '{{ selected_snapshot_date|escapejs }}';
+
+  if(!dates.length){ trigger.style.display='none'; return; }
+  if(dates.length <= 1){ trigger.style.opacity='.4'; trigger.style.cursor='default'; return; }
+
+  var dateSet = new Set(dates);
+  var latestDate = dates[0];
+  var allParsed = dates.map(function(d){ return new Date(d + 'T00:00:00'); });
+  var minDate = allParsed[allParsed.length - 1];
+  var maxDate = allParsed[0];
+
+  var viewDate = selected ? new Date(selected + 'T00:00:00') : new Date(latestDate + 'T00:00:00');
+  var viewYear = viewDate.getFullYear();
+  var viewMonth = viewDate.getMonth();
+
+  var MONTHS = ['January','February','March','April','May','June',
+                'July','August','September','October','November','December'];
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+
+  function renderMonth(){
+    label.textContent = MONTHS[viewMonth] + ' ' + viewYear;
+    grid.innerHTML = '';
+
+    var minMonth = minDate.getFullYear() * 12 + minDate.getMonth();
+    var maxMonth = maxDate.getFullYear() * 12 + maxDate.getMonth();
+    var curMonth = viewYear * 12 + viewMonth;
+    prevBtn.disabled = (curMonth <= minMonth);
+    nextBtn.disabled = (curMonth >= maxMonth);
+
+    var firstDay = new Date(viewYear, viewMonth, 1).getDay();
+    var daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+    for(var i = 0; i < firstDay; i++){
+      var empty = document.createElement('span');
+      empty.className = 'cal-day empty';
+      grid.appendChild(empty);
+    }
+
+    for(var d = 1; d <= daysInMonth; d++){
+      var dateStr = viewYear + '-' + pad(viewMonth + 1) + '-' + pad(d);
+      var cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'cal-day';
+      cell.textContent = d;
+
+      if(dateSet.has(dateStr)){
+        cell.classList.add('has-data');
+        if(dateStr === latestDate) cell.classList.add('latest');
+        if(dateStr === selected) cell.classList.add('selected');
+        cell.dataset.date = dateStr;
+        cell.addEventListener('click', function(){
+          navigateToSnapshot(this.dataset.date);
+        });
+      }
+      grid.appendChild(cell);
+    }
+  }
+
+  prevBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    viewMonth--;
+    if(viewMonth < 0){ viewMonth = 11; viewYear--; }
+    renderMonth();
+  });
+  nextBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    viewMonth++;
+    if(viewMonth > 11){ viewMonth = 0; viewYear++; }
+    renderMonth();
+  });
+
+  var open = false;
+  trigger.addEventListener('click', function(e){
+    e.stopPropagation();
+    open = !open;
+    cal.style.display = open ? 'block' : 'none';
+    trigger.classList.toggle('active', open);
+    if(open) renderMonth();
+  });
+
+  document.addEventListener('click', function(e){
+    if(open && !cal.contains(e.target)){
+      open = false;
+      cal.style.display = 'none';
+      trigger.classList.remove('active');
+    }
+  });
+
+  latestBtn.addEventListener('click', function(){
+    navigateToSnapshot('');
+  });
+
+  function navigateToSnapshot(dateStr){
+    var url = new URL(window.location.href);
+    if(dateStr){
+      url.searchParams.set('snapshot_date', dateStr);
+    } else {
+      url.searchParams.delete('snapshot_date');
+    }
+    url.searchParams.set('page', '1');
+    window.location.href = url.toString();
+  }
+})();
+</script>
 {% if chart_data %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
