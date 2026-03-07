@@ -50,4 +50,10 @@ urlpatterns = [
     path('market-rent/search/', views.market_rent_search, name='market_rent_search'),
     path('investor/', views.investor_dashboard, name='investor_dashboard'),
     path('api/investor-data/', views.investor_dashboard_data, name='investor_dashboard_data'),
+    path('verification/', views.data_verification_page, name='data_verification'),
+    path('verification/occupancy/', views.data_verification_occupancy_api, name='data_verification_occupancy'),
+    path('verification/exposure/', views.data_verification_exposure_api, name='data_verification_exposure'),
+    path('verification/renewal/', views.data_verification_renewal_api, name='data_verification_renewal'),
+    path('verification/turn-time/', views.data_verification_turn_time_api, name='data_verification_turn_time'),
+    path('verification/trade-out/', views.data_verification_trade_out_api, name='data_verification_trade_out'),
 ]

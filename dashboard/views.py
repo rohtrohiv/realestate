@@ -19228,3 +19228,152 @@ def acquisitions_dashboard(request):
 		'TS_json': json.dumps(TS),
 	})
 
+
+
+@login_required
+def data_verification_page(request):
+    """DB / Report File Verification page."""
+    return render(request, 'dashboard/data_verification.html')
+
+
+@login_required
+def data_verification_occupancy_api(request):
+    """API: compare occupancy from report files vs DB."""
+    import traceback
+    from dashboard.report_verifier import verify_occupancy
+
+    try:
+        results = verify_occupancy()
+        matched = sum(1 for r in results if r['match'] is True)
+        mismatched = sum(1 for r in results if r['match'] is False)
+        no_db = sum(1 for r in results if r['db_property'] is None)
+        return JsonResponse({
+            'status': 'ok',
+            'rows': results,
+            'summary': {
+                'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
+@login_required
+def data_verification_exposure_api(request):
+    """API: compare exposure from report files vs DB."""
+    import traceback
+    from dashboard.report_verifier import verify_exposure
+
+    try:
+        results = verify_exposure()
+        # Remove status_counts dict (not JSON-friendly as-is, convert to string)
+        for r in results:
+            sc = r.pop('file_status_counts', {})
+            r['file_status_detail'] = ', '.join(f'{k}: {v}' for k, v in sc.items()) if sc else ''
+        matched = sum(1 for r in results if r['match'] is True)
+        mismatched = sum(1 for r in results if r['match'] is False)
+        no_db = sum(1 for r in results if r['db_property'] is None)
+        return JsonResponse({
+            'status': 'ok',
+            'rows': results,
+            'summary': {
+                'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
+@login_required
+def data_verification_renewal_api(request):
+    """API: compare renewal conversion from report files vs DB."""
+    import traceback
+    from dashboard.report_verifier import verify_renewal_conversion
+
+    try:
+        results = verify_renewal_conversion()
+        matched = sum(1 for r in results if r['match'] is True)
+        mismatched = sum(1 for r in results if r['match'] is False)
+        no_db = sum(1 for r in results if r['db_property'] is None)
+        return JsonResponse({
+            'status': 'ok',
+            'rows': results,
+            'summary': {
+                'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
+@login_required
+def data_verification_turn_time_api(request):
+    """API: compare avg turn time from report files vs DB."""
+    import traceback
+    from dashboard.report_verifier import verify_avg_turn_time
+
+    try:
+        results = verify_avg_turn_time()
+        matched = sum(1 for r in results if r['match'] is True)
+        mismatched = sum(1 for r in results if r['match'] is False)
+        no_db = sum(1 for r in results if r['db_property'] is None)
+        return JsonResponse({
+            'status': 'ok',
+            'rows': results,
+            'summary': {
+                'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
+@login_required
+def data_verification_trade_out_api(request):
+    """API: get trade-out data from DB (last 90 days)."""
+    import traceback
+    from dashboard.report_verifier import verify_trade_out
+
+    try:
+        results = verify_trade_out()
+        return JsonResponse({
+            'status': 'ok',
+            'rows': results,
+            'summary': {
+                'total': len(results),
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)

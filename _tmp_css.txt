@@ -1,0 +1,66 @@
+/* -- Snapshot calendar picker on Delinquent As Of card -- */
+.snapshot-date-trigger:hover { opacity:1 !important; color:#0a5f59 !important; }
+.snapshot-date-trigger.active { opacity:1 !important; color:#0a5f59 !important; }
+.snap-cal {
+  position:absolute; top:100%; left:50%; transform:translateX(-50%); z-index:100;
+  background:#fff; border:1px solid #e2e8f0; border-radius:12px;
+  box-shadow:0 8px 24px rgba(0,0,0,.14); margin-top:6px;
+  width:280px; padding:12px; font-family:'DM Sans',system-ui,sans-serif;
+}
+.snap-cal-nav {
+  display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;
+}
+.snap-cal-arrow {
+  border:none; background:none; font-size:20px; color:#64748B; cursor:pointer;
+  width:28px; height:28px; border-radius:6px; display:flex; align-items:center;
+  justify-content:center; transition:background .15s, color .15s;
+}
+.snap-cal-arrow:hover { background:#f0fdfa; color:#0d766e; }
+.snap-cal-arrow:disabled { opacity:.3; cursor:default; }
+.snap-cal-arrow:disabled:hover { background:none; color:#64748B; }
+.snap-cal-month {
+  font-size:14px; font-weight:700; color:#1e293b; letter-spacing:.02em;
+}
+.snap-cal-weekdays {
+  display:grid; grid-template-columns:repeat(7,1fr); text-align:center;
+  margin-bottom:4px;
+}
+.snap-cal-weekdays span {
+  font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase;
+  letter-spacing:.06em; padding:4px 0;
+}
+.snap-cal-grid {
+  display:grid; grid-template-columns:repeat(7,1fr); gap:2px;
+}
+.snap-cal-grid .cal-day {
+  aspect-ratio:1; display:flex; align-items:center; justify-content:center;
+  font-size:13px; color:#cbd5e1; border-radius:8px; border:none; background:none;
+  cursor:default; font-family:inherit; padding:0;
+}
+.snap-cal-grid .cal-day.has-data {
+  color:#334155; font-weight:600; cursor:pointer; transition:background .15s, color .15s;
+}
+.snap-cal-grid .cal-day.has-data:hover {
+  background:#e0f7f5; color:#0d766e;
+}
+.snap-cal-grid .cal-day.has-data.selected {
+  background:#0d766e; color:#fff; font-weight:700;
+}
+.snap-cal-grid .cal-day.has-data.latest {
+  position:relative;
+}
+.snap-cal-grid .cal-day.has-data.latest::after {
+  content:''; position:absolute; bottom:3px; left:50%; transform:translateX(-50%);
+  width:4px; height:4px; border-radius:50%; background:#0d766e;
+}
+.snap-cal-grid .cal-day.has-data.selected.latest::after { background:#fff; }
+.snap-cal-grid .cal-day.empty { visibility:hidden; }
+.snap-cal-footer {
+  margin-top:8px; padding-top:8px; border-top:1px solid #f1f5f9; text-align:center;
+}
+.snap-cal-latest {
+  border:none; background:none; color:#64748B; font-size:12px; cursor:pointer;
+  font-family:'DM Sans',system-ui,sans-serif; padding:4px 10px; border-radius:6px;
+  transition:background .15s, color .15s;
+}
+.snap-cal-latest:hover { background:#f0fdfa; color:#0d766e; }
