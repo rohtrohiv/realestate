@@ -943,7 +943,10 @@ def financial_reporting(request):
 	}
 
 	context = _apply_sso_context(context, request)
-	return render(request, 'dashboard/financial_reporting.html', context)
+	response = render(request, 'dashboard/financial_reporting.html', context)
+	response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+	response['Pragma'] = 'no-cache'
+	return response
 
 
 @login_required
@@ -18353,6 +18356,411 @@ def ai_chat(request):
 
 
 @login_required
+def ai_agent(request):
+	"""Agentic AI endpoint — Claude uses tool_use to autonomously query live portfolio data."""
+	if request.method != 'POST':
+		return JsonResponse({'reply': 'Method not allowed.'}, status=405)
+
+	import anthropic as _anthropic
+	from django.conf import settings as _settings
+
+	api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+	if not api_key:
+		return JsonResponse({'reply': 'AI is not configured. Please add ANTHROPIC_API_KEY to the .env file.'})
+
+	try:
+		body = json.loads(request.body)
+		user_message = (body.get('message') or '').strip()
+		page = (body.get('page') or 'dashboard').strip()
+		filters_dict = body.get('filters') or {}
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'reply': 'Invalid request.'}, status=400)
+
+	if not user_message:
+		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
+
+	# ── Tool definitions ───────────────────────────────────────────────────────
+	tools = [
+		{
+			'name': 'get_portfolio_summary',
+			'description': 'Get current portfolio-wide KPIs: total properties, units, occupancy, revenue, delinquency, exposure, and MTD move-ins/move-outs.',
+			'input_schema': {'type': 'object', 'properties': {}, 'required': []},
+		},
+		{
+			'name': 'get_property_details',
+			'description': 'Get full details for a single property by name: occupancy, revenue, delinquency, exposure, move-ins, move-outs, NTV, renewals, and 12-month history.',
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'property_name': {'type': 'string', 'description': 'Exact or partial property name'},
+				},
+				'required': ['property_name'],
+			},
+		},
+		{
+			'name': 'search_properties',
+			'description': (
+				'Search and filter all properties by criteria. All parameters are optional. '
+				'Returns a ranked list of matching properties with key KPIs.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'min_occupancy':   {'type': 'number', 'description': 'Minimum occupancy % (e.g. 85)'},
+					'max_occupancy':   {'type': 'number', 'description': 'Maximum occupancy %'},
+					'min_delinquency': {'type': 'number', 'description': 'Minimum delinquency % (e.g. 3)'},
+					'max_delinquency': {'type': 'number', 'description': 'Maximum delinquency %'},
+					'state':           {'type': 'string', 'description': 'Two-letter state code, e.g. TX'},
+					'investor':        {'type': 'string', 'description': 'Investor name filter'},
+					'sort_by':         {'type': 'string', 'enum': ['occupancy', 'revenue', 'delinquency', 'exposure', 'units'], 'description': 'Field to sort by'},
+					'sort_desc':       {'type': 'boolean', 'description': 'Sort descending (default true)'},
+					'limit':           {'type': 'integer', 'description': 'Max results to return (default 10)'},
+				},
+				'required': [],
+			},
+		},
+		{
+			'name': 'get_occupancy_trend',
+			'description': 'Get monthly occupancy trend for the last 12 months, optionally scoped to a specific property.',
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'property_name': {'type': 'string', 'description': 'Optional: specific property name. Leave blank for portfolio-wide trend.'},
+				},
+				'required': [],
+			},
+		},
+		{
+			'name': 'get_financial_trend',
+			'description': 'Get monthly revenue, delinquency, and exposure trend for the last 12 months, optionally scoped to a specific property.',
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'property_name': {'type': 'string', 'description': 'Optional: specific property name. Leave blank for portfolio-wide trend.'},
+				},
+				'required': [],
+			},
+		},
+	]
+
+	# ── Tool execution ────────────────────────────────────────────────────────
+	def _execute_tool(tool_name, tool_input):
+		try:
+			if tool_name == 'get_portfolio_summary':
+				snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+				snap_agg = (
+					OlympusLeaseTrendAnalysis.objects
+					.filter(snapshotdate=snap_latest)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(
+						total_properties=Count('property_number', distinct=True),
+						total_units=Sum('total_units'),
+						avg_occupancy=Avg('percentage_occupacy'),
+					)
+				)
+				kpi_latest = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(total_rental_income__isnull=False)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(latest=Max('enddateofmonth'))['latest']
+				)
+				kpi_agg = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(enddateofmonth=kpi_latest)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(total_revenue=Sum('total_rental_income'), avg_exposure=Avg('exposure'))
+				)
+				del_agg = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(enddateofmonth=kpi_latest, delinquency__gte=0, delinquency__lte=1)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(avg_delinquency=Avg('delinquency'))
+				)
+				snap_month_start = snap_latest.replace(day=1)
+				mtd_agg = (
+					OlympusLeaseTrendAnalysis.objects
+					.filter(snapshotdate__gte=snap_month_start, snapshotdate__lte=snap_latest)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(total_move_ins=Sum('total_move_ins'), total_move_outs=Sum('total_move_outs'))
+				)
+				return {
+					'snapshot_date': snap_latest.strftime('%B %d, %Y'),
+					'kpi_month': kpi_latest.strftime('%B %Y'),
+					'total_properties': snap_agg.get('total_properties') or 0,
+					'total_units': snap_agg.get('total_units') or 0,
+					'avg_occupancy_pct': round(float(snap_agg.get('avg_occupancy') or 0), 1),
+					'total_revenue': round(float(kpi_agg.get('total_revenue') or 0), 0),
+					'avg_delinquency_pct': round(float(del_agg.get('avg_delinquency') or 0) * 100, 2),
+					'avg_exposure_pct': round(float(kpi_agg.get('avg_exposure') or 0) * 100, 2),
+					'mtd_move_ins': mtd_agg.get('total_move_ins') or 0,
+					'mtd_move_outs': mtd_agg.get('total_move_outs') or 0,
+				}
+
+			elif tool_name == 'get_property_details':
+				prop_name = (tool_input.get('property_name') or '').strip()
+				snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+				snap_row = (
+					OlympusLeaseTrendAnalysis.objects
+					.filter(snapshotdate=snap_latest, property_name__icontains=prop_name)
+					.exclude(investor__iexact='Livcor')
+					.first()
+				)
+				if not snap_row:
+					return {'error': f'No property found matching "{prop_name}"'}
+				kpi_latest = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(total_rental_income__isnull=False)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(latest=Max('enddateofmonth'))['latest']
+				)
+				kpi_row = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(enddateofmonth=kpi_latest, property_number=snap_row.property_number)
+					.first()
+				)
+				history_rows = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(property_number=snap_row.property_number)
+					.exclude(investor__iexact='Livcor')
+					.order_by('-enddateofmonth')[:6]
+					.values('enddateofmonth', 'total_rental_income', 'delinquency', 'exposure', 'expirations', 'renewed')
+				)
+				history = []
+				for r in history_rows:
+					exp = r['expirations'] or 0
+					ren = r['renewed'] or 0
+					history.append({
+						'month': r['enddateofmonth'].strftime('%b %Y'),
+						'revenue': round(float(r['total_rental_income'] or 0), 0),
+						'delinquency_pct': round(float(r['delinquency'] or 0) * 100, 1) if r.get('delinquency') is not None and 0 <= float(r['delinquency']) <= 1 else None,
+						'exposure_pct': round(float(r['exposure'] or 0) * 100, 1) if r.get('exposure') is not None and 0 <= float(r['exposure']) <= 1 else None,
+						'renewal_rate_pct': round(ren / exp * 100, 1) if exp else None,
+					})
+				return {
+					'property_name': snap_row.property_name,
+					'state': _PROPERTY_STATE_MAP.get(snap_row.property_name, 'N/A'),
+					'total_units': snap_row.total_units,
+					'occupied_units': snap_row.occupied_units,
+					'occupancy_pct': round(float(snap_row.percentage_occupacy or 0), 1),
+					'regional_manager': snap_row.regional_area_manager,
+					'investor': snap_row.investor,
+					'snapshot_date': snap_latest.strftime('%B %d, %Y'),
+					'kpi_month': kpi_latest.strftime('%B %Y'),
+					'revenue': round(float((kpi_row.total_rental_income if kpi_row else None) or 0), 0),
+					'delinquency_pct': round(float(kpi_row.delinquency or 0) * 100, 1) if kpi_row and kpi_row.delinquency is not None and 0 <= float(kpi_row.delinquency) <= 1 else None,
+					'exposure_pct': round(float(kpi_row.exposure or 0) * 100, 1) if kpi_row and kpi_row.exposure is not None and 0 <= float(kpi_row.exposure) <= 1 else None,
+					'move_ins_mtd': snap_row.total_move_ins,
+					'move_outs_mtd': snap_row.total_move_outs,
+					'ntv': snap_row.ntv,
+					'monthly_history_last_6': history,
+				}
+
+			elif tool_name == 'search_properties':
+				snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+				kpi_latest = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(total_rental_income__isnull=False)
+					.exclude(investor__iexact='Livcor')
+					.aggregate(latest=Max('enddateofmonth'))['latest']
+				)
+				snap_qs = (
+					OlympusLeaseTrendAnalysis.objects
+					.filter(snapshotdate=snap_latest, percentage_occupacy__gt=0)
+					.exclude(investor__iexact='Livcor')
+				)
+				if tool_input.get('investor'):
+					snap_qs = snap_qs.filter(investor__icontains=tool_input['investor'])
+				snap_rows = snap_qs.values(
+					'property_name', 'property_number', 'total_units', 'occupied_units',
+					'percentage_occupacy', 'regional_area_manager', 'investor',
+					'total_move_ins', 'total_move_outs', 'ntv',
+				)
+				kpi_rows = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.filter(enddateofmonth=kpi_latest)
+					.exclude(investor__iexact='Livcor')
+					.values('property_number', 'total_rental_income', 'delinquency', 'exposure')
+				)
+				kpi_map = {r['property_number']: r for r in kpi_rows}
+
+				results = []
+				for p in snap_rows:
+					occ = round(float(p['percentage_occupacy'] or 0), 1)
+					kp = kpi_map.get(p['property_number'], {})
+					delin = round(float(kp.get('delinquency') or 0) * 100, 1) if kp.get('delinquency') is not None and 0 <= float(kp.get('delinquency', 0)) <= 1 else None
+					exp_ = round(float(kp.get('exposure') or 0) * 100, 1) if kp.get('exposure') is not None and 0 <= float(kp.get('exposure', 0)) <= 1 else None
+					rev = round(float(kp.get('total_rental_income') or 0), 0)
+					state = _PROPERTY_STATE_MAP.get(p['property_name'], 'N/A')
+
+					# Apply filters
+					if tool_input.get('min_occupancy') is not None and occ < tool_input['min_occupancy']:
+						continue
+					if tool_input.get('max_occupancy') is not None and occ > tool_input['max_occupancy']:
+						continue
+					if tool_input.get('min_delinquency') is not None and (delin is None or delin < tool_input['min_delinquency']):
+						continue
+					if tool_input.get('max_delinquency') is not None and (delin is None or delin > tool_input['max_delinquency']):
+						continue
+					if tool_input.get('state') and state.upper() != tool_input['state'].upper():
+						continue
+
+					results.append({
+						'property_name': p['property_name'],
+						'state': state,
+						'total_units': p['total_units'],
+						'occupancy_pct': occ,
+						'revenue': rev,
+						'delinquency_pct': delin,
+						'exposure_pct': exp_,
+						'regional_manager': p['regional_area_manager'],
+					})
+
+				sort_by = tool_input.get('sort_by', 'occupancy')
+				sort_desc = tool_input.get('sort_desc', True)
+				sort_key_map = {
+					'occupancy': 'occupancy_pct', 'revenue': 'revenue',
+					'delinquency': 'delinquency_pct', 'exposure': 'exposure_pct', 'units': 'total_units',
+				}
+				sk = sort_key_map.get(sort_by, 'occupancy_pct')
+				results.sort(key=lambda x: (x.get(sk) or 0), reverse=sort_desc)
+				limit = min(int(tool_input.get('limit') or 10), 25)
+				return {
+					'snapshot_date': snap_latest.strftime('%B %d, %Y'),
+					'kpi_month': kpi_latest.strftime('%B %Y'),
+					'total_matching': len(results),
+					'properties': results[:limit],
+				}
+
+			elif tool_name == 'get_occupancy_trend':
+				prop_name = (tool_input.get('property_name') or '').strip()
+				from django.db.models.functions import TruncMonth as _TM
+				qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor').filter(percentage_occupacy__gt=0)
+				if prop_name:
+					qs = qs.filter(property_name__icontains=prop_name)
+				trend = (
+					qs.annotate(month=_TM('snapshotdate'))
+					.values('month')
+					.annotate(avg_occ=Avg('percentage_occupacy'))
+					.order_by('-month')[:12]
+				)
+				return {
+					'scope': prop_name or 'Portfolio',
+					'monthly_occupancy': [
+						{'month': r['month'].strftime('%b %Y'), 'occupancy_pct': round(float(r['avg_occ']), 1)}
+						for r in reversed(list(trend))
+					],
+				}
+
+			elif tool_name == 'get_financial_trend':
+				prop_name = (tool_input.get('property_name') or '').strip()
+				qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor').filter(total_rental_income__isnull=False)
+				if prop_name:
+					qs = qs.filter(property_name__icontains=prop_name)
+				trend = (
+					qs.values('enddateofmonth')
+					.annotate(revenue=Sum('total_rental_income'), avg_exp=Avg('exposure'))
+					.order_by('-enddateofmonth')[:12]
+				)
+				del_trend = (
+					qs.filter(delinquency__gte=0, delinquency__lte=1)
+					.values('enddateofmonth')
+					.annotate(avg_del=Avg('delinquency'))
+					.order_by('-enddateofmonth')[:12]
+				)
+				del_map = {r['enddateofmonth']: round(float(r['avg_del'] or 0) * 100, 1) for r in del_trend}
+				return {
+					'scope': prop_name or 'Portfolio',
+					'monthly_financials': [
+						{
+							'month': r['enddateofmonth'].strftime('%b %Y'),
+							'revenue': round(float(r['revenue'] or 0), 0),
+							'delinquency_pct': del_map.get(r['enddateofmonth']),
+							'exposure_pct': round(float(r['avg_exp'] or 0) * 100, 1),
+						}
+						for r in reversed(list(trend))
+					],
+				}
+
+			else:
+				return {'error': f'Unknown tool: {tool_name}'}
+
+		except Exception as _te:
+			import traceback as _tb
+			print(f'ai_agent tool error ({tool_name}):', _tb.format_exc())
+			return {'error': str(_te)}
+
+	# ── System prompt ─────────────────────────────────────────────────────────
+	system_prompt = (
+		"You are Olympus AI Agent, an autonomous assistant for Olympus Property Management. "
+		"You have access to live portfolio database tools. Use them to answer the user's question accurately.\n\n"
+		"TOOLS AVAILABLE:\n"
+		"- get_portfolio_summary: overall portfolio KPIs\n"
+		"- get_property_details(property_name): full single-property data + 6-month history\n"
+		"- search_properties(filters): filter/sort all properties by occupancy, delinquency, revenue, state, etc.\n"
+		"- get_occupancy_trend(property_name?): monthly 12-month occupancy trend\n"
+		"- get_financial_trend(property_name?): monthly 12-month revenue/delinquency/exposure trend\n\n"
+		"INSTRUCTIONS:\n"
+		"- Call tools as needed — you may call multiple tools in sequence.\n"
+		"- NEVER invent numbers. Only report what the tools return.\n"
+		"- Always state the data period (snapshot date / KPI month) with every metric.\n"
+		"- Format numbers clearly: $ with commas for revenue, % for rates.\n"
+		"- Be concise but thorough. Lead with the answer, support with data.\n"
+		f"- Active page: {page} | Active filters: {filters_dict}\n"
+	)
+
+	# ── Agentic loop ──────────────────────────────────────────────────────────
+	try:
+		client = _anthropic.Anthropic(api_key=api_key)
+		messages = [{'role': 'user', 'content': user_message}]
+		MAX_ITERATIONS = 6
+
+		for _ in range(MAX_ITERATIONS):
+			response = client.messages.create(
+				model='claude-sonnet-4-20250514',
+				max_tokens=2048,
+				system=system_prompt,
+				tools=tools,
+				messages=messages,
+			)
+
+			# If the model is done, return the text
+			if response.stop_reason == 'end_turn':
+				reply = next(
+					(block.text for block in response.content if hasattr(block, 'text')),
+					'No response generated.'
+				)
+				return JsonResponse({'reply': reply})
+
+			# If tool_use, execute each tool and feed results back
+			if response.stop_reason == 'tool_use':
+				messages.append({'role': 'assistant', 'content': response.content})
+				tool_results = []
+				for block in response.content:
+					if block.type == 'tool_use':
+						result = _execute_tool(block.name, block.input)
+						tool_results.append({
+							'type': 'tool_result',
+							'tool_use_id': block.id,
+							'content': json.dumps(result),
+						})
+				messages.append({'role': 'user', 'content': tool_results})
+				continue
+
+			# Unexpected stop reason
+			break
+
+		# Fallback: extract any text from last response
+		reply = next(
+			(block.text for block in response.content if hasattr(block, 'text')),
+			'Agent reached maximum steps without a final answer.'
+		)
+		return JsonResponse({'reply': reply})
+
+	except Exception as e:
+		return JsonResponse({'reply': f'Agent error: {e}'})
+
+
+@login_required
 def ai_report_pdf(request):
 	"""Generate a PDF report overlaid on the Olympus letterhead."""
 	if request.method != 'POST':
@@ -18542,12 +18950,20 @@ def ai_report_pdf(request):
 @login_required
 def investor_dashboard(request):
     """Investor Financial Dashboard - Portfolio and Property level financials."""
+    import os, json as _json
+    data_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'financial_data.json')
+    try:
+        with open(data_path, 'r', encoding='utf-8') as f:
+            financial_data_json = f.read()
+    except FileNotFoundError:
+        financial_data_json = '{}'
     context = {
-        'page_title': 'Investor Financial Dashboard',
+        'page_title': 'Financial Reporting',
         'sso_profile': getattr(request, 'sso_profile', {}),
         'sso_group_names': getattr(request, 'sso_group_names', {}),
+        'financial_data_json': financial_data_json,
     }
-    return render(request, 'dashboard/investor_dashboard.html', context)
+    return render(request, 'dashboard/financial_dashboard.html', context)
 
 
 @login_required
@@ -18877,13 +19293,47 @@ def _load_acquisitions_excel():
 	except Exception:
 		return EMPTY_D, [], [], []
 
+	# ── Portfolio sheet column indices (0-based) ──
+	# Update these if columns are added/removed in the Excel file.
+	P_NUM              = 0
+	P_ASSET_NAME       = 1
+	P_CITY             = 2
+	P_STATE            = 3
+	P_YEAR_BUILT       = 4
+	P_UNITS            = 5
+	P_ACQ_DATE         = 6
+	P_MGMT_DATE        = 7
+	P_PURCHASE_PRICE   = 8
+	P_PPU              = 9
+	P_CAP_RATE         = 10
+	P_TYPE             = 11
+	P_SELLER           = 12
+	P_SELLER_CONTACT   = 13
+	P_EQUITY_PARTNER   = 14
+	P_LENDER           = 15
+	P_LTV              = 16
+	P_INITIAL_LOAN     = 17
+	P_CURRENT_LOAN     = 18
+	P_EST_VALUE        = 19
+	P_EST_PPU          = 20
+	P_COST_BASIS       = 21
+	P_COST_BASIS_PPU   = 22
+	P_NET_EQUITY       = 23
+	P_RECAP            = 24
+	P_RECAP_PRICE      = 25
+	P_DISPOSITION_DATE = 26
+	P_SALE_PRICE       = 27
+	P_SALE_PPU         = 28
+	P_EM               = 29
+	P_IRR              = 30
+
 	# ── Read Portfolio sheet ──
 	ws_p = wb['Portfolio']
 	active_rows, disposed_rows = [], []
 	for row in ws_p.iter_rows(min_row=2, values_only=True):
-		if not row[1]:
+		if not row[P_ASSET_NAME]:
 			continue
-		if row[25]:  # Disposition Date present → disposed
+		if row[P_DISPOSITION_DATE]:  # Disposition Date present → disposed
 			disposed_rows.append(row)
 		else:
 			active_rows.append(row)
@@ -18945,26 +19395,27 @@ def _load_acquisitions_excel():
 		return str(v)[:10]
 
 	# ── TP: active portfolio ──
-	# [name, city, state, units, year_built, purchase_price, ppu, ltv, current_debt, equity_partner, lender, loan_maturity]
+	# [name, city, state, units, year_built, purchase_price, ppu, ltv, current_debt, equity_partner, lender, loan_maturity, acq_date]
 	TP = []
 	for r in active_rows:
 		name = str(r[1]).strip()
 		loans = loan_by_name.get(name, [])
-		lender = str(r[14]).strip() if r[14] else (str(loans[0][3]).strip() if loans else '')
+		lender = str(r[P_LENDER]).strip() if r[P_LENDER] else (str(loans[0][3]).strip() if loans else '')
 		loan_mat = _ds(loans[0][6]) if loans else ''
 		TP.append([
 			name,
-			str(r[2]).strip() if r[2] else '',
-			str(r[3]).strip() if r[3] else '',
-			_i(r[5]),
-			_i(r[4]),
-			_f(r[7]),
-			_f(r[8]),
-			_f(r[15]) if r[15] is not None else None,
-			_f(r[17]),
-			str(r[13]).strip() if r[13] else '',
+			str(r[P_CITY]).strip() if r[P_CITY] else '',
+			str(r[P_STATE]).strip() if r[P_STATE] else '',
+			_i(r[P_UNITS]),
+			_i(r[P_YEAR_BUILT]),
+			_f(r[P_PURCHASE_PRICE]),
+			_f(r[P_PPU]),
+			_f(r[P_LTV]) if r[P_LTV] is not None else None,
+			_f(r[P_CURRENT_LOAN]),
+			str(r[P_EQUITY_PARTNER]).strip() if r[P_EQUITY_PARTNER] else '',
 			lender,
 			loan_mat,
+			_ds(r[P_ACQ_DATE]),
 		])
 
 	# ── TL: loan list ──
@@ -18990,55 +19441,55 @@ def _load_acquisitions_excel():
 	# [name, city, state, units, cost, sale_price, sale_ppu, hold_years, irr, acq_date, sale_date]
 	TS = []
 	for r in disposed_rows:
-		acq_dt, sale_dt = r[6], r[25]
+		acq_dt, sale_dt = r[P_ACQ_DATE], r[P_DISPOSITION_DATE]
 		hold_years = 0.0
 		if acq_dt and sale_dt and hasattr(acq_dt, 'year') and hasattr(sale_dt, 'year'):
 			hold_years = round((sale_dt - acq_dt).days / 365.25, 2)
 		TS.append([
-			str(r[1]).strip(),
-			str(r[2]).strip() if r[2] else '',
-			str(r[3]).strip() if r[3] else '',
-			_i(r[5]),
-			_f(r[7]),
-			_f(r[26]),
-			_f(r[27]),
+			str(r[P_ASSET_NAME]).strip(),
+			str(r[P_CITY]).strip() if r[P_CITY] else '',
+			str(r[P_STATE]).strip() if r[P_STATE] else '',
+			_i(r[P_UNITS]),
+			_f(r[P_PURCHASE_PRICE]),
+			_f(r[P_SALE_PRICE]),
+			_f(r[P_SALE_PPU]),
 			hold_years,
-			_f(r[29]),
-			_ds(r[6]),
-			_ds(r[25]),
+			_f(r[P_IRR]),
+			_ds(r[P_ACQ_DATE]),
+			_ds(r[P_DISPOSITION_DATE]),
 		])
 
 	# ── Aggregated KPIs ──
-	all_units   = [_i(r[5]) for r in active_rows if r[5]]
-	# Col I (PPU) has formula =Purchase Price/Unit Count; compute if None
+	all_units   = [_i(r[P_UNITS]) for r in active_rows if r[P_UNITS]]
+	# PPU has formula =Purchase Price/Unit Count; compute if None
 	all_ppu     = []
 	for r in active_rows:
-		if r[8] is not None:
-			all_ppu.append(_f(r[8]))
-		elif _f(r[7]) > 0 and _i(r[5]) > 0:
-			all_ppu.append(_f(r[7]) / _i(r[5]))
-	all_yb      = [_i(r[4]) for r in active_rows if r[4]]
-	# Col P (LTV) has formula =Initial Loan Balance/Purchase Price; compute if None
+		if r[P_PPU] is not None:
+			all_ppu.append(_f(r[P_PPU]))
+		elif _f(r[P_PURCHASE_PRICE]) > 0 and _i(r[P_UNITS]) > 0:
+			all_ppu.append(_f(r[P_PURCHASE_PRICE]) / _i(r[P_UNITS]))
+	all_yb      = [_i(r[P_YEAR_BUILT]) for r in active_rows if r[P_YEAR_BUILT]]
+	# LTV has formula =Initial Loan Balance/Purchase Price; compute if None
 	all_ltv     = []
 	for r in active_rows:
-		ltv = r[15]
+		ltv = r[P_LTV]
 		if ltv is not None:
 			all_ltv.append(_f(ltv))
-		elif _f(r[16]) > 0 and _f(r[7]) > 0:
-			all_ltv.append(_f(r[16]) / _f(r[7]))
-	all_purchase_active = [_f(r[7]) for r in active_rows if r[7]]
-	all_est_val = [_f(r[18]) for r in active_rows if r[18]]
-	all_eq      = [_f(r[22]) for r in active_rows if r[22]]
+		elif _f(r[P_INITIAL_LOAN]) > 0 and _f(r[P_PURCHASE_PRICE]) > 0:
+			all_ltv.append(_f(r[P_INITIAL_LOAN]) / _f(r[P_PURCHASE_PRICE]))
+	all_purchase_active = [_f(r[P_PURCHASE_PRICE]) for r in active_rows if r[P_PURCHASE_PRICE]]
+	all_est_val = [_f(r[P_EST_VALUE]) for r in active_rows if r[P_EST_VALUE]]
+	all_eq      = [_f(r[P_NET_EQUITY]) for r in active_rows if r[P_NET_EQUITY]]
 
-	all_irr    = [_f(r[29]) for r in disposed_rows if r[29]]
-	all_em     = [_f(r[28]) for r in disposed_rows if r[28]]
-	all_sale   = [_f(r[26]) for r in disposed_rows if r[26]]
-	all_cost_sold = [_f(r[7]) for r in disposed_rows if r[7]]
+	all_irr    = [_f(r[P_IRR]) for r in disposed_rows if r[P_IRR]]
+	all_em     = [_f(r[P_EM]) for r in disposed_rows if r[P_EM]]
+	all_sale   = [_f(r[P_SALE_PRICE]) for r in disposed_rows if r[P_SALE_PRICE]]
+	all_cost_sold = [_f(r[P_PURCHASE_PRICE]) for r in disposed_rows if r[P_PURCHASE_PRICE]]
 
 	hold_periods = []
 	for r in disposed_rows:
-		if r[6] and r[25] and hasattr(r[6], 'year') and hasattr(r[25], 'year'):
-			hold_periods.append((r[25] - r[6]).days / 365.25)
+		if r[P_ACQ_DATE] and r[P_DISPOSITION_DATE] and hasattr(r[P_ACQ_DATE], 'year') and hasattr(r[P_DISPOSITION_DATE], 'year'):
+			hold_periods.append((r[P_DISPOSITION_DATE] - r[P_ACQ_DATE]).days / 365.25)
 
 	loan_balances = [_f(r[10]) for r in loan_rows if r[10]]
 	total_debt = sum(loan_balances)
@@ -19080,24 +19531,24 @@ def _load_acquisitions_excel():
 		st = str(r[3]).strip() if r[3] else ''
 		if st:
 			state_map[st][0] += 1
-			state_map[st][1] += _i(r[5])
-			state_map[st][2] += _f(r[7])
+			state_map[st][1] += _i(r[P_UNITS])
+			state_map[st][2] += _f(r[P_PURCHASE_PRICE])
 	states_sorted = sorted(state_map.items(), key=lambda x: -x[1][1])
 
 	# Acquisition volume by year (all transactions)
 	acq_by_year = defaultdict(lambda: [0.0, 0])
 	for r in active_rows + disposed_rows:
-		if r[6] and hasattr(r[6], 'year') and r[7]:
-			yr = str(r[6].year)
-			acq_by_year[yr][0] += _f(r[7]) / 1e6
+		if r[P_ACQ_DATE] and hasattr(r[P_ACQ_DATE], 'year') and r[P_PURCHASE_PRICE]:
+			yr = str(r[P_ACQ_DATE].year)
+			acq_by_year[yr][0] += _f(r[P_PURCHASE_PRICE]) / 1e6
 			acq_by_year[yr][1] += 1
 	acq_years = sorted(acq_by_year.keys())
 
 	# PPU trend by year (active)
 	ppu_by_year = defaultdict(list)
 	for r in active_rows:
-		if r[6] and hasattr(r[6], 'year') and r[8]:
-			ppu_by_year[str(r[6].year)].append(_f(r[8]))
+		if r[P_ACQ_DATE] and hasattr(r[P_ACQ_DATE], 'year') and r[P_PPU]:
+			ppu_by_year[str(r[P_ACQ_DATE].year)].append(_f(r[P_PPU]))
 	ppu_years = sorted(ppu_by_year.keys())
 
 	# LTV buckets
@@ -19112,8 +19563,8 @@ def _load_acquisitions_excel():
 	# Lender distribution (active, by units)
 	lender_map = defaultdict(lambda: [0, 0])
 	for r in active_rows:
-		ldr = str(r[14]).strip() if r[14] else 'Unknown'
-		lender_map[ldr][0] += _i(r[5])
+		ldr = str(r[P_LENDER]).strip() if r[P_LENDER] else 'Unknown'
+		lender_map[ldr][0] += _i(r[P_UNITS])
 		lender_map[ldr][1] += 1
 	top_lenders = sorted(lender_map.items(), key=lambda x: -x[1][0])[:10]
 
@@ -19127,36 +19578,43 @@ def _load_acquisitions_excel():
 	# Equity partner (active)
 	ep_map = defaultdict(lambda: [0, 0])
 	for r in active_rows:
-		ep = str(r[13]).strip() if r[13] else 'Unknown'
-		ep_map[ep][0] += _i(r[5])
+		ep = str(r[P_EQUITY_PARTNER]).strip() if r[P_EQUITY_PARTNER] else 'Unknown'
+		ep_map[ep][0] += _i(r[P_UNITS])
 		ep_map[ep][1] += 1
 	top_ep = sorted(ep_map.items(), key=lambda x: -x[1][0])
 
 	# Year-built buckets (active)
 	yb_buckets = [0, 0, 0, 0, 0]
 	for r in active_rows:
-		yb = _i(r[4])
+		yb = _i(r[P_YEAR_BUILT])
 		if yb < 2000: yb_buckets[0] += 1
 		elif yb < 2010: yb_buckets[1] += 1
 		elif yb < 2015: yb_buckets[2] += 1
 		elif yb < 2020: yb_buckets[3] += 1
 		elif yb >= 2020: yb_buckets[4] += 1
 
-	# Top 5 by purchase price (active)
-	top5 = sorted(
-		[(str(r[1]).strip(), str(r[2] or '').strip(), str(r[3] or '').strip(),
-		  _i(r[5]), _f(r[7]), _ds(r[6]))
-		 for r in active_rows if r[7]],
-		key=lambda x: -x[4]
-	)[:5]
+	# Top 5 by purchase price — split owned (Olympus equity) vs managed
+	def _top5_rows(rows):
+		return sorted(
+			[(str(r[P_ASSET_NAME]).strip(), str(r[P_CITY] or '').strip(), str(r[P_STATE] or '').strip(),
+			  _i(r[P_UNITS]), _f(r[P_PURCHASE_PRICE]), _ds(r[P_ACQ_DATE]))
+			 for r in rows if r[P_PURCHASE_PRICE]],
+			key=lambda x: -x[4]
+		)[:5]
 
-	all_purchases_ever = [_f(r[7]) for r in active_rows + disposed_rows if r[7]]
+	owned_rows   = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
+	managed_rows = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
+	top5         = _top5_rows(active_rows)   # kept for backwards compat
+	top5_owned   = _top5_rows(owned_rows)
+	top5_managed = _top5_rows(managed_rows)
+
+	all_purchases_ever = [_f(r[P_PURCHASE_PRICE]) for r in active_rows + disposed_rows if r[P_PURCHASE_PRICE]]
 
 	D = {
 		'kpi': {
 			'total_purchase':  sum(all_purchase_active),
 			'active_count':    len(active_rows),
-			'owned_count':     sum(1 for r in active_rows if r[13] and 'olympus' in str(r[13]).lower()),
+			'owned_count':     sum(1 for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()),
 			'total_units':     sum(all_units),
 			'avg_units':       round(sum(all_units) / len(all_units)) if all_units else 0,
 			'avg_ppu':         round(sum(all_ppu) / len(all_ppu)) if all_ppu else 0,
@@ -19209,7 +19667,9 @@ def _load_acquisitions_excel():
 			'counts': [e[1][1] for e in top_ep],
 		},
 		'yb':     {'labels': ['Pre-2000', '2000-09', '2010-14', '2015-19', '2020+'], 'data': yb_buckets},
-		'top5':   top5,
+		'top5':        top5,
+		'top5_owned':  top5_owned,
+		'top5_managed':top5_managed,
 		'states': [[s[0], s[1][0], s[1][1], round(s[1][2])] for s in states_sorted],
 	}
 

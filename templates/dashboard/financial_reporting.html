@@ -8,8 +8,9 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; }
     body { font-family: 'DM Sans', system-ui, -apple-system, sans-serif; background: #FDFCFA; }
-    #root { min-height: 100vh; }
+    #root { min-height: 100vh; width: 100%; }
   </style>
 </head>
 <body>
@@ -80,12 +81,12 @@ function App(){
   const go=(page,propId=null)=>setView({page,propId});
   const prop=view.propId?D.props.find(p=>p.id===view.propId):null;
 
-  return(<div style={{minHeight:"100vh",background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
+  return(<div style={{minHeight:"100vh",width:"100%",background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet"/>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
 
     <header style={{background:"#fff",borderBottom:`1px solid ${C.border}`}}>
-      <div style={{maxWidth:1400,margin:"0 auto",padding:"0 32px"}}>
+      <div style={{padding:"0 24px"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"16px 0",flexWrap:"wrap",gap:12}}>
           <div style={{display:"flex",alignItems:"center",gap:14}}>
             <div style={{width:36,height:36,borderRadius:9,background:`linear-gradient(135deg,${C.goldL},${C.gold})`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,fontWeight:800,color:"#fff",fontFamily:"'Fraunces',serif",cursor:"pointer"}} onClick={()=>go("portfolio")}>O</div>
@@ -102,7 +103,7 @@ function App(){
       </div>
     </header>
 
-    <main style={{maxWidth:1400,margin:"0 auto",padding:"24px 32px 60px"}}>
+    <main style={{padding:"24px 24px 60px"}}>
       {view.page==="portfolio"&&<Portfolio onSelect={id=>go("property",id)}/>}
       {view.page==="property"&&prop&&<Property prop={prop} onBack={()=>go("portfolio")}/>}
     </main>

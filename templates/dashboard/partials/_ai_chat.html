@@ -38,6 +38,9 @@
       <button class="ai-tab" data-mode="report" style="--tab-color:#A78BFA" onclick="setMode('report',this)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Reports
       </button>
+      <button class="ai-tab" data-mode="agent" style="--tab-color:#F97316" onclick="setMode('agent',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Agent
+      </button>
     </div>
 
     <!-- Quick Actions bar (persistent, below tabs) -->
@@ -104,6 +107,7 @@ const modeBase = {
   insights: { label: 'Insights Mode', color: '#E8B74A' },
   search:   { label: 'Search Mode',   color: '#48C9B0' },
   report:   { label: 'Reports Mode',  color: '#A78BFA' },
+  agent:    { label: 'Agent Mode',    color: '#F97316' },
 };
 
 // ── Page-specific quick actions per mode ──
@@ -117,6 +121,8 @@ const pageActions = {
                 quick: ['Properties with occupancy below 90%', 'Top 5 properties by effective rent', 'Highest delinquency properties this month'] },
     report:   { desc: 'Generate portfolio performance reports and investor summaries.',
                 quick: ['Monthly portfolio performance summary', 'Occupancy and revenue investor brief', 'Leasing activity report this month'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy', 'Compare top 3 vs bottom 3 properties by revenue'] },
   },
   overview: {
     chat:     { desc: 'Ask high-level questions about overall portfolio health and trends.',
@@ -127,6 +133,8 @@ const pageActions = {
                 quick: ['Best performing regions by occupancy', 'Properties with rent growth above average', 'Communities below portfolio occupancy average'] },
     report:   { desc: 'Generate executive summaries and regional performance overviews.',
                 quick: ['Executive portfolio overview report', 'Regional manager performance summary', 'Quarterly portfolio trend brief'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties are underperforming vs portfolio average?', 'Find the biggest risks across the portfolio right now', 'Which regional manager has the best occupancy performance?'] },
   },
   financial: {
     chat:     { desc: 'Ask questions about revenue, delinquency, and financial performance.',
@@ -137,6 +145,8 @@ const pageActions = {
                 quick: ['Properties with delinquency above 5%', 'Top 10 properties by total rental income', 'Properties with declining revenue trend'] },
     report:   { desc: 'Generate financial reports for investors, accounting, and management.',
                 quick: ['Monthly revenue and delinquency report', 'Investor financial performance summary', 'Delinquency aging breakdown report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the worst delinquency trend over 3 months?', 'Find properties where revenue is declining and occupancy is also falling', 'Rank all properties by NOI per unit and flag outliers'] },
   },
   demographics: {
     chat:     { desc: 'Ask questions about resident profiles, income, age, and employment.',
@@ -147,6 +157,8 @@ const pageActions = {
                 quick: ['Properties with the youngest resident average age', 'Highest average income communities', 'Eviction and broken lease history breakdown'] },
     report:   { desc: 'Generate resident demographic profiles and screening summaries.',
                 quick: ['Resident demographic profile report', 'Screening flags and risk summary', 'Income and employment status report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the highest concentration of screening risk flags?', 'Find communities where income-to-rent affordability is most stretched', 'Compare resident age and income profiles across top 5 properties'] },
   },
   cards: {
     chat:     { desc: 'Ask questions about corporate card transactions and spending.',
@@ -157,6 +169,8 @@ const pageActions = {
                 quick: ['Transactions over $500 this month', 'Maintenance spend by property', 'Top vendors by total spend'] },
     report:   { desc: 'Generate card spending reports by property, category, or time period.',
                 quick: ['Monthly corporate card spend report', 'Property-by-property expense summary', 'Spend category breakdown report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Find unusual or high-value card transactions that need review', 'Which properties are overspending vs their unit count?', 'Identify the fastest-growing spend categories over the last 3 months'] },
   },
   analytics: {
     chat:     { desc: 'Ask questions about leasing velocity, market rent, and property analytics.',
@@ -167,6 +181,8 @@ const pageActions = {
                 quick: ['Properties with best renewal conversion rates', 'Highest application-to-approval rates', 'Properties with market rent upside opportunity'] },
     report:   { desc: 'Generate leasing analytics and market positioning reports.',
                 quick: ['Leasing analytics and pipeline report', 'Market rent positioning summary', 'Property performance benchmarking report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
   },
   acquisitions: {
     chat:     { desc: 'Ask questions about acquisitions activity, AUM, IRR, and portfolio composition.',
@@ -177,6 +193,8 @@ const pageActions = {
                 quick: ['Assets with LTV above 70%', 'Loans maturing in the next 12 months', 'Top 5 assets by total basis'] },
     report:   { desc: 'Generate acquisitions intelligence reports for investors and deal teams.',
                 quick: ['Portfolio acquisitions summary report', 'Debt maturity and LTV risk brief', 'Capital deployment and IRR performance report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure', 'Compare IRR performance across vintages and identify best performers'] },
   },
 };
 
@@ -368,12 +386,14 @@ async function sendAI(prefill){
   const typingDiv = document.createElement('div');
   typingDiv.className = 'msg-asst';
   typingDiv.id        = typingId;
-  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">Olympus AI is thinking…</div>`;
+  const isAgent = activeMode === 'agent';
+  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${isAgent ? '⚡ Agent is working…' : 'Olympus AI is thinking…'}</div>`;
   msgs.appendChild(typingDiv);
   msgs.scrollTop = msgs.scrollHeight;
 
   try {
-    const resp = await fetch('/ai-chat/', {
+    const endpoint = isAgent ? '/ai-agent/' : '/ai-chat/';
+    const resp = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
       body: JSON.stringify({ message: msg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters() })

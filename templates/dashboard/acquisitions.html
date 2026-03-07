@@ -5,7 +5,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>OLYMPUS — Portfolio Intelligence</title>
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700;800;900&family=Figtree:wght@300;400;500;600;700;800&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
@@ -37,7 +38,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .topbar-inner{height:var(--topbar-h);padding:0 16px;display:flex;align-items:center;gap:12px}
 .brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .brand-logo{height:55px;width:auto;flex:0 0 auto;display:block;filter:sepia(1) saturate(3) hue-rotate(-5deg) brightness(1.1)}
-.brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'Playfair Display',Georgia,serif}
+.brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'DM Sans',sans-serif}
 .hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
 .hamburger .bar{position:absolute;width:18px;height:2px;background:var(--nav-text);transition:.25s}
 .hamburger .bar:nth-child(1){transform:translateY(-5px)}
@@ -47,10 +48,10 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .hamburger.open .bar:nth-child(2){opacity:0}
 .hamburger.open .bar:nth-child(3){transform:rotate(-45deg)}
 .topbar-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:1}
-.topbar-link{color:var(--nav-text);text-decoration:none;padding:6px 8px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;display:inline-block;font-size:11.5px;font-family:'Playfair Display',Georgia,serif}
+.topbar-link{color:var(--nav-text);text-decoration:none;padding:6px 8px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;display:inline-block;font-size:11.5px;font-family:'DM Sans',sans-serif}
 .topbar-link:hover{opacity:.8}
 .profile-pic{width:32px;height:32px;border-radius:50%;background:#C9A24D;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:bold;font-size:1em;box-shadow:0 2px 8px rgba(0,0,0,.08)}
-.profile-name{margin-left:6px;color:var(--nav-text);font-weight:600;font-size:12.5px;font-family:'Playfair Display',Georgia,serif}
+.profile-name{margin-left:6px;color:var(--nav-text);font-weight:600;font-size:12.5px;font-family:'DM Sans',sans-serif}
 .user-profile{display:flex;align-items:center;gap:8px;position:relative;cursor:pointer}
 .profile-panel{position:absolute;right:0;top:calc(100% + 8px);background:#fff;color:#0f172a;border-radius:10px;min-width:220px;max-width:360px;width:max-content;box-shadow:0 12px 24px rgba(15,23,42,0.18);padding:16px;display:none;z-index:1200;border:1px solid rgba(15,23,42,0.08)}
 .profile-panel.open{display:block}
@@ -61,13 +62,13 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .profile-panel li{font-size:13px;padding:4px 0;color:#0f172a;border-bottom:1px solid rgba(15,23,42,0.06)}
 .profile-panel li:last-child{border-bottom:none}
 .profile-panel-empty{font-size:12px;color:#94a3b8}
-.logout-btn{margin-left:6px;background:#C9A24D;color:#fff;border:none;border-radius:4px;padding:6px 12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;transition:background .2s,color .2s;display:inline-block;font-size:11.5px;font-family:'Playfair Display',Georgia,serif}
+.logout-btn{margin-left:6px;background:#C9A24D;color:#fff;border:none;border-radius:4px;padding:6px 12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;transition:background .2s,color .2s;display:inline-block;font-size:11.5px;font-family:'DM Sans',sans-serif}
 .logout-btn:hover{background:#A8862E;color:#fff}
 .overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:60}
 .drawer{position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;background:var(--nav-bg);color:var(--nav-text);transform:translateX(-100%);transition:.25s;box-shadow:2px 0 20px rgba(0,0,0,.25);padding:12px 12px 18px 12px;overflow:auto}
 .drawer.open{transform:translateX(0)}
 .overlay.open{display:block}
-.drawer .big-item{display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;padding:10px 6px;border-radius:4px;font-family:'Playfair Display',Georgia,serif}
+.drawer .big-item{display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;padding:10px 6px;border-radius:4px;font-family:'DM Sans',sans-serif}
 .drawer .big-item:hover{background:rgba(255,255,255,.06)}
 .loading-overlay{position:fixed;inset:0;background:rgba(3,11,12,0.45);display:none;align-items:center;justify-content:center;z-index:1100}
 .loading-box{background:rgba(255,255,255,0.98);padding:12px 16px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 8px 40px rgba(2,6,8,0.35)}
@@ -84,7 +85,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .hero-icon{width:36px;height:36px;border:2px solid var(--accent-gold);border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(196,150,15,.06)}
 .hero-icon svg{width:18px;height:18px;fill:var(--accent-gold)}
 .hero-eyebrow{font-size:9px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:var(--accent-gold);margin-bottom:2px}
-.hero-name{font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
+.hero-name{font-family:'DM Sans',sans-serif;font-size:22px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
 .hero-meta{font-size:10px;color:var(--t3);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .hero-dot{width:3px;height:3px;border-radius:50%;background:var(--t4)}
 .hero-status{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);font-weight:600}
@@ -97,7 +98,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .hm{padding:14px 24px;position:relative;text-align:left;border-right:1px solid var(--bdr)}
 .hm:last-child{border-right:none}
 .hm-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);margin-bottom:8px}
-.hm-val{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold)}
+.hm-val{font-family:'DM Sans',sans-serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold)}
 .hm-val .unit{font-size:22px;font-weight:600;color:var(--t2);margin-left:2px}
 .hm-val.gold{color:var(--accent-gold)}
 .hm-val.green{color:var(--green)}
@@ -109,7 +110,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .kpi{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:14px 24px;transition:box-shadow .2s,transform .2s;position:relative;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.04)}
 .kpi:hover{background:#FAFAF7;box-shadow:0 4px 16px rgba(39,59,86,.1);transform:translateY(-1px);border-color:var(--bdr2)}
 .kpi-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
-.kpi-val{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold);margin-bottom:8px}
+.kpi-val{font-family:'DM Sans',sans-serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold);margin-bottom:8px}
 .kpi-val.gold{color:var(--accent-gold)}.kpi-val.green{color:var(--green)}
 .kpi-meta{font-size:12px;color:var(--t2);margin-top:6px}
 .kpi-meta strong{color:var(--t2);font-weight:700}
@@ -117,7 +118,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 
 /* === SECTION === */
 .sec{display:flex;align-items:center;gap:16px;margin:40px 0 20px}
-.sec-num{font-family:'Playfair Display',serif;font-size:14px;font-weight:700;color:var(--gold3)}
+.sec-num{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--gold3)}
 .sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:var(--t3);white-space:nowrap}
 .sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
 
@@ -125,7 +126,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:24px;position:relative;transition:box-shadow .2s,transform .2s;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.04)}
 .card:hover{background:#FAFAF7;box-shadow:0 4px 16px rgba(39,59,86,.08);transform:translateY(-1px)}
 .card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px}
-.card-title{font-size:15px;font-weight:700;color:var(--gold);font-family:'Playfair Display',Georgia,serif;letter-spacing:0}
+.card-title{font-size:15px;font-weight:700;color:var(--gold);font-family:'DM Sans',sans-serif;letter-spacing:0}
 .card-sub{font-size:11px;color:var(--t3);margin-top:3px}
 .card-badge{font-size:8.5px;font-weight:700;padding:5px 12px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
 .card-badge.warn{background:rgba(220,38,38,.06);color:var(--red);border-color:rgba(220,38,38,.12)}
@@ -150,7 +151,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 /* === PERF === */
 .perf-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
 .perf-box{background:var(--bg2);border:1px solid var(--bdr);border-radius:10px;padding:18px 14px;text-align:center;position:relative;overflow:hidden}
-.perf-val{font-family:'Playfair Display',serif;font-size:24px;font-weight:700;line-height:1}
+.perf-val{font-family:'DM Sans',sans-serif;font-size:24px;font-weight:700;line-height:1}
 .perf-val.green{color:var(--green)}.perf-val.gold{color:var(--accent-gold)}.perf-val.sky{color:var(--sky)}
 .perf-lbl{font-size:8px;color:var(--t3);margin-top:7px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
 
@@ -170,18 +171,18 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .stat-dot{width:8px;height:8px;border-radius:3px;flex-shrink:0}
 .stat-name{font-size:11.5px;color:var(--t2);font-weight:500}
 .stat-right{display:flex;gap:18px;align-items:baseline;flex-shrink:0}
-.stat-num{font-family:'Playfair Display',serif;font-size:14px;font-weight:700;color:var(--t1);min-width:48px;text-align:right}
+.stat-num{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--t1);min-width:48px;text-align:right}
 .stat-sub{font-size:9.5px;color:var(--t3);min-width:34px;text-align:right;font-weight:600}
 
 /* === DEAL ROWS === */
 .deal-row{display:flex;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid var(--bdr)}
 .deal-row:last-child{border-bottom:none}
-.deal-rank{font-family:'Playfair Display',serif;font-size:22px;font-weight:800;color:var(--t4);width:28px;text-align:center;flex-shrink:0}
+.deal-rank{font-family:'DM Sans',sans-serif;font-size:22px;font-weight:800;color:var(--t4);width:28px;text-align:center;flex-shrink:0}
 .deal-info{flex:1;min-width:0}
 .deal-name{font-size:12.5px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .deal-loc{font-size:9.5px;color:var(--t3);margin-top:2px}
 .deal-val{text-align:right;flex-shrink:0}
-.deal-price{font-family:'Playfair Display',serif;font-size:16px;font-weight:700;color:var(--accent-gold)}
+.deal-price{font-family:'DM Sans',sans-serif;font-size:16px;font-weight:700;color:var(--accent-gold)}
 .deal-units{font-size:9px;color:var(--t3);font-weight:600;margin-top:1px}
 
 /* === TABLE === */
@@ -224,7 +225,7 @@ tr:hover td{background:var(--bg2)}
 .pipe-card:hover{box-shadow:0 4px 16px rgba(39,59,86,.1);transform:translateY(-1px)}
 .pipe-card-name{font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px;line-height:1.3}
 .pipe-card-loc{font-size:9.5px;color:var(--t3);margin-bottom:8px}
-.pipe-card-val{font-family:'Playfair Display',serif;font-size:15px;font-weight:700;color:var(--accent-gold)}
+.pipe-card-val{font-family:'DM Sans',sans-serif;font-size:15px;font-weight:700;color:var(--accent-gold)}
 .pipe-card-units{font-size:9px;color:var(--t3);margin-top:2px}
 .pipe-card-bar{position:absolute;top:0;left:0;right:0;height:3px}
 .pipe-stage-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
@@ -259,7 +260,7 @@ tr:hover td{background:var(--bg2)}
   color:#fff;padding:28px 32px 24px;border-radius:14px;margin-bottom:0;
   box-shadow:0 2px 12px rgba(39,59,86,.2);
 }
-.page-title{font-size:22px;font-weight:700;color:#fff;margin:0 0 4px;font-family:'Fraunces','Playfair Display',Georgia,serif;line-height:1.2}
+.page-title{font-size:22px;font-weight:700;color:#fff;margin:0 0 4px;font-family:'DM Sans',sans-serif;line-height:1.2}
 .page-sub{font-size:13px;color:rgba(255,255,255,.7);letter-spacing:.01em;text-transform:none;margin-top:0}
 .tab-nav{display:flex;gap:0;border-bottom:2px solid var(--bdr);margin-top:20px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .tab-nav::-webkit-scrollbar{display:none}
@@ -281,7 +282,7 @@ tr:hover td{background:var(--bg2)}
 .ai-panel-inner{width:440px;height:100%;background:linear-gradient(180deg,#1E2E45 0%,#162238 100%);border-left:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;font-family:'DM Sans',sans-serif}
 .ai-panel-header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,.07);display:flex;justify-content:space-between;align-items:center}
 .ai-panel-header img{filter:sepia(1) saturate(3) hue-rotate(-5deg) brightness(1.1)}
-.ai-panel-title{font-size:14px;font-weight:600;color:#F7FAFC;font-family:'Playfair Display',serif}
+.ai-panel-title{font-size:14px;font-weight:600;color:#F7FAFC;font-family:'DM Sans',sans-serif}
 .ai-panel-mode{font-size:10px;color:#94A3B8;text-transform:uppercase;letter-spacing:.1em}
 .ai-close-btn{background:none;border:none;color:#94A3B8;cursor:pointer;padding:4px;border-radius:6px}
 .ai-close-btn:hover{background:rgba(255,255,255,.06);color:#F7FAFC}
@@ -409,32 +410,38 @@ tr:hover td{background:var(--bg2)}
   </div>
   <nav class="tab-nav" id="tabNav">
     <button class="tab-btn active" data-tab="overview">Overview</button>
+    <button class="tab-btn" data-tab="pipeline">Pipeline</button>
     <button class="tab-btn" data-tab="acquisitions">Acquisitions</button>
     <button class="tab-btn" data-tab="geography">Geography</button>
     <button class="tab-btn" data-tab="debt">Debt &amp; Loans</button>
     <button class="tab-btn" data-tab="dispositions">Dispositions</button>
     <button class="tab-btn" data-tab="portfolio">Portfolio</button>
-    <button class="tab-btn" data-tab="pipeline">Acquisition Pipeline</button>
   </nav>
 </div>
 
 <!-- TAB: OVERVIEW -->
 <div class="tab-panel active" id="tab-overview">
-  <div class="hero-metrics" id="heroMetrics"></div>
+  <div class="kpi-strip" id="heroMetrics"></div>
   <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
   <div class="g2" style="margin-top:20px">
     <div class="card">
-      <div class="card-head"><div><div class="card-title">Largest Active Positions</div><div class="card-sub">Top 5 by total basis</div></div></div>
-      <div id="topDeals"></div>
+      <div class="card-head"><div><div class="card-title">Largest Active Positions — Owned</div><div class="card-sub">Top 5 by total basis · Olympus equity</div></div></div>
+      <div id="topDealsOwned"></div>
     </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Largest Active Positions — Managed</div><div class="card-sub">Top 5 by total basis · third-party equity</div></div></div>
+      <div id="topDealsManaged"></div>
+    </div>
+  </div>
+  <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div>
       <div id="epSection" style="max-height:268px;overflow-y:auto"></div>
     </div>
-  </div>
-  <div class="card" style="margin-top:14px">
-    <div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing across active portfolio</div></div></div>
-    <div class="chart-box"><canvas id="cLTV"></canvas></div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing across active portfolio</div></div></div>
+      <div class="chart-box"><canvas id="cLTV"></canvas></div>
+    </div>
   </div>
 </div>
 
@@ -504,8 +511,8 @@ tr:hover td{background:var(--bg2)}
       <div id="perfBars"></div>
     </div>
     <div class="card">
-      <div class="card-head"><div><div class="card-title">Returns Scatter</div><div class="card-sub">EM vs. IRR per exit</div></div></div>
-      <div class="chart-box"><canvas id="cIRR"></canvas></div>
+      <div class="card-head"><div><div class="card-title">Realized Gains by Exit</div><div class="card-sub">Dollar gain per disposition · sorted by proceeds</div></div></div>
+      <div class="chart-box" style="height:360px"><canvas id="cIRR"></canvas></div>
     </div>
   </div>
 </div>
@@ -569,7 +576,8 @@ var fM=function(v){return v>=1e9?'$'+(v/1e9).toFixed(1)+'B':'$'+Math.round(v/1e6
 var fK=function(v){return '$'+Math.round(v/1000)+'K'};
 var fP=function(v){return (v*100).toFixed(1)+'%'};
 var fN=function(v){return v.toLocaleString()};
-var f$=function(v){return '$'+v.toLocaleString()};
+var f$=function(v){return '$'+Math.round(v).toLocaleString()};
+var fDate=function(s){if(!s||s.length<10)return s||'\u2014';var p=s.split('-');return p[1]+'/'+p[2]+'/'+p[0];};
 var K=D.kpi;
 
 // Populate page subtitle with pertinent data
@@ -638,12 +646,12 @@ function resizeTabCharts(tabId){
 // OVERVIEW TAB (renders immediately)
 // ============================================================
 // Hero Metrics
-document.getElementById('heroMetrics').innerHTML=[
-  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1):'$'+Math.round(K.total_aum/1e6)),u:(K.total_aum>=1e9?'B':'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
-  {l:'Total Units',v:K.total_units.toLocaleString(),u:'',m:'Avg '+K.avg_units+' units per property'},
-  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1),u:'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
-  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1):'$'+Math.round(K.total_lifetime/1e6)),u:(K.total_lifetime>=1e9?'B':'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
-].map(function(h){return '<div class="hm"><div class="hm-label">'+h.l+'</div><div class="hm-val'+(h.c?' '+h.c:'')+'">'+h.v+'<span class="unit">'+h.u+'</span></div><div class="hm-sub">'+h.m+'</div></div>'}).join('');
+document.getElementById('heroMetrics').innerHTML=kpiHTML([
+  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),m:'Avg '+K.avg_units+' units per property'},
+  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
+  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
+]);
 
 // KPI Strip
 document.getElementById('kpis').innerHTML=kpiHTML([
@@ -653,8 +661,10 @@ document.getElementById('kpis').innerHTML=kpiHTML([
   {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
 ]);
 
-// Top 5 Deals
-document.getElementById('topDeals').innerHTML=D.top5.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');
+// Top 5 Deals — Owned & Managed
+function renderDealList(id,data){document.getElementById(id).innerHTML=data.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');}
+renderDealList('topDealsOwned',D.top5_owned);
+renderDealList('topDealsManaged',D.top5_managed);
 
 // Equity Partners
 var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
@@ -675,7 +685,7 @@ function initAcqTab(){
   var totalDeals=D.acq.counts.reduce(function(s,v){return s+v},0);
   document.getElementById('acqKpis').innerHTML=kpiHTML([
     {l:'Peak Year',v:D.acq.labels[peakIdx],c:'gold',m:D.acq.counts[peakIdx]+' deals \u00B7 $'+D.acq.volume[peakIdx]+'M'},
-    {l:'2023\u201325 Activity',v:'$'+recentVol+'M',m:recentDeals+' deals in last 3 years'},
+    {l:'2023\u201325 Activity',v:recentVol>=1000?'$'+(recentVol/1000).toFixed(1)+'B':'$'+recentVol+'M',m:recentDeals+' deals in last 3 years'},
     {l:'Total All-Time Deals',v:totalDeals.toString(),m:D.acq.labels[0]+'\u2013'+D.acq.labels[D.acq.labels.length-1]},
     {l:'Total Units',v:fN(K.total_units),m:K.active_count+' active properties'},
   ]);
@@ -835,9 +845,13 @@ function initDispTab(){
     '<div class="prog"><div class="prog-head"><div class="prog-label">Active net equity deployed</div><div class="prog-value">'+fM(K.total_equity)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.total_equity/K.total_purchase*100)).toFixed(0)+'%;background:var(--gold);color:var(--gold)"></div></div></div>'+
     '<div class="prog"><div class="prog-head"><div class="prog-label">Near-term maturities (2026\u201327)</div><div class="prog-value" style="color:var(--red)">'+fM(K.near_term)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.near_term/K.total_debt*100)).toFixed(0)+'%;background:var(--red);color:var(--red)"></div></div></div>';
 
-  // IRR Scatter chart
-  var iD=TS.filter(function(r){return r[8]!=null&&r[7]!=null}).map(function(r){return{x:r[7],y:r[8]*100,name:r[0]}});
-  new Chart(document.getElementById('cIRR'),{type:'scatter',data:{datasets:[{data:iD,backgroundColor:green+'55',borderColor:green,pointRadius:5.5,pointHoverRadius:9,borderWidth:1.5,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:green,pointHoverBorderWidth:2.5}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{title:function(items){return iD[items[0].dataIndex].name},label:function(c){return '  EM: '+c.raw.x.toFixed(2)+'x  \u00B7  IRR: '+c.raw.y.toFixed(1)+'%'}}}},scales:{x:{title:{display:true,text:'Equity Multiple',color:'#A8A49D',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v.toFixed(1)+'x'}},border:{display:false}},y:{title:{display:true,text:'IRR %',color:'#A8A49D',font:{size:10,weight:'600'}},grid:GR,ticks:{font:{size:10},callback:function(v){return v+'%'}},border:{display:false}}}}});
+  // Realized Gains by Exit — horizontal bar chart
+  var gD=TS.filter(function(r){return r[4]>0&&r[5]>0}).map(function(r){return{name:r[0],gain:(r[5]-r[4])/1e6,proceeds:r[5]/1e6,cost:r[4]/1e6,irr:r[8]!=null?r[8]*100:null}});
+  gD.sort(function(a,b){return b.gain-a.gain});
+  var gLabels=gD.map(function(d){return d.name+(d.irr!=null?' ('+d.irr.toFixed(0)+'% IRR)':'')});
+  var gGains=gD.map(function(d){return+d.gain.toFixed(1)});
+  var gColors=gD.map(function(d){if(d.irr==null)return gold+'99';if(d.irr>=40)return green;if(d.irr>=20)return gold;return amber;});
+  new Chart(document.getElementById('cIRR'),{type:'bar',data:{labels:gLabels,datasets:[{label:'Gain ($M)',data:gGains,backgroundColor:gColors,borderColor:gColors,borderWidth:0,borderRadius:4,barPercentage:.7}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{...TT,callbacks:{label:function(c){var d=gD[c.dataIndex];return['  Gain: $'+d.gain.toFixed(1)+'M','  Proceeds: $'+d.proceeds.toFixed(1)+'M','  Cost: $'+d.cost.toFixed(1)+'M',(d.irr!=null?'  IRR: '+d.irr.toFixed(1)+'%':'')]}}}},scales:{x:{grid:GR,ticks:{font:{size:10},callback:function(v){return '$'+v+'M'}},border:{display:false}},y:{grid:NG,ticks:{font:{size:9.5},color:'#6B6860'},border:{display:false}}}}});
 }
 
 // ============================================================
@@ -860,17 +874,17 @@ function renderTable(){
     var data=TP.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' active owned assets';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Acq Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+(r[11]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Loan Maturity','Acq Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>'}).join('')+'</tbody></table>';
   }else if(tblTab==='loans'){
     var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' loans';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td class="r">'+f$(r[2])+'</td><td class="r">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+(r[6]||'\u2014')+'</td><td class="r">'+(r[7]||'\u2014')+'</td><td class="r">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td class="r">'+f$(r[2])+'</td><td class="r">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+fDate(r[6])+'</td><td class="r">'+(r[7]||'\u2014')+'</td><td class="r">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
   }else{
     var data=TS.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' dispositions';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Price','Sale Price','PPU','EM','IRR','Acq Date','Exit Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+f$(r[4])+'</td><td class="r">'+(r[5]?f$(r[5]):'\u2014')+'</td><td class="r">'+fK(r[6])+'</td><td class="r" style="'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td class="r" style="'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td><td>'+(r[10]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Price','Sale Price','PPU','EM','IRR','Acq Date','Exit Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+f$(r[4])+'</td><td class="r">'+(r[5]?f$(r[5]):'\u2014')+'</td><td class="r">'+fK(r[6])+'</td><td class="r" style="'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td class="r" style="'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td><td>'+fDate(r[9])+'</td><td>'+fDate(r[10])+'</td></tr>'}).join('')+'</tbody></table>';
   }
 }
 function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}
@@ -888,17 +902,8 @@ var PIPELINE_STAGES=[
 ];
 
 var PIPELINE_DEALS=[
-  {name:'Park View Commons',        city:'Nashville',     state:'TN', units:312, price:85e6,  stage:'prospecting', target:'Q3 2026', type:'Class A', note:'Broker relationship'},
-  {name:'Riverside Flats',          city:'Austin',        state:'TX', units:248, price:72e6,  stage:'prospecting', target:'Q4 2026', type:'Class A', note:'Off-market'},
-  {name:'Harbor Point Apts',        city:'Tampa',         state:'FL', units:196, price:54e6,  stage:'prospecting', target:'Q1 2027', type:'Class B+', note:'Portfolio lead'},
-  {name:'Summit Ridge',             city:'Denver',        state:'CO', units:280, price:78e6,  stage:'loi',         target:'Q3 2026', type:'Class A', note:'LOI submitted 2/14'},
-  {name:'Lakefront Residences',     city:'Charlotte',     state:'NC', units:224, price:61e6,  stage:'loi',         target:'Q3 2026', type:'Class A-', note:'LOI submitted 2/28'},
-  {name:'Magnolia Heights',         city:'Atlanta',       state:'GA', units:352, price:96e6,  stage:'contract',    target:'Q2 2026', type:'Class A', note:'PSA executed 1/22'},
-  {name:'Westwood Village',         city:'Phoenix',       state:'AZ', units:188, price:49e6,  stage:'contract',    target:'Q3 2026', type:'Class B+', note:'PSA executed 2/10'},
-  {name:'Canyon View',              city:'Las Vegas',     state:'NV', units:268, price:71e6,  stage:'diligence',   target:'Q2 2026', type:'Class A-', note:'Phase I underway'},
-  {name:'Creekside Commons',        city:'Raleigh',       state:'NC', units:216, price:58e6,  stage:'diligence',   target:'Q2 2026', type:'Class B+', note:'Third-party reports ordered'},
-  {name:'Oakwood Terrace',          city:'Dallas',        state:'TX', units:304, price:88e6,  stage:'financing',   target:'Q2 2026', type:'Class A', note:'Agency quotes received'},
-  {name:'Blue Harbor Lofts',        city:'Seattle',       state:'WA', units:176, price:62e6,  stage:'closing',     target:'Apr 2026', type:'Class A', note:'Loan docs in review'},
+  {name:'Palmilla Apartments',       city:'Pensacola',     state:'FL', units:240, price:73.2e6,stage:'contract',    target:'Q2 2026', type:'Class A', note:'PSA executed'},
+  {name:'Ascend by the Sea',         city:'Millville',     state:'DE', units:216, price:58.5e6,stage:'contract',    target:'Q2 2026', type:'Class B', note:'PSA executed'},
 ];
 
 var pipeFilter='all';

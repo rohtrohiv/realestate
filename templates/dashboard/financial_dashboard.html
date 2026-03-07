@@ -1,7 +1,34 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Financial Reporting | Olympus{% endblock %}
+
+{% block extra_head %}
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-serif; }
+#root { min-height: calc(100vh - 80px); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="root"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'react.production.min.js' %}"></script>
+<script src="{% static 'react-dom.production.min.js' %}"></script>
+<script src="{% static 'prop-types.min.js' %}"></script>
+<script src="{% static 'Recharts.js' %}"></script>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.26.10/babel.min.js"></script>
+<script>const __FINANCIAL_DATA__ = {{ financial_data_json|safe }};</script>
+<script type="text/babel">
+{% verbatim %}
 const {useState,useMemo,useRef,useEffect} = React;
 const {BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,PieChart,Pie,Cell,AreaChart,Area,CartesianGrid,ComposedChart,Line} = Recharts;
 
-const D = window.__FINANCIAL_DATA__;
+const D = __FINANCIAL_DATA__;
 
 const C = {
   bg:"#FDFCFA",card:"#FFFFFF",alt:"#F9F8F5",
@@ -49,37 +76,23 @@ const Insight=({icon,color,children})=>(<div style={{display:"flex",gap:10,paddi
 const TH=({children,align="left",style:st})=>(<th style={{padding:"9px 10px",textAlign:align,color:C.txL,fontWeight:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",whiteSpace:"nowrap",borderBottom:`2px solid ${C.border}`,background:C.alt,position:"sticky",top:0,zIndex:1,...st}}>{children}</th>);
 const TD=({children,style:st,bold,gold})=>(<td style={{padding:"8px 10px",fontSize:12,color:gold?C.gold:bold?C.tx:C.txM,fontWeight:bold||gold?600:400,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap",...st}}>{children}</td>);
 
-window.App = function App(){
+function App(){
   const[view,setView]=useState({page:"portfolio",propId:null});
   const go=(page,propId=null)=>setView({page,propId});
   const prop=view.propId?D.props.find(p=>p.id===view.propId):null;
 
-  return(<div style={{minHeight:"100vh",background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet"/>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
-
-    <header style={{background:"#fff",borderBottom:`1px solid ${C.border}`}}>
-      <div style={{maxWidth:1400,margin:"0 auto",padding:"0 32px"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"16px 0",flexWrap:"wrap",gap:12}}>
-          <div style={{display:"flex",alignItems:"center",gap:14}}>
-            <img src="/static/OlyLogo.jpg" alt="Olympus Property" style={{height:44,width:"auto",borderRadius:6,cursor:"pointer"}} onClick={()=>go("portfolio")} />
-            <div>
-              <h1 style={{margin:0,fontSize:17,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif",letterSpacing:"-0.01em",cursor:"pointer"}} onClick={()=>go("portfolio")}>Olympus Property</h1>
-              <div style={{fontSize:10.5,color:C.txL,letterSpacing:"1px",textTransform:"uppercase",marginTop:1}}>Financial Dashboard · 2025 Actuals + 2026 Budget</div>
-            </div>
-          </div>
-          <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}>
-            <span style={{color:view.page==="portfolio"?C.gold:C.blue,cursor:"pointer",fontWeight:view.page==="portfolio"?600:400}} onClick={()=>go("portfolio")}>Portfolio</span>
-            {prop&&<><span style={{color:C.txL}}>›</span><span style={{color:C.gold,fontWeight:600}}>{prop.short}</span></>}
-          </div>
-        </div>
+  return(<div style={{background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
+    <div style={{background:"#fff",borderBottom:`1px solid ${C.border}`,padding:"10px 32px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <div style={{fontSize:11,color:C.txL,letterSpacing:"1px",textTransform:"uppercase"}}>Financial Dashboard · 2025 Actuals + 2026 Budget</div>
+      <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}>
+        <span style={{color:view.page==="portfolio"?C.gold:C.blue,cursor:"pointer",fontWeight:view.page==="portfolio"?600:400}} onClick={()=>go("portfolio")}>Portfolio</span>
+        {prop&&<><span style={{color:C.txL}}>›</span><span style={{color:C.gold,fontWeight:600}}>{prop.short}</span></>}
       </div>
-    </header>
-
-    <main style={{maxWidth:1400,margin:"0 auto",padding:"24px 32px 60px"}}>
+    </div>
+    <div style={{padding:"24px 32px 60px"}}>
       {view.page==="portfolio"&&<Portfolio onSelect={id=>go("property",id)}/>}
       {view.page==="property"&&prop&&<Property prop={prop} onBack={()=>go("portfolio")}/>}
-    </main>
+    </div>
   </div>);
 }
 
@@ -278,8 +291,8 @@ function USMap({props,onSelect,metrics}){
       });
   },[metrics.join(","),ready]);
 
-  return(<div style={{position:"relative"}}>
-    <svg ref={ref} style={{width:"100%",height:"auto",minHeight:300}}/>
+  return(<div style={{position:"relative",maxHeight:420,overflow:"hidden"}}>
+    <svg ref={ref} style={{width:"100%",height:"auto",minHeight:280,maxHeight:420}}/>
     {!ready&&<div style={{textAlign:"center",padding:40,color:C.txL,fontSize:12}}>Loading map...</div>}
     {tipData&&(<div style={{position:"absolute",left:`${tipPos.x}%`,top:`${tipPos.y-2}%`,transform:"translate(-50%,-100%)",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"12px 16px",boxShadow:"0 6px 24px rgba(0,0,0,0.08)",zIndex:10,minWidth:200,pointerEvents:"none"}}>
       <div style={{fontSize:12,fontWeight:700,color:C.navy,marginBottom:6}}>{tipData.abbr} · {tipData.count} {tipData.count===1?"property":"properties"}</div>
@@ -302,6 +315,72 @@ function USMap({props,onSelect,metrics}){
       {mets.length>1&&<span style={{fontSize:9,color:C.txL}}>· Showing {mets.length} metrics</span>}
     </div>
   </div>);
+}
+
+const MKT_METRICS=[
+  {id:"noi",label:"NOI",fmt:fF},
+  {id:"rev",label:"Revenue",fmt:fF},
+  {id:"units",label:"Units",fmt:v=>v.toLocaleString()},
+];
+
+function TopMarkets({props,onSelect}){
+  const[metric,setMetric]=useState("noi");
+  const m=MKT_METRICS.find(x=>x.id===metric);
+
+  const markets=useMemo(()=>{
+    const sd={};
+    props.forEach(pr=>{
+      if(!sd[pr.state]) sd[pr.state]={state:pr.state,noi:0,rev:0,units:0,count:0,props:[]};
+      sd[pr.state].noi+=pr.kpis.noi;
+      sd[pr.state].rev+=pr.kpis.rev;
+      sd[pr.state].units+=pr.units;
+      sd[pr.state].count++;
+      sd[pr.state].props.push(pr);
+    });
+    return Object.values(sd).sort((a,b)=>b[metric]-a[metric]);
+  },[props,metric]);
+
+  const maxVal=markets[0]?markets[0][metric]:1;
+
+  const RANK_COLORS=["#C9A84C","#8A9BB0","#B07A5A"];
+
+  return(
+    <Card title="Top Markets" sub="Ranked by state">
+      <div style={{display:"flex",gap:5,marginBottom:16,flexWrap:"wrap"}}>
+        {MKT_METRICS.map(x=>{const sel=metric===x.id;return(
+          <button key={x.id} onClick={()=>setMetric(x.id)} style={{padding:"5px 12px",fontSize:10.5,fontWeight:sel?650:400,background:sel?C.navy:"transparent",color:sel?"#fff":C.txM,border:`1px solid ${sel?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",transition:"all .15s"}}>{x.label}</button>
+        );})}
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:2}}>
+        {markets.map((mk,i)=>{
+          const pct=Math.round((mk[metric]/maxVal)*100);
+          const rankColor=i<3?RANK_COLORS[i]:C.txL;
+          const isTop=i===0;
+          return(
+            <div key={mk.state} style={{padding:"10px 12px",borderRadius:10,background:isTop?`${C.navy}08`:"transparent",transition:"background .15s"}}
+              onMouseEnter={e=>e.currentTarget.style.background=`${C.navy}0d`}
+              onMouseLeave={e=>e.currentTarget.style.background=isTop?`${C.navy}08`:"transparent"}>
+              <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:7}}>
+                <div style={{width:22,height:22,borderRadius:"50%",background:i<3?rankColor:C.border,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                  <span style={{fontSize:10,fontWeight:800,color:i<3?"#fff":C.txL}}>{i+1}</span>
+                </div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}>
+                    <span style={{fontSize:13,fontWeight:700,color:C.navy}}>{mk.state}</span>
+                    <span style={{fontSize:13,fontWeight:750,color:isTop?C.gold:C.tx,fontVariantNumeric:"tabular-nums"}}>{m.fmt(mk[metric])}</span>
+                  </div>
+                  <div style={{fontSize:10,color:C.txL,marginTop:1}}>{mk.count} {mk.count===1?"property":"properties"} · {mk.units.toLocaleString()} units</div>
+                </div>
+              </div>
+              <div style={{height:4,borderRadius:4,background:C.border,overflow:"hidden",marginLeft:32}}>
+                <div style={{height:"100%",width:`${pct}%`,background:i<3?rankColor:C.navy,borderRadius:4,transition:"width .5s cubic-bezier(.4,0,.2,1)"}}/>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
 }
 
 function Portfolio({onSelect}){
@@ -354,8 +433,8 @@ function Portfolio({onSelect}){
     const s=[...props].sort((a,b)=>activeKpi.get(b.kpis)-activeKpi.get(a.kpis));
     return activeKpi.invert?s.reverse():s;
   },[sortKpi]);
-  const top3=sorted.slice(0,3);
-  const bot3=sorted.slice(-3).reverse();
+  const top5=sorted.slice(0,5);
+  const bot5=sorted.slice(-5).reverse();
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",gap:14}}>
@@ -413,15 +492,15 @@ function Portfolio({onSelect}){
     </div>
 
     {/* Top 3 & Bottom 3 */}
-    {[{label:"Top Performers",items:top3,icon:"▲",color:C.green},
-      {label:"Bottom Performers",items:bot3,icon:"▼",color:C.orange}].map(group=>(
+    {[{label:"Top Performers",items:top5,icon:"▲",color:C.green},
+      {label:"Bottom Performers",items:bot5,icon:"▼",color:C.orange}].map(group=>(
       <div key={group.label}>
         <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10}}>
           <span style={{fontSize:12,color:group.color,fontWeight:700}}>{group.icon}</span>
           <span style={{fontSize:13,fontWeight:650,color:C.navy,letterSpacing:"0.02em"}}>{group.label}</span>
           <span style={{fontSize:11,color:C.txL}}>by {activeKpi.label}</span>
         </div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(340px,1fr))",gap:14}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:14}}>
           {group.items.map((prop,rank)=>{
             const k=prop.kpis;
             const i=props.indexOf(prop);
@@ -494,13 +573,16 @@ function Portfolio({onSelect}){
       </div>
     </Card>
 
-    {/* US Choropleth Map */}
-    <Card title="Geographic Distribution" sub={`Active portfolio by state · Hover for detail`}>
-      <div style={{display:"flex",gap:5,marginBottom:12,flexWrap:"wrap"}}>
-        {MAP_METRICS.map(m=>{const sel=mapMetrics.includes(m.id);return(<button key={m.id} onClick={()=>setMapMetrics(prev=>sel?prev.length>1?prev.filter(x=>x!==m.id):prev:[...prev,m.id])} style={{padding:"5px 12px",fontSize:10.5,fontWeight:sel?650:400,background:sel?C.navy:"transparent",color:sel?"#fff":C.txM,border:`1px solid ${sel?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",transition:"all .15s"}}>{m.label}</button>);})}
-      </div>
-      <USMap props={props} onSelect={onSelect} metrics={mapMetrics}/>
-    </Card>
+    {/* Map + Top Markets row */}
+    <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:18,alignItems:"start"}}>
+      <Card title="Geographic Distribution" sub={`Active portfolio by state · Hover for detail`}>
+        <div style={{display:"flex",gap:5,marginBottom:12,flexWrap:"wrap"}}>
+          {MAP_METRICS.map(m=>{const sel=mapMetrics.includes(m.id);return(<button key={m.id} onClick={()=>setMapMetrics(prev=>sel?prev.length>1?prev.filter(x=>x!==m.id):prev:[...prev,m.id])} style={{padding:"5px 12px",fontSize:10.5,fontWeight:sel?650:400,background:sel?C.navy:"transparent",color:sel?"#fff":C.txM,border:`1px solid ${sel?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",transition:"all .15s"}}>{m.label}</button>);})}
+        </div>
+        <USMap props={props} onSelect={onSelect} metrics={mapMetrics}/>
+      </Card>
+      <TopMarkets props={props} onSelect={onSelect}/>
+    </div>
   </div>);
 }
 
@@ -1199,3 +1281,8 @@ function PropBudget({prop,pc}){
     </Card>
   </div>);
 }
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+{% endverbatim %}
+</script>
+{% endblock %}
