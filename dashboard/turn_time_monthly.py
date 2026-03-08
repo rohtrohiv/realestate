@@ -12,7 +12,7 @@ Note: DB average_turn_time actually stores avg make ready days (not turnover day
 import os
 import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 import xlrd
 from django.db import connection
@@ -26,7 +26,7 @@ def extract_turnover_file_date(filepath):
     """Get file modification date as As of date for turnover reports."""
     try:
         mtime = os.path.getmtime(filepath)
-        from datetime import datetime
+        from datetime import date, timedeltatime
         return datetime.fromtimestamp(mtime).strftime('%m/%d/%Y')
     except Exception:
         return None
@@ -163,6 +163,10 @@ def verify_turn_time_monthly():
 
     today = date.today()
     current_month_key = today.strftime('%Y-%m')
+    # Prior month for main summary line (current month data is incomplete)
+    first_of_month = date(today.year, today.month, 1)
+    last_month = first_of_month - timedelta(days=1)
+    prior_month_key = last_month.strftime('%Y-%m')
     cutoff = date(today.year, today.month, 1)
     cutoff = date(cutoff.year - 1, cutoff.month, 1)
     cutoff_key = cutoff.strftime('%Y-%m')
@@ -201,26 +205,27 @@ def verify_turn_time_monthly():
                 'match': match,
             })
 
-        current = file_monthly.get(current_month_key, {})
-        current_db = db_monthly.get(current_month_key)
-        cur_make_ready = current.get('avg_make_ready')
-        cur_diff = None
-        cur_match = None
-        if cur_make_ready is not None and current_db is not None:
-            cur_diff = round(cur_make_ready - current_db, 2)
-            cur_match = abs(cur_diff) < 2.0
+        # Use prior month for main summary line (current month is incomplete)
+        prior = file_monthly.get(prior_month_key, {})
+        prior_db = db_monthly.get(prior_month_key)
+        pri_make_ready = prior.get('avg_make_ready')
+        pri_diff = None
+        pri_match = None
+        if pri_make_ready is not None and prior_db is not None:
+            pri_diff = round(pri_make_ready - prior_db, 2)
+            pri_match = abs(pri_diff) < 2.0
 
         results.append({
             'onesite_id': oid,
             'file_property': pname,
             'db_property': db_name,
-            'current_month': current_month_key,
-            'current_count': current.get('count', 0),
-            'current_avg_turnover': current.get('avg_turnover'),
-            'current_avg_make_ready': cur_make_ready,
-            'current_db_val': current_db,
-            'current_diff': cur_diff,
-            'current_match': cur_match,
+            'current_month': prior_month_key,
+            'current_count': prior.get('count', 0),
+            'current_avg_turnover': prior.get('avg_turnover'),
+            'current_avg_make_ready': pri_make_ready,
+            'current_db_val': prior_db,
+            'current_diff': pri_diff,
+            'current_match': pri_match,
             'months': months_data,
         })
 

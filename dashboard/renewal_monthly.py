@@ -8,7 +8,8 @@ Reads "Lease Expiration Renewal Detail - Excel Report.xls":
 Groups by month/year from "Lease end Date", counts by Decision:
   Renewed, Vacating, Moved out, Unknown, Month to Month (MTM)
 
-Compares against DB: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion
+Compares against DB: analytics.fact_lease_expiration_renewal
+(same source the Property Dashboard uses for renewal conversion)
 """
 import os
 import re
@@ -170,20 +171,41 @@ def parse_renewal_detail_crosscheck(filepath):
 
 
 def get_db_renewal_monthly():
-    """Get renewal conversion per property per month from DB."""
+    """Get renewal conversion per property per month from DB.
+
+    Uses analytics.fact_lease_expiration_renewal — the same source the
+    Property Dashboard uses — so verification numbers match the dashboard.
+    """
     results = defaultdict(dict)
     try:
         with connection.cursor() as cur:
-            cur.execute(
-                "SELECT property_name, enddateofmonth, renewel_conversion "
-                "FROM web_ai.olympus_lease_kpis_trend_monthly "
-                "WHERE enddateofmonth >= CURRENT_DATE - INTERVAL '15 months' "
-                "ORDER BY property_name, enddateofmonth"
-            )
+            cur.execute("""
+                WITH prop_map AS (
+                    SELECT DISTINCT property_number, property_name
+                    FROM web_ai.olympus_lease_trend_analysis
+                    WHERE snapshot_date = (
+                        SELECT MAX(snapshot_date)
+                        FROM web_ai.olympus_lease_trend_analysis
+                    )
+                )
+                SELECT pm.property_name,
+                       TO_CHAR(r.lease_end_date, 'YYYY-MM') AS month,
+                       COUNT(*) AS total,
+                       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+                FROM analytics.fact_lease_expiration_renewal r
+                JOIN prop_map pm
+                  ON pm.property_number = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int
+                WHERE r.import_type = 'Current'
+                AND r.lease_end_date >= CURRENT_DATE - INTERVAL '15 months'
+                GROUP BY pm.property_name, TO_CHAR(r.lease_end_date, 'YYYY-MM')
+                ORDER BY pm.property_name, month
+            """)
             for row in cur.fetchall():
                 prop = row[0]
-                month_key = row[1].strftime('%Y-%m')
-                rate = round(float(row[2]) * 100, 2) if row[2] else None
+                month_key = row[1]
+                total = row[2]
+                renewed = row[3]
+                rate = round(renewed / total * 100, 2) if total > 0 else 0
                 results[prop][month_key] = rate
     except Exception as exc:
         print(f'DB renewal query failed: {exc}')
