@@ -19700,15 +19700,28 @@ def data_verification_page(request):
 def data_verification_occupancy_api(request):
     """API: compare occupancy from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_occupancy
+    from dashboard.report_verifier import verify_occupancy, _list_report_files, _extract_as_of_date_occupancy
 
     try:
         results = verify_occupancy()
+        # Extract As of Date from first available report
+        as_of_date = None
+        try:
+            rf = _list_report_files()
+            for key, rpts in rf.items():
+                if 'All Units - Excel' in rpts:
+                    as_of_date = _extract_as_of_date_occupancy(rpts['All Units - Excel'])
+                    if as_of_date:
+                        break
+        except Exception:
+            pass
         matched = sum(1 for r in results if r['match'] is True)
         mismatched = sum(1 for r in results if r['match'] is False)
         no_db = sum(1 for r in results if r['db_property'] is None)
         return JsonResponse({
             'status': 'ok',
+            'report_name': 'All Units - Excel.xls',
+            'as_of_date': as_of_date,
             'rows': results,
             'summary': {
                 'total': len(results),
@@ -19729,10 +19742,20 @@ def data_verification_occupancy_api(request):
 def data_verification_exposure_api(request):
     """API: compare exposure from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_exposure
+    from dashboard.report_verifier import verify_exposure, _list_report_files, _extract_as_of_date_availability
 
     try:
         results = verify_exposure()
+        as_of_date = None
+        try:
+            rf = _list_report_files()
+            for key, rpts in rf.items():
+                if 'Availability' in rpts:
+                    as_of_date = _extract_as_of_date_availability(rpts['Availability'])
+                    if as_of_date:
+                        break
+        except Exception:
+            pass
         # Remove status_counts dict (not JSON-friendly as-is, convert to string)
         for r in results:
             sc = r.pop('file_status_counts', {})
@@ -19742,6 +19765,8 @@ def data_verification_exposure_api(request):
         no_db = sum(1 for r in results if r['db_property'] is None)
         return JsonResponse({
             'status': 'ok',
+            'report_name': 'Availability.xls',
+            'as_of_date': as_of_date,
             'rows': results,
             'summary': {
                 'total': len(results),
@@ -19760,17 +19785,41 @@ def data_verification_exposure_api(request):
 
 @login_required
 def data_verification_renewal_api(request):
-    """API: compare renewal conversion from report files vs DB."""
+    """API: compare monthly renewal conversion from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_renewal_conversion
+    from dashboard.renewal_monthly import verify_renewal_monthly, _list_renewal_files, extract_renewal_as_of_date
 
     try:
-        results = verify_renewal_conversion()
-        matched = sum(1 for r in results if r['match'] is True)
-        mismatched = sum(1 for r in results if r['match'] is False)
-        no_db = sum(1 for r in results if r['db_property'] is None)
+        results = verify_renewal_monthly()
+        as_of_date = None
+        try:
+            rf = _list_renewal_files()
+            for key, fp in rf.items():
+                as_of_date = extract_renewal_as_of_date(fp)
+                if as_of_date:
+                    break
+        except Exception:
+            pass
+
+        matched = 0
+        mismatched = 0
+        no_db = 0
+        for r in results:
+            if r['db_property'] is None:
+                no_db += 1
+            elif r['current_file_rate'] is not None and r['current_db_rate'] is not None:
+                diff = abs(r['current_file_rate'] - r['current_db_rate'])
+                if diff < 5.0:
+                    matched += 1
+                else:
+                    mismatched += 1
+            else:
+                no_db += 1
+
         return JsonResponse({
             'status': 'ok',
+            'report_name': 'Lease Expiration Renewal Detail.xls',
+            'as_of_date': as_of_date,
             'rows': results,
             'summary': {
                 'total': len(results),
@@ -19789,17 +19838,39 @@ def data_verification_renewal_api(request):
 
 @login_required
 def data_verification_turn_time_api(request):
-    """API: compare avg turn time from report files vs DB."""
+    """API: compare monthly turn time from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_avg_turn_time
+    from dashboard.turn_time_monthly import verify_turn_time_monthly, _list_turnover_files, extract_turnover_file_date
 
     try:
-        results = verify_avg_turn_time()
-        matched = sum(1 for r in results if r['match'] is True)
-        mismatched = sum(1 for r in results if r['match'] is False)
-        no_db = sum(1 for r in results if r['db_property'] is None)
+        results = verify_turn_time_monthly()
+        as_of_date = None
+        try:
+            rf = _list_turnover_files()
+            for key, fp in rf.items():
+                as_of_date = extract_turnover_file_date(fp)
+                if as_of_date:
+                    break
+        except Exception:
+            pass
+
+        matched = 0
+        mismatched = 0
+        no_db = 0
+        for r in results:
+            if r['db_property'] is None:
+                no_db += 1
+            elif r['current_match'] is True:
+                matched += 1
+            elif r['current_match'] is False:
+                mismatched += 1
+            else:
+                no_db += 1
+
         return JsonResponse({
             'status': 'ok',
+            'report_name': 'Unit turnover.xls',
+            'as_of_date': as_of_date,
             'rows': results,
             'summary': {
                 'total': len(results),
@@ -19818,17 +19889,44 @@ def data_verification_turn_time_api(request):
 
 @login_required
 def data_verification_trade_out_api(request):
-    """API: get trade-out data from DB (last 90 days)."""
+    """API: compare monthly trade out from CSV file vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_trade_out
+    from dashboard.trade_out_monthly import verify_trade_out_monthly, CSV_PATH
 
     try:
-        results = verify_trade_out()
+        results = verify_trade_out_monthly()
+        as_of_date = None
+        try:
+            import os
+            from datetime import datetime
+            mtime = os.path.getmtime(CSV_PATH)
+            as_of_date = datetime.fromtimestamp(mtime).strftime('%m/%d/%Y')
+        except Exception:
+            pass
+
+        matched = 0
+        mismatched = 0
+        no_db = 0
+        for r in results:
+            if r['db_property'] is None:
+                no_db += 1
+            elif r['current_match'] is True:
+                matched += 1
+            elif r['current_match'] is False:
+                mismatched += 1
+            else:
+                no_db += 1
+
         return JsonResponse({
             'status': 'ok',
+            'report_name': 'LeaseTradeoutReport.csv',
+            'as_of_date': as_of_date,
             'rows': results,
             'summary': {
                 'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
             },
         })
     except Exception as e:

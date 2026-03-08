@@ -1,0 +1,289 @@
+"""
+Monthly Renewal Conversion parser and DB comparison.
+
+Reads "Lease Expiration Renewal Detail - Excel Report.xls":
+  - Sheet "Lease Expiration Detail": All expirations with Decision column
+  - Sheet "Renewal Detail": Only renewals (cross-check)
+
+Groups by month/year from "Lease end Date", counts by Decision:
+  Renewed, Vacating, Moved out, Unknown, Month to Month (MTM)
+
+Compares against DB: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion
+"""
+import os
+import re
+from collections import defaultdict
+from datetime import date
+
+import xlrd
+from django.db import connection
+
+
+REPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+DATE_PATTERN = re.compile(r'(\d{1,2})/(\d{1,2})/(\d{4})')
+AS_OF_PATTERN = re.compile(r'As of (\d{1,2}/\d{1,2}/\d{4})')
+
+
+def extract_renewal_as_of_date(filepath):
+    """Extract 'As of' date from Renewal report Row 2."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+        sh = wb.sheet_by_index(0)
+        for r in range(min(5, sh.nrows)):
+            for c in range(min(5, sh.ncols)):
+                v = str(sh.cell_value(r, c))
+                m = AS_OF_PATTERN.search(v)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return None
+
+
+def _list_renewal_files():
+    props = {}
+    for f in os.listdir(REPORT_DIR):
+        m = re.match(
+            r'^(\d+)_(.+?)_Lease Expiration Renewal Detail - Excel Report\.xls$', f
+        )
+        if m:
+            oid, pname = m.groups()
+            props[(oid, pname)] = os.path.join(REPORT_DIR, f)
+    return props
+
+
+def parse_renewal_monthly(filepath):
+    """Parse Lease Expiration Detail sheet, group by month/year."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+    except Exception:
+        return None
+
+    detail_sheet = None
+    for i in range(wb.nsheets):
+        if 'lease expiration detail' in wb.sheet_names()[i].lower():
+            detail_sheet = wb.sheet_by_index(i)
+            break
+    if detail_sheet is None:
+        return None
+
+    sh = detail_sheet
+    lease_end_col = None
+    decision_col = None
+    header_row = 0
+    for r in range(min(5, sh.nrows)):
+        for c in range(sh.ncols):
+            cell = str(sh.cell_value(r, c)).strip().lower()
+            if 'lease end' in cell:
+                lease_end_col = c
+            if cell == 'decision':
+                decision_col = c
+        if lease_end_col is not None and decision_col is not None:
+            header_row = r
+            break
+
+    if lease_end_col is None or decision_col is None:
+        return None
+
+    monthly = defaultdict(lambda: {
+        'total': 0, 'renewed': 0, 'vacating': 0,
+        'moved_out': 0, 'unknown': 0, 'mtm': 0,
+    })
+
+    for r in range(header_row + 1, sh.nrows):
+        lease_end_raw = str(sh.cell_value(r, lease_end_col)).strip()
+        decision = str(sh.cell_value(r, decision_col)).strip()
+        if not lease_end_raw or lease_end_raw == 'N/A' or not decision:
+            continue
+        dm = DATE_PATTERN.search(lease_end_raw)
+        if not dm:
+            continue
+
+        month_num = int(dm.group(1))
+        year = int(dm.group(3))
+        key = f'{year}-{month_num:02d}'
+
+        monthly[key]['total'] += 1
+        dec_lower = decision.lower()
+        if dec_lower == 'renewed':
+            monthly[key]['renewed'] += 1
+        elif dec_lower == 'vacating':
+            monthly[key]['vacating'] += 1
+        elif dec_lower == 'moved out':
+            monthly[key]['moved_out'] += 1
+        elif dec_lower == 'unknown':
+            monthly[key]['unknown'] += 1
+        elif 'month to month' in dec_lower or dec_lower == 'mtm':
+            monthly[key]['mtm'] += 1
+
+    result = {}
+    for key, counts in monthly.items():
+        total = counts['total']
+        renewed = counts['renewed']
+        result[key] = {
+            **counts,
+            'conversion_rate': round(renewed / total * 100, 2) if total > 0 else 0,
+        }
+    return result
+
+
+def parse_renewal_detail_crosscheck(filepath):
+    """Parse Renewal Detail sheet as cross-check for renewed counts per month."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+    except Exception:
+        return None
+
+    renewal_sheet = None
+    for i in range(wb.nsheets):
+        name = wb.sheet_names()[i].lower()
+        if 'renewal detail' in name and 'expiration' not in name:
+            renewal_sheet = wb.sheet_by_index(i)
+            break
+    if renewal_sheet is None:
+        return None
+
+    sh = renewal_sheet
+    lease_end_col = None
+    header_row = 0
+    for r in range(min(5, sh.nrows)):
+        for c in range(sh.ncols):
+            if 'lease end' in str(sh.cell_value(r, c)).strip().lower():
+                lease_end_col = c
+                header_row = r
+                break
+        if lease_end_col is not None:
+            break
+    if lease_end_col is None:
+        return None
+
+    monthly_renewals = defaultdict(int)
+    for r in range(header_row + 1, sh.nrows):
+        lease_end_raw = str(sh.cell_value(r, lease_end_col)).strip()
+        if not lease_end_raw or lease_end_raw == 'N/A':
+            continue
+        dm = DATE_PATTERN.search(lease_end_raw)
+        if dm:
+            key = f'{int(dm.group(3))}-{int(dm.group(1)):02d}'
+            monthly_renewals[key] += 1
+    return dict(monthly_renewals)
+
+
+def get_db_renewal_monthly():
+    """Get renewal conversion per property per month from DB."""
+    results = defaultdict(dict)
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                "SELECT property_name, enddateofmonth, renewel_conversion "
+                "FROM web_ai.olympus_lease_kpis_trend_monthly "
+                "WHERE enddateofmonth >= CURRENT_DATE - INTERVAL '15 months' "
+                "ORDER BY property_name, enddateofmonth"
+            )
+            for row in cur.fetchall():
+                prop = row[0]
+                month_key = row[1].strftime('%Y-%m')
+                rate = round(float(row[2]) * 100, 2) if row[2] else None
+                results[prop][month_key] = rate
+    except Exception as exc:
+        print(f'DB renewal query failed: {exc}')
+    return dict(results)
+
+
+def _normalize_name(name):
+    name = name.lower().strip()
+    for suffix in [' apartments', ' apartment homes', ' townhomes']:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return name
+
+
+def _match_property(file_prop_name, db_names):
+    norm_file = _normalize_name(file_prop_name)
+    if file_prop_name in db_names:
+        return file_prop_name
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return db_name
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if norm_file in db_norm or db_norm in norm_file:
+            return db_name
+    return None
+
+
+def verify_renewal_monthly():
+    """Compare monthly renewal conversion from report files vs DB."""
+    report_files = _list_renewal_files()
+    db_renewals = get_db_renewal_monthly()
+    db_names = set(db_renewals.keys())
+
+    today = date.today()
+    current_month_key = today.strftime('%Y-%m')
+    cutoff = date(today.year, today.month, 1)
+    cutoff = date(cutoff.year - 1, cutoff.month, 1)
+    cutoff_key = cutoff.strftime('%Y-%m')
+
+    results = []
+    for (oid, pname), filepath in sorted(report_files.items(), key=lambda x: x[0]):
+        file_monthly = parse_renewal_monthly(filepath)
+        if not file_monthly:
+            continue
+
+        renewal_crosscheck = parse_renewal_detail_crosscheck(filepath)
+        db_name = _match_property(pname, db_names)
+        db_monthly = db_renewals.get(db_name, {}) if db_name else {}
+
+        all_months = sorted(mk for mk in set(list(file_monthly.keys()) + list(db_monthly.keys())) if mk >= cutoff_key)
+
+        months_data = []
+        for mk in all_months:
+            file_data = file_monthly.get(mk, {})
+            db_rate = db_monthly.get(mk)
+            file_rate = file_data.get('conversion_rate')
+            diff = None
+            match = None
+            if file_rate is not None and db_rate is not None:
+                diff = round(file_rate - db_rate, 2)
+                match = abs(diff) < 5.0
+
+            crosscheck_renewed = None
+            if renewal_crosscheck:
+                crosscheck_renewed = renewal_crosscheck.get(mk, 0)
+
+            months_data.append({
+                'month': mk,
+                'is_current': mk == current_month_key,
+                'file_total': file_data.get('total', 0),
+                'file_renewed': file_data.get('renewed', 0),
+                'file_vacating': file_data.get('vacating', 0),
+                'file_moved_out': file_data.get('moved_out', 0),
+                'file_unknown': file_data.get('unknown', 0),
+                'file_mtm': file_data.get('mtm', 0),
+                'file_rate': file_rate,
+                'crosscheck_renewed': crosscheck_renewed,
+                'db_rate': db_rate,
+                'diff': diff,
+                'match': match,
+            })
+
+        current = file_monthly.get(current_month_key, {})
+        current_db = db_monthly.get(current_month_key)
+
+        results.append({
+            'onesite_id': oid,
+            'file_property': pname,
+            'db_property': db_name,
+            'current_month': current_month_key,
+            'current_total': current.get('total', 0),
+            'current_renewed': current.get('renewed', 0),
+            'current_vacating': current.get('vacating', 0),
+            'current_moved_out': current.get('moved_out', 0),
+            'current_unknown': current.get('unknown', 0),
+            'current_mtm': current.get('mtm', 0),
+            'current_file_rate': current.get('conversion_rate'),
+            'current_db_rate': current_db,
+            'months': months_data,
+        })
+
+    return results

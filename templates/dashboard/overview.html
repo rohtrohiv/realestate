@@ -376,9 +376,35 @@
 
     <!-- Revenue trend -->
     <div class="card-dark chart-card">
-      <div class="chart-title serif">Revenue Trend</div>
-      <div class="chart-sub">Monthly gross rental income ($M) – trailing 12 months</div>
-      <div class="chart-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <div class="chart-title serif">Revenue Trend</div>
+          <div class="chart-sub">Monthly gross rental income ($M) – trailing 12 months</div>
+        </div>
+        <!-- SVG gauge -->
+        <div class="gauge-wrap" id="revGaugeWrap">
+          <svg width="110" height="90" viewBox="0 0 110 90" id="revGaugeSvg">
+            <defs>
+              <linearGradient id="revGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#2E86C1"/>
+                <stop offset="100%" stop-color="#1B4F72"/>
+              </linearGradient>
+            </defs>
+            <circle cx="55" cy="55" r="46" fill="none" stroke="#E5E7EB" stroke-width="7"
+              stroke-dasharray="216.77 289.03" stroke-linecap="round"
+              transform="rotate(135 55 55)"/>
+            <circle cx="55" cy="55" r="46" fill="none" stroke="url(#revGaugeGrad)" stroke-width="7"
+              id="revGaugeFill"
+              stroke-dasharray="0 289.03" stroke-linecap="round"
+              transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
+          </svg>
+          <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
+            <div style="font-size:18px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;line-height:1;" id="revGaugeVal">--</div>
+            <div style="font-size:8px;color:#64748B;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Revenue</div>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap" style="height:140px;margin-top:8px">
         <canvas id="chartRevenue"></canvas>
       </div>
     </div>
@@ -649,6 +675,22 @@ new Chart(document.getElementById('chartOccupancy'), {
     }
   }
 });
+
+// ── Revenue SVG gauge animation ──
+{
+  const revData = revTrend.data;
+  const latestRev = revData[revData.length - 1];
+  document.getElementById('revGaugeVal').textContent = '$' + latestRev.toFixed(1) + 'M';
+  const revFill = document.getElementById('revGaugeFill');
+  // Gauge shows proportion of max revenue (scale 0-35M as reasonable range)
+  const revMax = 35;
+  const revPct = Math.min(latestRev / revMax, 1);
+  const revCirc = 2 * Math.PI * 46 * (270/360);
+  const revFilled = revPct * revCirc;
+  setTimeout(() => {
+    revFill.setAttribute('stroke-dasharray', revFilled + ' ' + (2 * Math.PI * 46));
+  }, 300);
+}
 
 // ── SVG gauge animation ──
 (function(){

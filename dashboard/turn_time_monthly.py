@@ -1,0 +1,227 @@
+"""
+Monthly Turn Time parser and DB comparison.
+
+Reads "Unit turnover.xls":
+  - Each row has Move-out date, Turnover days, Make ready days
+  - Groups by month/year of Move-out date
+  - Calculates avg turnover days and avg make ready days per month
+
+Compares against DB: web_ai.olympus_lease_kpis_trend_monthly.average_turn_time
+Note: DB average_turn_time actually stores avg make ready days (not turnover days).
+"""
+import os
+import re
+from collections import defaultdict
+from datetime import date
+
+import xlrd
+from django.db import connection
+
+
+REPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+DATE_PATTERN = re.compile(r'(\d{1,2})/(\d{1,2})/(\d{4})')
+
+
+def extract_turnover_file_date(filepath):
+    """Get file modification date as As of date for turnover reports."""
+    try:
+        mtime = os.path.getmtime(filepath)
+        from datetime import datetime
+        return datetime.fromtimestamp(mtime).strftime('%m/%d/%Y')
+    except Exception:
+        return None
+
+
+def _list_turnover_files():
+    props = {}
+    for f in os.listdir(REPORT_DIR):
+        m = re.match(
+            r'^(\d+)_(.+?)_Unit turnover\.xls$', f
+        )
+        if m:
+            oid, pname = m.groups()
+            props[(oid, pname)] = os.path.join(REPORT_DIR, f)
+    return props
+
+
+def parse_turn_time_monthly(filepath):
+    """Parse Unit turnover sheet, group by month/year of move-out date."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+    except Exception:
+        return None
+
+    sh = wb.sheet_by_index(0)
+
+    moveout_col = None
+    turnover_col = None
+    makeready_col = None
+    header_row = 0
+    for r in range(min(15, sh.nrows)):
+        for c in range(sh.ncols):
+            cell = str(sh.cell_value(r, c)).strip().lower()
+            if 'move-out date' in cell or 'move out date' in cell:
+                moveout_col = c
+            if 'turnover days' in cell:
+                turnover_col = c
+            if 'make ready' in cell and 'days' in cell:
+                makeready_col = c
+        if moveout_col is not None:
+            header_row = r
+            break
+
+    if moveout_col is None:
+        return None
+
+    monthly = defaultdict(lambda: {
+        'turnover_days': [], 'make_ready_days': [], 'count': 0,
+    })
+
+    for r in range(header_row + 1, sh.nrows):
+        moveout_raw = str(sh.cell_value(r, moveout_col)).strip()
+        dm = DATE_PATTERN.search(moveout_raw)
+        if not dm:
+            continue
+
+        key = f'{int(dm.group(3))}-{int(dm.group(1)):02d}'
+        monthly[key]['count'] += 1
+
+        if turnover_col is not None and turnover_col < sh.ncols:
+            try:
+                v = float(sh.cell_value(r, turnover_col))
+                monthly[key]['turnover_days'].append(v)
+            except (ValueError, TypeError):
+                pass
+
+        if makeready_col is not None and makeready_col < sh.ncols:
+            try:
+                v = float(sh.cell_value(r, makeready_col))
+                monthly[key]['make_ready_days'].append(v)
+            except (ValueError, TypeError):
+                pass
+
+    result = {}
+    for key, data in monthly.items():
+        td = data['turnover_days']
+        mr = data['make_ready_days']
+        result[key] = {
+            'count': data['count'],
+            'avg_turnover': round(sum(td) / len(td), 2) if td else None,
+            'avg_make_ready': round(sum(mr) / len(mr), 2) if mr else None,
+        }
+    return result
+
+
+def get_db_turn_time_monthly():
+    """Get average_turn_time per property per month from DB."""
+    results = defaultdict(dict)
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                "SELECT property_name, enddateofmonth, average_turn_time "
+                "FROM web_ai.olympus_lease_kpis_trend_monthly "
+                "WHERE enddateofmonth >= CURRENT_DATE - INTERVAL '15 months' "
+                "ORDER BY property_name, enddateofmonth"
+            )
+            for row in cur.fetchall():
+                prop = row[0]
+                month_key = row[1].strftime('%Y-%m')
+                val = round(float(row[2]), 2) if row[2] else None
+                results[prop][month_key] = val
+    except Exception as exc:
+        print(f'DB turn time query failed: {exc}')
+    return dict(results)
+
+
+def _normalize_name(name):
+    name = name.lower().strip()
+    for suffix in [' apartments', ' apartment homes', ' townhomes']:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return name
+
+
+def _match_property(file_prop_name, db_names):
+    norm_file = _normalize_name(file_prop_name)
+    if file_prop_name in db_names:
+        return file_prop_name
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return db_name
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if norm_file in db_norm or db_norm in norm_file:
+            return db_name
+    return None
+
+
+def verify_turn_time_monthly():
+    """Compare monthly turn time from report files vs DB."""
+    report_files = _list_turnover_files()
+    db_data = get_db_turn_time_monthly()
+    db_names = set(db_data.keys())
+
+    today = date.today()
+    current_month_key = today.strftime('%Y-%m')
+    cutoff = date(today.year, today.month, 1)
+    cutoff = date(cutoff.year - 1, cutoff.month, 1)
+    cutoff_key = cutoff.strftime('%Y-%m')
+
+    results = []
+    for (oid, pname), filepath in sorted(report_files.items(), key=lambda x: x[0]):
+        file_monthly = parse_turn_time_monthly(filepath)
+        if not file_monthly:
+            continue
+
+        db_name = _match_property(pname, db_names)
+        db_monthly = db_data.get(db_name, {}) if db_name else {}
+
+        all_months = sorted(mk for mk in set(list(file_monthly.keys()) + list(db_monthly.keys())) if mk >= cutoff_key)
+
+        months_data = []
+        for mk in all_months:
+            fd = file_monthly.get(mk, {})
+            db_val = db_monthly.get(mk)
+            file_make_ready = fd.get('avg_make_ready')
+            diff = None
+            match = None
+            # DB average_turn_time is actually make ready days
+            if file_make_ready is not None and db_val is not None:
+                diff = round(file_make_ready - db_val, 2)
+                match = abs(diff) < 2.0
+
+            months_data.append({
+                'month': mk,
+                'is_current': mk == current_month_key,
+                'file_count': fd.get('count', 0),
+                'file_avg_turnover': fd.get('avg_turnover'),
+                'file_avg_make_ready': file_make_ready,
+                'db_avg_turn_time': db_val,
+                'diff': diff,
+                'match': match,
+            })
+
+        current = file_monthly.get(current_month_key, {})
+        current_db = db_monthly.get(current_month_key)
+        cur_make_ready = current.get('avg_make_ready')
+        cur_diff = None
+        cur_match = None
+        if cur_make_ready is not None and current_db is not None:
+            cur_diff = round(cur_make_ready - current_db, 2)
+            cur_match = abs(cur_diff) < 2.0
+
+        results.append({
+            'onesite_id': oid,
+            'file_property': pname,
+            'db_property': db_name,
+            'current_month': current_month_key,
+            'current_count': current.get('count', 0),
+            'current_avg_turnover': current.get('avg_turnover'),
+            'current_avg_make_ready': cur_make_ready,
+            'current_db_val': current_db,
+            'current_diff': cur_diff,
+            'current_match': cur_match,
+            'months': months_data,
+        })
+
+    return results

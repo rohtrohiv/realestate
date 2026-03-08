@@ -24,7 +24,37 @@ import xlrd
 from django.db import connection
 
 
-REPORT_DIR = r'Z:\BI_Reports\Home Office Groups - BI Reports'
+import os as _os
+REPORT_DIR = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+
+
+
+def _extract_as_of_date_occupancy(filepath):
+    """Extract 'As of' date from All Units - Excel.xls Row 4."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+        sh = wb.sheet_by_index(0)
+        for r in range(min(6, sh.nrows)):
+            v = str(sh.cell_value(r, 0)).strip()
+            if v.startswith('As of '):
+                return v[6:].strip()
+    except Exception:
+        pass
+    return None
+
+
+def _extract_as_of_date_availability(filepath):
+    """Extract date from Availability.xls Row 1."""
+    try:
+        wb = xlrd.open_workbook(filepath)
+        sh = wb.sheet_by_index(0)
+        if sh.nrows > 1:
+            v = str(sh.cell_value(1, 0)).strip()
+            if v and '/' in v:
+                return v
+    except Exception:
+        pass
+    return None
 
 VACANT_NOT_LEASED_STATUSES = ('Vacant Not Leased Not Ready', 'Vacant Not Leased Ready')
 NTV_NOT_LEASED_STATUS = 'NTV Not Leased'

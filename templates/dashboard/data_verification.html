@@ -49,10 +49,26 @@
 
   .kpi-error { background:#451a1a; border:1px solid #7f1d1d; border-radius:8px; padding:14px 18px; color:#fca5a5; margin-bottom:14px; }
   .kpi-ts { font-size:.72rem; color:#64748b; margin-left:10px; }
+  .kpi-report-info { font-size:.78rem; color:#94a3b8; padding:4px 22px 8px; border-bottom:1px solid #334155; }
+  .kpi-report-info strong { color:#e2e8f0; }
 
   .run-all-btn { background:linear-gradient(135deg,#0d9488,#065f5b); color:#fff; border:none; padding:12px 28px; border-radius:10px; font-size:.95rem; font-weight:700; cursor:pointer; margin-bottom:24px; }
   .run-all-btn:hover { filter:brightness(1.1); }
   .run-all-btn:disabled { opacity:.5; cursor:not-allowed; }
+
+  /* Renewal monthly expansion */
+  .renewal-expand-btn { background:none; border:1px solid #475569; color:#94a3b8; padding:3px 10px; border-radius:5px; font-size:.75rem; cursor:pointer; }
+  .renewal-expand-btn:hover { background:#334155; color:#e2e8f0; }
+  .renewal-months-row td { padding:0 !important; border-bottom:2px solid #334155 !important; }
+  .renewal-months-wrap { background:#0f172a; padding:10px 14px; }
+  .renewal-months-table { width:100%; border-collapse:collapse; font-size:.78rem; margin:0; }
+  .renewal-months-table th { background:#162032; color:#64748b; padding:5px 8px; text-align:left; font-weight:600; font-size:.72rem; text-transform:uppercase; border-bottom:1px solid #334155; }
+  .renewal-months-table td { padding:4px 8px; border-bottom:1px solid #1e293b; color:#94a3b8; }
+  .renewal-months-table tr:hover td { background:#1e293b; }
+  .renewal-months-table .month-current { color:#e2e8f0; font-weight:600; }
+  .renewal-months-table .month-current td { background:#162848; color:#e2e8f0; }
+  .crosscheck-ok { color:#6ee7b7; }
+  .crosscheck-warn { color:#fbbf24; }
 </style>
 {% endblock %}
 
@@ -79,6 +95,7 @@
       </div>
     </div>
     <div class="kpi-body">
+      <div id="report-info-occupancy" class="kpi-report-info" style="display:none"></div>
       <div id="summary-occupancy" class="kpi-summary"></div>
       <div id="content-occupancy"></div>
     </div>
@@ -98,6 +115,7 @@
       </div>
     </div>
     <div class="kpi-body">
+      <div id="report-info-exposure" class="kpi-report-info" style="display:none"></div>
       <div id="summary-exposure" class="kpi-summary"></div>
       <div id="content-exposure"></div>
     </div>
@@ -117,6 +135,7 @@
       </div>
     </div>
     <div class="kpi-body">
+      <div id="report-info-renewal" class="kpi-report-info" style="display:none"></div>
       <div id="summary-renewal" class="kpi-summary"></div>
       <div id="content-renewal"></div>
     </div>
@@ -136,6 +155,7 @@
       </div>
     </div>
     <div class="kpi-body">
+      <div id="report-info-turn-time" class="kpi-report-info" style="display:none"></div>
       <div id="summary-turn-time" class="kpi-summary"></div>
       <div id="content-turn-time"></div>
     </div>
@@ -145,7 +165,7 @@
   <div class="kpi-section" id="sec-trade-out">
     <div class="kpi-header" onclick="toggleSection('trade-out')">
       <div style="display:flex;align-items:center">
-        <span class="kpi-title">Trade Out (DB, Last 90 Days)</span>
+        <span class="kpi-title">Trade Out</span>
         <span class="kpi-badge badge-idle" id="badge-trade-out">Not Run</span>
         <span class="kpi-ts" id="ts-trade-out"></span>
       </div>
@@ -155,6 +175,7 @@
       </div>
     </div>
     <div class="kpi-body">
+      <div id="report-info-trade-out" class="kpi-report-info" style="display:none"></div>
       <div id="summary-trade-out" class="kpi-summary"></div>
       <div id="content-trade-out"></div>
     </div>
@@ -203,45 +224,17 @@ const KPI_CONFIG = {
   'renewal': {
     url: '/verification/renewal/',
     storageKey: 'verif_renewal',
-    columns: [
-      {key:'file_property', label:'Property (File)'},
-      {key:'db_property', label:'Property (DB)'},
-      {key:'file_total_possible', label:'Total Possible'},
-      {key:'file_renewed', label:'Renewed'},
-      {key:'file_vacating', label:'Vacating'},
-      {key:'file_unknown', label:'Unknown'},
-      {key:'file_mtm', label:'MTM'},
-      {key:'file_conversion_rate', label:'File %', fmt:'pct'},
-      {key:'db_conversion_rate', label:'DB %', fmt:'pct'},
-      {key:'db_month', label:'DB Month'},
-      {key:'diff', label:'Diff', fmt:'diff'},
-      {key:'match', label:'Match', fmt:'match'},
-    ]
+    custom: true
   },
   'turn-time': {
     url: '/verification/turn-time/',
     storageKey: 'verif_turn_time',
-    columns: [
-      {key:'file_property', label:'Property (File)'},
-      {key:'db_property', label:'Property (DB)'},
-      {key:'file_avg_turnover', label:'File Avg Turn'},
-      {key:'file_avg_make_ready', label:'File Make Ready'},
-      {key:'file_total_turnovers', label:'File Total'},
-      {key:'db_avg_turn_time', label:'DB Avg Turn'},
-      {key:'db_month', label:'DB Month'},
-      {key:'diff', label:'Diff (days)', fmt:'diff'},
-      {key:'match', label:'Match', fmt:'match'},
-    ]
+    custom: true
   },
   'trade-out': {
     url: '/verification/trade-out/',
     storageKey: 'verif_trade_out',
-    columns: [
-      {key:'property_name', label:'Property'},
-      {key:'count', label:'Leases (90d)'},
-      {key:'avg_trade_out_dollar', label:'Avg Trade Out $', fmt:'dollar'},
-      {key:'avg_trade_out_pct', label:'Avg Trade Out %', fmt:'pct'},
-    ]
+    custom: true
   }
 };
 
@@ -260,16 +253,20 @@ function fmtCell(val, fmt) {
   }
   if (fmt === 'diff') {
     if (typeof val !== 'number') return '<span class="match-na">--</span>';
-    let cls = val > 0 ? 'diff-pos' : val < 0 ? 'diff-neg' : '';
-    let sign = val > 0 ? '+' : '';
+    var cls = val > 0 ? 'diff-pos' : val < 0 ? 'diff-neg' : '';
+    var sign = val > 0 ? '+' : '';
     return '<span class="' + cls + '">' + sign + val.toFixed(2) + '</span>';
+  }
+  if (fmt === 'num') {
+    if (typeof val !== 'number') return '<span class="match-na">--</span>';
+    return val.toFixed(2);
   }
   return val;
 }
 
 function buildTable(rows, columns) {
   if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
-  let html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
   columns.forEach(function(c) { html += '<th>' + c.label + '</th>'; });
   html += '</tr></thead><tbody>';
   rows.forEach(function(r) {
@@ -283,9 +280,245 @@ function buildTable(rows, columns) {
   return html;
 }
 
+/* --- Renewal Monthly custom table --- */
+function buildRenewalTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>Total</th><th>Renewed</th><th>Vacating</th><th>Moved Out</th><th>Unknown</th><th>MTM</th>';
+  html += '<th>File %</th><th>DB %</th><th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    // Current month summary row
+    var curMatch = null;
+    var curDiff = null;
+    if (r.current_file_rate !== null && r.current_file_rate !== undefined &&
+        r.current_db_rate !== null && r.current_db_rate !== undefined) {
+      curDiff = r.current_file_rate - r.current_db_rate;
+      curMatch = Math.abs(curDiff) < 5.0;
+    }
+
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_total + '</td>';
+    html += '<td>' + r.current_renewed + '</td>';
+    html += '<td>' + r.current_vacating + '</td>';
+    html += '<td>' + r.current_moved_out + '</td>';
+    html += '<td>' + r.current_unknown + '</td>';
+    html += '<td>' + r.current_mtm + '</td>';
+    html += '<td>' + fmtCell(r.current_file_rate, 'pct') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_rate, 'pct') + '</td>';
+    html += '<td>' + fmtCell(curDiff !== null ? Math.round(curDiff * 100) / 100 : null, 'diff') + '</td>';
+    html += '<td>' + fmtCell(curMatch, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleRenewalMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row
+    html += '<tr class="renewal-months-row" id="renewal-months-' + idx + '" style="display:none">';
+    html += '<td colspan="14">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>Total</th><th>Renewed</th><th>Vacating</th><th>Moved Out</th><th>Unknown</th><th>MTM</th>';
+    html += '<th>File %</th><th>Cross-check Renewed</th><th>DB %</th><th>Diff</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_total + '</td>';
+        html += '<td>' + m.file_renewed + '</td>';
+        html += '<td>' + m.file_vacating + '</td>';
+        html += '<td>' + m.file_moved_out + '</td>';
+        html += '<td>' + m.file_unknown + '</td>';
+        html += '<td>' + m.file_mtm + '</td>';
+        html += '<td>' + fmtCell(m.file_rate, 'pct') + '</td>';
+
+        // Cross-check column
+        if (m.crosscheck_renewed !== null && m.crosscheck_renewed !== undefined) {
+          var ccMatch = m.crosscheck_renewed === m.file_renewed;
+          var ccCls = ccMatch ? 'crosscheck-ok' : 'crosscheck-warn';
+          html += '<td class="' + ccCls + '">' + m.crosscheck_renewed;
+          if (!ccMatch) html += ' (file: ' + m.file_renewed + ')';
+          html += '</td>';
+        } else {
+          html += '<td class="match-na">--</td>';
+        }
+
+        html += '<td>' + fmtCell(m.db_rate, 'pct') + '</td>';
+        html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="12" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleRenewalMonths(idx, btn) {
+  var row = document.getElementById('renewal-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Turn Time Monthly custom table --- */
+function buildTurnTimeTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>Move-outs</th><th>Avg Turnover</th><th>Avg Make Ready</th>';
+  html += '<th>DB Avg Turn</th><th>Diff (days)</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_count + '</td>';
+    html += '<td>' + fmtCell(r.current_avg_turnover, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_avg_make_ready, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_val, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleTurnMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row
+    html += '<tr class="renewal-months-row" id="turn-months-' + idx + '" style="display:none">';
+    html += '<td colspan="10">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>Move-outs</th><th>Avg Turnover</th><th>Avg Make Ready</th>';
+    html += '<th>DB Avg Turn</th><th>Diff</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_count + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_turnover, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_make_ready, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_turn_time, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="7" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleTurnMonths(idx, btn) {
+  var row = document.getElementById('turn-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Trade Out Monthly custom table --- */
+function buildTradeOutTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>File Leases</th><th>File Avg $</th><th>File Avg %</th>';
+  html += '<th>DB Leases</th><th>DB Avg $</th><th>DB Avg %</th>';
+  html += '<th>Diff $</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_file_count + '</td>';
+    html += '<td>' + fmtCell(r.current_file_avg_dollar, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_avg_pct, 'pct') + '</td>';
+    html += '<td>' + r.current_db_count + '</td>';
+    html += '<td>' + fmtCell(r.current_db_avg_dollar, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_avg_pct, 'pct') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleTradeMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    html += '<tr class="renewal-months-row" id="trade-months-' + idx + '" style="display:none">';
+    html += '<td colspan="12">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>File Leases</th><th>File Avg $</th><th>File Avg %</th>';
+    html += '<th>DB Leases</th><th>DB Avg $</th><th>DB Avg %</th>';
+    html += '<th>Diff $</th><th>Diff %</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_count + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_dollar, 'dollar') + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_pct, 'pct') + '</td>';
+        html += '<td>' + m.db_count + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_dollar, 'dollar') + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_pct, 'pct') + '</td>';
+        html += '<td>' + fmtCell(m.diff_dollar, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.diff_pct, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="10" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleTradeMonths(idx, btn) {
+  var row = document.getElementById('trade-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
 function buildSummary(summary) {
   if (!summary) return '';
-  let html = '';
+  var html = '';
   if (summary.total !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Properties</div><div class="kpi-stat-val">' + summary.total + '</div></div>';
   if (summary.matched !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Matched</div><div class="kpi-stat-val" style="color:#6ee7b7">' + summary.matched + '</div></div>';
   if (summary.mismatched !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Mismatched</div><div class="kpi-stat-val" style="color:#fca5a5">' + summary.mismatched + '</div></div>';
@@ -335,10 +568,30 @@ function renderResult(id, data, ts) {
   if (data.status === 'error') {
     contentEl.innerHTML = '<div class="kpi-error">' + (data.message || 'Unknown error') + '</div>';
     summaryEl.innerHTML = '';
+  } else if (cfg.custom && id === 'renewal') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildRenewalTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'turn-time') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildTurnTimeTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'trade-out') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildTradeOutTable(data.rows);
+    updateBadge(id, data);
   } else {
     summaryEl.innerHTML = buildSummary(data.summary);
     contentEl.innerHTML = buildTable(data.rows, cfg.columns);
     updateBadge(id, data);
+  }
+  // Show report name and As of Date
+  var infoEl = document.getElementById('report-info-' + id);
+  if (infoEl && data.report_name) {
+    var info = 'Report: <strong>' + data.report_name + '</strong>';
+    if (data.as_of_date) info += ' &nbsp;|&nbsp; As of: <strong>' + data.as_of_date + '</strong>';
+    infoEl.innerHTML = info;
+    infoEl.style.display = '';
   }
   if (ts) {
     var d = new Date(ts);
