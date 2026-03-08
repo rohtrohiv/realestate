@@ -3,6 +3,11 @@
 {% block drill_page_title %}Trade Out Analysis{% endblock %}
 {% block drill_subtitle %}{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if pagination.total_count %}{{ pagination.total_count }} Records{% else %}--{% endif %}{% endblock %}
 
+{% block extra_head %}
+{{ block.super }}
+<style>.metrics-grid { grid-template-columns:repeat(7,1fr) !important; }</style>
+{% endblock %}
+
 {% block metric_cards %}
 <!-- New Leases Group -->
 <div class="metric-group-label">New Leases</div>
@@ -98,6 +103,75 @@
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
 </article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out w/o Concessions $</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Average dollar difference between the current gross rent (effective rent + concession/term) and the prior lease rent for new move-ins. Removes the impact of concessions.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_woc_dollar')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>${{ metrics.new_woc_avg_dollar|floatformat:0|default:'0' }}</strong>
+  {% with metrics.yoy.new_woc_dollar as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out w/o Concessions %</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Average percentage change between the current gross rent (effective rent + concession/term) and the prior lease rent for new move-ins. Removes the impact of concessions.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_woc_pct')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.new_woc_avg_percent|floatformat:2|default:'0' }}%</strong>
+  {% with metrics.yoy.new_woc_pct as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Total Concessions $</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Total concession dollars granted on new leases during the selected date range.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_total_conc')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>${{ metrics.new_total_concession|default:'0' }}</strong>
+  {% with metrics.yoy.new_total_conc as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
 
 <!-- Renewals Group -->
 <div class="metric-group-label">Renewals</div>
@@ -184,6 +258,75 @@
   </div>
   <strong>{{ metrics.renewal_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
   {% with metrics.yoy.renewal_avg_pct as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out w/o Concessions $</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Average dollar difference between the current gross rent (effective rent + concession/term) and the prior lease rent for renewals. Removes the impact of concessions.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_woc_dollar')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>${{ metrics.renewal_woc_avg_dollar|floatformat:0|default:'0' }}</strong>
+  {% with metrics.yoy.renewal_woc_dollar as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Trade-Out w/o Concessions %</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Average percentage change between the current gross rent (effective rent + concession/term) and the prior lease rent for renewals. Removes the impact of concessions.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_woc_pct')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.renewal_woc_avg_percent|floatformat:2|default:'0' }}%</strong>
+  {% with metrics.yoy.renewal_woc_pct as y %}{% if y %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+    </div>
+    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
+  </div>
+  {% endif %}{% endwith %}
+  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+</article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Total Concessions $</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Total concession dollars granted on renewal leases during the selected date range.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_total_conc')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>${{ metrics.renewal_total_concession|default:'0' }}</strong>
+  {% with metrics.yoy.renewal_total_conc as y %}{% if y %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
       {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
@@ -436,7 +579,13 @@ document.addEventListener('DOMContentLoaded', function(){
     renewal_avg_dollar: 'Renewal Avg Trade-Out $ by Property',
     new_leases: 'Total New Leases by Property',
     new_avg_dollar: 'New Lease Avg Trade-Out $ by Property',
-    leasing_conversion: 'Leasing Conversion by Property'
+    leasing_conversion: 'Leasing Conversion by Property',
+    new_woc_dollar: 'New Lease Avg Trade-Out w/o Concessions $ by Property',
+    new_woc_pct: 'New Lease Avg Trade-Out w/o Concessions % by Property',
+    renewal_woc_dollar: 'Renewal Avg Trade-Out w/o Concessions $ by Property',
+    renewal_woc_pct: 'Renewal Avg Trade-Out w/o Concessions % by Property',
+    new_total_conc: 'New Lease Total Concessions $ by Property',
+    renewal_total_conc: 'Renewal Total Concessions $ by Property'
   };
 
   function _val(row){
@@ -449,12 +598,18 @@ document.addEventListener('DOMContentLoaded', function(){
     if(_key === 'new_leases') return row.new_leases || 0;
     if(_key === 'new_avg_dollar') return row.new_avg_dollar || 0;
     if(_key === 'leasing_conversion') return row.leasing_conversion || 0;
+    if(_key === 'new_woc_dollar') return row.new_woc_avg_dollar || 0;
+    if(_key === 'new_woc_pct') return row.new_woc_pct || 0;
+    if(_key === 'renewal_woc_dollar') return row.renewal_woc_avg_dollar || 0;
+    if(_key === 'renewal_woc_pct') return row.renewal_woc_pct || 0;
+    if(_key === 'new_total_conc') return row.new_total_conc || 0;
+    if(_key === 'renewal_total_conc') return row.renewal_total_conc || 0;
     return 0;
   }
 
   function _fmt(v){
-    if(_key === 'renewal_pct' || _key === 'leasing_conversion') return v.toFixed(2) + '%';
-    if(_key === 'renewal_avg_dollar' || _key === 'new_avg_dollar') return '$' + v.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0});
+    if(_key === 'renewal_pct' || _key === 'leasing_conversion' || _key === 'new_woc_pct' || _key === 'renewal_woc_pct') return v.toFixed(2) + '%';
+    if(_key === 'renewal_avg_dollar' || _key === 'new_avg_dollar' || _key === 'new_woc_dollar' || _key === 'renewal_woc_dollar' || _key === 'new_total_conc' || _key === 'renewal_total_conc') return '$' + v.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0});
     return v.toLocaleString();
   }
 
