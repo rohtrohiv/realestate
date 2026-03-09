@@ -3513,97 +3513,133 @@ def card_transactions_analytics(request):
 	if start_date and end_date and start_date > end_date:
 		start_date, end_date = end_date, start_date
 
-	transactions = CardTransactions.objects.annotate(
-		effective_date=Coalesce('transaction_date', 'transaction_date_clean', 'post_date', output_field=DateField())
-	)
+	import csv as _csv
+	import os as _os
+	from collections import defaultdict
 
+	CSV_PATH = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'JPM P-Card Spend Data 2024 - 2025.csv')
+	csv_date_fmt = '%m/%d/%Y'
+
+	# Parse CSV — header row has Transaction Amount; sub-rows have Line Item Total only
+	_txn_dict = {}
+	with open(CSV_PATH, newline='', encoding='utf-8-sig') as _f:
+		for _row in _csv.DictReader(_f):
+			_tid = _row.get('Transaction ID', '').strip()
+			if not _tid:
+				continue
+			_amt_str = _row.get('Transaction Amount', '').strip().replace(',', '').replace('$', '')
+			_is_header = bool(_amt_str)
+			if _tid not in _txn_dict or _is_header:
+				_date_str = _row.get('Transaction Date', '').strip()
+				try:
+					_txn_date = datetime.strptime(_date_str, csv_date_fmt).date()
+				except (ValueError, TypeError):
+					_txn_date = None
+				try:
+					_amount = Decimal(_amt_str) if _amt_str else None
+				except Exception:
+					_amount = None
+				_tax_str = _row.get('Sales Tax', '').strip().replace(',', '').replace('$', '')
+				try:
+					_tax = Decimal(_tax_str) if _tax_str else Decimal('0')
+				except Exception:
+					_tax = Decimal('0')
+				_first = _row.get('Cardholder First Name', '').strip()
+				_last = _row.get('Cardholder Last Name', '').strip()
+				_cardholder = f"{_first} {_last}".strip() if (_first or _last) else ''
+				_txn_dict[_tid] = {
+					'transaction_id': _tid,
+					'effective_date': _txn_date,
+					'transaction_amount': _amount,
+					'merchant_name': _row.get('Merchant Name', '').strip(),
+					'merchant_city': _row.get('Merchant City', '').strip(),
+					'merchant_state_province': _row.get('Merchant State/Province', '').strip(),
+					'merchant_country': _row.get('Merchant Country', '').strip(),
+					'cardholder': _cardholder,
+					'mcc_description': _row.get('MCC Description', '').strip(),
+					'sales_tax': _tax,
+					'transaction_type': _row.get('Transaction Code', '').strip(),
+					'dispute_indicator': _row.get('Dispute Indicator', '').strip(),
+					'transaction_approval_status': _row.get('Transaction Approval Status', '').strip(),
+				}
+
+	all_txns = list(_txn_dict.values())
+
+	# Apply date filter
 	if start_date:
-		transactions = transactions.filter(effective_date__gte=start_date)
+		all_txns = [t for t in all_txns if t['effective_date'] and t['effective_date'] >= start_date]
 	if end_date:
-		transactions = transactions.filter(effective_date__lte=end_date)
+		all_txns = [t for t in all_txns if t['effective_date'] and t['effective_date'] <= end_date]
 
-	metrics = transactions.aggregate(
-		total_spend=Coalesce(Sum('transaction_amount'), Decimal('0')),
-		total_sales_tax=Coalesce(Sum('sales_tax'), Decimal('0')),
-		avg_ticket=Avg('transaction_amount'),
-		txn_count=Count('row_hash_key', distinct=True)
-	)
+	# Core metrics
+	_amounts = [t['transaction_amount'] for t in all_txns if t['transaction_amount'] is not None]
+	total_spend = sum(_amounts) if _amounts else Decimal('0')
+	total_transactions = len(_amounts)
+	avg_ticket = total_spend / total_transactions if total_transactions else Decimal('0')
+	sales_tax_total = sum(t['sales_tax'] for t in all_txns)
 
-	total_spend = metrics.get('total_spend') or Decimal('0')
-	avg_ticket = metrics.get('avg_ticket') or Decimal('0')
-	total_transactions = metrics.get('txn_count') or 0
-	sales_tax_total = metrics.get('total_sales_tax') or Decimal('0')
+	unique_merchants = len({t['merchant_name'] for t in all_txns if t['merchant_name']})
+	unique_cardholders = len({t['cardholder'] for t in all_txns if t['cardholder']})
 
-	unique_merchants = transactions.filter(merchant_name__isnull=False).exclude(merchant_name='').values('merchant_name').distinct().count()
-	unique_cardholders = transactions.filter(cardholder__isnull=False).exclude(cardholder='').values('cardholder').distinct().count()
+	# Top merchants
+	_merch_agg = defaultdict(lambda: {'total_spend': Decimal('0'), 'txn_count': 0})
+	for t in all_txns:
+		if t['transaction_amount'] is not None:
+			_k = t['merchant_name'] or 'Unspecified'
+			_merch_agg[_k]['total_spend'] += t['transaction_amount']
+			_merch_agg[_k]['txn_count'] += 1
+	top_merchants = sorted(
+		[{'name': k, 'total_spend': v['total_spend'], 'txn_count': v['txn_count'],
+		  'share': float(v['total_spend'] / total_spend * 100) if total_spend else 0}
+		 for k, v in _merch_agg.items()],
+		key=lambda x: x['total_spend'], reverse=True
+	)[:10]
 
-	top_merchants_qs = transactions.filter(transaction_amount__isnull=False).values('merchant_name').annotate(
-		total_spend=Sum('transaction_amount'),
-		txn_count=Count('row_hash_key', distinct=True)
-	).order_by('-total_spend')[:10]
+	# Top cardholders
+	_ch_agg = defaultdict(lambda: {'total_spend': Decimal('0'), 'txn_count': 0})
+	for t in all_txns:
+		if t['transaction_amount'] is not None:
+			_k = t['cardholder'] or 'Unspecified'
+			_ch_agg[_k]['total_spend'] += t['transaction_amount']
+			_ch_agg[_k]['txn_count'] += 1
+	top_cardholders = sorted(
+		[{'name': k, 'total_spend': v['total_spend'], 'txn_count': v['txn_count'],
+		  'share': float(v['total_spend'] / total_spend * 100) if total_spend else 0}
+		 for k, v in _ch_agg.items()],
+		key=lambda x: x['total_spend'], reverse=True
+	)[:10]
 
-	top_merchants = []
-	for row in top_merchants_qs:
-		merchant_name = row['merchant_name'] or 'Unspecified'
-		merchant_total = row['total_spend'] or Decimal('0')
-		share = float(merchant_total / total_spend * 100) if total_spend else 0
-		top_merchants.append({
-			'name': merchant_name,
-			'total_spend': merchant_total,
-			'txn_count': row['txn_count'],
-			'share': share
-		})
+	# Category spend
+	_cat_agg = defaultdict(Decimal)
+	for t in all_txns:
+		if t['transaction_amount'] is not None and t['mcc_description']:
+			_cat_agg[t['mcc_description']] += t['transaction_amount']
+	category_spend = sorted(
+		[{'label': k, 'value': round(float(v), 2)} for k, v in _cat_agg.items()],
+		key=lambda x: x['value'], reverse=True
+	)[:8]
 
-	top_cardholders_qs = transactions.filter(transaction_amount__isnull=False).values('cardholder').annotate(
-		total_spend=Sum('transaction_amount'),
-		txn_count=Count('row_hash_key', distinct=True)
-	).order_by('-total_spend')[:10]
+	# State spend
+	_state_agg = defaultdict(Decimal)
+	for t in all_txns:
+		if t['transaction_amount'] is not None and t['merchant_state_province']:
+			_state_agg[t['merchant_state_province']] += t['transaction_amount']
+	state_spend = sorted(
+		[{'state': k, 'total_spend': v} for k, v in _state_agg.items()],
+		key=lambda x: x['total_spend'], reverse=True
+	)[:8]
 
-	top_cardholders = []
-	for row in top_cardholders_qs:
-		name = row['cardholder'] or 'Unspecified'
-		spend = row['total_spend'] or Decimal('0')
-		share = float(spend / total_spend * 100) if total_spend else 0
-		top_cardholders.append({
-			'name': name,
-			'total_spend': spend,
-			'txn_count': row['txn_count'],
-			'share': share
-		})
-
-	category_spend_qs = transactions.filter(
-		transaction_amount__isnull=False,
-		mcc_description__isnull=False
-	).exclude(mcc_description='').values('mcc_description').annotate(
-		total_spend=Sum('transaction_amount')
-	).order_by('-total_spend')[:8]
-
-	category_spend = [{
-		'label': row['mcc_description'],
-		'value': round(float(row['total_spend'] or 0), 2)
-	} for row in category_spend_qs]
-
-	state_spend = [{
-		'state': row['merchant_state_province'],
-		'total_spend': row['total_spend']
-	} for row in transactions.filter(merchant_state_province__isnull=False)
-	.exclude(merchant_state_province='')
-	.values('merchant_state_province')
-	.annotate(total_spend=Sum('transaction_amount'))
-	.order_by('-total_spend')[:8]]
-
-	monthly_trend_qs = transactions.filter(effective_date__isnull=False).annotate(
-		month=TruncMonth('effective_date')
-	).values('month').annotate(
-		total_spend=Sum('transaction_amount')
-	).order_by('month')
-
+	# Monthly trend
+	_month_agg = defaultdict(Decimal)
+	for t in all_txns:
+		if t['effective_date'] and t['transaction_amount'] is not None:
+			_mk = t['effective_date'].replace(day=1)
+			_month_agg[_mk] += t['transaction_amount']
 	monthly_labels = []
 	monthly_values = []
-	for row in monthly_trend_qs:
-		month = row['month']
-		monthly_labels.append(month.strftime('%b %Y') if month else 'Unspecified')
-		monthly_values.append(round(float(row['total_spend'] or 0), 2))
+	for _mk in sorted(_month_agg):
+		monthly_labels.append(_mk.strftime('%b %Y'))
+		monthly_values.append(round(float(_month_agg[_mk]), 2))
 
 	merchant_chart_labels = [m['name'] for m in top_merchants[:5]]
 	merchant_chart_values = [round(float(m['total_spend'] or 0), 2) for m in top_merchants[:5]]
@@ -3643,19 +3679,51 @@ def card_transactions_analytics(request):
 		}]
 	}
 
-	transactions_table = list(
-		transactions.order_by('-effective_date', '-transaction_amount')
-		.values('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount', 'cardholder', 'merchant_city', 'transaction_type')[:25]
-	)
+	transactions_table = sorted(
+		[{k: t[k] for k in ('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount', 'cardholder', 'merchant_city', 'transaction_type')}
+		 for t in all_txns if t['transaction_amount'] is not None],
+		key=lambda x: (x['effective_date'] or datetime.min.date(), x['transaction_amount'] or Decimal('0')),
+		reverse=True
+	)[:25]
 
 	range_days = max((end_date - start_date).days + 1, 1)
 	daily_average = total_spend / range_days if range_days else Decimal('0')
-	merchant_surcharge_total = transactions.aggregate(total=Coalesce(Sum('merchant_surcharge'), Decimal('0')))['total'] or Decimal('0')
-	dispute_count = transactions.filter(dispute_indicator__iexact='Y').count()
-	pending_approvals = transactions.filter(transaction_approval_status__iexact='Pending').count()
-	international_total = transactions.exclude(merchant_country__in=['US', 'USA', 'United States', '', None]).aggregate(
-		total=Coalesce(Sum('transaction_amount'), Decimal('0'))
-	)['total'] or Decimal('0')
+	merchant_surcharge_total = Decimal('0')
+	dispute_count = sum(1 for t in all_txns if t['dispute_indicator'].upper() == 'Y')
+	pending_approvals = sum(1 for t in all_txns if t['transaction_approval_status'].lower() == 'pending')
+	_us = {'US', 'USA', 'UNITED STATES', ''}
+	international_total = sum(
+		t['transaction_amount'] for t in all_txns
+		if t['transaction_amount'] is not None and t['merchant_country'].upper() not in _us
+	) or Decimal('0')
+
+	# Flagged / high-risk transactions
+	_HIGH_VALUE = Decimal('2500')
+	flagged_transactions = []
+	for t in all_txns:
+		flags = []
+		if t['dispute_indicator'].upper() == 'Y':
+			flags.append('Disputed')
+		if t['transaction_approval_status'].lower() == 'pending':
+			flags.append('Pending Approval')
+		if t['transaction_amount'] is not None and t['transaction_amount'] >= _HIGH_VALUE:
+			flags.append('High Value')
+		if t['merchant_country'] and t['merchant_country'].upper() not in _us:
+			flags.append(f"International ({t['merchant_country']})")
+		if t['effective_date'] and t['effective_date'].weekday() >= 5:
+			flags.append('Weekend')
+		if flags:
+			flagged_transactions.append({**t, 'flags': flags, 'flag_str': ', '.join(flags)})
+
+	def _flag_sort(x):
+		return (
+			1 if 'Disputed' in x['flags'] else 0,
+			1 if 'Pending Approval' in x['flags'] else 0,
+			float(x['transaction_amount'] or 0)
+		)
+	flagged_transactions.sort(key=_flag_sort, reverse=True)
+	flagged_count = len(flagged_transactions)
+	flagged_total = sum(t['transaction_amount'] for t in flagged_transactions if t['transaction_amount'] is not None) or Decimal('0')
 
 	context = {
 		'total_spend': total_spend,
@@ -3679,6 +3747,9 @@ def card_transactions_analytics(request):
 		'dispute_count': dispute_count,
 		'pending_approvals': pending_approvals,
 		'international_total': international_total,
+		'flagged_transactions': flagged_transactions[:50],
+		'flagged_count': flagged_count,
+		'flagged_total': flagged_total,
 	}
 
 	context = _apply_sso_context(context, request)
@@ -20086,8 +20157,9 @@ def _load_acquisitions_excel():
 			key=lambda x: -x[4]
 		)[:5]
 
-	owned_rows   = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
-	managed_rows = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
+	owned_rows        = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
+	managed_rows      = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
+	third_party_names = [str(r[P_ASSET_NAME]).strip() for r in managed_rows]
 	top5         = _top5_rows(active_rows)   # kept for backwards compat
 	top5_owned   = _top5_rows(owned_rows)
 	top5_managed = _top5_rows(managed_rows)
@@ -20152,8 +20224,9 @@ def _load_acquisitions_excel():
 		},
 		'yb':     {'labels': ['Pre-2000', '2000-09', '2010-14', '2015-19', '2020+'], 'data': yb_buckets},
 		'top5':        top5,
-		'top5_owned':  top5_owned,
-		'top5_managed':top5_managed,
+		'top5_owned':        top5_owned,
+		'top5_managed':      top5_managed,
+		'third_party_names': third_party_names,
 		'states': [[s[0], s[1][0], s[1][1], round(s[1][2])] for s in states_sorted],
 	}
 

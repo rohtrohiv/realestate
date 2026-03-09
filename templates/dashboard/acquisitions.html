@@ -27,10 +27,8 @@
 html{scroll-behavior:smooth}
 body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
 
-/* ── Page edge shading (matches dashboard) ── */
-.page-shade{position:fixed;top:0;bottom:0;width:48px;z-index:9999;pointer-events:none}
-.page-shade-l{left:0;background:linear-gradient(to right,rgba(15,23,42,.18),transparent)}
-.page-shade-r{right:0;background:linear-gradient(to left,rgba(15,23,42,.18),transparent)}
+/* ── Page edge shading (hidden) ── */
+.page-shade{display:none}
 
 
 /* === TOP BAR (shared with dashboard) === */
@@ -76,7 +74,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .loading-text{font-weight:600;color:var(--gold);font-size:12px}
 @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
-.wrap{width:100%;margin:0 auto;padding:96px 36px 80px;position:relative;z-index:1}
+.wrap{width:100%;margin:0 auto;padding:92px 32px 60px;position:relative;z-index:1}
 
 /* === HERO BANNER === */
 .hero{padding:32px 0 44px;position:relative}
@@ -107,12 +105,12 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 
 /* === KPI STRIP === */
 .kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
-.kpi{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:14px 24px;transition:box-shadow .2s,transform .2s;position:relative;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.04)}
-.kpi:hover{background:#FAFAF7;box-shadow:0 4px 16px rgba(39,59,86,.1);transform:translateY(-1px);border-color:var(--bdr2)}
-.kpi-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
-.kpi-val{font-family:'DM Sans',sans-serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold);margin-bottom:8px}
+.kpi{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:18px 20px;transition:box-shadow .2s;position:relative;overflow:hidden}
+.kpi:hover{box-shadow:0 4px 16px rgba(39,59,86,.08);border-color:var(--bdr2)}
+.kpi-label{font-size:9px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
+.kpi-val{font-family:'DM Sans',sans-serif;font-size:25px;font-weight:750;line-height:1.1;color:var(--gold);margin-bottom:4px;letter-spacing:-.02em}
 .kpi-val.gold{color:var(--accent-gold)}.kpi-val.green{color:var(--green)}
-.kpi-meta{font-size:12px;color:var(--t2);margin-top:6px}
+.kpi-meta{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
 .kpi-meta strong{color:var(--t2);font-weight:700}
 .kpi-meta .g{color:var(--green);font-weight:700}
 
@@ -123,12 +121,12 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
 
 /* === GLASS CARD === */
-.card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:24px;position:relative;transition:box-shadow .2s,transform .2s;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.04)}
-.card:hover{background:#FAFAF7;box-shadow:0 4px 16px rgba(39,59,86,.08);transform:translateY(-1px)}
-.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px}
-.card-title{font-size:15px;font-weight:700;color:var(--gold);font-family:'DM Sans',sans-serif;letter-spacing:0}
-.card-sub{font-size:11px;color:var(--t3);margin-top:3px}
-.card-badge{font-size:8.5px;font-weight:700;padding:5px 12px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
+.card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:22px 24px;position:relative;transition:box-shadow .2s;overflow:hidden}
+.card:hover{box-shadow:0 4px 16px rgba(39,59,86,.07)}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+.card-title{font-size:13.5px;font-weight:650;color:var(--gold);font-family:'DM Sans',sans-serif;letter-spacing:.01em}
+.card-sub{font-size:11px;color:var(--t3);margin-top:2px}
+.card-badge{font-size:8.5px;font-weight:700;padding:4px 11px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
 .card-badge.warn{background:rgba(220,38,38,.06);color:var(--red);border-color:rgba(220,38,38,.12)}
 .chart-box{position:relative;width:100%;height:260px}
 .chart-box canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
@@ -177,16 +175,16 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 /* === DEAL ROWS === */
 .deal-row{display:flex;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid var(--bdr)}
 .deal-row:last-child{border-bottom:none}
-.deal-rank{font-family:'DM Sans',sans-serif;font-size:22px;font-weight:800;color:var(--t4);width:28px;text-align:center;flex-shrink:0}
+.deal-rank{font-family:'DM Sans',sans-serif;font-size:18px;font-weight:700;color:var(--t4);width:24px;text-align:center;flex-shrink:0}
 .deal-info{flex:1;min-width:0}
-.deal-name{font-size:12.5px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deal-name{font-size:12px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .deal-loc{font-size:9.5px;color:var(--t3);margin-top:2px}
 .deal-val{text-align:right;flex-shrink:0}
-.deal-price{font-family:'DM Sans',sans-serif;font-size:16px;font-weight:700;color:var(--accent-gold)}
+.deal-price{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--accent-gold)}
 .deal-units{font-size:9px;color:var(--t3);font-weight:600;margin-top:1px}
 
 /* === TABLE === */
-.tbl-card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:24px;overflow:hidden;position:relative;box-shadow:0 1px 4px rgba(0,0,0,.04)}
+.tbl-card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:22px 24px;overflow:hidden;position:relative}
 .tbl-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
 .tbl-tabs{display:flex;gap:0;margin-bottom:16px;border-bottom:1px solid var(--bdr)}
 .tbl-tab{background:none;border:none;font-family:inherit;font-size:12px;font-weight:600;color:var(--t3);padding:11px 22px;cursor:pointer;border-bottom:2px solid transparent;transition:all .25s;letter-spacing:.3px}
@@ -200,9 +198,9 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .tbl-scroll::-webkit-scrollbar-thumb{background:rgba(39,59,86,.2);border-radius:4px}
 table{width:100%;border-collapse:collapse;font-size:12px}
 thead{position:sticky;top:0;z-index:2}
-th{text-align:left;padding:11px 12px;font-size:8.5px;text-transform:uppercase;letter-spacing:1.4px;color:var(--t3);font-weight:700;border-bottom:1px solid var(--bdr);background:var(--bg2);cursor:pointer;white-space:nowrap;user-select:none;transition:color .2s}
+th{text-align:left;padding:9px 10px;font-size:9.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--t3);font-weight:600;border-bottom:2px solid var(--bdr);background:var(--bg2);cursor:pointer;white-space:nowrap;user-select:none;transition:color .2s;position:sticky;top:0;z-index:1}
 th:hover{color:var(--gold)}th.on{color:var(--gold)}
-td{padding:11px 12px;border-bottom:1px solid var(--bdr);color:var(--t2);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid #F3F2EE;color:var(--t2);white-space:nowrap}
 tr{transition:background .15s}
 tr:hover td{background:var(--bg2)}
 .td-name{color:var(--t1);font-weight:600;max-width:210px;overflow:hidden;text-overflow:ellipsis}
@@ -254,21 +252,21 @@ tr:hover td{background:var(--bg2)}
 @media(max-width:768px){.hero-top{flex-direction:column;gap:14px}.hero-metrics{grid-template-columns:1fr}.topbar-nav{display:none}}
 
 /* === PAGE HEADER + TABS === */
-.page-header{display:flex;flex-direction:column;margin-bottom:24px;padding:0;width:100%}
+.page-header{display:flex;flex-direction:column;margin-bottom:20px;padding:0;width:100%}
 .page-header-banner{
-  background:linear-gradient(135deg,#1E2E45 0%,var(--gold) 60%,var(--gold2) 100%);
-  color:#fff;padding:28px 32px 24px;border-radius:14px;margin-bottom:0;
-  box-shadow:0 2px 12px rgba(39,59,86,.2);
+  background:#FFFFFF;border-bottom:1px solid var(--bdr);
+  padding:10px 0;margin-bottom:0;
+  display:flex;justify-content:space-between;align-items:center;
 }
-.page-title{font-size:22px;font-weight:700;color:#fff;margin:0 0 4px;font-family:'DM Sans',sans-serif;line-height:1.2}
-.page-sub{font-size:13px;color:rgba(255,255,255,.7);letter-spacing:.01em;text-transform:none;margin-top:0}
-.tab-nav{display:flex;gap:0;border-bottom:2px solid var(--bdr);margin-top:20px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.page-title{font-size:11px;font-weight:500;color:var(--t3);margin:0;font-family:'DM Sans',sans-serif;letter-spacing:1px;text-transform:uppercase}
+.page-sub{font-size:11px;color:var(--t3);letter-spacing:.02em;text-transform:none;margin-top:0}
+.tab-nav{display:flex;gap:0;border-bottom:1px solid var(--bdr);margin-top:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .tab-nav::-webkit-scrollbar{display:none}
-.tab-btn{background:none;border:none;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;color:var(--t3);padding:13px 24px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:all .25s;letter-spacing:.3px;white-space:nowrap}
+.tab-btn{background:none;border:none;font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:500;color:var(--t3);padding:10px 20px;cursor:pointer;border-bottom:2.5px solid transparent;margin-bottom:-1px;transition:all .25s;letter-spacing:.2px;white-space:nowrap}
 .tab-btn:hover{color:var(--t2)}
-.tab-btn.active{color:var(--gold);border-bottom-color:var(--accent-gold)}
+.tab-btn.active{color:var(--gold);border-bottom-color:var(--accent-gold);font-weight:650}
 .tab-panel{display:none}.tab-panel.active{display:block;animation:fadeUp .35s ease both}
-@media(max-width:768px){.tab-btn{padding:11px 16px;font-size:12px}}
+@media(max-width:768px){.tab-btn{padding:9px 14px;font-size:12px}}
 
 /* ── Olympus AI panel ── */
 .ai-float-btn{position:fixed;top:calc(var(--topbar-h) + 16px);right:24px;z-index:999;display:flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;background:var(--gold);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:13px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(39,59,86,.35);transition:all .2s}
@@ -406,17 +404,17 @@ tr:hover td{background:var(--bg2)}
 <!-- PAGE HEADER -->
 <div class="page-header">
   <div class="page-header-banner">
-    <h1 class="page-title">Acquisitions</h1>
-    <div class="page-sub" id="pageSub">Portfolio Intelligence &middot; Olympus Property Group</div>
+    <div class="page-title">Acquisitions &middot; Portfolio Intelligence</div>
+    <div class="page-sub" id="pageSub"></div>
   </div>
   <nav class="tab-nav" id="tabNav">
     <button class="tab-btn active" data-tab="overview">Overview</button>
     <button class="tab-btn" data-tab="pipeline">Pipeline</button>
+    <button class="tab-btn" data-tab="model">Acq Model</button>
     <button class="tab-btn" data-tab="acquisitions">Acquisitions</button>
-    <button class="tab-btn" data-tab="geography">Geography</button>
-    <button class="tab-btn" data-tab="debt">Debt &amp; Loans</button>
     <button class="tab-btn" data-tab="dispositions">Dispositions</button>
-    <button class="tab-btn" data-tab="portfolio">Portfolio</button>
+    <button class="tab-btn" data-tab="debt">Debt &amp; Loans</button>
+    <button class="tab-btn" data-tab="geography">Geography</button>
   </nav>
 </div>
 
@@ -424,7 +422,7 @@ tr:hover td{background:var(--bg2)}
 <div class="tab-panel active" id="tab-overview">
   <div class="kpi-strip" id="heroMetrics"></div>
   <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
-  <div class="g2" style="margin-top:20px">
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:20px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Largest Active Positions — Owned</div><div class="card-sub">Top 5 by total basis · Olympus equity</div></div></div>
       <div id="topDealsOwned"></div>
@@ -433,15 +431,65 @@ tr:hover td{background:var(--bg2)}
       <div class="card-head"><div><div class="card-title">Largest Active Positions — Managed</div><div class="card-sub">Top 5 by total basis · third-party equity</div></div></div>
       <div id="topDealsManaged"></div>
     </div>
-  </div>
-  <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div>
       <div id="epSection" style="max-height:268px;overflow-y:auto"></div>
     </div>
+  </div>
+  <div class="tbl-card" style="margin-top:14px">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
+      <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
+    </div>
+    <div class="tbl-tabs">
+      <button class="tbl-tab on" data-subtab="portfolio">Asset Overview</button>
+      <button class="tbl-tab" data-subtab="managed">3rd Party Managed</button>
+      <button class="tbl-tab" data-subtab="loans">Loan Detail</button>
+      <button class="tbl-tab" data-subtab="dispositions">Dispositions</button>
+    </div>
+    <div class="tbl-scroll" id="tblScroll"></div>
+  </div>
+</div>
+
+<!-- TAB: ACQ MODEL -->
+<div class="tab-panel" id="tab-model">
+  <div class="kpi-strip" id="modelKpis"></div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px">
     <div class="card">
-      <div class="card-head"><div><div class="card-title">Leverage Profile</div><div class="card-sub">LTV bucketing across active portfolio</div></div></div>
-      <div class="chart-box"><canvas id="cLTV"></canvas></div>
+      <div class="card-head"><div><div class="card-title">Deal Overview</div><div class="card-sub">Palmilla Apartments · Pensacola, FL</div></div><div class="card-badge">Placeholder</div></div>
+      <div id="modelDealCard"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Income &amp; Operations</div><div class="card-sub">Year 1 underwritten</div></div></div>
+      <div id="modelIncomeCard"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Financing Structure</div><div class="card-sub">Senior debt · 5-yr interest only</div></div></div>
+      <div id="modelDebtCard"></div>
+    </div>
+  </div>
+  <div class="tbl-card" style="margin-top:14px">
+    <div class="card-head" style="margin-bottom:14px">
+      <div><div class="card-title">5-Year Cash Flow Pro Forma</div><div class="card-sub">Palmilla Apartments · 240 units · 5-year IO · 5.0% exit cap</div></div>
+      <div class="card-badge">Placeholder Data</div>
+    </div>
+    <div id="modelProforma" style="overflow-x:auto"></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <div><div class="card-title">Debt Sensitivity Analysis</div><div class="card-sub">Year 1 CoC &amp; Leveraged IRR vs. interest rate &times; LTV &middot; base case outlined</div></div>
+      <div class="card-badge">Base: 5.50% &middot; 65% LTV</div>
+    </div>
+    <div id="modelSensitivity"></div>
+  </div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Sources &amp; Uses</div><div class="card-sub">Total capitalization · $74.7M</div></div></div>
+      <div id="modelSourcesCard"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Distribution Waterfall</div><div class="card-sub">LP / GP allocation by return tier · 5-yr exit</div></div></div>
+      <div class="chart-box tall"><canvas id="cWaterfall"></canvas></div>
     </div>
   </div>
 </div>
@@ -490,14 +538,17 @@ tr:hover td{background:var(--bg2)}
   <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head">
+        <div><div class="card-title">Near-Term Debt Maturities</div><div class="card-sub">Loans maturing within 12 months · sorted by date</div></div>
+        <div class="card-badge warn" id="nearTermBadge"></div>
+      </div>
+      <div id="nearTermList" style="margin-top:4px"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
         <div><div class="card-title">Maturity Schedule</div><div class="card-sub">Outstanding principal by maturity year ($M)</div></div>
         <div class="card-badge warn" id="debtBadge"></div>
       </div>
       <div class="chart-box tall"><canvas id="cMat"></canvas></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><div><div class="card-title">Lender Composition</div><div class="card-sub">Debt by agency ($M)</div></div></div>
-      <div class="chart-box"><canvas id="cLender"></canvas></div>
     </div>
   </div>
 </div>
@@ -515,22 +566,6 @@ tr:hover td{background:var(--bg2)}
       <div class="card-head"><div><div class="card-title">Realized Gains by Exit</div><div class="card-sub">Dollar gain per disposition · sorted by proceeds</div></div></div>
       <div class="chart-box" style="height:360px"><canvas id="cIRR"></canvas></div>
     </div>
-  </div>
-</div>
-
-<!-- TAB: PORTFOLIO -->
-<div class="tab-panel" id="tab-portfolio">
-  <div class="tbl-card">
-    <div class="tbl-header">
-      <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
-      <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
-    </div>
-    <div class="tbl-tabs">
-      <button class="tbl-tab on" data-subtab="portfolio">Asset Overview</button>
-      <button class="tbl-tab" data-subtab="loans">Loan Detail</button>
-      <button class="tbl-tab" data-subtab="dispositions">Dispositions</button>
-    </div>
-    <div class="tbl-scroll" id="tblScroll"></div>
   </div>
 </div>
 
@@ -566,6 +601,7 @@ tr:hover td{background:var(--bg2)}
 // DATA
 // ============================================================
 const D={{ D_json|safe }};
+const THIRD_PARTY_NAMES=new Set((D.third_party_names||[]).map(function(n){return n.toLowerCase();}));
 const TP={{ TP_json|safe }};
 const TL={{ TL_json|safe }};
 const TS={{ TS_json|safe }};
@@ -629,8 +665,8 @@ function initTab(id){
     case 'geography':initGeoTab();break;
     case 'debt':initDebtTab();break;
     case 'dispositions':initDispTab();break;
-    case 'portfolio':renderTable();break;
     case 'pipeline':initPipelineTab();break;
+    case 'model':initModelTab();break;
   }
 }
 
@@ -671,9 +707,6 @@ renderDealList('topDealsManaged',D.top5_managed);
 var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
 document.getElementById('epSection').innerHTML=D.ep.labels.map(function(n,i){var p=((D.ep.units[i]/tEU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+epC[i%7]+'"></div><div class="stat-name">'+n+'</div></div><div class="stat-right"><div class="stat-sub">'+D.ep.counts[i]+'</div><div class="stat-num">'+fN(D.ep.units[i])+'</div><div class="stat-sub">'+p+'%</div></div></div>'}).join('');
 
-// LTV Buckets
-var lC=[green,sky,gold,amber,red];
-new Chart(document.getElementById('cLTV'),{type:'bar',data:{labels:D.ltv.labels,datasets:[{data:D.ltv.data,backgroundColor:lC.map(function(c){return c+'44'}),borderColor:lC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
 
 // ============================================================
 // ACQUISITIONS TAB (deferred)
@@ -817,7 +850,38 @@ function initDebtTab(){
   new Chart(document.getElementById('cMat'),{type:'bar',data:{labels:D.maturity.labels,datasets:[{data:D.maturity.data,backgroundColor:mC.map(function(c){return c+'44'}),borderColor:mC,borderWidth:1.5,borderRadius:4,barPercentage:.6,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  $'+c.raw+'M maturing '+c.label}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10,weight:'600'}},border:{display:false}}}}});
 
   // Lender Doughnut chart
-  new Chart(document.getElementById('cLender'),{type:'doughnut',data:{labels:D.lender.labels,datasets:[{data:D.lender.data,backgroundColor:P.slice(0,D.lender.labels.length),borderWidth:0,hoverOffset:5,spacing:1}]},options:{responsive:true,maintainAspectRatio:false,cutout:'60%',plugins:{legend:{display:true,position:'right',labels:{boxWidth:8,padding:6,font:{size:10,weight:'500'},color:'#8E8A80',usePointStyle:true,pointStyle:'rectRounded'}},tooltip:{...TT,callbacks:{label:function(c){return '  '+c.label+': $'+c.raw+'M ('+D.lender.counts[c.dataIndex]+' loans)'}}}}}});
+  // Near-Term Maturities list
+  var today=new Date();
+  var cutoff=new Date(today.getFullYear()+1,today.getMonth(),today.getDate());
+  var nearLoans=TL
+    .filter(function(r){return r[6]&&new Date(r[6])<=cutoff&&!THIRD_PARTY_NAMES.has(r[0].toLowerCase());})
+    .sort(function(a,b){return new Date(a[6])-new Date(b[6]);});
+  document.getElementById('nearTermBadge').textContent=nearLoans.length+' loans';
+  document.getElementById('nearTermList').innerHTML=nearLoans.length?nearLoans.map(function(r){
+    var mat=new Date(r[6]);
+    var months=Math.round((mat-today)/(1000*60*60*24*30.4));
+    var urgColor=months<=0?'var(--red)':months<=6?'var(--red)':months<=18?'var(--amber)':'var(--gold)';
+    var urgLabel=months<=0?'PAST DUE':months<12?months+'mo':months<24?(Math.floor(months/12)+'yr '+(months%12?months%12+'mo':'')).trim():(Math.round(months/12))+'yr';
+    var agClass=r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold';
+    return '<div style="display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid var(--bdr)">'
+      +'<div style="width:8px;height:8px;border-radius:50%;background:'+urgColor+';flex-shrink:0"></div>'
+      +'<div style="flex:1;min-width:0">'
+        +'<div style="font-size:13px;font-weight:650;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+r[0]+'</div>'
+        +'<div style="font-size:11px;color:var(--t3);margin-top:2px;display:flex;align-items:center;gap:6px">'
+          +'<span class="pill '+agClass+'">'+(r[1]||'N/A')+'</span>'
+          +'<span>Rate: '+(r[4]!=null&&r[4]!==''?(parseFloat(r[4])*100).toFixed(2)+'%':'N/A')+(r[5]?' (Float)':'')+'</span>'
+          +(r[9]?'<span>&middot; Prepay: '+r[9]+'</span>':'')
+        +'</div>'
+      +'</div>'
+      +'<div style="text-align:right;flex-shrink:0;min-width:90px">'
+        +'<div style="font-size:13px;font-weight:700;color:var(--t1)">'+f$(r[3])+'</div>'
+        +'<div style="font-size:11px;color:var(--t3);margin-top:1px">matures '+fDate(r[6])+'</div>'
+      +'</div>'
+      +'<div style="width:48px;height:48px;border-radius:50%;border:2.5px solid '+urgColor+';display:flex;align-items:center;justify-content:center;flex-shrink:0;background:'+urgColor+'11">'
+        +'<span style="font-size:9.5px;font-weight:800;color:'+urgColor+';text-align:center;line-height:1.2">'+urgLabel+'</span>'
+      +'</div>'
+    +'</div>';
+  }).join(''):'<div style="padding:24px;text-align:center;color:var(--t3);font-size:13px">No loans maturing within 12 months.</div>';
 }
 
 // ============================================================
@@ -865,17 +929,26 @@ document.querySelectorAll('.tbl-tab').forEach(function(b){
     b.classList.add('on');tblTab=b.dataset.subtab;sC=-1;sD=1;renderTable();
   });
 });
+renderTable();
 
 function renderTable(){
   var searchEl=document.getElementById('searchBox');
   if(!searchEl)return;
   sq=searchEl.value.toLowerCase();
   var el=document.getElementById('tblScroll'),cnt=document.getElementById('tblCount');
+  var PORTFOLIO_COLS=['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Loan Maturity','Acq Date'];
+  var portfolioRow=function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>';};
+  var portfolioHead=function(){return '<table><thead><tr>'+PORTFOLIO_COLS.map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>';};
   if(tblTab==='portfolio'){
-    var data=TP.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
+    var data=TP.filter(function(r){return !THIRD_PARTY_NAMES.has(r[0].toLowerCase())&&(!sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' active owned assets';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Loan Maturity','Acq Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML=portfolioHead()+data.map(portfolioRow).join('')+'</tbody></table>';
+  }else if(tblTab==='managed'){
+    var data=TP.filter(function(r){return THIRD_PARTY_NAMES.has(r[0].toLowerCase())&&(!sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq))});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' third-party managed assets';
+    el.innerHTML=portfolioHead()+data.map(portfolioRow).join('')+'</tbody></table>';
   }else if(tblTab==='loans'){
     var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
@@ -999,6 +1072,303 @@ function renderPipelineTable(filter){
     '</tr>';
   }).join('');
 }
+
+// ============================================================
+// ACQ MODEL TAB — Interactive
+// ============================================================
+var _mWfc=null; // waterfall chart instance
+
+function initModelTab(){
+  function iRow(lbl,id,val,step,sfx){
+    var isPct=sfx==='%', isDol=sfx==='$';
+    return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #F3F2EE">'
+      +'<span style="font-size:11.5px;color:var(--t2)">'+lbl+'</span>'
+      +'<div style="display:flex;align-items:center;gap:3px">'
+      +(isDol?'<span style="font-size:11px;color:var(--t3)">$</span>':'')
+      +'<input id="'+id+'" type="number" value="'+val+'" step="'+(step||'any')+'" '
+      +'style="width:108px;border:none;border-bottom:1.5px solid var(--bdr2);background:transparent;'
+      +'font-size:12px;font-weight:600;color:var(--t1);font-family:inherit;text-align:right;outline:none;padding:2px 4px" '
+      +'oninput="recalcModel()" '
+      +'onfocus="this.style.borderBottomColor=\'var(--gold)\';this.style.background=\'var(--bg2)\'" '
+      +'onblur="this.style.borderBottomColor=\'var(--bdr2)\';this.style.background=\'transparent\'">'
+      +((!isDol&&sfx)?'<span style="font-size:11px;color:var(--t3);min-width:22px">'+sfx+'</span>':'')
+      +'</div></div>';
+  }
+  function cRow(lbl,id,bold,col){
+    return '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:8px 0;border-bottom:1px solid #F3F2EE">'
+      +'<span style="font-size:11.5px;color:'+(bold?'var(--t1)':'var(--t2)')+(bold?';font-weight:600':'')+'">'+lbl+'</span>'
+      +'<span id="'+id+'" style="font-size:12px;font-weight:'+(bold?700:500)+';color:'+(col||'var(--t1)')+'">—</span></div>';
+  }
+  function sec(lbl){
+    return '<div style="padding:10px 0 4px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">'+lbl+'</span></div>';
+  }
+
+  document.getElementById('modelDealCard').innerHTML=
+    iRow('Purchase Price','m_price',73200000,100000,'$')
+    +iRow('Units','m_units',240,1)
+    +iRow('Year Built','m_yearBuilt',2021,1)
+    +cRow('Price / Unit','m_ppu',true,'var(--accent-gold)');
+
+  document.getElementById('modelIncomeCard').innerHTML=
+    sec('Revenue')
+    +iRow('Gross Potential Rent','m_gpr',5520000,10000,'$')
+    +iRow('Vacancy Rate','m_vacancy',5.0,0.5,'%')
+    +iRow('Other Income','m_otherIncome',168000,5000,'$')
+    +cRow('Eff. Gross Income','m_egi',true)
+    +sec('Expenses')
+    +iRow('Operating Expenses','m_opex',1618000,10000,'$')
+    +cRow('Net Operating Income','m_noi',true,'var(--green)')
+    +cRow('Going-In Cap Rate','m_capRate',false,'var(--accent-gold)');
+
+  document.getElementById('modelDebtCard').innerHTML=
+    sec('Debt Terms')
+    +iRow('Interest Rate','m_rate',5.50,0.25,'%')
+    +iRow('LTV','m_ltv',65.0,5,'%')
+    +iRow('IO Period','m_ioPeriod',5,1,'yrs')
+    +cRow('Loan Amount','m_loanAmt',false)
+    +cRow('Annual Debt Service','m_annDS',false,'var(--red)')
+    +cRow('Year 1 DSCR','m_dscr',true,'var(--green)')
+    +sec('Hold & Exit')
+    +iRow('Hold Period','m_holdPeriod',5,1,'yrs')
+    +iRow('Exit Cap Rate','m_exitCap',5.00,0.25,'%')
+    +iRow('Revenue Growth','m_revGrow',3.5,0.25,'%')
+    +iRow('Expense Growth','m_expGrow',2.5,0.25,'%')
+    +sec('Waterfall')
+    +iRow('Preferred Return','m_pref',7.0,0.5,'%')
+    +iRow('GP Promote','m_promote',30.0,5,'%')
+    +cRow('Total Equity Required','m_equity',true,'var(--accent-gold)');
+
+  recalcModel();
+}
+
+function recalcModel(){
+  if(!document.getElementById('m_price'))return;
+  var g=function(id){return parseFloat(document.getElementById(id).value)||0;};
+  var s=function(id,v){var e=document.getElementById(id);if(e)e.textContent=v;};
+  var FC=732000+475800+292200; // fixed closing/origination costs
+
+  // Read inputs
+  var price=g('m_price'), units=g('m_units');
+  var gpr=g('m_gpr'), vacPct=g('m_vacancy')/100, oi=g('m_otherIncome'), opex=g('m_opex');
+  var rate=g('m_rate')/100, ltv=g('m_ltv')/100;
+  var ioPer=Math.max(0,Math.round(g('m_ioPeriod')));
+  var hold=Math.max(1,Math.min(10,Math.round(g('m_holdPeriod'))));
+  var exitCap=g('m_exitCap')/100, revGrow=g('m_revGrow')/100, expGrow=g('m_expGrow')/100;
+  var pref=g('m_pref')/100, promote=g('m_promote')/100;
+
+  // Year-1 derived
+  var egi=gpr*(1-vacPct)+oi, noi=egi-opex;
+  var capRate=price>0?noi/price:0;
+  var loanAmt=price*ltv, equity=price*(1-ltv)+FC;
+  var annDS_IO=loanAmt*rate;
+  var mr=rate/12, annDS_Am=loanAmt>0&&mr>0?12*(loanAmt*mr/(1-Math.pow(1+mr,-360))):annDS_IO;
+  var y1DS=ioPer>=1?annDS_IO:annDS_Am;
+  var dscr=annDS_IO>0?noi/annDS_IO:0, ppu=units>0?price/units:0;
+
+  // Update computed card spans
+  s('m_ppu','$'+Math.round(ppu).toLocaleString()+'/unit');
+  s('m_egi','$'+Math.round(egi).toLocaleString());
+  s('m_noi','$'+Math.round(noi).toLocaleString());
+  s('m_capRate',(capRate*100).toFixed(2)+'%');
+  s('m_loanAmt','$'+Math.round(loanAmt/1e6*10)/10+'M');
+  s('m_annDS','($'+Math.round(y1DS).toLocaleString()+')');
+  s('m_dscr',dscr.toFixed(2)+'x');
+  s('m_equity','$'+Math.round(equity/1e6*10)/10+'M');
+
+  // Build pro forma (hold years)
+  var pf=[];
+  for(var yr=1;yr<=hold;yr++){
+    var rg=Math.pow(1+revGrow,yr-1),eg=Math.pow(1+expGrow,yr-1);
+    var _gpr=gpr*rg,_vac=_gpr*vacPct,_oi=oi*rg;
+    var _egi=_gpr-_vac+_oi,_opex=opex*eg,_noi=_egi-_opex;
+    var _ds=yr<=ioPer?annDS_IO:annDS_Am, _cf=_noi-_ds;
+    pf.push({yr:yr,gpr:_gpr,vac:_vac,oi:_oi,egi:_egi,opex:_opex,noi:_noi,ds:_ds,cf:_cf,
+             coc:equity>0?_cf/equity:0,capRate:price>0?_noi/price:0,io:yr<=ioPer});
+  }
+
+  // Exit
+  var lastNOI=pf.length?pf[pf.length-1].noi:noi;
+  var exitPrice=exitCap>0?lastNOI/exitCap:0;
+  var sellCosts=Math.round(exitPrice*0.02);
+  var exitProc=exitPrice-loanAmt-sellCosts;
+
+  // IRR helper
+  function calcIRR(cfs){
+    var g=0.10;
+    for(var i=0;i<80;i++){
+      var npv=0,d=0;
+      for(var j=0;j<cfs.length;j++){var dj=Math.pow(1+g,j);npv+=cfs[j]/dj;d-=j*cfs[j]/(dj*(1+g));}
+      if(Math.abs(d)<1e-12)break;
+      var nx=g-npv/d;if(Math.abs(nx-g)<1e-6){g=nx;break;}g=nx;
+    }
+    return isFinite(g)?g:0;
+  }
+
+  var irrCFs=[-equity];
+  pf.forEach(function(r,i){irrCFs.push(r.cf+(i===pf.length-1?exitProc:0));});
+  var irr=calcIRR(irrCFs);
+  var totalDist=equity+pf.reduce(function(a,r){return a+r.cf;},0)+exitProc;
+  var em=equity>0?totalDist/equity:0;
+  var y1CoC=pf.length?pf[0].coc:0, stabCoC=pf.length?pf[pf.length-1].coc:0;
+
+  // ── KPI strip ────────────────────────────────────────────────
+  document.getElementById('modelKpis').innerHTML=kpiHTML([
+    {l:'Purchase Price',v:price>=1e9?'$'+(price/1e9).toFixed(1)+'B':'$'+Math.round(price/1e6)+'M',m:'$'+Math.round(ppu).toLocaleString()+'/unit · '+Math.round(units)+' units',c:'gold'},
+    {l:'Going-In Cap Rate',v:(capRate*100).toFixed(2)+'%',m:'NOI $'+Math.round(noi/1e3)+'K · Year 1'},
+    {l:'Year 1 Cash-on-Cash',v:(y1CoC*100).toFixed(1)+'%',m:'Stabilized '+(stabCoC*100).toFixed(1)+'% by Yr '+hold},
+    {l:'Leveraged IRR',v:(irr*100).toFixed(1)+'%',m:em.toFixed(2)+'x equity multiple · '+hold+'-yr hold',c:irr>=0.12?'green':''},
+  ]);
+
+  // ── 5-Year pro forma table ───────────────────────────────────
+  var colW='min-width:100px;text-align:right;padding:8px 10px';
+  var labW='min-width:180px;padding:8px 12px;font-size:11.5px';
+  var thSt='font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);position:sticky;top:0;z-index:1;border-bottom:2px solid var(--bdr)';
+  function pfFmt(n,red){var neg=n<0,s='$'+Math.abs(Math.round(n/1000)).toLocaleString()+'K';if(neg)s='('+s+')';return '<span style="color:'+(neg||red?'var(--red)':'inherit')+'">'+s+'</span>';}
+  function pctFmt(n){return '<span style="color:var(--accent-gold);font-weight:700">'+(n*100).toFixed(1)+'%</span>';}
+  // vals length = hold + 1 (last = exit col)
+  function makeRow(lbl,vals,bold,btop){
+    return '<tr style="border-bottom:1px solid #F3F2EE'+(btop?';border-top:2px solid var(--bdr)':'')+'">'
+      +'<td style="'+labW+';color:'+(bold?'var(--t1)':'var(--t2)')+';font-weight:'+(bold?700:400)+'">'+lbl+'</td>'
+      +vals.map(function(v){return '<td style="'+colW+';font-weight:'+(bold?600:400)+'">'+(v===null?'<span style="color:var(--t4)">—</span>':v)+'</td>';}).join('')
+      +'</tr>';
+  }
+  function exitCol(v){return pf.map(function(){return null;}).concat([v]);}
+  function yearCols(fn){return pf.map(fn).concat([null]);}
+
+  var hdr='<th style="'+labW+';'+thSt+'">Line Item</th>'
+    +pf.map(function(r){return '<th style="'+colW+';'+thSt+'">Yr '+r.yr+(r.io?' <span style="opacity:.5;font-size:8px">(IO)</span>':'')+' </th>';}).join('')
+    +'<th style="'+colW+';'+thSt+'">Exit Sale</th>';
+
+  document.getElementById('modelProforma').innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+    +'<thead><tr>'+hdr+'</tr></thead><tbody>'
+    +makeRow('Gross Potential Rent',yearCols(function(r){return pfFmt(r.gpr);}))
+    +makeRow('Vacancy & Credit Loss',yearCols(function(r){return pfFmt(-r.vac,true);}))
+    +makeRow('Other Income',yearCols(function(r){return pfFmt(r.oi);}))
+    +makeRow('Effective Gross Income',yearCols(function(r){return pfFmt(r.egi);}),true)
+    +makeRow('Operating Expenses',yearCols(function(r){return pfFmt(-r.opex,true);}))
+    +makeRow('Net Operating Income',yearCols(function(r){return '<span style="color:var(--green);font-weight:700">'+pfFmt(r.noi)+'</span>';}),true,true)
+    +makeRow('Cap Rate (on cost)',yearCols(function(r){return pctFmt(r.capRate);}))
+    +makeRow('Debt Service',yearCols(function(r){return pfFmt(-r.ds,true);}),false,true)
+    +makeRow('Cash Flow Before Tax',yearCols(function(r){return '<span style="font-weight:700">'+pfFmt(r.cf)+'</span>';}),true,true)
+    +makeRow('Cash-on-Cash Return',yearCols(function(r){return pctFmt(r.coc);}))
+    +makeRow('Exit Sale Price',exitCol('<span style="color:var(--green);font-weight:700">$'+Math.round(exitPrice/1e6).toLocaleString()+'M</span>'),false,true)
+    +makeRow('Less: Loan Payoff',exitCol('<span style="color:var(--red)">('+fM(loanAmt)+')</span>'))
+    +makeRow('Less: Selling Costs (2%)',exitCol('<span style="color:var(--red)">('+fK(sellCosts)+')</span>'))
+    +makeRow('Net Sale Proceeds',exitCol('<span style="color:var(--green);font-weight:700">'+fM(exitProc)+'</span>'),true)
+    +'</tbody></table></div>';
+
+  // ── Debt sensitivity matrices ────────────────────────────────
+  var S_RATES=[0.045,0.050,0.055,0.060,0.065,0.070];
+  var S_LTVS=[0.50,0.55,0.60,0.65,0.70,0.75];
+  var pfNOI=pf.map(function(r){return r.noi;});
+  function cocColor(v){
+    if(v<0)    return{bg:'rgba(212,64,64,.14)',tx:'#C03030'};
+    if(v<0.02) return{bg:'rgba(212,120,50,.12)',tx:'#B06020'};
+    if(v<0.04) return{bg:'rgba(198,146,20,.13)',tx:'#8C6800'};
+    if(v<0.06) return{bg:'rgba(34,145,90,.11)',tx:'#1A8050'};
+    return{bg:'rgba(34,145,90,.22)',tx:'#166040'};
+  }
+  function irrColor(v){
+    if(v<0.08) return{bg:'rgba(212,64,64,.14)',tx:'#C03030'};
+    if(v<0.10) return{bg:'rgba(212,120,50,.12)',tx:'#B06020'};
+    if(v<0.12) return{bg:'rgba(198,146,20,.13)',tx:'#8C6800'};
+    if(v<0.15) return{bg:'rgba(34,145,90,.11)',tx:'#1A8050'};
+    return{bg:'rgba(34,145,90,.22)',tx:'#166040'};
+  }
+  var TH_S='padding:8px 12px;font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);text-align:center;border-bottom:2px solid var(--bdr)';
+  var TD_L='padding:9px 12px;font-size:11px;font-weight:600;color:var(--t2);background:var(--bg2);text-align:center;border-bottom:1px solid #F3F2EE;white-space:nowrap';
+  function buildMatrix(lbl,colorFn,valFn){
+    var h='<div style="flex:1;min-width:0"><div style="font-size:11px;font-weight:650;color:var(--t1);margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--bdr)">'+lbl+'</div>'
+      +'<table style="width:100%;border-collapse:collapse"><thead><tr>'
+      +'<th style="'+TH_S+'">Rate ↓ / LTV →</th>'
+      +S_LTVS.map(function(l){return '<th style="'+TH_S+'">'+Math.round(l*100)+'%</th>';}).join('')
+      +'</tr></thead><tbody>';
+    S_RATES.forEach(function(sr){
+      h+='<tr><td style="'+TD_L+'">'+(sr*100).toFixed(2)+'%</td>';
+      S_LTVS.forEach(function(sl){
+        var isBase=Math.abs(sr-rate)<0.001&&Math.abs(sl-ltv)<0.001;
+        var v=valFn(sr,sl),c=colorFn(v);
+        h+='<td style="padding:9px 12px;text-align:center;background:'+c.bg+';color:'+c.tx
+          +';font-size:11.5px;font-weight:'+(isBase?750:600)
+          +';border-bottom:1px solid #F3F2EE'+(isBase?';box-shadow:inset 0 0 0 2px var(--gold)':'')
+          +';white-space:nowrap">'+(v*100).toFixed(1)+'%</td>';
+      });
+      h+='</tr>';
+    });
+    h+='</tbody></table></div>';
+    return h;
+  }
+  document.getElementById('modelSensitivity').innerHTML=
+    '<div style="display:flex;gap:24px;align-items:flex-start">'
+    +buildMatrix('Year 1 Cash-on-Cash Return',cocColor,function(sr,sl){
+      var ln=price*sl,eq=price*(1-sl)+FC,ds=ln*sr;
+      return pfNOI.length?(pfNOI[0]-ds)/eq:0;
+    })
+    +buildMatrix('Leveraged IRR — '+hold+'-Year Hold',irrColor,function(sr,sl){
+      var ln=price*sl,eq=price*(1-sl)+FC,ds=ln*sr,ep=exitPrice-ln-sellCosts;
+      var cfs=[-eq];
+      pfNOI.forEach(function(n,i){cfs.push(n-ds+(i===pfNOI.length-1?ep:0));});
+      return calcIRR(cfs);
+    })
+    +'</div>';
+  // Update sensitivity badge label
+  var badge=document.querySelector('#tab-model .card-badge');
+  if(badge)badge.textContent=(rate*100).toFixed(2)+'% Rate · '+(ltv*100).toFixed(0)+'% LTV';
+
+  // ── Sources & uses ───────────────────────────────────────────
+  var lpEq=(equity-FC)*0.90, gpEq=(equity-FC)*0.10, totalCap=price+FC;
+  function suRow(d){
+    return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #F3F2EE">'
+      +'<div style="width:8px;height:8px;border-radius:2px;background:'+d.color+';flex-shrink:0"></div>'
+      +'<div style="flex:1;font-size:11.5px;color:var(--t2)">'+d.label+'</div>'
+      +'<div style="font-size:11.5px;font-weight:600;color:var(--t1);white-space:nowrap">'+fM(d.amt)+'</div>'
+      +'<div style="font-size:10px;color:var(--t3);width:36px;text-align:right">'+(totalCap>0?(d.amt/totalCap*100).toFixed(1):'0')+'%</div>'
+      +'<div style="width:80px;height:4px;background:var(--bg3);border-radius:2px;overflow:hidden"><div style="width:'+Math.min(100,totalCap>0?d.amt/totalCap*100:0)+'%;height:100%;background:'+d.color+';border-radius:2px"></div></div>'
+      +'</div>';
+  }
+  document.getElementById('modelSourcesCard').innerHTML=
+    '<div style="margin-bottom:12px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">Sources</span></div>'
+    +[{label:'Senior Loan ('+(ltv*100).toFixed(0)+'% LTV)',amt:loanAmt,color:sky},
+      {label:'LP Equity (90%)',amt:lpEq,color:gold},
+      {label:'GP Equity (10%)',amt:gpEq,color:amber}].map(suRow).join('')
+    +'<div style="display:flex;justify-content:space-between;padding:10px 0 14px"><span style="font-size:12px;font-weight:700;color:var(--t1)">Total Sources</span><span style="font-size:13px;font-weight:750;color:var(--accent-gold)">'+fM(totalCap)+'</span></div>'
+    +'<div style="border-top:1px solid var(--bdr);margin-bottom:12px;padding-top:14px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">Uses</span></div>'
+    +[{label:'Purchase Price',amt:price,color:gold},
+      {label:'Acquisition Fee (1.0%)',amt:732000,color:sky},
+      {label:'Loan Origination',amt:475800,color:violet},
+      {label:'Due Diligence & Closing',amt:292200,color:teal}].map(suRow).join('')
+    +'<div style="display:flex;justify-content:space-between;padding:10px 0 0"><span style="font-size:12px;font-weight:700;color:var(--t1)">Total Uses</span><span style="font-size:13px;font-weight:750;color:var(--accent-gold)">'+fM(totalCap)+'</span></div>';
+
+  // ── Waterfall chart ──────────────────────────────────────────
+  var profit=totalDist-equity;
+  var totalPref=equity*pref*hold;
+  var abovePref=Math.max(0,profit-totalPref);
+  var lpProfit=abovePref*(1-promote), gpPromote=abovePref*promote;
+  if(_mWfc){_mWfc.destroy();_mWfc=null;}
+  _mWfc=new Chart(document.getElementById('cWaterfall'),{
+    type:'bar',
+    data:{
+      labels:['Return of\nCapital','Pref Return\n('+(pref*100).toFixed(0)+'%)','Profit Split\n('+(Math.round((1-promote)*100))+'/'+Math.round(promote*100)+')'],
+      datasets:[
+        {label:'LP',data:[equity,totalPref,lpProfit],backgroundColor:gold+'CC',borderColor:gold,borderWidth:1.5,borderRadius:4},
+        {label:'GP Promote',data:[0,0,gpPromote],backgroundColor:amber+'CC',borderColor:amber,borderWidth:1.5,borderRadius:4},
+      ]
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{
+        legend:{display:true,position:'bottom',labels:{boxWidth:10,font:{size:10},color:'#A8A49D',padding:16}},
+        tooltip:{...TT,callbacks:{label:function(c){return '  '+c.dataset.label+': '+fM(c.raw);}}}
+      },
+      scales:{
+        x:{stacked:true,grid:NG,ticks:{font:{size:9.5},color:'#A8A49D'},border:{display:false}},
+        y:{stacked:true,grid:GR,ticks:{callback:function(v){return fM(v);},font:{size:10}},border:{display:false}}
+      }
+    }
+  });
+}
+
+
 </script>
 
 <!-- Topbar JS (hamburger, profile, loading) -->
