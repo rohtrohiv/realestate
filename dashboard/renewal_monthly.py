@@ -206,7 +206,7 @@ def get_db_renewal_monthly():
                 total = row[2]
                 renewed = row[3]
                 rate = round(renewed / total * 100, 2) if total > 0 else 0
-                results[prop][month_key] = rate
+                results[prop][month_key] = {'rate': rate, 'total': total, 'renewed': renewed}
     except Exception as exc:
         print(f'DB renewal query failed: {exc}')
     return dict(results)
@@ -221,17 +221,26 @@ def _normalize_name(name):
 
 
 def _match_property(file_prop_name, db_names):
+    """Match file property to DB name(s). Returns list for split properties."""
     norm_file = _normalize_name(file_prop_name)
-    if file_prop_name in db_names:
-        return file_prop_name
-    for db_name in db_names:
-        if _normalize_name(db_name) == norm_file:
-            return db_name
+    sub_matches = []
     for db_name in db_names:
         db_norm = _normalize_name(db_name)
-        if norm_file in db_norm or db_norm in norm_file:
-            return db_name
-    return None
+        if db_norm != norm_file and norm_file in db_norm:
+            sub_matches.append(db_name)
+    if sub_matches:
+        return sub_matches
+    if file_prop_name in db_names:
+        return [file_prop_name]
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return [db_name]
+    matches = []
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if db_norm in norm_file:
+            matches.append(db_name)
+    return matches if matches else []
 
 
 def verify_renewal_monthly():
@@ -253,15 +262,35 @@ def verify_renewal_monthly():
             continue
 
         renewal_crosscheck = parse_renewal_detail_crosscheck(filepath)
-        db_name = _match_property(pname, db_names)
-        db_monthly = db_renewals.get(db_name, {}) if db_name else {}
+        db_matches = _match_property(pname, db_names)
+        if db_matches:
+            db_name = ' + '.join(db_matches) if len(db_matches) > 1 else db_matches[0]
+            if len(db_matches) > 1:
+                # Combine rates as weighted average using total counts
+                db_monthly = {}
+                for dbm in db_matches:
+                    for mk, vals in db_renewals.get(dbm, {}).items():
+                        if mk not in db_monthly:
+                            db_monthly[mk] = {'total': 0, 'renewed': 0}
+                        db_monthly[mk]['total'] += vals['total']
+                        db_monthly[mk]['renewed'] += vals['renewed']
+                for mk in db_monthly:
+                    t = db_monthly[mk]['total']
+                    r = db_monthly[mk]['renewed']
+                    db_monthly[mk] = {'rate': round(r / t * 100, 2) if t > 0 else 0, 'total': t, 'renewed': r}
+            else:
+                db_monthly = db_renewals.get(db_matches[0], {})
+        else:
+            db_name = None
+            db_monthly = {}
 
         all_months = sorted(mk for mk in set(list(file_monthly.keys()) + list(db_monthly.keys())) if mk >= cutoff_key)
 
         months_data = []
         for mk in all_months:
             file_data = file_monthly.get(mk, {})
-            db_rate = db_monthly.get(mk)
+            db_rate_d = db_monthly.get(mk)
+            db_rate = db_rate_d['rate'] if isinstance(db_rate_d, dict) else db_rate_d
             file_rate = file_data.get('conversion_rate')
             diff = None
             match = None
@@ -290,7 +319,8 @@ def verify_renewal_monthly():
             })
 
         current = file_monthly.get(current_month_key, {})
-        current_db = db_monthly.get(current_month_key)
+        current_db_d = db_monthly.get(current_month_key)
+        current_db = current_db_d['rate'] if isinstance(current_db_d, dict) else current_db_d
 
         results.append({
             'onesite_id': oid,

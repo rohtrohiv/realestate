@@ -142,17 +142,26 @@ def _normalize_name(name):
 
 
 def _match_property(file_prop_name, db_names):
+    """Match file property to DB name(s). Returns list for split properties."""
     norm_file = _normalize_name(file_prop_name)
-    if file_prop_name in db_names:
-        return file_prop_name
-    for db_name in db_names:
-        if _normalize_name(db_name) == norm_file:
-            return db_name
+    sub_matches = []
     for db_name in db_names:
         db_norm = _normalize_name(db_name)
-        if norm_file in db_norm or db_norm in norm_file:
-            return db_name
-    return None
+        if db_norm != norm_file and norm_file in db_norm:
+            sub_matches.append(db_name)
+    if sub_matches:
+        return sub_matches
+    if file_prop_name in db_names:
+        return [file_prop_name]
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return [db_name]
+    matches = []
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if db_norm in norm_file:
+            matches.append(db_name)
+    return matches if matches else []
 
 
 def verify_turn_time_monthly():
@@ -177,8 +186,25 @@ def verify_turn_time_monthly():
         if not file_monthly:
             continue
 
-        db_name = _match_property(pname, db_names)
-        db_monthly = db_data.get(db_name, {}) if db_name else {}
+        db_matches = _match_property(pname, db_names)
+        if db_matches:
+            db_name = ' + '.join(db_matches) if len(db_matches) > 1 else db_matches[0]
+            if len(db_matches) > 1:
+                # Combine turn time as simple average across sub-properties
+                db_monthly = {}
+                counts = {}
+                for dbm in db_matches:
+                    for mk, val in db_data.get(dbm, {}).items():
+                        if val is not None:
+                            db_monthly[mk] = db_monthly.get(mk, 0) + val
+                            counts[mk] = counts.get(mk, 0) + 1
+                for mk in db_monthly:
+                    db_monthly[mk] = round(db_monthly[mk] / counts[mk], 2)
+            else:
+                db_monthly = db_data.get(db_matches[0], {})
+        else:
+            db_name = None
+            db_monthly = {}
 
         all_months = sorted(mk for mk in set(list(file_monthly.keys()) + list(db_monthly.keys())) if mk >= cutoff_key)
 

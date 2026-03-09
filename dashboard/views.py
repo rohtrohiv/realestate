@@ -19703,7 +19703,7 @@ def data_verification_occupancy_api(request):
     from dashboard.report_verifier import verify_occupancy, _list_report_files, _extract_as_of_date_occupancy
 
     try:
-        results = verify_occupancy()
+        results, db_snap_date = verify_occupancy()
         # Extract As of Date from first available report
         as_of_date = None
         try:
@@ -19722,6 +19722,7 @@ def data_verification_occupancy_api(request):
             'status': 'ok',
             'report_name': 'All Units - Excel.xls',
             'as_of_date': as_of_date,
+            'db_snapshot_date': db_snap_date,
             'rows': results,
             'summary': {
                 'total': len(results),
@@ -19935,3 +19936,75 @@ def data_verification_trade_out_api(request):
             'message': str(e),
             'trace': traceback.format_exc(),
         }, status=500)
+
+
+@login_required
+def data_verification_occupancy_months_api(request):
+    """API: get monthly occupancy (EOM + avg) for a single property."""
+    import traceback
+    from dashboard.report_verifier import verify_occupancy_months
+    onesite_id = request.GET.get('onesite_id', '')
+    try:
+        months = verify_occupancy_months(onesite_id)
+        return JsonResponse({'months': months})
+    except Exception as e:
+        return JsonResponse({'error': str(e), 'trace': traceback.format_exc()}, status=500)
+
+
+@login_required
+def data_verification_delinquency_api(request):
+    """API: compare delinquency from report files vs DB drill-through."""
+    import traceback
+    from dashboard.delinquency_monthly import verify_delinquency
+
+    try:
+        results = verify_delinquency()
+        as_of_date = results[0]['current_as_of'] if results else None
+
+        matched = sum(1 for r in results if r['current_match'] is True)
+        mismatched = sum(1 for r in results if r['current_match'] is False)
+        no_db = sum(1 for r in results if r['db_property'] is None)
+
+        return JsonResponse({
+            'status': 'ok',
+            'report_name': 'Delinquent and Prepaid - Excel.xls',
+            'as_of_date': as_of_date,
+            'rows': results,
+            'summary': {
+                'total': len(results),
+                'matched': matched,
+                'mismatched': mismatched,
+                'no_db_match': no_db,
+            },
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
+@login_required
+def data_verification_delinquency_months_api(request):
+    """API: get month-end delinquency comparison for a single property."""
+    import traceback
+    from dashboard.delinquency_monthly import verify_delinquency_months
+
+    try:
+        onesite_id = request.GET.get('onesite_id', '')
+        if not onesite_id:
+            return JsonResponse({'status': 'error', 'message': 'onesite_id required'}, status=400)
+
+        months = verify_delinquency_months(onesite_id)
+        return JsonResponse({
+            'status': 'ok',
+            'months': months,
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+

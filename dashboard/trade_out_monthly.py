@@ -128,17 +128,53 @@ def _normalize_name(name):
 
 
 def _match_property(file_prop_name, db_names):
+    """Match file property to DB name(s). Returns list for split properties."""
     norm_file = _normalize_name(file_prop_name)
-    if file_prop_name in db_names:
-        return file_prop_name
-    for db_name in db_names:
-        if _normalize_name(db_name) == norm_file:
-            return db_name
+    # Check for sub-property matches first (split properties like Alameda Phase I/II)
+    sub_matches = []
     for db_name in db_names:
         db_norm = _normalize_name(db_name)
-        if norm_file in db_norm or db_norm in norm_file:
-            return db_name
-    return None
+        if db_norm != norm_file and norm_file in db_norm:
+            sub_matches.append(db_name)
+    if sub_matches:
+        return sub_matches
+    if file_prop_name in db_names:
+        return [file_prop_name]
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return [db_name]
+    matches = []
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if db_norm in norm_file:
+            matches.append(db_name)
+    return matches if matches else []
+
+
+
+def _combine_db_monthly(db_data, db_matches):
+    """Combine monthly data from multiple DB properties using weighted averages."""
+    combined = {}
+    for dbm in db_matches:
+        for mk, vals in db_data.get(dbm, {}).items():
+            if mk not in combined:
+                combined[mk] = {'count': 0, 'sum_dollar': 0.0, 'sum_pct': 0.0}
+            c = vals.get('count', 0)
+            combined[mk]['count'] += c
+            if vals.get('avg_dollar') is not None:
+                combined[mk]['sum_dollar'] += c * vals['avg_dollar']
+            if vals.get('avg_pct') is not None:
+                combined[mk]['sum_pct'] += c * vals['avg_pct']
+    # Convert sums to weighted averages
+    result = {}
+    for mk, v in combined.items():
+        cnt = v['count']
+        result[mk] = {
+            'count': cnt,
+            'avg_dollar': round(v['sum_dollar'] / cnt, 2) if cnt > 0 else None,
+            'avg_pct': round(v['sum_pct'] / cnt, 2) if cnt > 0 else None,
+        }
+    return result
 
 
 def verify_trade_out_monthly():
@@ -156,8 +192,13 @@ def verify_trade_out_monthly():
     results = []
     for prop in sorted(file_data.keys()):
         file_monthly = file_data[prop]
-        db_name = _match_property(prop, db_names)
-        db_monthly = db_data.get(db_name, {}) if db_name else {}
+        db_matches = _match_property(prop, db_names)
+        if db_matches:
+            db_name = ' + '.join(db_matches) if len(db_matches) > 1 else db_matches[0]
+            db_monthly = _combine_db_monthly(db_data, db_matches) if len(db_matches) > 1 else db_data.get(db_matches[0], {})
+        else:
+            db_name = None
+            db_monthly = {}
 
         all_months = sorted(mk for mk in set(list(file_monthly.keys()) + list(db_monthly.keys())) if mk >= cutoff_key)
 

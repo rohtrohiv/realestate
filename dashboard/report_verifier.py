@@ -139,6 +139,79 @@ def parse_occupancy(filepath):
     return result if result else None
 
 
+def parse_occupancy_monthly(filepath):
+    """Calculate monthly occupancy from Lease Details CSV using move-in/moved-out dates.
+
+    For each unit, it is occupied on date D if move_in <= D and (moved_out is null or moved_out > D).
+    Returns dict: YYYY-MM -> {occupied, vacant, total, percent}
+    """
+    import csv
+    from datetime import datetime, date
+    from calendar import monthrange
+    from collections import defaultdict
+
+    units = defaultdict(list)  # unit -> [(move_in, moved_out)]
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                mi = row.get('Move-in date', '').strip()
+                mo = row.get('Moved out date', '').strip()
+                unit = row.get('Unit #', '').strip()
+                if not mi or not unit:
+                    continue
+                try:
+                    mi_date = datetime.strptime(mi, '%m/%d/%Y').date()
+                except (ValueError, TypeError):
+                    continue
+                mo_date = None
+                if mo:
+                    try:
+                        mo_date = datetime.strptime(mo, '%m/%d/%Y').date()
+                    except (ValueError, TypeError):
+                        pass
+                units[unit].append((mi_date, mo_date))
+    except Exception:
+        return {}
+
+    total_units = len(units)
+    if total_units == 0:
+        return {}
+
+    results = {}
+    today = date.today()
+    for i in range(13):
+        m = today.month - i
+        y = today.year
+        while m < 1:
+            m += 12
+            y -= 1
+        if i == 0:
+            check_date = today
+        else:
+            _, last_day = monthrange(y, m)
+            check_date = date(y, m, last_day)
+
+        occupied = 0
+        for unit, leases in units.items():
+            for mi, mo in leases:
+                if mi <= check_date and (mo is None or mo > check_date):
+                    occupied += 1
+                    break
+
+        vacant = total_units - occupied
+        pct = round(occupied / total_units * 100, 2)
+        mk = f'{y}-{m:02d}'
+        results[mk] = {
+            'occupied': occupied,
+            'vacant': vacant,
+            'total': total_units,
+            'percent': pct,
+        }
+
+    return results
+
+
 # ---------------------------------------------------------------------------
 # 2. EXPOSURE  (Availability.xls)
 # ---------------------------------------------------------------------------
@@ -429,19 +502,27 @@ def get_trade_out_from_db():
 # DB Comparison Queries
 # ---------------------------------------------------------------------------
 def get_db_occupancy():
-    """Get latest occupancy from olympus_lease_trend_analysis per property."""
+    """Get latest occupancy from olympus_lease_trend_analysis per property.
+
+    Uses the most recent snapshot_date (prior day or same day).
+    Returns (results_dict, snapshot_date_str).
+    """
     results = {}
+    snap_date = None
     try:
         with connection.cursor() as cur:
+            cur.execute("SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis")
+            snap_date = cur.fetchone()[0]
+            if not snap_date:
+                return results, None
+
             cur.execute('''
                 SELECT property_name, total_units, occupied_units, percentage_occupacy
                 FROM web_ai.olympus_lease_trend_analysis
-                WHERE snapshot_date = (
-                    SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
-                )
+                WHERE snapshot_date = %s
                 AND percentage_occupacy > 0
                 ORDER BY property_name
-            ''')
+            ''', [snap_date])
             for row in cur.fetchall():
                 results[row[0]] = {
                     'total_units': int(row[1]) if row[1] else 0,
@@ -450,8 +531,146 @@ def get_db_occupancy():
                 }
     except Exception as exc:
         print(f'DB occupancy query failed: {exc}')
+    return results, str(snap_date) if snap_date else None
+
+
+def get_db_occupancy_monthly():
+    """Get month-end and monthly average occupancy going back 12 months.
+
+    For each property+month: EOM snapshot (last day of month or closest) and monthly average.
+    Returns dict: property_name -> {YYYY-MM -> {eom_total, eom_occ, eom_pct, avg_pct}}
+    """
+    from datetime import date
+    results = {}
+    try:
+        with connection.cursor() as cur:
+            today = date.today()
+            cutoff = date(today.year - 1, today.month, 1)
+            cur.execute('''
+                WITH monthly AS (
+                    SELECT property_name,
+                           TO_CHAR(snapshot_date, 'YYYY-MM') as month,
+                           snapshot_date,
+                           total_units,
+                           occupied_units,
+                           percentage_occupacy,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY property_name, TO_CHAR(snapshot_date, 'YYYY-MM')
+                               ORDER BY snapshot_date DESC
+                           ) as rn
+                    FROM web_ai.olympus_lease_trend_analysis
+                    WHERE snapshot_date >= %s
+                    AND percentage_occupacy > 0
+                ),
+                eom AS (
+                    SELECT property_name, month, snapshot_date as eom_date,
+                           total_units as eom_total, occupied_units as eom_occ,
+                           percentage_occupacy as eom_pct
+                    FROM monthly WHERE rn = 1
+                ),
+                avg_monthly AS (
+                    SELECT property_name,
+                           TO_CHAR(snapshot_date, 'YYYY-MM') as month,
+                           ROUND(AVG(percentage_occupacy)::numeric, 2) as avg_pct
+                    FROM web_ai.olympus_lease_trend_analysis
+                    WHERE snapshot_date >= %s
+                    AND percentage_occupacy > 0
+                    GROUP BY property_name, TO_CHAR(snapshot_date, 'YYYY-MM')
+                )
+                SELECT e.property_name, e.month, e.eom_date,
+                       e.eom_total, e.eom_occ, e.eom_pct,
+                       a.avg_pct
+                FROM eom e
+                LEFT JOIN avg_monthly a ON e.property_name = a.property_name AND e.month = a.month
+                ORDER BY e.property_name, e.month
+            ''', [cutoff, cutoff])
+            for row in cur.fetchall():
+                prop = row[0]
+                mk = row[1]
+                if prop not in results:
+                    results[prop] = {}
+                results[prop][mk] = {
+                    'eom_date': str(row[2]) if row[2] else None,
+                    'eom_total': int(row[3]) if row[3] else 0,
+                    'eom_occ': int(row[4]) if row[4] else 0,
+                    'eom_pct': round(float(row[5]), 2) if row[5] else 0,
+                    'avg_pct': round(float(row[6]), 2) if row[6] else 0,
+                }
+    except Exception as exc:
+        print(f'DB occupancy monthly query failed: {exc}')
     return results
 
+
+
+def verify_occupancy_months(onesite_id):
+    """Get monthly occupancy comparing file (Lease Details) vs DB (EOM snapshot).
+
+    File occupancy is calculated from Lease Details CSV using move-in/moved-out dates.
+    For split properties, combines sub-property DB data by summing units.
+    Returns list of month dicts sorted newest first.
+    """
+    from datetime import date
+    # Find property name and file monthly data from Lease Details
+    report_files = _list_report_files()
+    pname = None
+    file_monthly = {}
+    for (oid, name), reports in report_files.items():
+        if str(oid) == str(onesite_id):
+            pname = name
+            if 'Lease Details' in reports:
+                file_monthly = parse_occupancy_monthly(reports['Lease Details'])
+            break
+    if not pname:
+        return []
+
+    db_monthly = get_db_occupancy_monthly()
+    db_names = set(db_monthly.keys())
+    db_matches = _match_property(pname, db_names)
+
+    # Collect all months from both file and DB
+    all_months = set(file_monthly.keys())
+    for dbm in db_matches:
+        all_months.update(db_monthly.get(dbm, {}).keys())
+
+    today = date.today()
+    current_month = today.strftime('%Y-%m')
+
+    months = []
+    for mk in sorted(all_months, reverse=True):
+        # File data from Lease Details
+        fd = file_monthly.get(mk)
+
+        # DB EOM data (combined for split properties)
+        eom_total = 0
+        eom_occ = 0
+        for dbm in db_matches:
+            d = db_monthly.get(dbm, {}).get(mk)
+            if d:
+                eom_total += d['eom_total']
+                eom_occ += d['eom_occ']
+        eom_pct = round(eom_occ / eom_total * 100, 2) if eom_total > 0 else 0
+
+        row = {
+            'month': mk,
+            'file_occ': fd['occupied'] if fd else None,
+            'file_vacant': fd['vacant'] if fd else None,
+            'file_total': fd['total'] if fd else None,
+            'file_pct': fd['percent'] if fd else None,
+            'eom_occ': eom_occ if eom_total > 0 else None,
+            'eom_total': eom_total if eom_total > 0 else None,
+            'eom_pct': eom_pct if eom_total > 0 else None,
+            'diff': None,
+            'match': None,
+            'is_current': mk == current_month,
+        }
+
+        if fd and eom_total > 0:
+            row['diff'] = round(fd['percent'] - eom_pct, 2)
+            row['match'] = abs(row['diff']) < 1.0
+
+        months.append(row)
+
+    return months
 
 def get_db_exposure():
     """Get exposure per property from total_unit_occupancy_drill_through.
@@ -540,27 +759,108 @@ def _normalize_name(name):
 
 
 def _match_property(file_prop_name, db_names):
-    """Find best DB property name match for a file property name."""
+    """Match file property to DB name(s). Returns list for split properties."""
     norm_file = _normalize_name(file_prop_name)
-    if file_prop_name in db_names:
-        return file_prop_name
-    for db_name in db_names:
-        if _normalize_name(db_name) == norm_file:
-            return db_name
+    sub_matches = []
     for db_name in db_names:
         db_norm = _normalize_name(db_name)
-        if norm_file in db_norm or db_norm in norm_file:
-            return db_name
-    return None
+        if db_norm != norm_file and norm_file in db_norm:
+            sub_matches.append(db_name)
+    if sub_matches:
+        return sub_matches
+    if file_prop_name in db_names:
+        return [file_prop_name]
+    for db_name in db_names:
+        if _normalize_name(db_name) == norm_file:
+            return [db_name]
+    matches = []
+    for db_name in db_names:
+        db_norm = _normalize_name(db_name)
+        if db_norm in norm_file:
+            matches.append(db_name)
+    return matches if matches else []
 
 
 # ---------------------------------------------------------------------------
 # Main Verification Functions
 # ---------------------------------------------------------------------------
+
+def _resolve_match(db_matches):
+    """Convert list of matches to display name."""
+    if not db_matches:
+        return None
+    return ' + '.join(db_matches) if len(db_matches) > 1 else db_matches[0]
+
+
+def _combine_occ(db_occ, db_matches):
+    """Combine occupancy data from multiple DB properties."""
+    if not db_matches:
+        return None
+    if len(db_matches) == 1:
+        return db_occ.get(db_matches[0])
+    total_units = 0
+    occupied = 0
+    for m in db_matches:
+        d = db_occ.get(m)
+        if d:
+            total_units += d['total_units']
+            occupied += d['occupied_units']
+    if total_units == 0:
+        return None
+    return {
+        'total_units': total_units,
+        'occupied_units': occupied,
+        'percent': round(occupied / total_units * 100, 2),
+    }
+
+
+def _combine_exp(db_exp, db_matches):
+    """Combine exposure data from multiple DB properties."""
+    if not db_matches:
+        return None
+    if len(db_matches) == 1:
+        return db_exp.get(db_matches[0])
+    total = 0
+    vnl = 0
+    ntv = 0
+    for m in db_matches:
+        d = db_exp.get(m)
+        if d:
+            total += d['total_units']
+            vnl += d['vacant_not_leased']
+            ntv += d['ntv_not_leased']
+    if total == 0:
+        return None
+    exposed = vnl + ntv
+    return {
+        'total_units': total,
+        'vacant_not_leased': vnl,
+        'ntv_not_leased': ntv,
+        'exposed_units': exposed,
+        'exposure_pct': round(exposed / total * 100, 2),
+    }
+
+
+def _combine_kpis(db_kpis, db_matches):
+    """Combine KPI data - use simple average for rates."""
+    if not db_matches:
+        return None
+    if len(db_matches) == 1:
+        return db_kpis.get(db_matches[0])
+    vals = [db_kpis.get(m) for m in db_matches if db_kpis.get(m)]
+    if not vals:
+        return None
+    result = dict(vals[0])  # copy first
+    for key in ['avg_turn_time', 'renewal_conversion', 'exposure']:
+        numbers = [v[key] for v in vals if v.get(key) is not None]
+        result[key] = round(sum(numbers) / len(numbers), 2) if numbers else None
+    return result
+
+
 def verify_occupancy():
     """Compare occupancy from report files vs DB for all properties."""
     report_files = _list_report_files()
-    db_occ = get_db_occupancy()
+    db_occ, db_snap_date = get_db_occupancy()
     db_names = set(db_occ.keys())
     results = []
 
@@ -571,8 +871,9 @@ def verify_occupancy():
         if not file_data:
             continue
 
-        db_name = _match_property(pname, db_names)
-        db_data = db_occ.get(db_name) if db_name else None
+        db_matches = _match_property(pname, db_names)
+        db_name = _resolve_match(db_matches)
+        db_data = _combine_occ(db_occ, db_matches)
 
         row = {
             'onesite_id': oid,
@@ -593,7 +894,7 @@ def verify_occupancy():
             row['match'] = abs(row['diff']) < 1.0
         results.append(row)
 
-    return results
+    return results, db_snap_date
 
 
 def verify_exposure():
@@ -617,8 +918,9 @@ def verify_exposure():
             if occ_data:
                 total_units = occ_data.get('total')
 
-        db_name = _match_property(pname, db_names)
-        db_data = db_exp.get(db_name) if db_name else None
+        db_matches = _match_property(pname, db_names)
+        db_name = _resolve_match(db_matches)
+        db_data = _combine_exp(db_exp, db_matches)
 
         file_pct = None
         if total_units and total_units > 0:
@@ -665,8 +967,9 @@ def verify_renewal_conversion():
         if not file_data:
             continue
 
-        db_name = _match_property(pname, db_names)
-        db_data = db_kpis.get(db_name) if db_name else None
+        db_matches = _match_property(pname, db_names)
+        db_name = _resolve_match(db_matches)
+        db_data = _combine_kpis(db_kpis, db_matches)
 
         row = {
             'onesite_id': oid,
@@ -705,8 +1008,9 @@ def verify_avg_turn_time():
         if not file_data:
             continue
 
-        db_name = _match_property(pname, db_names)
-        db_data = db_kpis.get(db_name) if db_name else None
+        db_matches = _match_property(pname, db_names)
+        db_name = _resolve_match(db_matches)
+        db_data = _combine_kpis(db_kpis, db_matches)
 
         row = {
             'onesite_id': oid,

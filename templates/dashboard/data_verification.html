@@ -76,7 +76,7 @@
 <div class="verif-page">
   <div class="verif-banner">
     <h1>Data Verification</h1>
-    <p>Compare daily RealPage report files against database values for 5 key metrics. Results persist until re-run.</p>
+    <p>Compare daily RealPage report files against database values for 6 key metrics. Results persist until re-run.</p>
   </div>
 
   <button class="run-all-btn" onclick="runAll()" id="runAllBtn">Run All Verifications</button>
@@ -180,6 +180,26 @@
       <div id="content-trade-out"></div>
     </div>
   </div>
+
+  <!-- 6. DELINQUENCY -->
+  <div class="kpi-section" id="sec-delinquency">
+    <div class="kpi-header" onclick="toggleSection('delinquency')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Delinquency</span>
+        <span class="kpi-badge badge-idle" id="badge-delinquency">Not Run</span>
+        <span class="kpi-ts" id="ts-delinquency"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('delinquency')" id="btn-delinquency">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-delinquency" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-delinquency" class="kpi-summary"></div>
+      <div id="content-delinquency"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -187,19 +207,7 @@ const KPI_CONFIG = {
   'occupancy': {
     url: '/verification/occupancy/',
     storageKey: 'verif_occupancy',
-    columns: [
-      {key:'file_property', label:'Property (File)'},
-      {key:'db_property', label:'Property (DB)'},
-      {key:'file_occupied', label:'File Occ'},
-      {key:'file_vacant', label:'File Vac'},
-      {key:'file_total', label:'File Total'},
-      {key:'file_percent', label:'File %', fmt:'pct'},
-      {key:'db_occupied', label:'DB Occ'},
-      {key:'db_total', label:'DB Total'},
-      {key:'db_percent', label:'DB %', fmt:'pct'},
-      {key:'diff', label:'Diff', fmt:'diff'},
-      {key:'match', label:'Match', fmt:'match'},
-    ]
+    custom: true
   },
   'exposure': {
     url: '/verification/exposure/',
@@ -234,6 +242,11 @@ const KPI_CONFIG = {
   'trade-out': {
     url: '/verification/trade-out/',
     storageKey: 'verif_trade_out',
+    custom: true
+  },
+  'delinquency': {
+    url: '/verification/delinquency/',
+    storageKey: 'verif_delinquency',
     custom: true
   }
 };
@@ -516,6 +529,180 @@ function toggleTradeMonths(idx, btn) {
   }
 }
 
+
+
+/* --- Occupancy custom table with expandable months --- */
+function buildOccupancyTable(rows, dbSnap) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th>';
+  html += '<th>File Occ</th><th>File Vac</th><th>File Total</th><th>File %</th>';
+  html += '<th>DB Occ</th><th>DB Total</th><th>DB %</th><th>DB Snap</th>';
+  html += '<th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td>' + (r.file_occupied != null ? r.file_occupied : '--') + '</td>';
+    html += '<td>' + (r.file_vacant != null ? r.file_vacant : '--') + '</td>';
+    html += '<td>' + (r.file_total != null ? r.file_total : '--') + '</td>';
+    html += '<td>' + fmtCell(r.file_percent, 'pct') + '</td>';
+    html += '<td>' + (r.db_occupied != null ? r.db_occupied : '--') + '</td>';
+    html += '<td>' + (r.db_total != null ? r.db_total : '--') + '</td>';
+    html += '<td>' + fmtCell(r.db_percent, 'pct') + '</td>';
+    html += '<td style="font-size:.72rem;color:#64748b">' + (dbSnap || '--') + '</td>';
+    html += '<td>' + fmtCell(r.diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" data-oid="' + r.onesite_id + '" onclick="toggleOccMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row (loaded on demand)
+    html += '<tr class="renewal-months-row" id="occ-months-' + idx + '" style="display:none">';
+    html += '<td colspan="13">';
+    html += '<div class="renewal-months-wrap" id="occ-months-content-' + idx + '">';
+    html += '<div class="kpi-loading"><span class="spin"></span> Loading monthly data...</div>';
+    html += '</div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleOccMonths(idx, btn) {
+  var row = document.getElementById('occ-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+    var wrap = document.getElementById('occ-months-content-' + idx);
+    if (wrap.dataset.loaded) return;
+    var oid = btn.dataset.oid;
+    fetch('/verification/occupancy/months/?onesite_id=' + encodeURIComponent(oid))
+      .then(function(resp) { return resp.json(); })
+      .then(function(data) {
+        wrap.dataset.loaded = '1';
+        if (!data.months || !data.months.length) {
+          wrap.innerHTML = '<p style="color:#64748b;text-align:center">No monthly data found</p>';
+          return;
+        }
+        var html = '<table class="renewal-months-table"><thead><tr>';
+        html += '<th>Month</th><th>File Occ</th><th>File Vac</th><th>File Total</th><th>File %</th>';
+        html += '<th>DB Occ</th><th>DB Total</th><th>DB %</th>';
+        html += '<th>Diff</th><th>Match</th>';
+        html += '</tr></thead><tbody>';
+        data.months.forEach(function(m) {
+          var rowCls = m.is_current ? ' class="month-current"' : '';
+          html += '<tr' + rowCls + '>';
+          html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+          html += '<td>' + (m.file_occ != null ? m.file_occ : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_vacant != null ? m.file_vacant : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_total != null ? m.file_total : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_pct != null ? fmtCell(m.file_pct, 'pct') : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_occ != null ? m.eom_occ : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_total != null ? m.eom_total : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_pct != null ? fmtCell(m.eom_pct, 'pct') : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+          html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+        wrap.innerHTML = html;
+      })
+      .catch(function(e) {
+        wrap.innerHTML = '<div class="kpi-error">Failed to load months: ' + e.message + '</div>';
+      });
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Delinquency custom table --- */
+function buildDelinquencyTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>ID</th><th>Property (File)</th><th>Property (DB)</th><th>Month</th><th>File As-Of</th><th>DB As-Of</th>';
+  html += '<th>File Delinquent</th><th>File Prepaid</th><th>File Net</th><th>Units w/ Deli</th>';
+  html += '<th>DB Delinquent</th><th>DB Prepaid</th><th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + r.onesite_id + '</td>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + (r.current_as_of || '--') + '</td>';
+    html += '<td>' + (r.db_as_of || '--') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_delinquent, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_prepaid, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_net, 'dollar') + '</td>';
+    html += '<td>' + r.current_units_delinquent + '</td>';
+    html += '<td>' + fmtCell(r.current_db_delinquent, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_prepaid, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" data-oid="' + r.onesite_id + '" onclick="toggleDeliMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row (loaded on demand)
+    html += '<tr class="renewal-months-row" id="deli-months-' + idx + '" style="display:none">';
+    html += '<td colspan="15">';
+    html += '<div class="renewal-months-wrap" id="deli-months-content-' + idx + '">';
+    html += '<div class="kpi-loading"><span class="spin"></span> Loading month-end data...</div>';
+    html += '</div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleDeliMonths(idx, btn) {
+  var row = document.getElementById('deli-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+    // Lazy-load month data if not already loaded
+    var wrap = document.getElementById('deli-months-content-' + idx);
+    if (wrap.dataset.loaded) return;
+    var oid = btn.dataset.oid;
+    fetch('/verification/delinquency/months/?onesite_id=' + encodeURIComponent(oid))
+      .then(function(resp) { return resp.json(); })
+      .then(function(data) {
+        wrap.dataset.loaded = '1';
+        if (!data.months || !data.months.length) {
+          wrap.innerHTML = '<p style="color:#64748b;text-align:center">No month-end data found</p>';
+          return;
+        }
+        var html = '<table class="renewal-months-table"><thead><tr>';
+        html += '<th>Month</th><th>File Delinquent</th><th>File Prepaid</th>';
+        html += '<th>DB Deli %</th><th>DB Deli $</th><th>Diff</th><th>Match</th>';
+        html += '</tr></thead><tbody>';
+        data.months.forEach(function(m) {
+          var rowCls = m.is_current ? ' class="month-current"' : '';
+          html += '<tr' + rowCls + '>';
+          html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+          html += '<td>' + fmtCell(m.file_total_delinquent, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.file_total_prepaid, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.db_delinquency_pct, 'pct') + '</td>';
+          html += '<td>' + fmtCell(m.db_delinquency_amt, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+          html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+        wrap.innerHTML = html;
+      })
+      .catch(function(e) {
+        wrap.innerHTML = '<div class="kpi-error">Failed to load months: ' + e.message + '</div>';
+      });
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
 function buildSummary(summary) {
   if (!summary) return '';
   var html = '';
@@ -568,6 +755,10 @@ function renderResult(id, data, ts) {
   if (data.status === 'error') {
     contentEl.innerHTML = '<div class="kpi-error">' + (data.message || 'Unknown error') + '</div>';
     summaryEl.innerHTML = '';
+  } else if (cfg.custom && id === 'occupancy') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildOccupancyTable(data.rows, data.db_snapshot_date);
+    updateBadge(id, data);
   } else if (cfg.custom && id === 'renewal') {
     summaryEl.innerHTML = buildSummary(data.summary);
     contentEl.innerHTML = buildRenewalTable(data.rows);
@@ -579,6 +770,10 @@ function renderResult(id, data, ts) {
   } else if (cfg.custom && id === 'trade-out') {
     summaryEl.innerHTML = buildSummary(data.summary);
     contentEl.innerHTML = buildTradeOutTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'delinquency') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildDelinquencyTable(data.rows);
     updateBadge(id, data);
   } else {
     summaryEl.innerHTML = buildSummary(data.summary);
