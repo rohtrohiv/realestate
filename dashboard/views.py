@@ -13,8 +13,8 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.db import connection
-from django.db.models import Max, Sum, Avg, Count, Q, F, DateField, Case, When, ExpressionWrapper, FloatField
-from django.db.models.functions import Coalesce, TruncMonth, ExtractYear, ExtractMonth, Greatest, Least
+from django.db.models import Max, Sum, Avg, Count, Q
+from django.db.models.functions import ExtractYear, ExtractMonth
 from django.urls import reverse
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
@@ -333,7 +333,6 @@ def financial_reporting(request):
 	from dashboard.models import FinanceDrillThrough, PropertyMaster
 	from datetime import datetime, date
 	from django.core.serializers.json import DjangoJSONEncoder
-	from dateutil.relativedelta import relativedelta
 	import calendar
 	import json
 
@@ -1039,10 +1038,10 @@ def advanced_analytics(request):
 					'property_managers': property_managers
 				}, timeout=cache_ttl)
 		
-	except Exception as e:
+	except Exception:
 		# Fallback to empty lists if database query fails
 		properties = []
-		investors = []  
+		investors = []
 		managers = []
 		investor_properties = {}
 		investor_managers = {}
@@ -2743,6 +2742,7 @@ def _prepare_total_unit_drill_query(request):
 		or _find_column_by_keywords(columns, ['community'])
 	)
 	community_col = _find_column_by_keywords(columns, ['community'])
+	investor_col = _find_exact_column(columns, 'investor') or _find_column_by_keywords(columns, ['investor'])
 	filter_options = _fetch_total_unit_filter_options(
 		columns,
 		property_number_col=property_number_col,
@@ -4952,7 +4952,6 @@ def _fetch_occupancy_summary(filter_clauses, filter_params, columns):
 
 	# Find relevant columns
 	condition_col = _find_column_by_keywords(columns, ['unit', 'condition', 'status'])
-	status_col = _find_column_by_keywords(columns, ['status'])
 	turn_time_col = _find_column_by_keywords(columns, ['turn', 'time'])
 	days_vacant_col = _find_column_by_keywords(columns, ['days', 'until', 'vacant'])
 	date_available_col = _find_column_by_keywords(columns, ['date', 'available', 'unit'])
@@ -5948,9 +5947,8 @@ def move_out_reasons_drillthrough(request):
 	Defaults to showing the latest month of move-out data if no dates are specified.
 	"""
 	from django.db import connection
-	from datetime import datetime, date
+	from datetime import datetime
 	from decimal import Decimal
-	from dateutil.relativedelta import relativedelta
 
 	_apply_sso_context({}, request)
 
@@ -6073,7 +6071,6 @@ def move_out_reasons_drillthrough(request):
 			regional_managers = [row[0] for row in cursor.fetchall()]
 		except Exception:
 			regional_managers = []
-		investors = []
 
 		# Count for pagination
 		try:
@@ -6504,8 +6501,6 @@ def move_out_reasons_drillthrough_export(request):
 		placeholders = ','.join(['%s'] * len(allowed_names))
 		rls_condition_parts.append(f"TRIM(property_name)::text IN ({placeholders})")
 		rls_params.extend(allowed_names)
-	rls_combined_clause = '(' + ' OR '.join(rls_condition_parts) + ')' if rls_condition_parts else ''
-	no_property_access = rls_active and not (allowed_numbers or allowed_names)
 
 	# Read filters from request (same as the drill view)
 	community = request.GET.get('community', '')
@@ -7176,11 +7171,6 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 		py_agg   = _run_trend_agg(trend_orm, py_year,  py_month)
 
 		# Exposure from the monthly KPIs table (has its own `exposure` field)
-		curr_exp = (
-			OlympusLeaseKpisTrendMonthly.objects
-			.filter(**kpi_orm, enddateofmonth__year=ref_year, enddateofmonth__month=ref_month)
-			.aggregate(v=Avg('exposure'))
-		)['v']
 		py_exp = (
 			OlympusLeaseKpisTrendMonthly.objects
 			.filter(**kpi_orm, enddateofmonth__year=py_year, enddateofmonth__month=py_month)
@@ -7732,7 +7722,7 @@ def exposure_drillthrough_export(request):
 # ============================================================================
 
 DELINQUENCY_DRILL_VIEW = 'web_ai.delinquency_drill_through'
-DELINQUENCY_DRILL_PAGE_SIZE = 500
+DELINQUENCY_DRILL_PAGE_SIZE = 200
 
 DELINQUENCY_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
@@ -8741,7 +8731,7 @@ def _fetch_delinquency_trend(columns, filter_clauses, filter_params):
 
 def _build_delinquency_drill_context(request):
 	"""Build complete context for delinquency drill-through view."""
-	from concurrent.futures import ThreadPoolExecutor, as_completed
+	from concurrent.futures import ThreadPoolExecutor
 	import time as _t
 	_timings = {}
 	_t0 = _t.time()
@@ -8878,8 +8868,189 @@ def _build_delinquency_drill_context(request):
 				print('Delinquency drill-through data query failed:', exc)
 		return result
 
-	def _task_trend():
-		return _fetch_delinquency_trend(columns, filter_clauses, filter_params)
+	def _task_chart_data():
+		try:
+			_date_col = (
+				_find_exact_column(columns, 'delinquent_as_of_date')
+				or _find_exact_column(columns, 'delinquent_as_of')
+				or _find_exact_column(columns, 'fiscal_as_of_month_year')
+				or _find_column_by_keywords(columns, ['delinquent', 'as', 'of'])
+				or _find_column_by_keywords(columns, ['fiscal', 'as', 'of'])
+			)
+			_total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
+			_trend = {'labels': [], 'values': []}
+			if _date_col and _total_col:
+				_amt_as_of_col = _find_exact_column(columns, 'total_delinquent_as_of_date')
+				_trend_clauses = []
+				_trend_params = []
+				_param_idx = 0
+				for clause in filter_clauses:
+					_ph_count = clause.count('%s')
+					_params_slice = filter_params[_param_idx:_param_idx + _ph_count]
+					_param_idx += _ph_count
+					if 'fiscal as of month year' in clause.lower() or 'date_trunc(' in clause.lower():
+						continue
+					_trend_clauses.append(clause)
+					_trend_params.extend(_params_slice)
+				_today = datetime.now().date()
+				_month_start = date(_today.year, _today.month, 1)
+				_trend_clauses.append(f"DATE_TRUNC('month', {_quote_ident(_date_col)})::date < %s")
+				_trend_params.append(_month_start)
+				_trend_where = f" WHERE {_quote_ident(_date_col)} IS NOT NULL"
+				if _trend_clauses:
+					_trend_where += ' AND ' + ' AND '.join(_trend_clauses)
+				_pick_col = _amt_as_of_col or _total_col
+				_trend_sql = (
+					"SELECT month_start, SUM(total_sum) AS total_sum FROM ("
+					f" SELECT DISTINCT ON (property_name, DATE_TRUNC('month', {_quote_ident(_date_col)})::date)"
+					f" property_name, DATE_TRUNC('month', {_quote_ident(_date_col)})::date AS month_start,"
+					f" (NULLIF(REGEXP_REPLACE({_quote_ident(_pick_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric AS total_sum"
+					f" FROM {DELINQUENCY_DRILL_VIEW}{_trend_where}"
+					f" ORDER BY property_name, month_start DESC) s"
+					" GROUP BY month_start ORDER BY month_start DESC LIMIT 6"
+				)
+				try:
+					with connection.cursor() as cur:
+						cur.execute(_trend_sql, _trend_params)
+						for r in reversed(cur.fetchall()):
+							m = r[0]
+							_trend['labels'].append(m.strftime('%b-%Y') if hasattr(m, 'strftime') else str(m))
+							_trend['values'].append(float(r[1] or 0))
+				except Exception as exc:
+					print('Delinquency trend query failed:', exc)
+			_days_0_30_col = _find_exact_column(columns, '0-30 Days')
+			_days_30_60_col = _find_exact_column(columns, '30-60 Days')
+			_days_60_90_col = _find_exact_column(columns, '60-90 Days')
+			_amt_as_of_col2 = _find_exact_column(columns, 'total_delinquent_as_of_date')
+			_aged = {'labels': [], 'values': [], 'total': 0, 'month': ''}
+			if _date_col and _amt_as_of_col2 and _days_0_30_col and _days_30_60_col and _days_60_90_col:
+				_where_clause = ''
+				if filter_clauses:
+					_where_clause = ' AND ' + ' AND '.join(filter_clauses)
+				_tc = _find_exact_column(columns, 'total_delinquent') or _find_exact_column(columns, 'total_delinquent_as_of_date')
+				_total_expr = f"(NULLIF(REGEXP_REPLACE({_quote_ident(_tc)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric" if _tc else '0'
+				_aged_sql = (
+					"SELECT"
+					f" MAX(DATE_TRUNC('month', {_quote_ident(_date_col)})::date) AS month_start,"
+					f" SUM({_total_expr}) AS total_delinquent,"
+					f" SUM((NULLIF(REGEXP_REPLACE({_quote_ident(_days_0_30_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_0_30,"
+					f" SUM((NULLIF(REGEXP_REPLACE({_quote_ident(_days_30_60_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_30_60,"
+					f" SUM((NULLIF(REGEXP_REPLACE({_quote_ident(_days_60_90_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_60_90"
+					f" FROM {DELINQUENCY_DRILL_VIEW}"
+					f" WHERE {_quote_ident(_date_col)} IS NOT NULL{_where_clause}"
+				)
+				try:
+					with connection.cursor() as cur:
+						cur.execute(_aged_sql, list(filter_params))
+						_aged_row = cur.fetchone()
+						if _aged_row:
+							_ms, _td, _d0, _d30, _d60 = _aged_row
+							_aged['month'] = (
+								_ms.strftime('%b-%Y') if hasattr(_ms, 'strftime') else str(_ms)
+							) if _ms else (
+								active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or 'Latest'
+							)
+							_aged['total'] = float(_td or 0)
+							_aged['labels'] = ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days']
+							_aged['values'] = [float(_td or 0), float(_d0 or 0), float(_d30 or 0), float(_d60 or 0)]
+				except Exception as exc:
+					print('Delinquency aged receivables query failed:', exc)
+			else:
+				_aged = {
+					'labels': ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days'],
+					'values': [
+						float(summary.get('total_delinquent') or 0),
+						float(summary.get('days_0_30') or 0),
+						float(summary.get('days_30_60') or 0),
+						float(summary.get('days_60_90') or 0),
+					],
+					'total': float(summary.get('total_delinquent') or 0),
+					'month': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or '',
+				}
+			return json.dumps({
+				'trend': _trend,
+				'aged': _aged,
+				'label': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or '',
+			})
+		except Exception:
+			return json.dumps({'trend': {'labels': [], 'values': []}, 'aged': {'labels': [], 'values': [], 'total': 0}, 'label': ''})
+
+	def _task_leaderboard():
+		try:
+			return _fetch_delinquency_leaderboard(filter_clauses, filter_params, columns)
+		except Exception:
+			return json.dumps({'by_property': [], 'by_state': [], 'by_manager': []})
+
+	def _task_prepaid_leaderboard():
+		try:
+			return _fetch_prepaid_leaderboard(filter_clauses, filter_params, columns)
+		except Exception:
+			return json.dumps({'by_property': [], 'by_state': [], 'by_manager': []})
+
+	def _task_unit_count():
+		try:
+			_uc_sql = (
+				"SELECT COUNT(*) FROM web_ai.total_unit_occupancy_drill_through"
+				" WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			)
+			_uc_params = []
+			if rls_active and allowed_names_info:
+				_uc_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+				_uc_params.extend(allowed_names_info)
+			elif rls_active and not allowed_names_info:
+				return 0
+			with connection.cursor() as cur:
+				cur.execute(_uc_sql, _uc_params)
+				return cur.fetchone()[0] or 0
+		except Exception as _uc_ex:
+			print('Delinquency unit count failed:', _uc_ex)
+			return 0
+
+	def _task_property_list():
+		try:
+			_pn_col = _find_column_by_keywords(columns, ['property', 'name'])
+			if not _pn_col:
+				return []
+			_pn_ident = _quote_ident(_pn_col)
+			_pl_sql = (
+				f"SELECT DISTINCT {_pn_ident} FROM {DELINQUENCY_DRILL_VIEW}"
+				f" WHERE {_pn_ident} IS NOT NULL AND TRIM({_pn_ident}::text) <> ''"
+			)
+			if filter_clauses:
+				_pl_sql += ' AND ' + ' AND '.join(filter_clauses)
+			_pl_sql += f" ORDER BY {_pn_ident}"
+			with connection.cursor() as cur:
+				cur.execute(_pl_sql, filter_params)
+				return [r[0] for r in cur.fetchall()]
+		except Exception:
+			return []
+
+	def _task_snapshot_dates():
+		try:
+			_ds_col = (
+				_find_exact_column(columns, 'delinquent_as_of_date')
+				or _find_exact_column(columns, 'delinquent_as_of')
+			)
+			if not _ds_col:
+				return '[]'
+			_sd_clauses = [c for c in filter_clauses if f'{_quote_ident(_ds_col)}::date = %s' not in c]
+			_sd_params_skip = len(filter_clauses) - len(_sd_clauses)
+			_sd_params = list(filter_params)
+			if active_filters.get('snapshot_date') and _sd_params_skip > 0:
+				_snap_val = datetime.strptime(active_filters['snapshot_date'], '%Y-%m-%d').date()
+				for _ri in range(len(_sd_params) - 1, -1, -1):
+					if _sd_params[_ri] == _snap_val:
+						_sd_params.pop(_ri)
+						break
+			_sd_where = ' WHERE ' + ' AND '.join(_sd_clauses) if _sd_clauses else ''
+			_sd_sql = f"SELECT DISTINCT {_quote_ident(_ds_col)}::date AS d FROM {DELINQUENCY_DRILL_VIEW}{_sd_where} ORDER BY d DESC"
+			with connection.cursor() as cur:
+				cur.execute(_sd_sql, _sd_params)
+				_sd_rows = cur.fetchall()
+			return json.dumps([r[0].strftime('%Y-%m-%d') for r in _sd_rows if r[0]])
+		except Exception as _sd_ex:
+			print('Snapshot dates query failed:', _sd_ex)
+			return '[]'
 
 	def _task_portfolio_stats():
 		del_num_properties = 0
@@ -8921,14 +9092,18 @@ def _build_delinquency_drill_context(request):
 			traceback.print_exc()
 			return {'yoy': {}, 'health': {}}
 
-	with ThreadPoolExecutor(max_workers=4) as pool:
+	with ThreadPoolExecutor(max_workers=9) as pool:
 		fut_data = pool.submit(_run_in_thread, _task_data_query)
-		fut_trend = pool.submit(_run_in_thread, _task_trend)
 		fut_portfolio = pool.submit(_run_in_thread, _task_portfolio_stats)
 		fut_yoy = pool.submit(_run_in_thread, _task_yoy)
+		fut_chart = pool.submit(_run_in_thread, _task_chart_data)
+		fut_leaderboard = pool.submit(_run_in_thread, _task_leaderboard)
+		fut_prepaid_lb = pool.submit(_run_in_thread, _task_prepaid_leaderboard)
+		fut_unit_count = pool.submit(_run_in_thread, _task_unit_count)
+		fut_property_list = pool.submit(_run_in_thread, _task_property_list)
+		fut_snapshot_dates = pool.submit(_run_in_thread, _task_snapshot_dates)
 
 	result = fut_data.result()
-	trend = fut_trend.result()
 	portfolio = fut_portfolio.result()
 	_timings['parallel_all'] = _t.time() - _t_parallel
 
@@ -8965,24 +9140,7 @@ def _build_delinquency_drill_context(request):
 				'healthy' if _tp_yoy['up'] else ('watch' if _tp_yoy['pct'] < 5 else 'alert')
 			)
 
-	# Build aged receivables chart from summary data (no extra query needed)
-	aged = {
-		'labels': ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days'],
-		'values': [
-			float(summary.get('total_delinquent') or 0),
-			float(summary.get('days_0_30') or 0),
-			float(summary.get('days_30_60') or 0),
-			float(summary.get('days_60_90') or 0),
-		],
-		'total': float(summary.get('total_delinquent') or 0),
-		'month': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or ''
-	}
-	chart_payload = {
-		'trend': trend,
-		'aged': aged,
-		'label': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or ''
-	}
-	chart_data = json.dumps(chart_payload)
+	chart_data = fut_chart.result()
 
 	# Unpack portfolio stats
 	del_num_properties = portfolio['num_properties']
@@ -9249,161 +9407,10 @@ def _build_delinquency_drill_context(request):
 			'multi': is_multi,
 		})
 
-	# Build chart data: delinquency trend (monthly) and aged receivables breakdown
-	try:
-		# Find suitable date and amount columns. Prefer the actual
-		# `delinquent_as_of_date` (represents when the receivable is
-		# delinquent) so the trend reflects delinquent-as-of totals rather
-		# than fiscal-assigned months which can inflate sums.
-		date_col = (
-			_find_exact_column(columns, 'delinquent_as_of_date')
-			or _find_exact_column(columns, 'delinquent_as_of')
-			or _find_exact_column(columns, 'fiscal_as_of_month_year')
-			or _find_column_by_keywords(columns, ['delinquent', 'as', 'of'])
-			or _find_column_by_keywords(columns, ['fiscal', 'as', 'of'])
-		)
-		total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
-		# Build trend SQL: sum total_delinquent by month, respecting active filters
-		trend = {'labels': [], 'values': []}
-		if date_col and total_col:
-			# The underlying materialized view can contain repeated rows per
-			# property-month; to avoid inflated totals, first reduce to one row
-			# per property+month using the view's scorecard column
-			# `total_delinquent_as_of_date` when present, then aggregate. For the
-			# trend we honour property/region filters but ignore the selected
-			# fiscal month so that the chart always shows the latest six months.
-			amt_as_of_col = _find_exact_column(columns, 'total_delinquent_as_of_date')
-			trend_clauses = []
-			trend_params = []
-			param_idx = 0
-			for clause in filter_clauses:
-				placeholder_count = clause.count('%s')
-				params_slice = filter_params[param_idx:param_idx + placeholder_count]
-				param_idx += placeholder_count
-				clause_lower = clause.lower()
-				if 'fiscal as of month year' in clause_lower or 'date_trunc(' in clause_lower:
-					continue
-				trend_clauses.append(clause)
-				trend_params.extend(params_slice)
-			current_today = datetime.now().date()
-			current_month_start = date(current_today.year, current_today.month, 1)
-			trend_clauses.append(f"DATE_TRUNC('month', {_quote_ident(date_col)})::date < %s")
-			trend_params.append(current_month_start)
-			trend_where = f" WHERE {_quote_ident(date_col)} IS NOT NULL"
-			if trend_clauses:
-				trend_where += ' AND ' + ' AND '.join(trend_clauses)
-			if amt_as_of_col:
-				trend_sql = (
-					"SELECT month_start, SUM(total_sum) AS total_sum FROM ("
-					f" SELECT DISTINCT ON (property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date) "
-					f" property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date AS month_start, "
-					f" (NULLIF(REGEXP_REPLACE({_quote_ident(amt_as_of_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric AS total_sum "
-					f" FROM {DELINQUENCY_DRILL_VIEW}{trend_where} "
-					f" ORDER BY property_name, month_start DESC) s "
-					f"GROUP BY month_start ORDER BY month_start DESC LIMIT 6")
-			else:
-				trend_sql = (
-					"SELECT month_start, SUM(total_sum) AS total_sum FROM ("
-					f" SELECT DISTINCT ON (property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date) "
-					f" property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date AS month_start, "
-					f" (NULLIF(REGEXP_REPLACE({_quote_ident(total_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric AS total_sum "
-					f" FROM {DELINQUENCY_DRILL_VIEW}{trend_where} "
-					f" ORDER BY property_name, month_start DESC) s "
-					f"GROUP BY month_start ORDER BY month_start DESC LIMIT 6")
-			try:
-				with connection.cursor() as cur:
-					cur.execute(trend_sql, trend_params)
-					trend_rows = cur.fetchall()
-					# trend_rows are newest-first; reverse for chronological order
-					trend_rows = list(trend_rows)[::-1]
-					for r in trend_rows:
-						m = r[0]
-						val = r[1] or 0
-						trend['labels'].append(m.strftime('%b-%Y') if hasattr(m, 'strftime') else str(m))
-						trend['values'].append(float(val))
-			except Exception as exc:
-				print('Delinquency trend query failed:', exc)
-		# Aged receivables: dedupe by property and use filtered data
-		# Find bucket columns - use exact names with spaces as they appear in the view
-		days_0_30_col = _find_exact_column(columns, '0-30 Days')
-		days_30_60_col = _find_exact_column(columns, '30-60 Days')
-		days_60_90_col = _find_exact_column(columns, '60-90 Days')
-		amt_as_of_col = _find_exact_column(columns, 'total_delinquent_as_of_date')
-		
-		aged = {'labels': [], 'values': [], 'total': 0, 'month': ''}
-		if date_col and amt_as_of_col and days_0_30_col and days_30_60_col and days_60_90_col:
-			# Build deduped aged query for the filtered data
-			where_clause = ''
-			if filter_clauses:
-				where_clause = ' AND ' + ' AND '.join(filter_clauses)
-			total_col = _find_exact_column(columns, 'total_delinquent') or _find_exact_column(columns, 'total_delinquent_as_of_date')
-			total_expr = f"(NULLIF(REGEXP_REPLACE({_quote_ident(total_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric" if total_col else '0'
-			aged_sql = (
-				"SELECT "
-				f"  MAX(DATE_TRUNC('month', {_quote_ident(date_col)})::date) AS month_start, "
-				f"  SUM({total_expr}) AS total_delinquent, "
-				f"  SUM((NULLIF(REGEXP_REPLACE({_quote_ident(days_0_30_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_0_30, "
-				f"  SUM((NULLIF(REGEXP_REPLACE({_quote_ident(days_30_60_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_30_60, "
-				f"  SUM((NULLIF(REGEXP_REPLACE({_quote_ident(days_60_90_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric) AS days_60_90 "
-				f"FROM {DELINQUENCY_DRILL_VIEW} "
-				f"WHERE {_quote_ident(date_col)} IS NOT NULL{where_clause}"
-			)
-			try:
-				with connection.cursor() as cur:
-					cur.execute(aged_sql, filter_params)
-					aged_row = cur.fetchone()
-					if aged_row:
-						month_start, total_del, d_0_30, d_30_60, d_60_90 = aged_row
-						aged['month'] = (
-							month_start.strftime('%b-%Y') if hasattr(month_start, 'strftime') else str(month_start)
-						) if month_start else (
-							active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or 'Latest'
-						)
-						aged['total'] = float(total_del or 0)
-						aged['labels'] = ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days']
-						aged['values'] = [
-							float(total_del or 0),
-							float(d_0_30 or 0),
-							float(d_30_60 or 0),
-							float(d_60_90 or 0)
-						]
-			except Exception as exc:
-				print('Delinquency aged receivables query failed:', exc)
-				import traceback
-				traceback.print_exc()
-		else:
-			# Fallback to summary if columns not found
-			aged = {
-				'labels': ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days'],
-				'values': [
-					float(summary.get('total_delinquent') or 0),
-					float(summary.get('days_0_30') or 0),
-					float(summary.get('days_30_60') or 0),
-					float(summary.get('days_60_90') or 0),
-				],
-				'total': float(summary.get('total_delinquent') or 0),
-				'month': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or ''
-			}
-		chart_payload = {
-			'trend': trend,
-			'aged': aged,
-			'label': active_filters.get('fiscal_as_of_month_year') or summary.get('delinquency_as_of') or ''
-		}
-		chart_data = json.dumps(chart_payload)
-	except Exception:
-		chart_data = json.dumps({'trend': {'labels': [], 'values': []}, 'aged': {'labels': [], 'values': [], 'total': 0}, 'label': ''})
+	chart_data = fut_chart.result()
 
-	# Build leaderboard data (by property, state, regional manager)
-	try:
-		leaderboard_data = _fetch_delinquency_leaderboard(filter_clauses, filter_params, columns)
-	except Exception:
-		leaderboard_data = json.dumps({'by_property': [], 'by_state': [], 'by_manager': []})
-
-	# Build prepaid leaderboard data
-	try:
-		prepaid_leaderboard_data = _fetch_prepaid_leaderboard(filter_clauses, filter_params, columns)
-	except Exception:
-		prepaid_leaderboard_data = json.dumps({'by_property': [], 'by_state': [], 'by_manager': []})
+	leaderboard_data = fut_leaderboard.result()
+	prepaid_leaderboard_data = fut_prepaid_lb.result()
 
 	# --- Subtitle: period display from fiscal filter ---
 	_del_fiscal = active_filters.get('fiscal_as_of_month_year', '')
@@ -9418,82 +9425,20 @@ def _build_delinquency_drill_context(request):
 			del_period_display = _del_fiscal
 
 	# --- Subtitle: unit count from total_unit_occupancy_drill_through (matches dashboard) ---
-	# This view only has property_name (no property_number), so RLS uses property_name only.
-	del_num_properties = 0
-	del_unit_count = 0
-	try:
-		_del_unit_sql = (
-			"SELECT COUNT(*) FROM web_ai.total_unit_occupancy_drill_through"
-			" WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
-		)
-		_del_unit_params = []
-		if rls_active and allowed_names_info:
-			_del_unit_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-			_del_unit_params.extend(allowed_names_info)
-		elif rls_active and not allowed_names_info:
-			_del_unit_sql += ' AND 1=0'
-		with connection.cursor() as cur:
-			cur.execute(_del_unit_sql, _del_unit_params)
-			del_unit_count = cur.fetchone()[0] or 0
-	except Exception as _del_pe:
-		print('Delinquency unit count failed:', _del_pe)
+	del_unit_count = fut_unit_count.result()
 	summary['unit_count'] = del_unit_count
 	_timings['total'] = _t.time() - _t0
 	print(f"\n=== DELINQUENCY DRILLTHROUGH TIMINGS ===")
 	for k, v in _timings.items():
 		print(f"  {k}: {v:.2f}s")
-	print(f"========================================\n")
+	print("========================================\n")
 
 	# --- Property list for modal ---
-	property_list = []
-	total_properties = 0
-	try:
-		prop_name_col = _find_column_by_keywords(columns, ['property', 'name'])
-		if prop_name_col:
-			pn_ident = _quote_ident(prop_name_col)
-			plist_sql = (
-				f"SELECT DISTINCT {pn_ident} FROM {DELINQUENCY_DRILL_VIEW}"
-				f" WHERE {pn_ident} IS NOT NULL AND TRIM({pn_ident}::text) <> ''"
-			)
-			if filter_clauses:
-				plist_sql += ' AND ' + ' AND '.join(filter_clauses)
-			plist_sql += f" ORDER BY {pn_ident}"
-			with connection.cursor() as cur:
-				cur.execute(plist_sql, filter_params)
-				property_list = [r[0] for r in cur.fetchall()]
-			total_properties = len(property_list)
-	except Exception:
-		property_list = []
-		total_properties = 0
+	property_list = fut_property_list.result()
+	total_properties = len(property_list)
 
 	# Fetch available daily snapshot dates for the selected fiscal month
-	_snapshot_dates_json = '[]'
-	try:
-		ds_col = (
-			_find_exact_column(columns, 'delinquent_as_of_date')
-			or _find_exact_column(columns, 'delinquent_as_of')
-		)
-		if ds_col:
-			# Build filter clauses WITHOUT the snapshot_date filter itself
-			_sd_clauses = [c for c in filter_clauses if f'{_quote_ident(ds_col)}::date = %s' not in c]
-			_sd_params_skip = len(filter_clauses) - len(_sd_clauses)
-			_sd_params = list(filter_params)
-			# If we added a snapshot_date param, it's the last one before any after it
-			if active_filters.get('snapshot_date') and _sd_params_skip > 0:
-				# Find and remove the snapshot_date param
-				_snap_val = datetime.strptime(active_filters['snapshot_date'], '%Y-%m-%d').date()
-				for _ri in range(len(_sd_params) - 1, -1, -1):
-					if _sd_params[_ri] == _snap_val:
-						_sd_params.pop(_ri)
-						break
-			_sd_where = ' WHERE ' + ' AND '.join(_sd_clauses) if _sd_clauses else ''
-			_sd_sql = f"SELECT DISTINCT {_quote_ident(ds_col)}::date AS d FROM {DELINQUENCY_DRILL_VIEW}{_sd_where} ORDER BY d DESC"
-			with connection.cursor() as cur:
-				cur.execute(_sd_sql, _sd_params)
-				_sd_rows = cur.fetchall()
-			_snapshot_dates_json = json.dumps([r[0].strftime('%Y-%m-%d') for r in _sd_rows if r[0]])
-	except Exception as _sd_ex:
-		print('Snapshot dates query failed:', _sd_ex)
+	_snapshot_dates_json = fut_snapshot_dates.result()
 
 	return {
 		'table_columns': display_columns,
@@ -9596,7 +9541,36 @@ def delinquency_drillthrough_export(request):
 		print('Delinquency drill-through export failed:', exc)
 		return HttpResponse('Failed to export data.', status=500)
 
+	fmt = request.GET.get('format', 'csv').lower()
 	timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+
+	if fmt == 'xlsx':
+		import openpyxl
+		from openpyxl.styles import Font, PatternFill, Alignment as XLAlign
+		wb = openpyxl.Workbook()
+		ws = wb.active
+		ws.title = 'Delinquency'
+		ws.append([col['label'] for col in display_columns])
+		hdr_fill = PatternFill(start_color='0D766E', end_color='0D766E', fill_type='solid')
+		hdr_font = Font(bold=True, color='FFFFFF')
+		for cell in ws[1]:
+			cell.fill = hdr_fill
+			cell.font = hdr_font
+			cell.alignment = XLAlign(horizontal='center')
+		for raw in rows:
+			row_dict = dict(zip(alias_order, raw))
+			ws.append([_format_delinquency_value(alias, row_dict.get(alias)) for alias in alias_order])
+		for col in ws.columns:
+			max_len = max((len(str(cell.value or '')) for cell in col), default=10)
+			ws.column_dimensions[col[0].column_letter].width = min(max_len + 2, 40)
+		filename = f"delinquency_drillthrough_{timestamp}.xlsx"
+		response = HttpResponse(
+			content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		)
+		response['Content-Disposition'] = f'attachment; filename="{filename}"'
+		wb.save(response)
+		return response
+
 	filename = f"delinquency_drillthrough_{timestamp}.csv"
 	response = HttpResponse(content_type='text/csv')
 	response['Content-Disposition'] = f'attachment; filename="{filename}"'
@@ -11044,7 +11018,6 @@ def _fetch_avg_turn_time_summary(filter_clauses, filter_params, columns, dedup_s
 		unit_col_exact = _find_exact_column(columns, 'unit')
 		unit_col_kw = _find_column_by_keywords(columns, ['unit'])
 		unit_col = unit_col_exact or unit_col_kw
-		prop_col = _find_exact_column(columns, 'property_name') or _find_column_by_keywords(columns, ['property', 'name'])
 		investor_col = _find_column_by_keywords(columns, ['investor'])
 		if one_site_col:
 			apt_sql = f'SELECT COUNT(DISTINCT {_quote_ident(one_site_col)}) FROM {AVG_TURN_TIME_DRILL_VIEW}'
@@ -11998,7 +11971,6 @@ def _vacancy_status_badge(status):
 def _build_vacancy_cost_drill_context(request):
 	"""Build context for vacancy cost drill-through — currently vacant units."""
 	import json
-	from datetime import date as _date
 
 	columns = _get_avg_turn_time_drill_columns()
 	if not columns:
@@ -12657,19 +12629,19 @@ def trade_out_drillthrough_view(request):
 	params = []
 
 	if community_list:
-		clause_parts = [f'community ILIKE %s' for _ in community_list]
+		clause_parts = ['community ILIKE %s' for _ in community_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in community_list])
 	if regional_vp_list:
-		clause_parts = [f'"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
+		clause_parts = ['"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in regional_vp_list])
 	if regional_manager_list:
-		clause_parts = [f'regional_area_manager ILIKE %s' for _ in regional_manager_list]
+		clause_parts = ['regional_area_manager ILIKE %s' for _ in regional_manager_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in regional_manager_list])
 	if investor_list:
-		clause_parts = [f'investor ILIKE %s' for _ in investor_list]
+		clause_parts = ['investor ILIKE %s' for _ in investor_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in investor_list])
 	
@@ -12865,19 +12837,19 @@ def trade_out_drillthrough_view(request):
 			# Build prior-year WHERE (same non-date filters, prior-year dates)
 			_py_wc, _py_p = [], []
 			if community_list:
-				_cl = [f'community ILIKE %s' for _ in community_list]
+				_cl = ['community ILIKE %s' for _ in community_list]
 				_py_wc.append('(' + ' OR '.join(_cl) + ')')
 				_py_p.extend([f'%{v}%' for v in community_list])
 			if regional_vp_list:
-				_cl = [f'"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
+				_cl = ['"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
 				_py_wc.append('(' + ' OR '.join(_cl) + ')')
 				_py_p.extend([f'%{v}%' for v in regional_vp_list])
 			if regional_manager_list:
-				_cl = [f'regional_area_manager ILIKE %s' for _ in regional_manager_list]
+				_cl = ['regional_area_manager ILIKE %s' for _ in regional_manager_list]
 				_py_wc.append('(' + ' OR '.join(_cl) + ')')
 				_py_p.extend([f'%{v}%' for v in regional_manager_list])
 			if investor_list:
-				_cl = [f'investor ILIKE %s' for _ in investor_list]
+				_cl = ['investor ILIKE %s' for _ in investor_list]
 				_py_wc.append('(' + ' OR '.join(_cl) + ')')
 				_py_p.extend([f'%{v}%' for v in investor_list])
 			_py_wc += [f'{date_field} >= %s', f'{date_field} <= %s']
@@ -13515,19 +13487,19 @@ def trade_out_drillthrough_export(request):
 	params = []
 
 	if community_list:
-		clause_parts = [f'community ILIKE %s' for _ in community_list]
+		clause_parts = ['community ILIKE %s' for _ in community_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in community_list])
 	if regional_vp_list:
-		clause_parts = [f'"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
+		clause_parts = ['"Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in regional_vp_list])
 	if regional_manager_list:
-		clause_parts = [f'regional_area_manager ILIKE %s' for _ in regional_manager_list]
+		clause_parts = ['regional_area_manager ILIKE %s' for _ in regional_manager_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in regional_manager_list])
 	if investor_list:
-		clause_parts = [f'investor ILIKE %s' for _ in investor_list]
+		clause_parts = ['investor ILIKE %s' for _ in investor_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in investor_list])
 
@@ -13607,7 +13579,7 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 		float: Rounded average turn time in days, or None if no data
 	"""
 	from django.db import connection
-	from datetime import datetime, timedelta
+	from datetime import datetime
 	
 	# Extract filters
 	inv_list = request.GET.getlist('investor') if request.GET.getlist('investor') else ([params.get('investor')] if params.get('investor') else [])
@@ -13717,7 +13689,6 @@ def dashboard(request):
 	)
 	print(f"SSO profile for user {getattr(user, 'username', None)}: {sso_profile}")
 	logger.debug("SSO raw claims for user %s: %s", getattr(user, 'username', None), sso_claims)
-	group_names = request.sso_group_names
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
@@ -14105,8 +14076,6 @@ def dashboard(request):
 		non_controllable = []
 		# KPI accumulator
 		total_service_requests = 0
-		total_exposure = 0
-		total_delinquency = 0
 		# For pooled averages (avg_turn_time, renewal_conv, exposure, delinquency) compute numerator/denominator
 		turn_num = 0.0
 		turn_den = 0
@@ -14117,7 +14086,7 @@ def dashboard(request):
 		
 		# Debug logging
 		print(f"\n{'='*80}")
-		print(f"DASHBOARD KPI AGGREGATION")
+		print("DASHBOARD KPI AGGREGATION")
 		print(f"{'='*80}")
 		print(f"Total rows after aggregation: {len(rows)}")
 		print(f"Community filter: {community_list}")
@@ -14258,7 +14227,7 @@ def dashboard(request):
 					_pct_cur.execute(_pct_sql, _pct_params)
 					for _pr in _pct_cur.fetchall():
 						_pct_map[(_pr[0], _pr[1])] = round(float(_pr[2] or 0) * 100, 2)
-			except Exception as _pct_err:
+			except Exception:
 				import traceback; traceback.print_exc()
 
 			if _r_rows:
@@ -14309,7 +14278,6 @@ def dashboard(request):
 				_exp_cols    = _exp_info['columns']
 				_exp_clauses = _exp_info['filter_clauses']
 				_exp_params  = _exp_info['filter_params']
-				_exp_total   = _exp_info.get('active_filters', {})
 				# Count total units from the view with the same filters
 				_where = ' WHERE ' + ' AND '.join(_exp_clauses) if _exp_clauses else ''
 				with connection.cursor() as _cur:
@@ -14336,7 +14304,7 @@ def dashboard(request):
 			kpi_overrides['delinquency'] = round((del_num / del_den) * 100, 3)
 			# Debug logging
 			print(f"\n{'*'*60}")
-			print(f"FINAL DELINQUENCY KPI CALCULATION")
+			print("FINAL DELINQUENCY KPI CALCULATION")
 			print(f"{'*'*60}")
 			print(f"del_num (sum): {del_num}")
 			print(f"del_den (count): {del_den}")
@@ -14642,7 +14610,7 @@ def dashboard(request):
 	except Exception as e:
 		# On any failure, provide empty chart payloads and no KPI overrides
 		print(f"\n{'!'*80}")
-		print(f"EXCEPTION IN DASHBOARD KPI AGGREGATION")
+		print("EXCEPTION IN DASHBOARD KPI AGGREGATION")
 		print(f"{'!'*80}")
 		print(f"Exception: {str(e)}")
 		import traceback
@@ -14976,7 +14944,7 @@ def dashboard(request):
 	# Apply KPI overrides computed by the consolidated monthly aggregation (if any)
 	try:
 		print(f"\n{'='*80}")
-		print(f"APPLYING KPI OVERRIDES")
+		print("APPLYING KPI OVERRIDES")
 		print(f"{'='*80}")
 		print(f"KPI Overrides: {kpi_overrides}")
 		
@@ -15141,7 +15109,7 @@ def property_snapshots_api(request):
 				'property_name', 'exposure', 'delinquency',
 				'renewel_conversion', 'service_request', 'average_turn_time',
 			))
-			occ, exp, deli, rc, sr, att = [], [], [], [], [], []
+			exp, deli, rc, sr, att = [], [], [], [], []
 			for r in rows:
 				name = r['property_name']
 				if not name:
@@ -15487,7 +15455,6 @@ def property_snapshots_api(request):
 	_need_noi = not snap.get('noi_percent_revenue', {}).get('rows')
 	if _need_rev or _need_exp or _need_noi:
 		try:
-			from django.utils.dateparse import parse_date
 			fin_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
 			if allowed_property_numbers is not None:
 				fin_qs = fin_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
@@ -15677,7 +15644,6 @@ def property_snapshots_api(request):
 	# 3. Financial KPIs YoY from FinanceKpiScorecard
 	try:
 		if not hasattr(_strip_comm_prefix, '__call__'):
-			import re as _fin_re
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 		_fq = FinanceKpiScorecard.objects.exclude(investor__icontains='livcor')
@@ -16137,7 +16103,7 @@ def demographics_analytics(request):
 	including age distribution, gender, employment, income levels, and residency patterns.
 	"""
 	from dashboard.models import Demographics
-	from django.db.models import Avg, Count, Q, Max, Min, Sum, Case, When, IntegerField
+	from django.db.models import Avg, Count, Max, Min, Sum
 	import json
 	
 	# Resolve SSO context and row-level security constraints.
@@ -16313,7 +16279,6 @@ def demographics_analytics(request):
 
 	_base = total_residents or 1  # avoid div/0
 	# For screening rates use fact_lease total as denominator
-	_lease_base = max(_s_evicted + _s_broken + _s_sued + 1000, total_residents or 1)
 	screening_stats = {
 		'criminal_history':      _s_criminal,
 		'evicted':               _s_evicted,

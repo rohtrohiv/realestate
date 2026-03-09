@@ -422,6 +422,33 @@ section.charts-grid .chart-card {
   transition:background .15s, color .15s;
 }
 .snap-cal-latest:hover { background:#f0fdfa; color:#0d766e; }
+
+/* ── Column toggle button ── */
+.column-toggle-btn {
+  display:inline-flex; align-items:center; gap:5px;
+  background:#fff; color:#334155; padding:8px 14px;
+  border:1px solid #E5E7EB; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; transition:border-color .15s, background .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.column-toggle-btn:hover { background:#F8FAFC; border-color:#CBD5E1; }
+.column-dropdown {
+  position:absolute; top:100%; right:0; margin-top:4px;
+  background:#fff; border:1px solid #E5E7EB; border-radius:8px;
+  box-shadow:0 4px 12px rgba(0,0,0,.08);
+  max-height:420px; overflow-y:auto; min-width:200px; z-index:50;
+}
+.column-dropdown label {
+  display:flex; align-items:center; gap:8px;
+  padding:6px 14px; font-size:13px; cursor:pointer; white-space:nowrap;
+  font-family:'DM Sans',system-ui,sans-serif; color:#334155;
+}
+.column-dropdown label:hover { background:#F1F5F9; }
+.column-dropdown input[type="checkbox"] { accent-color:#0d766e; width:15px; height:15px; cursor:pointer; }
+/* Column drag reorder */
+.delinquency-table thead th[draggable="true"] { cursor:grab; }
+.delinquency-table thead th.col-dragging { opacity:0.4; cursor:grabbing; }
+.delinquency-table thead th.col-drag-over { box-shadow:inset 3px 0 0 #0d766e; }
 {% endblock %}
 {% block charts_section %}
 {% if leaderboard_data or prepaid_leaderboard_data %}
@@ -536,8 +563,27 @@ section.charts-grid .chart-card {
     </div>
     <div class="table-tools">
       {% if export_url %}
-        <a class="export-link" href="{{ export_url }}">Download CSV</a>
+      <div class="export-dropdown-wrap" style="position:relative;display:inline-block;">
+        <button type="button" class="export-link js-export-toggle" style="cursor:pointer;border:none;">Download &#9662;</button>
+        <div class="js-export-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #E5E7EB;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:50;min-width:160px;overflow:hidden;">
+          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=xlsx" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;text-decoration:none;border-bottom:1px solid #F1F5F9;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            Excel (.xlsx)
+          </a>
+          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=csv" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            CSV (.csv)
+          </a>
+        </div>
+      </div>
       {% endif %}
+      <div class="column-toggle-wrap" style="position:relative;">
+        <button type="button" class="column-toggle-btn" id="delinqColToggleBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"></path></svg>
+          Columns
+        </button>
+        <div class="column-dropdown" id="delinqColDropdown" style="display:none;"></div>
+      </div>
       <div class="table-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7"></circle>
@@ -562,7 +608,7 @@ section.charts-grid .chart-card {
         <thead>
           <tr>
             {% for col in delinquency_group_columns %}
-              <th scope="col" data-sort="{{ col.key }}"{% if col.numeric %} class="numeric"{% endif %}>
+              <th scope="col" data-sort="{{ col.key }}" data-col-index="{{ forloop.counter0 }}" draggable="true"{% if col.numeric %} class="numeric"{% endif %}>
                 {{ col.label }}
                 <span class="sort-icon" aria-hidden="true">&#9662;</span>
               </th>
@@ -1060,10 +1106,12 @@ document.addEventListener('DOMContentLoaded', function(){
 
   const renderTable = (data) => {
     tbody.innerHTML = '';
+    const orderedCols = (window._delinqGetOrderedVisibleCols || function(){ return groupColumns; })();
+    const visibleCount = orderedCols.length || groupColumns.length;
     data.forEach(group => {
       const groupRow = document.createElement('tr');
       groupRow.className = 'group-row';
-      groupColumns.forEach((col, idx) => {
+      orderedCols.forEach((col, idx) => {
         const td = document.createElement('td');
         if(col.numeric){ td.classList.add('numeric'); }
         if(idx === 0){
@@ -1080,7 +1128,7 @@ document.addEventListener('DOMContentLoaded', function(){
       detailRow.dataset.group = group.id;
       detailRow.hidden = true;
       const detailCell = document.createElement('td');
-      detailCell.colSpan = groupColumns.length;
+      detailCell.colSpan = visibleCount;
       detailCell.innerHTML = buildDetailTable(group);
       detailRow.appendChild(detailCell);
       tbody.appendChild(detailRow);
@@ -1238,6 +1286,7 @@ document.addEventListener('DOMContentLoaded', function(){
     });
   });
 
+  window._delinqRefreshTable = refreshTable;
   refreshTable();
 });
 </script>
@@ -1351,6 +1400,167 @@ document.addEventListener('DOMContentLoaded', function(){
   document.addEventListener('keydown', function(e){
     if(e.key==='Escape'&&_dSnapOpen) closeDelinqSnapshot();
   });
+})();
+</script>
+
+<!-- ── Export dropdown, Column toggle, Column drag-reorder ── -->
+<script>
+/* Pre-init: set up state BEFORE DOMContentLoaded so renderTable can use it */
+(function(){
+  var STORE_KEY = 'delinqTableCols_v1';
+  var groupColumns = JSON.parse('{{ delinquency_group_columns_json|default:"[]"|escapejs }}');
+  if(!groupColumns.length){ return; }
+
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch(e){}
+  var hiddenKeys = new Set(Array.isArray(state.hidden) ? state.hidden : []);
+  var orderedColKeys = (Array.isArray(state.order) && state.order.length === groupColumns.length)
+    ? state.order
+    : groupColumns.map(function(c){ return c.key; });
+
+  function saveState(){
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        hidden: Array.from(hiddenKeys),
+        order: orderedColKeys
+      }));
+    } catch(e){}
+  }
+
+  function getOrderedVisibleCols(){
+    return orderedColKeys
+      .map(function(k){ return groupColumns.find(function(c){ return c.key === k; }); })
+      .filter(function(c){ return c && !hiddenKeys.has(c.key); });
+  }
+  /* Expose so renderTable (inside DOMContentLoaded) can call this immediately */
+  window._delinqGetOrderedVisibleCols = getOrderedVisibleCols;
+
+  function init(){
+  /* ── Export dropdown ── */
+  document.querySelectorAll('.js-export-toggle').forEach(function(btn){
+    var menu = btn.nextElementSibling;
+    btn.addEventListener('click', function(e){
+      e.stopPropagation();
+      menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+    });
+  });
+  document.addEventListener('click', function(){
+    document.querySelectorAll('.js-export-menu').forEach(function(m){ m.style.display = 'none'; });
+  });
+
+  /* ── Column toggle & drag reorder ── */
+  var table = document.getElementById('delinquencyTable');
+  if(!table){ return; }
+
+  /* Apply saved column order to header DOM */
+  function applyHeaderOrder(){
+    var thead = table.querySelector('thead tr');
+    if(!thead){ return; }
+    orderedColKeys.forEach(function(key){
+      var th = thead.querySelector('th[data-sort="' + key + '"]');
+      if(th){ thead.appendChild(th); }
+    });
+  }
+
+  /* Apply hidden state to header cells */
+  function applyHeaderVisibility(){
+    var thead = table.querySelector('thead tr');
+    if(!thead){ return; }
+    thead.querySelectorAll('th[data-sort]').forEach(function(th){
+      th.style.display = hiddenKeys.has(th.dataset.sort) ? 'none' : '';
+    });
+  }
+
+  /* Build column toggle dropdown */
+  var colDropdown = document.getElementById('delinqColDropdown');
+  var colToggleBtn = document.getElementById('delinqColToggleBtn');
+  if(colDropdown){
+    groupColumns.forEach(function(col){
+      var label = document.createElement('label');
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !hiddenKeys.has(col.key);
+      cb.dataset.colKey = col.key;
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(' ' + col.label));
+      colDropdown.appendChild(label);
+      cb.addEventListener('change', function(){
+        if(cb.checked){ hiddenKeys.delete(col.key); }
+        else { hiddenKeys.add(col.key); }
+        saveState();
+        applyHeaderVisibility();
+        if(window._delinqRefreshTable){ window._delinqRefreshTable(); }
+      });
+    });
+  }
+  if(colToggleBtn && colDropdown){
+    colToggleBtn.addEventListener('click', function(e){
+      e.stopPropagation();
+      colDropdown.style.display = colDropdown.style.display === 'none' ? '' : 'none';
+    });
+    document.addEventListener('click', function(e){
+      if(!colDropdown.contains(e.target) && e.target !== colToggleBtn){
+        colDropdown.style.display = 'none';
+      }
+    });
+  }
+
+  /* Drag-to-reorder on header columns */
+  var thead = table.querySelector('thead tr');
+  if(thead){
+    var dragSrcKey = null;
+    function addDragEvents(th){
+      th.addEventListener('dragstart', function(e){
+        dragSrcKey = th.dataset.sort;
+        th.classList.add('col-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      th.addEventListener('dragend', function(){
+        th.classList.remove('col-dragging');
+        thead.querySelectorAll('th').forEach(function(h){ h.classList.remove('col-drag-over'); });
+      });
+      th.addEventListener('dragover', function(e){
+        e.preventDefault();
+        thead.querySelectorAll('th').forEach(function(h){ h.classList.remove('col-drag-over'); });
+        th.classList.add('col-drag-over');
+      });
+      th.addEventListener('dragleave', function(){
+        th.classList.remove('col-drag-over');
+      });
+      th.addEventListener('drop', function(e){
+        e.preventDefault();
+        th.classList.remove('col-drag-over');
+        var targetKey = th.dataset.sort;
+        if(!dragSrcKey || dragSrcKey === targetKey){ return; }
+        var srcTh = thead.querySelector('th[data-sort="' + dragSrcKey + '"]');
+        var tgtTh = thead.querySelector('th[data-sort="' + targetKey + '"]');
+        if(!srcTh || !tgtTh){ return; }
+        var ths = Array.from(thead.querySelectorAll('th'));
+        var srcPos = ths.indexOf(srcTh);
+        var tgtPos = ths.indexOf(tgtTh);
+        if(srcPos < tgtPos){
+          thead.insertBefore(srcTh, tgtTh.nextSibling);
+        } else {
+          thead.insertBefore(srcTh, tgtTh);
+        }
+        orderedColKeys = Array.from(thead.querySelectorAll('th[data-sort]')).map(function(t){ return t.dataset.sort; });
+        saveState();
+        if(window._delinqRefreshTable){ window._delinqRefreshTable(); }
+        dragSrcKey = null;
+      });
+    }
+    thead.querySelectorAll('th[data-sort]').forEach(addDragEvents);
+  }
+
+  /* Apply saved state on init (must run before first render) */
+  applyHeaderOrder();
+  applyHeaderVisibility();
+  } /* end init */
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();
 </script>
 {% endblock %}
