@@ -15381,7 +15381,6 @@ def property_snapshots_api(request):
 			noi = []
 			_seen_noi = set()
 			try:
-				from django.db import connection
 				_noi_where = ["investor NOT ILIKE '%%livcor%%'"]
 				_noi_params = []
 				_noi_where.append("month_end_date = %s")
