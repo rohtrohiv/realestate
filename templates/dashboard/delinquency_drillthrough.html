@@ -317,42 +317,33 @@ section.charts-grid .chart-card {
 .detail-wrapper .subhead{font-size:12px;font-weight:600;color:#0f172a;margin-bottom:8px}
 .empty-state{font-size:13px;color:#475569}
 .table-card footer .pager a.disabled{background:rgba(18,124,138,.05);color:rgba(100,116,139,.8);border-color:rgba(148,163,184,.5);pointer-events:none;cursor:not-allowed}
-/* ── Leaderboard tabs ── */
-.lb-tabs {
-  display:flex; gap:0; margin-bottom:16px;
-  border-bottom:1px solid #E5E7EB;
-}
-.lb-tab {
-  background:none; border:none; font-family:inherit;
-  font-size:13px; font-weight:600; color:#64748B;
-  padding:11px 22px; cursor:pointer;
-  border-bottom:2px solid transparent;
-  transition:all .2s; letter-spacing:.02em;
-}
-.lb-tab:hover { color:#0d766e; }
-.lb-tab.active { color:#0d766e; border-bottom-color:#0d766e; }
+/* ── Rank-by pills ── */
+.rank-by-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:18px; }
+.rank-by-label { font-size:12px; font-weight:700; color:#334155; margin-right:4px; white-space:nowrap; }
+.rank-pill { font-size:11px; font-weight:500; padding:5px 12px; border-radius:6px; border:1px solid #CBD5E1; background:#fff; color:#475569; cursor:pointer; white-space:nowrap; transition:all .15s ease; }
+.rank-pill:hover { border-color:#94A3B8; background:#F8FAFC; }
+.rank-pill.active { background:#0E555A; color:#fff; border-color:#0E555A; }
 
-/* ── Leaderboard ranked table ── */
-.lb-table { border-collapse:collapse; }
-.lb-table thead th {
-  font-size:11px; font-weight:700; color:#64748B;
-  text-transform:uppercase; letter-spacing:.08em;
-  padding:8px 12px; border-bottom:1px solid #E5E7EB;
-}
-.lb-table tbody td {
-  padding:10px 12px; font-size:13px; color:#0F172A;
-  border-bottom:1px solid #F1F5F9;
-}
-.lb-table tbody tr:hover { background:#F8FAFC; }
-.lb-sortable, .plb-sortable { cursor:pointer; user-select:none; white-space:nowrap; }
-.lb-sortable:hover, .plb-sortable:hover { color:#0d766e; }
-.lb-sortable.active-sort, .plb-sortable.active-sort { color:#0d766e; }
-.lb-sort-arrow { font-size:9px; margin-left:3px; display:inline-block; }
-.lb-rank {
-  font-family:'Playfair Display',Georgia,serif;
-  font-size:18px; font-weight:800; color:#0d766e;
-  width:32px; text-align:center;
-}
+/* ── Performer row headers ── */
+.perf-row-hdr { font-size:14px; font-weight:600; color:#0F172A; margin-bottom:10px; font-family:'Playfair Display',Georgia,serif; }
+.perf-row-hdr span { font-weight:400; color:#64748B; font-family:'DM Sans',system-ui,sans-serif; font-size:12px; }
+.perf-row-hdr.top-hdr { color:#059669; }
+.perf-row-hdr.bottom-hdr { color:#D97706; }
+
+/* ── Performer cards ── */
+.perf-cards { display:flex; gap:14px; overflow-x:auto; padding-bottom:8px; scrollbar-width:thin; scrollbar-color:#CBD5E1 transparent; }
+.perf-cards::-webkit-scrollbar { height:6px; }
+.perf-cards::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:3px; }
+.perf-card { flex:0 0 auto; width:350px; background:#fff; border:none; border-left:4px solid #0E555A; border-radius:8px; padding:16px; position:relative; box-shadow:none; transition:transform .15s, box-shadow .15s; }
+.perf-card:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(0,0,0,.08); }
+.perf-card.top { border-left-color:#0E555A; }
+.perf-card.bottom { border-left-color:#D97706; }
+.perf-card-hdr { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; }
+.perf-card-name { font-size:13px; font-weight:700; color:#0F172A; line-height:1.3; }
+.perf-card-sub { font-size:10px; color:#64748B; margin-top:3px; }
+.perf-card-metrics { display:grid; grid-template-columns:1fr; gap:6px; margin-bottom:10px; }
+.perf-metric-val { font-size:15px; font-weight:700; color:#0F172A; font-family:'Playfair Display',serif; margin-top:2px; }
+.perf-metric-val.primary { color:#0d766e; }
 
 @media (max-width:1024px){
   .leaderboard-row { flex-direction: column; }
@@ -446,65 +437,53 @@ section.charts-grid .chart-card {
     <div class="leaderboard-row">
       {% if leaderboard_data %}
       <div class="del-charts-section">
-    <div class="del-charts-hdr">
-      <div>
-        <div class="charts-section-title">Delinquency Leaderboard</div>
-        <div class="charts-section-sub" id="lbSubtitle">Top 10 by Total Delinquent Balance</div>
+        <div class="del-charts-hdr">
+          <div>
+            <div class="charts-section-title">Delinquency Rankings</div>
+            <div class="charts-section-sub">Top &amp; Bottom Performers by Total Delinquent Balance</div>
+          </div>
+        </div>
+        <div class="rank-by-bar">
+          <span class="rank-by-label">View by:</span>
+          <button class="rank-pill active" data-dim="by_property" onclick="switchDelDim(this)">Property</button>
+          <button class="rank-pill" data-dim="by_state" onclick="switchDelDim(this)">State</button>
+          <button class="rank-pill" data-dim="by_manager" onclick="switchDelDim(this)">Regional Manager</button>
+        </div>
+        <div id="delTopRow">
+          <div class="perf-row-hdr top-hdr">&#9650; <strong>Top Performers</strong> <span>Lowest Delinquency</span></div>
+          <div class="perf-cards" id="delTopCards"></div>
+        </div>
+        <div id="delBottomRow" style="margin-top:20px;">
+          <div class="perf-row-hdr bottom-hdr">&#9660; <strong>Bottom Performers</strong> <span>Highest Delinquency</span></div>
+          <div class="perf-cards" id="delBottomCards"></div>
+        </div>
       </div>
-    </div>
-    <div class="lb-tabs">
-      <button class="lb-tab active" data-dim="by_property">Property</button>
-      <button class="lb-tab" data-dim="by_state">State</button>
-      <button class="lb-tab" data-dim="by_manager">Regional Manager</button>
-    </div>
-    <article class="chart-card" style="padding:24px;height:auto;">
-      <div>
-        <table class="lb-table" id="leaderboardTable">
-          <thead>
-            <tr>
-              <th style="width:40px;">#</th>
-              <th>Name</th>
-              <th class="lb-sortable" data-sort="total" style="text-align:right;">Total Delinquent <span class="lb-sort-arrow">&#9660;</span></th>
-              <th class="lb-sortable" data-sort="count" style="text-align:right;">Residents <span class="lb-sort-arrow"></span></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </article>
-  </div>
-  {% endif %}
+      {% endif %}
 
-  {% if prepaid_leaderboard_data %}
-  <div class="del-charts-section">
-    <div class="del-charts-hdr">
-      <div>
-        <div class="charts-section-title">Prepaid Leaderboard</div>
-        <div class="charts-section-sub" id="plbSubtitle">Top 10 by Total Prepaid Balance</div>
+      {% if prepaid_leaderboard_data %}
+      <div class="del-charts-section">
+        <div class="del-charts-hdr">
+          <div>
+            <div class="charts-section-title">Prepaid Rankings</div>
+            <div class="charts-section-sub">Top &amp; Bottom by Total Prepaid Balance</div>
+          </div>
+        </div>
+        <div class="rank-by-bar" id="plbRankBar">
+          <span class="rank-by-label">View by:</span>
+          <button class="rank-pill active" data-dim="by_property" onclick="switchPlbDim(this)">Property</button>
+          <button class="rank-pill" data-dim="by_state" onclick="switchPlbDim(this)">State</button>
+          <button class="rank-pill" data-dim="by_manager" onclick="switchPlbDim(this)">Regional Manager</button>
+        </div>
+        <div id="plbTopRow">
+          <div class="perf-row-hdr top-hdr">&#9650; <strong>Top Performers</strong> <span>Lowest Prepaid</span></div>
+          <div class="perf-cards" id="plbTopCards"></div>
+        </div>
+        <div id="plbBottomRow" style="margin-top:20px;">
+          <div class="perf-row-hdr bottom-hdr">&#9660; <strong>Bottom Performers</strong> <span>Highest Prepaid</span></div>
+          <div class="perf-cards" id="plbBottomCards"></div>
+        </div>
       </div>
-    </div>
-    <div class="lb-tabs" id="plbTabs">
-      <button class="lb-tab active" data-dim="by_property">Property</button>
-      <button class="lb-tab" data-dim="by_state">State</button>
-      <button class="lb-tab" data-dim="by_manager">Regional Manager</button>
-    </div>
-    <article class="chart-card" style="padding:24px;height:auto;">
-      <div>
-        <table class="lb-table" id="prepaidLeaderboardTable">
-          <thead>
-            <tr>
-              <th style="width:40px;">#</th>
-              <th>Name</th>
-              <th class="plb-sortable" data-sort="total" style="text-align:right;">Total Prepaid <span class="lb-sort-arrow">&#9660;</span></th>
-              <th class="plb-sortable" data-sort="count" style="text-align:right;">Residents <span class="lb-sort-arrow"></span></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </article>
-  </div>
-  {% endif %}
+      {% endif %}
     </div><!-- .leaderboard-row -->
   </div><!-- .lb-collapse-body -->
 </div><!-- collapsible wrapper -->
@@ -891,94 +870,48 @@ function toggleLeaderboards(){
 {% if leaderboard_data %}
 <script>
 document.addEventListener('DOMContentLoaded', function(){
-  var lbData = JSON.parse('{{ leaderboard_data|escapejs }}');
-  var lbTabs = document.querySelectorAll('.lb-tab');
-  var lbTbody = document.querySelector('#leaderboardTable tbody');
-  var lbSubtitle = document.getElementById('lbSubtitle');
-  var lbSortHeaders = document.querySelectorAll('.lb-sortable');
-
-  var lbCurrentDim = 'by_property';
-  var lbSortKey = 'total';
-  var lbSortAsc = false; /* false = descending (highest first) */
+  var delData = JSON.parse('{{ leaderboard_data|escapejs }}');
 
   function formatCurrency(val){
     return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
   }
 
-  function updateSortArrows(){
-    lbSortHeaders.forEach(function(th){
-      var arrow = th.querySelector('.lb-sort-arrow');
-      if(th.getAttribute('data-sort') === lbSortKey){
-        th.classList.add('active-sort');
-        arrow.innerHTML = lbSortAsc ? '&#9650;' : '&#9660;';
-      } else {
-        th.classList.remove('active-sort');
-        arrow.innerHTML = '';
-      }
-    });
-    /* Update subtitle */
-    var colName = lbSortKey === 'total' ? 'Total Delinquent Balance' : 'Resident Count';
-    lbSubtitle.textContent = (lbSortAsc ? 'Bottom' : 'Top') + ' 10 by ' + colName;
+  function buildDelCard(item, isTop){
+    var cls = isTop ? 'top' : 'bottom';
+    return '<div class="perf-card ' + cls + '">' +
+      '<div class="perf-card-hdr"><div>' +
+        '<div class="perf-card-name">' + item.name + '</div>' +
+        '<div class="perf-card-sub">' + item.count + ' Resident' + (item.count !== 1 ? 's' : '') + '</div>' +
+      '</div></div>' +
+      '<div class="perf-card-metrics"><div>' +
+        '<div class="perf-metric-val primary">' + formatCurrency(item.total) + '</div>' +
+      '</div></div>' +
+    '</div>';
   }
 
-  function buildLeaderboard(dimension){
-    lbCurrentDim = dimension;
-    var items = (lbData[dimension] || []).slice(); /* shallow copy for sorting */
+  function renderDelRankings(dim){
+    var items = (delData[dim] || []).slice();
+    /* Sort ascending by total (lowest = top performer) */
+    items.sort(function(a, b){ return a.total - b.total; });
+    var nonZero = items.filter(function(x){ return x.total > 0; });
+    var top5 = nonZero.slice(0, 5);
+    var bottom5 = nonZero.slice(-5).reverse(); /* highest 5, descending */
 
-    if(!items.length){
-      lbTbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:24px;">No data available for this view.</td></tr>';
-      return;
-    }
-
-    /* Sort items */
-    items.sort(function(a, b){
-      var av = Number(a[lbSortKey] || 0);
-      var bv = Number(b[lbSortKey] || 0);
-      return lbSortAsc ? av - bv : bv - av;
-    });
-
-    /* Take top/bottom 10 */
-    items = items.slice(0, 10);
-
-    /* Build ranked table */
-    var html = '';
-    items.forEach(function(item, idx){
-      html += '<tr>';
-      html += '<td class="lb-rank">' + (idx + 1) + '</td>';
-      html += '<td>' + item.name + '</td>';
-      html += '<td style="text-align:right;font-weight:600;">' + formatCurrency(item.total) + '</td>';
-      html += '<td style="text-align:right;">' + (item.count || 0).toLocaleString() + '</td>';
-      html += '</tr>';
-    });
-    lbTbody.innerHTML = html;
-    updateSortArrows();
+    document.getElementById('delTopCards').innerHTML =
+      top5.length ? top5.map(function(it){ return buildDelCard(it, true); }).join('') :
+      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
+    document.getElementById('delBottomCards').innerHTML =
+      bottom5.length ? bottom5.map(function(it){ return buildDelCard(it, false); }).join('') :
+      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
   }
 
-  /* Sort header click handlers */
-  lbSortHeaders.forEach(function(th){
-    th.addEventListener('click', function(){
-      var key = th.getAttribute('data-sort');
-      if(lbSortKey === key){
-        lbSortAsc = !lbSortAsc; /* toggle direction */
-      } else {
-        lbSortKey = key;
-        lbSortAsc = false; /* new column defaults to descending */
-      }
-      buildLeaderboard(lbCurrentDim);
-    });
-  });
+  window.switchDelDim = function(btn){
+    btn.parentElement.querySelectorAll('.rank-pill').forEach(function(p){ p.classList.remove('active'); });
+    btn.classList.add('active');
+    renderDelRankings(btn.getAttribute('data-dim'));
+  };
 
-  /* Tab click handlers */
-  lbTabs.forEach(function(tab){
-    tab.addEventListener('click', function(){
-      lbTabs.forEach(function(t){ t.classList.remove('active'); });
-      tab.classList.add('active');
-      buildLeaderboard(tab.getAttribute('data-dim'));
-    });
-  });
-
-  /* Default to property view */
-  buildLeaderboard('by_property');
+  renderDelRankings('by_property');
 });
 </script>
 {% endif %}
@@ -986,86 +919,46 @@ document.addEventListener('DOMContentLoaded', function(){
 <script>
 document.addEventListener('DOMContentLoaded', function(){
   var plbData = JSON.parse('{{ prepaid_leaderboard_data|escapejs }}');
-  var plbTabs = document.querySelectorAll('#plbTabs .lb-tab');
-  var plbTbody = document.querySelector('#prepaidLeaderboardTable tbody');
-  var plbSubtitle = document.getElementById('plbSubtitle');
-  var plbSortHeaders = document.querySelectorAll('.plb-sortable');
-
-  var plbCurrentDim = 'by_property';
-  var plbSortKey = 'total';
-  var plbSortAsc = false;
 
   function plbFormatCurrency(val){
     return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
   }
 
-  function plbUpdateSortArrows(){
-    plbSortHeaders.forEach(function(th){
-      var arrow = th.querySelector('.lb-sort-arrow');
-      if(th.getAttribute('data-sort') === plbSortKey){
-        th.classList.add('active-sort');
-        arrow.innerHTML = plbSortAsc ? '&#9650;' : '&#9660;';
-      } else {
-        th.classList.remove('active-sort');
-        arrow.innerHTML = '';
-      }
-    });
-    var colName = plbSortKey === 'total' ? 'Total Prepaid Balance' : 'Resident Count';
-    plbSubtitle.textContent = (plbSortAsc ? 'Bottom' : 'Top') + ' 10 by ' + colName;
+  function buildPlbCard(item, isTop){
+    var cls = isTop ? 'top' : 'bottom';
+    return '<div class="perf-card ' + cls + '">' +
+      '<div class="perf-card-hdr"><div>' +
+        '<div class="perf-card-name">' + item.name + '</div>' +
+        '<div class="perf-card-sub">' + item.count + ' Resident' + (item.count !== 1 ? 's' : '') + '</div>' +
+      '</div></div>' +
+      '<div class="perf-card-metrics"><div>' +
+        '<div class="perf-metric-val primary">' + plbFormatCurrency(item.total) + '</div>' +
+      '</div></div>' +
+    '</div>';
   }
 
-  function buildPrepaidLeaderboard(dimension){
-    plbCurrentDim = dimension;
-    var items = (plbData[dimension] || []).slice();
+  function renderPlbRankings(dim){
+    var items = (plbData[dim] || []).slice();
+    items.sort(function(a, b){ return a.total - b.total; });
+    var nonZero = items.filter(function(x){ return x.total > 0; });
+    var top5 = nonZero.slice(0, 5);
+    var bottom5 = nonZero.slice(-5).reverse();
 
-    if(!items.length){
-      plbTbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:24px;">No data available for this view.</td></tr>';
-      return;
-    }
-
-    items.sort(function(a, b){
-      var av = Number(a[plbSortKey] || 0);
-      var bv = Number(b[plbSortKey] || 0);
-      return plbSortAsc ? av - bv : bv - av;
-    });
-
-    items = items.slice(0, 10);
-
-    var html = '';
-    items.forEach(function(item, idx){
-      html += '<tr>';
-      html += '<td class="lb-rank">' + (idx + 1) + '</td>';
-      html += '<td>' + item.name + '</td>';
-      html += '<td style="text-align:right;font-weight:600;">' + plbFormatCurrency(item.total) + '</td>';
-      html += '<td style="text-align:right;">' + (item.count || 0).toLocaleString() + '</td>';
-      html += '</tr>';
-    });
-    plbTbody.innerHTML = html;
-    plbUpdateSortArrows();
+    document.getElementById('plbTopCards').innerHTML =
+      top5.length ? top5.map(function(it){ return buildPlbCard(it, true); }).join('') :
+      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
+    document.getElementById('plbBottomCards').innerHTML =
+      bottom5.length ? bottom5.map(function(it){ return buildPlbCard(it, false); }).join('') :
+      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
   }
 
-  plbSortHeaders.forEach(function(th){
-    th.addEventListener('click', function(){
-      var key = th.getAttribute('data-sort');
-      if(plbSortKey === key){
-        plbSortAsc = !plbSortAsc;
-      } else {
-        plbSortKey = key;
-        plbSortAsc = false;
-      }
-      buildPrepaidLeaderboard(plbCurrentDim);
-    });
-  });
+  window.switchPlbDim = function(btn){
+    btn.parentElement.querySelectorAll('.rank-pill').forEach(function(p){ p.classList.remove('active'); });
+    btn.classList.add('active');
+    renderPlbRankings(btn.getAttribute('data-dim'));
+  };
 
-  plbTabs.forEach(function(tab){
-    tab.addEventListener('click', function(){
-      plbTabs.forEach(function(t){ t.classList.remove('active'); });
-      tab.classList.add('active');
-      buildPrepaidLeaderboard(tab.getAttribute('data-dim'));
-    });
-  });
-
-  buildPrepaidLeaderboard('by_property');
+  renderPlbRankings('by_property');
 });
 </script>
 {% endif %}

@@ -12661,7 +12661,47 @@ def trade_out_drillthrough_view(request):
 		except Exception:
 			# fallback to 0 on any error
 			renewal_trade_out_avg_percent = Decimal('0')
-		
+
+		# Renewal trade-out WITHOUT concessions (Gross Rent = Eff Rent + Concession/Term)
+		try:
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{renewal_where} AND ("Previous Lease Effective Rent")::numeric > 0''',
+				renewal_params
+			)
+			_rwc = cursor.fetchone()
+			renewal_woc_avg_dollar = Decimal(str(_rwc[0] or 0))
+			_rwc_sum_gross = Decimal(str(_rwc[1] or 0))
+			_rwc_sum_prev = Decimal(str(_rwc[2] or 0))
+			renewal_woc_avg_percent = ((_rwc_sum_gross - _rwc_sum_prev) / _rwc_sum_prev * 100) if _rwc_sum_prev else Decimal('0')
+		except Exception:
+			renewal_woc_avg_dollar = Decimal('0')
+			renewal_woc_avg_percent = Decimal('0')
+
+		# Total Concession $ for Renewals (exclude corrupt rows with term > 24 months)
+		try:
+			cursor.execute(
+				f'''SELECT SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FROM web_ai.trade_out_drill_through
+				{renewal_where} AND COALESCE("Current Lease Term", 0) <= 24''',
+				renewal_params
+			)
+			renewal_total_concession = Decimal(str(cursor.fetchone()[0] or 0))
+		except Exception:
+			renewal_total_concession = Decimal('0')
+
 		# New lease metrics
 		new_lease_where = where_sql
 		new_lease_params = params.copy()
@@ -12701,7 +12741,47 @@ def trade_out_drillthrough_view(request):
 				new_lease_trade_out_avg_percent = Decimal('0')
 		except Exception:
 			new_lease_trade_out_avg_percent = Decimal('0')
-		
+
+		# New lease trade-out WITHOUT concessions (Gross Rent = Eff Rent + Concession/Term)
+		try:
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{new_lease_where} AND ("Previous Lease Effective Rent")::numeric > 0''',
+				new_lease_params
+			)
+			_nwc = cursor.fetchone()
+			new_woc_avg_dollar = Decimal(str(_nwc[0] or 0))
+			_nwc_sum_gross = Decimal(str(_nwc[1] or 0))
+			_nwc_sum_prev = Decimal(str(_nwc[2] or 0))
+			new_woc_avg_percent = ((_nwc_sum_gross - _nwc_sum_prev) / _nwc_sum_prev * 100) if _nwc_sum_prev else Decimal('0')
+		except Exception:
+			new_woc_avg_dollar = Decimal('0')
+			new_woc_avg_percent = Decimal('0')
+
+		# Total Concession $ for New Leases (exclude corrupt rows with term > 24 months)
+		try:
+			cursor.execute(
+				f'''SELECT SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FROM web_ai.trade_out_drill_through
+				{new_lease_where} AND COALESCE("Current Lease Term", 0) <= 24''',
+				new_lease_params
+			)
+			new_total_concession = Decimal(str(cursor.fetchone()[0] or 0))
+		except Exception:
+			new_total_concession = Decimal('0')
+
 		# Calculate renewal percentage
 		total_leases = renewal_count + new_lease_count
 		renewal_percentage = (renewal_count / total_leases * 100) if total_leases > 0 else 0
@@ -12748,6 +12828,32 @@ def trade_out_drillthrough_view(request):
 				f'FROM web_ai.trade_out_drill_through {_prw} AND ("Previous Lease Effective Rent")::numeric > 0', _prp)
 			_rs = cursor.fetchone()
 			_pr_pct = ((Decimal(str(_rs[0] or 0)) - Decimal(str(_rs[1] or 0))) / Decimal(str(_rs[1])) * 100) if _rs[1] else Decimal('0')
+			# Renewal prior year WITHOUT concessions
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{_prw} AND ("Previous Lease Effective Rent")::numeric > 0''', _prp)
+			_rwc_py = cursor.fetchone()
+			_pr_woc_avg_d = Decimal(str(_rwc_py[0] or 0))
+			_pr_woc_sum_gross = Decimal(str(_rwc_py[1] or 0))
+			_pr_woc_sum_prev = Decimal(str(_rwc_py[2] or 0))
+			_pr_woc_pct = ((_pr_woc_sum_gross - _pr_woc_sum_prev) / _pr_woc_sum_prev * 100) if _pr_woc_sum_prev else Decimal('0')
+			# Renewal prior year total concession
+			cursor.execute(
+				f'''SELECT SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FROM web_ai.trade_out_drill_through {_prw} AND COALESCE("Current Lease Term", 0) <= 24''', _prp)
+			_pr_total_conc = Decimal(str(cursor.fetchone()[0] or 0))
 			# New lease prior year
 			_pnw = _py_w + ' AND "Renewal/New Lease" = %s'
 			_pnp = _py_p + ['New']
@@ -12759,6 +12865,32 @@ def trade_out_drillthrough_view(request):
 			_nrs = cursor.fetchone()
 			_pn_avg_d = Decimal(str(_nrs[0] or 0))
 			_pn_pct = ((Decimal(str(_nrs[1] or 0)) - Decimal(str(_nrs[2] or 0))) / Decimal(str(_nrs[2])) * 100) if _nrs[2] else Decimal('0')
+			# New lease prior year WITHOUT concessions
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{_pnw} AND ("Previous Lease Effective Rent")::numeric > 0''', _pnp)
+			_nwc_py = cursor.fetchone()
+			_pn_woc_avg_d = Decimal(str(_nwc_py[0] or 0))
+			_pn_woc_sum_gross = Decimal(str(_nwc_py[1] or 0))
+			_pn_woc_sum_prev = Decimal(str(_nwc_py[2] or 0))
+			_pn_woc_pct = ((_pn_woc_sum_gross - _pn_woc_sum_prev) / _pn_woc_sum_prev * 100) if _pn_woc_sum_prev else Decimal('0')
+			# New lease prior year total concession
+			cursor.execute(
+				f'''SELECT SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FROM web_ai.trade_out_drill_through {_pnw} AND COALESCE("Current Lease Term", 0) <= 24''', _pnp)
+			_pn_total_conc = Decimal(str(cursor.fetchone()[0] or 0))
 			_py_total     = _pr_cnt + _pn_cnt
 			_pr_renew_pct = (_pr_cnt / _py_total * 100) if _py_total else 0
 
@@ -12789,6 +12921,12 @@ def trade_out_drillthrough_view(request):
 				'new_leases':         _b(new_lease_count,                             _pn_cnt),
 				'new_avg_dollar':     _b(new_lease_trade_out_avg_dollar,              _pn_avg_d, 'dollar'),
 				'new_avg_pct':        _b(float(new_lease_trade_out_avg_percent) * 100, float(_pn_pct), 'pct'),
+				'renewal_woc_dollar': _b(renewal_woc_avg_dollar, _pr_woc_avg_d, 'dollar'),
+				'renewal_woc_pct':    _b(float(renewal_woc_avg_percent), float(_pr_woc_pct), 'pct'),
+				'new_woc_dollar':     _b(new_woc_avg_dollar, _pn_woc_avg_d, 'dollar'),
+				'new_woc_pct':        _b(float(new_woc_avg_percent), float(_pn_woc_pct), 'pct'),
+				'new_total_conc':     _b(new_total_concession, _pn_total_conc, 'dollar'),
+				'renewal_total_conc': _b(renewal_total_concession, _pr_total_conc, 'dollar'),
 				'py_label': f"{datetime.strptime(_py_s,'%Y-%m-%d').strftime('%b %d, %Y')} \u2013 {datetime.strptime(_py_e,'%Y-%m-%d').strftime('%b %d, %Y')}",
 			}
 		except Exception:
@@ -13044,7 +13182,27 @@ def trade_out_drillthrough_view(request):
 				COUNT(*) FILTER (WHERE "Renewal/New Lease" = 'New') AS new_leases,
 				COUNT(*) AS total_leases,
 				AVG("Trade Out $") FILTER (WHERE "Renewal/New Lease" = 'Renewal') AS renewal_avg_dollar,
-				AVG("Trade Out $") FILTER (WHERE "Renewal/New Lease" = 'New') AS new_avg_dollar
+				AVG("Trade Out $") FILTER (WHERE "Renewal/New Lease" = 'New') AS new_avg_dollar,
+				AVG(
+					("Current Lease Effective Rent")::numeric
+					+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+					  / NULLIF("Current Lease Term", 0)
+					- ("Previous Lease Effective Rent")::numeric
+				) FILTER (WHERE "Renewal/New Lease" = 'New' AND ("Previous Lease Effective Rent")::numeric > 0)
+				AS new_woc_avg_dollar,
+				AVG(
+					("Current Lease Effective Rent")::numeric
+					+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+					  / NULLIF("Current Lease Term", 0)
+					- ("Previous Lease Effective Rent")::numeric
+				) FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND ("Previous Lease Effective Rent")::numeric > 0)
+				AS renewal_woc_avg_dollar,
+				SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FILTER (WHERE "Renewal/New Lease" = 'New' AND COALESCE("Current Lease Term", 0) <= 24)
+				AS new_total_conc,
+				SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
+				FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND COALESCE("Current Lease Term", 0) <= 24)
+				AS renewal_total_conc
 			FROM web_ai.trade_out_drill_through
 		"""
 		snap_sql += where_sql + " GROUP BY property_name ORDER BY property_name"
@@ -13091,6 +13249,37 @@ def trade_out_drillthrough_view(request):
 					row['leasing_conversion'] = lc_data.get('leasing_conversion', 0)
 			except Exception as _lc_exc:
 				print(f'Trade out leasing conversion snapshot enrichment failed: {_lc_exc}')
+		# Enrich snapshot with WOC % per property
+		try:
+			_woc_sql = f'''
+				SELECT property_name, "Renewal/New Lease",
+					SUM(("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)) AS sum_gross,
+					SUM(("Previous Lease Effective Rent")::numeric) AS sum_prev
+				FROM web_ai.trade_out_drill_through
+				{where_sql} {"AND" if where_sql else "WHERE"} ("Previous Lease Effective Rent")::numeric > 0
+				GROUP BY property_name, "Renewal/New Lease"
+			'''
+			with connection.cursor() as cur:
+				cur.execute(_woc_sql, params)
+				_woc_map = {}
+				for _wr in cur.fetchall():
+					_wpn = (_wr[0] or '').strip()
+					_wtype = (_wr[1] or '').strip()
+					_wg = float(_wr[2] or 0)
+					_wp = float(_wr[3] or 0)
+					_wpct = round((_wg - _wp) / _wp * 100, 2) if _wp > 0 else 0
+					if _wpn not in _woc_map:
+						_woc_map[_wpn] = {}
+					_woc_map[_wpn][_wtype] = _wpct
+			for row in snap_rows:
+				pname = (row.get('property_name') or '').strip()
+				_wd = _woc_map.get(pname, {})
+				row['new_woc_pct'] = _wd.get('New', 0)
+				row['renewal_woc_pct'] = _wd.get('Renewal', 0)
+		except Exception as _woc_exc:
+			print(f'Trade out WOC pct snapshot enrichment failed: {_woc_exc}')
 		property_snapshot_json = json.dumps(snap_rows)
 	except Exception as exc:
 		print(f'Trade out property snapshot query failed: {exc}')
@@ -13106,6 +13295,12 @@ def trade_out_drillthrough_view(request):
 			'new_leases': new_lease_count,
 			'new_lease_trade_out_avg_dollar': new_lease_trade_out_avg_dollar,
 			'new_lease_trade_out_avg_percent': new_lease_trade_out_avg_percent * 100,  # Convert to percentage
+			'renewal_woc_avg_dollar': renewal_woc_avg_dollar,
+			'renewal_woc_avg_percent': renewal_woc_avg_percent,
+			'new_woc_avg_dollar': new_woc_avg_dollar,
+			'new_woc_avg_percent': new_woc_avg_percent,
+			'new_total_concession': f"{int(new_total_concession):,}",
+			'renewal_total_concession': f"{int(renewal_total_concession):,}",
 			'leasing_conversion': leasing_conversion_pct,
 			'leasing_total_apps': leasing_total_apps,
 			'leasing_total_visits': leasing_total_visits,
@@ -14897,6 +15092,38 @@ def property_snapshots_api(request):
 	except Exception:
 		pass
 
+	# ── Override service_requests with avg days_open from drill-through ──
+	try:
+		with connection.cursor() as cur:
+			_sr_where = []
+			_sr_params = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_sr_where.append('property_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+					_sr_params.extend(allowed_property_names)
+				else:
+					_sr_where.append('1=0')
+			if comm_list:
+				_sr_where.append('property_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
+				_sr_params.extend(comm_list)
+			_sr_w = ' WHERE ' + ' AND '.join(_sr_where) if _sr_where else ''
+			cur.execute(
+				f'SELECT property_name, AVG(days_open) '
+				f'FROM web_ai.service_request_drill_through'
+				f'{_sr_w} GROUP BY property_name '
+				f'ORDER BY property_name',
+				_sr_params
+			)
+			_sr_rows = []
+			for _pn, _avg in cur.fetchall():
+				_pn = (_pn or '').strip()
+				if _pn and _avg is not None:
+					_sr_rows.append({'name': _pn, 'value': round(float(_avg), 2)})
+			if _sr_rows:
+				snap['service_requests'] = {'label': 'Service Requests', 'unit': ' days', 'rows': _sr_rows}
+	except Exception:
+		pass
+
 	# ── Exposure from total_unit_occupancy_drill_through ──
 	try:
 		drill_cols = _get_total_unit_drill_columns()
@@ -14995,8 +15222,10 @@ def property_snapshots_api(request):
 					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({'name': name, 'value': exp_pct})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
-	except Exception:
-		pass
+	except Exception as _exp_exc:
+		import traceback
+		print(f'[SNAPSHOT] Exposure query failed: {_exp_exc}')
+		traceback.print_exc()
 
 	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
 	try:
@@ -15042,29 +15271,66 @@ def property_snapshots_api(request):
 			fin_qs = fin_qs.filter(community__in=comm_list)
 		fin_latest = fin_qs.aggregate(latest=Max('month_end_date'))['latest']
 		if fin_latest:
+			# Query fields without the problematic noi_as_%_of_revenue column
+			# (the % in that db_column name breaks psycopg3 parameter parsing)
 			fin_rows = list(fin_qs.filter(month_end_date=fin_latest).values(
 				'community', 'executed_rent_yoy', 'in_place_rent_per_sqft',
-				'yoy_operating_revenue', 'yoy_operating_expense', 'noi_percent_revenue',
+				'yoy_operating_revenue', 'yoy_operating_expense',
 			))
-			er, ipr, yor, ye, noi = [], [], [], [], []
+			# Community names have number prefixes (e.g. "119-Olympus Waterford");
+			# strip to match property_name used by other snapshot metrics.
+			import re as _fin_re
+			def _strip_comm_prefix(c):
+				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
+
+			er, ipr, yor, ye = [], [], [], []
+			_seen_er, _seen_ipr, _seen_yor, _seen_ye = set(), set(), set(), set()
 			for fr in fin_rows:
-				fname = fr['community']
+				fname = _strip_comm_prefix(fr['community'])
 				if not fname:
 					continue
-				if fr['executed_rent_yoy'] is not None:
+				if fr['executed_rent_yoy'] is not None and fname not in _seen_er:
+					_seen_er.add(fname)
 					er.append({'name': fname, 'value': round(float(fr['executed_rent_yoy']), 2)})
-				if fr['in_place_rent_per_sqft'] is not None:
+				if fr['in_place_rent_per_sqft'] is not None and fname not in _seen_ipr:
+					_seen_ipr.add(fname)
 					ipr.append({'name': fname, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
-				if fr['yoy_operating_revenue'] is not None:
+				if fr['yoy_operating_revenue'] is not None and fname not in _seen_yor:
+					_seen_yor.add(fname)
 					yor.append({'name': fname, 'value': round(float(fr['yoy_operating_revenue']), 2)})
-				if fr['yoy_operating_expense'] is not None:
+				if fr['yoy_operating_expense'] is not None and fname not in _seen_ye:
+					_seen_ye.add(fname)
 					ye.append({'name': fname, 'value': round(float(fr['yoy_operating_expense']), 2)})
-				if fr['noi_percent_revenue'] is not None:
-					noi.append({'name': fname, 'value': round(float(fr['noi_percent_revenue']), 2)})
 			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er}
 			snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr}
 			snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': yor}
 			snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': ye}
+
+			# Fetch noi_as_%_of_revenue via raw SQL (% in column name breaks ORM)
+			noi = []
+			_seen_noi = set()
+			try:
+				from django.db import connection
+				_noi_where = ["investor NOT ILIKE '%%livcor%%'"]
+				_noi_params = []
+				_noi_where.append("month_end_date = %s")
+				_noi_params.append(fin_latest)
+				if comm_list:
+					_noi_where.append("community IN %s")
+					_noi_params.append(tuple(comm_list))
+				with connection.cursor() as cur:
+					cur.execute(
+						'SELECT community, "noi_as_%%_of_revenue" FROM web_ai.finance_kpi_scorecard WHERE '
+						+ ' AND '.join(_noi_where),
+						_noi_params,
+					)
+					for row in cur.fetchall():
+						fname = _strip_comm_prefix(row[0])
+						if fname and row[1] is not None and fname not in _seen_noi:
+							_seen_noi.add(fname)
+							noi.append({'name': fname, 'value': round(float(row[1]), 2)})
+			except Exception:
+				pass
 			snap['noi_percent_revenue'] = {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': noi}
 	except Exception:
 		pass
@@ -15217,10 +15483,185 @@ def property_snapshots_api(request):
 			print(f'Financial KPI fallback from monthly table failed: {exc}')
 			traceback.print_exc()
 
+	# ── Trade Out per property from trade_out_drill_through ──
+	try:
+		from django.db import connection as _to_conn
+		_to_rls = []
+		_to_params = []
+		if allowed_property_names:
+			ph = ','.join(['%s'] * len(allowed_property_names))
+			_to_rls.append(f"TRIM(property_name::text) IN ({ph})")
+			_to_params.extend(allowed_property_names)
+		elif allowed_property_numbers:
+			ph = ','.join(['%s'] * len(allowed_property_numbers))
+			_to_rls.append(f"property_number IN ({ph})")
+			_to_params.extend(allowed_property_numbers)
+		_to_rls.append("LOWER(TRIM(investor::text)) NOT LIKE %s")
+		_to_params.append('%livcor%')
+		if inv_list:
+			ph = ','.join(['%s'] * len(inv_list))
+			_to_rls.append(f"investor IN ({ph})")
+			_to_params.extend(inv_list)
+		if comm_list:
+			ph = ','.join(['%s'] * len(comm_list))
+			_to_rls.append(f"TRIM(property_name::text) IN ({ph})")
+			_to_params.extend(comm_list)
+		_to_where = (' WHERE ' + ' AND '.join(_to_rls)) if _to_rls else ''
+		_to_sql = f"""
+			SELECT property_name,
+				AVG(("Trade Out $")::numeric) AS avg_trade_out
+			FROM web_ai.trade_out_drill_through
+			{_to_where}
+			GROUP BY property_name
+			HAVING COUNT(*) >= 1
+			ORDER BY property_name
+		"""
+		with _to_conn.cursor() as _cur:
+			_cur.execute(_to_sql, _to_params)
+			_to_rows = []
+			for _name, _avg in _cur.fetchall():
+				if _name and _avg is not None:
+					_to_rows.append({'name': _name, 'value': round(float(_avg), 2)})
+		if _to_rows:
+			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
+	except Exception as _to_exc:
+		print(f'Trade Out snapshot failed: {_to_exc}')
+
+	# ── Enrich snapshot rows with YoY data ──
+
+	# 1. Operational KPIs YoY from OlympusLeaseKpisTrendMonthly
+	try:
+		_yq = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+		if allowed_property_numbers is not None:
+			_yq = _yq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _yq.none()
+		elif allowed_property_names is not None:
+			_yq = _yq.filter(property_name__in=allowed_property_names) if allowed_property_names else _yq.none()
+		if inv_list:
+			_yq = _yq.filter(investor__in=inv_list)
+		if mgr_list:
+			_yq = _yq.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			_yq = _yq.filter(property_name__in=comm_list)
+		_yl = _yq.aggregate(latest=Max('enddateofmonth'))['latest']
+		if _yl:
+			_yp_target = _yl.replace(year=_yl.year - 1)
+			_yp = _yq.filter(enddateofmonth__lte=_yp_target).aggregate(latest=Max('enddateofmonth'))['latest']
+			if _yp:
+				_py = {}
+				for r in _yq.filter(enddateofmonth=_yp).values(
+					'property_name', 'delinquency', 'renewel_conversion',
+					'service_request', 'average_turn_time',
+				):
+					if r['property_name'] and r['property_name'] not in _py:
+						_py[r['property_name']] = r
+				_ops_yoy = {
+					'delinquency': ('delinquency', lambda v: round(float(v) * 100, 2) if v is not None else None),
+					'renewal_conversion': ('renewel_conversion', lambda v: round(float(v), 2) if v is not None else None),
+					'service_requests': ('service_request', lambda v: int(v) if v is not None else None),
+					'avg_turn_time': ('average_turn_time', lambda v: int(v) if v is not None else None),
+				}
+				for sk, (dbf, conv) in _ops_yoy.items():
+					if sk in snap and snap[sk].get('rows'):
+						for row in snap[sk]['rows']:
+							pd = _py.get(row['name'])
+							if pd and pd.get(dbf) is not None:
+								pv = conv(pd[dbf])
+								if pv is not None:
+									row['yoy'] = round(row['value'] - pv, 2)
+	except Exception:
+		pass
+
+	# 2. Occupancy YoY from OlympusLeaseTrendAnalysis
+	try:
+		if 'occupancy' in snap and snap['occupancy'].get('rows'):
+			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if allowed_property_numbers is not None:
+				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
+			elif allowed_property_names is not None:
+				_oq = _oq.filter(property_name__in=allowed_property_names) if allowed_property_names else _oq.none()
+			if inv_list:
+				_oq = _oq.filter(investor__in=inv_list)
+			if mgr_list:
+				_oq = _oq.filter(regional_area_manager__in=mgr_list)
+			if comm_list:
+				_oq = _oq.filter(property_name__in=comm_list)
+			_ol = _oq.aggregate(latest=Max('snapshotdate'))['latest']
+			if _ol:
+				_op_target = _ol.replace(year=_ol.year - 1)
+				_op = _oq.filter(snapshotdate__lte=_op_target).aggregate(latest=Max('snapshotdate'))['latest']
+				if _op:
+					_occ_py = {}
+					for r in _oq.filter(snapshotdate=_op).values('property_name', 'occupied_units', 'total_units'):
+						n = r['property_name']
+						t = r['total_units'] or 0
+						o = r['occupied_units'] or 0
+						if n and t > 0 and o <= t and n not in _occ_py:
+							_occ_py[n] = round(o / t * 100, 2)
+					for row in snap['occupancy']['rows']:
+						pv = _occ_py.get(row['name'])
+						if pv is not None:
+							row['yoy'] = round(row['value'] - pv, 2)
+	except Exception:
+		pass
+
+	# 3. Financial KPIs YoY from FinanceKpiScorecard
+	try:
+		if not hasattr(_strip_comm_prefix, '__call__'):
+			import re as _fin_re
+			def _strip_comm_prefix(c):
+				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
+		_fq = FinanceKpiScorecard.objects.exclude(investor__icontains='livcor')
+		if allowed_property_numbers is not None:
+			_fq = _fq.filter(property_id__in=allowed_property_numbers) if allowed_property_numbers else _fq.none()
+		elif allowed_property_names is not None:
+			_fq = _fq.filter(community__in=allowed_property_names) if allowed_property_names else _fq.none()
+		if inv_list:
+			_fq = _fq.filter(investor__in=inv_list)
+		if mgr_list:
+			_fq = _fq.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			_fq = _fq.filter(community__in=comm_list)
+		_fl = _fq.aggregate(latest=Max('month_end_date'))['latest']
+		if _fl:
+			_fp_target = _fl.replace(year=_fl.year - 1)
+			_fp = _fq.filter(month_end_date__lte=_fp_target).aggregate(latest=Max('month_end_date'))['latest']
+			if _fp:
+				# In-Place Rent/SqFt prior year
+				_ipr_py = {}
+				for r in _fq.filter(month_end_date=_fp).values('community', 'in_place_rent_per_sqft'):
+					fn = _strip_comm_prefix(r['community'])
+					if fn and r['in_place_rent_per_sqft'] is not None and fn not in _ipr_py:
+						_ipr_py[fn] = round(float(r['in_place_rent_per_sqft']), 2)
+				if 'in_place_rent_per_sqft' in snap and snap['in_place_rent_per_sqft'].get('rows'):
+					for row in snap['in_place_rent_per_sqft']['rows']:
+						pv = _ipr_py.get(row['name'])
+						if pv is not None and pv > 0:
+							row['yoy'] = round(((row['value'] - pv) / pv) * 100, 2)
+				# NOI % of Revenue prior year (raw SQL due to % in column name)
+				_noi_py = {}
+				with connection.cursor() as cur:
+					cur.execute(
+						'SELECT community, "noi_as_%%_of_revenue" FROM web_ai.finance_kpi_scorecard '
+						"WHERE investor NOT ILIKE '%%livcor%%' AND month_end_date = %s",
+						[_fp],
+					)
+					for row in cur.fetchall():
+						fn = _strip_comm_prefix(row[0])
+						if fn and row[1] is not None and fn not in _noi_py:
+							_noi_py[fn] = round(float(row[1]), 2)
+				if 'noi_percent_revenue' in snap and snap['noi_percent_revenue'].get('rows'):
+					for row in snap['noi_percent_revenue']['rows']:
+						pv = _noi_py.get(row['name'])
+						if pv is not None:
+							row['yoy'] = round(row['value'] - pv, 2)
+	except Exception:
+		pass
+
 	# Fill defaults for any missing keys
 	defaults = [
 		('occupancy', 'Occupancy', '%'), ('exposure', 'Exposure (8 wks)', '%'),
 		('delinquency', 'Delinquency', '%'), ('renewal_conversion', 'Renewal Conversion', '%'),
+		('trade_out', 'Trade Out Analysis', ''),
 		('service_requests', 'Service Requests', ''), ('avg_turn_time', 'Avg Turn Time', ' days'),
 		('executed_rent_yoy', 'Executed Rent YoY', '%'), ('in_place_rent_per_sqft', 'In-Place Rent / Sq.Ft.', ''),
 		('yoy_operating_revenue', 'YoY Operating Revenue', '%'), ('yoy_expense', 'YoY Expense', '%'),
@@ -15228,6 +15669,49 @@ def property_snapshots_api(request):
 	]
 	for k, lbl, u in defaults:
 		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
+
+	# ── Property info (city, state, units) from analytics.dim_info_property ──
+	try:
+		_pi = {}
+		with connection.cursor() as cur:
+			cur.execute(
+				"SELECT property_name, city, state, units FROM analytics.dim_info_property "
+				"WHERE property_name IS NOT NULL"
+			)
+			for _pn, _pc, _ps, _pu in cur.fetchall():
+				_pn = (_pn or '').strip()
+				_pc = (_pc or '').strip()
+				_ps = (_ps or '').strip()
+				if _pn and (_pn not in _pi or (not _pi[_pn].get('city') and _pc)):
+					_pi[_pn] = {'city': _pc, 'state': _ps, 'units': _pu}
+		# Alias map: snapshot name -> dim_info name (for name mismatches)
+		_pi_aliases = {
+			'Alleia Luxury': 'Alleia Luxury Apartments',
+			'Anatole on Briarwood': 'Anatole at Briarwood',
+			'Angelene Apartments': 'Angelene',
+			'Fifteen': 'FIfteen',
+			'Mirador': 'BREIT Olympus MF Mirador LLC',
+			'Stovall': 'BREIT Olympus MF Stovall LLC',
+			'Ocio Plaza Del Rio': 'Ocio Plaza del Rio',
+			'Olympus 7th Street Station': 'Olympus at 7th Street Station',
+			'Olympus Alameda - Phase l': 'Markana / AKA Alameda Phase 1',
+			'Olympus Alameda - Phase ll': 'Olympus Alameda Phase 2',
+			'Olympus Encantada - Santa Monica': 'Encantada at Santa Monica',
+			'Olympus Las Colinas': 'Olympus Las Colinas (Mandalay on the Lake )',
+			'Olympus Woodbridge': 'Olympus Woodbridge (Mansions)',
+			'Olympus at Daybreak': 'Olympus Daybreak',
+			'Olympus at Waterside Estates': 'Olympus Waterside Estates',
+			'Regency Apartment Homes': 'Regency Apartments',
+			'The Legends at White Oak': 'Legends at White Oak',
+			'The Village at Apison Pike': 'Village at Apison Pike',
+			'Oceanside Lantana': 'Town Lantana',
+		}
+		for _alias, _canonical in _pi_aliases.items():
+			if _alias not in _pi and _canonical in _pi:
+				_pi[_alias] = _pi[_canonical]
+		snap['_prop_info'] = _pi
+	except Exception:
+		pass
 
 	return JsonResponse(snap)
 
