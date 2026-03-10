@@ -973,3 +973,70 @@ class RenewalTrackingOverride(models.Model):
 	class Meta:
 		db_table = 'renewal_tracking_override'
 		unique_together = ('site_id_property_unit_number', 'lease_expiration')
+
+
+class CriticalIncident(models.Model):
+	"""Stores incident reports from Leonardo (weekly Excel import).
+
+	Raw fields map 1:1 to the 25 columns in the incoming Leonardo report.
+	Computed fields replace the Excel formula columns (Z-AI) from the
+	master workbook's Data tab.
+	"""
+	# --- Raw fields from Leonardo (columns A-Y) ---
+	portfolio = models.CharField(max_length=200, blank=True, default='')
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	property_address = models.TextField(blank=True, default='')
+	incident_datetime = models.DateTimeField(null=True, blank=True)
+	reported_datetime = models.DateTimeField(null=True, blank=True)
+	critical_issue_type = models.CharField(max_length=100, blank=True, default='')
+	is_critical_user = models.CharField(max_length=10, blank=True, default='')
+	elevator_desc = models.TextField(blank=True, default='')
+	plumbing_desc = models.TextField(blank=True, default='')
+	roof_desc = models.TextField(blank=True, default='')
+	gates_desc = models.TextField(blank=True, default='')
+	pool_desc = models.TextField(blank=True, default='')
+	fire_desc = models.TextField(blank=True, default='')
+	safety_desc = models.TextField(blank=True, default='')
+	actions_taken = models.TextField(blank=True, default='')
+	next_steps_raw = models.TextField(blank=True, default='')
+	point_of_contact = models.CharField(max_length=200, blank=True, default='')
+	description = models.TextField(blank=True, default='')
+	other_services = models.TextField(blank=True, default='')
+	person_completing = models.CharField(max_length=200, blank=True, default='')
+	incident_status = models.CharField(max_length=100, blank=True, default='')
+	parts_arrival = models.CharField(max_length=100, blank=True, default='')
+	insurance_claim = models.CharField(max_length=10, blank=True, default='')
+	resolution_details = models.TextField(blank=True, default='')
+	date_resolved = models.DateField(null=True, blank=True)
+
+	# --- Computed fields (replace Excel formula columns Z-AI) ---
+	is_resolved = models.BooleanField(default=False)
+	state = models.CharField(max_length=2, blank=True, default='')
+	combined_details = models.TextField(blank=True, default='')
+	is_critical_final = models.BooleanField(default=False)
+
+	# --- Metadata ---
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'critical_incident'
+		ordering = ['-incident_datetime']
+		indexes = [
+			models.Index(fields=['state']),
+			models.Index(fields=['is_resolved']),
+			models.Index(fields=['is_critical_final']),
+			models.Index(fields=['incident_datetime']),
+			models.Index(fields=['property_name']),
+		]
+
+	def __str__(self):
+		return f"{self.property_name} - {self.incident_datetime}"
+
+	@property
+	def days_since_incident(self):
+		"""Always-fresh days count (replaces Excel TODAY()-date formula)."""
+		if self.incident_datetime:
+			from datetime import date
+			return (date.today() - self.incident_datetime.date()).days
+		return None
