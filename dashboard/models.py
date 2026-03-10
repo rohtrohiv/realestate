@@ -1040,3 +1040,111 @@ class CriticalIncident(models.Model):
 			from datetime import date
 			return (date.today() - self.incident_datetime.date()).days
 		return None
+
+
+class BudgetLineItem(models.Model):
+	"""
+	Flat budget data imported from quarterly CSV/Excel budget reports.
+	Each row = one account line item for one property for one month.
+	Covers 2019-2026+ with quarterly upsert updates.
+	"""
+	property_code = models.CharField(max_length=10, db_index=True)
+	property_name = models.CharField(max_length=200)
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
+	year = models.SmallIntegerField(db_index=True)
+	month = models.SmallIntegerField()  # 1-12
+	account_code = models.CharField(max_length=30)  # "4010", "5515.01", etc.
+	account_name = models.CharField(max_length=200)  # "Gross Potential Rent"
+	category = models.CharField(max_length=50)  # "Income" or "Expense"
+	subcategory = models.CharField(max_length=100)  # "Rental Income", "Payroll & Benefits", etc.
+	is_summary_line = models.BooleanField(default=False)  # True for "Total" / "Net" rows
+	amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+	# Import metadata
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'budget_line_item'
+		unique_together = ('property_code', 'year', 'month', 'account_code')
+		indexes = [
+			models.Index(fields=['year', 'month']),
+			models.Index(fields=['property_code', 'year']),
+			models.Index(fields=['category']),
+			models.Index(fields=['subcategory']),
+		]
+
+	def __str__(self):
+		return f"{self.property_name} {self.year}-{self.month:02d} {self.account_code}"
+
+
+class IncomeStatementActual(models.Model):
+	"""
+	Actual (not budget) income statement data from the trailing-12-month
+	portfolio P&L report. Updated daily. Portfolio-wide consolidated totals.
+	"""
+	year = models.SmallIntegerField(db_index=True)
+	month = models.SmallIntegerField()  # 1-12
+	is_mtd = models.BooleanField(default=False)  # True for the partial current-month column
+	account_code = models.CharField(max_length=30)
+	account_name = models.CharField(max_length=200)
+	category = models.CharField(max_length=50)
+	subcategory = models.CharField(max_length=100)
+	is_summary_line = models.BooleanField(default=False)
+	amount = models.DecimalField(max_digits=16, decimal_places=2)
+
+	# Import metadata
+	as_of_date = models.DateField(null=True, blank=True)  # "As Of" date from the report
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'income_statement_actual'
+		unique_together = ('year', 'month', 'account_code', 'is_mtd')
+		indexes = [
+			models.Index(fields=['year', 'month']),
+			models.Index(fields=['category']),
+			models.Index(fields=['account_code']),
+		]
+
+	def __str__(self):
+		mtd = ' (MTD)' if self.is_mtd else ''
+		return f"Actual {self.year}-{self.month:02d}{mtd} {self.account_code}"
+
+
+class IncomeStatementSummary(models.Model):
+	"""
+	Year-over-year income statement summary (2019–2025+) with YTD comparison.
+	Portfolio-wide consolidated totals. One row per account per period.
+	Imported from the 'IS Summary w/ Period Comp' CSV. Updated as needed.
+	"""
+	PERIOD_TYPE_CHOICES = [
+		('annual', 'Full Year'),
+		('ytd', 'Year To Date'),
+		('prior_ytd', 'Prior Year To Date'),
+	]
+
+	account_name = models.CharField(max_length=200)
+	category = models.CharField(max_length=50)  # Income, Expense, NOI, CapEx, Debt
+	year = models.SmallIntegerField(db_index=True)
+	period_type = models.CharField(max_length=12, choices=PERIOD_TYPE_CHOICES, default='annual')
+	amount = models.DecimalField(max_digits=16, decimal_places=2)
+	period_diff = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+	period_pct_var = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+	# Import metadata
+	as_of_date = models.DateField(null=True, blank=True)
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'income_statement_summary'
+		unique_together = ('account_name', 'year', 'period_type')
+		indexes = [
+			models.Index(fields=['year', 'period_type']),
+			models.Index(fields=['category']),
+		]
+
+	def __str__(self):
+		return f"IS Summary {self.year} ({self.period_type}) {self.account_name}"

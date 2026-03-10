@@ -18983,6 +18983,145 @@ def ai_chat(request):
 					+ '\n'
 				)
 
+		# ── Budget data summary ──────────────────────────────────────────
+		from dashboard.models import BudgetLineItem as _BLI
+		budget_years = list(_BLI.objects.values_list('year', flat=True).distinct().order_by('year'))
+		budget_section = ''
+		if budget_years:
+			# Build a concise budget summary for AI context
+			_budget_lines = []
+			_budget_lines.append(f"BUDGET DATA (years available: {', '.join(str(y) for y in budget_years)}):")
+
+			# Per-year portfolio totals (from summary rows)
+			for _by in budget_years:
+				_yr_rev = _BLI.objects.filter(
+					year=_by, account_code='TOTAL_OPERATING_REVENUE', is_summary_line=True
+				).aggregate(total=Sum('amount'))['total']
+				_yr_exp = _BLI.objects.filter(
+					year=_by, account_code='TOTAL_OPERATING_EXPENSE', is_summary_line=True
+				).aggregate(total=Sum('amount'))['total']
+				_yr_noi = _BLI.objects.filter(
+					year=_by, account_code='NET_OPERATING_INCOME', is_summary_line=True
+				).aggregate(total=Sum('amount'))['total']
+				_yr_capex = _BLI.objects.filter(
+					year=_by, account_code='TOTAL_CAPITAL_EXPENDITURES', is_summary_line=True
+				).aggregate(total=Sum('amount'))['total']
+				_yr_props = _BLI.objects.filter(year=_by).values('property_code').distinct().count()
+				_budget_lines.append(
+					f"  {_by}: {_yr_props} properties | "
+					f"Revenue: ${float(_yr_rev or 0):,.0f} | "
+					f"OpEx: ${float(_yr_exp or 0):,.0f} | "
+					f"NOI: ${float(_yr_noi or 0):,.0f} | "
+					f"CapEx: ${float(_yr_capex or 0):,.0f}"
+				)
+
+			# Per-property budget for filtered property (if single property selected)
+			if (_f_prop and 'Properties' not in _f_prop) or (len(_f_props) == 1):
+				_bp_name = _f_prop or _f_props[0]
+				# Find matching property code
+				_bp_match = _BLI.objects.filter(property_name__iexact=_bp_name).values_list('property_code', flat=True).first()
+				if _bp_match:
+					_budget_lines.append(f"\n  BUDGET DETAIL — {_bp_name.upper()} (code {_bp_match}):")
+					for _by in budget_years:
+						_bp_rows = _BLI.objects.filter(
+							property_code=_bp_match, year=_by, is_summary_line=True
+						).values('account_name', 'month', 'amount').order_by('month')
+						# Group by summary line
+						_bp_totals = {}
+						for r in _bp_rows:
+							key = r['account_name']
+							_bp_totals.setdefault(key, 0)
+							_bp_totals[key] += float(r['amount'] or 0)
+						if _bp_totals:
+							_budget_lines.append(f"    {_by}:")
+							for k, v in _bp_totals.items():
+								_budget_lines.append(f"      {k}: ${v:,.0f}")
+
+			# Top-level subcategory breakdown for latest budget year
+			_latest_by = budget_years[-1]
+			_subcat_totals = (
+				_BLI.objects.filter(year=_latest_by, is_summary_line=False)
+				.exclude(category='')
+				.values('category', 'subcategory')
+				.annotate(total=Sum('amount'))
+				.order_by('category', '-total')
+			)
+			_budget_lines.append(f"\n  {_latest_by} BUDGET BY CATEGORY (all properties):")
+			for sc in _subcat_totals:
+				if sc['subcategory'] and sc['total']:
+					_budget_lines.append(f"    {sc['category']} > {sc['subcategory']}: ${float(sc['total']):,.0f}")
+
+			budget_section = '\n'.join(_budget_lines) + '\n\n'
+
+		# ── Actual Income Statement (trailing 12 months) ────────────────
+		from dashboard.models import IncomeStatementActual as _ISA
+		actuals_section = ''
+		_isa_count = _ISA.objects.count()
+		if _isa_count > 0:
+			_as_of = _ISA.objects.first().as_of_date
+			_actuals_lines = [f"ACTUAL INCOME STATEMENT (portfolio-wide, as of {_as_of}):"]
+
+			# Monthly revenue/expense/NOI actuals
+			_act_months = (
+				_ISA.objects.filter(account_code__in=[
+					'TOTAL_OPERATING_REVENUE', 'TOTAL_OPERATING_EXPENSE', 'NET_OPERATING_INCOME'
+				])
+				.values('year', 'month', 'is_mtd', 'account_code')
+				.annotate(total=Sum('amount'))
+				.order_by('year', 'month')
+			)
+			_act_by_month = {}
+			for r in _act_months:
+				key = f"{r['year']}-{r['month']:02d}"
+				mtd = ' (MTD)' if r['is_mtd'] else ''
+				_act_by_month.setdefault(key + mtd, {})[r['account_code']] = float(r['total'])
+
+			for period, vals in _act_by_month.items():
+				rev = vals.get('TOTAL_OPERATING_REVENUE', 0)
+				exp = vals.get('TOTAL_OPERATING_EXPENSE', 0)
+				noi = vals.get('NET_OPERATING_INCOME', 0)
+				_actuals_lines.append(f"  {period}: Revenue ${rev:,.0f} | OpEx ${exp:,.0f} | NOI ${noi:,.0f}")
+
+			# Trailing 12-month totals
+			_t12_rev = _ISA.objects.filter(account_code='TOTAL_OPERATING_REVENUE').aggregate(t=Sum('amount'))['t']
+			_t12_noi = _ISA.objects.filter(account_code='NET_OPERATING_INCOME').aggregate(t=Sum('amount'))['t']
+			_t12_capex = _ISA.objects.filter(account_code='TOTAL_CAPITAL_EXPENDITURES').aggregate(t=Sum('amount'))['t']
+			_actuals_lines.append(
+				f"  TRAILING 12-MONTH TOTALS: Revenue ${float(_t12_rev or 0):,.0f} | "
+				f"NOI ${float(_t12_noi or 0):,.0f} | CapEx ${float(_t12_capex or 0):,.0f}"
+			)
+
+			actuals_section = '\n'.join(_actuals_lines) + '\n\n'
+
+		# ── Income Statement YoY Summary (2019–2025 + YTD) ───────────────
+		from dashboard.models import IncomeStatementSummary as _ISS
+		yoy_section = ''
+		_iss_count = _ISS.objects.count()
+		if _iss_count > 0:
+			_yoy_lines = ["INCOME STATEMENT YEAR-OVER-YEAR SUMMARY (portfolio-wide):"]
+			_key_accounts = [
+				'Total Operating Revenue', 'Total Rental Income', 'Other Income',
+				'Total Operating Expense', 'Net Operating Income',
+				'Total Operating Cash Flow', 'Capital Expenditures',
+				'Net Income', 'Adjusted Net Cash Flow',
+			]
+			for acct in _key_accounts:
+				_annual = list(
+					_ISS.objects.filter(account_name=acct, period_type='annual')
+					.order_by('year').values_list('year', 'amount')
+				)
+				_ytd = _ISS.objects.filter(account_name=acct, period_type='ytd').first()
+				_prior_ytd = _ISS.objects.filter(account_name=acct, period_type='prior_ytd').first()
+				if _annual:
+					parts = [f"{y}: ${float(a):,.0f}" for y, a in _annual]
+					line = f"  {acct}: " + " | ".join(parts)
+					if _ytd and _prior_ytd:
+						diff = float(_ytd.period_diff or 0)
+						pct = float(_ytd.period_pct_var or 0)
+						line += f" || YTD {_ytd.year}: ${float(_ytd.amount):,.0f} vs Prior YTD: ${float(_prior_ytd.amount):,.0f} (Diff: ${diff:,.0f}, {pct:+.1f}%)"
+					_yoy_lines.append(line)
+			yoy_section = '\n'.join(_yoy_lines) + '\n\n'
+
 		portfolio_context = (
 			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
 			f"You have access to live portfolio data as of {snap_date}.\n\n"
@@ -19014,7 +19153,11 @@ def ai_chat(request):
 
 			f"ALL PROPERTIES – STAFF & CONTACT DIRECTORY (from Excel roster, updated daily):\n{staff_section}\n\n"
 
-			f"CRITICAL INSTRUCTIONS — READ CAREFULLY:\n"
+			+ (budget_section if budget_section else '')
+			+ (actuals_section if actuals_section else '')
+			+ (yoy_section if yoy_section else '')
+
+			+ f"CRITICAL INSTRUCTIONS — READ CAREFULLY:\n"
 			f"- NEVER invent, estimate, or assume numbers. ONLY report exact figures shown in the data above.\n"
 			f"- If a number is not present in the data above, say clearly 'this data is not available'.\n"
 			f"- ALWAYS state the data period with every metric you report (e.g. 'as of {snap_date}', 'for {kpi_month}').\n"
@@ -19025,7 +19168,10 @@ def ai_chat(request):
 			f"- For staff questions use the STAFF & CONTACT DIRECTORY section.\n"
 			f"- Move-in/move-out counts are monthly totals (SUM of daily snapshot values). In the portfolio summary they are {snap_cur_month} MTD. In the per-property history they are full monthly totals.\n"
 			f"- Move-out reasons and renewals (expirations/renewed) are from the KPI table for {kpi_month}.\n"
-			f"- Format numbers clearly (percentages with %, revenue with $ and commas)."
+			f"- Format numbers clearly (percentages with %, revenue with $ and commas).\n"
+			f"- BUDGET DATA: You have annual budget data by property and account category. You can answer questions about budgeted revenue, expenses, NOI, CapEx, and compare across years/properties. Budget amounts are monthly breakdowns aggregated to annual totals.\n"
+			f"- ACTUAL INCOME STATEMENT: You have trailing 12-month actual P&L data (portfolio-wide). You can compare actual vs. budget, show monthly revenue/expense/NOI trends, and identify variances. MTD = month-to-date (partial month).\n"
+			f"- YoY INCOME STATEMENT SUMMARY: You have annual income statement totals from 2019-2025 plus current and prior YTD comparisons. Use this to answer year-over-year trend questions, growth rates, and YTD variance analysis."
 		)
 	except Exception as _ctx_exc:
 		import traceback as _tb
@@ -19352,6 +19498,57 @@ def ai_agent(request):
 				'required': [],
 			},
 		},
+		{
+			'name': 'get_budget_data',
+			'description': (
+				'Query budget data by year, property, and/or category. Returns budgeted revenue, expenses, NOI, '
+				'CapEx, and detailed account-level breakdowns. Can compare across years.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'year': {'type': 'integer', 'description': 'Budget year (e.g. 2025). If omitted, returns all available years summary.'},
+					'property_name': {'type': 'string', 'description': 'Optional: property name to filter by (partial match).'},
+					'category': {'type': 'string', 'enum': ['Income', 'Expense', 'CapEx', 'NOI'], 'description': 'Optional: filter by category.'},
+					'subcategory': {'type': 'string', 'description': 'Optional: filter by subcategory (e.g. "Payroll & Benefits", "Marketing", "Utility Expense").'},
+					'detail_level': {'type': 'string', 'enum': ['summary', 'monthly', 'accounts'], 'description': 'Level of detail: summary (annual totals), monthly (month-by-month), accounts (individual account lines). Default: summary.'},
+				},
+				'required': [],
+			},
+		},
+		{
+			'name': 'get_actuals_data',
+			'description': (
+				'Query actual (not budget) income statement data — trailing 12-month portfolio P&L. '
+				'Returns actual revenue, expenses, NOI, CapEx by month. Use to compare actual vs. budget.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'category': {'type': 'string', 'enum': ['Income', 'Expense', 'CapEx', 'NOI', 'Debt'], 'description': 'Optional: filter by category.'},
+					'subcategory': {'type': 'string', 'description': 'Optional: filter by subcategory.'},
+					'detail_level': {'type': 'string', 'enum': ['summary', 'monthly', 'accounts'], 'description': 'summary=trailing 12m totals, monthly=month-by-month, accounts=line items. Default: summary.'},
+				},
+				'required': [],
+			},
+		},
+		{
+			'name': 'get_yoy_summary',
+			'description': (
+				'Query year-over-year income statement summary data (2019-2025 + YTD). '
+				'Returns annual totals for key P&L lines, plus YTD comparison with period diff and % variance. '
+				'Use for historical trend analysis, growth rates, and YTD performance.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'account_name': {'type': 'string', 'description': 'Optional: specific account name (e.g. "Net Operating Income", "Total Operating Revenue"). If omitted, returns all accounts.'},
+					'year': {'type': 'integer', 'description': 'Optional: filter to a specific year.'},
+					'period_type': {'type': 'string', 'enum': ['annual', 'ytd', 'prior_ytd', 'all'], 'description': 'Filter by period type. Default: all.'},
+				},
+				'required': [],
+			},
+		},
 	]
 
 	# ── Tool execution ────────────────────────────────────────────────────────
@@ -19592,6 +19789,219 @@ def ai_agent(request):
 					],
 				}
 
+			elif tool_name == 'get_budget_data':
+				from dashboard.models import BudgetLineItem as _BLI
+				year = tool_input.get('year')
+				prop_name = (tool_input.get('property_name') or '').strip()
+				category = (tool_input.get('category') or '').strip()
+				subcategory = (tool_input.get('subcategory') or '').strip()
+				detail = (tool_input.get('detail_level') or 'summary').strip()
+
+				qs = _BLI.objects.all()
+				if year:
+					qs = qs.filter(year=year)
+				if prop_name:
+					qs = qs.filter(property_name__icontains=prop_name)
+				if category:
+					qs = qs.filter(category=category)
+				if subcategory:
+					qs = qs.filter(subcategory__icontains=subcategory)
+
+				available_years = list(qs.values_list('year', flat=True).distinct().order_by('year'))
+				if not available_years:
+					return {'error': 'No budget data found for the given filters.', 'available_years': list(
+						_BLI.objects.values_list('year', flat=True).distinct().order_by('year')
+					)}
+
+				if detail == 'monthly':
+					# Monthly breakdown
+					monthly = (
+						qs.filter(is_summary_line=True)
+						.values('year', 'month', 'account_name')
+						.annotate(total=Sum('amount'))
+						.order_by('year', 'month', 'account_name')
+					)
+					result = {}
+					for r in monthly:
+						key = f"{r['year']}-{r['month']:02d}"
+						result.setdefault(key, {})[r['account_name']] = float(r['total'])
+					return {'detail': 'monthly', 'years': available_years, 'data': result}
+
+				elif detail == 'accounts':
+					# Individual account lines
+					accts = (
+						qs.filter(is_summary_line=False)
+						.values('account_code', 'account_name', 'category', 'subcategory')
+						.annotate(annual_total=Sum('amount'))
+						.order_by('category', 'subcategory', '-annual_total')[:50]
+					)
+					return {
+						'detail': 'accounts',
+						'years': available_years,
+						'accounts': [
+							{
+								'code': r['account_code'],
+								'name': r['account_name'],
+								'category': r['category'],
+								'subcategory': r['subcategory'],
+								'annual_total': float(r['annual_total']),
+							}
+							for r in accts
+						],
+					}
+
+				else:  # summary
+					# Annual summary totals
+					summary = {}
+					for y in available_years:
+						yr_qs = qs.filter(year=y, is_summary_line=True)
+						totals = {}
+						for code in ['TOTAL_OPERATING_REVENUE', 'TOTAL_OPERATING_EXPENSE',
+									 'NET_OPERATING_INCOME', 'TOTAL_CAPITAL_EXPENDITURES',
+									 'ADJUSTED_NET_CASH_FLOW']:
+							val = yr_qs.filter(account_code=code).aggregate(t=Sum('amount'))['t']
+							if val is not None:
+								totals[code] = float(val)
+						props_count = qs.filter(year=y).values('property_code').distinct().count()
+						summary[str(y)] = {'properties': props_count, **totals}
+
+					# Subcategory breakdown
+					subcat_data = (
+						qs.filter(is_summary_line=False).exclude(category='')
+						.values('year', 'category', 'subcategory')
+						.annotate(total=Sum('amount'))
+						.order_by('year', 'category', '-total')
+					)
+					by_year_subcat = {}
+					for r in subcat_data:
+						yr = str(r['year'])
+						by_year_subcat.setdefault(yr, []).append({
+							'category': r['category'],
+							'subcategory': r['subcategory'],
+							'total': float(r['total']),
+						})
+
+					return {
+						'detail': 'summary',
+						'years': available_years,
+						'annual_totals': summary,
+						'by_subcategory': by_year_subcat,
+					}
+
+			elif tool_name == 'get_actuals_data':
+				from dashboard.models import IncomeStatementActual as _ISA
+				category = (tool_input.get('category') or '').strip()
+				subcategory = (tool_input.get('subcategory') or '').strip()
+				detail = (tool_input.get('detail_level') or 'summary').strip()
+
+				qs = _ISA.objects.all()
+				if category:
+					qs = qs.filter(category=category)
+				if subcategory:
+					qs = qs.filter(subcategory__icontains=subcategory)
+
+				if not qs.exists():
+					return {'error': 'No actual income statement data found.'}
+
+				_as_of = _ISA.objects.first().as_of_date
+
+				if detail == 'monthly':
+					monthly = (
+						qs.filter(is_summary_line=True)
+						.values('year', 'month', 'is_mtd', 'account_name')
+						.annotate(total=Sum('amount'))
+						.order_by('year', 'month', 'account_name')
+					)
+					result = {}
+					for r in monthly:
+						mtd = ' (MTD)' if r['is_mtd'] else ''
+						key = f"{r['year']}-{r['month']:02d}{mtd}"
+						result.setdefault(key, {})[r['account_name']] = float(r['total'])
+					return {'detail': 'monthly', 'as_of': str(_as_of), 'data': result}
+
+				elif detail == 'accounts':
+					accts = (
+						qs.filter(is_summary_line=False)
+						.values('account_code', 'account_name', 'category', 'subcategory')
+						.annotate(trailing_12m=Sum('amount'))
+						.order_by('category', 'subcategory', '-trailing_12m')[:50]
+					)
+					return {
+						'detail': 'accounts',
+						'as_of': str(_as_of),
+						'accounts': [
+							{
+								'code': r['account_code'],
+								'name': r['account_name'],
+								'category': r['category'],
+								'subcategory': r['subcategory'],
+								'trailing_12m': float(r['trailing_12m']),
+							}
+							for r in accts
+						],
+					}
+
+				else:  # summary
+					totals = {}
+					for code in ['TOTAL_OPERATING_REVENUE', 'TOTAL_OPERATING_EXPENSE',
+								 'NET_OPERATING_INCOME', 'TOTAL_CAPITAL_EXPENDITURES']:
+						val = qs.filter(account_code=code).aggregate(t=Sum('amount'))['t']
+						if val is not None:
+							totals[code] = float(val)
+					# Subcategory breakdown
+					subcat = (
+						qs.filter(is_summary_line=False).exclude(category='')
+						.values('category', 'subcategory')
+						.annotate(total=Sum('amount'))
+						.order_by('category', '-total')
+					)
+					return {
+						'detail': 'summary',
+						'as_of': str(_as_of),
+						'trailing_12m_totals': totals,
+						'by_subcategory': [
+							{'category': r['category'], 'subcategory': r['subcategory'], 'total': float(r['total'])}
+							for r in subcat if r['subcategory']
+						],
+					}
+
+			elif tool_name == 'get_yoy_summary':
+				from dashboard.models import IncomeStatementSummary as _ISS
+				qs = _ISS.objects.all()
+
+				acct = tool_input.get('account_name', '')
+				if acct:
+					qs = qs.filter(account_name__icontains=acct)
+
+				yr = tool_input.get('year')
+				if yr:
+					qs = qs.filter(year=yr)
+
+				pt = tool_input.get('period_type', 'all')
+				if pt and pt != 'all':
+					qs = qs.filter(period_type=pt)
+
+				rows = list(qs.order_by('account_name', 'year', 'period_type').values(
+					'account_name', 'category', 'year', 'period_type',
+					'amount', 'period_diff', 'period_pct_var'
+				))
+
+				return {
+					'count': len(rows),
+					'data': [
+						{
+							'account': r['account_name'],
+							'category': r['category'],
+							'year': r['year'],
+							'period': r['period_type'],
+							'amount': float(r['amount']),
+							'period_diff': float(r['period_diff']) if r['period_diff'] is not None else None,
+							'pct_var': float(r['period_pct_var']) if r['period_pct_var'] is not None else None,
+						}
+						for r in rows
+					],
+				}
+
 			else:
 				return {'error': f'Unknown tool: {tool_name}'}
 
@@ -19609,7 +20019,12 @@ def ai_agent(request):
 		"- get_property_details(property_name): full single-property data + 6-month history\n"
 		"- search_properties(filters): filter/sort all properties by occupancy, delinquency, revenue, state, etc.\n"
 		"- get_occupancy_trend(property_name?): monthly 12-month occupancy trend\n"
-		"- get_financial_trend(property_name?): monthly 12-month revenue/delinquency/exposure trend\n\n"
+		"- get_financial_trend(property_name?): monthly 12-month revenue/delinquency/exposure trend\n"
+		"- get_budget_data(year?, property_name?, category?, subcategory?, detail_level?): query budget data — "
+		"revenue, expenses, NOI, CapEx by year/property/category. Use detail_level='accounts' for line-item detail, "
+		"'monthly' for month-by-month, 'summary' for annual totals. Supports year-over-year comparison.\n"
+		"- get_actuals_data(category?, subcategory?, detail_level?): query actual income statement (trailing 12-month "
+		"portfolio P&L). Compare actual vs. budget. detail_level: summary, monthly, or accounts.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Call tools as needed — you may call multiple tools in sequence.\n"
 		"- NEVER invent numbers. Only report what the tools return.\n"
@@ -20943,16 +21358,26 @@ def critical_incidents(request):
     if request.method == 'POST' and request.FILES.get('incident_file'):
         upload_message = _handle_incident_upload(request)
 
-    # ── View toggle: pending (default) or completed ──
-    view_mode = request.GET.get('view', 'pending')
-    if view_mode not in ('pending', 'completed'):
-        view_mode = 'pending'
+    # ── View toggle: all (default), pending, completed, new ──
+    view_mode = request.GET.get('view', 'all')
+    if view_mode not in ('all', 'pending', 'completed', 'new'):
+        view_mode = 'all'
+
+    # ── Determine "new" incidents (from the latest import batch) ──
+    latest_batch = (
+        CriticalIncident.objects.order_by('-imported_at')
+        .values_list('import_batch', flat=True).first()
+    )
 
     # ── Base queryset ──
     if view_mode == 'pending':
         qs = CriticalIncident.objects.filter(is_resolved=False)
-    else:
+    elif view_mode == 'completed':
         qs = CriticalIncident.objects.filter(is_resolved=True)
+    elif view_mode == 'new':
+        qs = CriticalIncident.objects.filter(import_batch=latest_batch) if latest_batch else CriticalIncident.objects.none()
+    else:  # 'all'
+        qs = CriticalIncident.objects.all()
 
     # ── Filters ──
     state_filter = request.GET.get('state', '')
@@ -20985,15 +21410,7 @@ def critical_incidents(request):
     critical_count = qs.filter(is_critical_final=True).count()
     properties_affected = qs.values('property_name').distinct().count()
 
-    if view_mode == 'pending':
-        # Calculate avg days open for pending
-        today = _date.today()
-        pending_incidents = list(qs.filter(incident_datetime__isnull=False).values_list('incident_datetime', flat=True))
-        if pending_incidents:
-            avg_days = sum((today - dt.date()).days for dt in pending_incidents) / len(pending_incidents)
-        else:
-            avg_days = 0
-    else:
+    if view_mode == 'completed':
         # Calculate avg resolution time for completed
         completed_with_dates = qs.filter(
             incident_datetime__isnull=False,
@@ -21008,6 +21425,14 @@ def critical_incidents(request):
             avg_days = sum(resolution_days) / len(resolution_days) if resolution_days else 0
         else:
             avg_days = 0
+    else:
+        # Calculate avg days open for pending/all/new
+        today = _date.today()
+        pending_incidents = list(qs.filter(incident_datetime__isnull=False).values_list('incident_datetime', flat=True))
+        if pending_incidents:
+            avg_days = sum((today - dt.date()).days for dt in pending_incidents) / len(pending_incidents)
+        else:
+            avg_days = 0
 
     # ── State summary table ──
     state_summary = (
@@ -21019,11 +21444,8 @@ def critical_incidents(request):
         .order_by('-total')
     )
 
-    # ── Incident detail list ──
-    if view_mode == 'pending':
-        incidents = qs.order_by('incident_datetime')  # oldest first
-    else:
-        incidents = qs.order_by('-date_resolved')  # newest resolved first
+    # ── Incident detail list (always most recent first) ──
+    incidents = qs.order_by('-incident_datetime')
 
     # ── Filter options ──
     all_incidents = CriticalIncident.objects.all()
@@ -21089,6 +21511,8 @@ def critical_incidents(request):
         'total_all': CriticalIncident.objects.count(),
         'pending_all': CriticalIncident.objects.filter(is_resolved=False).count(),
         'completed_all': CriticalIncident.objects.filter(is_resolved=True).count(),
+        'new_count': CriticalIncident.objects.filter(import_batch=latest_batch).count() if latest_batch else 0,
+        'latest_batch': latest_batch or '',
         'map_data_json': map_data_json,
     })
 
