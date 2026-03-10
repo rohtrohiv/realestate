@@ -409,14 +409,14 @@ document.addEventListener('DOMContentLoaded', function() {
 /* Section group label — match Property Dashboard kpi-section-label */
 .metric-group-label {
   font-size: 15px !important; font-weight: 700 !important;
-  font-family: 'Playfair Display', Georgia, serif !important;
-  color: #0F172A !important; letter-spacing: 0 !important;
+  font-family: 'DM Sans', system-ui, sans-serif !important;
+  color: #1D1B18 !important; letter-spacing: 0 !important;
   text-transform: none !important;
   padding: 4px 0 10px !important;
 }
 /* Card top row with label + icon */
 .mc-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:14px; }
-.mc-icon { color:#0d766e; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
+.mc-icon { color:#273B56; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
 .mc-icon::after {
   content:attr(data-tip); position:absolute; right:0; top:calc(100% + 8px);
   background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
@@ -435,7 +435,7 @@ document.addEventListener('DOMContentLoaded', function() {
   padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
   transition: all .2s;
 }
-.to-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+.to-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
 /* ── Snapshot modal ── */
 #to-snap-modal {
   position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
@@ -447,26 +447,26 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 .to-snap-hdr {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 18px 22px 12px; border-bottom: 1px solid #E2E8F0;
+  padding: 18px 22px 12px; border-bottom: 1px solid #ECEAE5;
 }
-.to-snap-hdr h3 { margin: 0; font-size: 15px; color: #0F172A; }
+.to-snap-hdr h3 { margin: 0; font-size: 15px; color: #1D1B18; }
 .to-snap-close {
   background: none; border: none; font-size: 20px; cursor: pointer;
   color: #94A3B8; line-height: 1;
 }
-.to-snap-close:hover { color: #0F172A; }
+.to-snap-close:hover { color: #1D1B18; }
 .to-snap-search {
-  margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #E2E8F0;
+  margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #ECEAE5;
   border-radius: 8px; font-size: 13px; width: calc(100% - 44px); font-family: inherit;
 }
 .to-snap-body { overflow-y: auto; padding: 0 22px 18px; }
 #to-snap-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
 #to-snap-table th {
-  text-align: left; padding: 8px 10px; border-bottom: 2px solid #E2E8F0;
-  color: #64748B; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap;
+  text-align: left; padding: 8px 10px; border-bottom: 2px solid #ECEAE5;
+  color: #6D6A63; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap;
 }
-#to-snap-table th:hover { color: #0d766e; }
-#to-snap-table th.active-sort { color: #0d766e; }
+#to-snap-table th:hover { color: #273B56; }
+#to-snap-table th.active-sort { color: #273B56; }
 #to-snap-table td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #334155; }
 #to-snap-table tr.top-row td { background: #f0fdfa; font-weight: 600; }
 {% endblock %}
@@ -495,12 +495,12 @@ document.addEventListener('DOMContentLoaded', function(){
         label: seriesLabel,
         data: payload.values,
         tension: 0.35,
-        borderColor: '#0d766e',
-        backgroundColor: 'rgba(13,118,110,0.08)',
+        borderColor: '#273B56',
+        backgroundColor: 'rgba(39,59,86,0.08)',
         borderWidth: 2.5,
         pointRadius: 4,
         pointHoverRadius: 6,
-        pointBackgroundColor: '#0d766e',
+        pointBackgroundColor: '#273B56',
         fill: true,
         clip: 10
       }]
@@ -510,12 +510,12 @@ document.addEventListener('DOMContentLoaded', function(){
       maintainAspectRatio: false,
       scales: {
         x: {
-          title: { display: true, text: axisLabel, color:'#64748B', font:{size:11} },
+          title: { display: true, text: axisLabel, color:'#6D6A63', font:{size:11} },
           ticks: { maxRotation:0, autoSkip:true, maxTicksLimit:10, color:'#94a3b8', font:{size:11} },
           grid: { color:'rgba(148,163,184,0.15)' }
         },
         y: {
-          title: { display: true, text: seriesLabel, color:'#64748B', font:{size:11} },
+          title: { display: true, text: seriesLabel, color:'#6D6A63', font:{size:11} },
           ticks: {
             color:'#94a3b8', font:{size:11},
             callback: function(value){

@@ -1,45 +1,49 @@
 {% extends 'base.html' %}
-{% load static %}
+{% load static humanize %}
 {% block title %}Portfolio Overview | Olympus{% endblock %}
 
 {% block extra_head %}
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* ── Layout ── */
 .container { max-width: none !important; padding: 0 24px 48px !important; }
 
 /* ── Typography ── */
-.ov-root { font-family: 'DM Sans', system-ui, sans-serif; color: #0F172A; }
-.serif  { font-family: 'Playfair Display', Georgia, serif; }
-.muted  { color: #64748B; }
-.label  { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; }
+.ov-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+.serif  { font-family: 'DM Sans', system-ui, sans-serif; }
+.muted  { color: #6D6A63; }
+.label  { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #6D6A63; }
 
 /* ── Page header ── */
 .ov-header {
-  display: flex; align-items: flex-end; justify-content: space-between;
-  padding: 28px 0 24px;
-  border-bottom: 1px solid #E5E7EB;
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: space-between;
 }
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
 .ov-nav { display: flex; gap: 8px; flex-wrap: wrap; }
 .ov-nav-link {
   display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px;
-  background: #F8FAFC; border: 1px solid #E5E7EB; color: #475569;
+  background: #FDFCFA; border: 1px solid #ECEAE5; color: #6D6A63;
   text-decoration: none; font-size: 12px; font-weight: 500; transition: all .15s;
-  font-family: 'Playfair Display', Georgia, serif;
+  font-family: 'DM Sans', system-ui, sans-serif;
 }
-.ov-nav-link:hover { border-color: #0d766e; color: #0d766e; background: rgba(13,118,110,.04); }
-.ov-nav-link.active { border-color: #0d766e; color: #0d766e; background: rgba(13,118,110,.08); font-weight: 600; }
-.ov-header h1 { font-size: 24px; font-weight: 700; color: #0F172A; margin: 0; }
-.ov-header .sub { font-size: 12px; color: #64748B; letter-spacing: .1em; text-transform: uppercase; margin-top: 4px; }
+.ov-nav-link:hover { border-color: #273B56; color: #273B56; background: rgba(39,59,86,.04); }
+.ov-nav-link.active { border-color: #273B56; color: #273B56; background: rgba(39,59,86,.08); font-weight: 600; }
+.ov-header-sub { font-size: 11px; color: var(--t3); }
 
 /* ── Cards ── */
 .card-dark {
-  background: #FFFFFF; border: 1px solid #E5E7EB;
-  border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  background: #FFFFFF; border: 1px solid #ECEAE5;
+  border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
   transition: box-shadow .2s, transform .2s, background .25s;
 }
-.card-dark:hover { background: color-mix(in srgb, #0d766e 6%, #fff); box-shadow: 0 6px 20px rgba(13,118,110,.1); transform: translateY(-2px); }
-.card-dark.kpi-card:hover { background: color-mix(in srgb, var(--accent, #0d766e) 10%, #fff); box-shadow: 0 6px 20px color-mix(in srgb, var(--accent, #0d766e) 18%, transparent); }
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
+.card-dark.kpi-card:hover { background: color-mix(in srgb, var(--accent, #273B56) 10%, #fff); box-shadow: 0 6px 20px color-mix(in srgb, var(--accent, #273B56) 18%, transparent); }
 
 /* Health card hover — pastel tint of the accent color */
 .health-card {
@@ -52,15 +56,28 @@
   transform: translateY(-2px);
 }
 
+/* ── Section headers ── */
+.section-hdr { margin:28px 0 14px; padding-bottom:10px; border-bottom:1px solid var(--bdr); }
+.section-title { font-size:20px; font-weight:700; color:var(--t1); letter-spacing:.01em; }
+.section-sub { font-size:11px; color:var(--t3); text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
+
+/* ── Portfolio Summary ── */
+.portfolio-summary { background:#FDFCFA; border:1px solid var(--bdr); border-radius:10px; padding:14px 20px; margin-bottom:4px; }
+.portfolio-summary-title { font-size:13px; font-weight:700; color:var(--t1); margin:0 0 4px; letter-spacing:.02em; }
+.portfolio-summary-text { font-size:12.5px; color:var(--t2); line-height:1.6; margin:0; }
+.ps-strong { color:var(--green); font-weight:600; }
+.ps-watch  { color:var(--amber); font-weight:600; }
+.ps-weak   { color:var(--red);   font-weight:600; }
+
 /* ── KPI grid ── */
-.kpi-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin: 24px 0; }
-.kpi-card { padding: 22px 24px; }
-.kpi-card .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; margin-bottom: 14px; }
-.kpi-card .kpi-value { font-size: 30px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', serif; margin-bottom: 8px; }
-.kpi-card .kpi-icon { color: var(--accent); opacity: .8; }
-.kpi-card .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; }
-.kpi-change { font-size: 12px; font-weight: 600; color: #0d766e; display: flex; align-items: center; gap: 3px; }
-.kpi-sub { font-size: 11px; color: #94A3B8; }
+.kpi-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; margin: 20px 0; }
+.kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent) !important; }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
+.kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; line-height: 1; margin-bottom: 8px; }
+.kpi-card .kpi-icon { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, #fff); display: flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
+.kpi-card .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+.kpi-change { font-size: 11px; font-weight: 500; color: #6D6A63; display: flex; align-items: center; gap: 3px; }
+.kpi-sub { font-size: 10.5px; color: #94A3B8; }
 
 /* ── KPI icon tooltips ── */
 .kpi-tip-wrap { position: relative; cursor: pointer; }
@@ -89,8 +106,8 @@
 /* ── Charts row ── */
 .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
 .chart-card { padding: 24px; }
-.chart-title { font-size: 15px; font-weight: 600; color: #0F172A; font-family: 'Playfair Display', serif; }
-.chart-sub { font-size: 11px; color: #64748B; letter-spacing: .08em; margin-top: 2px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
+.chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
 .chart-wrap { position: relative; height: 180px; margin-top: 20px; }
 .gauge-wrap { display: flex; flex-direction: column; align-items: center; position: relative; }
 
@@ -102,24 +119,24 @@
 .ov-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ov-table th {
   text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
-  text-transform: uppercase; letter-spacing: .1em; color: #64748B;
-  border-bottom: 1px solid #E5E7EB;
+  text-transform: uppercase; letter-spacing: .1em; color: #6D6A63;
+  border-bottom: 1px solid #ECEAE5;
   position: sticky; top: 0; background: #fff; z-index: 1;
 }
 .ov-table th:not(:first-child) { text-align: right; }
-.ov-table td { padding: 8px 8px; border-bottom: 1px solid #F1F5F9; color: #0F172A; }
+.ov-table td { padding: 8px 8px; border-bottom: 1px solid #F9F8F5; color: #1D1B18; }
 .ov-table td:not(:first-child) { text-align: right; }
-.ov-table tr:hover td { background: #F8FAFC; }
+.ov-table tr:hover td { background: #FDFCFA; }
 .ov-table tr:last-child td { border-bottom: none; }
 .occ-badge { font-weight: 600; }
-.occ-hi  { color: #059669; }
-.occ-mid { color: #D97706; }
-.occ-lo  { color: #DC2626; }
+.occ-hi  { color: #22915A; }
+.occ-mid { color: #D47820; }
+.occ-lo  { color: #D44040; }
 .map-metric-select {
-  padding: 6px 12px; border-radius: 6px; border: 1px solid #E5E7EB;
+  padding: 6px 12px; border-radius: 6px; border: 1px solid #ECEAE5;
   background: #fff; font-size: 13px; color: #374151; cursor: pointer; outline: none;
 }
-.map-metric-select:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,.15); }
+.map-metric-select:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,.15); }
 #usMap svg { width: 100%; height: 100%; }
 #mapTooltip {
   position: fixed; pointer-events: none; z-index: 9999;
@@ -130,9 +147,9 @@
 
 /* ── Health KPI cards ── */
 .health-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.health-card { padding: 16px 18px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E5E7EB; }
-.health-card .h-label { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #64748B; margin-bottom: 6px; }
-.health-card .h-value { font-size: 20px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', serif; }
+.health-card { padding: 16px 18px; border-radius: 14px; background: #FDFCFA; border: 1px solid #ECEAE5; }
+.health-card .h-label { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #6D6A63; margin-bottom: 6px; }
+.health-card .h-value { font-size: 20px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
 
 /* ── Bar chart container ── */
 .bar-chart-wrap { height: 130px; margin-bottom: 20px; position: relative; }
@@ -144,8 +161,8 @@
   border-radius: 14px; padding: 28px 32px; margin-top: 16px;
 }
 .activity-section-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
-.activity-title { font-size:22px; font-weight:700; color:#F7FAFC; font-family:'Playfair Display',Georgia,serif; margin:0; }
-.activity-sub { font-size:11px; color:#64748B; text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
+.activity-title { font-size:22px; font-weight:700; color:#F7FAFC; font-family:'DM Sans',system-ui,sans-serif; margin:0; }
+.activity-sub { font-size:11px; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
 .activity-grid {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
 }
@@ -153,7 +170,7 @@
   display: flex; align-items: flex-start; gap: 12px;
   padding: 14px 16px;
   background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
-  border-radius: 10px; transition: background .2s;
+  border-radius: 14px; transition: background .2s;
 }
 .activity-item:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.12); }
 .activity-icon {
@@ -162,7 +179,44 @@
 }
 .activity-body { flex: 1; min-width: 0; }
 .activity-text { font-size: 12.5px; color: #E2E8F0; font-weight: 500; line-height: 1.45; }
-.activity-time { font-size: 11px; color: #475569; margin-top: 5px; }
+.activity-time { font-size: 11px; color: #6D6A63; margin-top: 5px; }
+
+/* ── Rankings ── */
+.performers-section { margin-bottom: 24px; }
+.performers-title {
+  display: flex; align-items: center; gap: 8px; padding: 12px 0;
+  font-size: 14px; font-weight: 700; color: var(--t1); cursor: pointer;
+  border-bottom: 1px solid var(--bdr); user-select: none;
+}
+.performers-title .perf-chevron { transition: transform .25s ease; display: inline-flex; align-items: center; }
+.performers-title.collapsed .perf-chevron { transform: rotate(-90deg); }
+.perf-body { overflow: hidden; transition: max-height .35s ease, opacity .25s ease; }
+.perf-body.collapsed { max-height: 0 !important; opacity: 0; }
+.rank-by-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 16px 0 18px; }
+.rank-by-label { font-size: 12px; font-weight: 700; color: var(--t2); margin-right: 4px; white-space: nowrap; }
+.rank-pill { font-size: 11px; font-weight: 500; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--bdr2); background: #fff; color: var(--t2); cursor: pointer; white-space: nowrap; transition: all .15s ease; }
+.rank-pill:hover { border-color: var(--bdr3); background: var(--bg2); }
+.rank-pill.active { background: var(--gold); color: #fff; border-color: var(--gold); }
+.perf-row-hdr { font-size: 13px; font-weight: 600; color: var(--t1); margin-bottom: 10px; font-family: 'DM Sans', system-ui, sans-serif; }
+.perf-row-hdr span { font-weight: 400; color: var(--t3); font-size: 12px; }
+.perf-row-hdr.top-hdr { color: var(--green); }
+.perf-row-hdr.bottom-hdr { color: var(--amber); }
+.perf-cards { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--bdr2) transparent; }
+.perf-cards::-webkit-scrollbar { height: 6px; }
+.perf-cards::-webkit-scrollbar-thumb { background: var(--bdr2); border-radius: 3px; }
+.perf-card { flex: 0 0 auto; width: 220px; background: #fff; border: 1px solid var(--bdr); border-left: 4px solid var(--gold); border-radius: 10px; padding: 14px 16px; transition: transform .15s, box-shadow .15s; }
+.perf-card:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+#perfTopRow .perf-card { border-left-color: var(--gold); }
+#perfBottomRow .perf-card { border-left-color: var(--amber); }
+.perf-card-name { font-size: 12px; font-weight: 700; color: var(--t1); line-height: 1.3; }
+.perf-card-sub { font-size: 10px; color: var(--t3); margin-top: 3px; }
+.perf-metric-val { font-size: 18px; font-weight: 700; color: var(--t1); font-family: 'DM Sans', system-ui, sans-serif; margin-top: 8px; }
+.perf-metric-val.primary { color: var(--gold); }
+.perf-yoy { font-size: 11px; font-weight: 600; margin-top: 4px; }
+.perf-bar { height: 3px; border-radius: 2px; margin-top: 10px; }
+.perf-bar.top { background: var(--gold); }
+.perf-bar.bottom { background: var(--amber); }
+.perf-card-metrics { margin-top: 4px; }
 
 /* ── Responsive ── */
 @media (max-width: 900px) {
@@ -185,30 +239,32 @@
 
   <!-- ── Page header ── -->
   <div class="ov-header">
-    <div>
-      <h1 class="serif">Portfolio Overview</h1>
-      <div class="sub">
-        {% if period_display %}{{ period_display }}{% endif %}
-        &nbsp;·&nbsp;
-        {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% elif total_properties %}{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}{% else %}--{% endif %}
-        &nbsp;·&nbsp;
-        {% if portfolio_unit_count %}{{ portfolio_unit_count|floatformat:"0" }} Units{% else %}{{ total_units|floatformat:"0" }} Units{% endif %}
-      </div>
-    </div>
+    <div class="page-title-text">Portfolio Overview</div>
   </div>
 
-  <!-- ── KPI cards ── -->
+  <!-- ── Portfolio Summary ── -->
+  <div class="portfolio-summary" style="margin-top:16px;margin-bottom:16px;">
+    <p class="portfolio-summary-title">Summary</p>
+    <p class="portfolio-summary-text">
+      Portfolio performance remains stable with
+      {% if avg_occupancy >= 95 %}<span class="ps-strong">strong occupancy ({{ avg_occupancy }}%)</span>{% elif avg_occupancy >= 93 %}<span class="ps-watch">moderate occupancy ({{ avg_occupancy }}%)</span>{% else %}<span class="ps-weak">low occupancy ({{ avg_occupancy }}%)</span>{% endif %}.
+      Exposure is {% if avg_exposure > 10 %}<span class="ps-weak">elevated</span>{% elif avg_exposure > 7 %}<span class="ps-watch">worth monitoring</span>{% else %}<span class="ps-strong">healthy</span>{% endif %} at {{ avg_exposure|floatformat:1 }}%.
+      Delinquency is {% if avg_delinquency > 5 %}<span class="ps-weak">above threshold</span>{% elif avg_delinquency > 2 %}<span class="ps-watch">requires monitoring</span>{% else %}<span class="ps-strong">well-controlled</span>{% endif %} at {{ avg_delinquency }}%.
+      Avg turn time is {% if avg_turn > 14 %}<span class="ps-weak">slow</span>{% elif avg_turn > 10 %}<span class="ps-watch">average</span>{% else %}<span class="ps-strong">fast</span>{% endif %} at {{ avg_turn }} days.
+    </p>
+  </div>
+
   <div class="kpi-grid">
 
     <div class="card-dark kpi-card" style="--accent:#2E86C1">
       <div class="kpi-top">
         <div class="kpi-label">Total Units</div>
         <div class="kpi-icon kpi-tip-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22V12h6v10M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22V12h6v10M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01"/></svg>
           <span class="kpi-tip">Total number of apartment units across all properties in the active portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{% if portfolio_unit_count %}{{ portfolio_unit_count|floatformat:"0" }}{% else %}{{ total_units|floatformat:"0" }}{% endif %}</div>
+      <div class="kpi-value">{% if portfolio_unit_count %}{{ portfolio_unit_count|intcomma }}{% else %}{{ total_units|intcomma }}{% endif %}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Active Portfolio
@@ -219,11 +275,11 @@
       <div class="kpi-top">
         <div class="kpi-label">Communities</div>
         <div class="kpi-icon kpi-tip-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           <span class="kpi-tip">Number of distinct apartment communities (properties) in the portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{% if property_list %}{{ property_list|length }}{% else %}{{ total_properties }}{% endif %}</div>
+      <div class="kpi-value">{% if property_list %}{{ property_list|length|intcomma }}{% else %}{{ total_properties|intcomma }}{% endif %}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Properties
@@ -234,7 +290,7 @@
       <div class="kpi-top">
         <div class="kpi-label">Avg Occupancy</div>
         <div class="kpi-icon kpi-tip-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
           <span class="kpi-tip">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
         </div>
       </div>
@@ -249,7 +305,7 @@
       <div class="kpi-top">
         <div class="kpi-label">Monthly Revenue</div>
         <div class="kpi-icon kpi-tip-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
           <span class="kpi-tip">Total gross rental income for the most recent complete month across all properties.</span>
         </div>
       </div>
@@ -264,33 +320,26 @@
 
   <!-- ── Portfolio Health ── -->
   <div style="margin-bottom:24px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-      <div>
-        <div style="font-size:24px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;">Portfolio Health</div>
-        <div style="font-size:12px;color:#64748B;letter-spacing:.1em;text-transform:uppercase;margin-top:4px;">Key operational metrics &mdash; {{ period_display }}</div>
-      </div>
-    </div>
-
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;">
 
       <!-- Exposure (8 Wks) -->
-      <div class="health-card" style="--card-accent:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
-          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Exposure (8 Wks)</div>
+      <div class="health-card" style="--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Exposure (8 Wks)</div>
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span class="kpi-tip">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:32px;font-weight:700;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
+        <div style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}pp YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}pp YoY</div>
           {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_exposure > 10 %}#DC2626{% elif avg_exposure > 7 %}#D97706{% else %}#059669{% endif %};">
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
           {% if avg_exposure > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
           {% elif avg_exposure > 7 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
           {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
@@ -298,23 +347,23 @@
       </div>
 
       <!-- Delinquency -->
-      <div class="health-card" style="--card-accent:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
-          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Delinquency</div>
+      <div class="health-card" style="--card-accent:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Delinquency</div>
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             <span class="kpi-tip">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:32px;font-weight:700;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_delinquency }}%</div>
+        <div style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
         {% if health_yoy.delinquency %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}pp YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}pp YoY</div>
           {% if health_yoy.delinquency.curr and health_yoy.delinquency.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.delinquency.curr }} · Prior: {{ health_yoy.delinquency.prior }}</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_delinquency > 5 %}#DC2626{% elif avg_delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
           {% if avg_delinquency > 5 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
           {% elif avg_delinquency > 2 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
           {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
@@ -322,18 +371,18 @@
       </div>
 
       <!-- Service Requests -->
-      <div class="health-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
-          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Service Requests</div>
+      <div class="health-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Service Requests</div>
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E86C1" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
             <span class="kpi-tip">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
           </div>
         </div>
-        <div style="font-size:32px;font-weight:700;color:#1E3A5F;font-family:'Playfair Display',serif;line-height:1;">{{ total_service }}</div>
+        <div style="font-size:24px;font-weight:700;color:#1E3A5F;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ total_service|intcomma }}</div>
         {% if health_yoy.service_requests %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.service_requests.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.service_requests.up %}▲{% else %}▼{% endif %} {{ health_yoy.service_requests.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.service_requests.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.service_requests.up %}▲{% else %}▼{% endif %} {{ health_yoy.service_requests.pct }}% YoY</div>
           {% if health_yoy.service_requests.curr and health_yoy.service_requests.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.service_requests.curr }} · Prior: {{ health_yoy.service_requests.prior }}</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
@@ -345,29 +394,61 @@
       </div>
 
       <!-- Avg Turn Time -->
-      <div class="health-card" style="--card-accent:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px 22px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
-          <div style="font-size:11px;font-weight:600;color:#64748B;text-transform:uppercase;letter-spacing:.07em;">Avg Turn Time</div>
+      <div class="health-card" style="--card-accent:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Avg Turn Time</div>
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:32px;font-weight:700;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};font-family:'Playfair Display',serif;line-height:1;">{{ avg_turn }}<span style="font-size:16px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
+        <div style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
         {% if health_yoy.avg_turn_time %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#DC2626{% else %}#059669{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
           {% if health_yoy.avg_turn_time.curr and health_yoy.avg_turn_time.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.avg_turn_time.curr }} days · Prior: {{ health_yoy.avg_turn_time.prior }} days</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_turn > 14 %}#DC2626{% elif avg_turn > 10 %}#D97706{% else %}#059669{% endif %};">
+        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
           {% if avg_turn > 14 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Slow
           {% elif avg_turn > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Average
           {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Fast{% endif %}
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- ── Rankings ── -->
+  <div class="performers-section" id="performersSection" style="display:none;">
+    <div class="performers-title collapsed" id="perfToggle" onclick="togglePerformers()">
+      <span class="perf-chevron"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span> Rankings
+    </div>
+    <div class="perf-body collapsed" id="perfBody" style="max-height:0;">
+      <div class="rank-by-bar">
+        <span class="rank-by-label">Rank by:</span>
+        <button class="rank-pill active" data-perf="occupancy" onclick="selectPerfMetric('occupancy',this)">Occupancy</button>
+        <button class="rank-pill" data-perf="exposure" onclick="selectPerfMetric('exposure',this)">Exposure</button>
+        <button class="rank-pill" data-perf="renewal_conversion" onclick="selectPerfMetric('renewal_conversion',this)">Renewal Conversion</button>
+        <button class="rank-pill" data-perf="trade_out" onclick="selectPerfMetric('trade_out',this)">Trade Out</button>
+        <button class="rank-pill" data-perf="service_requests" onclick="selectPerfMetric('service_requests',this)">Service Requests</button>
+        <button class="rank-pill" data-perf="avg_turn_time" onclick="selectPerfMetric('avg_turn_time',this)">Avg Turn Time</button>
+        <button class="rank-pill" data-perf="delinquency" onclick="selectPerfMetric('delinquency',this)">Delinquency</button>
+        <button class="rank-pill" data-perf="executed_rent_yoy" onclick="selectPerfMetric('executed_rent_yoy',this)">Executed Rent YoY</button>
+        <button class="rank-pill" data-perf="in_place_rent_per_sqft" onclick="selectPerfMetric('in_place_rent_per_sqft',this)">In-Place Rent/SqFt</button>
+        <button class="rank-pill" data-perf="yoy_operating_revenue" onclick="selectPerfMetric('yoy_operating_revenue',this)">YoY Revenue</button>
+        <button class="rank-pill" data-perf="yoy_expense" onclick="selectPerfMetric('yoy_expense',this)">YoY Expense</button>
+        <button class="rank-pill" data-perf="noi_percent_revenue" onclick="selectPerfMetric('noi_percent_revenue',this)">NOI as % of Revenue</button>
+      </div>
+      <div id="perfTopRow">
+        <div class="perf-row-hdr top-hdr" id="perfTopHdr">&#9650; <strong>Top Performers</strong> <span>by Occupancy</span></div>
+        <div class="perf-cards" id="perfTopCards"></div>
+      </div>
+      <div id="perfBottomRow" style="margin-top:20px;">
+        <div class="perf-row-hdr bottom-hdr" id="perfBottomHdr">&#9660; <strong>Bottom Performers</strong> <span>by Occupancy</span></div>
+        <div class="perf-cards" id="perfBottomCards"></div>
+      </div>
     </div>
   </div>
 
@@ -390,7 +471,7 @@
                 <stop offset="100%" stop-color="#1B4F72"/>
               </linearGradient>
             </defs>
-            <circle cx="55" cy="55" r="46" fill="none" stroke="#E5E7EB" stroke-width="7"
+            <circle cx="55" cy="55" r="46" fill="none" stroke="#ECEAE5" stroke-width="7"
               stroke-dasharray="216.77 289.03" stroke-linecap="round"
               transform="rotate(135 55 55)"/>
             <circle cx="55" cy="55" r="46" fill="none" stroke="url(#revGaugeGrad)" stroke-width="7"
@@ -399,8 +480,8 @@
               transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
           </svg>
           <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
-            <div style="font-size:18px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;line-height:1;" id="revGaugeVal">--</div>
-            <div style="font-size:8px;color:#64748B;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Revenue</div>
+            <div style="font-size:18px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;" id="revGaugeVal">--</div>
+            <div style="font-size:8px;color:#6D6A63;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Revenue</div>
           </div>
         </div>
       </div>
@@ -426,7 +507,7 @@
               </linearGradient>
             </defs>
             <!-- track -->
-            <circle cx="55" cy="55" r="46" fill="none" stroke="#E5E7EB" stroke-width="7"
+            <circle cx="55" cy="55" r="46" fill="none" stroke="#ECEAE5" stroke-width="7"
               stroke-dasharray="216.77 289.03" stroke-linecap="round"
               transform="rotate(135 55 55)"/>
             <!-- fill -->
@@ -436,8 +517,8 @@
               transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
           </svg>
           <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
-            <div style="font-size:20px;font-weight:700;color:#0F172A;font-family:'Playfair Display',serif;line-height:1;" id="gaugeVal">{{ avg_occupancy }}%</div>
-            <div style="font-size:8px;color:#64748B;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Occupancy</div>
+            <div style="font-size:20px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;" id="gaugeVal">{{ avg_occupancy }}%</div>
+            <div style="font-size:8px;color:#6D6A63;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Occupancy</div>
           </div>
         </div>
       </div>
@@ -467,9 +548,9 @@
         </select>
       </div>
       <div id="usMap" style="flex:1;min-height:0;width:100%;"></div>
-      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:11px;color:#64748B;">
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:11px;color:#6D6A63;">
         <span id="legendLow" style="white-space:nowrap;">Low</span>
-        <div id="legendGradient" style="flex:1;height:8px;border-radius:4px;background:#E5E7EB;"></div>
+        <div id="legendGradient" style="flex:1;height:8px;border-radius:4px;background:#ECEAE5;"></div>
         <span id="legendHigh" style="white-space:nowrap;">High</span>
       </div>
     </div>
@@ -542,7 +623,7 @@
       {% empty %}
       <div class="activity-item" style="grid-column:1/-1;justify-content:center;">
         <div class="activity-body" style="text-align:center;">
-          <div class="activity-text" style="color:#475569;">No recent activity data available.</div>
+          <div class="activity-text" style="color:#6D6A63;">No recent activity data available.</div>
         </div>
       </div>
       {% endfor %}
@@ -565,7 +646,7 @@
       setTimeout(function(){
         grid.innerHTML = '';
         if(!items.length){
-          grid.innerHTML = '<div class="activity-item" style="grid-column:1/-1;justify-content:center;"><div class="activity-body" style="text-align:center;"><div class="activity-text" style="color:#475569;">No recent activity data available.</div></div></div>';
+          grid.innerHTML = '<div class="activity-item" style="grid-column:1/-1;justify-content:center;"><div class="activity-body" style="text-align:center;"><div class="activity-text" style="color:#6D6A63;">No recent activity data available.</div></div></div>';
         } else {
           items.forEach(function(it){
             var d = document.createElement('div');
@@ -609,7 +690,7 @@ const regData   = JSON.parse('{{ regional_json|escapejs }}');
 const avgOcc    = {{ avg_occupancy }};
 
 // ── Chart defaults ──
-Chart.defaults.color = '#64748B';
+Chart.defaults.color = '#6D6A63';
 Chart.defaults.font.family = "'DM Sans', sans-serif";
 
 // ── Revenue chart ──
@@ -787,7 +868,7 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
     revenue:     { label: 'Revenue',         fmt: v => '$'+v.toFixed(2)+'M',    colors: ['#bfdbfe','#1d4ed8'] },
     delinquency: { label: 'Avg Delinquency', fmt: v => v.toFixed(1)+'%',        colors: ['#fef9c3','#dc2626'] },
     exposure:    { label: 'Avg Exposure',    fmt: v => v.toFixed(1)+'%',        colors: ['#ffedd5','#d97706'] },
-    properties:  { label: 'Properties',     fmt: v => v+(v!==1?' props':' prop'), colors: ['#ccfbf1','#0d766e'] },
+    properties:  { label: 'Properties',     fmt: v => v+(v!==1?' props':' prop'), colors: ['#ccfbf1','#273B56'] },
   };
 
   // Build state abbrev → full name lookup (FIPS postal codes used by us-atlas)
@@ -856,9 +937,9 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
         .attr('fill', feature => {
           const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
           const d    = abbr ? idx[abbr] : null;
-          if (!d) return '#E5E7EB';
+          if (!d) return '#ECEAE5';
           const v = getVal(d, metric);
-          return v != null ? colorScale(v) : '#E5E7EB';
+          return v != null ? colorScale(v) : '#ECEAE5';
         })
         .attr('stroke', '#fff')
         .attr('stroke-width', 0.6)
@@ -928,5 +1009,202 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
   });
 })();
 
+</script>
+
+<!-- ══ Rankings logic ══ -->
+<script>
+var _snapshotData = null;
+var _snapFetching = false;
+var _perfRendered = false;
+var _perfCurrentKey = 'occupancy';
+var _propInfoMap = {};
+
+var PERF_CFG = {
+    occupancy:             { label:'Occupancy',            better:'high', unit:'%',     prefix:'' },
+    exposure:              { label:'Exposure (8 wks)',     better:'low',  unit:'%',     prefix:'' },
+    renewal_conversion:    { label:'Renewal Conversion',   better:'high', unit:'%',     prefix:'' },
+    trade_out:             { label:'Trade Out Analysis',   better:'high', unit:'',      prefix:'$' },
+    service_requests:      { label:'Service Requests',     better:'low',  unit:' days', prefix:'' },
+    avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'' },
+    delinquency:           { label:'Delinquency',          better:'low',  unit:'%',     prefix:'' },
+    executed_rent_yoy:     { label:'Executed Rent YoY',    better:'high', unit:'%',     prefix:'' },
+    in_place_rent_per_sqft:{ label:'In-Place Rent/SqFt',  better:'high', unit:'',      prefix:'$' },
+    yoy_operating_revenue: { label:'YoY Revenue',          better:'high', unit:'%',     prefix:'' },
+    yoy_expense:           { label:'YoY Expense',          better:'low',  unit:'%',     prefix:'' },
+    noi_percent_revenue:   { label:'NOI as % of Revenue',  better:'high', unit:'%',     prefix:'' }
+};
+
+var COMPANIONS_OP  = ['occupancy','delinquency','exposure'];
+var COMPANIONS_FIN = ['noi_percent_revenue','yoy_operating_revenue','executed_rent_yoy'];
+var FIN_KEYS = ['delinquency','executed_rent_yoy','in_place_rent_per_sqft','yoy_operating_revenue','yoy_expense','noi_percent_revenue','trade_out'];
+
+function _pickCompanions(primaryKey) {
+    var pool = FIN_KEYS.indexOf(primaryKey) >= 0 ? COMPANIONS_FIN : COMPANIONS_OP;
+    var out = [];
+    for (var i = 0; i < pool.length && out.length < 2; i++) {
+        if (pool[i] !== primaryKey) out.push(pool[i]);
+    }
+    return out;
+}
+
+function _fmtVal(v, key) {
+    if (v === null || v === undefined) return '--';
+    var cfg = PERF_CFG[key] || {};
+    var num = Number(v);
+    if (isNaN(num)) return '--';
+    var s = '';
+    if (cfg.prefix) s += cfg.prefix;
+    if (Math.abs(num) >= 1000000) {
+        s += (num / 1000000).toFixed(1) + 'M';
+    } else if (Math.abs(num) >= 1000 && !cfg.unit) {
+        s += num.toLocaleString(undefined, {maximumFractionDigits:0});
+    } else {
+        s += num.toFixed(Math.abs(num) < 10 ? 2 : 1);
+    }
+    if (cfg.unit) s += cfg.unit;
+    return s;
+}
+
+function togglePerformers() {
+    var title = document.getElementById('perfToggle');
+    var body  = document.getElementById('perfBody');
+    if (body.classList.contains('collapsed')) {
+        body.classList.remove('collapsed');
+        title.classList.remove('collapsed');
+        body.style.maxHeight = body.scrollHeight + 'px';
+        setTimeout(function(){ body.style.maxHeight = 'none'; }, 350);
+    } else {
+        body.style.maxHeight = body.scrollHeight + 'px';
+        requestAnimationFrame(function(){
+            body.style.maxHeight = '0';
+            body.classList.add('collapsed');
+            title.classList.add('collapsed');
+        });
+    }
+}
+
+function selectPerfMetric(key, btn) {
+    _perfCurrentKey = key;
+    document.querySelectorAll('.rank-pill').forEach(function(p){ p.classList.remove('active'); });
+    if (btn) btn.classList.add('active');
+    if (_snapshotData) renderPerformers(key);
+}
+
+function renderPerformers(key) {
+    if (!_snapshotData) return;
+    var cfg = PERF_CFG[key];
+    if (!cfg) return;
+
+    var propMap = {};
+    Object.keys(_snapshotData).forEach(function(mk) {
+        var metric = _snapshotData[mk];
+        if (!metric || !metric.rows) return;
+        metric.rows.forEach(function(r) {
+            if (!r.name) return;
+            if (!propMap[r.name]) propMap[r.name] = {};
+            propMap[r.name][mk] = r.value;
+            if (r.yoy !== undefined && r.yoy !== null) propMap[r.name][mk + '_yoy'] = r.yoy;
+        });
+    });
+
+    var kpiData = _snapshotData[key];
+    if (!kpiData || !kpiData.rows || !kpiData.rows.length) {
+        document.getElementById('perfTopCards').innerHTML = '<div style="color:#6D6A63;font-size:13px;padding:16px;">No data available for this metric.</div>';
+        document.getElementById('perfBottomCards').innerHTML = '';
+        document.getElementById('performersSection').style.display = 'block';
+        return;
+    }
+
+    var sorted = kpiData.rows.slice().filter(function(r){ return r.value !== null && r.value !== undefined; });
+    var highBetter = cfg.better === 'high';
+    sorted.sort(function(a, b){ return highBetter ? b.value - a.value : a.value - b.value; });
+
+    var top5    = sorted.slice(0, 5);
+    var bottom5 = sorted.slice(-5).reverse();
+    if (sorted.length <= 10) {
+        var topNames = {};
+        top5.forEach(function(r){ topNames[r.name] = true; });
+        bottom5 = bottom5.filter(function(r){ return !topNames[r.name]; });
+    }
+    if (highBetter) {
+        bottom5.sort(function(a, b){ return a.value - b.value; });
+    } else {
+        bottom5.sort(function(a, b){ return b.value - a.value; });
+    }
+
+    var companions = _pickCompanions(key);
+    document.getElementById('perfTopHdr').innerHTML    = '&#9650; <strong>Top Performers</strong> <span>by ' + cfg.label + '</span>';
+    document.getElementById('perfBottomHdr').innerHTML = '&#9660; <strong>Bottom Performers</strong> <span>by ' + cfg.label + '</span>';
+
+    document.getElementById('perfTopCards').innerHTML    = top5.map(function(r, i){ return _buildPerfCard(r.name, propMap[r.name] || {}, key, companions, i + 1, true); }).join('');
+    document.getElementById('perfBottomCards').innerHTML = bottom5.map(function(r, i){ return _buildPerfCard(r.name, propMap[r.name] || {}, key, companions, i + 1, false); }).join('');
+
+    document.getElementById('performersSection').style.display = 'block';
+}
+
+function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
+    var mcfg = PERF_CFG[primaryKey] || {};
+    var val  = data[primaryKey];
+    var highBetter = mcfg.better === 'high';
+
+    var info = _propInfoMap[name] || {};
+    var subParts = [];
+    if (info.city && info.state) subParts.push(info.city + ', ' + info.state);
+    else if (info.state) subParts.push(info.state);
+    if (info.units) subParts.push(info.units + ' Units');
+    var subHtml = subParts.length ? '<div class="perf-card-sub">' + subParts.join(' &middot; ') + '</div>' : '';
+
+    var yoyHtml = '';
+    var IS_YOY_METRIC = {executed_rent_yoy:1, yoy_operating_revenue:1, yoy_expense:1};
+    var yoyVal = data[primaryKey + '_yoy'];
+    if (IS_YOY_METRIC[primaryKey]) yoyVal = val;
+    if (yoyVal !== undefined && yoyVal !== null && !isNaN(yoyVal)) {
+        var yoyUp   = yoyVal > 0;
+        var yoyGood = highBetter ? yoyUp : !yoyUp;
+        var yoyColor = yoyVal === 0 ? '#6D6A63' : (yoyGood ? 'var(--green)' : 'var(--red)');
+        var yoyArrow = yoyVal > 0 ? '&#9650;' : (yoyVal < 0 ? '&#9660;' : '&#9644;');
+        var yoyAbs   = Math.abs(yoyVal);
+        var yoyStr   = (mcfg.unit === '%' || IS_YOY_METRIC[primaryKey]) ? yoyAbs.toFixed(2) + 'pp' : yoyAbs.toFixed(1);
+        if (primaryKey === 'in_place_rent_per_sqft') yoyStr = yoyAbs.toFixed(1) + '%';
+        yoyHtml = '<div class="perf-yoy" style="color:' + yoyColor + ';">' + yoyArrow + ' ' + yoyStr + ' YoY</div>';
+    }
+
+    var metricsHtml = '<div><div class="perf-metric-val primary">' + _fmtVal(val, primaryKey) + '</div></div>';
+
+    return '<div class="perf-card">' +
+        '<div class="perf-card-hdr">' +
+            '<div><div class="perf-card-name">' + name + '</div>' + subHtml + '</div>' +
+        '</div>' +
+        '<div class="perf-card-metrics">' + metricsHtml + '</div>' +
+        yoyHtml +
+        '<div class="perf-bar ' + (isTop ? 'top' : 'bottom') + '"></div>' +
+    '</div>';
+}
+
+function _getSnapshotUrl() {
+    var params = new URLSearchParams(window.location.search);
+    return '/api/property-snapshots/?' + params.toString();
+}
+
+function _fetchSnapshots() {
+    if (_snapFetching) return;
+    _snapFetching = true;
+    fetch(_getSnapshotUrl(), { headers: { 'Accept': 'application/json' } })
+        .then(function(r){ return r.json(); })
+        .then(function(data){
+            _snapshotData = data;
+            _propInfoMap  = data._prop_info || {};
+            _snapFetching = false;
+            if (!_perfRendered) {
+                _perfRendered = true;
+                renderPerformers(_perfCurrentKey || 'occupancy');
+            }
+        })
+        .catch(function(){ _snapFetching = false; });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    _fetchSnapshots();
+});
 </script>
 {% endblock %}

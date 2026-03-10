@@ -9,7 +9,7 @@
 .page-hero{display:none}
 .drillthrough-header{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px}
 .drillthrough-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:rgba(15,23,42,.68)}
-.drillthrough-breadcrumbs a{color:#0E555A;text-decoration:none}
+.drillthrough-breadcrumbs a{color:#273B56;text-decoration:none}
 .drillthrough-breadcrumbs a:hover{text-decoration:underline}
 .drillthrough-breadcrumbs .crumb-divider{color:rgba(15,23,42,.35)}
 .drillthrough-breadcrumbs [aria-current="page"]{color:#0B3A3F}
@@ -63,28 +63,28 @@
 .table-scroll tr:nth-child(even) td{background:#fcfeff}
 .table-scroll tr[data-detail-url]{cursor:pointer;transition:background-color .15s ease}
 .table-scroll tr[data-detail-url]:hover td{background:#eef2ff}
-.empty-state{padding:18px 24px;border-radius:12px;background:#fff4f1;color:#b45309;font-weight:600}
+.empty-state{padding:18px 24px;border-radius:14px;background:#fff4f1;color:#b45309;font-weight:600}
 @media (max-width:768px){.filter-panel,.table-card header{padding:16px}.filter-panel{flex-direction:column}.filter-actions{flex-direction:column;width:100%}}
 /* Property snapshot button */
 .tu-prop-btn{background:none;border:1px solid #D1D5DB;border-radius:5px;padding:3px 5px;cursor:pointer;color:#94A3B8;line-height:1;transition:all .2s}
-.tu-prop-btn:hover{color:#0d766e;border-color:#0d766e;background:#f0fdfa}
+.tu-prop-btn:hover{color:#273B56;border-color:#273B56;background:#f0fdfa}
 /* Snapshot modal */
 #tu-snap-modal{position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center}
 #tu-snap-modal .snap-content{background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:28px 32px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-#tu-snap-modal .snap-close{float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#64748B;line-height:1}
+#tu-snap-modal .snap-close{float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1}
 #tu-snap-modal .snap-close:hover{color:#0B3A3F}
 #tu-snap-modal h2{margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700}
 #tu-snap-search{width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none}
-#tu-snap-search:focus{border-color:#0d766e;box-shadow:0 0 0 2px rgba(13,118,110,.15)}
+#tu-snap-search:focus{border-color:#273B56;box-shadow:0 0 0 2px rgba(39,59,86,.15)}
 #tu-snap-table{width:100%;border-collapse:collapse;font-size:13px}
-#tu-snap-table thead th{background:#F8FAFC;padding:8px 10px;text-align:left;font-weight:600;color:#475569;border-bottom:2px solid #E2E8F0;cursor:pointer;user-select:none;white-space:nowrap}
-#tu-snap-table thead th:hover{color:#0d766e}
+#tu-snap-table thead th{background:#FDFCFA;padding:8px 10px;text-align:left;font-weight:600;color:#475569;border-bottom:2px solid #ECEAE5;cursor:pointer;user-select:none;white-space:nowrap}
+#tu-snap-table thead th:hover{color:#273B56}
 #tu-snap-table thead th .sort-arrow{font-size:10px;margin-left:4px;opacity:.5}
-#tu-snap-table thead th.active-sort .sort-arrow{opacity:1;color:#0d766e}
+#tu-snap-table thead th.active-sort .sort-arrow{opacity:1;color:#273B56}
 #tu-snap-table tbody td{padding:7px 10px;border-bottom:1px solid #F1F5F9;color:#1F3639}
 #tu-snap-table tbody tr:hover{background:#f0fdfa}
-.snap-rank{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:700;background:#E2E8F0;color:#475569}
-.snap-rank.top3{background:#0d766e;color:#fff}
+.snap-rank{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:700;background:#ECEAE5;color:#475569}
+.snap-rank.top3{background:#273B56;color:#fff}
 </style>
 {% endblock %}
 {% block content %}
@@ -426,7 +426,7 @@ document.addEventListener('DOMContentLoaded', function(){
     var kpi=snapData[key];
     if(!kpi||!kpi.rows.length){
       document.getElementById('tu-snap-title').textContent='No Data';
-      document.getElementById('tu-snap-tbody').innerHTML='<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available.</td></tr>';
+      document.getElementById('tu-snap-tbody').innerHTML='<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No property data available.</td></tr>';
     } else {
       document.getElementById('tu-snap-title').textContent=kpi.label+' by Property';
       renderTuSnap(kpi.rows);

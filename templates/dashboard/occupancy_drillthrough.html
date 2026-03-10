@@ -11,7 +11,7 @@
 .chart-container { height: 320px; }
 /* Card top row with label + icon */
 .mc-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:14px; }
-.mc-icon { color:#0d766e; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
+.mc-icon { color:#273B56; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
 .mc-icon::after {
   content:attr(data-tip); position:absolute; right:0; top:calc(100% + 8px);
   background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
@@ -43,7 +43,7 @@
   padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
   transition: all .2s;
 }
-.occ-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+.occ-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
 /* ── Snapshot modal ── */
 #occ-snap-modal {
   position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
@@ -55,26 +55,26 @@
 }
 .occ-snap-hdr {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 18px 22px 12px; border-bottom: 1px solid #E2E8F0;
+  padding: 18px 22px 12px; border-bottom: 1px solid #ECEAE5;
 }
-.occ-snap-hdr h3 { margin: 0; font-size: 15px; color: #0F172A; }
+.occ-snap-hdr h3 { margin: 0; font-size: 15px; color: #1D1B18; }
 .occ-snap-close {
   background: none; border: none; font-size: 20px; cursor: pointer;
   color: #94A3B8; line-height: 1;
 }
-.occ-snap-close:hover { color: #0F172A; }
+.occ-snap-close:hover { color: #1D1B18; }
 .occ-snap-search {
-  margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #E2E8F0;
+  margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #ECEAE5;
   border-radius: 8px; font-size: 13px; width: calc(100% - 44px); font-family: inherit;
 }
 .occ-snap-body { overflow-y: auto; padding: 0 22px 18px; }
 #occ-snap-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
 #occ-snap-table th {
-  text-align: left; padding: 8px 10px; border-bottom: 2px solid #E2E8F0;
-  color: #64748B; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap;
+  text-align: left; padding: 8px 10px; border-bottom: 2px solid #ECEAE5;
+  color: #6D6A63; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap;
 }
-#occ-snap-table th:hover { color: #0d766e; }
-#occ-snap-table th.active-sort { color: #0d766e; }
+#occ-snap-table th:hover { color: #273B56; }
+#occ-snap-table th.active-sort { color: #273B56; }
 #occ-snap-table td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #334155; }
 #occ-snap-table tr.top-row td { background: #f0fdfa; font-weight: 600; }
 {% endblock %}

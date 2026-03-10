@@ -7,37 +7,37 @@
 
 {% block extra_drillthrough_styles %}
 /* ── Match Property Dashboard look & feel ── */
-body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
 .container { padding: 0 24px 48px !important; }
 
 /* 5-column metric grid */
 .metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
 
 /* Metric cards — teal left accent */
-.metric-card { border-left: 3px solid #0d766e !important; }
-.metric-card:hover { background: color-mix(in srgb, #0d766e 10%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.15) !important; }
+.metric-card { border-left: 3px solid #273B56 !important; }
+.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
 }
 .metric-card span {
   font-size: 11px; font-weight: 700; letter-spacing: .1em;
-  text-transform: uppercase; color: #64748B; margin-bottom: 0;
+  text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
 }
 .metric-card strong {
-  font-size: 32px; font-weight: 700; color: #0F172A;
-  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
+  font-size: 32px; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
 }
 .metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
 
 /* Icon tooltip */
 .kpi-icon-plain {
-  color: #0d766e; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+  color: #273B56; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
 }
 .kpi-icon-plain::after {
   content: attr(data-tip);
   position: absolute; bottom: calc(100% + 10px); right: 0;
-  background: #1E293B; color: #F8FAFC;
+  background: #1E293B; color: #FDFCFA;
   font-size: 12px; font-weight: 400; line-height: 1.55;
   padding: 9px 13px; border-radius: 7px; width: 230px;
   white-space: normal; text-align: left;
@@ -61,10 +61,10 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
 .vc-charts-section { display: flex; flex-direction: column; gap: 20px; }
 .vc-charts-hdr {
   display: flex; align-items: flex-end; justify-content: space-between;
-  padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+  padding-bottom: 18px; border-bottom: 1px solid #ECEAE5;
 }
-.charts-section-title { font-size: 24px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0; line-height: 1.2; }
-.charts-section-sub { font-size: 12px; color: #64748B; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+.charts-section-title { font-size: 24px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #6D6A63; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
 
 section.charts-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
@@ -72,18 +72,18 @@ section.charts-grid {
 section.charts-grid .chart-card {
   display: flex !important; flex-direction: column !important;
   align-items: stretch !important; justify-content: flex-start !important;
-  padding: 24px !important; background: #fff; border: 1px solid #E5E7EB; border-radius: 12px;
+  padding: 24px !important; background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
 }
 .chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
 .chart-canvas-wrap canvas { width: 100% !important; height: 100% !important; display: block; }
 .chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
-.chart-card-title { font-size: 15px; font-weight: 600; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0; }
-.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+.chart-card-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0; }
+.chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
 
 /* Cost cell tooltip */
 .cost-tip-popup {
   position: fixed; z-index: 9999; pointer-events: none;
-  background: #1E293B; color: #F8FAFC; border-radius: 8px;
+  background: #1E293B; color: #FDFCFA; border-radius: 8px;
   padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
   font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.5;
   max-width: 380px;

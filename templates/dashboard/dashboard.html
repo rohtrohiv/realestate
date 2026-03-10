@@ -5,20 +5,19 @@
 {% block period_indicator %}{% endblock %}
 
 {% block extra_head %}
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* Dashboard-specific styles */
 
 /* CSS Variables for dashboard */
 :root {
-    --page-bg: #F8FAFC;
+    --page-bg: #FDFCFA;
     --card-bg: #FFFFFF;
-    --border: #E5E7EB;
-    --text: #0F172A;
-    --muted: #64748B;
-    --radius: 12px;
+    --border: #ECEAE5;
+    --text: #1D1B18;
+    --muted: #6D6A63;
+    --radius: 14px;
     --gap: 12px;
-    --accent: #0d766e;
+    --accent: #273B56;
 }
 
 /* Responsive sidebar using padding when drawer is open to keep content in viewport */
@@ -84,21 +83,21 @@ div[style*="width:100%"].drawer-open {
 .filter-toggle-floating{
     position:fixed;left:24px;top:calc(var(--topbar-h) + 16px);
     display:flex;align-items:center;gap:8px;
-    padding:11px 18px;border-radius:12px;
-    background:linear-gradient(135deg,#0d766e,#0a5a54);
+    padding:11px 18px;border-radius:14px;
+    background:#273B56;
     border:1px solid rgba(255,255,255,.15);
     color:#fff;font-size:13px;font-weight:600;
     font-family:'DM Sans',Inter,sans-serif;
-    cursor:pointer;box-shadow:0 4px 16px rgba(13,118,110,.35);
+    cursor:pointer;box-shadow:0 4px 16px rgba(39,59,86,.35);
     z-index:90;transition:left .28s ease, transform .18s, box-shadow .2s;
     white-space:nowrap;
 }
 .filter-toggle-floating:hover{
     transform:translateY(-2px);
-    box-shadow:0 6px 20px rgba(13,118,110,.45);
+    box-shadow:0 6px 20px rgba(39,59,86,.45);
 }
 .filter-toggle-floating.filter-active{
-    background:linear-gradient(135deg,#0a5a54,#063832);
+    background:#1C2E47;
 }
 .filter-btn-label{ white-space:nowrap; }
 
@@ -142,11 +141,11 @@ div[style*="width:100%"].drawer-open {
 .filter-chips{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;min-height:24px}
 .filter-chip{
     display:inline-flex;align-items:center;gap:4px;padding:4px 8px;
-    background:#eef6fb;border:1px solid #b3dce8;border-radius:12px;
+    background:#eef6fb;border:1px solid #b3dce8;border-radius:14px;
     font-size:11px;font-weight:600;color:#0B3A3F;
 }
 .filter-chip-remove{
-    cursor:pointer;padding:0 4px;color:#0d766e;font-weight:700;
+    cursor:pointer;padding:0 4px;color:#273B56;font-weight:700;
     border:none;background:none;font-size:14px;line-height:1;
 }
 .filter-chip-remove:hover{color:#d92f44}
@@ -183,17 +182,17 @@ div[style*="width:100%"].drawer-open {
 .dropdown-toggle::after {
     content: '▼';
     font-size: 10px;
-    color: #64748B;
+    color: #6D6A63;
     transition: transform 0.2s;
 }
 .dropdown-toggle.open::after {
     transform: rotate(180deg);
 }
 .dropdown-toggle .placeholder {
-    color: #64748B;
+    color: #6D6A63;
 }
 .dropdown-toggle .selected-count {
-    color: #0E555A;
+    color: #273B56;
     font-weight: 700;
 }
 .dropdown-menu {
@@ -232,7 +231,7 @@ div[style*="width:100%"].drawer-open {
     width: 18px;
     height: 18px;
     cursor: pointer;
-    accent-color: #0E555A;
+    accent-color: #273B56;
 }
 .dropdown-menu-item label {
     flex: 1;
@@ -323,8 +322,8 @@ select[multiple] option:checked {
     padding:18px 16px 16px;border-bottom:1px solid rgba(255,255,255,.07);
     display:flex;justify-content:space-between;align-items:center;margin-bottom:0;
 }
-.filter-panel-title{font-size:15px;font-weight:600;color:#F7FAFC;font-family:'Playfair Display',serif;}
-.filter-panel-sub{font-size:10px;color:#64748B;text-transform:uppercase;letter-spacing:.08em;margin-top:2px;}
+.filter-panel-title{font-size:15px;font-weight:600;color:#F7FAFC;font-family:'DM Sans',system-ui,sans-serif;}
+.filter-panel-sub{font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.08em;margin-top:2px;}
 .filter-pane h3{color:#F7FAFC !important;}
 .filter-section{
     background:rgba(255,255,255,.04) !important;
@@ -332,7 +331,7 @@ select[multiple] option:checked {
     border-radius:10px !important;
 }
 .filter-section-label{
-    font-size:10px !important;font-weight:600 !important;color:#64748B !important;
+    font-size:10px !important;font-weight:600 !important;color:#6D6A63 !important;
     text-transform:uppercase !important;letter-spacing:.08em !important;margin-bottom:8px;display:block;
 }
 .filter-pane .dropdown-toggle{
@@ -355,7 +354,7 @@ select[multiple] option:checked {
 .filter-pane .dropdown-search input{
     background:rgba(255,255,255,.05) !important;
     border:1px solid rgba(255,255,255,.09) !important;
-    color:#E2E8F0 !important;
+    color:#ECEAE5 !important;
 }
 .filter-pane .dropdown-search input::placeholder{color:#475569 !important;}
 .filter-pane .dropdown-actions{background:#162d30 !important;border-top:1px solid rgba(255,255,255,.07) !important;}
@@ -379,10 +378,10 @@ select[multiple] option:checked {
 }
 .filter-apply-btn{
     flex:1;padding:9px 14px;border-radius:8px;border:none;cursor:pointer;
-    background:linear-gradient(135deg,#0d766e,#0a5a54);color:#fff;
+    background:#273B56;color:#fff;
     font-weight:700;font-size:12px;letter-spacing:.04em;transition:all .2s;
 }
-.filter-apply-btn:hover{background:linear-gradient(135deg,#0a5a54,#063832);}
+.filter-apply-btn:hover{background:#1C2E47;}
 .filter-clear-btn{
     flex:1;padding:9px 14px;border-radius:8px;cursor:pointer;
     background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);
@@ -488,7 +487,7 @@ select[multiple] option:checked {
 }
 .kpi .label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);}
 .kpi .value{font-size:18px;line-height:1.1;font-weight:700;margin-top:6px}
-.card.kpi a{display:block;width:100%;text-align:center;margin-top:6px;color:#0d766e;font-size:12px;text-decoration:none}
+.card.kpi a{display:block;width:100%;text-align:center;margin-top:6px;color:#273B56;font-size:12px;text-decoration:none}
 .card.kpi .kpi-trend{margin-top:6px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
 .section{margin-bottom:var(--gap)}
 .section-title{font-weight:700;margin:2px 0 6px;color:#0B3A3F;font-size:13px}
@@ -544,7 +543,7 @@ select[multiple] option:checked {
     color:var(--muted);background:var(--card-bg);border:1px dashed var(--border);border-radius:var(--radius)}
 
 .selected-period {
-    background: #0d766e;
+    background: #273B56;
     color: #fff;
 }
 .unselected-period {
@@ -582,27 +581,32 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 
 /* ── Page header ── */
 .dash-header {
-    display: flex; align-items: flex-end; justify-content: space-between;
-    padding: 16px 0 22px; border-bottom: 1px solid #E5E7EB; margin-bottom: 24px; width: 100%;
+    background: #fff; border-bottom: 1px solid var(--bdr);
+    padding: 10px 16px; margin-bottom: 24px; width: 100%;
+    display: flex; align-items: center; justify-content: space-between;
 }
-.dash-title { font-size:24px; font-weight:700; color:#0F172A; margin:0; font-family:'Playfair Display',Georgia,serif; line-height:1.2; }
-.dash-sub { font-size:12px; color:#64748B; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
+.page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
+.page-crumb a { color:var(--t2); text-decoration:none; }
+.page-crumb a:hover { color:var(--gold); }
+.page-crumb-sep { color:var(--bdr2); margin:0 4px; }
+.page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+.dash-sub { font-size:11px; color:var(--t3); }
 
 /* ── Portfolio Summary ── */
 .portfolio-summary {
-  background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
+  background: #FDFCFA; border: 1px solid #ECEAE5; border-radius: 10px;
   padding: 14px 20px; margin-bottom: 20px;
 }
 .portfolio-summary-title {
-  font-size: 13px; font-weight: 700; color: #0F172A; margin: 0 0 4px;
+  font-size: 13px; font-weight: 700; color: #1D1B18; margin: 0 0 4px;
   letter-spacing: .02em;
 }
 .portfolio-summary-text {
   font-size: 12.5px; color: #475569; line-height: 1.6; margin: 0;
 }
-.ps-strong { color: #059669; font-weight: 600; }
-.ps-watch  { color: #D97706; font-weight: 600; }
-.ps-weak   { color: #DC2626; font-weight: 600; }
+.ps-strong { color: var(--green); font-weight: 600; }
+.ps-watch  { color: var(--amber); font-weight: 600; }
+.ps-weak   { color: var(--red); font-weight: 600; }
 
 
 /* ── Main div — becomes a column so header sits above KPI grid ── */
@@ -631,14 +635,14 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     grid-column: 1 / -1;
     display: flex; align-items: center; gap: 10px;
     padding: 4px 0 10px;
-    border-bottom: 1px solid #E5E7EB;
+    border-bottom: 1px solid #ECEAE5;
     margin-bottom: 2px;
 }
 .kpi-section-hdr:not(:first-child) { margin-top: 8px; }
 .kpi-section-label {
     font-size: 15px; font-weight: 700;
-    font-family: 'Playfair Display', Georgia, serif;
-    color: #0F172A; letter-spacing: 0;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    color: #1D1B18; letter-spacing: 0;
 }
 .kpi-section-hdr::after {
     content: ''; flex: 1; height: 1px;
@@ -655,8 +659,8 @@ a.card.kpi, div.card.kpi {
     min-width: 0 !important;
     flex: none !important;
     border-top: none !important;
-    border: 1px solid #E5E7EB !important;
-    border-radius: 12px !important;
+    border: 1px solid #ECEAE5 !important;
+    border-radius: 14px !important;
     box-shadow: 0 1px 4px rgba(0,0,0,.05) !important;
     background: #fff !important;
     transition: box-shadow .2s, transform .2s;
@@ -667,24 +671,24 @@ a.card.kpi, div.card.kpi {
     cursor: pointer;
 }
 a.card.kpi:hover, div.card.kpi:hover {
-    background: color-mix(in srgb, var(--kpi-accent, #0d766e) 10%, #fff) !important;
-    box-shadow: 0 6px 20px color-mix(in srgb, var(--kpi-accent, #0d766e) 18%, transparent) !important;
+    background: color-mix(in srgb, var(--kpi-accent, #273B56) 10%, #fff) !important;
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--kpi-accent, #273B56) 18%, transparent) !important;
     transform: translateY(-2px);
-    border-color: var(--kpi-accent, #0d766e) !important;
+    border-color: var(--kpi-accent, #273B56) !important;
 }
 /* Financial KPI row gets a colored top border */
 .sidebar .card.kpi.kpi-financial {
-    border-top: 3px solid var(--kpi-accent, #0d766e) !important;
+    border-top: 3px solid var(--kpi-accent, #273B56) !important;
 }
 .kpi-card-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:4px; }
-.kpi-icon-plain { color: var(--kpi-accent, #0d766e); opacity: .8; flex-shrink: 0; position:relative; cursor:help; }
+.kpi-icon-plain { color: var(--kpi-accent, #273B56); opacity: .8; flex-shrink: 0; position:relative; cursor:help; }
 .kpi-icon-plain::after {
     content: attr(data-tip);
     position: absolute;
     bottom: calc(100% + 10px);
     right: 0;
     background: #1E293B;
-    color: #F8FAFC;
+    color: #FDFCFA;
     font-size: 12px;
     font-weight: 400;
     line-height: 1.55;
@@ -716,17 +720,17 @@ a.card.kpi:hover, div.card.kpi:hover {
 }
 .kpi-icon-plain:hover::after,
 .kpi-icon-plain:hover::before { opacity: 1; }
-.kpi .label { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#64748B; font-weight:600; line-height:1.4; }
+.kpi .label { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#6D6A63; font-weight:600; line-height:1.4; }
 .kpi .value {
     font-size: 30px !important; font-weight: 700 !important;
-    font-family: 'Playfair Display', Georgia, serif !important;
-    color: #0F172A !important; line-height: 1.1; margin-top: 0 !important; margin-bottom: 8px;
+    font-family: 'DM Sans', system-ui, sans-serif !important;
+    color: #1D1B18 !important; line-height: 1.1; margin-top: 0 !important; margin-bottom: 8px;
 }
-.kpi-status { display:flex; align-items:center; gap:4px; font-size:12px; font-weight:600; color:var(--kpi-accent,#0d766e); margin-top:6px; }
+.kpi-status { display:flex; align-items:center; gap:4px; font-size:12px; font-weight:600; color:var(--kpi-accent,#273B56); margin-top:6px; }
 /* "View Trend" button inside a card-link — stops propagation */
 .kpi-trend-btn {
     margin-top:8px; font-size:11px; font-weight:600;
-    color:var(--kpi-accent,#0d766e); background:none; border:none;
+    color:var(--kpi-accent,#273B56); background:none; border:none;
     padding:0; cursor:pointer; display:inline-block; text-align:left;
 }
 .kpi-trend-btn:hover { text-decoration:underline; }
@@ -737,20 +741,20 @@ a.card.kpi:hover, div.card.kpi:hover {
     box-shadow: 0 1px 3px rgba(0,0,0,.05) !important;
     transition: box-shadow .2s, transform .2s;
 }
-.chart-card:hover { background: color-mix(in srgb, #0d766e 6%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.1) !important; transform: translateY(-2px); }
+.chart-card:hover { background: color-mix(in srgb, #273B56 6%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.1) !important; transform: translateY(-2px); }
 
 /* ── Charts section header ── */
 .charts-section-hdr {
     grid-column: 1 / -1;
     margin-bottom: 4px;
     display: flex; align-items: center; justify-content: space-between;
-    padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+    padding-bottom: 18px; border-bottom: 1px solid #ECEAE5;
 }
-.charts-section-title { font-size:24px; font-weight:700; color:#0F172A; font-family:'Playfair Display',Georgia,serif; margin:0; line-height:1.2; }
-.charts-section-sub { font-size:12px; color:#64748B; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
+.charts-section-title { font-size:24px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; margin:0; line-height:1.2; }
+.charts-section-sub { font-size:12px; color:#6D6A63; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
 
 /* Section titles */
-.section-title { font-family:'Playfair Display',Georgia,serif !important; font-size:14px !important; color:#0F172A !important; font-weight:600 !important; }
+.section-title { font-family:'DM Sans',system-ui,sans-serif !important; font-size:14px !important; color:#1D1B18 !important; font-weight:600 !important; }
 
 /* Filter chip remove */
 .filter-pane .filter-chip-remove { color: #59E6F6 !important; }
@@ -773,8 +777,8 @@ a.card.kpi:hover, div.card.kpi:hover {
 
 /* Dropdown focus states */
 .dropdown-toggle:hover { border-color: var(--accent) !important; }
-.dropdown-toggle:focus { border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(13,118,110,.12) !important; }
-.dropdown-search input:focus { border-color: var(--accent) !important; box-shadow: 0 0 0 2px rgba(13,118,110,.1) !important; }
+.dropdown-toggle:focus { border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(39,59,86,.12) !important; }
+.dropdown-search input:focus { border-color: var(--accent) !important; box-shadow: 0 0 0 2px rgba(39,59,86,.1) !important; }
 .dropdown-actions button:hover { border-color: var(--accent) !important; }
 .dropdown-menu-item input[type="checkbox"] { accent-color: var(--accent) !important; }
 
@@ -796,22 +800,22 @@ a.card.kpi:hover, div.card.kpi:hover {
     margin-bottom: 16px; flex-shrink: 0;
 }
 .chart-card-title {
-    font-size: 15px; font-weight: 600; color: #0F172A;
-    font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0;
+    font-size: 15px; font-weight: 600; color: #1D1B18;
+    font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0;
 }
-.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+.chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
 /* ── Chart gauge indicators ── */
 .chart-gauge-wrap { display:flex; flex-direction:column; align-items:center; position:relative; flex-shrink:0; }
 .chart-gauge-center { position:absolute; top:0; left:0; width:100px; height:82px; display:flex; flex-direction:column; align-items:center; justify-content:center; padding-bottom:6px; }
-.chart-gauge-val { font-size:17px; font-weight:700; color:#0F172A; font-family:'Playfair Display',serif; line-height:1; }
-.chart-gauge-lbl { font-size:7px; color:#64748B; text-transform:uppercase; letter-spacing:.15em; margin-top:3px; }
+.chart-gauge-val { font-size:17px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; line-height:1; }
+.chart-gauge-lbl { font-size:7px; color:#6D6A63; text-transform:uppercase; letter-spacing:.15em; margin-top:3px; }
 /* Move drill-through button into header */
 .chart-card-hdr .chart-details-wrap { margin: 0; }
 .chart-card-hdr .chart-details-btn { margin: 0; }
 
 /* ── Top & Bottom Performers ── */
 .performers-section { margin-bottom: 28px; }
-.performers-title { font-size:24px; font-weight:700; color:#0F172A; margin-bottom:12px; font-family:'Playfair Display',Georgia,serif; line-height:1.2; cursor:pointer; display:flex; align-items:center; gap:8px; user-select:none; }
+.performers-title { font-size:24px; font-weight:700; color:#1D1B18; margin-bottom:12px; font-family:'DM Sans',system-ui,sans-serif; line-height:1.2; cursor:pointer; display:flex; align-items:center; gap:8px; user-select:none; }
 .performers-title:hover { color:#334155; }
 .performers-title .perf-chevron { transition:transform .25s ease; display:inline-flex; align-items:center; }
 .performers-title.collapsed .perf-chevron { transform:rotate(-90deg); }
@@ -824,15 +828,15 @@ a.card.kpi:hover, div.card.kpi:hover {
     border:1px solid #CBD5E1; background:#fff; color:#475569; cursor:pointer;
     white-space:nowrap; transition: all .15s ease;
 }
-.rank-pill:hover { border-color:#94A3B8; background:#F8FAFC; }
-.rank-pill.active { background:#0E555A; color:#fff; border-color:#0E555A; }
+.rank-pill:hover { border-color:#94A3B8; background:#FDFCFA; }
+.rank-pill.active { background:#273B56; color:#fff; border-color:#273B56; }
 .perf-row-hdr {
-    font-size:14px; font-weight:600; color:#0F172A; margin-bottom:10px;
-    font-family:'Playfair Display',Georgia,serif;
+    font-size:14px; font-weight:600; color:#1D1B18; margin-bottom:10px;
+    font-family:'DM Sans',system-ui,sans-serif;
 }
-.perf-row-hdr span { font-weight:400; color:#64748B; font-family:'DM Sans',system-ui,sans-serif; font-size:12px; }
-.perf-row-hdr.top-hdr { color:#059669; }
-.perf-row-hdr.bottom-hdr { color:#D97706; }
+.perf-row-hdr span { font-weight:400; color:#6D6A63; font-family:'DM Sans',system-ui,sans-serif; font-size:12px; }
+.perf-row-hdr.top-hdr { color:var(--green); }
+.perf-row-hdr.bottom-hdr { color:var(--amber); }
 .perf-cards {
     display:flex; gap:14px; overflow-x:auto; padding-bottom:8px;
     scrollbar-width:thin; scrollbar-color:#CBD5E1 transparent;
@@ -841,19 +845,19 @@ a.card.kpi:hover, div.card.kpi:hover {
 .perf-cards::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:3px; }
 .perf-card {
     flex:0 0 auto; width:350px; background:#fff; border:none;
-    border-left:4px solid #0E555A; border-radius:8px; padding:16px; position:relative;
+    border-left:4px solid #273B56; border-radius:8px; padding:16px; position:relative;
     box-shadow:none; transition: transform .15s, box-shadow .15s;
 }
 .perf-card:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(0,0,0,.08); }
-#perfTopRow .perf-card { border-left-color:#0E555A; }
-#perfBottomRow .perf-card { border-left-color:#D97706; }
+#perfTopRow .perf-card { border-left-color:#273B56; }
+#perfBottomRow .perf-card { border-left-color:var(--amber); }
 .perf-card-hdr { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; }
-.perf-card-name { font-size:13px; font-weight:700; color:#0F172A; line-height:1.3; }
-.perf-card-sub { font-size:10px; color:#64748B; margin-top:3px; }
+.perf-card-name { font-size:13px; font-weight:700; color:#1D1B18; line-height:1.3; }
+.perf-card-sub { font-size:10px; color:#6D6A63; margin-top:3px; }
 .perf-card-metrics { display:grid; grid-template-columns:1fr; gap:6px; margin-bottom:10px; }
-.perf-metric-label { font-size:8px; text-transform:uppercase; letter-spacing:.1em; color:#64748B; font-weight:600; }
-.perf-metric-val { font-size:15px; font-weight:700; color:#0F172A; font-family:'Playfair Display',serif; margin-top:2px; }
-.perf-metric-val.primary { color:#0d766e; }
+.perf-metric-label { font-size:8px; text-transform:uppercase; letter-spacing:.1em; color:#6D6A63; font-weight:600; }
+.perf-metric-val { font-size:15px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; margin-top:2px; }
+.perf-metric-val.primary { color:#273B56; }
 .perf-yoy { font-size:11px; font-weight:600; margin-top:4px; }
 .perf-bar { display:none; }
 
@@ -863,13 +867,13 @@ a.card.kpi:hover, div.card.kpi:hover {
     padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
     transition: all .2s;
 }
-.kpi-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+.kpi-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
 
 /* ── KPI Insight button & popover ── */
 .card.kpi { position: relative; }
 .kpi-insight-btn {
     position: absolute; bottom: 10px; right: 10px;
-    background: none; border: 1px solid #E2E8F0; border-radius: 50%;
+    background: none; border: 1px solid #ECEAE5; border-radius: 50%;
     width: 26px; height: 26px; display: flex; align-items: center;
     justify-content: center; cursor: pointer; color: #94A3B8;
     transition: all .2s; z-index: 2;
@@ -881,11 +885,11 @@ a.card.kpi:hover, div.card.kpi:hover {
     position: fixed; z-index: 1200; display: none;
     background: #fff; border-radius: 10px; padding: 16px 18px;
     width: 300px; box-shadow: 0 8px 30px rgba(0,0,0,0.18);
-    border: 1px solid #E2E8F0; font-size: 13px; line-height: 1.5;
+    border: 1px solid #ECEAE5; font-size: 13px; line-height: 1.5;
 }
 .insight-hdr { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .insight-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-.insight-level { font-weight: 700; font-size: 13px; color: #0F172A; }
+.insight-level { font-weight: 700; font-size: 13px; color: #1D1B18; }
 .insight-body { color: #475569; font-size: 12px; line-height: 1.6; }
 
 #property-snapshot-modal {
@@ -899,7 +903,7 @@ a.card.kpi:hover, div.card.kpi:hover {
 }
 #property-snapshot-modal .snap-close {
     float: right; background: none; border: none; font-size: 26px;
-    cursor: pointer; color: #64748B; line-height: 1;
+    cursor: pointer; color: #6D6A63; line-height: 1;
 }
 #property-snapshot-modal .snap-close:hover { color: #0B3A3F; }
 #property-snapshot-modal h2 { margin: 0 0 16px; color: #0B3A3F; font-size: 20px; font-weight: 700; }
@@ -907,16 +911,16 @@ a.card.kpi:hover, div.card.kpi:hover {
     width: 100%; padding: 8px 12px; border: 1px solid #D1D5DB; border-radius: 8px;
     font-size: 14px; margin-bottom: 14px; outline: none;
 }
-#snapshot-search:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,0.15); }
+#snapshot-search:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,0.15); }
 #snapshot-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 #snapshot-table thead th {
-    background: #F8FAFC; padding: 8px 10px; text-align: left; font-weight: 600;
-    color: #475569; border-bottom: 2px solid #E2E8F0; cursor: pointer; user-select: none;
+    background: #FDFCFA; padding: 8px 10px; text-align: left; font-weight: 600;
+    color: #475569; border-bottom: 2px solid #ECEAE5; cursor: pointer; user-select: none;
     white-space: nowrap;
 }
-#snapshot-table thead th:hover { color: #0d766e; }
+#snapshot-table thead th:hover { color: #273B56; }
 #snapshot-table thead th .sort-arrow { font-size: 10px; margin-left: 4px; opacity: 0.5; }
-#snapshot-table thead th.active-sort .sort-arrow { opacity: 1; color: #0d766e; }
+#snapshot-table thead th.active-sort .sort-arrow { opacity: 1; color: #273B56; }
 #snapshot-table tbody td {
     padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #1F3639;
 }
@@ -924,9 +928,9 @@ a.card.kpi:hover, div.card.kpi:hover {
 .snap-rank {
     display: inline-flex; align-items: center; justify-content: center;
     width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 700;
-    background: #E2E8F0; color: #475569;
+    background: #ECEAE5; color: #475569;
 }
-.snap-rank.top3 { background: #0d766e; color: #fff; }
+.snap-rank.top3 { background: #273B56; color: #fff; }
 
 </style>
 {% endblock %}
@@ -1259,12 +1263,14 @@ a.card.kpi:hover, div.card.kpi:hover {
 
           <!-- Page header -->
           <div class="dash-header">
-            <div style="padding-top:42px;">
-              <h1 class="dash-title">Property Dashboard</h1>
-              <div class="dash-sub">{{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
-                {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% else %}{{ kpi.total_properties }} Properties{% endif %}
-                &nbsp;·&nbsp;{{ kpi.total_units|default:"—"|intcomma }} Units
-              </div>
+            <div>
+              <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Property Dashboard</div>
+              <div class="page-title-text">Property Dashboard</div>
+            </div>
+            <div class="dash-sub">
+              {{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
+              {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% else %}{{ kpi.total_properties }} Properties{% endif %}
+              &nbsp;·&nbsp;{{ kpi.total_units|default:"—"|intcomma }} Units
             </div>
           </div>
 
@@ -1287,11 +1293,11 @@ a.card.kpi:hover, div.card.kpi:hover {
         <!-- Modal for Total Units List -->
     <div id="units-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
             <div class="modal-content" style="background:#fff;border-radius:16px;max-width:750px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
-                <button onclick="closeUnitsModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;">&times;</button>
-                <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Units by Property <span style="font-size:16px;color:#0d766e;font-weight:500;">(as of {{ selected_period }})</span></h2>
+                <button onclick="closeUnitsModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
+                <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Units by Property <span style="font-size:16px;color:#273B56;font-weight:500;">(as of {{ selected_period }})</span></h2>
                 <div style="margin-bottom:16px;display:flex;align-items:center;gap:12px;">
-                    <input id="units-search" type="text" placeholder="🔍 Search properties..." style="flex:1;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:16px;outline:none;transition:box-shadow 0.2s;box-shadow:0 2px 8px rgba(13,118,110,0.07);" onfocus="this.style.boxShadow='0 2px 12px rgba(13,118,110,0.18)'" onblur="this.style.boxShadow='0 2px 8px rgba(13,118,110,0.07)'" />
-                    <button onclick="exportUnitsToCSV(event); return false;" type="button" style="padding:10px 20px;background:#0d766e;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;box-shadow:0 2px 8px rgba(13,118,110,0.2);display:flex;align-items:center;gap:8px;" onmouseover="this.style.background='#0a5a54';this.style.boxShadow='0 4px 12px rgba(13,118,110,0.3)'" onmouseout="this.style.background='#0d766e';this.style.boxShadow='0 2px 8px rgba(13,118,110,0.2)'">
+                    <input id="units-search" type="text" placeholder="🔍 Search properties..." style="flex:1;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:16px;outline:none;transition:box-shadow 0.2s;box-shadow:0 2px 8px rgba(39,59,86,0.07);" onfocus="this.style.boxShadow='0 2px 12px rgba(39,59,86,0.18)'" onblur="this.style.boxShadow='0 2px 8px rgba(39,59,86,0.07)'" />
+                    <button onclick="exportUnitsToCSV(event); return false;" type="button" style="padding:10px 20px;background:#273B56;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;box-shadow:0 2px 8px rgba(39,59,86,0.2);display:flex;align-items:center;gap:8px;" onmouseover="this.style.background='#1C2E47';this.style.boxShadow='0 4px 12px rgba(39,59,86,0.3)'" onmouseout="this.style.background='#273B56';this.style.boxShadow='0 2px 8px rgba(39,59,86,0.2)'">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                             <polyline points="7 10 12 15 17 10"></polyline>
@@ -1317,7 +1323,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                                 <td style="padding:8px 12px;">{{ row.property_number }}</td>
                                 <td style="padding:8px 12px;">{{ row.property_name }}</td>
                                 <td style="padding:8px 12px;font-weight:600;">{{ row.total_units }}</td>
-                                <td style="padding:8px 12px;color:#0d766e;font-weight:600;">{{ row.occupied_units|default:0 }}</td>
+                                <td style="padding:8px 12px;color:#273B56;font-weight:600;">{{ row.occupied_units|default:0 }}</td>
                                 <td style="padding:8px 12px;color:#10b981;font-weight:600;">{{ row.occupancy_pct|default:0|floatformat:1 }}%</td>
                             </tr>
                             {% endfor %}
@@ -1377,7 +1383,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                     <div class="chart-gauge-wrap">
                       <svg width="100" height="82" viewBox="0 0 100 82">
                         <defs><linearGradient id="rentGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#2E86C1"/><stop offset="100%" stop-color="#1B4F72"/></linearGradient></defs>
-                        <circle cx="50" cy="50" r="42" fill="none" stroke="#E5E7EB" stroke-width="6" stroke-dasharray="197.92 263.89" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                        <circle cx="50" cy="50" r="42" fill="none" stroke="#ECEAE5" stroke-width="6" stroke-dasharray="197.92 263.89" stroke-linecap="round" transform="rotate(135 50 50)"/>
                         <circle cx="50" cy="50" r="42" fill="none" stroke="url(#rentGaugeGrad)" stroke-width="6" id="rentGaugeFill" stroke-dasharray="0 263.89" stroke-linecap="round" transform="rotate(135 50 50)" style="transition:stroke-dasharray 1.4s ease"/>
                       </svg>
                       <div class="chart-gauge-center"><div class="chart-gauge-val" id="rentGaugeVal">--</div><div class="chart-gauge-lbl">Eff. Rent</div></div>
@@ -1399,7 +1405,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                       <div class="chart-gauge-wrap">
                         <svg width="100" height="82" viewBox="0 0 100 82">
                           <defs><linearGradient id="occGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#2E86C1"/><stop offset="100%" stop-color="#48C9B0"/></linearGradient></defs>
-                          <circle cx="50" cy="50" r="42" fill="none" stroke="#E5E7EB" stroke-width="6" stroke-dasharray="197.92 263.89" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                          <circle cx="50" cy="50" r="42" fill="none" stroke="#ECEAE5" stroke-width="6" stroke-dasharray="197.92 263.89" stroke-linecap="round" transform="rotate(135 50 50)"/>
                           <circle cx="50" cy="50" r="42" fill="none" stroke="url(#occGaugeGrad)" stroke-width="6" id="occGaugeFill" stroke-dasharray="0 263.89" stroke-linecap="round" transform="rotate(135 50 50)" style="transition:stroke-dasharray 1.4s ease"/>
                         </svg>
                         <div class="chart-gauge-center"><div class="chart-gauge-val" id="occGaugeVal">{{ kpi.occupancy }}</div><div class="chart-gauge-lbl">Occupancy</div></div>
@@ -2329,7 +2335,7 @@ a.card.kpi:hover, div.card.kpi:hover {
     Chart.defaults.set('plugins.datalabels', { display: false });
 
     // ── Overview-style global chart defaults ──
-    Chart.defaults.color = '#64748B';
+    Chart.defaults.color = '#6D6A63';
     Chart.defaults.font.family = "'DM Sans', sans-serif";
     Chart.defaults.font.size = 11;
     </script>
@@ -2421,7 +2427,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                         labels:{
                             usePointStyle:true, pointStyle:'circle',
                             boxWidth:6, boxHeight:6, padding:14, font:{ size:11 },
-                            color:'#64748B',
+                            color:'#6D6A63',
                             generateLabels: function(chart){
                                 const orig = Chart.defaults.plugins.legend.labels.generateLabels;
                                 const labels = orig(chart);
@@ -2474,7 +2480,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                         labels:{
                             usePointStyle:true, pointStyle:'circle',
                             boxWidth:6, boxHeight:6, padding:14, font:{ size:11 },
-                            color:'#64748B',
+                            color:'#6D6A63',
                             generateLabels: function(chart){
                                 const orig = Chart.defaults.plugins.legend.labels.generateLabels;
                                 const labels = orig(chart);
@@ -2527,7 +2533,7 @@ a.card.kpi:hover, div.card.kpi:hover {
         if(!renewalsChartData || !renewalsChartData.labels || renewalsChartData.labels.length === 0){
             // Show "No Data Available" message
             const chartContainer = document.getElementById('chartRenewals').parentElement;
-            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748B;font-size:14px;">No data available for the selected period</div>';
+            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6D6A63;font-size:14px;">No data available for the selected period</div>';
         } else {
             // Style bar datasets with rounded corners
             (renewalsChartData.datasets || []).forEach(ds => {
@@ -2550,9 +2556,9 @@ a.card.kpi:hover, div.card.kpi:hover {
                 const legendDiv = document.createElement('div');
                 legendDiv.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:auto;';
                 (renewalsChartData.datasets || []).forEach(function(ds){
-                    const color = ds.borderColor || ds.backgroundColor || '#64748B';
+                    const color = ds.borderColor || ds.backgroundColor || '#6D6A63';
                     const item = document.createElement('div');
-                    item.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:11px;color:#64748B;white-space:nowrap;';
+                    item.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:11px;color:#6D6A63;white-space:nowrap;';
                     item.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + color + ';flex-shrink:0;"></span>' + (ds.label || '');
                     legendDiv.appendChild(item);
                 });
@@ -2614,7 +2620,7 @@ a.card.kpi:hover, div.card.kpi:hover {
 
         if(!hasValidMoveoutData){
             const chartContainer = document.getElementById('chartMoveOut').parentElement;
-            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748B;font-size:14px;">No data available for the selected period</div>';
+            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6D6A63;font-size:14px;">No data available for the selected period</div>';
         } else {
             // Normalize into {labels, datasets:[{data}]}
             let barData = null;
@@ -2641,7 +2647,7 @@ a.card.kpi:hover, div.card.kpi:hover {
             const moTotal = (barData.datasets[0].data || []).reduce((a, b) => a + (b||0), 0);
 
             // Color palette matching Overview teal/blue style
-            const moPalette = ['#0E555A','#2E86C1','#48C9B0','#C69A58','#5B21B6','#059669','#EA580C','#1E40AF'];
+            const moPalette = ['#273B56','#2E86C1','#48C9B0','#C69A58','#5B21B6','var(--green)','#EA580C','#1E40AF'];
             barData.datasets[0].backgroundColor = barData.labels.map((_, i) => moPalette[i % moPalette.length]);
             barData.datasets[0].borderRadius     = 4;
             barData.datasets[0].barThickness     = 18;
@@ -2665,7 +2671,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                                 const pct = moTotal > 0 ? ((value / moTotal) * 100).toFixed(1) : '0.0';
                                 return pct + '% (' + value + ')';
                             },
-                            color: '#64748B',
+                            color: '#6D6A63',
                             font:  { size: 10, weight: '500' }
                         },
                         tooltip: {
@@ -2703,7 +2709,7 @@ a.card.kpi:hover, div.card.kpi:hover {
         if(!expenseChartData || !expenseChartData.labels || expenseChartData.labels.length === 0){
             // Show "No Data Available" message
             const chartContainer = document.getElementById('chartExpense').parentElement;
-            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748B;font-size:14px;">No data available for the selected period</div>';
+            chartContainer.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6D6A63;font-size:14px;">No data available for the selected period</div>';
         } else {
             new Chart(document.getElementById('chartExpense'),{
                 type:'bar',
@@ -3173,7 +3179,7 @@ function exportUnitsToCSV(event) {
             // Reset button after 2 seconds
             setTimeout(() => {
                 exportBtn.innerHTML = originalHTML;
-                exportBtn.style.background = '#0d766e';
+                exportBtn.style.background = '#273B56';
                 exportBtn.disabled = false;
             }, 2000);
             
@@ -3837,7 +3843,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Properties Chart -->
 <div id="properties-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:800px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
-        <button onclick="closePropertiesChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;">&times;</button>
+        <button onclick="closePropertiesChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Total Properties Growth</h2>
         <div style="height:400px;">
             <canvas id="modalChartTotalProperties"></canvas>
@@ -3848,7 +3854,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Units Chart -->
 <div id="units-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1000px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
-        <button onclick="closeUnitsChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;">&times;</button>
+        <button onclick="closeUnitsChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Total Units Growth</h2>
         
         <!-- Period Selector for Units Modal -->
@@ -3857,34 +3863,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="unitsModalPeriodYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="units-year-chip" data-year="{{ year }}" onclick="toggleUnitsYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="units-year-chip" data-year="{{ year }}" onclick="toggleUnitsYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span id="unitsModalYearMultiHint" style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span id="unitsModalYearMultiHint" style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="unitsModalPeriodMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="units-month-chip" data-month="Jan" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="units-month-chip" data-month="Feb" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="units-month-chip" data-month="Mar" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="units-month-chip" data-month="Apr" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="units-month-chip" data-month="May" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="units-month-chip" data-month="Jun" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="units-month-chip" data-month="Jul" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="units-month-chip" data-month="Aug" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="units-month-chip" data-month="Sep" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="units-month-chip" data-month="Oct" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="units-month-chip" data-month="Nov" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="units-month-chip" data-month="Dec" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="units-month-chip" data-month="Jan" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="units-month-chip" data-month="Feb" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="units-month-chip" data-month="Mar" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="units-month-chip" data-month="Apr" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="units-month-chip" data-month="May" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="units-month-chip" data-month="Jun" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="units-month-chip" data-month="Jul" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="units-month-chip" data-month="Aug" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="units-month-chip" data-month="Sep" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="units-month-chip" data-month="Oct" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="units-month-chip" data-month="Nov" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="units-month-chip" data-month="Dec" onclick="toggleUnitsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span id="unitsModalMonthMultiHint" style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span id="unitsModalMonthMultiHint" style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyUnitsModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyUnitsModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -3899,7 +3905,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Delinquency Trend -->
 <div id="delinquency-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeDelinquencyChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeDelinquencyChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Delinquency Trend</h2>
         
@@ -3909,34 +3915,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="delinquencyModalYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="delinquency-year-chip" data-year="{{ year }}" onclick="toggleDelinquencyYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="delinquency-year-chip" data-year="{{ year }}" onclick="toggleDelinquencyYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="delinquencyModalMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="delinquency-month-chip" data-month="Jan" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Feb" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Mar" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Apr" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="delinquency-month-chip" data-month="May" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Jun" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Jul" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Aug" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Sep" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Oct" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Nov" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="delinquency-month-chip" data-month="Dec" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Jan" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Feb" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Mar" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Apr" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="delinquency-month-chip" data-month="May" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Jun" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Jul" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Aug" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Sep" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Oct" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Nov" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="delinquency-month-chip" data-month="Dec" onclick="toggleDelinquencyMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyDelinquencyModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyDelinquencyModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -3952,7 +3958,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Exposure Chart -->
 <div id="exposure-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeExposureChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeExposureChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Exposure Trend (8 weeks)</h2>
         
@@ -3962,34 +3968,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="exposureModalYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="exposure-year-chip" data-year="{{ year }}" onclick="toggleExposureYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="exposure-year-chip" data-year="{{ year }}" onclick="toggleExposureYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="exposureModalMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="exposure-month-chip" data-month="Jan" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="exposure-month-chip" data-month="Feb" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="exposure-month-chip" data-month="Mar" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="exposure-month-chip" data-month="Apr" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="exposure-month-chip" data-month="May" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="exposure-month-chip" data-month="Jun" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="exposure-month-chip" data-month="Jul" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="exposure-month-chip" data-month="Aug" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="exposure-month-chip" data-month="Sep" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="exposure-month-chip" data-month="Oct" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="exposure-month-chip" data-month="Nov" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="exposure-month-chip" data-month="Dec" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="exposure-month-chip" data-month="Jan" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="exposure-month-chip" data-month="Feb" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="exposure-month-chip" data-month="Mar" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="exposure-month-chip" data-month="Apr" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="exposure-month-chip" data-month="May" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="exposure-month-chip" data-month="Jun" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="exposure-month-chip" data-month="Jul" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="exposure-month-chip" data-month="Aug" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="exposure-month-chip" data-month="Sep" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="exposure-month-chip" data-month="Oct" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="exposure-month-chip" data-month="Nov" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="exposure-month-chip" data-month="Dec" onclick="toggleExposureMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyExposureModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyExposureModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -4005,7 +4011,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Avg Turn Time Chart -->
 <div id="avg-turn-time-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeAvgTurnTimeChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeAvgTurnTimeChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Average Turn Time Trend</h2>
         
@@ -4015,34 +4021,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="avgTurnTimeModalYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="avg-turn-time-year-chip" data-year="{{ year }}" onclick="toggleAvgTurnTimeYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="avg-turn-time-year-chip" data-year="{{ year }}" onclick="toggleAvgTurnTimeYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="avgTurnTimeModalMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Jan" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Feb" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Mar" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Apr" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="May" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Jun" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Jul" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Aug" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Sep" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Oct" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Nov" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="avg-turn-time-month-chip" data-month="Dec" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Jan" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Feb" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Mar" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Apr" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="May" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Jun" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Jul" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Aug" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Sep" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Oct" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Nov" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="avg-turn-time-month-chip" data-month="Dec" onclick="toggleAvgTurnTimeMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyAvgTurnTimeModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyAvgTurnTimeModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -4058,7 +4064,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Service Requests Chart -->
 <div id="service-requests-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeServiceRequestsChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeServiceRequestsChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Service Requests Trend</h2>
         
@@ -4068,34 +4074,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="serviceRequestsModalYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="service-requests-year-chip" data-year="{{ year }}" onclick="toggleServiceRequestsYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="service-requests-year-chip" data-year="{{ year }}" onclick="toggleServiceRequestsYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="serviceRequestsModalMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="service-requests-month-chip" data-month="Jan" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Feb" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Mar" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Apr" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="service-requests-month-chip" data-month="May" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Jun" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Jul" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Aug" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Sep" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Oct" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Nov" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="service-requests-month-chip" data-month="Dec" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Jan" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Feb" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Mar" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Apr" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="service-requests-month-chip" data-month="May" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Jun" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Jul" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Aug" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Sep" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Oct" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Nov" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="service-requests-month-chip" data-month="Dec" onclick="toggleServiceRequestsMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyServiceRequestsModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyServiceRequestsModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -4111,7 +4117,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Renewal Conversion Chart -->
 <div id="renewal-conversion-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeRenewalConversionChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeRenewalConversionChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <h2 style="margin-bottom:18px;color:#0B3A3F;font-size:24px;font-weight:700;">Renewal Conversion Trend</h2>
         
@@ -4121,34 +4127,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="renewalConversionModalYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="renewal-conversion-year-chip" data-year="{{ year }}" onclick="toggleRenewalConversionYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="renewal-conversion-year-chip" data-year="{{ year }}" onclick="toggleRenewalConversionYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="renewalConversionModalMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Jan" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Feb" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Mar" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Apr" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="May" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Jun" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Jul" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Aug" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Sep" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Oct" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Nov" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="renewal-conversion-month-chip" data-month="Dec" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Jan" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Feb" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Mar" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Apr" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="May" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Jun" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Jul" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Aug" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Sep" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Oct" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Nov" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="renewal-conversion-month-chip" data-month="Dec" onclick="toggleRenewalConversionMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyRenewalConversionModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyRenewalConversionModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -4164,14 +4170,14 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- Modal for Occupancy Chart with Tabs -->
 <div id="occupancy-chart-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;overflow-y:auto;">
     <div class="modal-content" style="background:#fff;border-radius:16px;max-width:1100px;width:95vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;margin:20px auto;max-height:90vh;overflow-y:auto;">
-        <button onclick="closeOccupancyChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#0d766e;cursor:pointer;z-index:10;">&times;</button>
+        <button onclick="closeOccupancyChartModal()" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;z-index:10;">&times;</button>
         
         <!-- Tab Navigation -->
-        <div style="display:flex;gap:8px;margin-bottom:20px;border-bottom:2px solid #E5E7EB;">
-            <button id="tab-occupancy" class="modal-tab active" onclick="switchOccupancyModalTab('occupancy')" style="padding:12px 24px;background:none;border:none;border-bottom:3px solid #0E555A;color:#0E555A;font-weight:700;font-size:15px;cursor:pointer;transition:all 0.2s;">
+        <div style="display:flex;gap:8px;margin-bottom:20px;border-bottom:2px solid #ECEAE5;">
+            <button id="tab-occupancy" class="modal-tab active" onclick="switchOccupancyModalTab('occupancy')" style="padding:12px 24px;background:none;border:none;border-bottom:3px solid #273B56;color:#273B56;font-weight:700;font-size:15px;cursor:pointer;transition:all 0.2s;">
                 Occupancy & Units
             </button>
-            <button id="tab-correlation" class="modal-tab" onclick="switchOccupancyModalTab('correlation')" style="padding:12px 24px;background:none;border:none;border-bottom:3px solid transparent;color:#64748B;font-weight:600;font-size:15px;cursor:pointer;transition:all 0.2s;">
+            <button id="tab-correlation" class="modal-tab" onclick="switchOccupancyModalTab('correlation')" style="padding:12px 24px;background:none;border:none;border-bottom:3px solid transparent;color:#6D6A63;font-weight:600;font-size:15px;cursor:pointer;transition:all 0.2s;">
                 Correlation Analysis
             </button>
         </div>
@@ -4182,34 +4188,34 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Years:</div>
                 <div id="modalPeriodYearContainer" style="display:flex;flex-wrap:wrap;gap:6px;">
                     {% for year in period_options.keys %}
-                    <button type="button" class="year-chip" data-year="{{ year }}" onclick="toggleYearChip(this)" style="padding:6px 14px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
+                    <button type="button" class="year-chip" data-year="{{ year }}" onclick="toggleYearChip(this)" style="padding:6px 14px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;">{{ year }}</button>
                     {% endfor %}
                 </div>
-                <span id="modalYearMultiHint" style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
+                <span id="modalYearMultiHint" style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Click to select multiple)</span>
             </div>
             
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-weight:600;color:#0B3A3F;font-size:14px;margin-right:8px;">Select Months:</div>
                 <div id="modalPeriodMonthContainer" style="display:flex;flex-wrap:wrap;gap:6px;max-width:700px;">
-                    <button type="button" class="month-chip" data-month="Jan" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
-                    <button type="button" class="month-chip" data-month="Feb" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
-                    <button type="button" class="month-chip" data-month="Mar" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
-                    <button type="button" class="month-chip" data-month="Apr" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
-                    <button type="button" class="month-chip" data-month="May" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
-                    <button type="button" class="month-chip" data-month="Jun" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
-                    <button type="button" class="month-chip" data-month="Jul" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
-                    <button type="button" class="month-chip" data-month="Aug" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
-                    <button type="button" class="month-chip" data-month="Sep" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
-                    <button type="button" class="month-chip" data-month="Oct" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
-                    <button type="button" class="month-chip" data-month="Nov" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
-                    <button type="button" class="month-chip" data-month="Dec" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #E5E7EB;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
+                    <button type="button" class="month-chip" data-month="Jan" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jan</button>
+                    <button type="button" class="month-chip" data-month="Feb" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Feb</button>
+                    <button type="button" class="month-chip" data-month="Mar" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Mar</button>
+                    <button type="button" class="month-chip" data-month="Apr" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Apr</button>
+                    <button type="button" class="month-chip" data-month="May" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">May</button>
+                    <button type="button" class="month-chip" data-month="Jun" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jun</button>
+                    <button type="button" class="month-chip" data-month="Jul" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Jul</button>
+                    <button type="button" class="month-chip" data-month="Aug" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Aug</button>
+                    <button type="button" class="month-chip" data-month="Sep" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Sep</button>
+                    <button type="button" class="month-chip" data-month="Oct" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Oct</button>
+                    <button type="button" class="month-chip" data-month="Nov" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Nov</button>
+                    <button type="button" class="month-chip" data-month="Dec" onclick="toggleMonthChip(this)" style="padding:6px 12px;border:1px solid #ECEAE5;border-radius:6px;background:#fff;color:#0B3A3F;font-size:13px;cursor:pointer;transition:all 0.2s;">Dec</button>
                 </div>
-                <span id="modalMonthMultiHint" style="font-size:12px;color:#64748B;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
+                <span id="modalMonthMultiHint" style="font-size:12px;color:#6D6A63;margin-left:8px;font-style:italic;">(Optional - leave blank for all months)</span>
             </div>
             
             <!-- Apply Button -->
             <div style="display:flex;justify-content:flex-end;margin-top:12px;">
-                <button onclick="applyModalPeriodChange()" style="padding:8px 24px;background:#0E555A;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#0E555A'">
+                <button onclick="applyModalPeriodChange()" style="padding:8px 24px;background:#273B56;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.background='#0B3A3F'" onmouseout="this.style.background='#273B56'">
                     Apply
                 </button>
             </div>
@@ -4226,42 +4232,42 @@ document.addEventListener('DOMContentLoaded', function() {
         <!-- Tab Content: Correlation Analysis -->
         <div id="tab-content-correlation" class="tab-content" style="display:none;">
             <h2 style="margin-bottom:12px;color:#0B3A3F;font-size:24px;font-weight:700;">Correlation Analysis</h2>
-            <p style="margin-bottom:18px;color:#64748B;font-size:14px;">Visualize correlations: does occupancy drop when rent increases or inventory changes?</p>
+            <p style="margin-bottom:18px;color:#6D6A63;font-size:14px;">Visualize correlations: does occupancy drop when rent increases or inventory changes?</p>
             <div style="height:450px;margin-bottom:24px;">
                 <canvas id="modalChartCorrelation"></canvas>
             </div>
             
             <!-- Summary Section -->
             <div id="correlationSummary" style="display:none;">
-                <div style="border-top:2px solid #E5E7EB;padding-top:20px;">
+                <div style="border-top:2px solid #ECEAE5;padding-top:20px;">
                     <h3 style="margin:0 0 16px;color:#0B3A3F;font-size:18px;font-weight:700;">Correlation Summary</h3>
                     
                     <!-- Key Metrics Grid -->
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:20px;">
                         <!-- Occupancy Change Card -->
-                        <div style="background:#F3F6F8;border-radius:8px;padding:16px;border-left:4px solid #0E555A;">
-                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#64748B;margin-bottom:8px;">Occupancy Change</div>
+                        <div style="background:#F3F6F8;border-radius:8px;padding:16px;border-left:4px solid #273B56;">
+                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#6D6A63;margin-bottom:8px;">Occupancy Change</div>
                             <div id="occChange" style="font-size:24px;font-weight:700;color:#0B3A3F;margin-bottom:4px;">--</div>
-                            <div id="occTrend" style="font-size:13px;color:#64748B;"></div>
+                            <div id="occTrend" style="font-size:13px;color:#6D6A63;"></div>
                         </div>
                         
                         <!-- Rent Change Card -->
                         <div style="background:#F3F6F8;border-radius:8px;padding:16px;border-left:4px solid #C69A58;">
-                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#64748B;margin-bottom:8px;">Avg Rent Change</div>
+                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#6D6A63;margin-bottom:8px;">Avg Rent Change</div>
                             <div id="rentChange" style="font-size:24px;font-weight:700;color:#0B3A3F;margin-bottom:4px;">--</div>
-                            <div id="rentTrend" style="font-size:13px;color:#64748B;"></div>
+                            <div id="rentTrend" style="font-size:13px;color:#6D6A63;"></div>
                         </div>
                         
                         <!-- Units Change Card -->
                         <div style="background:#F3F6F8;border-radius:8px;padding:16px;border-left:4px solid #10B981;">
-                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#64748B;margin-bottom:8px;">Inventory Change</div>
+                            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:#6D6A63;margin-bottom:8px;">Inventory Change</div>
                             <div id="unitsChange" style="font-size:24px;font-weight:700;color:#0B3A3F;margin-bottom:4px;">--</div>
-                            <div id="unitsTrend" style="font-size:13px;color:#64748B;"></div>
+                            <div id="unitsTrend" style="font-size:13px;color:#6D6A63;"></div>
                         </div>
                     </div>
                     
                     <!-- Insights Section -->
-                    <div style="background:#EEF6FB;border-radius:8px;padding:18px;border-left:4px solid #0d766e;">
+                    <div style="background:#EEF6FB;border-radius:8px;padding:18px;border-left:4px solid #273B56;">
                         <h4 style="margin:0 0 12px;color:#0B3A3F;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">Key Insights</h4>
                         <ul id="correlationInsights" style="margin:0;padding-left:20px;color:#1F3639;font-size:14px;line-height:1.8;">
                             <li>Loading analysis...</li>
@@ -4295,7 +4301,7 @@ var _insightConfig = {
     occupancy: {
         thresholds: [95, 93], dir: 'higher',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Occupancy is at or above 95% — the portfolio is well-leased with minimal vacancy drag on revenue.',
             'Occupancy is between 93–95%. Consider reviewing marketing spend, pricing strategy, or lease renewal incentives to push higher.',
@@ -4305,7 +4311,7 @@ var _insightConfig = {
     exposure: {
         thresholds: [5, 7], dir: 'lower',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Exposure is 5% or less — upcoming vacancy risk is well-controlled across the portfolio.',
             'Exposure is between 5–7%. Review properties with high NTV counts and consider early renewal outreach.',
@@ -4315,7 +4321,7 @@ var _insightConfig = {
     renewal_conversion: {
         thresholds: [55, 45], dir: 'higher',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Renewal conversion is above 55% — the portfolio is retaining residents effectively.',
             'Renewal conversion is between 45–55%. Evaluate renewal pricing and resident satisfaction to improve retention.',
@@ -4333,7 +4339,7 @@ var _insightConfig = {
     service_requests: {
         thresholds: [7000, 9000], dir: 'lower',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Open work orders are at a healthy level — maintenance operations appear well-staffed and responsive.',
             'Open service requests are elevated. Check for backlogs at specific properties or staffing gaps.',
@@ -4343,7 +4349,7 @@ var _insightConfig = {
     avg_turn_time: {
         thresholds: [10, 14], dir: 'lower',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Average turn time is 10 days or less — units are being turned and re-leased quickly.',
             'Turn time is 10–14 days. Review vendor scheduling and make-ready processes for improvement.',
@@ -4353,7 +4359,7 @@ var _insightConfig = {
     delinquency: {
         thresholds: [2, 5], dir: 'lower',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Delinquency is 2% or less — collections performance is strong across the portfolio.',
             'Delinquency is between 2–5%. Monitor aging balances and ensure consistent follow-up on past-due accounts.',
@@ -4363,7 +4369,7 @@ var _insightConfig = {
     executed_rent_yoy: {
         thresholds: [0, -2], dir: 'higher',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Executed rents are growing year-over-year — pricing power is healthy.',
             'Executed rent growth is flat to slightly negative. Review market comps and pricing strategies.',
@@ -4373,7 +4379,7 @@ var _insightConfig = {
     in_place_rent_per_sqft: {
         static: true,
         labels: ['Benchmark Insight'],
-        colors: ['#0d766e'],
+        colors: ['#273B56'],
         messages: [
             'Compare in-place rent per sq ft across your portfolio and against local market benchmarks to identify properties with upside potential or pricing risk.'
         ]
@@ -4381,7 +4387,7 @@ var _insightConfig = {
     yoy_operating_revenue: {
         thresholds: [0, -2], dir: 'higher',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Operating revenue is growing year-over-year — the portfolio is generating increasing income.',
             'Revenue growth is flat to slightly negative. Evaluate rent growth, vacancy loss, and ancillary income.',
@@ -4391,7 +4397,7 @@ var _insightConfig = {
     yoy_expense: {
         thresholds: [3, 5], dir: 'lower',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'Operating expense growth is below 3% — cost management is effective.',
             'Expense growth is between 3–5%. Review line-item trends for controllable cost categories.',
@@ -4401,7 +4407,7 @@ var _insightConfig = {
     noi_percent_revenue: {
         thresholds: [55, 45], dir: 'higher',
         labels: ['Strong Performance', 'Monitor Closely', 'Opportunity to Improve'],
-        colors: ['#059669', '#D97706', '#DC2626'],
+        colors: ['var(--green)', 'var(--amber)', 'var(--red)'],
         messages: [
             'NOI margin is above 55% — the portfolio is operating efficiently with strong net income.',
             'NOI margin is between 45–55%. Look for opportunities to grow revenue or reduce controllable expenses.',
@@ -4547,7 +4553,7 @@ function openPropertySnapshot(kpiKey) {
     } else {
         // Show modal with loading state, then fetch
         document.getElementById('snapshot-title').textContent = 'Loading...';
-        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">Loading property data...</td></tr>';
+        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">Loading property data...</td></tr>';
         document.getElementById('property-snapshot-modal').style.display = 'flex';
         _fetchSnapshots(kpiKey);
     }
@@ -4573,7 +4579,7 @@ function _fetchSnapshots(kpiKey) {
         .catch(function() {
             _snapFetching = false;
             if (_snapModalOpen) {
-                document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#DC2626;">Failed to load data. Please try again.</td></tr>';
+                document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:var(--red);">Failed to load data. Please try again.</td></tr>';
             }
         });
 }
@@ -4582,7 +4588,7 @@ function _showSnapshot(kpiKey) {
     var kpi = _snapshotData[kpiKey];
     if (!kpi || !kpi.rows || !kpi.rows.length) {
         document.getElementById('snapshot-title').textContent = 'No Data';
-        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available for this KPI.</td></tr>';
+        document.getElementById('snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No property data available for this KPI.</td></tr>';
         document.getElementById('property-snapshot-modal').style.display = 'flex';
         return;
     }
@@ -4762,7 +4768,7 @@ function renderPerformers(key) {
     // Get rows for selected metric and sort
     var kpiData = _snapshotData[key];
     if (!kpiData || !kpiData.rows || !kpiData.rows.length) {
-        document.getElementById('perfTopCards').innerHTML = '<div style="color:#64748B;font-size:13px;padding:16px;">No data available for this metric.</div>';
+        document.getElementById('perfTopCards').innerHTML = '<div style="color:#6D6A63;font-size:13px;padding:16px;">No data available for this metric.</div>';
         document.getElementById('perfBottomCards').innerHTML = '';
         document.getElementById('performersSection').style.display = 'block';
         return;
@@ -4831,7 +4837,7 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
     if (yoyVal !== undefined && yoyVal !== null && !isNaN(yoyVal)) {
         var yoyUp = yoyVal > 0;
         var yoyGood = highBetter ? yoyUp : !yoyUp;
-        var yoyColor = yoyVal === 0 ? '#64748B' : (yoyGood ? '#059669' : '#DC2626');
+        var yoyColor = yoyVal === 0 ? '#6D6A63' : (yoyGood ? 'var(--green)' : 'var(--red)');
         var yoyArrow = yoyVal > 0 ? '&#9650;' : (yoyVal < 0 ? '&#9660;' : '&#9644;');
         var yoyAbs = Math.abs(yoyVal);
         var yoyStr = (mcfg.unit === '%' || IS_YOY_METRIC[primaryKey]) ? yoyAbs.toFixed(2) + 'pp' : yoyAbs.toFixed(1);
@@ -4871,13 +4877,13 @@ function toggleMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -4895,7 +4901,7 @@ function setSelectedMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     
@@ -4905,9 +4911,9 @@ function setSelectedMonths(monthsArray) {
             const chip = document.querySelector(`.month-chip[data-month="${month}"]`);
             if (chip) {
                 chip.classList.add('selected');
-                chip.style.background = '#0E555A';
+                chip.style.background = '#273B56';
                 chip.style.color = '#fff';
-                chip.style.borderColor = '#0E555A';
+                chip.style.borderColor = '#273B56';
                 chip.style.fontWeight = '600';
             }
         });
@@ -4920,13 +4926,13 @@ function toggleYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '700';
     }
 }
@@ -4942,7 +4948,7 @@ function setSelectedYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     
@@ -4952,9 +4958,9 @@ function setSelectedYears(yearsArray) {
             const chip = document.querySelector(`.year-chip[data-year="${year}"]`);
             if (chip) {
                 chip.classList.add('selected');
-                chip.style.background = '#0E555A';
+                chip.style.background = '#273B56';
                 chip.style.color = '#fff';
-                chip.style.borderColor = '#0E555A';
+                chip.style.borderColor = '#273B56';
                 chip.style.fontWeight = '700';
             }
         });
@@ -4967,13 +4973,13 @@ function toggleUnitsMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -4989,7 +4995,7 @@ function setSelectedUnitsMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     
@@ -4999,9 +5005,9 @@ function setSelectedUnitsMonths(monthsArray) {
             const chip = document.querySelector(`.units-month-chip[data-month="${month}"]`);
             if (chip) {
                 chip.classList.add('selected');
-                chip.style.background = '#0E555A';
+                chip.style.background = '#273B56';
                 chip.style.color = '#fff';
-                chip.style.borderColor = '#0E555A';
+                chip.style.borderColor = '#273B56';
                 chip.style.fontWeight = '600';
             }
         });
@@ -5014,13 +5020,13 @@ function toggleUnitsYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '700';
     }
 }
@@ -5036,7 +5042,7 @@ function setSelectedUnitsYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     
@@ -5046,9 +5052,9 @@ function setSelectedUnitsYears(yearsArray) {
             const chip = document.querySelector(`.units-year-chip[data-year="${year}"]`);
             if (chip) {
                 chip.classList.add('selected');
-                chip.style.background = '#0E555A';
+                chip.style.background = '#273B56';
                 chip.style.color = '#fff';
-                chip.style.borderColor = '#0E555A';
+                chip.style.borderColor = '#273B56';
                 chip.style.fontWeight = '700';
             }
         });
@@ -5065,7 +5071,7 @@ function switchOccupancyModalTab(tabName) {
     const tabs = document.querySelectorAll('.modal-tab');
     tabs.forEach(tab => {
         tab.style.borderBottomColor = 'transparent';
-        tab.style.color = '#64748B';
+        tab.style.color = '#6D6A63';
         tab.style.fontWeight = '600';
         tab.classList.remove('active');
     });
@@ -5074,15 +5080,15 @@ function switchOccupancyModalTab(tabName) {
     if (tabName === 'occupancy') {
         document.getElementById('tab-content-occupancy').style.display = 'block';
         const tab = document.getElementById('tab-occupancy');
-        tab.style.borderBottomColor = '#0E555A';
-        tab.style.color = '#0E555A';
+        tab.style.borderBottomColor = '#273B56';
+        tab.style.color = '#273B56';
         tab.style.fontWeight = '700';
         tab.classList.add('active');
     } else if (tabName === 'correlation') {
         document.getElementById('tab-content-correlation').style.display = 'block';
         const tab = document.getElementById('tab-correlation');
-        tab.style.borderBottomColor = '#0E555A';
-        tab.style.color = '#0E555A';
+        tab.style.borderBottomColor = '#273B56';
+        tab.style.color = '#273B56';
         tab.style.fontWeight = '700';
         tab.classList.add('active');
         // Render correlation chart when tab is activated
@@ -5332,7 +5338,7 @@ function renderCorrelationChartInModal() {
                 yOccupancy: {
                     type: 'linear',
                     position: 'left',
-                    title: { display: true, text: 'Occupancy %', color: '#0E555A', font: { size: 12, weight: 'bold' } },
+                    title: { display: true, text: 'Occupancy %', color: '#273B56', font: { size: 12, weight: 'bold' } },
                     beginAtZero: false,
                     min: 80,
                     max: 100,
@@ -5639,13 +5645,13 @@ function toggleDelinquencyYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -5655,13 +5661,13 @@ function toggleDelinquencyMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -5681,16 +5687,16 @@ function setSelectedDelinquencyYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     yearsArray.forEach(year => {
         const chip = document.querySelector(`.delinquency-year-chip[data-year="${year}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -5701,16 +5707,16 @@ function setSelectedDelinquencyMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     monthsArray.forEach(month => {
         const chip = document.querySelector(`.delinquency-month-chip[data-month="${month}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -5809,7 +5815,7 @@ function renderDelinquencyChartInModal(customData = null) {
                 borderWidth: 2,
                 borderRadius: 6,
                 hoverBackgroundColor: 'rgba(239, 68, 68, 0.9)',
-                hoverBorderColor: '#DC2626'
+                hoverBorderColor: 'var(--red)'
             }]
         },
         options: {
@@ -5828,7 +5834,7 @@ function renderDelinquencyChartInModal(customData = null) {
                 tooltip: {
                     backgroundColor: 'rgba(15, 23, 42, 0.95)',
                     titleColor: '#fff',
-                    bodyColor: '#E2E8F0',
+                    bodyColor: '#ECEAE5',
                     padding: 12,
                     cornerRadius: 8,
                     displayColors: false,
@@ -5854,7 +5860,7 @@ function renderDelinquencyChartInModal(customData = null) {
                             return value.toFixed(3) + '%';
                         },
                         font: { size: 12 },
-                        color: '#64748B'
+                        color: '#6D6A63'
                     },
                     grid: {
                         color: 'rgba(229, 231, 235, 0.6)',
@@ -5871,7 +5877,7 @@ function renderDelinquencyChartInModal(customData = null) {
                     },
                     ticks: {
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         maxRotation: 45,
                         minRotation: 0
                     },
@@ -5938,13 +5944,13 @@ function toggleExposureYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -5954,13 +5960,13 @@ function toggleExposureMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -5980,16 +5986,16 @@ function setSelectedExposureYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     yearsArray.forEach(year => {
         const chip = document.querySelector(`.exposure-year-chip[data-year="${year}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6000,16 +6006,16 @@ function setSelectedExposureMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     monthsArray.forEach(month => {
         const chip = document.querySelector(`.exposure-month-chip[data-month="${month}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6114,7 +6120,7 @@ function renderExposureChartInModal(customData = null) {
                 tooltip: {
                     backgroundColor: 'rgba(15, 23, 42, 0.95)',
                     titleColor: '#fff',
-                    bodyColor: '#E2E8F0',
+                    bodyColor: '#ECEAE5',
                     padding: 12,
                     cornerRadius: 8,
                     displayColors: false,
@@ -6140,7 +6146,7 @@ function renderExposureChartInModal(customData = null) {
                             return value.toFixed(3) + '%';
                         },
                         font: { size: 12 },
-                        color: '#64748B'
+                        color: '#6D6A63'
                     },
                     grid: {
                         color: 'rgba(229, 231, 235, 0.6)',
@@ -6157,7 +6163,7 @@ function renderExposureChartInModal(customData = null) {
                     },
                     ticks: {
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         maxRotation: 45,
                         minRotation: 0
                     },
@@ -6224,13 +6230,13 @@ function toggleAvgTurnTimeYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6240,13 +6246,13 @@ function toggleAvgTurnTimeMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6266,16 +6272,16 @@ function setSelectedAvgTurnTimeYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     yearsArray.forEach(year => {
         const chip = document.querySelector(`.avg-turn-time-year-chip[data-year="${year}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6286,16 +6292,16 @@ function setSelectedAvgTurnTimeMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     monthsArray.forEach(month => {
         const chip = document.querySelector(`.avg-turn-time-month-chip[data-month="${month}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6409,7 +6415,7 @@ function renderAvgTurnTimeChartInModal(customData = null) {
                 tooltip: {
                     backgroundColor: 'rgba(15, 23, 42, 0.95)',
                     titleColor: '#fff',
-                    bodyColor: '#E2E8F0',
+                    bodyColor: '#ECEAE5',
                     padding: 12,
                     cornerRadius: 8,
                     displayColors: false,
@@ -6435,7 +6441,7 @@ function renderAvgTurnTimeChartInModal(customData = null) {
                             return value.toFixed(1);
                         },
                         font: { size: 12 },
-                        color: '#64748B'
+                        color: '#6D6A63'
                     },
                     grid: {
                         color: 'rgba(229, 231, 235, 0.6)',
@@ -6452,7 +6458,7 @@ function renderAvgTurnTimeChartInModal(customData = null) {
                     },
                     ticks: {
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         maxRotation: 45,
                         minRotation: 0
                     },
@@ -6519,13 +6525,13 @@ function toggleServiceRequestsYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6535,13 +6541,13 @@ function toggleServiceRequestsMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6561,16 +6567,16 @@ function setSelectedServiceRequestsYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     yearsArray.forEach(year => {
         const chip = document.querySelector(`.service-requests-year-chip[data-year="${year}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6581,16 +6587,16 @@ function setSelectedServiceRequestsMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     monthsArray.forEach(month => {
         const chip = document.querySelector(`.service-requests-month-chip[data-month="${month}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6695,7 +6701,7 @@ function renderServiceRequestsChartInModal(customData = null) {
                 tooltip: {
                     backgroundColor: 'rgba(15, 23, 42, 0.95)',
                     titleColor: '#fff',
-                    bodyColor: '#E2E8F0',
+                    bodyColor: '#ECEAE5',
                     padding: 12,
                     cornerRadius: 8,
                     displayColors: false,
@@ -6725,7 +6731,7 @@ function renderServiceRequestsChartInModal(customData = null) {
                             return value.toLocaleString();
                         },
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         // Suggest approximately 8-10 ticks for better readability
                         maxTicksLimit: 10
                     },
@@ -6744,7 +6750,7 @@ function renderServiceRequestsChartInModal(customData = null) {
                     },
                     ticks: {
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         maxRotation: 45,
                         minRotation: 0
                     },
@@ -6829,13 +6835,13 @@ function toggleRenewalConversionYearChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '500';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6845,13 +6851,13 @@ function toggleRenewalConversionMonthChip(chipBtn) {
         chipBtn.classList.remove('selected');
         chipBtn.style.background = '#fff';
         chipBtn.style.color = '#0B3A3F';
-        chipBtn.style.borderColor = '#E5E7EB';
+        chipBtn.style.borderColor = '#ECEAE5';
         chipBtn.style.fontWeight = '400';
     } else {
         chipBtn.classList.add('selected');
-        chipBtn.style.background = '#0E555A';
+        chipBtn.style.background = '#273B56';
         chipBtn.style.color = '#fff';
-        chipBtn.style.borderColor = '#0E555A';
+        chipBtn.style.borderColor = '#273B56';
         chipBtn.style.fontWeight = '600';
     }
 }
@@ -6871,16 +6877,16 @@ function setSelectedRenewalConversionYears(yearsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '500';
     });
     yearsArray.forEach(year => {
         const chip = document.querySelector(`.renewal-conversion-year-chip[data-year="${year}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -6891,16 +6897,16 @@ function setSelectedRenewalConversionMonths(monthsArray) {
         chip.classList.remove('selected');
         chip.style.background = '#fff';
         chip.style.color = '#0B3A3F';
-        chip.style.borderColor = '#E5E7EB';
+        chip.style.borderColor = '#ECEAE5';
         chip.style.fontWeight = '400';
     });
     monthsArray.forEach(month => {
         const chip = document.querySelector(`.renewal-conversion-month-chip[data-month="${month}"]`);
         if (chip) {
             chip.classList.add('selected');
-            chip.style.background = '#0E555A';
+            chip.style.background = '#273B56';
             chip.style.color = '#fff';
-            chip.style.borderColor = '#0E555A';
+            chip.style.borderColor = '#273B56';
             chip.style.fontWeight = '600';
         }
     });
@@ -7003,7 +7009,7 @@ function renderRenewalConversionChartInModal(customData = null) {
                 tooltip: {
                     backgroundColor: 'rgba(15, 23, 42, 0.95)',
                     titleColor: '#fff',
-                    bodyColor: '#E2E8F0',
+                    bodyColor: '#ECEAE5',
                     padding: 12,
                     cornerRadius: 8,
                     displayColors: false,
@@ -7029,7 +7035,7 @@ function renderRenewalConversionChartInModal(customData = null) {
                             return value.toFixed(1) + '%';
                         },
                         font: { size: 12 },
-                        color: '#64748B'
+                        color: '#6D6A63'
                     },
                     grid: {
                         color: 'rgba(229, 231, 235, 0.6)',
@@ -7046,7 +7052,7 @@ function renderRenewalConversionChartInModal(customData = null) {
                     },
                     ticks: {
                         font: { size: 12 },
-                        color: '#64748B',
+                        color: '#6D6A63',
                         maxRotation: 45,
                         minRotation: 0
                     },

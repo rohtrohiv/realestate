@@ -1,11 +1,8 @@
+{% extends "base.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>OLYMPUS — Portfolio Intelligence</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet">
+{% block title %}Acquisitions — Olympus{% endblock %}
+
+{% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
@@ -13,16 +10,12 @@
 <style>
 *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
 :root{
-  --bg:#FDFCFA;--bg2:#F9F8F5;--bg3:#F0EFEA;
+  /* Page-specific tokens not in base.html */
   --glass:#FFFFFF;--glass2:#FFFFFF;
-  --topbar-h:80px;--nav-bg:#1E2E45;--nav-text:#F7FAFC;--aqua:#59E6F6;
-  --bdr:#ECEAE5;--bdr2:#D5D3CD;--bdr3:#A8A49D;
-  --t1:#1D1B18;--t2:#6D6A63;--t3:#A8A49D;--t4:#A8A49D;
-  --gold:#273B56;--gold2:#3D587A;--gold3:#1C2E47;--gold-glow:rgba(39,59,86,.15);--gold-glow2:rgba(39,59,86,.06);
-  --accent-gold:#C69214;
-  --green:#22915A;--green-glow:rgba(34,145,90,.12);
-  --sky:#3B7DD8;--red:#D44040;--violet:#7B44C9;--teal:#1A9A88;--amber:#D47820;--rose:#B0446E;
-  --radius:14px;--radius-sm:8px;
+  --t4:#A8A49D;
+  --gold-glow:rgba(39,59,86,.15);--gold-glow2:rgba(39,59,86,.06);
+  --green-glow:rgba(34,145,90,.12);
+  --teal:#1A9A88;--rose:#B0446E;
 }
 html{scroll-behavior:smooth}
 body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
@@ -74,7 +67,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .loading-text{font-weight:600;color:var(--gold);font-size:12px}
 @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
-.wrap{width:100%;margin:0 auto;padding:92px 32px 60px;position:relative;z-index:1}
+.wrap{width:100%;margin:0 auto;padding:16px 32px 60px;position:relative;z-index:1}
 
 /* === HERO BANNER === */
 .hero{padding:32px 0 44px;position:relative}
@@ -254,17 +247,18 @@ tr:hover td{background:var(--bg2)}
 /* === PAGE HEADER + TABS === */
 .page-header{display:flex;flex-direction:column;margin-bottom:20px;padding:0;width:100%}
 .page-header-banner{
-  background:#FFFFFF;border-bottom:1px solid var(--bdr);
-  padding:10px 0;margin-bottom:0;
-  display:flex;justify-content:space-between;align-items:center;
+  background:#fff;border-bottom:1px solid var(--bdr);
+  padding:10px 32px;margin:0 -32px 0;
+  position:sticky;top:0;z-index:50;
+  display:flex;align-items:center;justify-content:space-between;
 }
-.page-title{font-size:11px;font-weight:500;color:var(--t3);margin:0;font-family:'DM Sans',sans-serif;letter-spacing:1px;text-transform:uppercase}
+.page-title{font-size:13px;font-weight:700;color:var(--accent-gold);text-transform:uppercase;letter-spacing:.06em;margin:0;font-family:'DM Sans',sans-serif;}
 .page-sub{font-size:11px;color:var(--t3);letter-spacing:.02em;text-transform:none;margin-top:0}
 .tab-nav{display:flex;gap:0;border-bottom:1px solid var(--bdr);margin-top:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .tab-nav::-webkit-scrollbar{display:none}
 .tab-btn{background:none;border:none;font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:500;color:var(--t3);padding:10px 20px;cursor:pointer;border-bottom:2.5px solid transparent;margin-bottom:-1px;transition:all .25s;letter-spacing:.2px;white-space:nowrap}
 .tab-btn:hover{color:var(--t2)}
-.tab-btn.active{color:var(--gold);border-bottom-color:var(--accent-gold);font-weight:650}
+.tab-btn.active{color:var(--accent-gold);border-bottom-color:var(--accent-gold);font-weight:650}
 .tab-panel{display:none}.tab-panel.active{display:block;animation:fadeUp .35s ease both}
 @media(max-width:768px){.tab-btn{padding:9px 14px;font-size:12px}}
 
@@ -322,90 +316,19 @@ tr:hover td{background:var(--bg2)}
 .ai-quick-drawer.open{display:flex}
 @media(max-width:500px){#aiPanel.open{width:100vw}.ai-panel-inner{width:100vw}.ai-btn-label{display:none}.ai-float-btn{padding:11px 14px;border-radius:50%}}
 </style>
-</head>
-<body>
+{% endblock %}
+
+{% block content %}
 <div class="page-shade page-shade-l"></div>
 <div class="page-shade page-shade-r"></div>
 
 <div class="geo-tt" id="geoTooltip"></div>
-
-<!-- TOP BAR (shared with dashboard) -->
-<header class="topbar">
-  <div class="topbar-inner">
-    <button class="hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false" aria-controls="overlay">
-      <span class="bar"></span><span class="bar"></span><span class="bar"></span>
-    </button>
-    <div class="brand" aria-label="Olympus Property">
-      <img class="brand-logo" src="{% static 'OlyLogo.jpg' %}" alt="Olympus Property" />
-      <span class="brand-text">Olympus Property</span>
-    </div>
-    <nav class="topbar-nav" style="margin-top:8px;margin-left:16px;">
-      <a href="/overview/" class="topbar-link">Portfolio Overview</a>
-      <a href="/dashboard" class="topbar-link">Property Dashboard</a>
-      <a href="/investor/" class="topbar-link">Financial Reporting</a>
-      <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
-      <a href="/market-rent/" class="topbar-link">Market Rent</a>
-      <a href="/verification/" class="topbar-link">Verification</a>
-    </nav>
-    {% if user.is_authenticated %}
-      <div class="user-profile" id="userProfileToggle" aria-haspopup="true" aria-expanded="false">
-        <div class="profile-pic" title="{{ sso_profile.name|default:user.get_full_name|default:user.username }}">
-          {{ user.first_name|default:user.username|slice:":1"|upper }}
-        </div>
-        <span class="profile-name">{{ sso_profile.name|default:user.get_full_name|default:user.username }}</span>
-        <form method="post" action="{% url 'logout' %}" id="logoutForm" style="display:inline;">
-          {% csrf_token %}
-          <button class="logout-btn" type="submit">Logout</button>
-        </form>
-        <div class="profile-panel" id="profilePanel" role="dialog" aria-label="User profile details">
-          <h4>{{ sso_profile.name|default:user.get_full_name|default:user.username }}</h4>
-          <p class="profile-email">{{ sso_profile.email|default:user.email|default:"No email available" }}</p>
-          <div>
-            <div class="profile-section-label">Groups</div>
-            {% if sso_group_names %}
-              <ul>{% for gid, gname in sso_group_names.items %}<li>{{ gname|default:gid }}</li>{% endfor %}</ul>
-            {% elif sso_profile.groups %}
-              <ul>{% for gid in sso_profile.groups %}<li>{{ gid }}</li>{% endfor %}</ul>
-            {% else %}
-              <div class="profile-panel-empty">No group memberships</div>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-    {% else %}
-      <a class="topbar-link" href="{% url 'login' %}">Login</a>
-    {% endif %}
-  </div>
-</header>
-
-<!-- Loading overlay -->
-<div id="globalLoadingOverlay" class="loading-overlay" role="status" aria-hidden="true">
-  <div class="loading-box">
-    <div class="loading-spinner" aria-hidden="true"></div>
-    <div class="loading-text">Loading…</div>
-  </div>
-</div>
-
-<!-- Overlay drawer -->
-<div class="overlay" id="overlay" aria-hidden="true">
-  <nav class="drawer" id="drawer" aria-label="Main Menu">
-    <a href="/overview/" class="big-item">Portfolio Overview</a>
-    <a href="/dashboard" class="big-item">Property Dashboard</a>
-    <a href="/investor/" class="big-item">Financial Reporting</a>
-    <a href="/acquisitions/" class="big-item">Acquisitions</a>
-    <a href="/market-rent/" class="big-item">Market Rent</a>
-    <a href="/card-transactions/" class="big-item">Corporate Card Spend</a>
-    <a href="/demographics/" class="big-item">Demographics</a>
-  </nav>
-</div>
-
 <div class="wrap">
 
 <!-- PAGE HEADER -->
 <div class="page-header">
   <div class="page-header-banner">
-    <div class="page-title">Acquisitions &middot; Portfolio Intelligence</div>
-    <div class="page-sub" id="pageSub"></div>
+    <div class="page-title">Acquisitions</div>
   </div>
   <nav class="tab-nav" id="tabNav">
     <button class="tab-btn active" data-tab="overview">Overview</button>
@@ -593,8 +516,6 @@ tr:hover td{background:var(--bg2)}
 </div>
 
 </div><!-- /.wrap -->
-
-{% include "dashboard/partials/_ai_chat.html" %}
 
 <script>
 // ============================================================
@@ -1371,49 +1292,4 @@ function recalcModel(){
 
 </script>
 
-<!-- Topbar JS (hamburger, profile, loading) -->
-<script>
-(function(){
-  var hamburger=document.getElementById('hamburger'),overlay=document.getElementById('overlay'),drawer=document.getElementById('drawer');
-  function setMenu(open){
-    if(!hamburger)return;
-    hamburger.classList.toggle('open',open);
-    if(overlay)overlay.classList.toggle('open',open);
-    if(drawer)drawer.classList.toggle('open',open);
-    hamburger.setAttribute('aria-expanded',open);
-    if(overlay)overlay.setAttribute('aria-hidden',!open);
-  }
-  if(hamburger)hamburger.addEventListener('click',function(e){e.stopPropagation();setMenu(!overlay||!overlay.classList.contains('open'));});
-  if(overlay)overlay.addEventListener('click',function(e){if(e.target===overlay)setMenu(false);});
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')setMenu(false);});
-})();
-(function(){
-  var toggle=document.getElementById('userProfileToggle'),panel=document.getElementById('profilePanel');
-  if(!toggle||!panel)return;
-  function closePanel(){panel.classList.remove('open');toggle.setAttribute('aria-expanded','false');}
-  toggle.addEventListener('click',function(e){
-    if(e.target.closest('form'))return;
-    e.stopPropagation();
-    var willOpen=!panel.classList.contains('open');
-    if(willOpen){panel.classList.add('open');toggle.setAttribute('aria-expanded','true');}else{closePanel();}
-  });
-  document.addEventListener('click',function(e){if(!panel.classList.contains('open'))return;if(!toggle.contains(e.target))closePanel();});
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')closePanel();});
-})();
-(function(){
-  var ol=document.getElementById('globalLoadingOverlay');
-  if(!ol)return;
-  document.addEventListener('click',function(e){
-    var a=e.target.closest&&e.target.closest('a');
-    if(!a)return;
-    var href=a.getAttribute('href');
-    if(!href||href.startsWith('#')||href.startsWith('mailto:')||href.startsWith('tel:'))return;
-    if(a.hasAttribute('download')||href.includes('/export')||href.includes('download'))return;
-    var target=a.getAttribute('target');
-    if(target==='_blank'||(a.hostname&&a.hostname!==location.hostname))return;
-    ol.style.display='flex';ol.setAttribute('aria-hidden','false');
-  },{capture:true});
-})();
-</script>
-</body>
-</html>
+{% endblock %}

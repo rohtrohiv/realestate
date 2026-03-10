@@ -6,17 +6,29 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>{% block title %}Olympus{% endblock %}</title>
   <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}" />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,400&display=swap" rel="stylesheet">
   <style>
-    /* Brand variables */
+    /* Brand variables + shared design tokens */
     :root{
       --nav-bg:#1F3639; --nav-text:#F7FAFC; --aqua:#59E6F6; --topbar-h:80px;
+      /* Page & surface */
+      --bg:#FDFCFA; --bg2:#F9F8F5; --bg3:#F0EFEA;
+      --bdr:#ECEAE5; --bdr2:#D5D3CD; --bdr3:#A8A49D;
+      /* Text */
+      --t1:#1D1B18; --t2:#6D6A63; --t3:#A8A49D;
+      /* Brand palette */
+      --gold:#273B56; --gold2:#3D587A; --gold3:#1C2E47;
+      --accent-gold:#C69214;
+      --green:#22915A; --red:#D44040; --amber:#D47820;
+      --sky:#3B7DD8; --violet:#7B44C9;
+      /* Component */
+      --radius:14px; --radius-sm:8px;
     }
 
   /* Base page */
   html,body{height:100%} *{box-sizing:border-box}
   /* match dashboard base font size/line-height */
-  body{margin:0;background:#f3f6f8;color:#0f172a;font-family:Inter,system-ui,Segoe UI,Arial;font:14px/1.5 Inter,system-ui,Segoe UI,Arial}
+  body{margin:0;background:var(--bg);color:var(--t1);font-family:'DM Sans',Inter,system-ui,sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
    /* Make the app container fluid so UI responds to browser zoom and viewport changes.
      Use full width with modest horizontal padding rather than a fixed-centered max-width. */
    .container{width:100%;max-width:none;margin:8px 0;padding:8px 16px}
@@ -27,7 +39,7 @@
     .topbar-inner{height:var(--topbar-h);padding:0 16px;display:flex;align-items:center;gap:12px}
   .brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
   .brand-logo{height:55px;width:auto;flex:0 0 auto;display:block}
-  .brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'Playfair Display',Georgia,serif}
+  .brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'DM Sans',system-ui,sans-serif}
 
     /* HAMBURGER */
   .hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
@@ -43,11 +55,11 @@
   .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   /* push nav to take available space so profile sits at right */
   .nav{flex:1}
-  .topbar-link{color:var(--nav-text);text-decoration:none;padding:6px 8px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;display:inline-block;font-size:11.5px;font-family:'Playfair Display',Georgia,serif}
+  .topbar-link{color:var(--nav-text);text-decoration:none;padding:6px 8px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;display:inline-block;font-size:11.5px;font-family:'DM Sans',system-ui,sans-serif}
 
     /* PROFILE */
   .profile-pic{width:32px;height:32px;border-radius:50%;background:var(--aqua);display:flex;align-items:center;justify-content:center;color:#053033;font-weight:700;font-size:14px}
-  .profile-name{margin-left:6px;color:var(--nav-text);font-weight:600;font-size:12.5px;font-family:'Playfair Display',Georgia,serif}
+  .profile-name{margin-left:6px;color:var(--nav-text);font-weight:600;font-size:12.5px;font-family:'DM Sans',system-ui,sans-serif}
   .user-profile{display:flex;align-items:center;gap:8px}
   .user-profile{position:relative;cursor:pointer}
   .profile-panel{position:absolute;right:0;top:calc(100% + 8px);background:#fff;color:#0f172a;border-radius:10px;min-width:220px;max-width:360px;width:max-content;box-shadow:0 12px 24px rgba(15,23,42,0.18);padding:16px;display:none;z-index:1200;border:1px solid rgba(15,23,42,0.08)}
@@ -75,7 +87,7 @@
       transition:background .2s,color .2s;
       display:inline-block;
       font-size:11.5px;
-      font-family:'Playfair Display',Georgia,serif;
+      font-family:'DM Sans',system-ui,sans-serif;
     }
     .profile-pic {
     width: 32px;
@@ -137,7 +149,7 @@
   .overlay.open{display:block}
   .drawer .big-item{
     display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;
-    padding:10px 6px;border-radius:4px;font-family:'Playfair Display',Georgia,serif
+    padding:10px 6px;border-radius:4px;font-family:'DM Sans',system-ui,sans-serif
   }
   .drawer .big-item:hover{background:#2A474B}
   /* Global full-page loading overlay used across the app */
@@ -228,18 +240,18 @@
     position: fixed; top: calc(var(--topbar-h) + 16px); right: 24px; z-index: 999;
     display: flex; align-items: center; gap: 8px;
     padding: 11px 18px; border-radius: 12px;
-    background: linear-gradient(135deg, #0d766e, #0a5a54);
+    background: var(--gold);
     border: 1px solid rgba(255,255,255,.15);
     color: #fff; font-size: 13px; font-weight: 600;
     font-family: 'DM Sans', sans-serif;
-    cursor: pointer; box-shadow: 0 4px 16px rgba(13,118,110,.35);
+    cursor: pointer; box-shadow: 0 4px 16px rgba(39,59,86,.35);
     transition: all .2s;
   }
-  .ai-float-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(13,118,110,.45); }
-  .ai-float-btn.active { background: linear-gradient(135deg, #0a5a54, #063832); }
+  .ai-float-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(39,59,86,.45); }
+  .ai-float-btn.active { background: var(--gold3); }
   .ai-btn-label { white-space: nowrap; }
   .ai-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.4); transition: all .3s; }
-  .ai-float-btn.active .ai-dot { background: #48C9B0; box-shadow: 0 0 8px rgba(72,201,176,.6); }
+  .ai-float-btn.active .ai-dot { background: var(--aqua); box-shadow: 0 0 8px rgba(89,230,246,.5); }
 
   #aiPanel {
     position: fixed; top: 0; right: 0; bottom: 0;
@@ -259,7 +271,7 @@
     padding: 18px 20px; border-bottom: 1px solid rgba(255,255,255,.07);
     display: flex; justify-content: space-between; align-items: center;
   }
-  .ai-panel-title { font-size: 14px; font-weight: 600; color: #F7FAFC; font-family: 'Playfair Display', serif; }
+  .ai-panel-title { font-size: 14px; font-weight: 600; color: #F7FAFC; font-family: 'DM Sans', system-ui, sans-serif; }
   .ai-panel-mode  { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: .1em; }
   .ai-close-btn { background: none; border: none; color: #94A3B8; cursor: pointer; padding: 4px; border-radius: 6px; }
   .ai-close-btn:hover { background: rgba(255,255,255,.06); color: #F7FAFC; }
@@ -314,7 +326,7 @@
     background: rgba(255,255,255,.06); color: #475569;
     display: flex; align-items: center; justify-content: center; transition: all .2s;
   }
-  .ai-send.ready { background: linear-gradient(135deg, #0d766e, #0d766e99); color: #fff; }
+  .ai-send.ready { background: var(--gold); color: #fff; }
   .ai-footer { font-size: 10px; color: #334155; text-align: center; margin-top: 8px; }
   /* ── Quick Actions bar ── */
   .ai-quick-bar { border-bottom: 1px solid rgba(255,255,255,.05); }
@@ -370,6 +382,8 @@
                 <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
                 <a href="/market-rent/" class="topbar-link">Market Rent</a>
                 <a href="/verification/" class="topbar-link">Verification</a>
+                <a href="/card-transactions/" class="topbar-link">Corporate Card</a>
+                <a href="/demographics/" class="topbar-link">Demographics</a>
                 <a href="/critical-incidents/" class="topbar-link">Critical Incidents</a>
                 <!-- <a href="#" class="topbar-link">Shout Outs</a> -->
                 <!-- <a href="#" class="topbar-link">Reports</a> -->

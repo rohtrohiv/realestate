@@ -4,23 +4,13 @@
 {% block title %}Card Spend Analytics — Olympus{% endblock %}
 
 {% block extra_head %}
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet">
 <style>
 /* ── Design tokens — matches acquisitions / portfolio pages ── */
-:root {
-  --bg:#FDFCFA;--bg2:#F9F8F5;--bg3:#F0EFEA;
-  --bdr:#ECEAE5;--bdr2:#D5D3CD;--bdr3:#A8A49D;
-  --t1:#1D1B18;--t2:#6D6A63;--t3:#A8A49D;
-  --gold:#273B56;--gold2:#3D587A;--gold3:#1C2E47;
-  --accent-gold:#C69214;
-  --green:#22915A;--red:#D44040;--amber:#D47820;--sky:#3B7DD8;--violet:#7B44C9;
-  --radius:14px;
-}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
 
-/* ── Page shell ── */
-.spend-wrap{padding:20px 32px 64px;max-width:1600px;margin:0 auto}
+/* ── Page shell — escape base .container padding, fill full width ── */
+.spend-wrap{padding:20px 28px 64px;margin:-8px -16px;width:calc(100% + 32px)}
 
 /* ── Page header ── */
 .page-hdr{background:#FFFFFF;border-bottom:1px solid var(--bdr);padding:10px 32px;display:flex;justify-content:space-between;align-items:center;margin:-20px -32px 28px;position:sticky;top:0;z-index:50}
@@ -110,7 +100,7 @@ td.num{font-variant-numeric:tabular-nums}
 .badge-weekend{background:rgba(123,68,201,.1);color:var(--violet)}
 .flag-pills{display:flex;flex-wrap:wrap;gap:4px}
 
-@media(max-width:768px){.spend-wrap{padding:16px 16px 48px}.g2,.g3{grid-template-columns:1fr}.filter-bar input[type="date"]{width:100%}.filter-btns{width:100%}.filter-btns button{flex:1}}
+@media(max-width:768px){.spend-wrap{padding:16px 12px 48px}.g2,.g3{grid-template-columns:1fr}.filter-bar input[type="date"]{width:100%}.filter-btns{width:100%}.filter-btns button{flex:1}}
 </style>
 {% endblock %}
 

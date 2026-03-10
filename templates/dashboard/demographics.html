@@ -4,61 +4,23 @@
 {% block title %}Demographics Analytics — Olympus{% endblock %}
 
 {% block extra_head %}
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* ── Match dashboard CSS variables ── */
 :root {
-    --page-bg:   #F8FAFC;
+    --page-bg:   #FDFCFA;
     --card-bg:   #FFFFFF;
-    --border:    #E5E7EB;
-    --text:      #0F172A;
-    --muted:     #64748B;
+    --border:    #ECEAE5;
+    --text:      #1D1B18;
+    --muted:     #6D6A63;
     --radius:    12px;
     --gap:       16px;
-    --accent:    #0d766e;
+    --accent:    #273B56;
     --aqua:      #59E6F6;
     --dark-teal: #0B3A3F;
 }
 
 body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; background: var(--page-bg) !important; }
 
-  .analytics-breadcrumbs {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: rgba(15, 23, 42, 0.68);
-    margin: 4px 0 16px;
-  }
-
-  .analytics-breadcrumbs a {
-    color: var(--primary-blue);
-    text-decoration: none;
-  }
-
-  .analytics-breadcrumbs a:hover {
-    text-decoration: underline;
-  }
-
-  .analytics-breadcrumbs .crumb-divider {
-    color: rgba(15, 23, 42, 0.35);
-  }
-
-  .analytics-breadcrumbs .current {
-    color: var(--text-dark);
-  }
-
-  .demo-header {
-    background: linear-gradient(135deg, var(--primary-blue) 0%, #1a6b72 100%);
-    color: white;
-    padding: 32px 24px;
-    border-radius: 12px;
-    margin-bottom: 24px;
-  }
 
 /* ── Page wrapper ── */
 .demo-wrap {
@@ -66,35 +28,33 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     max-width: none;
 }
 
-/* ── Page header — exact dashboard style ── */
+/* ── Page header ── */
 .dash-header {
-    display: flex; align-items: flex-end; justify-content: space-between;
-    padding: 16px 0 22px; border-bottom: 1px solid var(--border);
-    margin-bottom: 24px;
+    background: #fff; border-bottom: 1px solid var(--bdr);
+    padding: 10px 32px; margin: 0 -24px 28px;
+    display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: 50;
 }
-.dash-title {
-    font-family: 'Playfair Display', Georgia, serif;
-    font-size: 24px; font-weight: 700; color: var(--text); margin: 0; line-height: 1.2;
-}
-.dash-sub {
-    font-size: 12px; color: var(--muted); letter-spacing: .08em;
-    text-transform: uppercase; margin-top: 4px;
-}
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
 .dash-actions { display: flex; gap: 8px; align-items: center; }
 
 /* ── Floating Filter Toggle ── */
 .filter-toggle-floating {
     position: fixed; left: 24px; top: calc(var(--topbar-h, 60px) + 16px);
     display: flex; align-items: center; gap: 8px; padding: 10px 18px;
-    border-radius: 12px; background: linear-gradient(135deg, #0d766e, #0a5a54);
+    border-radius: 14px; background: #273B56;
     border: 1px solid rgba(255,255,255,.15); color: #fff;
     font-size: 13px; font-weight: 600; cursor: pointer;
-    box-shadow: 0 4px 16px rgba(13,118,110,.35); z-index: 90;
+    box-shadow: 0 4px 16px rgba(39,59,86,.35); z-index: 90;
     transition: left .28s ease, transform .18s, box-shadow .2s;
     white-space: nowrap; font-family: 'DM Sans', system-ui, sans-serif;
 }
-.filter-toggle-floating:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(13,118,110,.45); }
-.filter-toggle-floating.filter-active { background: linear-gradient(135deg, #0a5a54, #063832); left: calc(280px + 16px); }
+.filter-toggle-floating:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(39,59,86,.45); }
+.filter-toggle-floating.filter-active { background: #1C2E47; left: calc(280px + 16px); }
 
 /* ── Filter Pane ── */
 .filter-pane {
@@ -124,8 +84,8 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     background: rgba(89,230,246,.1); border: 1px solid rgba(89,230,246,.18);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
-.filter-panel-title { font-size: 15px; font-weight: 600; color: #F7FAFC; font-family: 'Playfair Display', Georgia, serif; }
-.filter-panel-sub   { font-size: 10px; color: #64748B; text-transform: uppercase; letter-spacing: .08em; margin-top: 2px; }
+.filter-panel-title { font-size: 15px; font-weight: 600; color: #F7FAFC; font-family: 'DM Sans', system-ui, sans-serif; }
+.filter-panel-sub   { font-size: 10px; color: #6D6A63; text-transform: uppercase; letter-spacing: .08em; margin-top: 2px; }
 .filter-close {
     background: none; border: none; padding: 8px; border-radius: 8px;
     cursor: pointer; color: #94A3B8; transition: all .15s;
@@ -139,11 +99,11 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 }
 .filter-apply-btn {
     flex: 1; padding: 9px 14px; border-radius: 8px; border: none; cursor: pointer;
-    background: linear-gradient(135deg, #0d766e, #0a5a54); color: #fff;
+    background: #273B56; color: #fff;
     font-weight: 700; font-size: 12px; letter-spacing: .04em; transition: all .2s;
     font-family: 'DM Sans', system-ui, sans-serif;
 }
-.filter-apply-btn:hover { background: linear-gradient(135deg, #0a5a54, #063832); }
+.filter-apply-btn:hover { background: #1C2E47; }
 .filter-reset-btn {
     flex: 1; padding: 9px 14px; border-radius: 8px; cursor: pointer;
     background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
@@ -157,7 +117,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .pane-filter-body { padding: 16px; flex: 1; overflow-y: auto; }
 .pane-filter-group { margin-bottom: 20px; }
 .pane-filter-group > label {
-    display: block; font-size: 10px; font-weight: 700; color: #64748B;
+    display: block; font-size: 10px; font-weight: 700; color: #6D6A63;
     text-transform: uppercase; letter-spacing: .12em; margin-bottom: 7px;
 }
 .pane-filter-group select {
@@ -165,7 +125,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     padding: 9px 12px; font-size: 13px; background: rgba(255,255,255,.06);
     color: #F1F5F9; cursor: pointer; transition: border-color .15s;
 }
-.pane-filter-group select:focus { outline: none; border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,.2); }
+.pane-filter-group select:focus { outline: none; border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,.2); }
 .pane-filter-group select option { background: #1F3639; color: #F1F5F9; }
 
 /* Property checkbox list in pane */
@@ -204,7 +164,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     transition: border-color .2s, box-shadow .2s;
 }
 .chart-select:hover  { border-color: var(--accent); }
-.chart-select:focus  { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(13,118,110,.1); }
+.chart-select:focus  { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(39,59,86,.1); }
 
 /* Export button in header */
 .btn-export {
@@ -223,7 +183,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .kpi-section-hdr::after { content: ''; flex: 1; height: 1px; }
 .kpi-section-label {
     font-size: 15px; font-weight: 700;
-    font-family: 'Playfair Display', Georgia, serif;
+    font-family: 'DM Sans', system-ui, sans-serif;
     color: var(--text); letter-spacing: 0;
 }
 
@@ -247,8 +207,8 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     text-decoration: none; color: inherit; cursor: default;
 }
 .kpi-card:hover {
-    background: color-mix(in srgb, var(--accent, #0d766e) 10%, #fff);
-    box-shadow: 0 6px 20px color-mix(in srgb, var(--accent, #0d766e) 18%, transparent);
+    background: color-mix(in srgb, var(--accent, #273B56) 10%, #fff);
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--accent, #273B56) 18%, transparent);
     transform: translateY(-2px);
     border-color: var(--accent);
 }
@@ -262,7 +222,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     color: var(--muted); font-weight: 600; line-height: 1.4;
 }
 .kpi-value {
-    font-family: 'Playfair Display', Georgia, serif;
+    font-family: 'DM Sans', system-ui, sans-serif;
     font-size: 30px; font-weight: 700; color: var(--text);
     line-height: 1.1; margin-bottom: 8px;
 }
@@ -286,9 +246,9 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     box-shadow: 0 1px 3px rgba(0,0,0,.03);
     transition: box-shadow .2s, transform .2s;
 }
-.chart-card:hover { background: color-mix(in srgb, #0d766e 6%, #fff); box-shadow: 0 6px 20px rgba(13,118,110,.1); transform: translateY(-2px); }
+.chart-card:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
 .chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
-.chart-card-title { font-family: 'Playfair Display', Georgia, serif; font-size: 15px; font-weight: 600; color: var(--text); margin: 0 0 3px; }
+.chart-card-title { font-family: 'DM Sans', system-ui, sans-serif; font-size: 15px; font-weight: 600; color: var(--text); margin: 0 0 3px; }
 .chart-card-sub   { font-size: 11px; color: var(--muted); letter-spacing: .05em; }
 .chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
 
@@ -308,7 +268,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
 }
 .section-title {
-    font-family: 'Playfair Display', Georgia, serif;
+    font-family: 'DM Sans', system-ui, sans-serif;
     font-size: 15px; font-weight: 600; color: var(--text); margin: 0;
 }
 .section-count { font-size: 12px; color: var(--muted); }
@@ -320,7 +280,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     font-size: 11px; font-weight: 600; color: var(--muted);
     text-transform: uppercase; letter-spacing: .07em;
     border-bottom: 2px solid var(--border);
-    background: #F8FAFC; cursor: pointer; user-select: none; white-space: nowrap;
+    background: #FDFCFA; cursor: pointer; user-select: none; white-space: nowrap;
 }
 .data-table th:hover { color: var(--text); }
 .data-table th .sort-icon { margin-left: 4px; opacity: .4; font-size: 9px; }
@@ -331,11 +291,11 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     font-size: 13px; color: var(--text);
 }
 .data-table tr:last-child td { border-bottom: none; }
-.data-table tbody tr:hover td { background: #F8FAFC; }
+.data-table tbody tr:hover td { background: #FDFCFA; }
 
 /* Progress bars — aqua/teal like dashboard */
-.progress-bar { height: 6px; background: #E5E7EB; border-radius: 3px; overflow: hidden; margin-top: 5px; }
-.progress-fill { height: 100%; background: linear-gradient(90deg, #0d766e, #59E6F6); border-radius: 3px; transition: width .4s ease; }
+.progress-bar { height: 6px; background: #ECEAE5; border-radius: 3px; overflow: hidden; margin-top: 5px; }
+.progress-fill { height: 100%; background: linear-gradient(90deg, #273B56, #59E6F6); border-radius: 3px; transition: width .4s ease; }
 
 /* ── Badges ── */
 .badge {
@@ -351,11 +311,11 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 /* ── Mini KPI grid (for screening / resident types) ── */
 .mini-kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .mini-kpi {
-    background: #F8FAFC; border: 1px solid var(--border);
+    background: #FDFCFA; border: 1px solid var(--border);
     border-radius: 8px; padding: 14px;
 }
 .mini-kpi-label { font-size: 10px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: 4px; }
-.mini-kpi-value { font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.mini-kpi-value { font-family: 'DM Sans', system-ui, sans-serif; font-size: 22px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
 
 /* ── Table search ── */
 .table-search {
@@ -372,7 +332,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius);
     padding: 48px 32px; text-align: center;
 }
-.no-access-card h3 { font-family: 'Playfair Display', serif; color: var(--text); margin: 0 0 8px; }
+.no-access-card h3 { font-family: 'DM Sans', system-ui, sans-serif; color: var(--text); margin: 0 0 8px; }
 .no-access-card p  { color: var(--muted); margin: 0; }
 
 /* ── Responsive ── */
@@ -385,24 +345,21 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 {% block content %}
 <div class="demo-wrap">
 
-  <nav class="analytics-breadcrumbs" aria-label="Breadcrumb">
-    <a href="/">Home</a>
-    <span class="crumb-divider">/</span>
-    <span class="current">Demographics Analytics</span>
-  </nav>
-
   <!-- PAGE HEADER -->
   <div class="dash-header">
     <div>
-      <div class="dash-title">Demographics Analytics</div>
-      <div class="dash-sub">Resident profiles &middot; Income &middot; Age &middot; Employment</div>
+      <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Demographics</div>
+      <div class="page-title-text">Demographics Analytics</div>
     </div>
-    {% if not no_property_access %}
-    <a href="{% url 'demographics_export_csv' %}?{{ request.GET.urlencode }}" class="btn-export">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Export CSV
-    </a>
-    {% endif %}
+    <div class="dash-actions">
+      <span style="font-size:11px;color:var(--t3);">Resident profiles &middot; Income &middot; Age &middot; Employment</span>
+      {% if not no_property_access %}
+      <a href="{% url 'demographics_export_csv' %}?{{ request.GET.urlencode }}" class="btn-export">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Export CSV
+      </a>
+      {% endif %}
+    </div>
   </div>
 
   <!-- FLOATING FILTER BUTTON -->
@@ -876,7 +833,7 @@ document.addEventListener('DOMContentLoaded', function() {
   // Age
   var ageData = JSON.parse('{{ age_chart_json|escapejs }}');
   ageData.datasets.forEach(function(ds) {
-    ds.backgroundColor = '#0d766e'; ds.borderColor = '#0d766e';
+    ds.backgroundColor = '#273B56'; ds.borderColor = '#273B56';
     ds.borderRadius = 4; ds.borderSkipped = false;
   });
   new Chart(document.getElementById('ageChart'), {
@@ -885,8 +842,8 @@ document.addEventListener('DOMContentLoaded', function() {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', font: { size: 11 } } },
-        x: { grid: { display: false }, ticks: { color: '#64748B', font: { size: 11 } } }
+        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#6D6A63', font: { size: 11 } } },
+        x: { grid: { display: false }, ticks: { color: '#6D6A63', font: { size: 11 } } }
       }
     }
   });
@@ -894,14 +851,14 @@ document.addEventListener('DOMContentLoaded', function() {
   // Gender
   var genderData = JSON.parse('{{ gender_chart_json|escapejs }}');
   genderData.datasets.forEach(function(ds) {
-    ds.backgroundColor = ['#0d766e','#59E6F6','#C69A58','#64748B','#2563EB'];
+    ds.backgroundColor = ['#273B56','#59E6F6','#C69A58','#6D6A63','#2563EB'];
     ds.borderColor = '#FFFFFF'; ds.borderWidth = 2;
   });
   new Chart(document.getElementById('genderChart'), {
     type: 'doughnut', data: genderData,
     options: {
       responsive: true, maintainAspectRatio: false, cutout: '60%',
-      plugins: { legend: { position: 'bottom', labels: { padding: 16, font: { size: 12 }, color: '#0F172A' } } }
+      plugins: { legend: { position: 'bottom', labels: { padding: 16, font: { size: 12 }, color: '#1D1B18' } } }
     }
   });
 
@@ -917,8 +874,8 @@ document.addEventListener('DOMContentLoaded', function() {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', font: { size: 11 } } },
-        x: { grid: { display: false }, ticks: { color: '#64748B', font: { size: 11 } } }
+        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#6D6A63', font: { size: 11 } } },
+        x: { grid: { display: false }, ticks: { color: '#6D6A63', font: { size: 11 } } }
       }
     }
   });
@@ -926,7 +883,7 @@ document.addEventListener('DOMContentLoaded', function() {
   // Marital
   var mLabels = [{% for m in marital_dist %}'{{ m.marital_status|escapejs }}'{% if not forloop.last %},{% endif %}{% endfor %}];
   var mValues = [{% for m in marital_dist %}{{ m.count }}{% if not forloop.last %},{% endif %}{% endfor %}];
-  var mColors = ['#0d766e','#59E6F6','#C69A58','#2563EB','#64748B','#0B3A3F','#94A3B8'];
+  var mColors = ['#273B56','#59E6F6','#C69A58','#2563EB','#6D6A63','#0B3A3F','#94A3B8'];
   new Chart(document.getElementById('maritalChart'), {
     type: 'bar',
     data: { labels: mLabels, datasets: [{ data: mValues,
@@ -936,8 +893,8 @@ document.addEventListener('DOMContentLoaded', function() {
       indexAxis: 'y', responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', font: { size: 11 } } },
-        y: { grid: { display: false }, ticks: { color: '#64748B', font: { size: 11 } } }
+        x: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#6D6A63', font: { size: 11 } } },
+        y: { grid: { display: false }, ticks: { color: '#6D6A63', font: { size: 11 } } }
       }
     }
   });

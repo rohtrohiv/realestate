@@ -87,37 +87,37 @@
 
 {% block extra_drillthrough_styles %}
 /* ── Match Property Dashboard look & feel ── */
-body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8FAFC !important; }
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
 .container { padding: 0 24px 48px !important; }
 
 /* Metric cards — teal left accent to match dashboard KPI financial cards */
 .metric-card {
-  border-left: 3px solid #0d766e !important;
+  border-left: 3px solid #273B56 !important;
 }
-.metric-card:hover { background: color-mix(in srgb, #0d766e 10%, #fff) !important; box-shadow: 0 6px 20px rgba(13,118,110,.15) !important; }
+.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
 }
 .metric-card span {
   font-size: 11px; font-weight: 700; letter-spacing: .1em;
-  text-transform: uppercase; color: #64748B; margin-bottom: 0;
+  text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
 }
 .metric-card strong {
-  font-size: 32px; font-weight: 700; color: #0F172A;
-  font-family: 'Playfair Display', Georgia, serif; line-height: 1.1;
+  font-size: 32px; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
 }
 .metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
 
 /* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
 .kpi-icon-plain {
-  color: #0d766e; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+  color: #273B56; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
 }
 .kpi-icon-plain::after {
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 10px); right: 0;
-  background: #1E293B; color: #F8FAFC;
+  background: #1E293B; color: #FDFCFA;
   font-size: 12px; font-weight: 400; line-height: 1.55;
   padding: 9px 13px; border-radius: 7px; width: 230px;
   white-space: normal; text-align: left;
@@ -143,7 +143,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
   padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
   transition: all .2s;
 }
-.delinq-prop-btn:hover { color: #0d766e; border-color: #0d766e; background: #f0fdfa; }
+.delinq-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
 
 /* Snapshot modal */
 #delinq-snap-modal {
@@ -157,7 +157,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
 }
 #delinq-snap-modal .snap-close {
   float: right; background: none; border: none; font-size: 26px;
-  cursor: pointer; color: #64748B; line-height: 1;
+  cursor: pointer; color: #6D6A63; line-height: 1;
 }
 #delinq-snap-modal .snap-close:hover { color: #0B3A3F; }
 #delinq-snap-modal h2 { margin: 0 0 16px; color: #0B3A3F; font-size: 20px; font-weight: 700; }
@@ -165,47 +165,47 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
   width: 100%; padding: 8px 12px; border: 1px solid #D1D5DB; border-radius: 8px;
   font-size: 14px; margin-bottom: 14px; outline: none;
 }
-#delinq-snap-search:focus { border-color: #0d766e; box-shadow: 0 0 0 2px rgba(13,118,110,0.15); }
+#delinq-snap-search:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,0.15); }
 #delinq-snap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 #delinq-snap-table thead th {
-  background: #F8FAFC; padding: 8px 10px; text-align: left; font-weight: 600;
-  color: #475569; border-bottom: 2px solid #E2E8F0; cursor: pointer; user-select: none;
+  background: #FDFCFA; padding: 8px 10px; text-align: left; font-weight: 600;
+  color: #475569; border-bottom: 2px solid #ECEAE5; cursor: pointer; user-select: none;
   white-space: nowrap;
 }
-#delinq-snap-table thead th:hover { color: #0d766e; }
+#delinq-snap-table thead th:hover { color: #273B56; }
 #delinq-snap-table thead th .sort-arrow { font-size: 10px; margin-left: 4px; opacity: 0.5; }
-#delinq-snap-table thead th.active-sort .sort-arrow { opacity: 1; color: #0d766e; }
+#delinq-snap-table thead th.active-sort .sort-arrow { opacity: 1; color: #273B56; }
 #delinq-snap-table tbody td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #1F3639; }
 #delinq-snap-table tbody tr:hover { background: #f0fdfa; }
 .snap-rank {
   display: inline-flex; align-items: center; justify-content: center;
   width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 700;
-  background: #E2E8F0; color: #475569;
+  background: #ECEAE5; color: #475569;
 }
-.snap-rank.top3 { background: #0d766e; color: #fff; }
+.snap-rank.top3 { background: #273B56; color: #fff; }
 
 /* Collapsible leaderboard wrapper */
 .lb-collapse-hdr {
   display: flex; align-items: center; justify-content: space-between;
-  cursor: pointer; padding: 16px 20px; background: #F8FAFC;
-  border: 1px solid #E2E8F0; border-radius: 10px; margin-bottom: 0;
+  cursor: pointer; padding: 16px 20px; background: #FDFCFA;
+  border: 1px solid #ECEAE5; border-radius: 10px; margin-bottom: 0;
   transition: all .2s;
 }
 .lb-collapse-hdr:hover { background: #F1F5F9; }
-.lb-collapse-hdr.open { border-radius: 10px 10px 0 0; margin-bottom: 0; border-bottom: 1px solid #E5E7EB; }
+.lb-collapse-hdr.open { border-radius: 10px 10px 0 0; margin-bottom: 0; border-bottom: 1px solid #ECEAE5; }
 .lb-collapse-left { display: flex; align-items: center; gap: 10px; }
 .lb-collapse-title {
-  font-size: 16px; font-weight: 700; color: #0F172A;
-  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 16px; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif;
 }
-.lb-collapse-sub { font-size: 12px; color: #64748B; }
+.lb-collapse-sub { font-size: 12px; color: #6D6A63; }
 .lb-collapse-arrow {
-  width: 20px; height: 20px; color: #64748B; transition: transform .25s;
+  width: 20px; height: 20px; color: #6D6A63; transition: transform .25s;
   flex-shrink: 0;
 }
 .lb-collapse-hdr.open .lb-collapse-arrow { transform: rotate(180deg); }
 .lb-collapse-body {
-  display: none; border: 1px solid #E2E8F0; border-top: none;
+  display: none; border: 1px solid #ECEAE5; border-top: none;
   border-radius: 0 0 10px 10px; padding: 24px; background: #fff;
 }
 .lb-collapse-body.open { display: block; }
@@ -220,10 +220,10 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #F8
 /* Charts section header — mirrors dashboard "Performance Charts" header */
 .del-charts-hdr {
   display: flex; align-items: flex-end; justify-content: space-between;
-  padding-bottom: 18px; border-bottom: 1px solid #E5E7EB;
+  padding-bottom: 18px; border-bottom: 1px solid #ECEAE5;
 }
-.charts-section-title { font-size: 24px; font-weight: 700; color: #0F172A; font-family: 'Playfair Display', Georgia, serif; margin: 0; line-height: 1.2; }
-.charts-section-sub { font-size: 12px; color: #64748B; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+.charts-section-title { font-size: 24px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #6D6A63; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
 
 /* Override base chart-card to be flex-column like dashboard */
 section.charts-grid .chart-card {
@@ -253,10 +253,10 @@ section.charts-grid .chart-card {
   margin-bottom: 16px; flex-shrink: 0;
 }
 .chart-card-title {
-  font-size: 15px; font-weight: 600; color: #0F172A;
-  font-family: 'Playfair Display', Georgia, serif; margin: 0 0 3px 0;
+  font-size: 15px; font-weight: 600; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0;
 }
-.chart-card-sub { font-size: 11px; color: #64748B; letter-spacing: .05em; }
+.chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
 
 /* Property count tooltip */
 .prop-count-tip { position: relative; display: inline-block; border-bottom: 1px dashed #94A3B8; cursor: pointer; }
@@ -276,7 +276,7 @@ section.charts-grid .chart-card {
 .prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
 .prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
 .prop-tip-hdr { font-size: 11px; font-weight: 600; color: #94A3B8; text-transform: uppercase; letter-spacing: .08em; padding-bottom: 6px; border-bottom: 1px solid #334155; margin-bottom: 4px; white-space: nowrap; }
-.prop-tip-item { font-size: 12px; color: #E2E8F0; padding: 2px 0; border-bottom: 1px solid #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prop-tip-item { font-size: 12px; color: #ECEAE5; padding: 2px 0; border-bottom: 1px solid #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prop-tip-item:last-child { border-bottom: none; }
 
 /* Health status row on metric cards */
@@ -284,9 +284,9 @@ section.charts-grid .chart-card {
   display: flex; align-items: center; gap: 4px;
   font-size: 11px; font-weight: 600; margin-top: 6px; margin-bottom: 2px;
 }
-.kpi-healthy { color: #059669; }
-.kpi-watch   { color: #D97706; }
-.kpi-alert   { color: #DC2626; }
+.kpi-healthy { color: #22915A; }
+.kpi-watch   { color: #D47820; }
+.kpi-alert   { color: #D44040; }
 
 #delinquencyTableCard header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .table-card .table-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;margin-left:auto;justify-content:flex-end}
@@ -321,29 +321,29 @@ section.charts-grid .chart-card {
 .rank-by-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:18px; }
 .rank-by-label { font-size:12px; font-weight:700; color:#334155; margin-right:4px; white-space:nowrap; }
 .rank-pill { font-size:11px; font-weight:500; padding:5px 12px; border-radius:6px; border:1px solid #CBD5E1; background:#fff; color:#475569; cursor:pointer; white-space:nowrap; transition:all .15s ease; }
-.rank-pill:hover { border-color:#94A3B8; background:#F8FAFC; }
-.rank-pill.active { background:#0E555A; color:#fff; border-color:#0E555A; }
+.rank-pill:hover { border-color:#94A3B8; background:#FDFCFA; }
+.rank-pill.active { background:#273B56; color:#fff; border-color:#273B56; }
 
 /* ── Performer row headers ── */
-.perf-row-hdr { font-size:14px; font-weight:600; color:#0F172A; margin-bottom:10px; font-family:'Playfair Display',Georgia,serif; }
-.perf-row-hdr span { font-weight:400; color:#64748B; font-family:'DM Sans',system-ui,sans-serif; font-size:12px; }
-.perf-row-hdr.top-hdr { color:#059669; }
-.perf-row-hdr.bottom-hdr { color:#D97706; }
+.perf-row-hdr { font-size:14px; font-weight:600; color:#1D1B18; margin-bottom:10px; font-family:'DM Sans',system-ui,sans-serif; }
+.perf-row-hdr span { font-weight:400; color:#6D6A63; font-family:'DM Sans',system-ui,sans-serif; font-size:12px; }
+.perf-row-hdr.top-hdr { color:#22915A; }
+.perf-row-hdr.bottom-hdr { color:#D47820; }
 
 /* ── Performer cards ── */
 .perf-cards { display:flex; gap:14px; overflow-x:auto; padding-bottom:8px; scrollbar-width:thin; scrollbar-color:#CBD5E1 transparent; }
 .perf-cards::-webkit-scrollbar { height:6px; }
 .perf-cards::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:3px; }
-.perf-card { flex:0 0 auto; width:350px; background:#fff; border:none; border-left:4px solid #0E555A; border-radius:8px; padding:16px; position:relative; box-shadow:none; transition:transform .15s, box-shadow .15s; }
+.perf-card { flex:0 0 auto; width:350px; background:#fff; border:none; border-left:4px solid #273B56; border-radius:8px; padding:16px; position:relative; box-shadow:none; transition:transform .15s, box-shadow .15s; }
 .perf-card:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(0,0,0,.08); }
-.perf-card.top { border-left-color:#0E555A; }
-.perf-card.bottom { border-left-color:#D97706; }
+.perf-card.top { border-left-color:#273B56; }
+.perf-card.bottom { border-left-color:#D47820; }
 .perf-card-hdr { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; }
-.perf-card-name { font-size:13px; font-weight:700; color:#0F172A; line-height:1.3; }
-.perf-card-sub { font-size:10px; color:#64748B; margin-top:3px; }
+.perf-card-name { font-size:13px; font-weight:700; color:#1D1B18; line-height:1.3; }
+.perf-card-sub { font-size:10px; color:#6D6A63; margin-top:3px; }
 .perf-card-metrics { display:grid; grid-template-columns:1fr; gap:6px; margin-bottom:10px; }
-.perf-metric-val { font-size:15px; font-weight:700; color:#0F172A; font-family:'Playfair Display',serif; margin-top:2px; }
-.perf-metric-val.primary { color:#0d766e; }
+.perf-metric-val { font-size:15px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; margin-top:2px; }
+.perf-metric-val.primary { color:#273B56; }
 
 @media (max-width:1024px){
   .leaderboard-row { flex-direction: column; }
@@ -361,7 +361,7 @@ section.charts-grid .chart-card {
 .snapshot-date-trigger.active { opacity:1 !important; color:#0a5f59 !important; }
 .snap-cal {
   position:absolute; top:100%; left:50%; transform:translateX(-50%); z-index:100;
-  background:#fff; border:1px solid #e2e8f0; border-radius:12px;
+  background:#fff; border:1px solid #e2e8f0; border-radius:14px;
   box-shadow:0 8px 24px rgba(0,0,0,.14); margin-top:6px;
   width:280px; padding:12px; font-family:'DM Sans',system-ui,sans-serif;
 }
@@ -369,13 +369,13 @@ section.charts-grid .chart-card {
   display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;
 }
 .snap-cal-arrow {
-  border:none; background:none; font-size:20px; color:#64748B; cursor:pointer;
+  border:none; background:none; font-size:20px; color:#6D6A63; cursor:pointer;
   width:28px; height:28px; border-radius:6px; display:flex; align-items:center;
   justify-content:center; transition:background .15s, color .15s;
 }
-.snap-cal-arrow:hover { background:#f0fdfa; color:#0d766e; }
+.snap-cal-arrow:hover { background:#f0fdfa; color:#273B56; }
 .snap-cal-arrow:disabled { opacity:.3; cursor:default; }
-.snap-cal-arrow:disabled:hover { background:none; color:#64748B; }
+.snap-cal-arrow:disabled:hover { background:none; color:#6D6A63; }
 .snap-cal-month {
   font-size:14px; font-weight:700; color:#1e293b; letter-spacing:.02em;
 }
@@ -399,17 +399,17 @@ section.charts-grid .chart-card {
   color:#334155; font-weight:600; cursor:pointer; transition:background .15s, color .15s;
 }
 .snap-cal-grid .cal-day.has-data:hover {
-  background:#e0f7f5; color:#0d766e;
+  background:#e0f7f5; color:#273B56;
 }
 .snap-cal-grid .cal-day.has-data.selected {
-  background:#0d766e; color:#fff; font-weight:700;
+  background:#273B56; color:#fff; font-weight:700;
 }
 .snap-cal-grid .cal-day.has-data.latest {
   position:relative;
 }
 .snap-cal-grid .cal-day.has-data.latest::after {
   content:''; position:absolute; bottom:3px; left:50%; transform:translateX(-50%);
-  width:4px; height:4px; border-radius:50%; background:#0d766e;
+  width:4px; height:4px; border-radius:50%; background:#273B56;
 }
 .snap-cal-grid .cal-day.has-data.selected.latest::after { background:#fff; }
 .snap-cal-grid .cal-day.empty { visibility:hidden; }
@@ -417,24 +417,24 @@ section.charts-grid .chart-card {
   margin-top:8px; padding-top:8px; border-top:1px solid #f1f5f9; text-align:center;
 }
 .snap-cal-latest {
-  border:none; background:none; color:#64748B; font-size:12px; cursor:pointer;
+  border:none; background:none; color:#6D6A63; font-size:12px; cursor:pointer;
   font-family:'DM Sans',system-ui,sans-serif; padding:4px 10px; border-radius:6px;
   transition:background .15s, color .15s;
 }
-.snap-cal-latest:hover { background:#f0fdfa; color:#0d766e; }
+.snap-cal-latest:hover { background:#f0fdfa; color:#273B56; }
 
 /* ── Column toggle button ── */
 .column-toggle-btn {
   display:inline-flex; align-items:center; gap:5px;
   background:#fff; color:#334155; padding:8px 14px;
-  border:1px solid #E5E7EB; border-radius:8px; font-size:12px; font-weight:600;
+  border:1px solid #ECEAE5; border-radius:8px; font-size:12px; font-weight:600;
   cursor:pointer; transition:border-color .15s, background .15s;
   font-family:'DM Sans',system-ui,sans-serif;
 }
-.column-toggle-btn:hover { background:#F8FAFC; border-color:#CBD5E1; }
+.column-toggle-btn:hover { background:#FDFCFA; border-color:#CBD5E1; }
 .column-dropdown {
   position:absolute; top:100%; right:0; margin-top:4px;
-  background:#fff; border:1px solid #E5E7EB; border-radius:8px;
+  background:#fff; border:1px solid #ECEAE5; border-radius:8px;
   box-shadow:0 4px 12px rgba(0,0,0,.08);
   max-height:420px; overflow-y:auto; min-width:200px; z-index:50;
 }
@@ -444,11 +444,11 @@ section.charts-grid .chart-card {
   font-family:'DM Sans',system-ui,sans-serif; color:#334155;
 }
 .column-dropdown label:hover { background:#F1F5F9; }
-.column-dropdown input[type="checkbox"] { accent-color:#0d766e; width:15px; height:15px; cursor:pointer; }
+.column-dropdown input[type="checkbox"] { accent-color:#273B56; width:15px; height:15px; cursor:pointer; }
 /* Column drag reorder */
 .delinquency-table thead th[draggable="true"] { cursor:grab; }
 .delinquency-table thead th.col-dragging { opacity:0.4; cursor:grabbing; }
-.delinquency-table thead th.col-drag-over { box-shadow:inset 3px 0 0 #0d766e; }
+.delinquency-table thead th.col-drag-over { box-shadow:inset 3px 0 0 #273B56; }
 {% endblock %}
 {% block charts_section %}
 {% if leaderboard_data or prepaid_leaderboard_data %}
@@ -565,13 +565,13 @@ section.charts-grid .chart-card {
       {% if export_url %}
       <div class="export-dropdown-wrap" style="position:relative;display:inline-block;">
         <button type="button" class="export-link js-export-toggle" style="cursor:pointer;border:none;">Download &#9662;</button>
-        <div class="js-export-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #E5E7EB;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:50;min-width:160px;overflow:hidden;">
-          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=xlsx" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;text-decoration:none;border-bottom:1px solid #F1F5F9;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        <div class="js-export-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #ECEAE5;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:50;min-width:160px;overflow:hidden;">
+          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=xlsx" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#1D1B18;text-decoration:none;border-bottom:1px solid #F1F5F9;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22915A" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             Excel (.xlsx)
           </a>
-          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=csv" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;text-decoration:none;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <a href="{{ export_url }}{% if '?' in export_url %}&{% else %}?{% endif %}format=csv" style="display:block;padding:10px 16px;font-size:13px;font-weight:600;color:#1D1B18;text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6D6A63" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             CSV (.csv)
           </a>
         </div>
@@ -1343,7 +1343,7 @@ document.addEventListener('DOMContentLoaded', function(){
     var kpi = snapData[key];
     if(!kpi||!kpi.rows.length){
       document.getElementById('delinq-snap-title').textContent = 'No Data';
-      document.getElementById('delinq-snap-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748B;">No property data available.</td></tr>';
+      document.getElementById('delinq-snap-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No property data available.</td></tr>';
     } else {
       document.getElementById('delinq-snap-title').textContent = kpi.label + ' by Property';
       renderDelinqSnap(kpi.rows);

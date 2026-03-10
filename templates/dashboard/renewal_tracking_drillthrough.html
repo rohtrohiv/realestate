@@ -14,28 +14,28 @@
 <style>
 /* ── Decision Summary Box ── */
 .ren-dec-box {
-  display:inline-block; border:1px solid #0F172A; margin:0 0 16px;
-  font-family:'Playfair Display',Georgia,serif; font-size:16px;
+  display:inline-block; border:1px solid #1D1B18; margin:0 0 16px;
+  font-family:'DM Sans',system-ui,sans-serif; font-size:16px;
 }
 .ren-dec-box-header {
-  padding:10px 18px; background:#F1F5F9; border-bottom:1px solid #0F172A;
-  font-weight:700; font-size:22px; color:#0F172A;
-  font-family:'Playfair Display',Georgia,serif; letter-spacing:0;
+  padding:10px 18px; background:#F1F5F9; border-bottom:1px solid #1D1B18;
+  font-weight:700; font-size:22px; color:#1D1B18;
+  font-family:'DM Sans',system-ui,sans-serif; letter-spacing:0;
   display:flex; align-items:baseline; gap:10px;
 }
-.ren-dec-box-header span { color:#0d766e; font-size:22px; }
+.ren-dec-box-header span { color:#273B56; font-size:22px; }
 .ren-dec-box-body { padding:10px 18px; }
-.ren-dec-box-row { display:flex; gap:8px; padding:3px 0; color:#0F172A; }
+.ren-dec-box-row { display:flex; gap:8px; padding:3px 0; color:#1D1B18; }
 .ren-dec-box-row .lbl { min-width:160px; }
 .ren-dec-box-row .cnt { min-width:40px; text-align:right; font-weight:700; }
-.ren-dec-box-row .pct { min-width:50px; text-align:right; color:#64748B; }
+.ren-dec-box-row .pct { min-width:50px; text-align:right; color:#6D6A63; }
 .ren-dec-box-row .yoy, .ren-dec-box-total .yoy { min-width:60px; text-align:right; font-size:13px; font-weight:600; }
 .yoy-up { color:#059669; }
 .yoy-down { color:#DC2626; }
 .yoy-flat { color:#94A3B8; }
 .ren-dec-box-total {
   display:flex; gap:8px; padding:8px 0 0; margin-top:6px;
-  border-top:1px solid #0F172A; font-weight:700;
+  border-top:1px solid #1D1B18; font-weight:700;
 }
 .ren-dec-box-total .lbl { min-width:160px; }
 .ren-dec-box-total .cnt { min-width:40px; text-align:right; }
@@ -62,7 +62,7 @@
   flex:1; padding:7px 10px; border-radius:6px; border:1px solid rgba(255,255,255,.15);
   background:rgba(255,255,255,.06); color:#F1F5F9; font-size:12px; font-family:'DM Sans',system-ui,sans-serif;
 }
-.pane-date-sep { color:#64748B; font-size:11px; }
+.pane-date-sep { color:#6D6A63; font-size:11px; }
 
 /* ── Row clickable hint for renewal tracker ── */
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
@@ -72,7 +72,7 @@
 .has-override { position:relative; }
 .has-override::after {
   content:''; position:absolute; top:4px; right:4px; width:6px; height:6px;
-  background:#0d766e; border-radius:50%;
+  background:#273B56; border-radius:50%;
 }
 
 /* ── Renewal Edit Modal ── */
@@ -91,15 +91,15 @@
 @keyframes renSlideUp { from { transform:translateY(20px); opacity:0; } to { transform:translateY(0); opacity:1; } }
 .ren-modal-header {
   display:flex; justify-content:space-between; align-items:flex-start;
-  padding:24px 28px 16px; border-bottom:1px solid #E5E7EB;
+  padding:24px 28px 16px; border-bottom:1px solid #ECEAE5;
 }
-.ren-modal-title { font-size:18px; font-weight:700; color:#0F172A; margin:0; font-family:'Playfair Display',Georgia,serif; }
-.ren-modal-subtitle { font-size:12px; color:#64748B; margin-top:4px; }
+.ren-modal-title { font-size:18px; font-weight:700; color:#1D1B18; margin:0; font-family:'DM Sans',system-ui,sans-serif; }
+.ren-modal-subtitle { font-size:12px; color:#6D6A63; margin-top:4px; }
 .ren-modal-close {
   background:none; border:none; font-size:22px; color:#94A3B8; cursor:pointer;
   padding:4px 8px; border-radius:6px; line-height:1; transition:all .15s;
 }
-.ren-modal-close:hover { background:#F1F5F9; color:#0F172A; }
+.ren-modal-close:hover { background:#F1F5F9; color:#1D1B18; }
 
 /* Modal body */
 .ren-modal-body { padding:20px 28px; overflow-y:auto; flex:1; }
@@ -107,12 +107,12 @@
 /* Read-only info section */
 .ren-modal-info {
   display:grid; grid-template-columns:1fr 1fr; gap:8px 24px;
-  padding:14px 18px; background:#F8FAFC; border-radius:10px;
-  border:1px solid #E5E7EB; margin-bottom:20px; font-size:13px;
+  padding:14px 18px; background:#FDFCFA; border-radius:10px;
+  border:1px solid #ECEAE5; margin-bottom:20px; font-size:13px;
 }
 .ren-info-item { display:flex; gap:6px; }
-.ren-info-label { color:#64748B; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
-.ren-info-value { color:#0F172A; font-weight:500; }
+.ren-info-label { color:#6D6A63; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+.ren-info-value { color:#1D1B18; font-weight:500; }
 
 /* Form fields */
 .ren-modal-form { display:flex; flex-direction:column; gap:14px; }
@@ -121,42 +121,42 @@
 .ren-form-group { display:flex; flex-direction:column; gap:4px; }
 .ren-form-group.full-width { grid-column:1/-1; }
 .ren-form-group label {
-  font-size:11px; font-weight:600; color:#64748B;
+  font-size:11px; font-weight:600; color:#6D6A63;
   text-transform:uppercase; letter-spacing:.06em;
 }
 .ren-form-group input,
 .ren-form-group select,
 .ren-form-group textarea {
-  padding:9px 12px; border:1px solid #E5E7EB; border-radius:8px;
+  padding:9px 12px; border:1px solid #ECEAE5; border-radius:8px;
   font-size:13px; font-family:'DM Sans',system-ui,sans-serif;
-  color:#0F172A; background:#fff; transition:border-color .15s, box-shadow .15s;
+  color:#1D1B18; background:#fff; transition:border-color .15s, box-shadow .15s;
 }
 .ren-form-group input:focus,
 .ren-form-group select:focus,
 .ren-form-group textarea:focus {
-  outline:none; border-color:#0d766e; box-shadow:0 0 0 2px rgba(13,118,110,.15);
+  outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.15);
 }
 .ren-form-group textarea { resize:vertical; min-height:60px; }
 
 /* Footer */
 .ren-modal-footer {
   display:flex; align-items:center; gap:10px; padding:16px 28px;
-  border-top:1px solid #E5E7EB; background:#F8FAFC; border-radius:0 0 16px 16px;
+  border-top:1px solid #ECEAE5; background:#FDFCFA; border-radius:0 0 16px 16px;
 }
 .ren-modal-updated { flex:1; font-size:11px; color:#94A3B8; }
 .ren-modal-cancel {
-  padding:9px 20px; border:1px solid #E5E7EB; border-radius:8px; background:#fff;
+  padding:9px 20px; border:1px solid #ECEAE5; border-radius:8px; background:#fff;
   color:#475569; font-weight:600; font-size:13px; cursor:pointer; transition:all .15s;
   font-family:'DM Sans',system-ui,sans-serif;
 }
 .ren-modal-cancel:hover { background:#F1F5F9; border-color:#CBD5E1; }
 .ren-modal-save {
   padding:9px 24px; border:none; border-radius:8px;
-  background:linear-gradient(135deg,#0d766e,#0a5a54); color:#fff;
+  background:#273B56; color:#fff;
   font-weight:700; font-size:13px; cursor:pointer; transition:all .15s;
   font-family:'DM Sans',system-ui,sans-serif;
 }
-.ren-modal-save:hover { background:linear-gradient(135deg,#0a5a54,#063832); }
+.ren-modal-save:hover { background:#1C2E47; }
 .ren-modal-save:disabled { opacity:.5; cursor:not-allowed; }
 
 /* Save flash */
@@ -172,32 +172,32 @@
 /* ── Contact Step Tabs ── */
 .ren-step-tabs { display:flex; gap:0; margin-bottom:14px; }
 .ren-step-tab {
-  flex:1; padding:10px 8px; border:1px solid #E5E7EB; background:#fff;
+  flex:1; padding:10px 8px; border:1px solid #ECEAE5; background:#fff;
   font-size:12px; font-weight:600; cursor:pointer; text-align:center;
-  color:#64748B; transition:all .15s; position:relative;
+  color:#6D6A63; transition:all .15s; position:relative;
   font-family:'DM Sans',system-ui,sans-serif;
 }
 .ren-step-tab:first-child { border-radius:8px 0 0 8px; }
 .ren-step-tab:last-child { border-radius:0 8px 8px 0; }
 .ren-step-tab + .ren-step-tab { border-left:none; }
-.ren-step-tab.active { background:#0d766e; color:#fff; border-color:#0d766e; }
+.ren-step-tab.active { background:#273B56; color:#fff; border-color:#273B56; }
 .ren-step-tab.completed { background:#D1FAE5; color:#065F46; border-color:#A7F3D0; }
-.ren-step-tab.completed.active { background:#0d766e; color:#fff; border-color:#0d766e; }
+.ren-step-tab.completed.active { background:#273B56; color:#fff; border-color:#273B56; }
 .ren-step-tab.locked { opacity:.4; cursor:not-allowed; }
 .ren-step-tab .step-check { font-size:10px; margin-left:3px; }
 
 /* ── Section Headers ── */
 .ren-section-header {
-  font-size:11px; font-weight:700; color:#64748B; text-transform:uppercase;
+  font-size:11px; font-weight:700; color:#6D6A63; text-transform:uppercase;
   letter-spacing:.08em; margin:18px 0 10px; padding-bottom:6px;
-  border-bottom:1px solid #E5E7EB;
+  border-bottom:1px solid #ECEAE5;
 }
 .ren-section-header:first-child { margin-top:0; }
 
 /* ── Contact Step Form ── */
 .ren-step-form {
-  padding:14px 16px; background:#F8FAFC; border-radius:10px;
-  border:1px solid #E5E7EB; margin-bottom:14px;
+  padding:14px 16px; background:#FDFCFA; border-radius:10px;
+  border:1px solid #ECEAE5; margin-bottom:14px;
 }
 .ren-step-form-row { display:flex; gap:12px; align-items:end; }
 .ren-step-form-row .ren-form-group { flex:1; }
@@ -213,10 +213,10 @@
   font-size:12px; color:#334155; cursor:pointer; transition:all .15s;
   border:1px solid transparent;
 }
-.ren-contact-chip:hover { background:#E2E8F0; border-color:#CBD5E1; }
-.ren-contact-chip.chip-active { border-color:#0d766e; background:#ECFDF5; }
-.ren-contact-chip .chip-label { font-weight:700; color:#0d766e; min-width:28px; }
-.ren-contact-chip .chip-value { color:#0F172A; }
+.ren-contact-chip:hover { background:#ECEAE5; border-color:#CBD5E1; }
+.ren-contact-chip.chip-active { border-color:#273B56; background:#ECFDF5; }
+.ren-contact-chip .chip-label { font-weight:700; color:#273B56; min-width:28px; }
+.ren-contact-chip .chip-value { color:#1D1B18; }
 .ren-contact-empty { font-size:12px; color:#94A3B8; font-style:italic; padding:4px 0; }
 </style>
 {% endblock %}
@@ -238,7 +238,7 @@
   <div class="ren-dec-box" style="flex:0 0 auto;">
     <div class="ren-dec-box-header">
       Expirations <span>{{ metrics.total_expirations|default:"0" }}</span>
-      <span style="font-size:14px;color:#64748B;font-weight:600;">({{ metrics.exp_pct_of_year }}% of year)</span>
+      <span style="font-size:14px;color:#6D6A63;font-weight:600;">({{ metrics.exp_pct_of_year }}% of year)</span>
       {% if kpi_yoy %}
       <span style="font-size:13px;font-weight:600;margin-left:auto;" class="{% if kpi_yoy.expirations_pct > 0 %}yoy-up{% elif kpi_yoy.expirations_pct < 0 %}yoy-down{% else %}yoy-flat{% endif %}">
         {% if kpi_yoy.expirations_pct > 0 %}&#9650;+{{ kpi_yoy.expirations_pct }}%{% elif kpi_yoy.expirations_pct < 0 %}&#9660;{{ kpi_yoy.expirations_pct }}%{% else %}&mdash;{% endif %} YOY
@@ -261,13 +261,13 @@
       {% if kpi_yoy %}
       <div style="display:flex;gap:16px;margin-top:10px;padding-top:8px;border-top:1px dashed #CBD5E1;font-size:12px;">
         <div>
-          <span style="color:#64748B;">Conversion</span>
+          <span style="color:#6D6A63;">Conversion</span>
           <span class="{% if kpi_yoy.conversion > 0 %}yoy-up{% elif kpi_yoy.conversion < 0 %}yoy-down{% else %}yoy-flat{% endif %}" style="font-weight:700;margin-left:4px;">
             {% if kpi_yoy.conversion > 0 %}+{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion == 0 %}&mdash;{% else %}{{ kpi_yoy.conversion }}pp{% endif %}
           </span>
         </div>
         <div>
-          <span style="color:#64748B;">Rent Increase</span>
+          <span style="color:#6D6A63;">Rent Increase</span>
           <span class="{% if kpi_yoy.rent_pct > 0 %}yoy-up{% elif kpi_yoy.rent_pct < 0 %}yoy-down{% else %}yoy-flat{% endif %}" style="font-weight:700;margin-left:4px;">
             {% if kpi_yoy.rent_pct > 0 %}+{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct == 0 %}&mdash;{% else %}{{ kpi_yoy.rent_pct }}pp{% endif %}
           </span>
@@ -278,8 +278,8 @@
   </div>
 
   <!-- Current Period Mini Chart -->
-  <div style="flex:1 1 320px;border:1px solid #0F172A;display:flex;flex-direction:column;">
-    <div style="padding:10px 14px 0;font-size:12px;color:#64748B;font-weight:600;text-align:center;">
+  <div style="flex:1 1 320px;border:1px solid #1D1B18;display:flex;flex-direction:column;">
+    <div style="padding:10px 14px 0;font-size:12px;color:#6D6A63;font-weight:600;text-align:center;">
       Renewals &middot; {% if expiry_start_display and expiry_end_display %}{{ expiry_start_display }} &ndash; {{ expiry_end_display }}{% endif %}
     </div>
     <div style="flex:1;padding:4px 10px 10px;min-height:200px;">
@@ -291,15 +291,15 @@
 
 {% block charts_section %}
 <!-- Renewals Chart — Chunked Trend / Forecast -->
-<div style="margin-top:16px;border:1px solid #E5E7EB;border-radius:12px;background:#fff;">
+<div style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
   <div style="padding:14px 18px 0;display:flex;align-items:center;justify-content:space-between;">
     <div style="display:flex;align-items:baseline;gap:8px;">
-      <div style="font-family:'Playfair Display',Georgia,serif;font-size:18px;font-weight:700;color:#0F172A;">Renewals</div>
-      <div id="chartPeriodLabel" style="font-size:12px;color:#64748B;"></div>
+      <div style="font-family:'DM Sans',system-ui,sans-serif;font-size:18px;font-weight:700;color:#1D1B18;">Renewals</div>
+      <div id="chartPeriodLabel" style="font-size:12px;color:#6D6A63;"></div>
     </div>
     <div style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
-      <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#0E555A;color:#fff;">Trend</button>
-      <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#64748B;">Forecast</button>
+      <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#273B56;color:#fff;">Trend</button>
+      <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#6D6A63;">Forecast</button>
     </div>
   </div>
   <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:340px;">
@@ -361,7 +361,7 @@ var _chartOpts = {
         if(tooltip.body){
           tooltip.body.forEach(function(b){ if(b.lines) lines = lines.concat(b.lines); });
         }
-        var html = '<strong style="color:#0F172A;font-size:13px;">' + label + '</strong>';
+        var html = '<strong style="color:#1D1B18;font-size:13px;">' + label + '</strong>';
         lines.forEach(function(line){ html += '<div style="padding:1px 0;">' + line + '</div>'; });
         panel.innerHTML = html;
       }
@@ -376,13 +376,13 @@ var _chartOpts = {
     y:{
       type:'linear', position:'left', beginAtZero:true,
       grid:{ color:'rgba(0,0,0,.06)' },
-      title:{ display:true, text:'Units', font:{ size:10 }, color:'#64748B' },
+      title:{ display:true, text:'Units', font:{ size:10 }, color:'#6D6A63' },
       ticks:{ font:{ size:10 } }
     },
     y1:{
       type:'linear', position:'right',
       grid:{ drawOnChartArea:false },
-      title:{ display:true, text:'%', font:{ size:10 }, color:'#64748B' },
+      title:{ display:true, text:'%', font:{ size:10 }, color:'#6D6A63' },
       ticks:{ font:{ size:10 }, callback:function(v){ return v+'%'; } }
     },
     y2:{
@@ -399,7 +399,7 @@ function renderRenewalsChart(data){
   if(!container) return;
   if(_renewalsChart){ _renewalsChart.destroy(); _renewalsChart = null; }
   if(!data || !data.labels || data.labels.length === 0){
-    container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#64748B;font-size:14px;">No data available for this period</div>';
+    container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6D6A63;font-size:14px;">No data available for this period</div>';
     return;
   }
   if(!document.getElementById('chartRenewals')){
@@ -414,13 +414,13 @@ function switchChartMode(mode){
   var btnForecast = document.getElementById('btnForecast');
   var label = document.getElementById('chartPeriodLabel');
   if(mode === 'forecast'){
-    btnForecast.style.background = '#0E555A'; btnForecast.style.color = '#fff'; btnForecast.style.fontWeight = '600';
-    btnTrend.style.background = '#fff'; btnTrend.style.color = '#64748B'; btnTrend.style.fontWeight = '500';
+    btnForecast.style.background = '#273B56'; btnForecast.style.color = '#fff'; btnForecast.style.fontWeight = '600';
+    btnTrend.style.background = '#fff'; btnTrend.style.color = '#6D6A63'; btnTrend.style.fontWeight = '500';
     label.textContent = 'Forecast \u00b7 ' + _forecastLabel;
     renderRenewalsChart(_forecastData);
   } else {
-    btnTrend.style.background = '#0E555A'; btnTrend.style.color = '#fff'; btnTrend.style.fontWeight = '600';
-    btnForecast.style.background = '#fff'; btnForecast.style.color = '#64748B'; btnForecast.style.fontWeight = '500';
+    btnTrend.style.background = '#273B56'; btnTrend.style.color = '#fff'; btnTrend.style.fontWeight = '600';
+    btnForecast.style.background = '#fff'; btnForecast.style.color = '#6D6A63'; btnForecast.style.fontWeight = '500';
     label.textContent = 'Trend \u00b7 ' + _trendLabel;
     renderRenewalsChart(_trendData);
   }

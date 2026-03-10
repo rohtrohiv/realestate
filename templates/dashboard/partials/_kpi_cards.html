@@ -7,7 +7,7 @@
   </div>
 
   <!-- ── Occupancy ── -->
-  <a href="{{ occupancy_drill_url }}" class="card kpi" id="occupancy-card" style="--kpi-accent:#059669;">
+  <a href="{{ occupancy_drill_url }}" class="card kpi" id="occupancy-card" style="--kpi-accent:#22915A;">
     <div class="kpi-card-top">
       <div class="label">Occupancy</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -28,7 +28,7 @@
   </a>
 
   <!-- ── Exposure ── -->
-  <a href="{% url 'exposure_drillthrough' %}" class="card kpi" id="exposure-card" style="--kpi-accent:{% if kpi.exposure > 10 %}#DC2626{% elif kpi.exposure > 7 %}#D97706{% else %}#059669{% endif %};">
+  <a href="{% url 'exposure_drillthrough' %}" class="card kpi" id="exposure-card" style="--kpi-accent:{% if kpi.exposure > 10 %}#D44040{% elif kpi.exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Exposure (8 wks)</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -49,7 +49,7 @@
   </a>
 
   <!-- ── Renewal Conversion ── -->
-  <a href="{% url 'renewal_tracking_drillthrough' %}" class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#059669;">
+  <a href="{% url 'renewal_tracking_drillthrough' %}" class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#22915A;">
     <div class="kpi-card-top">
       <div class="label">Renewal Conversion</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -63,7 +63,7 @@
     </div>
     <div class="value">{{ kpi.renewal_conversion|default:"0" }}%</div>
     {% if kpi.renewal_yoy_show %}
-    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.renewal_yoy_up %}#059669{% else %}#DC2626{% endif %};">
+    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.renewal_yoy_up %}#22915A{% else %}#D44040{% endif %};">
       {% if kpi.renewal_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy_pct }}% vs prior year
     </div>
     <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'renewal_conversion');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
@@ -108,7 +108,7 @@
   </a>
 
   <!-- ── Avg Turn Time ── -->
-  <a href="{% url 'avg_turn_time_drillthrough' %}" class="card kpi" id="avg-turn-time-card" style="--kpi-accent:{% if kpi.avg_turn_time > 14 %}#DC2626{% elif kpi.avg_turn_time > 10 %}#D97706{% else %}#059669{% endif %};">
+  <a href="{% url 'avg_turn_time_drillthrough' %}" class="card kpi" id="avg-turn-time-card" style="--kpi-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Avg Turn Time</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -134,7 +134,7 @@
   </div>
 
   <!-- ── Delinquency ── -->
-  <a href="{% url 'delinquency_drillthrough' %}" class="card kpi kpi-financial" id="delinquency-card" style="--kpi-accent:{% if kpi.delinquency > 5 %}#DC2626{% elif kpi.delinquency > 2 %}#D97706{% else %}#059669{% endif %};">
+  <a href="{% url 'delinquency_drillthrough' %}" class="card kpi kpi-financial" id="delinquency-card" style="--kpi-accent:{% if kpi.delinquency > 5 %}#D44040{% elif kpi.delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Delinquency</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -148,7 +148,7 @@
     </div>
     <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
     {% if kpi.delinquency_yoy_show %}
-    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.delinquency_yoy_up %}#DC2626{% else %}#059669{% endif %};">
+    <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.delinquency_yoy_up %}#D44040{% else %}#22915A{% endif %};">
       {% if kpi.delinquency_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.delinquency_yoy_pct }}% vs prior year
     </div>
     {% endif %}
@@ -181,7 +181,7 @@
   </div>
 
   <!-- ── In-Place Rent / Sq.Ft. ── -->
-  <div class="card kpi kpi-financial" id="in-place-rent-card" style="--kpi-accent:#0d766e;">
+  <div class="card kpi kpi-financial" id="in-place-rent-card" style="--kpi-accent:#273B56;">
     <div class="kpi-card-top">
       <div class="label">In-Place Rent / Sq.Ft.</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -202,7 +202,7 @@
   </div>
 
   <!-- ── YoY Operating Revenue ── -->
-  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="operating-revenue-yoy-card" style="--kpi-accent:#0d766e;">
+  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="operating-revenue-yoy-card" style="--kpi-accent:#273B56;">
     <div class="kpi-card-top">
       <div class="label">YoY Operating Revenue</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -223,7 +223,7 @@
   </a>
 
   <!-- ── YoY Expense ── -->
-  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="expense-yoy-card" style="--kpi-accent:#D97706;">
+  <a href="{% url 'financial_reporting' %}" class="card kpi kpi-financial" id="expense-yoy-card" style="--kpi-accent:#D47820;">
     <div class="kpi-card-top">
       <div class="label">YoY Expense</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -244,7 +244,7 @@
   </a>
 
   <!-- ── NOI as % of Revenue ── -->
-  <div class="card kpi kpi-financial" id="noi-percent-card" style="--kpi-accent:#059669;">
+  <div class="card kpi kpi-financial" id="noi-percent-card" style="--kpi-accent:#22915A;">
     <div class="kpi-card-top">
       <div class="label">NOI as % of Revenue</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
