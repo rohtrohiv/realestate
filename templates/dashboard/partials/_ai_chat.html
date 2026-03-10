@@ -98,6 +98,7 @@ function getCurrentPage(){
   if (p.startsWith('/analytics'))        return 'analytics';
   if (p.startsWith('/overview'))         return 'overview';
   if (p.startsWith('/acquisitions'))     return 'acquisitions';
+  if (p.startsWith('/critical-incident')) return 'incidents';
   return 'dashboard'; // default: /dashboard/ or /
 }
 
@@ -196,6 +197,18 @@ const pageActions = {
     agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
                 quick: ['Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure', 'Compare IRR performance across vintages and identify best performers'] },
   },
+  incidents: {
+    chat:     { desc: 'Ask questions about critical incidents — status, trends, properties affected, and resolution times.',
+                quick: ['How many pending incidents do we have right now?', 'Which properties have the most critical incidents?', 'What is the average days to resolve an incident?'] },
+    insights: { desc: 'Analyze incident patterns, identify recurring issues, and highlight at-risk properties.',
+                quick: ['Which issue types are most common?', 'Are incidents trending up or down this quarter?', 'Properties with repeated incidents in the last 90 days'] },
+    search:   { desc: 'Search critical incidents by state, property, issue type, status, or date.',
+                quick: ['All critical incidents in Texas', 'Pending elevator incidents', 'Incidents older than 60 days still unresolved'] },
+    report:   { desc: 'Generate critical incident summary reports for management and compliance.',
+                quick: ['Weekly incident summary report', 'Critical incidents by state breakdown', 'Incident resolution time analysis report'] },
+    agent:    { desc: 'Agent autonomously queries your incident database to answer complex questions.',
+                quick: ['Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times', 'Compare incident rates across states and identify hotspots'] },
+  },
 };
 
 function getModeConfig(mode){
@@ -243,6 +256,20 @@ function getPageFilters(){
   // Demographics resident status
   const status = params.get('status');
   if (status && status !== 'all') f.status = status.charAt(0).toUpperCase() + status.slice(1) + ' Residents';
+
+  // Critical Incidents page filters
+  const view = params.get('view');
+  if (view) f.view_mode = view;
+  const stateF = params.get('state');
+  if (stateF) f.state = stateF;
+  const propF = params.get('property');
+  if (propF && !f.property) f.property = propF;
+  const rmF = params.get('rm');
+  if (rmF) f.rm = rmF;
+  const issueF = params.get('issue_type');
+  if (issueF) f.issue_type = issueF;
+  const critF = params.get('critical');
+  if (critF === '1') f.critical_only = true;
 
   return f;
 }

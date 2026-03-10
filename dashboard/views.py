@@ -18450,6 +18450,179 @@ def overview_page(request):
 	return render(request, 'dashboard/overview.html', context)
 
 
+def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, filter_context):
+	"""Handle AI chat when on the Critical Incidents page — only answer about incident data."""
+	import anthropic as _anthropic
+	from django.conf import settings as _settings
+	from datetime import date as _date
+	from django.db.models import Count, Q, Avg
+	from .models import CriticalIncident
+
+	api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+
+	# Build filter context for incidents
+	inc_filter_parts = []
+	if filters_dict.get('state'): inc_filter_parts.append(f"State: {filters_dict['state']}")
+	if filters_dict.get('property'): inc_filter_parts.append(f"Property: {filters_dict['property']}")
+	if filters_dict.get('rm'): inc_filter_parts.append(f"Regional Manager: {filters_dict['rm']}")
+	if filters_dict.get('issue_type'): inc_filter_parts.append(f"Issue Type: {filters_dict['issue_type']}")
+	if filters_dict.get('critical_only'): inc_filter_parts.append("Critical Only")
+	if filters_dict.get('view_mode'): inc_filter_parts.append(f"View: {filters_dict['view_mode']}")
+	inc_filter_context = '; '.join(inc_filter_parts) if inc_filter_parts else 'No filters applied (all incidents)'
+
+	try:
+		today = _date.today()
+		all_incidents = CriticalIncident.objects.all()
+		pending_qs = all_incidents.filter(is_resolved=False)
+		completed_qs = all_incidents.filter(is_resolved=True)
+
+		total_all = all_incidents.count()
+		pending_count = pending_qs.count()
+		completed_count = completed_qs.count()
+		critical_count = all_incidents.filter(is_critical_final=True).count()
+		pending_critical = pending_qs.filter(is_critical_final=True).count()
+
+		# Avg days open for pending
+		pending_with_dates = list(pending_qs.filter(incident_datetime__isnull=False).values_list('incident_datetime', flat=True))
+		avg_days_open = round(sum((today - dt.date()).days for dt in pending_with_dates) / len(pending_with_dates), 1) if pending_with_dates else 0
+
+		# Avg resolution time for completed
+		completed_with_dates = completed_qs.filter(incident_datetime__isnull=False, date_resolved__isnull=False)
+		resolution_days = []
+		for inc in completed_with_dates.values_list('incident_datetime', 'date_resolved'):
+			delta = (inc[1] - inc[0].date()).days
+			if 0 <= delta <= 3650:
+				resolution_days.append(delta)
+		avg_resolution = round(sum(resolution_days) / len(resolution_days), 1) if resolution_days else 0
+
+		# By state breakdown
+		state_breakdown = list(
+			all_incidents.exclude(state='').values('state')
+			.annotate(total=Count('id'), critical=Count('id', filter=Q(is_critical_final=True)),
+			          pending=Count('id', filter=Q(is_resolved=False)))
+			.order_by('-total')
+		)
+		state_lines = [f"  {s['state']}: {s['total']} total ({s['pending']} pending, {s['critical']} critical)" for s in state_breakdown]
+		state_section = '\n'.join(state_lines) if state_lines else '  (no state data)'
+
+		# By issue type
+		type_breakdown = list(
+			all_incidents.exclude(critical_issue_type='').values('critical_issue_type')
+			.annotate(total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)))
+			.order_by('-total')
+		)
+		type_lines = [f"  {t['critical_issue_type']}: {t['total']} total ({t['pending']} pending)" for t in type_breakdown]
+		type_section = '\n'.join(type_lines) if type_lines else '  (no issue type data)'
+
+		# By regional manager
+		rm_breakdown = list(
+			all_incidents.exclude(portfolio='').values('portfolio')
+			.annotate(total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)),
+			          critical=Count('id', filter=Q(is_critical_final=True)))
+			.order_by('-total')[:20]
+		)
+		rm_lines = [f"  {r['portfolio']}: {r['total']} total ({r['pending']} pending, {r['critical']} critical)" for r in rm_breakdown]
+		rm_section = '\n'.join(rm_lines) if rm_lines else '  (no RM data)'
+
+		# By property (top 20)
+		prop_breakdown = list(
+			all_incidents.exclude(property_name='').values('property_name')
+			.annotate(total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)),
+			          critical=Count('id', filter=Q(is_critical_final=True)))
+			.order_by('-total')[:20]
+		)
+		prop_lines = [f"  {p['property_name']}: {p['total']} total ({p['pending']} pending, {p['critical']} critical)" for p in prop_breakdown]
+		prop_section = '\n'.join(prop_lines) if prop_lines else '  (no property data)'
+
+		# Status breakdown for pending
+		status_breakdown = list(
+			pending_qs.exclude(incident_status='').values('incident_status')
+			.annotate(count=Count('id')).order_by('-count')
+		)
+		status_lines = [f"  {s['incident_status']}: {s['count']}" for s in status_breakdown]
+		status_section = '\n'.join(status_lines) if status_lines else '  (no status data)'
+
+		# Recent pending incidents (oldest 15)
+		recent_pending = list(
+			pending_qs.filter(incident_datetime__isnull=False)
+			.order_by('incident_datetime')[:15]
+			.values('property_name', 'state', 'portfolio', 'critical_issue_type',
+			        'incident_datetime', 'incident_status', 'is_critical_final', 'description')
+		)
+		recent_lines = []
+		for inc in recent_pending:
+			days = (today - inc['incident_datetime'].date()).days
+			crit_tag = ' [CRITICAL]' if inc['is_critical_final'] else ''
+			desc_short = (inc['description'] or '')[:120]
+			recent_lines.append(
+				f"  {inc['property_name']} ({inc['state']}) | {days} days open | "
+				f"{inc['critical_issue_type']} | Status: {inc['incident_status']}{crit_tag}\n"
+				f"    Desc: {desc_short}"
+			)
+		recent_section = '\n'.join(recent_lines) if recent_lines else '  (no pending incidents)'
+
+		# Last import info
+		last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
+		last_import_str = last_import.strftime('%B %d, %Y %I:%M %p') if last_import else 'unknown'
+
+		incident_context = (
+			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
+			f"You are on the CRITICAL INCIDENT REPORTING page. You ONLY have access to critical incident data.\n"
+			f"Do NOT answer questions about portfolio occupancy, revenue, financial data, demographics, or other topics.\n"
+			f"If asked about non-incident topics, politely redirect: 'I can only help with critical incident data on this page. "
+			f"Please navigate to the main dashboard for portfolio questions.'\n\n"
+
+			f"INCIDENT SUMMARY (as of {today.strftime('%B %d, %Y')}):\n"
+			f"- Total incidents: {total_all} | Pending: {pending_count} | Completed: {completed_count}\n"
+			f"- Critical incidents: {critical_count} ({pending_critical} pending)\n"
+			f"- Avg days open (pending): {avg_days_open} days\n"
+			f"- Avg resolution time (completed): {avg_resolution} days\n"
+			f"- Last data import: {last_import_str}\n\n"
+
+			f"INCIDENTS BY STATE:\n{state_section}\n\n"
+
+			f"INCIDENTS BY ISSUE TYPE:\n{type_section}\n\n"
+
+			f"INCIDENTS BY REGIONAL MANAGER (top 20):\n{rm_section}\n\n"
+
+			f"INCIDENTS BY PROPERTY (top 20):\n{prop_section}\n\n"
+
+			f"PENDING INCIDENT STATUS BREAKDOWN:\n{status_section}\n\n"
+
+			f"OLDEST PENDING INCIDENTS (up to 15):\n{recent_section}\n\n"
+
+			f"CRITICAL INSTRUCTIONS:\n"
+			f"- ONLY answer questions about critical incidents. Do not discuss portfolio financials, occupancy, demographics, etc.\n"
+			f"- NEVER invent numbers. Only report exact figures from the data above.\n"
+			f"- Always state the data date when reporting metrics.\n"
+			f"- Active filters: {inc_filter_context}\n"
+			f"- Current mode: {mode.upper()} | Current page: {page_label}\n"
+			f"- Format numbers clearly. Use plain language for descriptions."
+		)
+	except Exception as _ctx_exc:
+		import traceback as _tb
+		print("ai_chat incidents context error:", _tb.format_exc())
+		incident_context = (
+			"You are Olympus AI on the Critical Incident Reporting page. "
+			f"Incident data failed to load (error: {_ctx_exc}). "
+			"Inform the user that incident data could not be retrieved."
+		)
+
+	try:
+		client = _anthropic.Anthropic(api_key=api_key)
+		response = client.messages.create(
+			model='claude-sonnet-4-20250514',
+			max_tokens=1024,
+			system=incident_context,
+			messages=[{'role': 'user', 'content': user_message}],
+		)
+		reply = response.content[0].text
+	except Exception as e:
+		reply = f'Error communicating with AI: {e}'
+
+	return JsonResponse({'reply': reply})
+
+
 def ai_chat(request):
 	"""Backend endpoint for the Olympus AI chat panel on the Overview page."""
 	if request.method != 'POST':
@@ -18487,11 +18660,16 @@ def ai_chat(request):
 		'demographics': 'Demographics Analytics (resident profiles, age, income, employment, screening)',
 		'cards':        'Corporate Card Spend (transaction history, category spend, vendor analysis)',
 		'analytics':    'Property Analytics (market rent, leasing velocity, applications, renewals)',
+		'incidents':    'Critical Incident Reporting (incident tracking, resolution, state breakdown)',
 	}
 	page_label = page_labels.get(page, 'Property Dashboard')
 
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
+
+	# ── INCIDENTS PAGE: build incident-specific context instead of portfolio data ──
+	if page == 'incidents':
+		return _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, filter_context)
 
 	# Build live portfolio context from DB
 	try:
@@ -18874,6 +19052,216 @@ def ai_chat(request):
 	return JsonResponse({'reply': reply})
 
 
+def _ai_agent_incidents(request, user_message, filters_dict, api_key):
+	"""Agentic AI for the Critical Incidents page — incident-specific tools only."""
+	import anthropic as _anthropic
+	from datetime import date as _date
+	from django.db.models import Count, Q, Avg
+	from .models import CriticalIncident
+
+	tools = [
+		{
+			'name': 'get_incident_summary',
+			'description': 'Get overall incident summary: total, pending, completed, critical counts, avg days open, avg resolution time.',
+			'input_schema': {'type': 'object', 'properties': {}, 'required': []},
+		},
+		{
+			'name': 'get_incidents_by_state',
+			'description': 'Get incident counts grouped by state with pending/critical breakdowns.',
+			'input_schema': {'type': 'object', 'properties': {
+				'state': {'type': 'string', 'description': 'Optional 2-letter state code to filter to a single state'},
+			}, 'required': []},
+		},
+		{
+			'name': 'get_incidents_by_property',
+			'description': 'Get incident counts by property, sorted by most incidents. Optionally filter by state or issue type.',
+			'input_schema': {'type': 'object', 'properties': {
+				'state': {'type': 'string', 'description': 'Optional state filter'},
+				'issue_type': {'type': 'string', 'description': 'Optional issue type filter'},
+				'pending_only': {'type': 'boolean', 'description': 'Only show pending incidents (default false)'},
+				'limit': {'type': 'integer', 'description': 'Max results (default 15)'},
+			}, 'required': []},
+		},
+		{
+			'name': 'get_incidents_by_manager',
+			'description': 'Get incident counts by regional manager (portfolio field), with pending/critical breakdowns.',
+			'input_schema': {'type': 'object', 'properties': {
+				'manager': {'type': 'string', 'description': 'Optional manager name to filter'},
+			}, 'required': []},
+		},
+		{
+			'name': 'search_incidents',
+			'description': 'Search incidents by keyword, state, property, issue type, status, or date range. Returns individual incident details.',
+			'input_schema': {'type': 'object', 'properties': {
+				'keyword': {'type': 'string', 'description': 'Search in description, property name, status'},
+				'state': {'type': 'string', 'description': '2-letter state code'},
+				'property_name': {'type': 'string', 'description': 'Property name (partial match)'},
+				'issue_type': {'type': 'string', 'description': 'Issue type filter'},
+				'pending_only': {'type': 'boolean', 'description': 'Only pending incidents'},
+				'critical_only': {'type': 'boolean', 'description': 'Only critical incidents'},
+				'min_days_open': {'type': 'integer', 'description': 'Minimum days since incident'},
+				'sort_by': {'type': 'string', 'enum': ['oldest', 'newest', 'days_open'], 'description': 'Sort order'},
+				'limit': {'type': 'integer', 'description': 'Max results (default 10)'},
+			}, 'required': []},
+		},
+	]
+
+	def _execute_incident_tool(tool_name, tool_input):
+		try:
+			today = _date.today()
+
+			if tool_name == 'get_incident_summary':
+				all_inc = CriticalIncident.objects.all()
+				pending = all_inc.filter(is_resolved=False)
+				completed = all_inc.filter(is_resolved=True)
+				pending_dates = list(pending.filter(incident_datetime__isnull=False).values_list('incident_datetime', flat=True))
+				avg_open = round(sum((today - dt.date()).days for dt in pending_dates) / len(pending_dates), 1) if pending_dates else 0
+				res_days = []
+				for inc in completed.filter(incident_datetime__isnull=False, date_resolved__isnull=False).values_list('incident_datetime', 'date_resolved'):
+					d = (inc[1] - inc[0].date()).days
+					if 0 <= d <= 3650: res_days.append(d)
+				avg_res = round(sum(res_days) / len(res_days), 1) if res_days else 0
+				return {
+					'date': today.isoformat(),
+					'total': all_inc.count(), 'pending': pending.count(), 'completed': completed.count(),
+					'critical': all_inc.filter(is_critical_final=True).count(),
+					'pending_critical': pending.filter(is_critical_final=True).count(),
+					'avg_days_open': avg_open, 'avg_resolution_days': avg_res,
+					'properties_affected': all_inc.values('property_name').distinct().count(),
+					'states_affected': all_inc.exclude(state='').values('state').distinct().count(),
+				}
+
+			elif tool_name == 'get_incidents_by_state':
+				qs = CriticalIncident.objects.exclude(state='')
+				if tool_input.get('state'):
+					qs = qs.filter(state=tool_input['state'].upper())
+				rows = list(qs.values('state').annotate(
+					total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)),
+					critical=Count('id', filter=Q(is_critical_final=True))
+				).order_by('-total'))
+				return {'states': rows}
+
+			elif tool_name == 'get_incidents_by_property':
+				qs = CriticalIncident.objects.exclude(property_name='')
+				if tool_input.get('state'): qs = qs.filter(state=tool_input['state'].upper())
+				if tool_input.get('issue_type'): qs = qs.filter(critical_issue_type__icontains=tool_input['issue_type'])
+				if tool_input.get('pending_only'): qs = qs.filter(is_resolved=False)
+				limit = min(int(tool_input.get('limit') or 15), 30)
+				rows = list(qs.values('property_name', 'state').annotate(
+					total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)),
+					critical=Count('id', filter=Q(is_critical_final=True))
+				).order_by('-total')[:limit])
+				return {'properties': rows}
+
+			elif tool_name == 'get_incidents_by_manager':
+				qs = CriticalIncident.objects.exclude(portfolio='')
+				if tool_input.get('manager'): qs = qs.filter(portfolio__icontains=tool_input['manager'])
+				rows = list(qs.values('portfolio').annotate(
+					total=Count('id'), pending=Count('id', filter=Q(is_resolved=False)),
+					critical=Count('id', filter=Q(is_critical_final=True))
+				).order_by('-total'))
+				return {'managers': rows}
+
+			elif tool_name == 'search_incidents':
+				qs = CriticalIncident.objects.all()
+				if tool_input.get('keyword'):
+					kw = tool_input['keyword']
+					qs = qs.filter(Q(description__icontains=kw) | Q(property_name__icontains=kw) | Q(incident_status__icontains=kw))
+				if tool_input.get('state'): qs = qs.filter(state=tool_input['state'].upper())
+				if tool_input.get('property_name'): qs = qs.filter(property_name__icontains=tool_input['property_name'])
+				if tool_input.get('issue_type'): qs = qs.filter(critical_issue_type__icontains=tool_input['issue_type'])
+				if tool_input.get('pending_only'): qs = qs.filter(is_resolved=False)
+				if tool_input.get('critical_only'): qs = qs.filter(is_critical_final=True)
+				if tool_input.get('min_days_open'):
+					from datetime import timedelta
+					cutoff = today - timedelta(days=tool_input['min_days_open'])
+					qs = qs.filter(incident_datetime__date__lte=cutoff, is_resolved=False)
+
+				sort = tool_input.get('sort_by', 'oldest')
+				if sort == 'newest': qs = qs.order_by('-incident_datetime')
+				elif sort == 'days_open': qs = qs.order_by('incident_datetime')
+				else: qs = qs.order_by('incident_datetime')
+
+				limit = min(int(tool_input.get('limit') or 10), 20)
+				results = []
+				for inc in qs[:limit]:
+					days = (today - inc.incident_datetime.date()).days if inc.incident_datetime else None
+					results.append({
+						'property_name': inc.property_name, 'state': inc.state,
+						'regional_manager': inc.portfolio, 'issue_type': inc.critical_issue_type,
+						'incident_date': inc.incident_datetime.strftime('%m/%d/%Y') if inc.incident_datetime else None,
+						'days_open': days, 'status': inc.incident_status,
+						'is_critical': inc.is_critical_final, 'is_resolved': inc.is_resolved,
+						'date_resolved': inc.date_resolved.strftime('%m/%d/%Y') if inc.date_resolved else None,
+						'description': (inc.description or '')[:200],
+					})
+				return {'total_matching': qs.count(), 'incidents': results}
+
+			else:
+				return {'error': f'Unknown tool: {tool_name}'}
+
+		except Exception as _te:
+			import traceback as _tb
+			print(f'ai_agent_incidents tool error ({tool_name}):', _tb.format_exc())
+			return {'error': str(_te)}
+
+	system_prompt = (
+		"You are Olympus AI Agent on the Critical Incident Reporting page. "
+		"You have tools to query the critical incident database. Use them to answer questions.\n\n"
+		"IMPORTANT: You can ONLY answer questions about critical incidents. "
+		"Do NOT answer questions about portfolio financials, occupancy, revenue, demographics, or other topics. "
+		"If asked about non-incident topics, politely redirect the user to the main dashboard.\n\n"
+		"TOOLS AVAILABLE:\n"
+		"- get_incident_summary: overall counts, avg days open, avg resolution time\n"
+		"- get_incidents_by_state(state?): state-level breakdown\n"
+		"- get_incidents_by_property(state?, issue_type?, pending_only?, limit?): property-level breakdown\n"
+		"- get_incidents_by_manager(manager?): regional manager breakdown\n"
+		"- search_incidents(keyword?, state?, property_name?, issue_type?, pending_only?, critical_only?, min_days_open?, sort_by?, limit?): search individual incidents\n\n"
+		"INSTRUCTIONS:\n"
+		"- Call tools as needed to answer the question. You may call multiple tools.\n"
+		"- NEVER invent numbers. Only report what tools return.\n"
+		"- Be concise but thorough.\n"
+		f"- Active filters: {filters_dict}\n"
+	)
+
+	try:
+		client = _anthropic.Anthropic(api_key=api_key)
+		messages = [{'role': 'user', 'content': user_message}]
+		MAX_ITERATIONS = 6
+
+		for _ in range(MAX_ITERATIONS):
+			response = client.messages.create(
+				model='claude-sonnet-4-20250514',
+				max_tokens=2048,
+				system=system_prompt,
+				tools=tools,
+				messages=messages,
+			)
+			if response.stop_reason == 'end_turn':
+				reply = next((block.text for block in response.content if hasattr(block, 'text')), 'No response generated.')
+				return JsonResponse({'reply': reply})
+
+			if response.stop_reason == 'tool_use':
+				messages.append({'role': 'assistant', 'content': response.content})
+				tool_results = []
+				for block in response.content:
+					if block.type == 'tool_use':
+						result = _execute_incident_tool(block.name, block.input)
+						tool_results.append({
+							'type': 'tool_result',
+							'tool_use_id': block.id,
+							'content': json.dumps(result),
+						})
+				messages.append({'role': 'user', 'content': tool_results})
+				continue
+			break
+
+		reply = next((block.text for block in response.content if hasattr(block, 'text')), 'Agent reached maximum steps.')
+		return JsonResponse({'reply': reply})
+	except Exception as e:
+		return JsonResponse({'reply': f'Error communicating with AI: {e}'})
+
+
 @login_required
 def ai_agent(request):
 	"""Agentic AI endpoint — Claude uses tool_use to autonomously query live portfolio data."""
@@ -18897,6 +19285,10 @@ def ai_agent(request):
 
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
+
+	# ── INCIDENTS PAGE: use incident-specific agent tools ──
+	if page == 'incidents':
+		return _ai_agent_incidents(request, user_message, filters_dict, api_key)
 
 	# ── Tool definitions ───────────────────────────────────────────────────────
 	tools = [
@@ -20529,3 +20921,273 @@ def data_verification_delinquency_months_api(request):
             'trace': traceback.format_exc(),
         }, status=500)
 
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Critical Incident Reporting
+# ──────────────────────────────────────────────────────────────────────
+
+@login_required
+def critical_incidents(request):
+    """Critical Incident Reporting page with Pending/Completed toggle and file upload."""
+    import re as _re
+    from datetime import date as _date
+    from django.db.models import Count, Q, Min, Avg
+    from django.db.models.functions import Coalesce
+    from .models import CriticalIncident
+
+    context = {}
+
+    # ── Handle file upload ──
+    upload_message = ''
+    if request.method == 'POST' and request.FILES.get('incident_file'):
+        upload_message = _handle_incident_upload(request)
+
+    # ── View toggle: pending (default) or completed ──
+    view_mode = request.GET.get('view', 'pending')
+    if view_mode not in ('pending', 'completed'):
+        view_mode = 'pending'
+
+    # ── Base queryset ──
+    if view_mode == 'pending':
+        qs = CriticalIncident.objects.filter(is_resolved=False)
+    else:
+        qs = CriticalIncident.objects.filter(is_resolved=True)
+
+    # ── Filters ──
+    state_filter = request.GET.get('state', '')
+    property_filter = request.GET.get('property', '')
+    rm_filter = request.GET.get('rm', '')
+    issue_filter = request.GET.get('issue_type', '')
+    critical_only = request.GET.get('critical', '') == '1'
+    search_q = request.GET.get('q', '').strip()
+
+    if state_filter:
+        qs = qs.filter(state=state_filter)
+    if property_filter:
+        qs = qs.filter(property_name=property_filter)
+    if rm_filter:
+        qs = qs.filter(portfolio=rm_filter)
+    if issue_filter:
+        qs = qs.filter(critical_issue_type=issue_filter)
+    if critical_only:
+        qs = qs.filter(is_critical_final=True)
+    if search_q:
+        qs = qs.filter(
+            Q(description__icontains=search_q) |
+            Q(property_name__icontains=search_q) |
+            Q(portfolio__icontains=search_q) |
+            Q(incident_status__icontains=search_q)
+        )
+
+    # ── Summary cards ──
+    total_count = qs.count()
+    critical_count = qs.filter(is_critical_final=True).count()
+    properties_affected = qs.values('property_name').distinct().count()
+
+    if view_mode == 'pending':
+        # Calculate avg days open for pending
+        today = _date.today()
+        pending_incidents = list(qs.filter(incident_datetime__isnull=False).values_list('incident_datetime', flat=True))
+        if pending_incidents:
+            avg_days = sum((today - dt.date()).days for dt in pending_incidents) / len(pending_incidents)
+        else:
+            avg_days = 0
+    else:
+        # Calculate avg resolution time for completed
+        completed_with_dates = qs.filter(
+            incident_datetime__isnull=False,
+            date_resolved__isnull=False,
+        )
+        if completed_with_dates.exists():
+            resolution_days = []
+            for inc in completed_with_dates.values_list('incident_datetime', 'date_resolved'):
+                delta = (inc[1] - inc[0].date()).days
+                if 0 <= delta <= 3650:
+                    resolution_days.append(delta)
+            avg_days = sum(resolution_days) / len(resolution_days) if resolution_days else 0
+        else:
+            avg_days = 0
+
+    # ── State summary table ──
+    state_summary = (
+        qs.values('state')
+        .annotate(
+            total=Count('id'),
+            critical=Count('id', filter=Q(is_critical_final=True)),
+        )
+        .order_by('-total')
+    )
+
+    # ── Incident detail list ──
+    if view_mode == 'pending':
+        incidents = qs.order_by('incident_datetime')  # oldest first
+    else:
+        incidents = qs.order_by('-date_resolved')  # newest resolved first
+
+    # ── Filter options ──
+    all_incidents = CriticalIncident.objects.all()
+    states = sorted(set(all_incidents.exclude(state='').values_list('state', flat=True)))
+    properties = sorted(set(all_incidents.exclude(property_name='').values_list('property_name', flat=True)))
+    rms = sorted(set(all_incidents.exclude(portfolio='').values_list('portfolio', flat=True)))
+    issue_types = sorted(set(all_incidents.exclude(critical_issue_type='').values_list('critical_issue_type', flat=True)))
+
+    # ── Last import info ──
+    last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
+
+    # ── Status breakdown for pending ──
+    status_breakdown = []
+    if view_mode == 'pending':
+        status_breakdown = list(
+            qs.exclude(incident_status='').values('incident_status')
+            .annotate(count=Count('id'))
+            .order_by('-count')
+        )
+
+    # ── Map data: incidents grouped by property with address ──
+    import json as _json
+    map_props = list(
+        qs.exclude(property_address='').values('property_name', 'property_address', 'state')
+        .annotate(
+            total=Count('id'),
+            critical=Count('id', filter=Q(is_critical_final=True)),
+        )
+        .order_by('-total')
+    )
+    map_data_json = _json.dumps([
+        {
+            'name': p['property_name'],
+            'address': p['property_address'],
+            'state': p['state'],
+            'total': p['total'],
+            'critical': p['critical'],
+        }
+        for p in map_props
+    ])
+
+    context.update({
+        'view_mode': view_mode,
+        'incidents': incidents,
+        'total_count': total_count,
+        'critical_count': critical_count,
+        'properties_affected': properties_affected,
+        'avg_days': round(avg_days, 1),
+        'state_summary': state_summary,
+        'states': states,
+        'properties': properties,
+        'rms': rms,
+        'issue_types': issue_types,
+        'state_filter': state_filter,
+        'property_filter': property_filter,
+        'rm_filter': rm_filter,
+        'issue_filter': issue_filter,
+        'critical_only': critical_only,
+        'search_q': search_q,
+        'last_import': last_import,
+        'upload_message': upload_message,
+        'status_breakdown': status_breakdown,
+        'total_all': CriticalIncident.objects.count(),
+        'pending_all': CriticalIncident.objects.filter(is_resolved=False).count(),
+        'completed_all': CriticalIncident.objects.filter(is_resolved=True).count(),
+        'map_data_json': map_data_json,
+    })
+
+    context = _apply_sso_context(context, request)
+    return render(request, 'dashboard/critical_incidents.html', context)
+
+
+def _handle_incident_upload(request):
+    """Process uploaded Leonardo Excel file and import incidents."""
+    import tempfile
+    import os
+    from dashboard.management.commands.import_incidents import (
+        COLUMN_MAP, parse_datetime_str, parse_date_str, clean_text, parse_state,
+    )
+    from .models import CriticalIncident
+    from datetime import date as _date
+    import openpyxl
+
+    uploaded = request.FILES['incident_file']
+    if not uploaded.name.endswith(('.xlsx', '.xls')):
+        return 'error:Please upload an Excel file (.xlsx)'
+
+    # Save to temp file
+    suffix = os.path.splitext(uploaded.name)[1]
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        for chunk in uploaded.chunks():
+            tmp.write(chunk)
+        tmp_path = tmp.name
+
+    try:
+        wb = openpyxl.load_workbook(tmp_path, read_only=True, data_only=True)
+        ws = wb.worksheets[0]
+
+        # Auto-detect header row: find row with "Portfolio" in column A
+        header_row = 8  # default for Leonardo
+        for r in range(1, 15):
+            val = ws.cell(r, 1).value
+            if val and str(val).strip().lower() == 'portfolio':
+                header_row = r
+                break
+
+        data_start = header_row + 1
+        batch_id = _date.today().isoformat()
+        created = 0
+        updated = 0
+        skipped = 0
+
+        for row in ws.iter_rows(min_row=data_start, max_col=25, values_only=True):
+            if not row or not any(row):
+                skipped += 1
+                continue
+
+            fields = {}
+            for col_idx, field_name in COLUMN_MAP.items():
+                val = row[col_idx - 1] if col_idx <= len(row) else None
+                if field_name in ('incident_datetime', 'reported_datetime'):
+                    fields[field_name] = parse_datetime_str(val)
+                elif field_name == 'date_resolved':
+                    fields[field_name] = parse_date_str(val)
+                else:
+                    fields[field_name] = clean_text(val)
+
+            if not fields.get('property_name') or not fields.get('incident_datetime'):
+                skipped += 1
+                continue
+
+            fields['is_resolved'] = fields['date_resolved'] is not None
+            fields['state'] = parse_state(fields.get('property_address', ''))
+            fields['combined_details'] = '; '.join(filter(None, [
+                fields.get('description', ''),
+                fields.get('other_services', ''),
+                fields.get('resolution_details', ''),
+            ]))
+            fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'
+            fields['import_batch'] = batch_id
+
+            lookup = {
+                'property_address': fields['property_address'],
+                'incident_datetime': fields['incident_datetime'],
+                'description': fields['description'],
+            }
+            update_fields = {k: v for k, v in fields.items()
+                             if k not in ('property_address', 'incident_datetime', 'description')}
+
+            obj, was_created = CriticalIncident.objects.update_or_create(
+                defaults=update_fields, **lookup,
+            )
+            if was_created:
+                created += 1
+            else:
+                updated += 1
+
+        wb.close()
+        return f'success:Import complete: {created} new, {updated} updated, {skipped} skipped'
+
+    except Exception as e:
+        return f'error:Import failed: {str(e)}'
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
