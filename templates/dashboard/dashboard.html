@@ -449,7 +449,7 @@ select[multiple] option:checked {
     max-width: none;
     margin: 0;
     min-height: 100px;
-    padding: 12px 16px 0 16px;
+    padding: 12px 16px 0 0;
     display: flex;
     align-items: flex-start;
     justify-content: flex-start; /* keep content left-aligned */
@@ -610,7 +610,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 
 
 /* ── Main div — becomes a column so header sits above KPI grid ── */
-.main { flex-direction:column !important; align-items:stretch !important; padding-top:0 !important; }
+.main { flex-direction:column !important; align-items:stretch !important; padding-top:64px !important; }
 
 /* ── KPI sidebar → 6-column fixed grid ── */
 .sidebar {

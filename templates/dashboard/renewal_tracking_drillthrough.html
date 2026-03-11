@@ -272,45 +272,82 @@
             {% if kpi_yoy.rent_pct > 0 %}+{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct == 0 %}&mdash;{% else %}{{ kpi_yoy.rent_pct }}pp{% endif %}
           </span>
         </div>
+        <span title="pp = percentage points. Shows how much the rate changed vs. the same period last year. Example: -6.2pp means the rate is 6.2 percentage points lower than last year." style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid #CBD5E1;color:#94A3B8;font-size:9px;font-weight:700;cursor:help;font-style:italic;font-family:Georgia,serif;flex-shrink:0;">i</span>
       </div>
       {% endif %}
-    </div>
-  </div>
-
-  <!-- Current Period Mini Chart -->
-  <div style="flex:1 1 320px;border:1px solid #1D1B18;display:flex;flex-direction:column;">
-    <div style="padding:10px 14px 0;font-size:12px;color:#6D6A63;font-weight:600;text-align:center;">
-      Renewals &middot; {% if expiry_start_display and expiry_end_display %}{{ expiry_start_display }} &ndash; {{ expiry_end_display }}{% endif %}
-    </div>
-    <div style="flex:1;padding:4px 10px 10px;min-height:200px;">
-      <canvas id="chartCurrentPeriod"></canvas>
     </div>
   </div>
 </div>
 {% endblock %}
 
 {% block charts_section %}
-<!-- Renewals Chart — Chunked Trend / Forecast -->
-<div style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
+{% if monthly_breakdowns %}
+<!-- Per-Month Expiration Breakdown Tables -->
+<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:16px;">
+  {% for mb in monthly_breakdowns %}
+  <div class="ren-dec-box" style="flex:0 0 auto;min-width:260px;">
+    <div class="ren-dec-box-header">
+      {{ mb.label }} <span>{{ mb.total }}</span>
+    </div>
+    <div class="ren-dec-box-body">
+      {% for d in mb.breakdown %}
+      <div class="ren-dec-box-row">
+        <span class="lbl">{{ d.label }}</span>
+        <span class="cnt">{{ d.count }}</span>
+        <span class="pct">{{ d.pct }}%</span>
+      </div>
+      {% endfor %}
+      <div class="ren-dec-box-total">
+        <span class="lbl">Total</span>
+        <span class="cnt">{{ mb.total }}</span>
+        <span class="pct">100%</span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Renewals Chart — Monthly Trend / Forecast -->
+<div id="renewalsChartCard" style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
   <div style="padding:14px 18px 0;display:flex;align-items:center;justify-content:space-between;">
-    <div style="display:flex;align-items:baseline;gap:8px;">
+    <div style="display:flex;align-items:center;gap:10px;">
       <div style="font-family:'DM Sans',system-ui,sans-serif;font-size:18px;font-weight:700;color:#1D1B18;">Renewals</div>
       <div id="chartPeriodLabel" style="font-size:12px;color:#6D6A63;"></div>
+      <button id="btnCollapseRenewals" onclick="toggleRenewalsChart()" style="background:none;border:none;cursor:pointer;padding:2px 6px;display:flex;align-items:center;" aria-expanded="true" aria-label="Collapse chart">
+        <svg id="renewalsChevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6D6A63" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
     </div>
-    <div style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
+    <div id="renewalsTrendBtns" style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
       <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#273B56;color:#fff;">Trend</button>
       <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#6D6A63;">Forecast</button>
     </div>
   </div>
-  <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:340px;">
-    <canvas id="chartRenewals"></canvas>
+  <div id="renewalsCollapsible">
+    <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:480px;">
+      <canvas id="chartRenewals"></canvas>
+    </div>
+    <div id="chartHoverPanel" style="display:none;"></div>
   </div>
-  <div id="chartHoverPanel" style="padding:0 18px 14px;font-size:12px;color:#334155;min-height:24px;"></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <script>
 Chart.register(ChartDataLabels);
+
+function toggleRenewalsChart(){
+  var body = document.getElementById('renewalsCollapsible');
+  var chevron = document.getElementById('renewalsChevron');
+  var btn = document.getElementById('btnCollapseRenewals');
+  var trendBtns = document.getElementById('renewalsTrendBtns');
+  var expanded = btn.getAttribute('aria-expanded') === 'true';
+  expanded = !expanded;
+  btn.setAttribute('aria-expanded', String(expanded));
+  body.style.display = expanded ? '' : 'none';
+  trendBtns.style.display = expanded ? 'flex' : 'none';
+  chevron.style.transform = expanded ? 'rotate(180deg)' : '';
+}
+
 var _renewalsChart = null;
 var _trendData = {};
 var _forecastData = {};
@@ -319,10 +356,20 @@ try { _forecastData = JSON.parse('{{ chart_forecast_json|escapejs }}'); } catch(
 var _trendLabel = '{{ chart_trend_period_label|escapejs }}';
 var _forecastLabel = '{{ chart_forecast_period_label|escapejs }}';
 
+var _hoveredIndex = -1;
+
 var _chartOpts = {
   responsive:true,
   maintainAspectRatio:false,
+  interaction:{ mode:'index', intersect:false },
   layout:{ padding:{ top:18, bottom:4, left:4, right:4 } },
+  onHover: function(event, elements, chart){
+    var newIdx = elements.length > 0 ? elements[0].index : -1;
+    if(newIdx !== _hoveredIndex){
+      _hoveredIndex = newIdx;
+      chart.update('none');
+    }
+  },
   plugins:{
     title:{ display:false },
     legend:{
@@ -330,16 +377,16 @@ var _chartOpts = {
       labels:{ usePointStyle:true, pointStyle:'circle', boxWidth:7, boxHeight:7, padding:10, font:{ size:10 } }
     },
     datalabels:{
-      display: true,
+      display: function(ctx){ return ctx.dataIndex === _hoveredIndex; },
       anchor:'end', align:'top', offset:2,
       font:{ size:9, weight:'600' },
       color: function(ctx){
         var dsLabel = ctx.dataset.label || '';
-        if(dsLabel === 'Rent Renewal Increase $') return '#EC4899';
-        if(dsLabel === 'Rent Renewal Increase %') return '#16A34A';
-        if(dsLabel === 'Renewal Conversion %') return '#D97706';
-        if(dsLabel === 'Renewed') return '#6366F1';
-        return '#1E40AF';
+        if(dsLabel === 'Rent Renewal Increase $') return '#BE185D';
+        if(dsLabel === 'Rent Renewal Increase %') return '#15803D';
+        if(dsLabel === 'Renewal Conversion %') return '#B45309';
+        if(dsLabel === 'Renewed') return '#1D4ED8';
+        return '#273B56';
       },
       formatter: function(value, ctx){
         if(value === null || value === undefined) return '';
@@ -350,20 +397,33 @@ var _chartOpts = {
       }
     },
     tooltip:{
-      enabled: false,
-      external: function(context){
-        var panel = document.getElementById('chartHoverPanel');
-        if(!panel) return;
-        var tooltip = context.tooltip;
-        if(tooltip.opacity === 0){ panel.innerHTML = ''; return; }
-        var label = tooltip.title && tooltip.title[0] ? tooltip.title[0] : '';
-        var lines = [];
-        if(tooltip.body){
-          tooltip.body.forEach(function(b){ if(b.lines) lines = lines.concat(b.lines); });
+      enabled: true,
+      mode: 'index',
+      intersect: false,
+      backgroundColor: '#1D1B18',
+      titleColor: '#fff',
+      titleFont: { size:13, weight:'700' },
+      bodyColor: '#E2E0DB',
+      bodyFont: { size:12 },
+      bodySpacing: 6,
+      padding: { top:10, bottom:10, left:14, right:14 },
+      cornerRadius: 8,
+      displayColors: true,
+      boxWidth: 10,
+      boxHeight: 10,
+      boxPadding: 4,
+      callbacks:{
+        label: function(ctx){
+          var dsLabel = ctx.dataset.label || '';
+          var val = ctx.parsed.y;
+          if(val === null || val === undefined) return null;
+          if(dsLabel === 'Expirations') return '  Expirations: ' + val.toLocaleString();
+          if(dsLabel === 'Renewed') return '  Renewed: ' + val.toLocaleString();
+          if(dsLabel === 'Renewal Conversion %') return '  Conversion: ' + val + '%  (renewed \u00F7 expirations)';
+          if(dsLabel === 'Rent Renewal Increase %') return '  Rent Increase: ' + val + '%  (avg % change)';
+          if(dsLabel === 'Rent Renewal Increase $') return '  Rent Increase: $' + Math.round(val).toLocaleString() + '  (avg $ per unit)';
+          return '  ' + dsLabel + ': ' + val;
         }
-        var html = '<strong style="color:#1D1B18;font-size:13px;">' + label + '</strong>';
-        lines.forEach(function(line){ html += '<div style="padding:1px 0;">' + line + '</div>'; });
-        panel.innerHTML = html;
       }
     }
   },
@@ -407,6 +467,12 @@ function renderRenewalsChart(data){
   }
   var ctx = document.getElementById('chartRenewals');
   _renewalsChart = new Chart(ctx, { type:'bar', data: data, options: _chartOpts });
+  ctx.addEventListener('mouseleave', function(){
+    _hoveredIndex = -1;
+    if(_renewalsChart){ _renewalsChart.update('none'); }
+    var panel = document.getElementById('chartHoverPanel');
+    if(panel) panel.innerHTML = '';
+  });
 }
 
 function switchChartMode(mode){
@@ -428,63 +494,6 @@ function switchChartMode(mode){
 
 // Initial render
 switchChartMode('trend');
-
-// ── Mini chart: current period (first chunk of forecast) ──
-(function(){
-  var fc = _forecastData;
-  if(!fc || !fc.labels || fc.labels.length === 0) return;
-  var miniData = {
-    labels: [fc.labels[0]],
-    datasets: fc.datasets.map(function(ds){
-      return {
-        label: ds.label, type: ds.type,
-        data: [ds.data[0]],
-        backgroundColor: ds.backgroundColor,
-        borderColor: ds.borderColor,
-        borderWidth: ds.borderWidth || 0,
-        yAxisID: ds.yAxisID
-      };
-    })
-  };
-  var ctx = document.getElementById('chartCurrentPeriod');
-  if(!ctx) return;
-  new Chart(ctx, {
-    type:'bar', data: miniData,
-    options:{
-      responsive:true, maintainAspectRatio:false,
-      layout:{ padding:{ top:18, bottom:0, left:0, right:0 } },
-      plugins:{
-        legend:{ display:false },
-        datalabels:{
-          display:true, anchor:'end', align:'top', offset:2,
-          font:{ size:9, weight:'600' },
-          color: function(c){
-            var l = c.dataset.label||'';
-            if(l==='Rent Renewal Increase $') return '#EC4899';
-            if(l==='Rent Renewal Increase %') return '#16A34A';
-            if(l==='Renewal Conversion %') return '#D97706';
-            if(l==='Renewed') return '#6366F1';
-            return '#1E40AF';
-          },
-          formatter: function(v, c){
-            if(v===null||v===undefined) return '';
-            var l = c.dataset.label||'';
-            if(l==='Rent Renewal Increase $') return '$'+Math.round(v).toLocaleString();
-            if(l.indexOf('%')>=0) return v+'%';
-            return v.toLocaleString();
-          }
-        },
-        tooltip:{ enabled:false }
-      },
-      scales:{
-        x:{ display:false },
-        y:{ type:'linear', position:'left', beginAtZero:true, grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:9}} },
-        y1:{ type:'linear', position:'right', grid:{drawOnChartArea:false}, ticks:{font:{size:9}, callback:function(v){return v+'%';}} },
-        y2:{ type:'linear', position:'right', display:false, beginAtZero:true }
-      }
-    }
-  });
-})();
 </script>
 {% endblock %}
 
