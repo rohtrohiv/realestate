@@ -11,13 +11,18 @@ DB Trade Out % is decimal fraction (e.g. 0.049 = 4.9%) -- multiply by 100
 import csv
 import os
 import re
+import sys
 from collections import defaultdict
 from datetime import date
 
 from django.db import connection
 
 
-CSV_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'LeaseTradeOut', 'LeaseTradeoutReport.csv')
+CSV_PATH = (
+    r'Z:\Reports\PowerBIReportsFile\Reports\LeaseTradeOut\LeaseTradeoutReport.csv'
+    if sys.platform == 'win32'
+    else '/media/azure-report-storage/Reports/PowerBIReportsFile/Reports/LeaseTradeOut/LeaseTradeoutReport.csv'
+)
 DATE_PATTERN = re.compile(r'(\d{1,2})/(\d{1,2})/(\d{2,4})')
 
 

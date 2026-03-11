@@ -21028,14 +21028,14 @@ def data_verification_page(request):
 def data_verification_occupancy_api(request):
     """API: compare occupancy from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_occupancy, _list_report_files, _extract_as_of_date_occupancy
+    from dashboard.report_verifier import verify_occupancy, _list_report_files, _extract_as_of_date_occupancy, _get_report_dir
 
     try:
         results, db_snap_date = verify_occupancy()
         # Extract As of Date from first available report
         as_of_date = None
         try:
-            rf = _list_report_files()
+            rf = _list_report_files(report_dir=_get_report_dir())
             for key, rpts in rf.items():
                 if 'All Units - Excel' in rpts:
                     as_of_date = _extract_as_of_date_occupancy(rpts['All Units - Excel'])
@@ -21071,13 +21071,13 @@ def data_verification_occupancy_api(request):
 def data_verification_exposure_api(request):
     """API: compare exposure from report files vs DB."""
     import traceback
-    from dashboard.report_verifier import verify_exposure, _list_report_files, _extract_as_of_date_availability
+    from dashboard.report_verifier import verify_exposure, _list_report_files, _extract_as_of_date_availability, _get_report_dir
 
     try:
         results = verify_exposure()
         as_of_date = None
         try:
-            rf = _list_report_files()
+            rf = _list_report_files(report_dir=_get_report_dir())
             for key, rpts in rf.items():
                 if 'Availability' in rpts:
                     as_of_date = _extract_as_of_date_availability(rpts['Availability'])

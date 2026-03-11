@@ -11,6 +11,8 @@ Note: DB average_turn_time actually stores avg make ready days (not turnover day
 """
 import os
 import re
+import sys
+import time
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -18,7 +20,11 @@ import xlrd
 from django.db import connection
 
 
-REPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+REPORT_DIR = (
+    r'Z:\BI_Reports\Home Office Groups - BI Reports'
+    if sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/Home Office Groups - BI Reports'
+)
 DATE_PATTERN = re.compile(r'(\d{1,2})/(\d{1,2})/(\d{4})')
 
 
@@ -32,7 +38,15 @@ def extract_turnover_file_date(filepath):
         return None
 
 
+_TT_CACHE = {}
+_TT_CACHE_TTL = 300  # 5 minutes
+
+
 def _list_turnover_files():
+    now = time.time()
+    cached = _TT_CACHE.get(REPORT_DIR)
+    if cached and now - cached[0] < _TT_CACHE_TTL:
+        return cached[1]
     props = {}
     for f in os.listdir(REPORT_DIR):
         m = re.match(
@@ -41,6 +55,7 @@ def _list_turnover_files():
         if m:
             oid, pname = m.groups()
             props[(oid, pname)] = os.path.join(REPORT_DIR, f)
+    _TT_CACHE[REPORT_DIR] = (time.time(), props)
     return props
 
 
@@ -166,6 +181,7 @@ def _match_property(file_prop_name, db_names):
 
 def verify_turn_time_monthly():
     """Compare monthly turn time from report files vs DB."""
+    from concurrent.futures import ThreadPoolExecutor
     report_files = _list_turnover_files()
     db_data = get_db_turn_time_monthly()
     db_names = set(db_data.keys())
@@ -180,9 +196,21 @@ def verify_turn_time_monthly():
     cutoff = date(cutoff.year - 1, cutoff.month, 1)
     cutoff_key = cutoff.strftime('%Y-%m')
 
+    items = sorted(report_files.items(), key=lambda x: x[0])
+
+    def _parse_tt(item):
+        (oid, pname), filepath = item
+        return oid, pname, parse_turn_time_monthly(filepath)
+
+    parsed = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for oid, pname, file_monthly in executor.map(_parse_tt, items):
+            if file_monthly:
+                parsed[(oid, pname)] = file_monthly
+
     results = []
-    for (oid, pname), filepath in sorted(report_files.items(), key=lambda x: x[0]):
-        file_monthly = parse_turn_time_monthly(filepath)
+    for (oid, pname), _ in items:
+        file_monthly = parsed.get((oid, pname))
         if not file_monthly:
             continue
 
