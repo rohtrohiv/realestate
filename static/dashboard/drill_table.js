@@ -14,11 +14,10 @@
     }
 
     init(){
-      // Always attach column toggle/reorder/resize/sticky (even if table is empty)
+      // Always attach column toggle/reorder/resize (even if table is empty)
       this._attachColumnToggle();
       this._attachColumnReorder();
       this._attachColumnResize();
-      this._attachStickyHeader();
 
       if(!this.table || !this.tbody || !this.tbody.rows.length){
         return;
@@ -405,7 +404,6 @@
       headers.forEach(th => {
         const handle = document.createElement('span');
         handle.className = 'col-resize-handle';
-        th.style.position = 'relative';
         th.appendChild(handle);
 
         let startX, startW;
@@ -464,72 +462,6 @@
       } catch(e){ return null; }
     }
 
-    /* ── Sticky Header (JS-based) ── */
-    _attachStickyHeader(){
-      if(!this.table){ return; }
-      const thead = this.table.querySelector('thead');
-      if(!thead){ return; }
-
-      // Compute sticky top: below topbar + floating buttons (Filters / AI)
-      const cssTopbar = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 80;
-      // The floating filter button sits at topbar + 16px and is ~42px tall
-      const topbarH = cssTopbar + 16 + 42 + 8; // topbar + gap + button + padding
-      const scrollContainer = this.table.closest('.table-scroll');
-
-      let clone = null;
-
-      const sync = () => {
-        const scrollRect = scrollContainer ? scrollContainer.getBoundingClientRect() : this.table.getBoundingClientRect();
-        const theadRect = thead.getBoundingClientRect();
-        const tableRect = this.table.getBoundingClientRect();
-
-        // Show clone when original thead scrolls above the topbar
-        const needsClone = theadRect.top < topbarH && tableRect.bottom > topbarH + theadRect.height;
-
-        if(needsClone && !clone){
-          clone = thead.cloneNode(true);
-          clone.classList.add('js-sticky-clone');
-          // Match column widths
-          const origThs = thead.querySelectorAll('th');
-          const cloneThs = clone.querySelectorAll('th');
-          origThs.forEach((th, i) => {
-            if(cloneThs[i]){
-              cloneThs[i].style.width = th.offsetWidth + 'px';
-              cloneThs[i].style.minWidth = th.offsetWidth + 'px';
-              cloneThs[i].style.maxWidth = th.offsetWidth + 'px';
-            }
-          });
-          // Style the clone table wrapper
-          const wrapper = document.createElement('table');
-          wrapper.className = this.table.className;
-          wrapper.style.cssText = 'position:fixed;top:' + topbarH + 'px;z-index:40;table-layout:fixed;border-collapse:separate;border-spacing:0;box-shadow:0 2px 8px rgba(0,0,0,.1);';
-          wrapper.style.left = scrollRect.left + 'px';
-          wrapper.style.width = scrollContainer ? scrollContainer.clientWidth + 'px' : tableRect.width + 'px';
-          wrapper.appendChild(clone);
-          document.body.appendChild(wrapper);
-          this._stickyWrapper = wrapper;
-        } else if(needsClone && clone){
-          // Update horizontal position (in case of horizontal scroll)
-          this._stickyWrapper.style.left = scrollRect.left + 'px';
-          this._stickyWrapper.style.width = scrollContainer ? scrollContainer.clientWidth + 'px' : tableRect.width + 'px';
-          // Sync scroll position
-          if(scrollContainer){
-            this._stickyWrapper.style.transform = 'translateX(-' + scrollContainer.scrollLeft + 'px)';
-            this._stickyWrapper.style.clip = 'rect(0, ' + scrollContainer.clientWidth + 'px, auto, 0)';
-          }
-        } else if(!needsClone && clone){
-          this._stickyWrapper.remove();
-          clone = null;
-          this._stickyWrapper = null;
-        }
-      };
-
-      window.addEventListener('scroll', sync, { passive: true });
-      if(scrollContainer){
-        scrollContainer.addEventListener('scroll', sync, { passive: true });
-      }
-      window.addEventListener('resize', sync, { passive: true });
-    }
   }
 
   function initDrillTables(){

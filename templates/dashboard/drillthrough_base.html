@@ -375,14 +375,21 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
 .table-scroll th {
   background:#FDFCFA; color:#6D6A63; text-align:center;
   padding:11px 16px; font-size:11px; text-transform:uppercase;
-  letter-spacing:.06em; border-bottom:1px solid #ECEAE5;
-  white-space:nowrap;
+  letter-spacing:.06em; border-bottom:2px solid #ECEAE5;
+  white-space:nowrap; position:sticky; top:0; z-index:10;
 }
 .table-scroll th:first-child { text-align:left; }
 .table-scroll td { padding:11px 16px; border-bottom:1px solid #F1F5F9; color:#1D1B18; white-space:nowrap; text-align:center; }
 .table-scroll td:first-child { text-align:left; }
-/* JS sticky clone */
-.js-sticky-clone th { background:#FDFCFA; }
+/* Table collapse toggle */
+.table-collapse-btn {
+  display:inline-flex; align-items:center; gap:5px;
+  background:#fff; color:#334155; padding:8px 14px;
+  border:1px solid #ECEAE5; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; transition:border-color .15s, background .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.table-collapse-btn:hover { background:#FDFCFA; border-color:#CBD5E1; }
 .table-scroll tr:last-child td { border-bottom:none; }
 .table-scroll tbody tr { transition:background .1s; }
 .table-scroll tbody tr:hover td { background:#F0FDF9; }
@@ -547,7 +554,7 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{% static 'dashboard/drill_table.js' %}?v=5"></script>
+<script src="{% static 'dashboard/drill_table.js' %}?v=6"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
 
