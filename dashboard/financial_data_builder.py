@@ -1,0 +1,1051 @@
+"""
+Build the financial reporting data object (D) from database tables.
+
+Sources:
+  - IncomeStatementActual  : trailing 12-month per-property actuals
+  - BudgetLineItem         : per-property monthly budget (current year)
+  - IncomeStatementSummary : per-property YoY annual totals + YTD comparison
+  - OlympusLeaseTrendAnalysis : property metadata (units, occupancy, investor)
+
+Output format matches the React SPA's `const D = {...}` structure used in
+templates/dashboard/financial_reporting.html.
+"""
+
+import re
+import calendar
+from collections import defaultdict, OrderedDict
+from datetime import date
+from decimal import Decimal
+
+from django.db.models import Sum, Max, Min, F, Q
+
+from dashboard.models import (
+    IncomeStatementActual,
+    BudgetLineItem,
+    IncomeStatementSummary,
+    OlympusLeaseTrendAnalysis,
+)
+
+
+# ── Account-code → KPI key mapping ────────────────────────────────────────
+_SUMMARY_KPI_MAP = {
+    'TOTAL_OPERATING_REVENUE':          'rev',
+    'TOTAL_OPERATING_EXPENSE':          'opex',
+    'NET_OPERATING_INCOME':             'noi',
+    'NET_INCOME':                       'ni',
+    'ADJUSTED_NET_CASH_FLOW':           'ancf',
+    'TOTAL_OPERATING_CASH_FLOW':        'ocf',
+    'TOTAL_INTEREST_EXPENSE':           'interest',
+    'TOTAL_CAPITAL_EXPENDITURES':       'capex',
+    'GROSS_INCOME':                     'gross',
+    'TOTAL_ADJUSTMENT':                 'adj',
+    'TOTAL_RENTAL_INCOME':              'rental',
+    'TOTAL_OTHER_INCOME':               'other',
+    'TOTAL_RETAIL_AND_COMMERCIAL_IN':   'comm',
+    'TOTAL_PAYROLL_&_BENEFITS':         'payroll',
+    'TOTAL_GENERAL_&_ADMINISTRATIVE':   'ga',
+    'TOTAL_MANAGEMENT_FEE':             'mgmt',
+    'TOTAL_MARKETING':                  'marketing',
+    'TOTAL_CONTRACT_SERVICES':          'contract',
+    'TOTAL_REPAIR_&_MAINTENANCE':       'rm',
+    'TOTAL_TURNOVER_EXPENSE':           'turnover',
+    'TOTAL_UTILITY_EXPENSE':            'utilities',
+    'TOTAL_INSURANCE_&_TAXES':          'instax',
+    'TOTAL_PARTNERSHIP_&_OTHER_EXPE':   'partnership',
+}
+
+# Expense subcategory → short label for exp_cats / exp_mo
+_EXP_SHORT = {
+    'Payroll & Benefits':       'Payroll',
+    'General & Administrative': 'G&A',
+    'Management Fee':           'Mgmt Fee',
+    'Marketing':                'Marketing',
+    'Contract Services':        'Contract',
+    'Repair & Maintenance':     'R&M',
+    'Turnover Expense':         'Turnover',
+    'Utility Expense':          'Utilities',
+    'Insurance & Taxes':        'Ins & Tax',
+    'Interest Expense':         'Interest',
+    'Partnership & Other Expenses': 'Other',
+}
+
+# Statement ordering for the income statement line items
+_STMT_SECTION_ORDER = [
+    ('Income', 'REVENUE'),
+    ('Expense', 'OPERATING EXPENSES'),
+    ('NOI', None),
+    ('CapEx', 'CAPITAL EXPENDITURES'),
+    ('Debt', 'DEBT SERVICE'),
+]
+
+# Summary account_name → KPI key for IncomeStatementSummary
+_SUMMARY_NAME_KPI = {
+    'Total Operating Revenue':    'rev',
+    'Total Operating Expense':    'opex',
+    'Net Operating Income':       'noi',
+    'Net Income':                 'ni',
+    'Adjusted Net Cash Flow':     'ancf',
+    'Total Operating Cash Flow':  'ocf',
+    'Capital Expenditures':       'capex',
+    'Interest Expense':           'interest',
+    'Mortgage Principal Reduction': 'mpr',
+}
+
+
+def _to_int(val):
+    """Safely convert Decimal/float/None to int."""
+    if val is None:
+        return 0
+    return int(round(float(val)))
+
+
+def _to_float(val):
+    """Safely convert Decimal/None to float."""
+    if val is None:
+        return 0.0
+    return float(val)
+
+
+def _slugify(name):
+    """Convert property name to a URL-safe slug ID."""
+    s = name.lower().strip()
+    s = re.sub(r'[^a-z0-9]+', '_', s)
+    s = s.strip('_')
+    return s
+
+
+def _short_name(name):
+    """Create abbreviated property name."""
+    name = name.replace('Olympus ', '').replace('The ', '')
+    # Trim common suffixes
+    for suffix in [' Apartments', ' Apartment Homes', ' Luxury']:
+        name = name.replace(suffix, '')
+    return name.strip()
+
+
+def _month_label(year, month):
+    """Format month label like 'Jan 25' or 'Mar 26'."""
+    return f"{calendar.month_abbr[month]} {str(year)[-2:]}"
+
+
+def build_financial_data(investor_exclude='LivCor'):
+    """
+    Build the complete financial data dict (D) for the React SPA.
+
+    Returns dict with keys: portfolio, props
+    """
+    # ── 1. Gather property metadata ───────────────────────────────────────
+    # From latest OlympusLeaseTrendAnalysis snapshot
+    latest_snap = OlympusLeaseTrendAnalysis.objects.aggregate(d=Max('snapshotdate'))['d']
+    prop_meta = {}  # property_code (str) -> metadata dict
+    if latest_snap:
+        trend_rows = OlympusLeaseTrendAnalysis.objects.filter(
+            snapshotdate=latest_snap
+        ).values(
+            'property_number', 'property_name', 'investor',
+            'regional_area_manager', 'total_units', 'occupied_units',
+            'percentage_occupacy',
+        )
+        for row in trend_rows:
+            code = str(row['property_number'])
+            prop_meta[code] = {
+                'name': row['property_name'] or '',
+                'investor': row['investor'] or '',
+                'ram': row['regional_area_manager'] or '',
+                'units': row['total_units'] or 0,
+                'occupied': row['occupied_units'] or 0,
+                'occ_pct': _to_float(row['percentage_occupacy']),
+            }
+
+    # From _PROPERTY_STATE_MAP (imported from views to avoid duplication)
+    try:
+        from dashboard.views import _PROPERTY_STATE_MAP
+    except ImportError:
+        _PROPERTY_STATE_MAP = {}
+
+    # ── 2. Determine which properties have financial data ─────────────────
+    actual_props = set(
+        IncomeStatementActual.objects.filter(is_mtd=False)
+        .values_list('property_code', flat=True).distinct()
+    )
+    budget_props = set(
+        BudgetLineItem.objects.filter(year=2026)
+        .values_list('property_code', flat=True).distinct()
+    )
+    summary_props = set(
+        IncomeStatementSummary.objects.values_list('property_code', flat=True).distinct()
+    )
+
+    # Properties with actuals or budget (not summary-only)
+    all_prop_codes = actual_props | budget_props
+
+    # Filter out LivCor if requested
+    if investor_exclude:
+        exclude_codes = set()
+        for code in all_prop_codes:
+            meta = prop_meta.get(code, {})
+            if meta.get('investor', '').lower() == investor_exclude.lower():
+                exclude_codes.add(code)
+        all_prop_codes -= exclude_codes
+
+    # ── 3. Get property names/units from financial tables ─────────────────
+    # Some properties might not be in OlympusLeaseTrendAnalysis
+    prop_info_from_actuals = {}
+    for row in IncomeStatementActual.objects.filter(
+        property_code__in=all_prop_codes
+    ).values('property_code', 'property_name', 'total_units', 'rentable_sqft').distinct():
+        code = row['property_code']
+        if code not in prop_info_from_actuals:
+            prop_info_from_actuals[code] = {
+                'name': row['property_name'] or '',
+                'units': row['total_units'] or 0,
+                'sqft': row['rentable_sqft'] or 0,
+            }
+
+    prop_info_from_budget = {}
+    for row in BudgetLineItem.objects.filter(
+        property_code__in=all_prop_codes, year=2026
+    ).values('property_code', 'property_name', 'total_units', 'rentable_sqft').distinct():
+        code = row['property_code']
+        if code not in prop_info_from_budget:
+            prop_info_from_budget[code] = {
+                'name': row['property_name'] or '',
+                'units': row['total_units'] or 0,
+                'sqft': row['rentable_sqft'] or 0,
+            }
+
+    # ── 4. Load all actual data (non-MTD) ─────────────────────────────────
+    actual_rows = list(
+        IncomeStatementActual.objects.filter(
+            property_code__in=all_prop_codes, is_mtd=False
+        ).values(
+            'property_code', 'year', 'month',
+            'account_code', 'account_name',
+            'category', 'subcategory',
+            'is_summary_line', 'amount',
+        ).order_by('property_code', 'year', 'month', 'category', 'subcategory', 'account_code')
+    )
+
+    # ── 5. Load 2026 budget data ──────────────────────────────────────────
+    budget_rows = list(
+        BudgetLineItem.objects.filter(
+            property_code__in=all_prop_codes, year=2026
+        ).values(
+            'property_code', 'month',
+            'account_code', 'account_name',
+            'category', 'subcategory',
+            'is_summary_line', 'amount',
+        ).order_by('property_code', 'month', 'category', 'subcategory', 'account_code')
+    )
+
+    # ── 6. Load summary data (YoY) ───────────────────────────────────────
+    summary_rows = list(
+        IncomeStatementSummary.objects.filter(
+            property_code__in=all_prop_codes
+        ).values(
+            'property_code', 'account_name', 'category',
+            'year', 'period_type', 'amount',
+            'period_diff', 'period_pct_var',
+        ).order_by('property_code', 'year', 'period_type')
+    )
+
+    # ── 7. Index data by property ─────────────────────────────────────────
+    actual_by_prop = defaultdict(list)
+    for r in actual_rows:
+        actual_by_prop[r['property_code']].append(r)
+
+    budget_by_prop = defaultdict(list)
+    for r in budget_rows:
+        budget_by_prop[r['property_code']].append(r)
+
+    summary_by_prop = defaultdict(list)
+    for r in summary_rows:
+        summary_by_prop[r['property_code']].append(r)
+
+    # ── 8. Build per-property data ────────────────────────────────────────
+    props = []
+    portfolio_totals = defaultdict(float)
+
+    for code in sorted(all_prop_codes, key=lambda c: (c.isdigit(), int(c) if c.isdigit() else 0, c)):
+        # Resolve property info
+        meta = prop_meta.get(code, {})
+        info_a = prop_info_from_actuals.get(code, {})
+        info_b = prop_info_from_budget.get(code, {})
+        pname = meta.get('name') or info_a.get('name') or info_b.get('name') or f'Property {code}'
+        units = meta.get('units') or info_a.get('units') or info_b.get('units') or 0
+        sqft = info_a.get('sqft') or info_b.get('sqft') or 0
+        state = _PROPERTY_STATE_MAP.get(pname, '')
+
+        prop_actuals = actual_by_prop.get(code, [])
+        prop_budget = budget_by_prop.get(code, [])
+        prop_summary = summary_by_prop.get(code, [])
+
+        # Skip properties with no actual or budget data
+        if not prop_actuals and not prop_budget:
+            continue
+
+        prop_data = _build_property(
+            code, pname, units, sqft, state, meta,
+            prop_actuals, prop_budget, prop_summary,
+        )
+
+        # Skip properties with negligible revenue (noise)
+        actual_rev = abs(prop_data.get('kpis', {}).get('rev', 0))
+        budget_rev = abs(prop_data.get('budget', {}).get('kpis', {}).get('rev', 0)) if prop_data.get('budget') else 0
+        if actual_rev < 50000 and budget_rev < 50000:
+            continue
+
+        props.append(prop_data)
+
+        # Accumulate portfolio totals
+        kpis = prop_data.get('kpis', {})
+        for key in ['rev', 'opex', 'noi', 'ni', 'ancf', 'interest', 'capex']:
+            portfolio_totals[key] += kpis.get(key, 0)
+
+        bkpis = prop_data.get('budget', {}).get('kpis', {}) if prop_data.get('budget') else {}
+        for key in ['rev', 'opex', 'noi', 'ni', 'ancf']:
+            portfolio_totals[f'b_{key}'] += bkpis.get(key, 0)
+
+    # Sort properties by revenue (descending)
+    props.sort(key=lambda p: abs(p.get('kpis', {}).get('rev', 0)), reverse=True)
+
+    # ── 9. Build portfolio summary ────────────────────────────────────────
+    total_units = sum(p.get('units', 0) for p in props)
+    ptrev = portfolio_totals['rev']
+    ptnoi = portfolio_totals['noi']
+
+    portfolio = {
+        'total_rev': _to_int(ptrev),
+        'total_opex': _to_int(portfolio_totals['opex']),
+        'total_noi': _to_int(ptnoi),
+        'total_ni': _to_int(portfolio_totals['ni']),
+        'total_ancf': _to_int(portfolio_totals['ancf']),
+        'total_units': total_units,
+        'noi_margin': round(ptnoi / ptrev * 100, 1) if ptrev else 0,
+        'properties': len(props),
+        'fc_rev': _to_int(portfolio_totals.get('b_rev', 0) or ptrev),
+        'fc_noi': _to_int(portfolio_totals.get('b_noi', 0) or ptnoi),
+        'fc_ni': _to_int(portfolio_totals.get('b_ni', 0) or portfolio_totals['ni']),
+        'fc_ancf': _to_int(portfolio_totals.get('b_ancf', 0) or portfolio_totals['ancf']),
+        'fc_noi_margin': round(
+            portfolio_totals.get('b_noi', 0) / portfolio_totals.get('b_rev', 1) * 100, 1
+        ) if portfolio_totals.get('b_rev') else 0,
+        'budget': {
+            'rev': _to_int(portfolio_totals.get('b_rev', 0)),
+            'noi': _to_int(portfolio_totals.get('b_noi', 0)),
+            'ni': _to_int(portfolio_totals.get('b_ni', 0)),
+            'ancf': _to_int(portfolio_totals.get('b_ancf', 0)),
+            'noi_margin': round(
+                portfolio_totals.get('b_noi', 0) / portfolio_totals.get('b_rev', 1) * 100, 1
+            ) if portfolio_totals.get('b_rev') else 0,
+        },
+    }
+
+    return {'portfolio': portfolio, 'props': props}
+
+
+def _build_property(code, name, units, sqft, state, meta,
+                    actual_rows, budget_rows, summary_rows):
+    """Build a single property's data dict."""
+    # ── Determine actual period (trailing 12 months) ──────────────────────
+    actual_months = sorted(set((r['year'], r['month']) for r in actual_rows))
+    month_labels = [_month_label(y, m) for y, m in actual_months]
+    period_str = f"{month_labels[0]} - {month_labels[-1]}" if month_labels else ""
+
+    # ── KPIs from actuals (sum over trailing 12 months) ───────────────────
+    kpis = _build_kpis(actual_rows, units)
+
+    # ── Monthly chart data ────────────────────────────────────────────────
+    chart = _build_chart(actual_rows, actual_months)
+
+    # ── Expense categories & monthly breakdown ────────────────────────────
+    exp_cats, exp_mo = _build_expense_breakdown(actual_rows, actual_months)
+
+    # ── Per-unit monthly data ─────────────────────────────────────────────
+    pu = _build_per_unit(actual_rows, actual_months, units)
+
+    # ── Revenue pie ───────────────────────────────────────────────────────
+    rev_pie = _build_rev_pie(actual_rows)
+
+    # ── Income statement detail ───────────────────────────────────────────
+    stmt = _build_statement(actual_rows, actual_months)
+
+    # ── Year-over-year from summary ───────────────────────────────────────
+    yoy = _build_yoy(summary_rows)
+
+    # ── Budget data ───────────────────────────────────────────────────────
+    budget = _build_budget(budget_rows, units) if budget_rows else None
+
+    # ── Forecast (use budget if available, else annualize actuals) ─────────
+    fc = _build_forecast(kpis, budget)
+
+    # ── Adjustment detail ─────────────────────────────────────────────────
+    adj_detail = _build_adj_detail(actual_rows, actual_months)
+
+    # ── MPR check ─────────────────────────────────────────────────────────
+    has_mpr = any(
+        'mortgage' in r['subcategory'].lower() or 'mortgage' in r['account_name'].lower()
+        for r in actual_rows if r['category'] == 'Debt'
+    )
+
+    # ── Vacancy % ─────────────────────────────────────────────────────────
+    vac_pct = 0
+    if meta.get('occ_pct') and meta['occ_pct'] > 0:
+        vac_pct = round(100 - meta['occ_pct'], 1)
+    elif units > 0 and kpis.get('adj', 0) != 0 and kpis.get('gross', 0) != 0:
+        # Estimate from adjustments / gross income
+        vac_pct = round(abs(kpis['adj']) / kpis['gross'] * 100, 1)
+
+    kpis['vac_pct'] = vac_pct
+
+    # ── YoY % changes ────────────────────────────────────────────────────
+    yoy_data = yoy.get('ytd', {})
+    rev_yoy = round(yoy_data.get('rev', {}).get('diff', 0) / max(abs(yoy_data.get('rev', {}).get('prior', 1)), 1) * 100, 1) if yoy_data.get('rev', {}).get('prior') else 0
+    noi_yoy = round(yoy_data.get('noi', {}).get('diff', 0) / max(abs(yoy_data.get('noi', {}).get('prior', 1)), 1) * 100, 1) if yoy_data.get('noi', {}).get('prior') else 0
+
+    kpis['rev_yoy'] = rev_yoy
+    kpis['noi_yoy'] = noi_yoy
+
+    sqft_str = f"{sqft:,}" if sqft else "0"
+
+    return {
+        'id': _slugify(name),
+        'name': name,
+        'short': _short_name(name),
+        'units': units,
+        'sqft': sqft_str,
+        'city': '',
+        'state': state,
+        'has_mpr': has_mpr,
+        'kpis': kpis,
+        'fc': fc,
+        'chart': chart,
+        'exp_cats': exp_cats,
+        'exp_mo': exp_mo,
+        'pu': pu,
+        'rev_pie': rev_pie,
+        'stmt': stmt,
+        'months': month_labels,
+        'period': period_str,
+        'yoy': yoy,
+        'budget': budget,
+        'adj_detail': adj_detail,
+    }
+
+
+def _build_kpis(actual_rows, units):
+    """Build KPIs from trailing 12 months of actuals."""
+    # Sum summary lines by account code
+    totals = {}
+    for r in actual_rows:
+        if r['is_summary_line']:
+            code = r['account_code']
+            kpi_key = _SUMMARY_KPI_MAP.get(code)
+            if kpi_key:
+                totals[kpi_key] = totals.get(kpi_key, 0) + _to_float(r['amount'])
+
+    # Also sum MPR from non-summary debt items
+    mpr = 0
+    for r in actual_rows:
+        if r['category'] == 'Debt' and not r['is_summary_line']:
+            mpr += _to_float(r['amount'])
+    totals['mpr'] = mpr
+
+    rev = totals.get('rev', 0)
+    opex = totals.get('opex', 0)
+    noi = totals.get('noi', 0)
+
+    kpis = {
+        'rev': _to_int(rev),
+        'opex': _to_int(opex),
+        'noi': _to_int(noi),
+        'ni': _to_int(totals.get('ni', 0)),
+        'ocf': _to_int(totals.get('ocf', 0)),
+        'ancf': _to_int(totals.get('ancf', 0)),
+        'interest': _to_int(totals.get('interest', 0)),
+        'capex': _to_int(totals.get('capex', 0)),
+        'mpr': _to_int(mpr),
+        'noi_margin': round(noi / rev * 100, 1) if rev else 0,
+        'opex_ratio': round(opex / rev * 100, 1) if rev else 0,
+        'rev_pu': _to_int(rev / units) if units else 0,
+        'noi_pu': _to_int(noi / units) if units else 0,
+        'opex_pu': _to_int(opex / units) if units else 0,
+        'adj': _to_int(totals.get('adj', 0)),
+    }
+    return kpis
+
+
+def _build_chart(actual_rows, months):
+    """Build monthly chart data from actuals."""
+    # Collect summary totals per month
+    month_data = OrderedDict()
+    for y, m in months:
+        month_data[(y, m)] = defaultdict(float)
+
+    for r in actual_rows:
+        key = (r['year'], r['month'])
+        if key not in month_data:
+            continue
+        if r['is_summary_line']:
+            kpi_key = _SUMMARY_KPI_MAP.get(r['account_code'])
+            if kpi_key:
+                month_data[key][kpi_key] += _to_float(r['amount'])
+
+    chart = []
+    for (y, m), vals in month_data.items():
+        chart.append({
+            'mo': _month_label(y, m),
+            'rev': _to_int(vals.get('rev', 0)),
+            'opex': _to_int(vals.get('opex', 0)),
+            'noi': _to_int(vals.get('noi', 0)),
+            'rental': _to_int(vals.get('rental', 0)),
+            'other': _to_int(vals.get('other', 0)),
+            'comm': _to_int(vals.get('comm', 0)),
+            'interest': _to_int(vals.get('interest', 0)),
+            'capex': _to_int(vals.get('capex', 0)),
+            'vac': _to_int(vals.get('adj', 0)),
+            'gpr': _to_int(vals.get('gross', 0)),
+        })
+    return chart
+
+
+def _build_expense_breakdown(actual_rows, months):
+    """Build expense categories (exp_cats) and monthly breakdown (exp_mo)."""
+    # Group expenses by subcategory
+    cat_totals = defaultdict(float)
+    month_cat = OrderedDict()
+    for y, m in months:
+        month_cat[(y, m)] = defaultdict(float)
+
+    for r in actual_rows:
+        if r['category'] != 'Expense':
+            continue
+        if r['is_summary_line']:
+            subcat = r['subcategory']
+            short = _EXP_SHORT.get(subcat, subcat)
+            if short in ('Interest', 'Other'):
+                continue  # Skip non-operating expense
+            cat_totals[short] += _to_float(r['amount'])
+            key = (r['year'], r['month'])
+            if key in month_cat:
+                month_cat[key][short] += _to_float(r['amount'])
+
+    # Sort categories by total value (descending)
+    exp_cats = sorted(
+        [{'n': k, 'v': _to_int(v)} for k, v in cat_totals.items()],
+        key=lambda x: abs(x['v']),
+        reverse=True,
+    )
+
+    exp_mo = []
+    for (y, m), vals in month_cat.items():
+        entry = {'mo': _month_label(y, m)}
+        for cat in exp_cats:
+            entry[cat['n']] = _to_int(vals.get(cat['n'], 0))
+        exp_mo.append(entry)
+
+    return exp_cats, exp_mo
+
+
+def _build_per_unit(actual_rows, months, units):
+    """Build per-unit monthly data."""
+    if not units:
+        return []
+
+    month_kpis = OrderedDict()
+    for y, m in months:
+        month_kpis[(y, m)] = defaultdict(float)
+
+    for r in actual_rows:
+        key = (r['year'], r['month'])
+        if key not in month_kpis:
+            continue
+        if r['is_summary_line']:
+            kpi_key = _SUMMARY_KPI_MAP.get(r['account_code'])
+            if kpi_key:
+                month_kpis[key][kpi_key] += _to_float(r['amount'])
+
+    pu = []
+    for (y, m), vals in month_kpis.items():
+        pu.append({
+            'mo': _month_label(y, m),
+            'rev': _to_int(vals.get('rev', 0) / units),
+            'opex': _to_int(vals.get('opex', 0) / units),
+            'noi': _to_int(vals.get('noi', 0) / units),
+        })
+    return pu
+
+
+def _build_rev_pie(actual_rows):
+    """Build revenue breakdown pie chart data."""
+    rental = 0
+    other = 0
+    comm = 0
+    for r in actual_rows:
+        if not r['is_summary_line']:
+            continue
+        code = r['account_code']
+        if code == 'TOTAL_RENTAL_INCOME':
+            rental += _to_float(r['amount'])
+        elif code == 'TOTAL_OTHER_INCOME':
+            other += _to_float(r['amount'])
+        elif code == 'TOTAL_RETAIL_AND_COMMERCIAL_IN':
+            comm += _to_float(r['amount'])
+
+    pie = []
+    if rental:
+        pie.append({'n': 'Net Rental', 'v': _to_int(rental)})
+    if other:
+        pie.append({'n': 'Other Income', 'v': _to_int(other)})
+    if comm:
+        pie.append({'n': 'Commercial', 'v': _to_int(comm)})
+    return pie
+
+
+def _build_statement(actual_rows, months):
+    """Build income statement detail lines from actuals.
+
+    Produces a P&L-ordered list: detail items first, then their subtotal,
+    following the standard Income → Expense → NOI → CapEx → Debt flow.
+    """
+    month_idx_map = {ym: i for i, ym in enumerate(months)}
+
+    # Accumulate amounts per (account_code, account_name)
+    line_data = {}  # (acct_code, acct_name) -> {cat, subcat, is_summary, monthly[], total}
+    # Track first-seen order within each category for stable ordering
+    _seen_order = {}
+    _counter = 0
+
+    for r in actual_rows:
+        key = (r['account_code'], r['account_name'])
+        if key not in line_data:
+            line_data[key] = {
+                'cat': r['category'],
+                'subcat': r['subcategory'],
+                'is_summary': r['is_summary_line'],
+                'monthly': [0] * len(months),
+                'total': 0,
+            }
+            _seen_order[key] = _counter
+            _counter += 1
+        idx = month_idx_map.get((r['year'], r['month']))
+        if idx is not None:
+            amt = _to_float(r['amount'])
+            line_data[key]['monthly'][idx] += amt
+            line_data[key]['total'] += amt
+
+    # P&L section ordering - subcategories in the order they should appear
+    _INCOME_SECTIONS = [
+        'Operating Revenue', 'Gross Income',
+        'Adjustment', 'Total Adjustment',
+        'Total Rental Income',
+        'Other Income', 'Total Other Income',
+        'Retail and Commercial Income', 'Total Retail and Commercial Income',
+        'Total Operating Revenue',
+    ]
+    _EXPENSE_SECTIONS = [
+        'Payroll & Benefits', 'Total Payroll & Benefits',
+        'General & Administrative', 'Total General & Administrative',
+        'Management Fee', 'Total Management Fee',
+        'Marketing', 'Total Marketing',
+        'Contract Services', 'Total Contract Services',
+        'Repair & Maintenance', 'Total Repair & Maintenance',
+        'Turnover Expense', 'Total Turnover Expense',
+        'Utility Expense', 'Total Utility Expense',
+        'Insurance & Taxes', 'Total Insurance & Taxes',
+        'Total Operating Expense',
+    ]
+    _NOI_SECTIONS = [
+        'Net Operating Income',
+        'Interest Expense', 'Total Interest Expense',
+        'Total Operating Cash Flow',
+        'Partnership & Other Expenses', 'Total Partnership & Other Expenses',
+    ]
+    _CAPEX_SECTIONS = [
+        'Capital Expenditures', 'Total Capital Expenditures',
+    ]
+    _DEBT_SECTIONS = [
+        'Mortgage Principal Reduction',
+    ]
+    _FINAL_SECTIONS = [
+        'Net Income', 'Adjusted Net Cash Flow',
+    ]
+
+    def _subcat_sort_key(cat, subcat):
+        """Return (cat_order, subcat_order) for sorting."""
+        if cat == 'Income':
+            order_list = _INCOME_SECTIONS
+            cat_idx = 0
+        elif cat == 'Expense':
+            order_list = _EXPENSE_SECTIONS
+            cat_idx = 1
+        elif cat == 'NOI':
+            order_list = _NOI_SECTIONS + _FINAL_SECTIONS
+            cat_idx = 2
+        elif cat == 'CapEx':
+            order_list = _CAPEX_SECTIONS
+            cat_idx = 3
+        elif cat == 'Debt':
+            order_list = _DEBT_SECTIONS
+            cat_idx = 4
+        else:
+            return (99, 0)
+        try:
+            return (cat_idx, order_list.index(subcat))
+        except ValueError:
+            return (cat_idx, len(order_list))
+
+    # Group lines by (category, subcategory)
+    section_lines = defaultdict(list)
+    for (acct_code, acct_name), info in line_data.items():
+        section_lines[(info['cat'], info['subcat'])].append(
+            (acct_code, acct_name, info['is_summary'], info['monthly'], info['total'],
+             _seen_order[(acct_code, acct_name)])
+        )
+
+    # Sort within each section: detail lines by order, then summary
+    for key in section_lines:
+        section_lines[key].sort(key=lambda x: (1 if x[2] else 0, x[5]))
+
+    # Sort sections
+    sorted_sections = sorted(
+        section_lines.items(),
+        key=lambda item: _subcat_sort_key(item[0][0], item[0][1])
+    )
+
+    # Type classification for lines
+    _GRAND_LINES = {
+        'Net Operating Income', 'Net Income', 'Adjusted Net Cash Flow',
+        'Total Operating Cash Flow',
+    }
+    _TOTAL_LINES = {'Total Operating Revenue', 'Total Operating Expense'}
+
+    # Build output
+    stmt = []
+    _SECTION_HEADERS = {
+        'Income': 'REVENUE',
+        'Expense': 'OPERATING EXPENSES',
+        'NOI': None,  # No header for NOI section
+        'CapEx': 'CAPITAL EXPENDITURES',
+        'Debt': 'DEBT SERVICE',
+    }
+    last_cat = None
+
+    for (cat, subcat), lines in sorted_sections:
+        # Add category header on category change
+        if cat != last_cat:
+            hdr = _SECTION_HEADERS.get(cat)
+            if hdr:
+                stmt.append({'n': hdr, 'l': 0, 't': 'hdr'})
+            last_cat = cat
+
+        for acct_code, acct_name, is_summary, monthly, total, _ in lines:
+            monthly_int = [_to_int(v) for v in monthly]
+
+            if not is_summary:
+                stmt.append({
+                    'n': acct_name, 'l': 2, 't': 'item',
+                    'm': monthly_int, 'a': _to_int(total),
+                })
+            else:
+                if acct_name in _GRAND_LINES:
+                    t, l = 'grand', 0
+                elif acct_name in _TOTAL_LINES:
+                    t, l = 'total', 0
+                else:
+                    t, l = 'sub', 1
+                stmt.append({
+                    'n': acct_name, 'l': l, 't': t,
+                    'm': monthly_int, 'a': _to_int(total),
+                })
+
+    return stmt
+
+
+def _build_yoy(summary_rows):
+    """Build year-over-year data from IncomeStatementSummary."""
+    if not summary_rows:
+        return {'ytd': {}, 'yoy_stmt': []}
+
+    # ── YTD comparison ────────────────────────────────────────────────────
+    ytd_data = {}
+    prior_data = {}
+    for r in summary_rows:
+        name = r['account_name']
+        kpi = _SUMMARY_NAME_KPI.get(name)
+        if not kpi:
+            continue
+        amt = _to_float(r['amount'])
+        if r['period_type'] == 'ytd':
+            ytd_data[kpi] = amt
+        elif r['period_type'] == 'prior_ytd':
+            prior_data[kpi] = amt
+
+    ytd = {}
+    for key in ['rev', 'opex', 'noi', 'ni']:
+        current = ytd_data.get(key, 0)
+        prior = prior_data.get(key, 0)
+        ytd[key] = {
+            'current': _to_int(current),
+            'prior': _to_int(prior),
+            'diff': _to_int(current - prior),
+        }
+
+    # ── YoY statement (annual totals by year) ─────────────────────────────
+    annual_by_name = defaultdict(dict)  # account_name -> {year: amount}
+    for r in summary_rows:
+        if r['period_type'] == 'annual':
+            annual_by_name[r['account_name']][r['year']] = _to_float(r['amount'])
+
+    # Get all years present
+    all_years = sorted(set(
+        r['year'] for r in summary_rows if r['period_type'] == 'annual'
+    ))
+
+    # Build statement lines
+    yoy_stmt = []
+    _SUMMARY_CAT_ORDER = {
+        'Income': 0, 'Expense': 1, 'NOI': 2, 'CapEx': 3, 'Debt': 4,
+    }
+
+    # Group by category
+    cat_names = defaultdict(list)
+    seen_names = set()
+    for r in summary_rows:
+        if r['period_type'] == 'annual' and r['account_name'] not in seen_names:
+            seen_names.add(r['account_name'])
+            cat_names[r['category']].append(r['account_name'])
+
+    _SECTION_HEADERS_YOY = {
+        'Income': 'REVENUE',
+        'Expense': 'OPERATING EXPENSES',
+        'NOI': 'NET OPERATING INCOME',
+        'CapEx': 'CAPITAL EXPENDITURES',
+        'Debt': 'DEBT SERVICE',
+    }
+
+    _TOTAL_NAMES = {
+        'Total Operating Revenue', 'Total Operating Expense',
+        'Net Operating Income', 'Net Income', 'Adjusted Net Cash Flow',
+        'Total Operating Cash Flow',
+    }
+
+    for cat in ['Income', 'Expense', 'NOI', 'CapEx', 'Debt']:
+        names = cat_names.get(cat, [])
+        if not names:
+            continue
+
+        hdr = _SECTION_HEADERS_YOY.get(cat, cat.upper())
+        yoy_stmt.append({'n': hdr, 'l': 0, 't': 'hdr'})
+
+        for acct_name in names:
+            years_data = annual_by_name.get(acct_name, {})
+            y_dict = {str(yr): _to_int(years_data.get(yr, 0)) for yr in all_years}
+
+            if acct_name in _TOTAL_NAMES:
+                t = 'grand'
+                l = 0
+            elif acct_name.startswith('Total '):
+                t = 'total'
+                l = 0
+            else:
+                t = 'item'
+                l = 2
+
+            yoy_stmt.append({'n': acct_name, 'l': l, 't': t, 'y': y_dict})
+
+    return {'ytd': ytd, 'yoy_stmt': yoy_stmt}
+
+
+def _build_budget(budget_rows, units):
+    """Build budget data dict."""
+    if not budget_rows:
+        return None
+
+    # Monthly summary totals
+    monthly_kpis = defaultdict(lambda: defaultdict(float))
+    for r in budget_rows:
+        if r['is_summary_line']:
+            kpi_key = _SUMMARY_KPI_MAP.get(r['account_code'])
+            if kpi_key:
+                monthly_kpis[r['month']][kpi_key] += _to_float(r['amount'])
+
+    # Annual totals
+    annual = defaultdict(float)
+    for m_data in monthly_kpis.values():
+        for k, v in m_data.items():
+            annual[k] += v
+
+    rev = annual.get('rev', 0)
+    opex = annual.get('opex', 0)
+    noi = annual.get('noi', 0)
+    ni = annual.get('ni', 0)
+    ancf = annual.get('ancf', 0)
+
+    bkpis = {
+        'rev': _to_int(rev),
+        'opex': _to_int(opex),
+        'noi': _to_int(noi),
+        'ni': _to_int(ni),
+        'ancf': _to_int(ancf),
+        'interest': _to_int(annual.get('interest', 0)),
+        'capex': _to_int(annual.get('capex', 0)),
+        'noi_margin': round(noi / rev * 100, 1) if rev else 0,
+        'opex_pu': _to_int(opex / units) if units else 0,
+    }
+
+    # Build budget statement lines
+    line_data = OrderedDict()
+    for r in budget_rows:
+        key = (r['category'], r['subcategory'], r['account_code'], r['account_name'], r['is_summary_line'])
+        if key not in line_data:
+            line_data[key] = {'monthly': [0] * 12, 'total': 0}
+        idx = r['month'] - 1
+        amt = _to_float(r['amount'])
+        line_data[key]['monthly'][idx] += amt
+        line_data[key]['total'] += amt
+
+    cat_order = {'Income': 0, 'Expense': 1, 'NOI': 2, 'CapEx': 3, 'Debt': 4}
+
+    bstmt = []
+    _SECTION_HEADERS = {
+        'Income': 'REVENUE',
+        'Expense': 'OPERATING EXPENSES',
+        'NOI': 'NET OPERATING INCOME',
+        'CapEx': 'CAPITAL EXPENDITURES',
+        'Debt': 'DEBT SERVICE',
+    }
+
+    section_lines = defaultdict(list)
+    for (cat, subcat, acct_code, acct_name, is_summary), data in line_data.items():
+        section_lines[(cat, subcat)].append((acct_code, acct_name, is_summary, data))
+
+    for cat in ['Income', 'Expense', 'NOI', 'CapEx', 'Debt']:
+        subcats = [(sc, lines) for (c, sc), lines in section_lines.items() if c == cat]
+        if not subcats:
+            continue
+
+        hdr_name = _SECTION_HEADERS.get(cat, cat.upper())
+        bstmt.append({'n': hdr_name, 'l': 0, 't': 'hdr'})
+
+        for subcat, lines in subcats:
+            summary_lines = [(ac, an, d) for ac, an, is_s, d in lines if is_s]
+            for acct_code, acct_name, data in summary_lines:
+                monthly = [_to_int(v) for v in data['monthly']]
+                t = 'sub'
+                l = 1
+                if 'Total Operating Revenue' in acct_name or 'Total Operating Expense' in acct_name:
+                    t = 'total'
+                    l = 0
+                elif 'Net Operating Income' in acct_name or 'Net Income' in acct_name or 'Adjusted Net Cash Flow' in acct_name:
+                    t = 'grand'
+                    l = 0
+                elif 'Total' in acct_name:
+                    t = 'sub'
+
+                bstmt.append({
+                    'n': acct_name,
+                    'l': l,
+                    't': t,
+                    'a': _to_int(data['total']),
+                    'm': monthly,
+                })
+
+    months = [f"{calendar.month_abbr[m]} 26" for m in range(1, 13)]
+
+    return {
+        'kpis': bkpis,
+        'stmt': bstmt,
+        'months': months,
+    }
+
+
+def _build_forecast(kpis, budget):
+    """Build forecast data (use budget if available, else use actuals as forecast)."""
+    if budget and budget.get('kpis'):
+        bk = budget['kpis']
+        brev = bk.get('rev', 0)
+        return {
+            'rev': bk.get('rev', kpis.get('rev', 0)),
+            'opex': bk.get('opex', kpis.get('opex', 0)),
+            'noi': bk.get('noi', kpis.get('noi', 0)),
+            'ni': bk.get('ni', kpis.get('ni', 0)),
+            'ocf': kpis.get('ocf', 0),  # Not in budget
+            'ancf': bk.get('ancf', kpis.get('ancf', 0)),
+            'interest': bk.get('interest', kpis.get('interest', 0)),
+            'capex': bk.get('capex', kpis.get('capex', 0)),
+            'noi_margin': bk.get('noi_margin', 0),
+            'opex_ratio': round(bk.get('opex', 0) / brev * 100, 1) if brev else 0,
+            'rev_chg': round((bk.get('rev', 0) - kpis.get('rev', 0)) / max(abs(kpis.get('rev', 1)), 1) * 100, 1),
+            'noi_chg': round((bk.get('noi', 0) - kpis.get('noi', 0)) / max(abs(kpis.get('noi', 1)), 1) * 100, 1),
+        }
+    return {
+        'rev': kpis.get('rev', 0),
+        'opex': kpis.get('opex', 0),
+        'noi': kpis.get('noi', 0),
+        'ni': kpis.get('ni', 0),
+        'ocf': kpis.get('ocf', 0),
+        'ancf': kpis.get('ancf', 0),
+        'interest': kpis.get('interest', 0),
+        'capex': kpis.get('capex', 0),
+        'noi_margin': kpis.get('noi_margin', 0),
+        'opex_ratio': kpis.get('opex_ratio', 0),
+        'rev_chg': 0,
+        'noi_chg': 0,
+    }
+
+
+def _build_adj_detail(actual_rows, months):
+    """Build adjustment detail (concessions, bad debt, vacancy, other)."""
+    month_idx_map = {ym: i for i, ym in enumerate(months)}
+
+    # Find adjustment detail lines
+    adj_items = defaultdict(lambda: {'monthly': [0] * len(months), 'total': 0})
+    vacancy_items = defaultdict(lambda: {'monthly': [0] * len(months), 'total': 0})
+
+    for r in actual_rows:
+        if r['is_summary_line']:
+            continue
+        name = r['account_name'].lower()
+        acct_name = r['account_name']
+        idx = month_idx_map.get((r['year'], r['month']))
+        if idx is None:
+            continue
+        amt = _to_float(r['amount'])
+
+        if r['subcategory'] == 'Adjustment':
+            if 'concess' in name:
+                adj_items[('concessions', acct_name)]['monthly'][idx] += amt
+                adj_items[('concessions', acct_name)]['total'] += amt
+            elif 'bad debt' in name or 'write off' in name:
+                adj_items[('bad_debt', acct_name)]['monthly'][idx] += amt
+                adj_items[('bad_debt', acct_name)]['total'] += amt
+            elif 'vacan' in name or 'loss' in name:
+                adj_items[('vacancy', acct_name)]['monthly'][idx] += amt
+                adj_items[('vacancy', acct_name)]['total'] += amt
+            else:
+                adj_items[('other', acct_name)]['monthly'][idx] += amt
+                adj_items[('other', acct_name)]['total'] += amt
+
+    result = {}
+    for category in ['concessions', 'bad_debt', 'vacancy', 'other']:
+        items = [(label, data) for (cat, label), data in adj_items.items() if cat == category]
+        if not items:
+            continue
+        total_monthly = [0] * len(months)
+        total_sum = 0
+        detail_items = []
+        for label, data in items:
+            monthly = [_to_int(v) for v in data['monthly']]
+            total = _to_int(data['total'])
+            for i, v in enumerate(monthly):
+                total_monthly[i] += v
+            total_sum += total
+            detail_items.append({'label': label, 'monthly': monthly, 'total': total})
+        result[category] = {
+            'monthly': [_to_int(v) for v in total_monthly],
+            'total': _to_int(total_sum),
+            'items': detail_items,
+        }
+
+    return result

@@ -914,10 +914,30 @@ def financial_reporting(request):
 		print(f'financial_reporting: total_units query failed: {exc}')
 		total_units = 0
 
+	# ── Build dynamic financial data (D object) from database tables ──────
+	# Cache for 30 minutes to avoid 5s DB build on every page load
+	from dashboard.financial_data_builder import build_financial_data
+	cache_key = 'financial_reporting_d_object'
+	financial_data_json = cache.get(cache_key)
+	if financial_data_json is None:
+		try:
+			financial_data = build_financial_data(investor_exclude='LivCor')
+			financial_data_json = json.dumps(financial_data, cls=DjangoJSONEncoder)
+			cache.set(cache_key, financial_data_json, 1800)  # 30 min
+			print(f"financial_reporting: built D object with {len(financial_data.get('props', []))} properties ({len(financial_data_json)//1024} KB)")
+		except Exception as exc:
+			print(f"financial_reporting: failed to build financial data: {exc}")
+			import traceback
+			traceback.print_exc()
+			financial_data_json = '{"portfolio":{},"props":[]}'
+	else:
+		print("financial_reporting: using cached D object")
+
 	context = {
 		'page_title': 'Financial Reporting',
 		'communities': community_data,
 		'communities_json': community_data_json,
+		'financial_data_json': financial_data_json,
 		'total_communities': len(community_data),
 		'period_options': period_options,  # For year/quarter dropdowns
 		'month_options': month_options,  # Pre-formatted month options
@@ -20276,13 +20296,34 @@ def ai_report_pdf(request):
 @login_required
 def investor_dashboard(request):
     """Investor Financial Dashboard - Portfolio and Property level financials."""
-    import os, json as _json
-    data_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'financial_data.json')
-    try:
-        with open(data_path, 'r', encoding='utf-8') as f:
-            financial_data_json = f.read()
-    except FileNotFoundError:
-        financial_data_json = '{}'
+    import json as _json
+    from django.core.serializers.json import DjangoJSONEncoder
+    from dashboard.financial_data_builder import build_financial_data
+
+    # Use cached dynamic data from database tables (30-min cache)
+    cache_key = 'financial_reporting_d_object'
+    financial_data_json = cache.get(cache_key)
+    if financial_data_json is None:
+        try:
+            financial_data = build_financial_data(investor_exclude='LivCor')
+            financial_data_json = _json.dumps(financial_data, cls=DjangoJSONEncoder)
+            cache.set(cache_key, financial_data_json, 1800)  # 30 min
+            print(f"investor_dashboard: built D object with {len(financial_data.get('props', []))} properties")
+        except Exception as exc:
+            print(f"investor_dashboard: failed to build financial data: {exc}")
+            import traceback
+            traceback.print_exc()
+            # Fallback to static file
+            import os
+            data_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'financial_data.json')
+            try:
+                with open(data_path, 'r', encoding='utf-8') as f:
+                    financial_data_json = f.read()
+            except FileNotFoundError:
+                financial_data_json = '{}'
+    else:
+        print("investor_dashboard: using cached D object")
+
     context = {
         'page_title': 'Financial Reporting',
         'sso_profile': getattr(request, 'sso_profile', {}),
