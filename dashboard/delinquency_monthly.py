@@ -11,6 +11,7 @@ Comparison: total delinquent dollars from file TOTALS row vs DB amount.
 """
 import os
 import re
+import sys
 from collections import defaultdict
 from datetime import date, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -19,8 +20,16 @@ import xlrd
 from django.db import connection
 
 
-CURRENT_DIR = r'Z:\BI_Reports\BI_Delinquent_Prepaid'
-MONTH_END_DIR = r'Z:\BI_Reports\BI_delinquent_fiscal_month_end'
+CURRENT_DIR = (
+    r'Z:\BI_Reports\BI_Delinquent_Prepaid'
+    if sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/BI_Delinquent_Prepaid'
+)
+MONTH_END_DIR = (
+    r'Z:\BI_Reports\BI_delinquent_fiscal_month_end'
+    if sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/BI_delinquent_fiscal_month_end'
+)
 
 
 def _parse_delinquency_file(filepath):

@@ -24,8 +24,23 @@ import xlrd
 from django.db import connection
 
 
+import sys as _sys
 import os as _os
-REPORT_DIR = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+import time as _time
+
+# Azure file share report directory:
+#   Windows dev:  Z:\ mapped to \\10.200.155.8\azure-report-storage
+#   Linux prod:   /media/azure-report-storage
+_AZURE_REPORT_DIR = (
+    r'Z:\BI_Reports\Home Office Groups - BI Reports'
+    if _sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/Home Office Groups - BI Reports'
+)
+
+
+def _get_report_dir():
+    """Return the Azure-mounted report directory for occupancy KPI."""
+    return _AZURE_REPORT_DIR
 
 
 
@@ -60,10 +75,23 @@ VACANT_NOT_LEASED_STATUSES = ('Vacant Not Leased Not Ready', 'Vacant Not Leased 
 NTV_NOT_LEASED_STATUS = 'NTV Not Leased'
 
 
-def _list_report_files():
-    """Return dict mapping (onesite_id, prop_name) -> {report_type: filepath}."""
+_RF_CACHE = {}
+_RF_CACHE_TTL = 300  # 5 minutes
+
+
+def _list_report_files(report_dir=None):
+    """Return dict mapping (onesite_id, prop_name) -> {report_type: filepath}.
+
+    Results are cached for _RF_CACHE_TTL seconds to avoid repeated network dir scans.
+    """
+    if report_dir is None:
+        report_dir = _AZURE_REPORT_DIR
+    now = _time.time()
+    cached = _RF_CACHE.get(report_dir)
+    if cached and now - cached[0] < _RF_CACHE_TTL:
+        return cached[1]
     props = {}
-    for f in os.listdir(REPORT_DIR):
+    for f in os.listdir(report_dir):
         m = re.match(
             r'^(\d+)_(.+?)_(All Units - Excel|Availability|Unit turnover|'
             r'Lease Expiration Renewal Detail - Excel Report|'
@@ -75,7 +103,8 @@ def _list_report_files():
             key = (oid, pname)
             if key not in props:
                 props[key] = {}
-            props[key][rtype] = os.path.join(REPORT_DIR, f)
+            props[key][rtype] = os.path.join(report_dir, f)
+    _RF_CACHE[report_dir] = (_time.time(), props)
     return props
 
 
@@ -338,110 +367,7 @@ def parse_exposure(filepath):
 
 
 # ---------------------------------------------------------------------------
-# 3. RENEWAL CONVERSION  (Lease Expiration Renewal Detail)
-# ---------------------------------------------------------------------------
-def parse_renewal_conversion(filepath):
-    """Parse 'Lease Expiration Renewal Detail - Excel Report.xls'.
-
-    Looks for summary sheet with a "Total" row containing
-    Total Possible, Renewed, Vacating, Unknown, Month to Month.
-    """
-    try:
-        wb = xlrd.open_workbook(filepath)
-    except Exception:
-        return None
-
-    target_sheet = None
-    for i in range(wb.nsheets):
-        name = wb.sheet_names()[i].strip().lower()
-        if 'summary' in name:
-            target_sheet = wb.sheet_by_index(i)
-            break
-    if target_sheet is None and wb.nsheets > 1:
-        target_sheet = wb.sheet_by_index(1)
-    if target_sheet is None:
-        target_sheet = wb.sheet_by_index(0)
-
-    sh = target_sheet
-    header_row = None
-    headers = {}
-    for r in range(sh.nrows):
-        vals = [str(sh.cell_value(r, c)).strip().lower() for c in range(sh.ncols)]
-        for c, v in enumerate(vals):
-            if 'total poss' in v or 'renewed' in v:
-                header_row = r
-                break
-        if header_row is not None:
-            for c, v in enumerate(vals):
-                if 'total poss' in v:
-                    headers['total_possible'] = c
-                elif v == 'renewed':
-                    headers['renewed'] = c
-                elif 'vacating' in v:
-                    headers['vacating'] = c
-                elif 'unknown' in v:
-                    headers['unknown'] = c
-                elif 'month to month' in v or v == 'mtm':
-                    headers['mtm'] = c
-            break
-
-    if not headers:
-        return None
-
-    result = {}
-    for r in range(header_row + 1, sh.nrows):
-        first_cell = str(sh.cell_value(r, 0)).strip().lower()
-        if first_cell in ('total', 'totals'):
-            for key, col in headers.items():
-                try:
-                    v = sh.cell_value(r, col)
-                    result[key] = int(float(v)) if v else 0
-                except (ValueError, TypeError):
-                    result[key] = 0
-            break
-
-    if 'total_possible' in result and 'renewed' in result and result['total_possible'] > 0:
-        result['conversion_rate'] = round(result['renewed'] / result['total_possible'] * 100, 2)
-    return result if result else None
-
-
-# ---------------------------------------------------------------------------
-# 4. AVG TURN TIME  (Unit turnover.xls)
-# ---------------------------------------------------------------------------
-def parse_avg_turn_time(filepath):
-    """Parse 'Unit turnover.xls' for average turnover summary.
-
-    Layout: summary rows near bottom with label in one cell and value in
-    the next. E.g. cell(r,6)="Average turnover", cell(r,7)=43.6
-    """
-    try:
-        wb = xlrd.open_workbook(filepath)
-    except Exception:
-        return None
-    sh = wb.sheet_by_index(0)
-    result = {}
-
-    for r in range(sh.nrows - 1, -1, -1):
-        for c in range(sh.ncols):
-            cell = str(sh.cell_value(r, c)).strip().lower()
-            if cell == 'average turnover':
-                v = _safe_float(sh.cell_value(r, c + 1)) if c + 1 < sh.ncols else None
-                if v is not None and 'avg_turnover_days' not in result:
-                    result['avg_turnover_days'] = round(v, 2)
-            elif cell == 'average make ready':
-                v = _safe_float(sh.cell_value(r, c + 1)) if c + 1 < sh.ncols else None
-                if v is not None and 'avg_make_ready_days' not in result:
-                    result['avg_make_ready_days'] = round(v, 2)
-            elif cell == 'total turnovers':
-                v = _safe_float(sh.cell_value(r, c + 1)) if c + 1 < sh.ncols else None
-                if v is not None and 'total_turnovers' not in result:
-                    result['total_turnovers'] = int(v)
-
-    return result if result else None
-
-
-# ---------------------------------------------------------------------------
-# 5. TRADE OUT  (DB trade_out_drill_through)
+# 3. TRADE OUT  (DB trade_out_drill_through)
 # ---------------------------------------------------------------------------
 def get_trade_out_from_db():
     """Get trade-out data from trade_out_drill_through view (last 90 days)."""
@@ -611,7 +537,7 @@ def verify_occupancy_months(onesite_id):
     """
     from datetime import date
     # Find property name and file monthly data from Lease Details
-    report_files = _list_report_files()
+    report_files = _list_report_files(report_dir=_get_report_dir())
     pname = None
     file_monthly = {}
     for (oid, name), reports in report_files.items():
@@ -715,37 +641,6 @@ def get_db_exposure():
     return results
 
 
-def get_db_kpis():
-    """Get latest KPIs from olympus_lease_kpis_trend_monthly per property."""
-    results = {}
-    try:
-        with connection.cursor() as cur:
-            cur.execute('''
-                SELECT MAX(enddateofmonth)
-                FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE total_rental_income IS NOT NULL
-            ''')
-            latest_month = cur.fetchone()[0]
-            if not latest_month:
-                return results
-
-            cur.execute('''
-                SELECT property_name, average_turn_time, renewel_conversion, exposure
-                FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE enddateofmonth = %s
-            ''', [latest_month])
-            for row in cur.fetchall():
-                results[row[0]] = {
-                    'month': str(latest_month),
-                    'avg_turn_time': round(float(row[1]), 2) if row[1] else None,
-                    'renewal_conversion': round(float(row[2]) * 100, 2) if row[2] else None,
-                    'exposure': round(float(row[3]) * 100, 2) if row[3] else None,
-                }
-    except Exception as exc:
-        print(f'DB KPIs query failed: {exc}')
-    return results
-
-
 # ---------------------------------------------------------------------------
 # Property Name Matching
 # ---------------------------------------------------------------------------
@@ -841,33 +736,32 @@ def _combine_exp(db_exp, db_matches):
     }
 
 
-def _combine_kpis(db_kpis, db_matches):
-    """Combine KPI data - use simple average for rates."""
-    if not db_matches:
-        return None
-    if len(db_matches) == 1:
-        return db_kpis.get(db_matches[0])
-    vals = [db_kpis.get(m) for m in db_matches if db_kpis.get(m)]
-    if not vals:
-        return None
-    result = dict(vals[0])  # copy first
-    for key in ['avg_turn_time', 'renewal_conversion', 'exposure']:
-        numbers = [v[key] for v in vals if v.get(key) is not None]
-        result[key] = round(sum(numbers) / len(numbers), 2) if numbers else None
-    return result
-
-
 def verify_occupancy():
     """Compare occupancy from report files vs DB for all properties."""
-    report_files = _list_report_files()
+    from concurrent.futures import ThreadPoolExecutor
+    report_files = _list_report_files(report_dir=_get_report_dir())
     db_occ, db_snap_date = get_db_occupancy()
     db_names = set(db_occ.keys())
-    results = []
 
-    for (oid, pname), reports in sorted(report_files.items(), key=lambda x: x[0]):
-        if 'All Units - Excel' not in reports:
-            continue
-        file_data = parse_occupancy(reports['All Units - Excel'])
+    items = [
+        (oid, pname, reports['All Units - Excel'])
+        for (oid, pname), reports in sorted(report_files.items())
+        if 'All Units - Excel' in reports
+    ]
+
+    def _parse_occ(item):
+        oid, pname, fp = item
+        return oid, pname, parse_occupancy(fp)
+
+    parsed = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for oid, pname, file_data in executor.map(_parse_occ, items):
+            if file_data:
+                parsed[(oid, pname)] = file_data
+
+    results = []
+    for oid, pname, _ in items:
+        file_data = parsed.get((oid, pname))
         if not file_data:
             continue
 
@@ -899,24 +793,37 @@ def verify_occupancy():
 
 def verify_exposure():
     """Compare exposure from Availability reports vs DB."""
-    report_files = _list_report_files()
+    from concurrent.futures import ThreadPoolExecutor
+    report_files = _list_report_files(report_dir=_get_report_dir())
     db_exp = get_db_exposure()
     db_names = set(db_exp.keys())
+
+    items = [
+        (oid, pname, reports.get('Availability'), reports.get('All Units - Excel'))
+        for (oid, pname), reports in sorted(report_files.items())
+        if 'Availability' in reports
+    ]
+
+    def _parse_exp(item):
+        oid, pname, avail_fp, units_fp = item
+        exp_data = parse_exposure(avail_fp)
+        # Reuse occupancy parse to get total_units — both files are opened in parallel
+        occ_data = parse_occupancy(units_fp) if units_fp else None
+        return oid, pname, exp_data, occ_data
+
+    parsed = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for oid, pname, exp_data, occ_data in executor.map(_parse_exp, items):
+            if exp_data:
+                parsed[(oid, pname)] = (exp_data, occ_data)
+
     results = []
-
-    for (oid, pname), reports in sorted(report_files.items(), key=lambda x: x[0]):
-        if 'Availability' not in reports:
+    for oid, pname, _, __ in items:
+        pair = parsed.get((oid, pname))
+        if not pair:
             continue
-        file_data = parse_exposure(reports['Availability'])
-        if not file_data:
-            continue
-
-        # Get total units from All Units report for % calc
-        total_units = None
-        if 'All Units - Excel' in reports:
-            occ_data = parse_occupancy(reports['All Units - Excel'])
-            if occ_data:
-                total_units = occ_data.get('total')
+        file_data, occ_data = pair
+        total_units = occ_data.get('total') if occ_data else None
 
         db_matches = _match_property(pname, db_names)
         db_name = _resolve_match(db_matches)
@@ -947,86 +854,6 @@ def verify_exposure():
         if file_pct is not None and row['db_exposure_pct'] is not None:
             row['diff'] = round(file_pct - row['db_exposure_pct'], 2)
             row['match'] = abs(row['diff']) < 2.0
-        results.append(row)
-
-    return results
-
-
-def verify_renewal_conversion():
-    """Compare renewal conversion from reports vs DB."""
-    report_files = _list_report_files()
-    db_kpis = get_db_kpis()
-    db_names = set(db_kpis.keys())
-    results = []
-
-    for (oid, pname), reports in sorted(report_files.items(), key=lambda x: x[0]):
-        rtype = 'Lease Expiration Renewal Detail - Excel Report'
-        if rtype not in reports:
-            continue
-        file_data = parse_renewal_conversion(reports[rtype])
-        if not file_data:
-            continue
-
-        db_matches = _match_property(pname, db_names)
-        db_name = _resolve_match(db_matches)
-        db_data = _combine_kpis(db_kpis, db_matches)
-
-        row = {
-            'onesite_id': oid,
-            'file_property': pname,
-            'db_property': db_name,
-            'file_total_possible': file_data.get('total_possible'),
-            'file_renewed': file_data.get('renewed'),
-            'file_vacating': file_data.get('vacating'),
-            'file_unknown': file_data.get('unknown'),
-            'file_mtm': file_data.get('mtm'),
-            'file_conversion_rate': file_data.get('conversion_rate'),
-            'db_conversion_rate': db_data['renewal_conversion'] if db_data else None,
-            'db_month': db_data['month'] if db_data else None,
-            'match': None,
-            'diff': None,
-        }
-        if row['file_conversion_rate'] is not None and row['db_conversion_rate'] is not None:
-            row['diff'] = round(row['file_conversion_rate'] - row['db_conversion_rate'], 2)
-            row['match'] = abs(row['diff']) < 5.0
-        results.append(row)
-
-    return results
-
-
-def verify_avg_turn_time():
-    """Compare avg turn time from reports vs DB."""
-    report_files = _list_report_files()
-    db_kpis = get_db_kpis()
-    db_names = set(db_kpis.keys())
-    results = []
-
-    for (oid, pname), reports in sorted(report_files.items(), key=lambda x: x[0]):
-        if 'Unit turnover' not in reports:
-            continue
-        file_data = parse_avg_turn_time(reports['Unit turnover'])
-        if not file_data:
-            continue
-
-        db_matches = _match_property(pname, db_names)
-        db_name = _resolve_match(db_matches)
-        db_data = _combine_kpis(db_kpis, db_matches)
-
-        row = {
-            'onesite_id': oid,
-            'file_property': pname,
-            'db_property': db_name,
-            'file_avg_turnover': file_data.get('avg_turnover_days'),
-            'file_avg_make_ready': file_data.get('avg_make_ready_days'),
-            'file_total_turnovers': file_data.get('total_turnovers'),
-            'db_avg_turn_time': db_data['avg_turn_time'] if db_data else None,
-            'db_month': db_data['month'] if db_data else None,
-            'match': None,
-            'diff': None,
-        }
-        if row['file_avg_turnover'] is not None and row['db_avg_turn_time'] is not None:
-            row['diff'] = round(row['file_avg_turnover'] - row['db_avg_turn_time'], 2)
-            row['match'] = abs(row['diff']) < 3.0
         results.append(row)
 
     return results
