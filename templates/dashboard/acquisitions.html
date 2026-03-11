@@ -67,7 +67,7 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .loading-text{font-weight:600;color:var(--gold);font-size:12px}
 @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
-.wrap{width:100%;margin:0 auto;padding:16px 32px 60px;position:relative;z-index:1}
+.wrap{width:100%;margin:0 auto;padding:0 32px 60px;position:relative;z-index:1}
 
 /* === HERO BANNER === */
 .hero{padding:32px 0 44px;position:relative}
@@ -249,7 +249,7 @@ tr:hover td{background:var(--bg2)}
 .page-header-banner{
   background:#fff;border-bottom:1px solid var(--bdr);
   padding:10px 32px;margin:0 -32px 0;
-  position:sticky;top:0;z-index:50;
+  position:sticky;top:var(--topbar-h);z-index:50;
   display:flex;align-items:center;justify-content:space-between;
 }
 .page-title{font-size:13px;font-weight:700;color:var(--accent-gold);text-transform:uppercase;letter-spacing:.06em;margin:0;font-family:'DM Sans',sans-serif;}
@@ -345,7 +345,7 @@ tr:hover td{background:var(--bg2)}
 <div class="tab-panel active" id="tab-overview">
   <div class="kpi-strip" id="heroMetrics"></div>
   <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
-  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px">
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:20px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Largest Active Positions — Owned</div><div class="card-sub">Top 5 by total basis · Olympus equity</div></div></div>
       <div id="topDealsOwned"></div>
@@ -357,10 +357,6 @@ tr:hover td{background:var(--bg2)}
     <div class="card">
       <div class="card-head"><div><div class="card-title">Units Under Management</div><div class="card-sub">Owned vs. third-party breakdown</div></div></div>
       <div id="unitsSplitCard"></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div>
-      <div id="epSection" style="max-height:268px;overflow-y:auto"></div>
     </div>
   </div>
   <div class="tbl-card" style="margin-top:14px">
@@ -610,7 +606,7 @@ function resizeTabCharts(tabId){
 // Hero Metrics
 document.getElementById('heroMetrics').innerHTML=kpiHTML([
   {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
-  {l:'Total Units',v:K.total_units.toLocaleString(),m:'<strong>'+fN(K.owned_units)+'</strong> owned &nbsp;&middot;&nbsp; <strong>'+fN(K.third_party_units)+'</strong> 3rd party'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),m:K.active_count+' active assets · avg '+fN(K.avg_units)+' units'},
   {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
   {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
 ]);
@@ -630,35 +626,57 @@ renderDealList('topDealsManaged',D.top5_managed);
 
 // Units Under Management split
 (function(){
-  var tot=K.total_units||1;
-  var ownPct=Math.round(K.owned_units/tot*100);
-  var tpPct=Math.round(K.third_party_units/tot*100);
-  var rows=[
-    {label:'Owned',units:K.owned_units,pct:ownPct,color:'var(--gold)'},
-    {label:'3rd Party Managed',units:K.third_party_units,pct:tpPct,color:'var(--sky)'},
-  ];
-  var html='<div style="padding:4px 0">';
-  html+='<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px">';
-  html+='<span style="color:var(--tx-m);font-size:11px">Total</span>';
-  html+='<span style="font-size:22px;font-weight:700;color:var(--tx)">'+fN(K.total_units)+'</span>';
-  html+='</div>';
-  rows.forEach(function(r){
-    html+='<div style="margin-bottom:14px">';
-    html+='<div style="display:flex;justify-content:space-between;margin-bottom:5px">';
-    html+='<span style="font-size:12px;color:var(--tx-m)">'+r.label+'</span>';
-    html+='<span style="font-size:13px;font-weight:600;color:var(--tx)">'+fN(r.units)+'<span style="font-size:10px;color:var(--tx-m);margin-left:5px">'+r.pct+'%</span></span>';
+  var typeRows=K.units_by_type||[];
+  var tot=typeRows.reduce(function(s,r){return s+r.units},0)||1;
+  var colors=['var(--gold)','var(--sky)','var(--violet)','var(--green)','var(--teal)','var(--amber)','var(--rose)'];
+
+  var html='<div>';
+
+  // ── Type rows ──
+  typeRows.forEach(function(r,i){
+    var pct=Math.round(r.units/tot*100);
+    var col=colors[i%colors.length];
+    if(i>0) html+='<div style="height:1px;background:var(--bdr);margin:14px 0"></div>';
+
+    // Header: label + unit count + pct pill
+    html+='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+    html+='<div style="display:flex;align-items:center;gap:7px">';
+    html+='<div style="width:8px;height:8px;border-radius:2px;background:'+col+'"></div>';
+    html+='<span style="font-size:12px;font-weight:700;color:var(--t1);letter-spacing:.01em">'+r.label+'</span>';
     html+='</div>';
-    html+='<div style="height:6px;background:rgba(255,255,255,.08);border-radius:3px">';
-    html+='<div style="height:6px;width:'+r.pct+'%;background:'+r.color+';border-radius:3px;transition:width .4s"></div>';
-    html+='</div></div>';
+    html+='<div style="display:flex;align-items:baseline;gap:7px">';
+    html+='<span style="font-family:\'DM Sans\',sans-serif;font-size:17px;font-weight:700;color:var(--t1)">'+fN(r.units)+'</span>';
+    html+='<span style="font-size:9px;font-weight:700;letter-spacing:.4px;color:#fff;background:'+col+';padding:2px 7px;border-radius:10px">'+pct+'%</span>';
+    html+='</div>';
+    html+='</div>';
+
+    // Progress bar
+    html+='<div style="height:4px;background:var(--bg2);border-radius:2px;margin-bottom:10px;overflow:hidden">';
+    html+='<div style="height:4px;width:'+pct+'%;background:'+col+';border-radius:2px;transition:width .6s ease"></div>';
+    html+='</div>';
+
+    // Partner sub-rows
+    if(r.partners&&r.partners.length){
+      r.partners.forEach(function(p){
+        var ppct=Math.round(p.units/r.units*100);
+        html+='<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0 3px 14px">';
+        html+='<div style="display:flex;align-items:center;gap:6px">';
+        html+='<div style="width:3px;height:3px;border-radius:50%;background:'+col+';opacity:.5;flex-shrink:0"></div>';
+        html+='<span style="font-size:10.5px;color:var(--t3)">'+p.label+'</span>';
+        html+='</div>';
+        html+='<div style="display:flex;align-items:baseline;gap:5px">';
+        html+='<span style="font-size:10.5px;font-weight:600;color:var(--t2)">'+fN(p.units)+'</span>';
+        html+='<span style="font-size:9px;color:var(--t4)">'+ppct+'%</span>';
+        html+='</div>';
+        html+='</div>';
+      });
+    }
   });
+
   html+='</div>';
   document.getElementById('unitsSplitCard').innerHTML=html;
 })();
 
-// Equity Partners
-var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
-document.getElementById('epSection').innerHTML=D.ep.labels.map(function(n,i){var p=((D.ep.units[i]/tEU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+epC[i%7]+'"></div><div class="stat-name">'+n+'</div></div><div class="stat-right"><div class="stat-sub">'+D.ep.counts[i]+'</div><div class="stat-num">'+fN(D.ep.units[i])+'</div><div class="stat-sub">'+p+'%</div></div></div>'}).join('');
 
 
 // ============================================================
@@ -911,7 +929,7 @@ function renderTable(){
     var data=TS.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' dispositions';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Price','Sale Price','PPU','EM','IRR','Acq Date','Exit Date'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+f$(r[4])+'</td><td class="r">'+(r[5]?f$(r[5]):'\u2014')+'</td><td class="r">'+fK(r[6])+'</td><td class="r" style="'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td class="r" style="'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td><td>'+fDate(r[9])+'</td><td>'+fDate(r[10])+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Date','Exit Date','Acq Price','Sale Price','PPU','EM','IRR'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+(r[11]?' <span style="display:inline-block;font-size:9px;font-weight:700;color:var(--gold);border:1px solid var(--gold);border-radius:3px;padding:0 4px;vertical-align:middle;margin-left:5px;opacity:.85">R</span>':'')+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td style="text-align:center">'+fN(r[3])+'</td><td>'+fDate(r[9])+'</td><td>'+fDate(r[10])+'</td><td style="text-align:center">'+f$(r[4])+'</td><td style="text-align:center">'+(r[5]?f$(r[5]):'\u2014')+'</td><td style="text-align:center">'+fK(r[6])+'</td><td style="text-align:center;'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td style="text-align:center;'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
   }
 }
 function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}

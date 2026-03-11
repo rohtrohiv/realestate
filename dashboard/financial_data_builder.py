@@ -169,6 +169,12 @@ def build_financial_data(investor_exclude='LivCor'):
     try:
         for _pname, _info in _load_property_excel_data().items():
             _code = str(_info.get('prop_num', '')).strip()
+            # Normalize float-strings from Excel (e.g. "123.0" → "123")
+            if _code:
+                try:
+                    _code = str(int(float(_code)))
+                except ValueError:
+                    pass
             if _code:
                 prop_location[_code] = {
                     'city': _info.get('city', ''),
@@ -689,6 +695,8 @@ def _build_statement(actual_rows, months):
 
     def _subcat_sort_key(cat, subcat):
         """Return (cat_order, subcat_order) for sorting."""
+        if subcat == 'Adjusted Net Cash Flow':
+            return (5, 0)
         if cat == 'Income':
             order_list = _INCOME_SECTIONS
             cat_idx = 0

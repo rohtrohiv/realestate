@@ -18175,7 +18175,7 @@ _PROPERTY_STATE_MAP = {
 }
 
 _EXCEL_FILE_PATH = (
-    r'C:\Users\Administrator\OneDrive - Olympus Property'
+    r'C:\Users\NehalPatel\OneDrive - Olympus Property'
     r'\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm'
 )
 
@@ -20945,7 +20945,7 @@ def _load_acquisitions_excel():
 			str(r[P_CITY]).strip() if r[P_CITY] else '',
 			str(r[P_STATE]).strip() if r[P_STATE] else '',
 			_i(r[P_UNITS]),
-			_i(r[P_YEAR_BUILT]),
+			str(r[P_YEAR_BUILT]).strip() if r[P_YEAR_BUILT] else None,
 			_f(r[P_PURCHASE_PRICE]),
 			_f(r[P_PPU]),
 			_f(r[P_LTV]) if r[P_LTV] is not None else None,
@@ -20995,6 +20995,7 @@ def _load_acquisitions_excel():
 			_f(r[P_IRR]),
 			_ds(r[P_ACQ_DATE]),
 			_ds(r[P_DISPOSITION_DATE]),
+			bool(r[P_RECAP] and str(r[P_RECAP]).strip().upper() == 'X'),  # index 11: is_recap
 		])
 
 	# ── Aggregated KPIs ──
@@ -21143,6 +21144,19 @@ def _load_acquisitions_excel():
 	owned_rows        = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
 	managed_rows      = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
 	third_party_names = [str(r[P_ASSET_NAME]).strip() for r in managed_rows]
+
+	# Units by type + equity partner breakdown
+	_type_ep = {}  # type -> {ep -> units}
+	for r in active_rows:
+		_t = str(r[P_TYPE]).strip() if r[P_TYPE] else 'Unknown'
+		_ep = str(r[P_EQUITY_PARTNER]).strip() if r[P_EQUITY_PARTNER] else 'Unknown'
+		if _t not in _type_ep:
+			_type_ep[_t] = {}
+		_type_ep[_t][_ep] = _type_ep[_t].get(_ep, 0) + _i(r[P_UNITS])
+	units_by_type = []
+	for _t, _ep_map in sorted(_type_ep.items(), key=lambda x: -sum(x[1].values())):
+		_partners = [{'label': ep, 'units': u} for ep, u in sorted(_ep_map.items(), key=lambda x: -x[1])]
+		units_by_type.append({'label': _t, 'units': sum(_ep_map.values()), 'partners': _partners})
 	top5         = _top5_rows(active_rows)   # kept for backwards compat
 	top5_owned   = _top5_rows(owned_rows)
 	top5_managed = _top5_rows(managed_rows)
@@ -21154,9 +21168,10 @@ def _load_acquisitions_excel():
 			'total_purchase':  sum(all_purchase_active),
 			'active_count':    len(active_rows),
 			'owned_count':     sum(1 for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()),
-			'total_units':     sum(all_units),
+			'total_units':     sum(t['units'] for t in units_by_type),
 			'owned_units':     sum(_i(r[P_UNITS]) for r in owned_rows if r[P_UNITS]),
 			'third_party_units': sum(_i(r[P_UNITS]) for r in managed_rows if r[P_UNITS]),
+			'units_by_type':   units_by_type,
 			'avg_units':       round(sum(all_units) / len(all_units)) if all_units else 0,
 			'avg_ppu':         round(sum(all_ppu) / len(all_ppu)) if all_ppu else 0,
 			'avg_yb':          round(sum(all_yb) / len(all_yb)) if all_yb else 0,
