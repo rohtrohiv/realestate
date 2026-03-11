@@ -13,6 +13,8 @@ Compares against DB: analytics.fact_lease_expiration_renewal
 """
 import os
 import re
+import sys
+import time
 from collections import defaultdict
 from datetime import date
 
@@ -20,7 +22,11 @@ import xlrd
 from django.db import connection
 
 
-REPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+REPORT_DIR = (
+    r'Z:\BI_Reports\Home Office Groups - BI Reports'
+    if sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/Home Office Groups - BI Reports'
+)
 DATE_PATTERN = re.compile(r'(\d{1,2})/(\d{1,2})/(\d{4})')
 AS_OF_PATTERN = re.compile(r'As of (\d{1,2}/\d{1,2}/\d{4})')
 
@@ -41,7 +47,15 @@ def extract_renewal_as_of_date(filepath):
     return None
 
 
+_REN_CACHE = {}
+_REN_CACHE_TTL = 300  # 5 minutes
+
+
 def _list_renewal_files():
+    now = time.time()
+    cached = _REN_CACHE.get(REPORT_DIR)
+    if cached and now - cached[0] < _REN_CACHE_TTL:
+        return cached[1]
     props = {}
     for f in os.listdir(REPORT_DIR):
         m = re.match(
@@ -50,6 +64,7 @@ def _list_renewal_files():
         if m:
             oid, pname = m.groups()
             props[(oid, pname)] = os.path.join(REPORT_DIR, f)
+    _REN_CACHE[REPORT_DIR] = (time.time(), props)
     return props
 
 
@@ -245,6 +260,7 @@ def _match_property(file_prop_name, db_names):
 
 def verify_renewal_monthly():
     """Compare monthly renewal conversion from report files vs DB."""
+    from concurrent.futures import ThreadPoolExecutor
     report_files = _list_renewal_files()
     db_renewals = get_db_renewal_monthly()
     db_names = set(db_renewals.keys())
@@ -255,13 +271,26 @@ def verify_renewal_monthly():
     cutoff = date(cutoff.year - 1, cutoff.month, 1)
     cutoff_key = cutoff.strftime('%Y-%m')
 
-    results = []
-    for (oid, pname), filepath in sorted(report_files.items(), key=lambda x: x[0]):
-        file_monthly = parse_renewal_monthly(filepath)
-        if not file_monthly:
-            continue
+    items = sorted(report_files.items(), key=lambda x: x[0])
 
-        renewal_crosscheck = parse_renewal_detail_crosscheck(filepath)
+    def _parse_renewal(item):
+        (oid, pname), filepath = item
+        file_monthly = parse_renewal_monthly(filepath)
+        crosscheck = parse_renewal_detail_crosscheck(filepath) if file_monthly else None
+        return oid, pname, file_monthly, crosscheck
+
+    parsed = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for oid, pname, file_monthly, crosscheck in executor.map(_parse_renewal, items):
+            if file_monthly:
+                parsed[(oid, pname)] = (file_monthly, crosscheck)
+
+    results = []
+    for (oid, pname), _ in items:
+        pair = parsed.get((oid, pname))
+        if not pair:
+            continue
+        file_monthly, renewal_crosscheck = pair
         db_matches = _match_property(pname, db_names)
         if db_matches:
             db_name = ' + '.join(db_matches) if len(db_matches) > 1 else db_matches[0]
