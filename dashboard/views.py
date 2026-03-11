@@ -20984,6 +20984,8 @@ def _load_acquisitions_excel():
 			'active_count':    len(active_rows),
 			'owned_count':     sum(1 for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()),
 			'total_units':     sum(all_units),
+			'owned_units':     sum(_i(r[P_UNITS]) for r in owned_rows if r[P_UNITS]),
+			'third_party_units': sum(_i(r[P_UNITS]) for r in managed_rows if r[P_UNITS]),
 			'avg_units':       round(sum(all_units) / len(all_units)) if all_units else 0,
 			'avg_ppu':         round(sum(all_ppu) / len(all_ppu)) if all_ppu else 0,
 			'avg_yb':          round(sum(all_yb) / len(all_yb)) if all_yb else 0,

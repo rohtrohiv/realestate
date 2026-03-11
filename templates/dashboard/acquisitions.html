@@ -345,7 +345,7 @@ tr:hover td{background:var(--bg2)}
 <div class="tab-panel active" id="tab-overview">
   <div class="kpi-strip" id="heroMetrics"></div>
   <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
-  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:20px">
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Largest Active Positions — Owned</div><div class="card-sub">Top 5 by total basis · Olympus equity</div></div></div>
       <div id="topDealsOwned"></div>
@@ -353,6 +353,10 @@ tr:hover td{background:var(--bg2)}
     <div class="card">
       <div class="card-head"><div><div class="card-title">Largest Active Positions — Managed</div><div class="card-sub">Top 5 by total basis · third-party equity</div></div></div>
       <div id="topDealsManaged"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Units Under Management</div><div class="card-sub">Owned vs. third-party breakdown</div></div></div>
+      <div id="unitsSplitCard"></div>
     </div>
     <div class="card">
       <div class="card-head"><div><div class="card-title">Equity Partners</div><div class="card-sub">Units by JV partner</div></div></div>
@@ -606,7 +610,7 @@ function resizeTabCharts(tabId){
 // Hero Metrics
 document.getElementById('heroMetrics').innerHTML=kpiHTML([
   {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
-  {l:'Total Units',v:K.total_units.toLocaleString(),m:'Avg '+K.avg_units+' units per property'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),m:'<strong>'+fN(K.owned_units)+'</strong> owned &nbsp;&middot;&nbsp; <strong>'+fN(K.third_party_units)+'</strong> 3rd party'},
   {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
   {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),c:'gold',m:(K.active_count+K.sold_count)+' transactions since 2003'},
 ]);
@@ -623,6 +627,34 @@ document.getElementById('kpis').innerHTML=kpiHTML([
 function renderDealList(id,data){document.getElementById(id).innerHTML=data.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');}
 renderDealList('topDealsOwned',D.top5_owned);
 renderDealList('topDealsManaged',D.top5_managed);
+
+// Units Under Management split
+(function(){
+  var tot=K.total_units||1;
+  var ownPct=Math.round(K.owned_units/tot*100);
+  var tpPct=Math.round(K.third_party_units/tot*100);
+  var rows=[
+    {label:'Owned',units:K.owned_units,pct:ownPct,color:'var(--gold)'},
+    {label:'3rd Party Managed',units:K.third_party_units,pct:tpPct,color:'var(--sky)'},
+  ];
+  var html='<div style="padding:4px 0">';
+  html+='<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px">';
+  html+='<span style="color:var(--tx-m);font-size:11px">Total</span>';
+  html+='<span style="font-size:22px;font-weight:700;color:var(--tx)">'+fN(K.total_units)+'</span>';
+  html+='</div>';
+  rows.forEach(function(r){
+    html+='<div style="margin-bottom:14px">';
+    html+='<div style="display:flex;justify-content:space-between;margin-bottom:5px">';
+    html+='<span style="font-size:12px;color:var(--tx-m)">'+r.label+'</span>';
+    html+='<span style="font-size:13px;font-weight:600;color:var(--tx)">'+fN(r.units)+'<span style="font-size:10px;color:var(--tx-m);margin-left:5px">'+r.pct+'%</span></span>';
+    html+='</div>';
+    html+='<div style="height:6px;background:rgba(255,255,255,.08);border-radius:3px">';
+    html+='<div style="height:6px;width:'+r.pct+'%;background:'+r.color+';border-radius:3px;transition:width .4s"></div>';
+    html+='</div></div>';
+  });
+  html+='</div>';
+  document.getElementById('unitsSplitCard').innerHTML=html;
+})();
 
 // Equity Partners
 var epC=[gold,sky,violet,green,teal,amber,rose];var tEU=D.ep.units.reduce(function(s,v){return s+v},0);
