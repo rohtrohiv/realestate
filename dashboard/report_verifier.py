@@ -24,8 +24,25 @@ import xlrd
 from django.db import connection
 
 
+import sys as _sys
 import os as _os
+
+# Legacy local path (kept for reference, no longer used by occupancy).
 REPORT_DIR = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'Home Office Groups - BI Reports')
+
+# Azure file share report directory:
+#   Windows dev:  Z:\ mapped to \\10.200.155.8\azure-report-storage
+#   Linux prod:   /media/azure-report-storage
+_AZURE_REPORT_DIR = (
+    r'Z:\BI_Reports\Home Office Groups - BI Reports'
+    if _sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/Home Office Groups - BI Reports'
+)
+
+
+def _get_report_dir():
+    """Return the Azure-mounted report directory for occupancy KPI."""
+    return _AZURE_REPORT_DIR
 
 
 
@@ -60,10 +77,12 @@ VACANT_NOT_LEASED_STATUSES = ('Vacant Not Leased Not Ready', 'Vacant Not Leased 
 NTV_NOT_LEASED_STATUS = 'NTV Not Leased'
 
 
-def _list_report_files():
+def _list_report_files(report_dir=None):
     """Return dict mapping (onesite_id, prop_name) -> {report_type: filepath}."""
+    if report_dir is None:
+        report_dir = REPORT_DIR
     props = {}
-    for f in os.listdir(REPORT_DIR):
+    for f in os.listdir(report_dir):
         m = re.match(
             r'^(\d+)_(.+?)_(All Units - Excel|Availability|Unit turnover|'
             r'Lease Expiration Renewal Detail - Excel Report|'
@@ -75,7 +94,7 @@ def _list_report_files():
             key = (oid, pname)
             if key not in props:
                 props[key] = {}
-            props[key][rtype] = os.path.join(REPORT_DIR, f)
+            props[key][rtype] = os.path.join(report_dir, f)
     return props
 
 
@@ -611,7 +630,7 @@ def verify_occupancy_months(onesite_id):
     """
     from datetime import date
     # Find property name and file monthly data from Lease Details
-    report_files = _list_report_files()
+    report_files = _list_report_files(report_dir=_get_report_dir())
     pname = None
     file_monthly = {}
     for (oid, name), reports in report_files.items():
@@ -859,7 +878,7 @@ def _combine_kpis(db_kpis, db_matches):
 
 def verify_occupancy():
     """Compare occupancy from report files vs DB for all properties."""
-    report_files = _list_report_files()
+    report_files = _list_report_files(report_dir=_get_report_dir())
     db_occ, db_snap_date = get_db_occupancy()
     db_names = set(db_occ.keys())
     results = []
