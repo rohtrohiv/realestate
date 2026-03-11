@@ -1082,8 +1082,12 @@ class BudgetLineItem(models.Model):
 class IncomeStatementActual(models.Model):
 	"""
 	Actual (not budget) income statement data from the trailing-12-month
-	portfolio P&L report. Updated daily. Portfolio-wide consolidated totals.
+	P&L report. Per-property, updated daily.
 	"""
+	property_code = models.CharField(max_length=20, db_index=True)
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
 	year = models.SmallIntegerField(db_index=True)
 	month = models.SmallIntegerField()  # 1-12
 	is_mtd = models.BooleanField(default=False)  # True for the partial current-month column
@@ -1101,8 +1105,9 @@ class IncomeStatementActual(models.Model):
 
 	class Meta:
 		db_table = 'income_statement_actual'
-		unique_together = ('year', 'month', 'account_code', 'is_mtd')
+		unique_together = ('property_code', 'year', 'month', 'account_code', 'is_mtd')
 		indexes = [
+			models.Index(fields=['property_code']),
 			models.Index(fields=['year', 'month']),
 			models.Index(fields=['category']),
 			models.Index(fields=['account_code']),
@@ -1110,13 +1115,13 @@ class IncomeStatementActual(models.Model):
 
 	def __str__(self):
 		mtd = ' (MTD)' if self.is_mtd else ''
-		return f"Actual {self.year}-{self.month:02d}{mtd} {self.account_code}"
+		return f"Actual {self.property_code} {self.year}-{self.month:02d}{mtd} {self.account_code}"
 
 
 class IncomeStatementSummary(models.Model):
 	"""
 	Year-over-year income statement summary (2019–2025+) with YTD comparison.
-	Portfolio-wide consolidated totals. One row per account per period.
+	Per-property data. One row per property per account per period.
 	Imported from the 'IS Summary w/ Period Comp' CSV. Updated as needed.
 	"""
 	PERIOD_TYPE_CHOICES = [
@@ -1125,6 +1130,10 @@ class IncomeStatementSummary(models.Model):
 		('prior_ytd', 'Prior Year To Date'),
 	]
 
+	property_code = models.CharField(max_length=20, db_index=True)
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
 	account_name = models.CharField(max_length=200)
 	category = models.CharField(max_length=50)  # Income, Expense, NOI, CapEx, Debt
 	year = models.SmallIntegerField(db_index=True)
@@ -1140,11 +1149,12 @@ class IncomeStatementSummary(models.Model):
 
 	class Meta:
 		db_table = 'income_statement_summary'
-		unique_together = ('account_name', 'year', 'period_type')
+		unique_together = ('property_code', 'account_name', 'year', 'period_type')
 		indexes = [
+			models.Index(fields=['property_code']),
 			models.Index(fields=['year', 'period_type']),
 			models.Index(fields=['category']),
 		]
 
 	def __str__(self):
-		return f"IS Summary {self.year} ({self.period_type}) {self.account_name}"
+		return f"IS Summary {self.property_code} {self.year} ({self.period_type}) {self.account_name}"

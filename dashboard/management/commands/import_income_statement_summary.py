@@ -1,13 +1,13 @@
 """
 Import the Income Statement YoY Summary CSV into IncomeStatementSummary.
 
-This is the consolidated portfolio-wide year-over-year P&L summary with
-full-year actuals (2019-2025+) and YTD comparison columns.
+Per-property year-over-year P&L summary with annual actuals (variable years
+per property) and YTD comparison columns.
 
 Each import replaces all existing data.
 
 Usage:
-    python manage.py import_income_statement_summary "path/to/NP__IS_Summary.csv"
+    python manage.py import_income_statement_summary "path/to/NP - IS Summary.csv"
     python manage.py import_income_statement_summary "path/to/file.csv" --dry-run
 """
 
@@ -70,7 +70,7 @@ def parse_amount(val):
 
 
 class Command(BaseCommand):
-    help = 'Import Income Statement YoY Summary CSV (annual actuals + YTD comparison)'
+    help = 'Import Income Statement YoY Summary CSV (per-property, annual actuals + YTD comparison)'
 
     def add_arguments(self, parser):
         parser.add_argument('file', help='Path to the IS Summary CSV file')
@@ -88,85 +88,118 @@ class Command(BaseCommand):
         except FileNotFoundError:
             raise CommandError(f'File not found: {file_path}')
 
-        # ── Parse header info ────────────────────────────────────────────
-        as_of_date = None
-        annual_years = []      # list of years for "Year Ended" columns
-        ytd_prior_date = None  # (month, day, year) for prior YTD
-        ytd_current_date = None  # (month, day, year) for current YTD
-        date_row_cells = None
+        # ── Split into property blocks ──────────────────────────────────
+        blocks = self._split_into_blocks(raw_lines)
+        self.stdout.write(f'Found {len(blocks)} property blocks')
 
-        for i, line in enumerate(raw_lines):
+        batch_id = f'is_summary_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+        all_rows = []
+        properties_imported = []
+        skipped_empty = 0
+
+        for block in blocks:
+            result = self._parse_block(block, batch_id)
+            if result is None:
+                skipped_empty += 1
+                continue
+            prop_code, prop_name, rows = result
+            if not rows:
+                skipped_empty += 1
+                continue
+            all_rows.extend(rows)
+            properties_imported.append(f'{prop_code}--{prop_name}')
+
+        self.stdout.write(f'Parsed {len(all_rows)} line items from {len(properties_imported)} properties')
+        self.stdout.write(f'Skipped {skipped_empty} empty blocks')
+
+        if dry_run:
+            self.stdout.write(self.style.WARNING('DRY RUN — no data saved'))
+            for row in all_rows[:10]:
+                self.stdout.write(
+                    f'  {row["property_code"]} | {row["year"]} ({row["period_type"]:>9}) | '
+                    f'{row["account_name"]:<35} | ${row["amount"]:>15,}'
+                )
+            return
+
+        # ── Replace all existing data and insert fresh ───────────────────
+        deleted, _ = IncomeStatementSummary.objects.all().delete()
+        self.stdout.write(f'Cleared {deleted} existing rows')
+
+        objs = [
+            IncomeStatementSummary(
+                property_code=row['property_code'],
+                property_name=row['property_name'],
+                total_units=row['total_units'],
+                rentable_sqft=row['rentable_sqft'],
+                account_name=row['account_name'],
+                category=row['category'],
+                year=row['year'],
+                period_type=row['period_type'],
+                amount=row['amount'],
+                period_diff=row['period_diff'],
+                period_pct_var=row['period_pct_var'],
+                as_of_date=row['as_of_date'],
+                import_batch=batch_id,
+            )
+            for row in all_rows
+        ]
+
+        IncomeStatementSummary.objects.bulk_create(objs, batch_size=500)
+
+        self.stdout.write(self.style.SUCCESS(
+            f'Done! Imported {len(objs)} rows from {len(properties_imported)} properties, '
+            f'batch={batch_id}'
+        ))
+
+    # ─── Internal parsing methods ────────────────────────────────────────
+
+    def _split_into_blocks(self, lines):
+        """Split raw lines into per-property blocks using 'Property:' markers."""
+        blocks = []
+        current_block = []
+        pre_buffer = []
+
+        for line in lines:
             stripped = line.strip()
-
-            # As Of: 03/10/2026
-            m = re.match(r'As Of:\s*(\d{2})/(\d{2})/(\d{4})', stripped)
-            if m:
-                as_of_date = date(int(m.group(3)), int(m.group(1)), int(m.group(2)))
-                continue
-
-            # Date row: ,12/31/2019,12/31/2020,...,03/10/2025,03/10/2026,,
-            if re.match(r'^,\d{2}/\d{2}/\d{4}', stripped):
-                reader = csv.reader(StringIO(stripped))
-                date_row_cells = next(reader)
-                continue
-
-            # Label row: Account Name,Actual,Actual,...,Period Diff,Period % Var
-            if stripped.startswith('Account Name'):
-                break
-
-        if not date_row_cells:
-            raise CommandError('Could not find date row in the CSV.')
-
-        # Parse the date row to identify columns
-        col_info = []  # list of (year, period_type) or None for each column
-        for idx, cell in enumerate(date_row_cells):
-            if idx == 0:
-                continue  # skip Account Name column
-            cell = cell.strip()
-            dm = re.match(r'(\d{2})/(\d{2})/(\d{4})', cell)
-            if dm:
-                month, day, year = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
-                if month == 12 and day == 31:
-                    col_info.append((year, 'annual'))
-                    annual_years.append(year)
-                else:
-                    # YTD column — determine if prior or current
-                    if ytd_prior_date is None:
-                        ytd_prior_date = (month, day, year)
-                        col_info.append((year, 'prior_ytd'))
-                    else:
-                        ytd_current_date = (month, day, year)
-                        col_info.append((year, 'ytd'))
+            if re.match(r'\s*Property:', stripped):
+                if current_block:
+                    blocks.append(current_block)
+                current_block = list(pre_buffer) + [line]
+                pre_buffer = []
+            elif not current_block:
+                pre_buffer.append(line)
+                if len(pre_buffer) > 6:
+                    pre_buffer.pop(0)
             else:
-                col_info.append(None)  # empty or non-date column
+                current_block.append(line)
+                if re.match(r'^Total Units', stripped) or re.match(r'^(?:Total )?Rentable', stripped):
+                    pre_buffer.append(line)
+                    if len(pre_buffer) > 6:
+                        pre_buffer.pop(0)
+                else:
+                    pre_buffer = []
 
-        self.stdout.write(f'As of: {as_of_date}')
-        self.stdout.write(f'Annual years: {annual_years}')
-        if ytd_prior_date:
-            self.stdout.write(f'Prior YTD: {ytd_prior_date[2]}-{ytd_prior_date[0]:02d}-{ytd_prior_date[1]:02d}')
-        if ytd_current_date:
-            self.stdout.write(f'Current YTD: {ytd_current_date[2]}-{ytd_current_date[0]:02d}-{ytd_current_date[1]:02d}')
+        if current_block:
+            blocks.append(current_block)
 
-        # ── Find Period Diff and Period % Var column indices ──────────
+        return blocks
+
+    def _parse_block(self, block_lines, batch_id):
+        """Parse a single property block. Returns (prop_code, prop_name, rows) or None."""
+        prop_code = None
+        prop_name = None
+        total_units = None
+        rentable_sqft = None
+        as_of_date = None
+        col_info = []  # list of (year, period_type) or None
         period_diff_idx = None
         period_pct_var_idx = None
-        for line in raw_lines:
-            if line.strip().startswith('Account Name'):
-                reader = csv.reader(StringIO(line))
-                header_cells = next(reader)
-                for idx, cell in enumerate(header_cells):
-                    if 'Period Diff' in cell:
-                        period_diff_idx = idx
-                    elif 'Period % Var' in cell or 'Period %' in cell:
-                        period_pct_var_idx = idx
-                break
-
-        # ── Parse account lines ──────────────────────────────────────────
-        rows = []
-        batch_id = f'is_summary_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+        date_row_found = False
         in_data = False
 
-        for line in raw_lines:
+        rows = []
+
+        for line in block_lines:
             reader = csv.reader(StringIO(line))
             try:
                 cells = next(reader)
@@ -178,26 +211,87 @@ class Command(BaseCommand):
 
             label = cells[0].strip()
 
-            # Skip header lines
-            if not label or label.startswith('Historic_Current') or label.startswith('Income Statement'):
+            # ── Header lines ──
+            m = re.match(r'^Total Units:?\s+(\d+)', label)
+            if m:
+                total_units = int(m.group(1))
                 continue
-            if label.startswith('Property:') or label.startswith('As Of:'):
+
+            m = re.match(r'^(?:Total )?Rentable\s*(?:Sq\s*[Ff]t|SqFt):?\s+([\d,]+)', label)
+            if m:
+                rentable_sqft = int(m.group(1).replace(',', ''))
                 continue
-            if label.startswith('Account Name') or 'Year Ended' in label or 'Month Ended' in label:
+
+            m = re.match(r'Property:\s*(\d+)--(.+?)$', label)
+            if m:
+                prop_code = m.group(1).strip()
+                prop_name = m.group(2).strip()
+                continue
+
+            # As Of date
+            m = re.match(r'As Of:\s*(\d{2})/(\d{2})/(\d{4})', label)
+            if m:
+                as_of_date = date(int(m.group(3)), int(m.group(1)), int(m.group(2)))
+                continue
+
+            if label.startswith('Income Statement'):
+                continue
+
+            # Date row: starts with comma followed by dates
+            if not label:
+                raw = line.strip()
+                if re.match(r'^,\d{2}/\d{2}/\d{4}', raw):
+                    col_info = []
+                    for idx, cell in enumerate(cells):
+                        if idx == 0:
+                            continue
+                        cell = cell.strip()
+                        dm = re.match(r'(\d{2})/(\d{2})/(\d{4})', cell)
+                        if dm:
+                            month, day, year = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+                            if month == 12 and day == 31:
+                                col_info.append((year, 'annual'))
+                            else:
+                                # Determine prior vs current YTD by order
+                                has_prior = any(pt == 'prior_ytd' for item in col_info if item for _, pt in [item])
+                                if not has_prior:
+                                    col_info.append((year, 'prior_ytd'))
+                                else:
+                                    col_info.append((year, 'ytd'))
+                        else:
+                            col_info.append(None)
+                    date_row_found = True
+                continue
+
+            # Account Name header row — find Period Diff / Period % Var columns
+            if label.startswith('Account Name'):
+                for idx, cell in enumerate(cells):
+                    if 'Period Diff' in cell:
+                        period_diff_idx = idx
+                    elif 'Period % Var' in cell or 'Period %' in cell:
+                        period_pct_var_idx = idx
                 in_data = True
                 continue
 
-            if not in_data:
+            if not in_data or not date_row_found:
                 continue
 
             # Skip section headers
             if label in SECTION_HEADERS:
                 continue
 
+            # Skip non-account lines
+            if any(label.startswith(x) for x in [
+                'Historic_Current', 'Budget Report', 'Year Ended', 'Month Ended'
+            ]):
+                continue
+            if re.match(r'^\d{4}$', label):
+                continue
+
             # Determine category
             category = CATEGORY_MAP.get(label, 'Other')
 
-            # Parse annual values
+            # Parse values for each date column
             for col_idx, info in enumerate(col_info):
                 if info is None:
                     continue
@@ -210,6 +304,10 @@ class Command(BaseCommand):
                     continue
 
                 row = {
+                    'property_code': prop_code,
+                    'property_name': prop_name,
+                    'total_units': total_units,
+                    'rentable_sqft': rentable_sqft,
                     'account_name': label,
                     'category': category,
                     'year': year,
@@ -229,40 +327,7 @@ class Command(BaseCommand):
 
                 rows.append(row)
 
-        self.stdout.write(f'Parsed {len(rows)} line items')
+        if not rows:
+            return None
 
-        if dry_run:
-            self.stdout.write(self.style.WARNING('DRY RUN — no data saved'))
-            for row in rows[:10]:
-                self.stdout.write(
-                    f'  {row["year"]} ({row["period_type"]:>9}) | '
-                    f'{row["account_name"]:<35} | ${row["amount"]:>15,}'
-                )
-            return
-
-        # ── Replace all existing data and insert fresh ───────────────────
-        deleted, _ = IncomeStatementSummary.objects.all().delete()
-        self.stdout.write(f'Cleared {deleted} existing rows')
-
-        objs = [
-            IncomeStatementSummary(
-                account_name=row['account_name'],
-                category=row['category'],
-                year=row['year'],
-                period_type=row['period_type'],
-                amount=row['amount'],
-                period_diff=row['period_diff'],
-                period_pct_var=row['period_pct_var'],
-                as_of_date=row['as_of_date'],
-                import_batch=batch_id,
-            )
-            for row in rows
-        ]
-
-        IncomeStatementSummary.objects.bulk_create(objs, batch_size=500)
-
-        self.stdout.write(self.style.SUCCESS(
-            f'Done! Imported {len(objs)} rows '
-            f'(years {annual_years[0]}-{annual_years[-1]}, as of {as_of_date}), '
-            f'batch={batch_id}'
-        ))
+        return prop_code, prop_name, rows
