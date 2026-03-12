@@ -11,6 +11,7 @@ load_dotenv(BASE_DIR / ".env")
 # CORE SETTINGS
 # ======================
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 

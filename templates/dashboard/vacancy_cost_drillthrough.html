@@ -1,0 +1,334 @@
+{% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
+
+{% block drillthrough_title %}Vacancy Cost{% endblock %}
+{% block drill_page_title %}Vacancy Cost — Currently Vacant Units{% endblock %}
+{% block drill_subtitle %}{% if community_count == 1 %}{{ property_list.0 }}{% elif community_count > 1 %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ community_count }} Communit{{ community_count|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_units_in_scope == 1 %}1 Vacant Unit{% elif total_units_in_scope > 1 %}{{ total_units_in_scope|intcomma }} Vacant Units{% else %}--{% endif %}{% endblock %}
+
+{% block extra_drillthrough_styles %}
+/* ── Match Property Dashboard look & feel ── */
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* 5-column metric grid */
+.metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
+
+/* Metric cards — teal left accent */
+.metric-card { border-left: 3px solid #273B56 !important; }
+.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
+.metric-card .kpi-card-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  width: 100%; margin-bottom: 14px;
+}
+.metric-card span {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
+}
+.metric-card strong {
+  font-size: 32px; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
+}
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Icon tooltip */
+.kpi-icon-plain {
+  color: #273B56; opacity: .8; flex-shrink: 0; position: relative; cursor: help;
+}
+.kpi-icon-plain::after {
+  content: attr(data-tip);
+  position: absolute; bottom: calc(100% + 10px); right: 0;
+  background: #1E293B; color: #FDFCFA;
+  font-size: 12px; font-weight: 400; line-height: 1.55;
+  padding: 9px 13px; border-radius: 7px; width: 230px;
+  white-space: normal; text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.2);
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+  letter-spacing: 0; text-transform: none;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+.kpi-icon-plain::before {
+  content: ''; position: absolute;
+  bottom: calc(100% + 4px); right: 6px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+  pointer-events: none; opacity: 0;
+  transition: opacity .15s ease; z-index: 500;
+}
+.kpi-icon-plain:hover::after,
+.kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Charts section */
+.vc-charts-section { display: flex; flex-direction: column; gap: 20px; }
+.vc-charts-hdr {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding-bottom: 18px; border-bottom: 1px solid #ECEAE5;
+}
+.charts-section-title { font-size: 24px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0; line-height: 1.2; }
+.charts-section-sub { font-size: 12px; color: #6D6A63; letter-spacing: .08em; text-transform: uppercase; margin-top: 4px; }
+
+section.charts-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+}
+section.charts-grid .chart-card {
+  display: flex !important; flex-direction: column !important;
+  align-items: stretch !important; justify-content: flex-start !important;
+  padding: 24px !important; background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+}
+.chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
+.chart-canvas-wrap canvas { width: 100% !important; height: 100% !important; display: block; }
+.chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
+.chart-card-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0; }
+.chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
+
+/* Cost cell tooltip */
+.cost-tip-popup {
+  position: fixed; z-index: 9999; pointer-events: none;
+  background: #1E293B; color: #FDFCFA; border-radius: 8px;
+  padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.5;
+  max-width: 380px;
+}
+.cost-tip-popup::after {
+  content: ''; position: absolute; top: 100%; left: 24px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+}
+
+@media (max-width: 900px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  section.charts-grid { grid-template-columns: 1fr; }
+}
+{% endblock %}
+
+{% block metric_cards %}
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Currently Vacant Units</span>
+    <div class="kpi-icon-plain" data-tip="Count of units where no move-in has been recorded (currently vacant).">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+    </div>
+  </div>
+  <strong>{{ metrics.total_vacant_units|intcomma|default:'0' }}</strong>
+  <small>Units with no move-in</small>
+</article>
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Total Turn Cost</span>
+    <div class="kpi-icon-plain" data-tip="Sum of CapEx + Rehab + Standard expenses for all currently vacant units.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+    </div>
+  </div>
+  <strong>${{ metrics.total_turn_cost|floatformat:0|intcomma|default:'0' }}</strong>
+  <small>CapEx + Rehab + Standard</small>
+</article>
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Avg Turn Cost / Unit</span>
+    <div class="kpi-icon-plain" data-tip="Average turn cost per vacant unit (Total Turn Cost / Total Vacant Units).">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+    </div>
+  </div>
+  <strong>${{ metrics.avg_turn_cost|floatformat:0|intcomma|default:'0' }}</strong>
+  <small>Per vacant unit</small>
+</article>
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Total Pending Cost</span>
+    <div class="kpi-icon-plain" data-tip="Sum of line item costs where the invoice status is Pending (ROG or Workflow Approval).">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+  </div>
+  <strong style="color:#D97706;">${{ metrics.total_pending|floatformat:0|intcomma|default:'0' }}</strong>
+  <small>Awaiting approval</small>
+</article>
+<article class="metric-card">
+  <div class="kpi-card-top">
+    <span>Total Approved Cost</span>
+    <div class="kpi-icon-plain" data-tip="Sum of line item costs where the invoice status is Approved.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+  </div>
+  <strong style="color:#059669;">${{ metrics.total_approved|floatformat:0|intcomma|default:'0' }}</strong>
+  <small>Invoices approved</small>
+</article>
+{% endblock %}
+
+{% block charts_section %}
+{% if chart_has_data %}
+<div class="vc-charts-section">
+  <div class="vc-charts-hdr">
+    <div>
+      <div class="charts-section-title">Vacancy Cost Analysis</div>
+      <div class="charts-section-sub">Currently Vacant Units &nbsp;·&nbsp; Community-Level Breakdown</div>
+    </div>
+  </div>
+  <section class="charts-grid">
+    <article class="chart-card" style="height:auto;min-height:400px;">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Top Communities by Turn Cost</div>
+          <div class="chart-card-sub">Approved vs Pending costs (top 20)</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap" style="height:{{ chart_bar_height }}px;">
+        <canvas id="vacancyCostBarChart"></canvas>
+      </div>
+    </article>
+    <article class="chart-card" style="height:400px;">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Cost Type Breakdown</div>
+          <div class="chart-card-sub">CapEx vs Rehab vs Standard</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="vacancyCostDoughnut"></canvas>
+      </div>
+    </article>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block criteria_date_filters %}{% endblock %}
+
+{% block extra_drillthrough_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+(function(){
+  var raw = '{{ chart_data|escapejs }}';
+  var payload;
+  try { payload = JSON.parse(raw); } catch(e) { return; }
+
+  /* ── Horizontal Stacked Bar: Approved vs Pending by Community ── */
+  var barCtx = document.getElementById('vacancyCostBarChart');
+  var barData = payload.community_bar || {};
+  if (barCtx && barData.labels && barData.labels.length) {
+    new Chart(barCtx, {
+      type: 'bar',
+      data: {
+        labels: barData.labels,
+        datasets: [
+          {
+            label: 'Approved',
+            data: barData.approved,
+            backgroundColor: 'rgba(16, 185, 129, 0.7)',
+            borderColor: 'rgba(16, 185, 129, 1)',
+            borderWidth: 1,
+          },
+          {
+            label: 'Pending',
+            data: barData.pending,
+            backgroundColor: 'rgba(245, 158, 11, 0.7)',
+            borderColor: 'rgba(245, 158, 11, 1)',
+            borderWidth: 1,
+          }
+        ]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            stacked: true,
+            beginAtZero: true,
+            ticks: {
+              callback: function(v) { return '$' + Number(v).toLocaleString(); },
+              font: { size: 11 }
+            },
+            grid: { color: 'rgba(0,0,0,.04)' }
+          },
+          y: {
+            stacked: true,
+            ticks: { font: { size: 11 } },
+            grid: { display: false }
+          }
+        },
+        plugins: {
+          legend: { display: true, position: 'bottom', labels: { font: { size: 12 }, padding: 16 } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                return ctx.dataset.label + ': $' + Number(ctx.parsed.x || 0).toLocaleString();
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+
+  /* ── Doughnut: CapEx vs Rehab vs Standard ── */
+  var doughCtx = document.getElementById('vacancyCostDoughnut');
+  var bd = payload.cost_breakdown || {};
+  if (doughCtx && bd.labels && bd.labels.length) {
+    new Chart(doughCtx, {
+      type: 'doughnut',
+      data: {
+        labels: bd.labels,
+        datasets: [{
+          data: bd.values,
+          backgroundColor: [
+            'rgba(59, 130, 246, 0.8)',
+            'rgba(139, 92, 246, 0.8)',
+            'rgba(20, 184, 166, 0.8)',
+          ],
+          borderWidth: 2,
+          borderColor: '#ffffff',
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: true, position: 'bottom', labels: { font: { size: 12 }, padding: 16 } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                var total = ctx.dataset.data.reduce(function(a, b) { return a + b; }, 0);
+                var pct = total > 0 ? (ctx.parsed / total * 100).toFixed(1) : 0;
+                return ctx.label + ': $' + Number(ctx.parsed).toLocaleString() + ' (' + pct + '%)';
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+})();
+
+/* ── Cost cell hover tooltips ── */
+(function(){
+  var popup = null;
+  function show(el, e) {
+    if (popup) popup.remove();
+    var html = el.getAttribute('data-cost-tip');
+    if (!html) return;
+    popup = document.createElement('div');
+    popup.className = 'cost-tip-popup';
+    popup.innerHTML = html;
+    document.body.appendChild(popup);
+    position(popup, e);
+  }
+  function position(pop, e) {
+    var x = e.clientX - 20;
+    var y = e.clientY - pop.offsetHeight - 14;
+    if (y < 4) y = e.clientY + 18;
+    if (x + pop.offsetWidth > window.innerWidth - 8) x = window.innerWidth - pop.offsetWidth - 8;
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+  }
+  function hide() { if (popup) { popup.remove(); popup = null; } }
+  document.addEventListener('mouseover', function(e) {
+    var el = e.target.closest('[data-cost-tip]');
+    if (el) show(el, e);
+  });
+  document.addEventListener('mouseout', function(e) {
+    var el = e.target.closest('[data-cost-tip]');
+    if (el) hide();
+  });
+})();
+</script>
+{% endblock %}

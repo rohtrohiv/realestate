@@ -1,189 +1,776 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %} · Olympus{% endblock %}
+{% block title %}{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %} | Olympus{% endblock %}
 {% block extra_head %}
 <style>
-.drill-page{display:flex;flex-direction:column;gap:24px;padding-bottom:48px}
-.back-link{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;color:#127c8a;font-weight:600;text-decoration:none;font-size:14px;background:rgba(18,124,138,.08);padding:8px 14px;border-radius:999px;transition:background .2s ease}
-.back-link:hover{background:rgba(18,124,138,.18)}
-.page-hero{display:none}
-.drillthrough-header{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px}
-.drillthrough-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:rgba(15,23,42,.68)}
-.drillthrough-breadcrumbs a{color:#0E555A;text-decoration:none}
-.drillthrough-breadcrumbs a:hover{text-decoration:underline}
-.drillthrough-breadcrumbs .crumb-divider{color:rgba(15,23,42,.35)}
-.drillthrough-breadcrumbs [aria-current="page"]{color:#0B3A3F}
-.drillthrough-page-heading{display:flex;flex-direction:column;gap:6px}
-.drillthrough-page-heading h1{margin:0;font-size:28px;font-weight:700;color:#0f172a}
-.drillthrough-page-heading p{margin:0;font-size:14px;color:#566176}
-.filter-panel{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;padding:18px 24px;background:#fff;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
-.filter-panel label{flex:1 1 160px}
-.filter-panel label{display:flex;flex-direction:column;font-size:12px;font-weight:600;color:#425466;text-transform:uppercase;letter-spacing:.05em}
-.filter-panel select{margin-top:6px;border:1px solid #d7dde5;border-radius:10px;padding:10px 12px;font-size:14px;background:#fdfefe}
-.filter-actions{display:flex;align-items:flex-end;gap:12px}
-.filter-actions .btn{border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;text-align:center}
-.filter-actions .btn.primary{background:#127c8a;color:#fff;box-shadow:0 6px 20px rgba(18,124,138,.3)}
-.filter-actions .btn.ghost{background:transparent;color:#127c8a;border:1px solid rgba(18,124,138,.25)}
-.filter-actions .btn.auto-submit-hint{display:none}
-.metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}
-.metric-card{background:#fff;border-radius:14px;padding:18px 20px;box-shadow:0 10px 26px rgba(15,23,42,.07);display:flex;flex-direction:column;gap:6px}
-.metric-card span{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#7b8794}
-.metric-card strong{font-size:28px;font-weight:600;color:#0f172a}
-.metric-card small{color:#6b7280}
-.table-card{background:#fff;border-radius:16px;box-shadow:0 12px 30px rgba(15,23,42,.08);overflow:hidden}
-.table-card header{padding:20px 24px;border-bottom:1px solid #e5e9f0;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;font-weight:600;color:#0f172a}
-.table-card header .header-left{display:flex;flex-direction:column;gap:4px}
-.table-card header .header-left span{font-size:13px;color:#6b7280;font-weight:500}
-.table-card header .export-link{display:inline-flex;align-items:center;gap:6px;background:#127c8a;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;box-shadow:0 6px 18px rgba(18,124,138,.28);transition:background .2s ease,box-shadow .2s ease}
-.table-card header .export-link:hover{background:#0f6571;box-shadow:0 10px 24px rgba(18,124,138,.32)}
-.table-card .table-tools{display:flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
-.table-card .table-search{position:relative;flex:1 1 260px;max-width:360px;min-width:220px}
-.table-card .table-search input{width:100%;padding:10px 12px 10px 34px;border:1px solid #d7dde5;border-radius:10px;font-size:13px;background:#fff;transition:border-color .2s ease}
-.table-card .table-search input:focus{outline:none;border-color:#127c8a;box-shadow:0 0 0 2px rgba(18,124,138,.12)}
-.table-card .table-search input:disabled{background:#f3f4f6;color:#94a3b8;cursor:not-allowed}
-.table-card .table-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:#64748b}
-.table-card .table-sort{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;font:inherit;color:inherit;padding:0;cursor:pointer;text-transform:uppercase;letter-spacing:.05em;font-size:12px}
-.table-card .table-sort:focus-visible{outline:2px solid #127c8a;outline-offset:2px}
-.table-card .table-sort .sort-indicator{font-size:11px;color:#94a3b8;transition:color .2s ease}
-.table-card .table-sort.is-sorted .sort-indicator{color:#0f172a}
-.table-card footer{padding:16px 24px;border-top:1px solid #e5e9f0;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;font-size:13px;color:#475569;background:#fff}
-.table-card footer .pager{display:flex;align-items:center;gap:10px}
-.table-card footer .pager a{border:1px solid #127c8a;color:#127c8a;padding:6px 14px;border-radius:999px;text-decoration:none;font-weight:600;transition:background .2s ease,color .2s ease}
-.table-card footer .pager a:hover{background:#127c8a;color:#fff}
-.table-card footer .pager .disabled{border:1px solid rgba(148,163,184,.5);color:rgba(100,116,139,.7);padding:6px 14px;border-radius:999px;font-weight:600;cursor:not-allowed}
-.table-card footer .page-indicator{font-weight:600;color:#0f172a}
-.table-scroll{width:100%;overflow:auto}
-.table-scroll table{width:100%;border-collapse:collapse;font-size:13px}
-.table-scroll th{background:#f8fafc;color:#41506b;text-align:left;padding:12px 16px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #e2e8f0}
-.table-scroll td{padding:12px 16px;border-bottom:1px solid #f0f4f8;color:#0f172a;white-space:nowrap}
-.table-scroll tr:nth-child(even) td{background:#fcfeff}
-.table-scroll tbody tr[data-detail-url]{cursor:pointer;transition:background-color .15s ease}
-.table-scroll tbody tr[data-detail-url]:hover td{background:#eef2ff}
-.empty-state{padding:18px 24px;border-radius:12px;background:#fff4f1;color:#b45309;font-weight:600}
-.charts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(450px,1fr));gap:24px;margin:24px 0}
-.chart-card{background:#fff;border-radius:16px;box-shadow:0 12px 30px rgba(15,23,42,.08);padding:24px}
-.chart-card h3{margin:0 0 16px 0;font-size:16px;font-weight:600;color:#0f172a;text-align:center}
-.chart-container{position:relative;height:300px}
-.criteria-date-filters{display:flex;align-items:flex-start;gap:24px;flex-wrap:wrap;width:100%}
-.criteria-filter-box,.date-filter-box{background:#fff;padding:12px 16px;border-radius:10px;border:1px solid #d7dde5}
-.criteria-filter-box{flex:0 0 auto}
-.date-filter-box{min-width:400px}
-.criteria-filter-box h4,.date-filter-box h4{margin:0 0 12px 0;font-size:12px;font-weight:600;color:#425466;text-transform:uppercase;letter-spacing:.05em}
-.radio-group{display:flex;gap:24px;flex-wrap:wrap}
-.radio-group label{display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;padding:0;font-size:14px;color:#0f172a}
-.radio-group input[type="radio"]{width:18px;height:18px;margin:0;cursor:pointer}
-.radio-group span{font-size:14px;font-weight:500}
-.date-inputs{display:flex;gap:12px;align-items:center}
-.date-inputs input[type="date"]{padding:10px 12px;border:1px solid #d7dde5;border-radius:10px;font-size:14px;flex:1;background:#fdfefe}
-.date-inputs span{color:#6c757d;font-weight:500;font-size:13px}
-@media (max-width:768px){.filter-panel,.table-card header{padding:16px}.filter-panel{flex-direction:column}.filter-actions{flex-direction:column;width:100%}.charts-grid{grid-template-columns:1fr}.criteria-date-filters{flex-direction:column}.date-filter-box{min-width:100%}}
+/* ── Root ── */
+.drill-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; }
+.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:8px; }
+
+/* ── Floating Filter Toggle ── */
+.filter-toggle-floating {
+  position:fixed; left:24px; top:calc(var(--topbar-h) + 16px);
+  display:flex; align-items:center; gap:8px; padding:10px 18px;
+  border-radius:14px; background:#273B56;
+  border:1px solid rgba(255,255,255,.15); color:#fff;
+  font-size:13px; font-weight:600; cursor:pointer;
+  box-shadow:0 4px 16px rgba(39,59,86,.35); z-index:90;
+  transition:left .28s ease, transform .18s, box-shadow .2s; white-space:nowrap;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.filter-toggle-floating:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(39,59,86,.45); }
+.filter-toggle-floating.filter-active { background:#1C2E47; left:calc(280px + 16px); }
+
+/* ── Filter Pane ── */
+.filter-pane {
+  position:fixed; left:0; top:var(--topbar-h); bottom:0; width:280px;
+  background:linear-gradient(180deg,#1F3639 0%,#162d30 100%);
+  border-right:1px solid rgba(255,255,255,.08);
+  box-shadow:4px 0 32px rgba(0,0,0,.35);
+  transform:translateX(-100%); transition:transform .28s ease-in-out;
+  z-index:80; display:flex; flex-direction:column; overflow:hidden;
+}
+.filter-pane.open { transform:translateX(0); }
+
+/* Backdrop */
+.filter-backdrop {
+  display:none; position:fixed; left:280px; top:var(--topbar-h); bottom:0; right:0;
+  background:rgba(3,11,12,.25); z-index:75;
+}
+.filter-backdrop.visible { display:block; }
+
+/* Pane Header */
+.filter-panel-header {
+  padding:18px 16px 16px; border-bottom:1px solid rgba(255,255,255,.07);
+  display:flex; justify-content:space-between; align-items:center; flex-shrink:0;
+}
+.filter-panel-icon {
+  width:34px; height:34px; border-radius:8px;
+  background:rgba(89,230,246,.1); border:1px solid rgba(89,230,246,.18);
+  display:flex; align-items:center; justify-content:center; flex-shrink:0;
+}
+.filter-panel-title {
+  font-size:15px; font-weight:600; color:#F7FAFC;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.filter-panel-sub { font-size:10px; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-top:2px; }
+.filter-close {
+  background:none; border:none; padding:8px; border-radius:8px;
+  cursor:pointer; color:#94A3B8; transition:all .15s;
+}
+.filter-close:hover { background:rgba(255,255,255,.06); color:#F7FAFC; }
+
+/* Pane Action Buttons */
+.pane-apply-row {
+  display:flex; gap:8px; padding:12px 16px;
+  border-bottom:1px solid rgba(255,255,255,.06); flex-shrink:0;
+}
+.filter-apply-btn {
+  flex:1; padding:9px 14px; border-radius:8px; border:none; cursor:pointer;
+  background:#273B56; color:#fff;
+  font-weight:700; font-size:12px; letter-spacing:.04em; transition:all .2s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.filter-apply-btn:hover { background:#1C2E47; }
+.filter-reset-btn {
+  flex:1; padding:9px 14px; border-radius:8px; cursor:pointer;
+  background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.1);
+  color:#94A3B8; font-weight:600; font-size:12px; transition:all .2s;
+  text-decoration:none; text-align:center; display:flex; align-items:center; justify-content:center;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.filter-reset-btn:hover { background:rgba(255,255,255,.08); color:#CBD5E1; }
+
+/* Pane Filter Body */
+.pane-filter-body { padding:16px; flex:1; overflow-y:auto; }
+.pane-filter-group { margin-bottom:20px; }
+.pane-filter-group > label {
+  display:block; font-size:10px; font-weight:700; color:#6D6A63;
+  text-transform:uppercase; letter-spacing:.12em; margin-bottom:7px;
+}
+.pane-filter-group select {
+  width:100%; border:1px solid rgba(255,255,255,.12); border-radius:8px;
+  padding:9px 12px; font-size:13px; background:rgba(255,255,255,.06);
+  color:#F1F5F9; cursor:pointer; transition:border-color .15s;
+}
+.pane-filter-group select:focus { outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.2); }
+.pane-filter-group select option { background:#FFFFFF; color:#1a1a1a; }
+.pane-filter-group select:focus option { background:#FFFFFF; color:#1a1a1a; }
+/* ── Custom multi-select dropdown ── */
+.ms-wrapper { position:relative; }
+.ms-trigger {
+  width:100%; border:1px solid rgba(255,255,255,.12); border-radius:8px;
+  padding:9px 32px 9px 12px; font-size:13px; background:rgba(255,255,255,.06);
+  color:#94a3b8; cursor:pointer; text-align:left; font-family:inherit;
+  display:flex; align-items:center; justify-content:space-between;
+  transition:border-color .15s; white-space:nowrap; overflow:hidden;
+}
+.ms-trigger.has-selection { color:#F1F5F9; }
+.ms-trigger:focus { outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.2); }
+.ms-trigger svg { flex-shrink:0; color:#6D6A63; transition:transform .2s; margin-left:6px; }
+.ms-wrapper.open .ms-trigger { border-color:#273B56; }
+.ms-wrapper.open .ms-trigger svg { transform:rotate(180deg); }
+.ms-panel {
+  position:absolute; top:calc(100% + 4px); left:0; right:0;
+  background:#1a2f32; border:1px solid rgba(255,255,255,.14); border-radius:8px;
+  z-index:600; display:none; box-shadow:0 8px 24px rgba(0,0,0,.4);
+  overflow:hidden;
+}
+.ms-wrapper.open .ms-panel { display:flex; flex-direction:column; }
+.ms-search-wrap { padding:8px 8px 4px; }
+.ms-search {
+  width:100%; border:1px solid rgba(255,255,255,.12); border-radius:6px;
+  padding:7px 10px; font-size:12px; background:rgba(255,255,255,.06);
+  color:#F1F5F9; font-family:inherit; box-sizing:border-box;
+}
+.ms-search::placeholder { color:#6D6A63; }
+.ms-search:focus { outline:none; border-color:#273B56; }
+.ms-options-list { max-height:200px; overflow-y:auto; padding:4px 0; }
+.ms-option {
+  display:flex; align-items:center; gap:9px;
+  padding:8px 12px; font-size:13px; color:#F1F5F9 !important;
+  cursor:pointer; user-select:none;
+}
+.ms-option:hover { background:rgba(255,255,255,.06); }
+.ms-option input[type="checkbox"] {
+  accent-color:#273B56; width:14px; height:14px; flex-shrink:0; cursor:pointer;
+}
+.ms-option.checked { color:#5eead4; }
+.ms-footer {
+  display:flex; gap:6px; padding:8px; border-top:1px solid rgba(255,255,255,.08);
+}
+.ms-footer button {
+  flex:1; padding:6px; font-size:11px; font-weight:600; border-radius:6px;
+  cursor:pointer; border:1px solid rgba(255,255,255,.12); font-family:inherit;
+  background:rgba(255,255,255,.06); color:#94a3b8; transition:background .15s,color .15s;
+}
+.ms-footer button:hover { background:rgba(39,59,86,.2); color:#5eead4; border-color:#273B56; }
+
+/* Pane Criteria + Date Sections */
+.pane-criteria-section { padding-top:20px; border-top:1px solid rgba(255,255,255,.06); margin-top:4px; }
+.pane-date-section { padding-top:16px; margin-top:4px; }
+.pane-section-label {
+  font-size:10px; font-weight:700; color:#6D6A63;
+  text-transform:uppercase; letter-spacing:.12em; margin:0 0 10px 0;
+}
+.pane-radio-group { display:flex; flex-direction:column; gap:10px; margin-bottom:4px; }
+.pane-radio-label {
+  display:flex; align-items:center; gap:8px; cursor:pointer;
+  font-size:13px; color:#CBD5E1; font-weight:400;
+}
+.pane-radio-label input[type="radio"] { width:15px; height:15px; accent-color:#273B56; cursor:pointer; flex-shrink:0; }
+.pane-date-inputs { display:flex; flex-direction:column; gap:8px; }
+.pane-date-sep { font-size:11px; color:#6D6A63; font-weight:500; text-align:center; }
+.pane-date-inputs input[type="date"] {
+  width:100%; padding:9px 12px; border:1px solid rgba(255,255,255,.12);
+  border-radius:8px; font-size:13px; background:rgba(255,255,255,.06);
+  color:#F1F5F9; transition:border-color .15s; box-sizing:border-box;
+}
+.pane-date-inputs input[type="date"]:focus { outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.2); }
+
+/* ── Page Header ── */
+.drill-header {
+  background:#fff; border-bottom:1px solid var(--bdr);
+  padding:10px 16px; margin:-8px -16px 24px;
+  display:flex; align-items:center; justify-content:space-between;
+  position:sticky; top:0; z-index:50;
+}
+.drill-header-left { }
+.page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
+.page-crumb a { color:var(--t2); text-decoration:none; }
+.page-crumb a:hover { color:var(--gold); }
+.page-crumb-sep { color:var(--bdr2); margin:0 4px; }
+.page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+.drill-header h1 {
+  font-family:'DM Sans',system-ui,sans-serif;
+  font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin:0;
+}
+.drill-header .drill-sub {
+  font-size:11px; color:var(--t3); margin-top:2px; font-weight:400;
+}
+.drill-nav { display:flex; gap:8px; flex-wrap:wrap; }
+.drill-nav-link {
+  display:flex; align-items:center; gap:6px; padding:7px 14px; border-radius:8px;
+  background:#FDFCFA; border:1px solid #ECEAE5; color:#475569;
+  text-decoration:none; font-size:12px; font-weight:500; transition:all .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.drill-nav-link:hover { border-color:#273B56; color:#273B56; background:rgba(39,59,86,.04); }
+.drill-nav-link.back { border-color:rgba(39,59,86,.35); color:#273B56; background:rgba(39,59,86,.05); }
+.drill-nav-link.back:hover { background:rgba(39,59,86,.12); }
+
+/* ── KPI / Metric Cards ── */
+.metrics-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin:24px 0; }
+.metric-card {
+  background:#FFFFFF; border:1px solid #ECEAE5; border-radius:14px;
+  padding:22px 24px; box-shadow:0 1px 3px rgba(0,0,0,.05);
+  display:flex; flex-direction:column; transition:box-shadow .2s,transform .2s;
+}
+.metric-card:hover { box-shadow:0 4px 12px rgba(0,0,0,.08); transform:translateY(-2px); }
+.metric-card.accent-teal:hover { background:color-mix(in srgb, #273B56 10%, #fff); box-shadow:0 6px 20px rgba(39,59,86,.15); }
+.metric-card.accent-blue:hover { background:color-mix(in srgb, #2563eb 10%, #fff); box-shadow:0 6px 20px rgba(37,99,235,.15); }
+.metric-card span {
+  font-size:11px; text-transform:uppercase; letter-spacing:.1em;
+  color:#6D6A63; margin-bottom:14px; font-weight:600;
+}
+.metric-card strong {
+  font-size:30px; font-weight:700; color:#1D1B18;
+  font-family:'DM Sans',system-ui,sans-serif; line-height:1.1;
+}
+.metric-card small { font-size:11px; color:#94a3b8; margin-top:auto; padding-top:8px; }
+.metric-card.accent-teal { border-left:3px solid #273B56; }
+.metric-card.accent-blue { border-left:3px solid #2563eb; }
+.yoy-badge { display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; margin-top:8px; }
+.yoy-up   { color:#22915A; }
+.yoy-down { color:#D44040; }
+.yoy-label { font-size:10px; font-weight:400; color:#94a3b8; margin-top:3px; }
+.yoy-tip-wrap { position:relative; display:inline-flex; align-items:center; width:fit-content; cursor:help; }
+.yoy-tip {
+  position:absolute; left:calc(100% + 6px); top:50%; transform:translateY(-50%);
+  background:#fff; color:#334155; font-size:11px; font-weight:500; line-height:1;
+  padding:6px 12px; border-radius:20px; width:max-content;
+  box-shadow:0 2px 10px rgba(0,0,0,.12); border:1px solid #ECEAE5; z-index:100;
+  white-space:nowrap; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.yoy-tip-wrap:hover .yoy-tip { opacity:1; }
+.metric-group-label {
+  grid-column:1/-1; font-size:10px; font-weight:700; color:#6D6A63;
+  text-transform:uppercase; letter-spacing:.15em;
+  padding:6px 0 2px; border-bottom:1px solid #ECEAE5; margin-bottom:2px;
+}
+
+/* ── Chart Section ── */
+.charts-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(450px,1fr)); gap:24px; }
+.chart-card {
+  background:#FFFFFF; border:1px solid #ECEAE5; border-radius:14px;
+  box-shadow:0 1px 3px rgba(0,0,0,.05); padding:24px;
+  transition:box-shadow .2s, transform .2s, background .25s;
+}
+.chart-card:hover { background:color-mix(in srgb, #273B56 6%, #fff); box-shadow:0 6px 20px rgba(39,59,86,.1); transform:translateY(-2px); }
+.chart-card h3 {
+  margin:0 0 16px 0; font-size:16px; font-weight:600; color:#1D1B18;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+/* Chart type selector dropdown */
+.chart-select {
+  padding:7px 30px 7px 12px; border:1px solid #ECEAE5; border-radius:8px;
+  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%2364748B' stroke-width='2'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center;
+  appearance:none; -webkit-appearance:none;
+  font-family:'DM Sans',system-ui,sans-serif; font-size:13px; font-weight:500;
+  color:#0B3A3F; cursor:pointer; outline:none;
+  transition:border-color .2s, box-shadow .2s;
+}
+.chart-select:hover { border-color:#273B56; }
+.chart-select:focus { border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.1); }
+.chart-container { position:relative; height:280px; }
+
+/* ── Data Table ── */
+.table-card {
+  background:#FFFFFF; border:1px solid #ECEAE5; border-radius:14px;
+  box-shadow:0 1px 3px rgba(0,0,0,.05); overflow:visible;
+}
+.table-card header {
+  padding:18px 24px; border-bottom:1px solid #ECEAE5;
+  display:flex; flex-wrap:wrap; gap:10px;
+  justify-content:space-between; align-items:center;
+}
+.table-card header .header-left { display:flex; flex-direction:column; gap:3px; }
+.table-card header .header-left > div {
+  font-size:15px; font-weight:700; color:#1D1B18;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.table-card header .header-left span { font-size:12px; color:#6D6A63; font-weight:400; }
+.table-card header .export-link {
+  display:inline-flex; align-items:center; gap:6px;
+  background:#273B56; color:#fff; padding:8px 16px;
+  border-radius:8px; font-size:12px; font-weight:600; text-decoration:none; transition:background .15s;
+}
+.table-card header .export-link:hover { background:#0a5e58; }
+/* Column toggle button */
+.column-toggle-btn {
+  display:inline-flex; align-items:center; gap:5px;
+  background:#fff; color:#334155; padding:8px 14px;
+  border:1px solid #ECEAE5; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; transition:border-color .15s, background .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.column-toggle-btn:hover { background:#FDFCFA; border-color:#CBD5E1; }
+.column-toggle-btn svg { width:14px; height:14px; }
+/* Column dropdown */
+.column-dropdown {
+  position:absolute; top:100%; right:0; margin-top:4px;
+  background:#fff; border:1px solid #ECEAE5; border-radius:8px;
+  padding:6px 0; box-shadow:0 4px 16px rgba(0,0,0,.1); z-index:50;
+  max-height:420px; overflow-y:auto; min-width:200px;
+}
+.column-dropdown label {
+  display:flex; align-items:center; gap:8px;
+  padding:6px 14px; font-size:13px; cursor:pointer; white-space:nowrap;
+  font-family:'DM Sans',system-ui,sans-serif; color:#334155;
+}
+.column-dropdown label:hover { background:#F1F5F9; }
+.column-dropdown input[type="checkbox"] { accent-color:#273B56; width:15px; height:15px; cursor:pointer; }
+/* Column hidden */
+.col-hidden { display:none !important; }
+/* Drag reorder */
+th[draggable="true"] { cursor:grab; }
+th.dragging { opacity:0.4; }
+th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
+/* Column resize */
+.col-resize-handle { position:absolute; right:0; top:0; bottom:0; width:5px; cursor:col-resize; background:transparent; z-index:2; }
+.col-resize-handle:hover, .col-resize-handle:active { background:#2563eb; opacity:0.4; }
+.drill-table { table-layout:fixed; }
+.drill-table th, .drill-table td { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.table-card .table-tools { display:flex; align-items:center; gap:10px; margin-left:auto; flex-wrap:wrap; justify-content:flex-end; }
+.table-card .table-search { position:relative; flex:1 1 240px; max-width:320px; min-width:200px; }
+.table-card .table-search input {
+  width:100%; padding:8px 12px 8px 32px; border:1px solid #ECEAE5;
+  border-radius:8px; font-size:13px; background:#fff; transition:border-color .15s;
+}
+.table-card .table-search input:focus { outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.1); }
+.table-card .table-search input:disabled { background:#FDFCFA; color:#94a3b8; cursor:not-allowed; }
+.table-card .table-search svg { position:absolute; left:10px; top:50%; transform:translateY(-50%); width:13px; height:13px; color:#94a3b8; }
+.table-card .table-sort {
+  display:inline-flex; align-items:center; gap:4px; border:none;
+  background:transparent; font:inherit; color:inherit; padding:0;
+  cursor:pointer; text-transform:uppercase; letter-spacing:.06em; font-size:11px;
+}
+.table-card .table-sort:focus-visible { outline:2px solid #273B56; outline-offset:2px; }
+.table-card .table-sort .sort-indicator { font-size:10px; color:#CBD5E1; transition:color .15s; }
+.table-card .table-sort.is-sorted .sort-indicator { color:#273B56; }
+.table-card footer {
+  padding:14px 24px; border-top:1px solid #ECEAE5;
+  display:flex; flex-wrap:wrap; gap:12px;
+  justify-content:space-between; align-items:center;
+  font-size:13px; color:#6D6A63; background:#FDFCFA;
+}
+.table-card footer .pager { display:flex; align-items:center; gap:8px; }
+.table-card footer .pager a {
+  border:1px solid #ECEAE5; color:#273B56; padding:5px 12px;
+  border-radius:6px; text-decoration:none; font-weight:600; font-size:12px; transition:all .15s;
+}
+.table-card footer .pager a:hover { background:#273B56; color:#fff; border-color:#273B56; }
+.table-card footer .pager .disabled {
+  border:1px solid #ECEAE5; color:#CBD5E1; padding:5px 12px;
+  border-radius:6px; font-weight:600; font-size:12px; cursor:not-allowed;
+}
+.table-card footer .page-indicator { font-weight:600; color:#1D1B18; font-size:12px; }
+.table-scroll { width:100%; overflow-x:auto; overflow-y:auto; max-height:75vh; position:relative; scrollbar-width:thin; }
+
+/* ── Sticky horizontal scrollbar ── */
+.sticky-scrollbar {
+  position:fixed; bottom:0; z-index:90;
+  overflow-x:auto; overflow-y:hidden;
+  height:14px; scrollbar-width:thin;
+  background:rgba(248,250,252,.85); backdrop-filter:blur(4px);
+  border-top:1px solid #ECEAE5;
+}
+.sticky-scrollbar-inner { height:1px; }
+.sticky-scrollbar::-webkit-scrollbar { height:10px; }
+.sticky-scrollbar::-webkit-scrollbar-track { background:rgba(241,245,249,.9); }
+.sticky-scrollbar::-webkit-scrollbar-thumb { background:#94A3B8; border-radius:5px; }
+.sticky-scrollbar::-webkit-scrollbar-thumb:hover { background:#6D6A63; }
+.table-scroll table { min-width:100%; width:max-content; border-collapse:separate; border-spacing:0; font-size:13px; }
+.table-scroll th {
+  background:#FDFCFA; color:#6D6A63; text-align:center;
+  padding:11px 16px; font-size:11px; text-transform:uppercase;
+  letter-spacing:.06em; border-bottom:2px solid #ECEAE5;
+  white-space:nowrap; position:sticky; top:0; z-index:10;
+}
+.table-scroll th:first-child { text-align:left; }
+.table-scroll td { padding:11px 16px; border-bottom:1px solid #F1F5F9; color:#1D1B18; white-space:nowrap; text-align:center; }
+.table-scroll td:first-child { text-align:left; }
+/* Table collapse toggle */
+.table-collapse-btn {
+  display:inline-flex; align-items:center; gap:5px;
+  background:#fff; color:#334155; padding:8px 14px;
+  border:1px solid #ECEAE5; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; transition:border-color .15s, background .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.table-collapse-btn:hover { background:#FDFCFA; border-color:#CBD5E1; }
+.table-scroll tr:last-child td { border-bottom:none; }
+.table-scroll tbody tr { transition:background .1s; }
+.table-scroll tbody tr:hover td { background:#F0FDF9; }
+.table-scroll tbody tr[data-detail-url] { cursor:pointer; }
+.empty-state {
+  padding:16px 20px; border-radius:8px; background:#FFF7ED;
+  color:#92400E; font-size:13px; font-weight:500; border:1px solid #FED7AA;
+}
+
+/* ── Legacy ── */
+.back-link { display:none !important; }
+.page-hero  { display:none; }
+/* old inline filter panel — hidden, form lives in pane now */
+.filter-panel { display:none !important; }
+
+/* ── Responsive ── */
+@media (max-width:768px){
+  .drill-header { flex-direction:column; align-items:flex-start; gap:16px; }
+  .charts-grid  { grid-template-columns:1fr; }
+  .filter-pane  { width:100%; }
+  .filter-backdrop { left:0; }
+}
 {% block extra_drillthrough_styles %}{% endblock %}
 </style>
 {% endblock %}
+
 {% block content %}
-<div class="drill-page">
-  <div class="drillthrough-header">
-    <nav class="drillthrough-breadcrumbs" aria-label="Breadcrumb">
-      <a href="{{ dashboard_return_url }}">Dashboard</a>
-      <span class="crumb-divider">/</span>
-      <span aria-current="page">{{ drillthrough_page_title|default:"Drill-Through" }}</span>
-    </nav>
-    <div class="drillthrough-page-heading">
-      <h1>{{ drillthrough_page_title|default:"Drill-Through" }}</h1>
-      {% if drillthrough_page_subtitle %}
-        <p>{{ drillthrough_page_subtitle }}</p>
-      {% endif %}
+<div class="drill-root">
+
+  <!-- ── Floating Filter Button ── -->
+  <button id="filterToggle" class="filter-toggle-floating" aria-label="Open filters" title="Open filters">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+    <span>Filters</span>
+  </button>
+
+  <!-- ── Filter Backdrop ── -->
+  <div id="filterBackdrop" class="filter-backdrop"></div>
+
+  <!-- ── Filter Pane ── -->
+  <aside id="filterPane" class="filter-pane" aria-hidden="true">
+
+    <div class="filter-panel-header">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="filter-panel-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#59E6F6" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+        </div>
+        <div>
+          <div class="filter-panel-title">Filters</div>
+          <div class="filter-panel-sub">Refine your view</div>
+        </div>
+      </div>
+      <button class="filter-close" id="filterClose" aria-label="Close filters">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
     </div>
-  </div>
-  {% if error %}
-    <div class="empty-state">{{ error }}</div>
-  {% endif %}
 
-  {% include "dashboard/partials/_drillthrough_filter_panel.html" %}
+    <div class="pane-apply-row">
+      <button type="submit" form="drillthroughFilterForm" class="filter-apply-btn">Apply Filters</button>
+      <a href="{{ drill_reset_url }}" class="filter-reset-btn">Reset</a>
+    </div>
 
-  {% block extra_filters %}{% endblock %}
+    <!-- Filter Form (lives inside the pane) -->
+    <form method="get" class="pane-filter-body" id="drillthroughFilterForm">
+      <input type="hidden" name="return_url" value="{{ dashboard_return_url }}">
+      <input type="hidden" name="page" value="1" id="drillthrough-page-input">
+      {% block filter_panel_extra_fields %}{% endblock %}
 
-  {% block metrics_section %}
-  <section class="metrics-grid" style="margin-top:8px;">
-    {% block metric_cards %}{% endblock %}
-  </section>
-  {% endblock %}
+      {% for field in filter_blocks %}
+        <div class="pane-filter-group">
+          <label>{{ field.label }}</label>
+          {% if field.multi %}
+            <div class="ms-wrapper" id="ms-{{ field.key }}">
+              <button type="button" class="ms-trigger {% if field.selected %}has-selection{% endif %}">
+                <span class="ms-label">{% if field.selected %}{{ field.selected|length }} selected{% else %}Select {{ field.label|lower }}...{% endif %}</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="ms-panel">
+                <div class="ms-search-wrap">
+                  <input type="text" class="ms-search" placeholder="Search {{ field.label|lower }}...">
+                </div>
+                <div class="ms-options-list">
+                  {% for option in field.options %}
+                    {% if option.value %}
+                      <label class="ms-option {% if option.value in field.selected %}checked{% endif %}">
+                        <input type="checkbox" name="{{ field.key }}" value="{{ option.value }}" {% if option.value in field.selected %}checked{% endif %}>
+                        <span>{{ option.label }}</span>
+                      </label>
+                    {% else %}
+                      <label class="ms-option {% if option in field.selected %}checked{% endif %}">
+                        <input type="checkbox" name="{{ field.key }}" value="{{ option }}" {% if option in field.selected %}checked{% endif %}>
+                        <span>{{ option }}</span>
+                      </label>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+                <div class="ms-footer">
+                  <button type="button" class="ms-select-all">Select All</button>
+                  <button type="button" class="ms-clear-all">Clear All</button>
+                </div>
+              </div>
+            </div>
+          {% else %}
+            <select name="{{ field.key }}">
+              <option value="">All</option>
+              {% for option in field.options %}
+                {% if option.value %}
+                  <option value="{{ option.value }}" {% if field.selected == option.value %}selected{% endif %}>{{ option.label }}</option>
+                {% else %}
+                  <option value="{{ option }}" {% if field.selected == option %}selected{% endif %}>{{ option }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          {% endif %}
+        </div>
+      {% endfor %}
 
-  {% block charts_section %}{% endblock %}
-  {% block criteria_date_filters %}{% endblock %}
+      <!-- Page-specific criteria / date filters (e.g. trade-out, service requests) -->
+      {% block criteria_date_filters %}{% endblock %}
 
-  {% block data_table %}
-    {% include "dashboard/partials/_drillthrough_data_table.html" %}
-  {% endblock %}
-</div>
+    </form>
+  </aside>
+
+  <!-- ── Main Content ── -->
+  <div class="drill-page">
+
+    <!-- Page Header -->
+    <div class="drill-header">
+      <div class="drill-header-left">
+        <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>Details</div>
+        <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
+        {% block drill_subtitle_row %}{% endblock %}
+      </div>
+      <div class="drill-nav">
+        <a href="{{ dashboard_return_url }}" class="drill-nav-link back">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+          Back to Dashboard
+        </a>
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="empty-state">{{ error }}</div>
+    {% endif %}
+
+    {% block extra_filters %}{% endblock %}
+
+    {% block metrics_section %}
+    <section class="metrics-grid">
+      {% block metric_cards %}{% endblock %}
+    </section>
+    {% endblock %}
+
+    {% block charts_section %}{% endblock %}
+
+    {% block pre_table %}{% endblock %}
+
+    {% block data_table %}
+      {% include "dashboard/partials/_drillthrough_data_table.html" %}
+    {% endblock %}
+
+  </div><!-- /.drill-page -->
+</div><!-- /.drill-root -->
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{% static 'dashboard/drill_table.js' %}?v=1"></script>
+<script src="{% static 'dashboard/drill_table.js' %}?v=6"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
-  // Auto-submit form on filter change
-  var form = document.getElementById('drillthroughFilterForm');
-  if(form){
-    var selects = form.querySelectorAll('select');
-    selects.forEach(function(sel){
-      sel.addEventListener('change', function(){
-        if(typeof form.requestSubmit === 'function'){
-          form.requestSubmit();
-        }else{
-          form.submit();
-        }
-      });
-    });
-    
-    // Radio buttons - listen globally (inputs may live outside the form)
-    var radios = document.querySelectorAll('input[type="radio"][name="criteria"]');
-    var dateRangeHeader = document.getElementById('dateRangeHeader');
-    radios.forEach(function(radio){
-      radio.addEventListener('change', function(){
-        if(dateRangeHeader){
-          dateRangeHeader.textContent = (this.value === 'completed' ? 'Completed' : 'Created') + ' Date Time';
-        }
-        // Submit the main form if present
-        if(form){
-          if(typeof form.requestSubmit === 'function'){
-            form.requestSubmit();
-          }else{
-            form.submit();
-          }
-        }
-      });
-    });
 
-    // Date inputs - listen globally and submit the main form
-    var dateInputs = document.querySelectorAll('input[type="date"][name="start_date"], input[type="date"][name="end_date"]');
-    dateInputs.forEach(function(input){
-      input.addEventListener('change', function(){
-        if(form){
-          if(typeof form.requestSubmit === 'function'){
-            form.requestSubmit();
-          }else{
-            form.submit();
-          }
-        }
-      });
-    });
-  }
+  /* ── Filter Pane Toggle ── */
+  (function(){
+    var toggle   = document.getElementById('filterToggle');
+    var pane     = document.getElementById('filterPane');
+    var closeBtn = document.getElementById('filterClose');
+    var backdrop = document.getElementById('filterBackdrop');
 
+    function setFilter(open){
+      if(!pane) return;
+      pane.classList.toggle('open', open);
+      pane.setAttribute('aria-hidden', !open);
+      if(toggle)   toggle.classList.toggle('filter-active', open);
+      if(backdrop) backdrop.classList.toggle('visible', open);
+    }
+
+    if(toggle)   toggle.addEventListener('click',   function(e){ e.stopPropagation(); setFilter(!pane.classList.contains('open')); });
+    if(closeBtn) closeBtn.addEventListener('click', function(e){ e.stopPropagation(); setFilter(false); });
+    if(backdrop) backdrop.addEventListener('click', function(){ setFilter(false); });
+
+    document.addEventListener('keydown', function(e){
+      if(e.key === 'Escape' && pane && pane.classList.contains('open')) setFilter(false);
+    });
+  })();
+
+  /* ── Table row click-through ── */
   var detailRows = document.querySelectorAll('.table-scroll tbody tr[data-detail-url]');
   detailRows.forEach(function(row){
     row.addEventListener('click', function(evt){
-      var target = evt.target;
-      if(target && target.closest('a')){
-        return;
-      }
+      if(evt.target && evt.target.closest('a')) return;
       var url = row.getAttribute('data-detail-url');
-      if(url){
-        window.location.href = url;
-      }
+      if(url) window.location.href = url;
     });
   });
+
+  /* ── Pagination: reset to page 1 on filter submit ── */
+  var form = document.getElementById('drillthroughFilterForm');
+  if(form){
+    form.addEventListener('submit', function(){
+      var pageInput = document.getElementById('drillthrough-page-input');
+      if(pageInput) pageInput.value = '1';
+    });
+  }
+
 });
+</script>
+
+<script>
+/* ── Custom multi-select dropdowns ── */
+(function () {
+  'use strict';
+  document.querySelectorAll('.ms-wrapper').forEach(function (wrapper) {
+    var trigger    = wrapper.querySelector('.ms-trigger');
+    var label      = wrapper.querySelector('.ms-label');
+    var panel      = wrapper.querySelector('.ms-panel');
+    var search     = wrapper.querySelector('.ms-search');
+    var optionEls  = wrapper.querySelectorAll('.ms-option');
+    var checkboxes = wrapper.querySelectorAll('input[type="checkbox"]');
+    var selectAll  = wrapper.querySelector('.ms-select-all');
+    var clearAll   = wrapper.querySelector('.ms-clear-all');
+    var fieldLabel = trigger.textContent.trim(); // fallback
+
+    function updateLabel() {
+      var checked = Array.from(checkboxes).filter(function (cb) { return cb.checked; });
+      if (checked.length === 0) {
+        var ph = search ? search.placeholder : '';
+        label.textContent = ph ? 'Select ' + ph.replace('Search ', '') : 'Select...';
+        trigger.classList.remove('has-selection');
+      } else if (checked.length === 1) {
+        var span = checked[0].closest('.ms-option').querySelector('span');
+        label.textContent = span ? span.textContent.trim() : checked[0].value;
+        trigger.classList.add('has-selection');
+      } else {
+        label.textContent = checked.length + ' selected';
+        trigger.classList.add('has-selection');
+      }
+    }
+
+    function open() {
+      wrapper.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+      if (search) search.focus();
+    }
+
+    function close() {
+      wrapper.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (search) { search.value = ''; filterOptions(''); }
+    }
+
+    function filterOptions(q) {
+      var lower = q.toLowerCase();
+      optionEls.forEach(function (opt) {
+        var text = (opt.querySelector('span') || opt).textContent.toLowerCase();
+        opt.style.display = text.includes(lower) ? '' : 'none';
+      });
+    }
+
+    trigger.addEventListener('click', function (e) {
+      e.stopPropagation();
+      wrapper.classList.contains('open') ? close() : open();
+    });
+
+    if (search) {
+      search.addEventListener('input', function () { filterOptions(this.value); });
+      search.addEventListener('click', function (e) { e.stopPropagation(); });
+    }
+
+    checkboxes.forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        cb.closest('.ms-option').classList.toggle('checked', cb.checked);
+        updateLabel();
+      });
+    });
+
+    if (selectAll) {
+      selectAll.addEventListener('click', function (e) {
+        e.stopPropagation();
+        checkboxes.forEach(function (cb) {
+          if (cb.closest('.ms-option').style.display !== 'none') {
+            cb.checked = true;
+            cb.closest('.ms-option').classList.add('checked');
+          }
+        });
+        updateLabel();
+      });
+    }
+
+    if (clearAll) {
+      clearAll.addEventListener('click', function (e) {
+        e.stopPropagation();
+        checkboxes.forEach(function (cb) {
+          cb.checked = false;
+          cb.closest('.ms-option').classList.remove('checked');
+        });
+        updateLabel();
+      });
+    }
+
+    document.addEventListener('click', function (e) {
+      if (!wrapper.contains(e.target)) close();
+    });
+
+    updateLabel();
+  });
+})();
+</script>
+<script>
+/* ── Sticky horizontal scrollbar (always visible at viewport bottom) ── */
+(function(){
+  'use strict';
+  var scrollEl = document.querySelector('.table-scroll');
+  if(!scrollEl) return;
+
+  var bar = document.createElement('div');
+  bar.className = 'sticky-scrollbar';
+  var inner = document.createElement('div');
+  inner.className = 'sticky-scrollbar-inner';
+  bar.appendChild(inner);
+  document.body.appendChild(bar);
+
+  var syncing = false;
+
+  function syncSize(){
+    var rect = scrollEl.getBoundingClientRect();
+    bar.style.left = rect.left + 'px';
+    bar.style.width = rect.width + 'px';
+    inner.style.width = scrollEl.scrollWidth + 'px';
+  }
+
+  function isRealBarVisible(){
+    var rect = scrollEl.getBoundingClientRect();
+    /* real scrollbar is at the very bottom of the scrollEl container */
+    return rect.bottom <= window.innerHeight;
+  }
+
+  function update(){
+    syncSize();
+    /* Hide if the real scrollbar is already visible or table doesn't overflow */
+    if(scrollEl.scrollWidth <= scrollEl.clientWidth || isRealBarVisible()){
+      bar.style.display = 'none';
+    } else {
+      bar.style.display = '';
+    }
+  }
+
+  /* Sync scroll positions bidirectionally */
+  scrollEl.addEventListener('scroll', function(){
+    if(syncing) return;
+    syncing = true;
+    bar.scrollLeft = scrollEl.scrollLeft;
+    syncing = false;
+  });
+  bar.addEventListener('scroll', function(){
+    if(syncing) return;
+    syncing = true;
+    scrollEl.scrollLeft = bar.scrollLeft;
+    syncing = false;
+  });
+
+  window.addEventListener('scroll', update, {passive:true});
+  window.addEventListener('resize', update);
+  /* Also update on any mutation (column toggle, reorder, etc.) */
+  if(window.MutationObserver){
+    new MutationObserver(function(){ requestAnimationFrame(update); })
+      .observe(scrollEl, {childList:true, subtree:true, attributes:true});
+  }
+
+  /* Initial */
+  update();
+  /* Re-check after table JS finishes */
+  setTimeout(update, 500);
+})();
 </script>
 {% block extra_drillthrough_scripts %}{% endblock %}
 {% endblock %}

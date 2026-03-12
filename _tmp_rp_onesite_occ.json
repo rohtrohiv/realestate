@@ -1,0 +1,1418 @@
+[
+  {
+    "name": "zHistorical-Arborstone",
+    "units": 536,
+    "occupied": 516,
+    "vacant": 20,
+    "leased_pct": 94.76,
+    "occ_pct": 96.63
+  },
+  {
+    "name": "zHistorical-Copperfield",
+    "units": 323,
+    "occupied": 298,
+    "vacant": 25,
+    "leased_pct": 86.02,
+    "occ_pct": 92.55
+  },
+  {
+    "name": "zHistorical-Crossroads",
+    "units": 316,
+    "occupied": 299,
+    "vacant": 17,
+    "leased_pct": 92.68,
+    "occ_pct": 95.22
+  },
+  {
+    "name": "zHistorical-Overlook",
+    "units": 452,
+    "occupied": 432,
+    "vacant": 20,
+    "leased_pct": 91.11,
+    "occ_pct": 96.0
+  },
+  {
+    "name": "zHistorical-Rancho Mirage",
+    "units": 310,
+    "occupied": 304,
+    "vacant": 6,
+    "leased_pct": 92.56,
+    "occ_pct": 98.38
+  },
+  {
+    "name": "zHistorical-Riverchase Apartments",
+    "units": 432,
+    "occupied": 399,
+    "vacant": 33,
+    "leased_pct": 85.61,
+    "occ_pct": 92.58
+  },
+  {
+    "name": "zHistorical-Skyline Place",
+    "units": 318,
+    "occupied": 309,
+    "vacant": 9,
+    "leased_pct": 99.05,
+    "occ_pct": 97.78
+  },
+  {
+    "name": "zHistorical-Somerset Park at Union",
+    "units": 424,
+    "occupied": 406,
+    "vacant": 18,
+    "leased_pct": 89.36,
+    "occ_pct": 95.98
+  },
+  {
+    "name": "zHistorical-Southport",
+    "units": 240,
+    "occupied": 228,
+    "vacant": 12,
+    "leased_pct": 89.96,
+    "occ_pct": 95.4
+  },
+  {
+    "name": "zHistorical-Sycamore Farms",
+    "units": 398,
+    "occupied": 378,
+    "vacant": 20,
+    "leased_pct": 93.45,
+    "occ_pct": 95.21
+  },
+  {
+    "name": "zHistorical-Villas at Leblanc Park",
+    "units": 168,
+    "occupied": 160,
+    "vacant": 8,
+    "leased_pct": 92.26,
+    "occ_pct": 95.24
+  },
+  {
+    "name": "zHistorical-Westchase Forest",
+    "units": 400,
+    "occupied": 376,
+    "vacant": 24,
+    "leased_pct": 91.46,
+    "occ_pct": 94.47
+  },
+  {
+    "name": "zHistorical-Trails of Sanger",
+    "units": 208,
+    "occupied": 200,
+    "vacant": 8,
+    "leased_pct": 90.82,
+    "occ_pct": 96.62
+  },
+  {
+    "name": "zHistorical-Mill Valley Apts",
+    "units": 312,
+    "occupied": 298,
+    "vacant": 14,
+    "leased_pct": 93.57,
+    "occ_pct": 95.82
+  },
+  {
+    "name": "zHistorical-Quail Landing",
+    "units": 216,
+    "occupied": 201,
+    "vacant": 15,
+    "leased_pct": 88.43,
+    "occ_pct": 93.06
+  },
+  {
+    "name": "zHistorical-Promenade Champions Forest",
+    "units": 404,
+    "occupied": 390,
+    "vacant": 14,
+    "leased_pct": 92.54,
+    "occ_pct": 97.01
+  },
+  {
+    "name": "zHistorical-Mandalay at Shadowlake",
+    "units": 294,
+    "occupied": 264,
+    "vacant": 30,
+    "leased_pct": 86.64,
+    "occ_pct": 90.41
+  },
+  {
+    "name": "zHistorical-Preserve at Port Royal",
+    "units": 400,
+    "occupied": 390,
+    "vacant": 10,
+    "leased_pct": 94.74,
+    "occ_pct": 97.74
+  },
+  {
+    "name": "zHistorical-Walden at Chatham Center",
+    "units": 236,
+    "occupied": 217,
+    "vacant": 19,
+    "leased_pct": 88.46,
+    "occ_pct": 92.74
+  },
+  {
+    "name": "zHistorical-Tradewinds At Willowbrook",
+    "units": 374,
+    "occupied": 366,
+    "vacant": 8,
+    "leased_pct": 96.77,
+    "occ_pct": 98.39
+  },
+  {
+    "name": "zHistorical-4343 at Parkway",
+    "units": 240,
+    "occupied": 228,
+    "vacant": 12,
+    "leased_pct": 91.63,
+    "occ_pct": 95.4
+  },
+  {
+    "name": "zHistorical-Cape House",
+    "units": 480,
+    "occupied": 454,
+    "vacant": 26,
+    "leased_pct": 89.77,
+    "occ_pct": 94.78
+  },
+  {
+    "name": "Odyssey Lake",
+    "units": 232,
+    "occupied": 213,
+    "vacant": 19,
+    "leased_pct": 93.53,
+    "occ_pct": 91.81
+  },
+  {
+    "name": "zHistorical-Sandshell at Fossil Creek",
+    "units": 252,
+    "occupied": 240,
+    "vacant": 12,
+    "leased_pct": 92.77,
+    "occ_pct": 96.39
+  },
+  {
+    "name": "zHistorical-Steeplechase",
+    "units": 450,
+    "occupied": 417,
+    "vacant": 33,
+    "leased_pct": 89.93,
+    "occ_pct": 93.29
+  },
+  {
+    "name": "zHistorical-Promenade Jersey Village",
+    "units": 596,
+    "occupied": 575,
+    "vacant": 21,
+    "leased_pct": 93.43,
+    "occ_pct": 96.8
+  },
+  {
+    "name": "zHistorical-The Woodlands",
+    "units": 256,
+    "occupied": 245,
+    "vacant": 11,
+    "leased_pct": 95.29,
+    "occ_pct": 96.08
+  },
+  {
+    "name": "zHistorical-Kenwood Club At The Park",
+    "units": 320,
+    "occupied": 297,
+    "vacant": 23,
+    "leased_pct": 89.03,
+    "occ_pct": 93.1
+  },
+  {
+    "name": "zHistorical-Legends at Ridgeview Ranch",
+    "units": 480,
+    "occupied": 459,
+    "vacant": 21,
+    "leased_pct": 92.48,
+    "occ_pct": 95.82
+  },
+  {
+    "name": "zHistorical-Mirador at River City",
+    "units": 276,
+    "occupied": 251,
+    "vacant": 25,
+    "leased_pct": 93.09,
+    "occ_pct": 91.27
+  },
+  {
+    "name": "zHistorical-Stovall at River City",
+    "units": 276,
+    "occupied": 254,
+    "vacant": 22,
+    "leased_pct": 88.73,
+    "occ_pct": 92.36
+  },
+  {
+    "name": "zHistorical-Mosaic Dallas",
+    "units": 440,
+    "occupied": 426,
+    "vacant": 14,
+    "leased_pct": 97.48,
+    "occ_pct": 97.48
+  },
+  {
+    "name": "zHistorical-Encantada at Santa Monica",
+    "units": 280,
+    "occupied": 273,
+    "vacant": 7,
+    "leased_pct": 94.96,
+    "occ_pct": 98.2
+  },
+  {
+    "name": "zHistorical-Union at Carrollton Square",
+    "units": 312,
+    "occupied": 291,
+    "vacant": 21,
+    "leased_pct": 90.03,
+    "occ_pct": 93.57
+  },
+  {
+    "name": "zHistorical-Tacara at Westover Hills",
+    "units": 312,
+    "occupied": 288,
+    "vacant": 24,
+    "leased_pct": 89.42,
+    "occ_pct": 92.31
+  },
+  {
+    "name": "zHistorical-Cactus Forty-2",
+    "units": 200,
+    "occupied": 192,
+    "vacant": 8,
+    "leased_pct": 93.47,
+    "occ_pct": 96.48
+  },
+  {
+    "name": "zHistorical-The Ranch at Shadow Lake",
+    "units": 624,
+    "occupied": 588,
+    "vacant": 36,
+    "leased_pct": 95.97,
+    "occ_pct": 94.69
+  },
+  {
+    "name": "zHistorical-Elevation Chandler",
+    "units": 163,
+    "occupied": 161,
+    "vacant": 2,
+    "leased_pct": 97.53,
+    "occ_pct": 99.38
+  },
+  {
+    "name": "zHistorical-Wimberly at Deerwood",
+    "units": 322,
+    "occupied": 299,
+    "vacant": 23,
+    "leased_pct": 91.28,
+    "occ_pct": 93.15
+  },
+  {
+    "name": "zHistorical-Olympus at Ross",
+    "units": 368,
+    "occupied": 358,
+    "vacant": 10,
+    "leased_pct": 93.72,
+    "occ_pct": 97.81
+  },
+  {
+    "name": "zHistorical-Olympus Midtown",
+    "units": 170,
+    "occupied": 164,
+    "vacant": 6,
+    "leased_pct": 91.76,
+    "occ_pct": 96.47
+  },
+  {
+    "name": "zHistorical-Olympus 7th Street Station",
+    "units": 189,
+    "occupied": 182,
+    "vacant": 7,
+    "leased_pct": 91.01,
+    "occ_pct": 96.3
+  },
+  {
+    "name": "zHistorical-Presidio at Northeast Heights",
+    "units": 200,
+    "occupied": 193,
+    "vacant": 7,
+    "leased_pct": 96.48,
+    "occ_pct": 96.98
+  },
+  {
+    "name": "zHistorical-Olympus Hillwood",
+    "units": 354,
+    "occupied": 336,
+    "vacant": 18,
+    "leased_pct": 90.68,
+    "occ_pct": 94.92
+  },
+  {
+    "name": "zHistorical-Olympus Woodbridge",
+    "units": 381,
+    "occupied": 360,
+    "vacant": 21,
+    "leased_pct": 88.95,
+    "occ_pct": 94.74
+  },
+  {
+    "name": "zHistorical-The Davis",
+    "units": 392,
+    "occupied": 373,
+    "vacant": 19,
+    "leased_pct": 91.58,
+    "occ_pct": 95.15
+  },
+  {
+    "name": "The Legends at White Oak",
+    "units": 312,
+    "occupied": 294,
+    "vacant": 18,
+    "leased_pct": 93.27,
+    "occ_pct": 94.23
+  },
+  {
+    "name": "zHistorical-Olympus Las Colinas",
+    "units": 367,
+    "occupied": 349,
+    "vacant": 18,
+    "leased_pct": 92.37,
+    "occ_pct": 95.1
+  },
+  {
+    "name": "Olympus Encantada",
+    "units": 460,
+    "occupied": 439,
+    "vacant": 21,
+    "leased_pct": 91.74,
+    "occ_pct": 95.43
+  },
+  {
+    "name": "Olympus Fenwick",
+    "units": 448,
+    "occupied": 417,
+    "vacant": 31,
+    "leased_pct": 90.85,
+    "occ_pct": 93.08
+  },
+  {
+    "name": "Vive",
+    "units": 194,
+    "occupied": 190,
+    "vacant": 4,
+    "leased_pct": 96.91,
+    "occ_pct": 97.94
+  },
+  {
+    "name": "Olympus Waterford",
+    "units": 187,
+    "occupied": 173,
+    "vacant": 14,
+    "leased_pct": 94.12,
+    "occ_pct": 92.51
+  },
+  {
+    "name": "Olympus Stone Glen",
+    "units": 216,
+    "occupied": 201,
+    "vacant": 15,
+    "leased_pct": 91.67,
+    "occ_pct": 93.06
+  },
+  {
+    "name": "Olympus Town Center",
+    "units": 276,
+    "occupied": 255,
+    "vacant": 21,
+    "leased_pct": 88.41,
+    "occ_pct": 92.39
+  },
+  {
+    "name": "Olympus Carrington",
+    "units": 288,
+    "occupied": 262,
+    "vacant": 26,
+    "leased_pct": 89.93,
+    "occ_pct": 90.97
+  },
+  {
+    "name": "zHistorical-Olympus Chenal Valley",
+    "units": 216,
+    "occupied": 199,
+    "vacant": 17,
+    "leased_pct": 91.63,
+    "occ_pct": 92.56
+  },
+  {
+    "name": "zHistorical-Olympus Boulevard",
+    "units": 283,
+    "occupied": 268,
+    "vacant": 15,
+    "leased_pct": 91.52,
+    "occ_pct": 94.7
+  },
+  {
+    "name": "zHistorical-Olympus Solaire",
+    "units": 249,
+    "occupied": 239,
+    "vacant": 10,
+    "leased_pct": 94.35,
+    "occ_pct": 96.37
+  },
+  {
+    "name": "zHistorical-Redstone at SanTan Village",
+    "units": 382,
+    "occupied": 358,
+    "vacant": 24,
+    "leased_pct": 93.19,
+    "occ_pct": 93.72
+  },
+  {
+    "name": "zHIstorical-Vistara at SanTan Village",
+    "units": 366,
+    "occupied": 346,
+    "vacant": 20,
+    "leased_pct": 92.35,
+    "occ_pct": 94.54
+  },
+  {
+    "name": "Olympus Corsair",
+    "units": 360,
+    "occupied": 341,
+    "vacant": 19,
+    "leased_pct": 93.3,
+    "occ_pct": 95.25
+  },
+  {
+    "name": "zHistorical-Mirador",
+    "units": 276,
+    "occupied": 262,
+    "vacant": 14,
+    "leased_pct": 93.48,
+    "occ_pct": 94.93
+  },
+  {
+    "name": "zHistorical-Stovall",
+    "units": 276,
+    "occupied": 262,
+    "vacant": 14,
+    "leased_pct": 93.12,
+    "occ_pct": 94.93
+  },
+  {
+    "name": "zHistorical-Cape House",
+    "units": 480,
+    "occupied": 457,
+    "vacant": 23,
+    "leased_pct": 89.79,
+    "occ_pct": 95.21
+  },
+  {
+    "name": "Olympus at Daybreak",
+    "units": 315,
+    "occupied": 302,
+    "vacant": 13,
+    "leased_pct": 93.95,
+    "occ_pct": 96.18
+  },
+  {
+    "name": "Olympus Steelyard",
+    "units": 301,
+    "occupied": 288,
+    "vacant": 13,
+    "leased_pct": 92.69,
+    "occ_pct": 95.68
+  },
+  {
+    "name": "Sundance Creek",
+    "units": 300,
+    "occupied": 286,
+    "vacant": 14,
+    "leased_pct": 92.23,
+    "occ_pct": 96.62
+  },
+  {
+    "name": "Sedona Ranch",
+    "units": 268,
+    "occupied": 255,
+    "vacant": 13,
+    "leased_pct": 92.11,
+    "occ_pct": 95.86
+  },
+  {
+    "name": "Olympus Willow Park",
+    "units": 258,
+    "occupied": 251,
+    "vacant": 7,
+    "leased_pct": 93.77,
+    "occ_pct": 97.67
+  },
+  {
+    "name": "Olympus Grand Crossing",
+    "units": 351,
+    "occupied": 329,
+    "vacant": 22,
+    "leased_pct": 91.45,
+    "occ_pct": 93.73
+  },
+  {
+    "name": "The Hawthorne",
+    "units": 239,
+    "occupied": 227,
+    "vacant": 12,
+    "leased_pct": 92.89,
+    "occ_pct": 94.98
+  },
+  {
+    "name": "Olympus Auburn Lakes",
+    "units": 346,
+    "occupied": 333,
+    "vacant": 13,
+    "leased_pct": 90.75,
+    "occ_pct": 96.24
+  },
+  {
+    "name": "zHistorical-Lux on Main",
+    "units": 352,
+    "occupied": 328,
+    "vacant": 24,
+    "leased_pct": 91.71,
+    "occ_pct": 93.71
+  },
+  {
+    "name": "Anatole on Briarwood",
+    "units": 250,
+    "occupied": 241,
+    "vacant": 9,
+    "leased_pct": 91.6,
+    "occ_pct": 96.4
+  },
+  {
+    "name": "Olympus Sierra Pines",
+    "units": 341,
+    "occupied": 323,
+    "vacant": 18,
+    "leased_pct": 90.62,
+    "occ_pct": 94.72
+  },
+  {
+    "name": "zHistorical-Olympus Katy Ranch",
+    "units": 260,
+    "occupied": 253,
+    "vacant": 7,
+    "leased_pct": 96.14,
+    "occ_pct": 97.68
+  },
+  {
+    "name": "zHistorical-Cadia Crossing",
+    "units": 256,
+    "occupied": 244,
+    "vacant": 12,
+    "leased_pct": 91.41,
+    "occ_pct": 95.31
+  },
+  {
+    "name": "zHistorical-The Slate",
+    "units": 272,
+    "occupied": 259,
+    "vacant": 13,
+    "leased_pct": 89.34,
+    "occ_pct": 95.22
+  },
+  {
+    "name": "zHistorical-Olympus Team Ranch",
+    "units": 248,
+    "occupied": 237,
+    "vacant": 11,
+    "leased_pct": 90.69,
+    "occ_pct": 95.95
+  },
+  {
+    "name": "Olympus Northpoint",
+    "units": 226,
+    "occupied": 212,
+    "vacant": 14,
+    "leased_pct": 93.78,
+    "occ_pct": 94.22
+  },
+  {
+    "name": "Olympus at the District",
+    "units": 170,
+    "occupied": 164,
+    "vacant": 6,
+    "leased_pct": 92.31,
+    "occ_pct": 97.04
+  },
+  {
+    "name": "zHistorical-Canopy at Citrus Park",
+    "units": 318,
+    "occupied": 298,
+    "vacant": 20,
+    "leased_pct": 91.19,
+    "occ_pct": 93.71
+  },
+  {
+    "name": "Carrington Oaks",
+    "units": 303,
+    "occupied": 273,
+    "vacant": 30,
+    "leased_pct": 87.09,
+    "occ_pct": 90.4
+  },
+  {
+    "name": "Fusion",
+    "units": 280,
+    "occupied": 264,
+    "vacant": 16,
+    "leased_pct": 90.71,
+    "occ_pct": 94.29
+  },
+  {
+    "name": "The Enclave",
+    "units": 192,
+    "occupied": 178,
+    "vacant": 14,
+    "leased_pct": 88.02,
+    "occ_pct": 92.71
+  },
+  {
+    "name": "Granite 550",
+    "units": 228,
+    "occupied": 220,
+    "vacant": 8,
+    "leased_pct": 91.63,
+    "occ_pct": 96.92
+  },
+  {
+    "name": "zHistorical-Olympus on Broadway",
+    "units": 390,
+    "occupied": 386,
+    "vacant": 4,
+    "leased_pct": 100.0,
+    "occ_pct": 99.48
+  },
+  {
+    "name": "zHistorical-The Palmer",
+    "units": 318,
+    "occupied": 302,
+    "vacant": 16,
+    "leased_pct": 88.05,
+    "occ_pct": 94.97
+  },
+  {
+    "name": "Mountain Trail",
+    "units": 160,
+    "occupied": 150,
+    "vacant": 10,
+    "leased_pct": 89.38,
+    "occ_pct": 93.75
+  },
+  {
+    "name": "Ocio Plaza Del Rio",
+    "units": 333,
+    "occupied": 305,
+    "vacant": 28,
+    "leased_pct": 89.19,
+    "occ_pct": 91.59
+  },
+  {
+    "name": "Olympus Rodeo",
+    "units": 188,
+    "occupied": 174,
+    "vacant": 14,
+    "leased_pct": 89.36,
+    "occ_pct": 92.55
+  },
+  {
+    "name": "zHistorical-The Tessera",
+    "units": 240,
+    "occupied": 227,
+    "vacant": 13,
+    "leased_pct": 91.25,
+    "occ_pct": 94.58
+  },
+  {
+    "name": "Olympus Emerald Coast",
+    "units": 282,
+    "occupied": 270,
+    "vacant": 12,
+    "leased_pct": 94.68,
+    "occ_pct": 95.74
+  },
+  {
+    "name": "Olympus Alameda",
+    "units": 367,
+    "occupied": 348,
+    "vacant": 19,
+    "leased_pct": 90.46,
+    "occ_pct": 94.82
+  },
+  {
+    "name": "Olympus at Waterside Estates",
+    "units": 229,
+    "occupied": 215,
+    "vacant": 14,
+    "leased_pct": 90.83,
+    "occ_pct": 93.89
+  },
+  {
+    "name": "Capitol Flats",
+    "units": 139,
+    "occupied": 132,
+    "vacant": 7,
+    "leased_pct": 93.53,
+    "occ_pct": 94.96
+  },
+  {
+    "name": "Olympus Falcon Landing",
+    "units": 386,
+    "occupied": 371,
+    "vacant": 15,
+    "leased_pct": 91.19,
+    "occ_pct": 96.11
+  },
+  {
+    "name": "Sonoma Palms",
+    "units": 192,
+    "occupied": 183,
+    "vacant": 9,
+    "leased_pct": 89.01,
+    "occ_pct": 95.81
+  },
+  {
+    "name": "zHistorical-Oceanside Lantana",
+    "units": 360,
+    "occupied": 333,
+    "vacant": 27,
+    "leased_pct": 94.44,
+    "occ_pct": 92.5
+  },
+  {
+    "name": "zHistorical-Cielo",
+    "units": 205,
+    "occupied": 196,
+    "vacant": 9,
+    "leased_pct": 87.32,
+    "occ_pct": 95.61
+  },
+  {
+    "name": "zHistorical-SouthPark Morrison",
+    "units": 214,
+    "occupied": 202,
+    "vacant": 12,
+    "leased_pct": 90.65,
+    "occ_pct": 94.39
+  },
+  {
+    "name": "The Village at Apison Pike",
+    "units": 248,
+    "occupied": 240,
+    "vacant": 8,
+    "leased_pct": 91.13,
+    "occ_pct": 96.77
+  },
+  {
+    "name": "Olympus at the Canyons",
+    "units": 174,
+    "occupied": 166,
+    "vacant": 8,
+    "leased_pct": 94.8,
+    "occ_pct": 95.95
+  },
+  {
+    "name": "zHistorical-Eterno",
+    "units": 404,
+    "occupied": 383,
+    "vacant": 21,
+    "leased_pct": 92.82,
+    "occ_pct": 94.8
+  },
+  {
+    "name": "zHistorical-The Loop at 2800",
+    "units": 324,
+    "occupied": 292,
+    "vacant": 32,
+    "leased_pct": 89.81,
+    "occ_pct": 90.12
+  },
+  {
+    "name": "zHistorical-Town Commons",
+    "units": 306,
+    "occupied": 291,
+    "vacant": 15,
+    "leased_pct": 91.5,
+    "occ_pct": 95.1
+  },
+  {
+    "name": "zHistorical-The Point at Town Center",
+    "units": 246,
+    "occupied": 230,
+    "vacant": 16,
+    "leased_pct": 91.46,
+    "occ_pct": 93.5
+  },
+  {
+    "name": "zHistorical-75 West",
+    "units": 493,
+    "occupied": 455,
+    "vacant": 38,
+    "leased_pct": 88.21,
+    "occ_pct": 92.48
+  },
+  {
+    "name": "Olympus at Ten Mile",
+    "units": 106,
+    "occupied": 103,
+    "vacant": 3,
+    "leased_pct": 93.4,
+    "occ_pct": 97.17
+  },
+  {
+    "name": "Rocket Pointe",
+    "units": 194,
+    "occupied": 187,
+    "vacant": 7,
+    "leased_pct": 94.3,
+    "occ_pct": 96.89
+  },
+  {
+    "name": "Olympus Highlands North",
+    "units": 92,
+    "occupied": 88,
+    "vacant": 4,
+    "leased_pct": 91.3,
+    "occ_pct": 95.65
+  },
+  {
+    "name": "The Heights at McArthur Park",
+    "units": 288,
+    "occupied": 270,
+    "vacant": 18,
+    "leased_pct": 88.89,
+    "occ_pct": 93.75
+  },
+  {
+    "name": "Cedar Park and Canyon Falls Townhomes",
+    "units": 192,
+    "occupied": 186,
+    "vacant": 6,
+    "leased_pct": 90.05,
+    "occ_pct": 97.38
+  },
+  {
+    "name": "zHistorical-Lakeline at Bartram Park",
+    "units": 750,
+    "occupied": 700,
+    "vacant": 50,
+    "leased_pct": 91.87,
+    "occ_pct": 93.33
+  },
+  {
+    "name": "The Preserve at Greenway Park",
+    "units": 368,
+    "occupied": 360,
+    "vacant": 8,
+    "leased_pct": 93.46,
+    "occ_pct": 98.09
+  },
+  {
+    "name": "zHistorical-The Montgomery",
+    "units": 370,
+    "occupied": 336,
+    "vacant": 34,
+    "leased_pct": 79.08,
+    "occ_pct": 91.3
+  },
+  {
+    "name": "Olympus Harbour Island",
+    "units": 340,
+    "occupied": 323,
+    "vacant": 17,
+    "leased_pct": 93.22,
+    "occ_pct": 95.28
+  },
+  {
+    "name": "zHistorical-Olympus Harbour Island",
+    "units": 340,
+    "occupied": 333,
+    "vacant": 7,
+    "leased_pct": 96.46,
+    "occ_pct": 98.23
+  },
+  {
+    "name": "Olympus Hudson Oaks",
+    "units": 338,
+    "occupied": 325,
+    "vacant": 13,
+    "leased_pct": 90.53,
+    "occ_pct": 96.15
+  },
+  {
+    "name": "Olympus at Memorial",
+    "units": 379,
+    "occupied": 370,
+    "vacant": 9,
+    "leased_pct": 95.51,
+    "occ_pct": 97.63
+  },
+  {
+    "name": "Stone Gables",
+    "units": 192,
+    "occupied": 181,
+    "vacant": 11,
+    "leased_pct": 90.1,
+    "occ_pct": 94.27
+  },
+  {
+    "name": "zHistorical-Stone Gables",
+    "units": 192,
+    "occupied": 187,
+    "vacant": 5,
+    "leased_pct": 93.23,
+    "occ_pct": 97.4
+  },
+  {
+    "name": "zHistorical-Avenue 25",
+    "units": 254,
+    "occupied": 238,
+    "vacant": 16,
+    "leased_pct": 90.55,
+    "occ_pct": 93.7
+  },
+  {
+    "name": "zHistorical-Avenue 25",
+    "units": 254,
+    "occupied": 238,
+    "vacant": 16,
+    "leased_pct": 92.49,
+    "occ_pct": 94.07
+  },
+  {
+    "name": "Olympus de Santa Fe",
+    "units": 180,
+    "occupied": 172,
+    "vacant": 8,
+    "leased_pct": 87.78,
+    "occ_pct": 95.56
+  },
+  {
+    "name": "The Residences at Escaya",
+    "units": 272,
+    "occupied": 252,
+    "vacant": 20,
+    "leased_pct": 91.54,
+    "occ_pct": 92.65
+  },
+  {
+    "name": "zHistorical-Mirador and Stovall at River City",
+    "units": 552,
+    "occupied": 517,
+    "vacant": 35,
+    "leased_pct": 90.76,
+    "occ_pct": 93.66
+  },
+  {
+    "name": "Olympus at Jack Britt",
+    "units": 252,
+    "occupied": 240,
+    "vacant": 12,
+    "leased_pct": 96.43,
+    "occ_pct": 95.24
+  },
+  {
+    "name": "zHistorical-The Everett at Ally Village",
+    "units": 264,
+    "occupied": 236,
+    "vacant": 28,
+    "leased_pct": 86.31,
+    "occ_pct": 89.73
+  },
+  {
+    "name": "Angelene Apartments",
+    "units": 179,
+    "occupied": 173,
+    "vacant": 6,
+    "leased_pct": 96.09,
+    "occ_pct": 96.65
+  },
+  {
+    "name": "zHistorical-The Guild North Hollywood",
+    "units": 100,
+    "occupied": 94,
+    "vacant": 6,
+    "leased_pct": 91.0,
+    "occ_pct": 94.0
+  },
+  {
+    "name": "zHistorical-Harper",
+    "units": 367,
+    "occupied": 346,
+    "vacant": 21,
+    "leased_pct": 88.83,
+    "occ_pct": 94.28
+  },
+  {
+    "name": "zHistorical-Miro",
+    "units": 150,
+    "occupied": 146,
+    "vacant": 4,
+    "leased_pct": 94.67,
+    "occ_pct": 97.33
+  },
+  {
+    "name": "zHistorical-Monte Viejo",
+    "units": 480,
+    "occupied": 448,
+    "vacant": 32,
+    "leased_pct": 87.71,
+    "occ_pct": 93.33
+  },
+  {
+    "name": "zHistorical-Nova North Valley",
+    "units": 385,
+    "occupied": 357,
+    "vacant": 28,
+    "leased_pct": 91.17,
+    "occ_pct": 92.73
+  },
+  {
+    "name": "zHistorical-Roosevelt Lofts",
+    "units": 222,
+    "occupied": 209,
+    "vacant": 13,
+    "leased_pct": 92.79,
+    "occ_pct": 94.14
+  },
+  {
+    "name": "zHistorical-Sherman Circle",
+    "units": 354,
+    "occupied": 335,
+    "vacant": 19,
+    "leased_pct": 94.87,
+    "occ_pct": 95.44
+  },
+  {
+    "name": "zHistorical-Sierra Canyon",
+    "units": 236,
+    "occupied": 215,
+    "vacant": 21,
+    "leased_pct": 91.1,
+    "occ_pct": 91.1
+  },
+  {
+    "name": "zHistorical-The Residences at Stadium Village",
+    "units": 382,
+    "occupied": 356,
+    "vacant": 26,
+    "leased_pct": 91.88,
+    "occ_pct": 93.19
+  },
+  {
+    "name": "zHistorical-Waterford at Peoria",
+    "units": 200,
+    "occupied": 183,
+    "vacant": 17,
+    "leased_pct": 89.5,
+    "occ_pct": 91.5
+  },
+  {
+    "name": "Capital Crest at Godley Station",
+    "units": 203,
+    "occupied": 187,
+    "vacant": 16,
+    "leased_pct": 90.1,
+    "occ_pct": 92.57
+  },
+  {
+    "name": "Olympus Preserve at Town Center",
+    "units": 370,
+    "occupied": 360,
+    "vacant": 10,
+    "leased_pct": 94.05,
+    "occ_pct": 97.3
+  },
+  {
+    "name": "Trailside Apartments",
+    "units": 111,
+    "occupied": 107,
+    "vacant": 4,
+    "leased_pct": 96.4,
+    "occ_pct": 96.4
+  },
+  {
+    "name": "Alleia Luxury Apartments",
+    "units": 328,
+    "occupied": 313,
+    "vacant": 15,
+    "leased_pct": 89.63,
+    "occ_pct": 95.43
+  },
+  {
+    "name": "Aiya",
+    "units": 360,
+    "occupied": 350,
+    "vacant": 10,
+    "leased_pct": 96.39,
+    "occ_pct": 97.22
+  },
+  {
+    "name": "Primrose at Santa Rosa Beach",
+    "units": 288,
+    "occupied": 275,
+    "vacant": 13,
+    "leased_pct": 89.58,
+    "occ_pct": 95.49
+  },
+  {
+    "name": "zHistorical-Primrose at Santa Rosa Beach",
+    "units": 288,
+    "occupied": 270,
+    "vacant": 18,
+    "leased_pct": 93.03,
+    "occ_pct": 94.08
+  },
+  {
+    "name": "zHistorical-Cielo on Gilbert",
+    "units": 432,
+    "occupied": 397,
+    "vacant": 35,
+    "leased_pct": 90.28,
+    "occ_pct": 91.9
+  },
+  {
+    "name": "Coronado on Briarwood",
+    "units": 384,
+    "occupied": 361,
+    "vacant": 23,
+    "leased_pct": 94.49,
+    "occ_pct": 94.75
+  },
+  {
+    "name": "Olympus Chandler at the Park",
+    "units": 291,
+    "occupied": 283,
+    "vacant": 8,
+    "leased_pct": 96.89,
+    "occ_pct": 97.92
+  },
+  {
+    "name": "zHistorical-206 Apartments",
+    "units": 203,
+    "occupied": 190,
+    "vacant": 13,
+    "leased_pct": 92.12,
+    "occ_pct": 93.6
+  },
+  {
+    "name": "zHistorical-207 East",
+    "units": 288,
+    "occupied": 269,
+    "vacant": 19,
+    "leased_pct": 92.71,
+    "occ_pct": 93.4
+  },
+  {
+    "name": "zHistorical-Edgewater at the Cove",
+    "units": 248,
+    "occupied": 237,
+    "vacant": 11,
+    "leased_pct": 93.55,
+    "occ_pct": 95.56
+  },
+  {
+    "name": "zHistorical-Helm",
+    "units": 192,
+    "occupied": 175,
+    "vacant": 17,
+    "leased_pct": 89.58,
+    "occ_pct": 91.15
+  },
+  {
+    "name": "zHistorical-Reveal Apartments",
+    "units": 147,
+    "occupied": 143,
+    "vacant": 4,
+    "leased_pct": 97.28,
+    "occ_pct": 97.28
+  },
+  {
+    "name": "zHistorical-Springville Oaks",
+    "units": 112,
+    "occupied": 106,
+    "vacant": 6,
+    "leased_pct": 91.07,
+    "occ_pct": 94.64
+  },
+  {
+    "name": "The Plaza Taos",
+    "units": 164,
+    "occupied": 155,
+    "vacant": 9,
+    "leased_pct": 95.71,
+    "occ_pct": 95.09
+  },
+  {
+    "name": "zHistorical-Lirio",
+    "units": 301,
+    "occupied": 280,
+    "vacant": 21,
+    "leased_pct": 93.0,
+    "occ_pct": 93.33
+  },
+  {
+    "name": "zHistorical-Forena Revelstoke",
+    "units": 209,
+    "occupied": 196,
+    "vacant": 13,
+    "leased_pct": 88.94,
+    "occ_pct": 94.23
+  },
+  {
+    "name": "zHistorical-Sire Wellington",
+    "units": 334,
+    "occupied": 317,
+    "vacant": 17,
+    "leased_pct": 92.79,
+    "occ_pct": 95.2
+  },
+  {
+    "name": "zHistorical-Solay Forth Worth",
+    "units": 192,
+    "occupied": 187,
+    "vacant": 5,
+    "leased_pct": 92.67,
+    "occ_pct": 97.91
+  },
+  {
+    "name": "930 Central Flats",
+    "units": 218,
+    "occupied": 209,
+    "vacant": 9,
+    "leased_pct": 95.87,
+    "occ_pct": 95.87
+  },
+  {
+    "name": "zHistorical-The Avalyn",
+    "units": 484,
+    "occupied": 445,
+    "vacant": 39,
+    "leased_pct": 91.51,
+    "occ_pct": 92.13
+  },
+  {
+    "name": "The Griff",
+    "units": 255,
+    "occupied": 246,
+    "vacant": 9,
+    "leased_pct": 96.85,
+    "occ_pct": 96.85
+  },
+  {
+    "name": "Olympus at Arroyo Verde",
+    "units": 156,
+    "occupied": 151,
+    "vacant": 5,
+    "leased_pct": 90.38,
+    "occ_pct": 96.79
+  },
+  {
+    "name": "Regency Apartment Homes",
+    "units": 144,
+    "occupied": 130,
+    "vacant": 14,
+    "leased_pct": 90.91,
+    "occ_pct": 90.91
+  },
+  {
+    "name": "University Commons",
+    "units": 218,
+    "occupied": 201,
+    "vacant": 17,
+    "leased_pct": 89.86,
+    "occ_pct": 92.63
+  },
+  {
+    "name": "Olympus Latitude",
+    "units": 240,
+    "occupied": 217,
+    "vacant": 23,
+    "leased_pct": 93.28,
+    "occ_pct": 91.18
+  },
+  {
+    "name": "The Lock at Flatirons",
+    "units": 254,
+    "occupied": 227,
+    "vacant": 27,
+    "leased_pct": 88.14,
+    "occ_pct": 89.72
+  },
+  {
+    "name": "Fifteen",
+    "units": 132,
+    "occupied": 127,
+    "vacant": 5,
+    "leased_pct": 90.15,
+    "occ_pct": 96.21
+  },
+  {
+    "name": "zHistorical  - Fifteen",
+    "units": 133,
+    "occupied": 119,
+    "vacant": 14,
+    "leased_pct": 87.79,
+    "occ_pct": 90.84
+  },
+  {
+    "name": "Tradewinds Apartments",
+    "units": 214,
+    "occupied": 204,
+    "vacant": 10,
+    "leased_pct": 93.93,
+    "occ_pct": 95.33
+  },
+  {
+    "name": "Olympus at Three Springs",
+    "units": 171,
+    "occupied": 160,
+    "vacant": 11,
+    "leased_pct": 90.0,
+    "occ_pct": 94.12
+  },
+  {
+    "name": "1818 Church",
+    "units": 142,
+    "occupied": 104,
+    "vacant": 38,
+    "leased_pct": 72.54,
+    "occ_pct": 73.24
+  },
+  {
+    "name": "Avion Apartment Homes",
+    "units": 216,
+    "occupied": 174,
+    "vacant": 42,
+    "leased_pct": 82.79,
+    "occ_pct": 80.93
+  },
+  {
+    "name": "The Terra Apartment Homes",
+    "units": 291,
+    "occupied": 260,
+    "vacant": 31,
+    "leased_pct": 90.0,
+    "occ_pct": 89.66
+  },
+  {
+    "name": "Totals",
+    "units": 51171,
+    "occupied": 48312,
+    "vacant": 2859,
+    "leased_pct": 91.77,
+    "occ_pct": 94.63
+  }
+]

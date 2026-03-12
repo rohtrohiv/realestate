@@ -1,0 +1,118 @@
+<!-- Snapshot Calendar Picker -->
+<script>
+(function(){
+  var trigger = document.getElementById('snapshotDateTrigger');
+  var cal     = document.getElementById('snapshotCalendar');
+  var grid    = document.getElementById('calGrid');
+  var label   = document.getElementById('calMonthLabel');
+  var prevBtn = document.getElementById('calPrev');
+  var nextBtn = document.getElementById('calNext');
+  var latestBtn = document.getElementById('calShowLatest');
+  if(!trigger || !cal || !grid) return;
+
+  var dates = JSON.parse('{{ snapshot_dates_json|escapejs }}');
+  var selected = '{{ selected_snapshot_date|escapejs }}';
+
+  if(!dates.length){ trigger.style.display='none'; return; }
+  if(dates.length <= 1){ trigger.style.opacity='.4'; trigger.style.cursor='default'; return; }
+
+  var dateSet = new Set(dates);
+  var latestDate = dates[0];
+  var allParsed = dates.map(function(d){ return new Date(d + 'T00:00:00'); });
+  var minDate = allParsed[allParsed.length - 1];
+  var maxDate = allParsed[0];
+
+  var viewDate = selected ? new Date(selected + 'T00:00:00') : new Date(latestDate + 'T00:00:00');
+  var viewYear = viewDate.getFullYear();
+  var viewMonth = viewDate.getMonth();
+
+  var MONTHS = ['January','February','March','April','May','June',
+                'July','August','September','October','November','December'];
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+
+  function renderMonth(){
+    label.textContent = MONTHS[viewMonth] + ' ' + viewYear;
+    grid.innerHTML = '';
+
+    var minMonth = minDate.getFullYear() * 12 + minDate.getMonth();
+    var maxMonth = maxDate.getFullYear() * 12 + maxDate.getMonth();
+    var curMonth = viewYear * 12 + viewMonth;
+    prevBtn.disabled = (curMonth <= minMonth);
+    nextBtn.disabled = (curMonth >= maxMonth);
+
+    var firstDay = new Date(viewYear, viewMonth, 1).getDay();
+    var daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+    for(var i = 0; i < firstDay; i++){
+      var empty = document.createElement('span');
+      empty.className = 'cal-day empty';
+      grid.appendChild(empty);
+    }
+
+    for(var d = 1; d <= daysInMonth; d++){
+      var dateStr = viewYear + '-' + pad(viewMonth + 1) + '-' + pad(d);
+      var cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'cal-day';
+      cell.textContent = d;
+
+      if(dateSet.has(dateStr)){
+        cell.classList.add('has-data');
+        if(dateStr === latestDate) cell.classList.add('latest');
+        if(dateStr === selected) cell.classList.add('selected');
+        cell.dataset.date = dateStr;
+        cell.addEventListener('click', function(){
+          navigateToSnapshot(this.dataset.date);
+        });
+      }
+      grid.appendChild(cell);
+    }
+  }
+
+  prevBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    viewMonth--;
+    if(viewMonth < 0){ viewMonth = 11; viewYear--; }
+    renderMonth();
+  });
+  nextBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    viewMonth++;
+    if(viewMonth > 11){ viewMonth = 0; viewYear++; }
+    renderMonth();
+  });
+
+  var open = false;
+  trigger.addEventListener('click', function(e){
+    e.stopPropagation();
+    open = !open;
+    cal.style.display = open ? 'block' : 'none';
+    trigger.classList.toggle('active', open);
+    if(open) renderMonth();
+  });
+
+  document.addEventListener('click', function(e){
+    if(open && !cal.contains(e.target)){
+      open = false;
+      cal.style.display = 'none';
+      trigger.classList.remove('active');
+    }
+  });
+
+  latestBtn.addEventListener('click', function(){
+    navigateToSnapshot('');
+  });
+
+  function navigateToSnapshot(dateStr){
+    var url = new URL(window.location.href);
+    if(dateStr){
+      url.searchParams.set('snapshot_date', dateStr);
+    } else {
+      url.searchParams.delete('snapshot_date');
+    }
+    url.searchParams.set('page', '1');
+    window.location.href = url.toString();
+  }
+})();
+</script>

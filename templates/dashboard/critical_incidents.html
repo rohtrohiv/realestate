@@ -1,0 +1,746 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Critical Incident Reporting — Olympus{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
+
+.ci-wrap{padding:20px 32px 64px;max-width:2200px;margin:0 auto}
+
+/* Page header — teal gradient banner */
+.page-hdr{background:linear-gradient(135deg,#1a3a4a 0%,#2d5f6e 50%,#1a3a4a 100%);padding:18px 32px;display:flex;justify-content:space-between;align-items:center;margin:-20px -32px 28px;position:sticky;top:0;z-index:50;border-bottom:none;box-shadow:0 2px 12px rgba(26,58,74,.18)}
+.page-hdr-left{display:flex;align-items:center;gap:10px}
+.page-title{font-size:13px;font-weight:700;color:#fff;letter-spacing:1.5px;text-transform:uppercase}
+.page-hdr-right{display:flex;align-items:center;gap:12px}
+.last-import{font-size:11px;color:rgba(255,255,255,.6)}
+
+/* View toggle bar (below header) */
+.toggle-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+.view-toggle{display:flex;background:var(--bg2);border:1px solid var(--bdr);border-radius:10px;overflow:hidden}
+.view-toggle a{padding:8px 20px;font-size:12px;font-weight:600;text-decoration:none;color:var(--t2);transition:all .15s;letter-spacing:.02em}
+.view-toggle a:hover{background:var(--bg3);color:var(--t1)}
+.view-toggle a.active{background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff}
+
+/* Upload section */
+.upload-bar{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.upload-form{display:flex;align-items:center;gap:10px}
+.upload-btn{padding:7px 16px;border-radius:8px;border:1px solid #1a3a4a;background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit}
+.upload-btn:hover{background:#1a3a4a}
+.upload-file{font-size:12px;color:var(--t2)}
+.upload-msg{font-size:12px;padding:8px 14px;border-radius:8px;font-weight:500}
+.upload-msg.success{background:rgba(34,145,90,.08);color:var(--green);border:1px solid rgba(34,145,90,.15)}
+.upload-msg.error{background:rgba(212,64,64,.06);color:var(--red);border:1px solid rgba(212,64,64,.15)}
+
+/* Metrics */
+.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
+.metric{background:#fff;border:1px solid var(--bdr);border-radius:14px;padding:18px 20px}
+.metric.accent{background:rgba(198,146,20,0.04);border-color:rgba(198,146,20,0.12)}
+.metric.danger{border-color:rgba(212,64,64,.2)}
+.m-label{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:1.5px;color:var(--t3)}
+.m-val{font-size:25px;font-weight:750;color:#1a3a4a;margin-top:4px;line-height:1.1;letter-spacing:-.02em}
+.metric.accent .m-val{color:#2d5f6e}
+.metric.danger .m-val{color:var(--red)}
+.m-sub{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
+
+/* Filter bar */
+.filter-bar{background:#FFFFFF;border:1px solid var(--bdr);border-radius:var(--radius);padding:12px 18px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}
+.filter-bar label{display:block;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t3);margin-bottom:5px}
+.filter-bar select{padding:7px 11px;border-radius:8px;border:1px solid var(--bdr);font-size:12.5px;color:var(--t1);background:var(--bg2);font-family:inherit;min-width:140px}
+.filter-bar select:focus{border-color:#2d5f6e;outline:none;box-shadow:0 0 0 3px rgba(45,95,110,.10);background:#fff}
+.filter-bar input[type="text"]{padding:7px 11px;border-radius:8px;border:1px solid var(--bdr);font-size:12.5px;color:var(--t1);background:var(--bg2);font-family:inherit;min-width:200px}
+.filter-bar input[type="text"]:focus{border-color:#2d5f6e;outline:none;box-shadow:0 0 0 3px rgba(45,95,110,.10);background:#fff}
+.filter-btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn-apply{padding:7px 15px;border-radius:8px;border:1px solid transparent;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit;background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff;border-color:#1a3a4a}
+.btn-apply:hover{background:#1a3a4a}
+.btn-reset{padding:7px 15px;border-radius:8px;border:1px solid var(--bdr);font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit;background:var(--bg2);color:var(--t2);text-decoration:none}
+.btn-reset:hover{background:var(--bdr);color:var(--t1)}
+
+/* Section dividers */
+.sec{display:flex;align-items:center;gap:14px;margin:28px 0 14px}
+.sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:#2d5f6e;white-space:nowrap}
+.sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
+
+/* Collapsible section */
+.sec-toggle{background:none;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:6px;color:var(--t3);font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;transition:all .15s}
+.sec-toggle:hover{background:var(--bg2);color:var(--t1)}
+.sec-toggle svg{transition:transform .2s}
+.sec-toggle.collapsed svg{transform:rotate(-90deg)}
+.sec-collapsible{overflow:hidden;transition:max-height .3s ease,opacity .2s ease;max-height:1200px;opacity:1}
+.sec-collapsible.collapsed{max-height:0;opacity:0}
+
+/* Interactive Map */
+.map-container{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:0;margin-bottom:20px;overflow:hidden}
+.map-header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--bdr)}
+.map-title{font-size:13px;font-weight:650;color:#1a3a4a}
+.map-legend{display:flex;align-items:center;gap:12px;font-size:10px;color:var(--t3)}
+.map-legend-item{display:flex;align-items:center;gap:4px}
+.map-legend-swatch{width:14px;height:10px;border-radius:2px}
+#incidentMap{height:480px;width:100%;z-index:1}
+.map-loading{display:flex;align-items:center;justify-content:center;height:480px;color:var(--t3);font-size:13px;gap:8px}
+.leaflet-popup-content{font-family:'DM Sans',system-ui,sans-serif;font-size:12px;line-height:1.5}
+.leaflet-popup-content strong{color:#1a3a4a}
+.popup-street-view{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 10px;background:#1a3a4a;color:#fff;border-radius:6px;font-size:11px;font-weight:600;text-decoration:none;transition:background .15s}
+.popup-street-view:hover{background:#2d5f6e;color:#fff}
+
+/* State summary (below map) */
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:20px}
+.state-card{background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:14px 16px;cursor:pointer;transition:all .15s;text-decoration:none;display:block;color:inherit}
+.state-card:hover{border-color:#2d5f6e;box-shadow:0 4px 12px rgba(45,95,110,.10);transform:translateY(-1px)}
+.state-card.active{border-color:#2d5f6e;background:rgba(45,95,110,.05)}
+.state-name{font-size:15px;font-weight:700;color:#1a3a4a;letter-spacing:.02em}
+.state-counts{display:flex;gap:16px;margin-top:6px}
+.state-counts span{font-size:11px;color:var(--t2)}
+.state-counts strong{font-weight:700;color:var(--t1)}
+
+/* Status breakdown */
+.status-pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:20px;background:var(--bg2);border:1px solid var(--bdr);font-size:11px;color:var(--t2);font-weight:500}
+.status-pill strong{font-weight:700;color:var(--t1)}
+
+/* Table */
+.tbl-card{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);overflow:hidden;margin-bottom:14px}
+.tbl-head{padding:16px 20px 12px;border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.tbl-title{font-size:13.5px;font-weight:650;color:#1a3a4a;letter-spacing:.01em}
+.tbl-meta{font-size:11px;color:var(--t3)}
+.tbl-scroll{overflow-x:auto;max-height:70vh;scrollbar-width:thin}
+table{width:100%;border-collapse:collapse}
+th{text-transform:uppercase;font-size:9.5px;letter-spacing:1.2px;font-weight:600;color:var(--t3);padding:9px 10px;background:var(--bg2);white-space:nowrap;border-bottom:2px solid var(--bdr);position:sticky;top:0;z-index:2}
+td{padding:9px 10px;font-size:12px;color:var(--t2);border-bottom:1px solid #F3F2EE;white-space:nowrap}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover td{background:var(--bg2)}
+tbody tr{cursor:pointer;transition:background .08s}
+td:first-child{color:var(--t1);font-weight:500}
+td.num{font-variant-numeric:tabular-nums;text-align:right}
+
+/* Badges */
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10px;font-weight:600;letter-spacing:.04em}
+.badge-critical{background:rgba(212,64,64,.08);color:var(--red);border:1px solid rgba(212,64,64,.15)}
+.badge-pending{background:rgba(212,120,32,.08);color:var(--amber);border:1px solid rgba(212,120,32,.15)}
+.badge-resolved{background:rgba(34,145,90,.08);color:var(--green);border:1px solid rgba(34,145,90,.15)}
+.badge-days-high{background:rgba(212,64,64,.06);color:var(--red)}
+.badge-days-med{background:rgba(212,120,32,.06);color:var(--amber)}
+.badge-days-low{background:rgba(34,145,90,.06);color:var(--green)}
+.badge-new{background:rgba(59,125,216,.10);color:var(--sky);border:1px solid rgba(59,125,216,.20);font-size:9px;padding:1px 6px;border-radius:4px;font-weight:700;letter-spacing:.06em;vertical-align:middle;margin-right:4px}
+
+/* Detail drawer */
+.detail-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:200}
+.detail-overlay.active{display:block}
+.detail-drawer{position:fixed;right:0;top:0;bottom:0;width:600px;max-width:90vw;background:#fff;z-index:201;transform:translateX(100%);transition:transform .25s ease;overflow-y:auto;box-shadow:-4px 0 24px rgba(0,0,0,.12)}
+.detail-drawer.active{transform:translateX(0)}
+.drawer-head{padding:20px 24px;border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:flex-start;position:sticky;top:0;background:#fff;z-index:3}
+.drawer-head h3{font-size:16px;font-weight:700;color:#1a3a4a;margin:0}
+.drawer-close{background:none;border:none;font-size:20px;cursor:pointer;color:var(--t3);padding:4px 8px;border-radius:6px}
+.drawer-close:hover{background:var(--bg2);color:var(--t1)}
+.drawer-body{padding:20px 24px}
+.drawer-field{margin-bottom:16px}
+.drawer-field label{display:block;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
+.drawer-field p{font-size:13px;color:var(--t1);line-height:1.6;margin:0;white-space:pre-wrap}
+.drawer-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+.drawer-meta-item{padding:10px 14px;background:var(--bg2);border-radius:8px}
+.drawer-meta-item label{display:block;font-size:9px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin-bottom:3px}
+.drawer-meta-item span{font-size:13px;font-weight:600;color:var(--t1)}
+
+/* No data */
+.empty-state{padding:40px;text-align:center;color:var(--t3);font-size:14px}
+
+@media(max-width:768px){
+  .ci-wrap{padding:12px 16px 48px}
+  .page-hdr{padding:10px 16px;margin:-12px -16px 20px;flex-direction:column;gap:10px;align-items:flex-start}
+  .filter-bar{flex-direction:column;align-items:stretch}
+  .summary-grid{grid-template-columns:1fr 1fr}
+  .detail-drawer{width:100vw}
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ci-wrap">
+
+  <!-- Page Header -->
+  <div class="page-hdr">
+    <div class="page-hdr-left">
+      <div class="page-title">Critical Incident Reporting</div>
+    </div>
+    <div class="page-hdr-right">
+      {% if last_import %}
+        <span class="last-import">Last import: {{ last_import|date:"M j, Y g:i A" }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Toggle bar (below header, clear of AI button) -->
+  <div class="toggle-bar">
+    <div class="view-toggle">
+      <a href="?view=all{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'all' %}active{% endif %}">
+        All ({{ total_all }})
+      </a>
+      <a href="?view=pending{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'pending' %}active{% endif %}">
+        Pending ({{ pending_all }})
+      </a>
+      <a href="?view=completed{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'completed' %}active{% endif %}">
+        Completed ({{ completed_all }})
+      </a>
+      <a href="?view=new{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'new' %}active{% endif %}" style="position:relative">
+        New{% if new_count %} ({{ new_count }}){% endif %}
+        {% if new_count %}<span style="position:absolute;top:2px;right:4px;width:7px;height:7px;background:var(--red);border-radius:50%"></span>{% endif %}
+      </a>
+    </div>
+  </div>
+
+  <!-- Upload bar -->
+  {% if upload_message %}
+    {% with msg_parts=upload_message %}
+      {% if "success:" in upload_message %}
+        <div class="upload-msg success">{{ upload_message|cut:"success:" }}</div>
+      {% elif "error:" in upload_message %}
+        <div class="upload-msg error">{{ upload_message|cut:"error:" }}</div>
+      {% endif %}
+    {% endwith %}
+  {% endif %}
+
+  <div class="upload-bar">
+    <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
+      {% csrf_token %}
+      <input type="file" name="incident_file" accept=".xlsx,.xls" class="upload-file" id="incidentFile">
+      <button type="submit" class="upload-btn">Import Report</button>
+    </form>
+  </div>
+
+  <!-- Metrics -->
+  <div class="metric-grid">
+    <div class="metric {% if view_mode == 'pending' %}accent{% endif %}">
+      <div class="m-label">Total {{ view_mode }} incidents</div>
+      <div class="m-val">{{ total_count|intcomma }}</div>
+      <div class="m-sub">of {{ total_all|intcomma }} total</div>
+    </div>
+    <div class="metric {% if critical_count > 0 %}danger{% endif %}">
+      <div class="m-label">Critical incidents</div>
+      <div class="m-val">{{ critical_count|intcomma }}</div>
+      <div class="m-sub">flagged as critical</div>
+    </div>
+    <div class="metric">
+      <div class="m-label">Properties affected</div>
+      <div class="m-val">{{ properties_affected }}</div>
+      <div class="m-sub">unique properties</div>
+    </div>
+    <div class="metric">
+      <div class="m-label">{% if view_mode == 'pending' %}Avg days open{% else %}Avg resolution time{% endif %}</div>
+      <div class="m-val">{{ avg_days }} <span style="font-size:14px;font-weight:400;color:var(--t3)">days</span></div>
+      <div class="m-sub">{% if view_mode == 'pending' %}since incident date{% else %}incident to resolution{% endif %}</div>
+    </div>
+  </div>
+
+  <!-- Filter bar -->
+  <form method="get" class="filter-bar" id="filterForm">
+    <input type="hidden" name="view" value="{{ view_mode }}">
+    <div>
+      <label>State</label>
+      <select name="state" onchange="document.getElementById('filterForm').submit()">
+        <option value="">All States</option>
+        {% for s in states %}
+          <option value="{{ s }}" {% if state_filter == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Property</label>
+      <select name="property" onchange="document.getElementById('filterForm').submit()">
+        <option value="">All Properties</option>
+        {% for p in properties %}
+          <option value="{{ p }}" {% if property_filter == p %}selected{% endif %}>{{ p }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Regional Manager</label>
+      <select name="rm" onchange="document.getElementById('filterForm').submit()">
+        <option value="">All RMs</option>
+        {% for r in rms %}
+          <option value="{{ r }}" {% if rm_filter == r %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Issue Type</label>
+      <select name="issue_type" onchange="document.getElementById('filterForm').submit()">
+        <option value="">All Types</option>
+        {% for t in issue_types %}
+          <option value="{{ t }}" {% if issue_filter == t %}selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Search</label>
+      <input type="text" name="q" value="{{ search_q }}" placeholder="Search incidents...">
+    </div>
+    <div class="filter-btns">
+      <label style="visibility:hidden">-</label>
+      <label class="btn-apply" style="cursor:pointer;display:flex;align-items:center;gap:5px">
+        <input type="checkbox" name="critical" value="1" {% if critical_only %}checked{% endif %} onchange="document.getElementById('filterForm').submit()" style="accent-color:var(--red);width:14px;height:14px">
+        Critical Only
+      </label>
+      <a href="?view={{ view_mode }}" class="btn-reset">Reset</a>
+    </div>
+  </form>
+
+  <!-- Status breakdown pills (pending only) -->
+  {% if view_mode == 'pending' and status_breakdown %}
+    <div class="status-pills">
+      {% for sb in status_breakdown %}
+        <span class="status-pill"><strong>{{ sb.count }}</strong> {{ sb.incident_status }}</span>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <!-- Incident Map (collapsible) -->
+  <div class="sec">
+    <span class="sec-label">Incident Map</span>
+    <div class="sec-line"></div>
+    <button class="sec-toggle collapsed" id="stateToggle" onclick="toggleStateSection()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+      <span id="stateToggleLabel">Show</span>
+    </button>
+  </div>
+  <div class="sec-collapsible collapsed" id="stateCollapsible">
+    <div class="map-container">
+      <div class="map-header">
+        <div class="map-title">Property Incident Locations</div>
+        <div class="map-legend">
+          <div class="map-legend-item"><div class="map-legend-swatch" style="background:#D44040"></div>Critical</div>
+          <div class="map-legend-item"><div class="map-legend-swatch" style="background:#E67E22"></div>Incidents</div>
+          <div class="map-legend-item" style="font-size:9px;color:var(--t3);margin-left:8px">Click marker for details &middot; Zoom with scroll</div>
+        </div>
+      </div>
+      <div id="incidentMap"></div>
+    </div>
+    {% if state_summary %}
+    <div class="summary-grid">
+      {% for ss in state_summary %}
+        {% if ss.state %}
+          <a href="?view={{ view_mode }}&state={{ ss.state }}{% if critical_only %}&critical=1{% endif %}"
+             class="state-card {% if state_filter == ss.state %}active{% endif %}">
+            <div class="state-name">{{ ss.state }}</div>
+            <div class="state-counts">
+              <span>Total: <strong>{{ ss.total }}</strong></span>
+              <span>Critical: <strong>{{ ss.critical }}</strong></span>
+            </div>
+          </a>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Incident detail table -->
+  <div class="sec">
+    <span class="sec-label">{% if view_mode == 'all' %}All{% elif view_mode == 'pending' %}Pending{% elif view_mode == 'new' %}New{% else %}Completed{% endif %} Incidents</span>
+    <div class="sec-line"></div>
+  </div>
+
+  <div class="tbl-card">
+    <div class="tbl-head">
+      <div class="tbl-title">{{ total_count|intcomma }} Incident{{ total_count|pluralize }}</div>
+      <div class="tbl-meta">Sorted by most recent first</div>
+    </div>
+
+    {% if incidents %}
+    <div class="tbl-scroll">
+      <table id="incidentTable">
+        <thead>
+          <tr>
+            <th style="text-align:right">Days</th>
+            <th>Date</th>
+            <th>Property</th>
+            <th>State</th>
+            <th>Regional Manager</th>
+            <th>Issue Type</th>
+            <th>Status</th>
+            <th>Critical</th>
+            <th>Resolved</th>
+            <th style="min-width:300px">Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inc in incidents %}
+          <tr data-id="{{ inc.id }}" onclick="openDetail(this)">
+            <td class="num">
+              {% with days=inc.days_since_incident %}
+                {% if days != None %}
+                  <span class="badge {% if days > 60 %}badge-days-high{% elif days > 30 %}badge-days-med{% else %}badge-days-low{% endif %}">
+                    {{ days }}
+                  </span>
+                {% endif %}
+              {% endwith %}
+            </td>
+            <td>{{ inc.incident_datetime|date:"m/d/Y" }}</td>
+            <td style="font-weight:600;color:var(--t1)">{{ inc.property_name }}</td>
+            <td>{{ inc.state }}</td>
+            <td>{{ inc.portfolio }}</td>
+            <td>{{ inc.critical_issue_type }}</td>
+            <td>
+              {% if "Completed" in inc.incident_status or "Resolved" in inc.incident_status %}
+                <span class="badge badge-resolved">{{ inc.incident_status|truncatewords:4 }}</span>
+              {% elif "Pending" in inc.incident_status %}
+                <span class="badge badge-pending">{{ inc.incident_status|truncatewords:4 }}</span>
+              {% else %}
+                {{ inc.incident_status|truncatewords:4 }}
+              {% endif %}
+            </td>
+            <td>
+              {% if inc.is_critical_final %}
+                <span class="badge badge-critical">Critical</span>
+              {% endif %}
+            </td>
+            <td>{{ inc.date_resolved|date:"m/d/Y"|default:"-" }}</td>
+            <td style="white-space:normal;max-width:400px;overflow:hidden;text-overflow:ellipsis">
+              {% if inc.import_batch == latest_batch %}<span class="badge badge-new">NEW</span> {% endif %}{{ inc.description|truncatewords:25 }}
+            </td>
+          </tr>
+
+          <!-- Hidden data for detail drawer -->
+          <template class="detail-data" data-row-id="{{ inc.id }}">
+            <div class="drawer-head">
+              <div>
+                <h3>{{ inc.property_name }}</h3>
+                <div style="font-size:12px;color:var(--t3);margin-top:4px">{{ inc.property_address }}</div>
+              </div>
+              <button class="drawer-close" onclick="closeDetail()">&times;</button>
+            </div>
+            <div class="drawer-body">
+              <div class="drawer-meta">
+                <div class="drawer-meta-item">
+                  <label>Date of Incident</label>
+                  <span>{{ inc.incident_datetime|date:"M j, Y g:i A" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Days Since Incident</label>
+                  <span>{{ inc.days_since_incident|default:"-" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Issue Type</label>
+                  <span>{{ inc.critical_issue_type|default:"-" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Status</label>
+                  <span>{{ inc.incident_status|default:"-" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Regional Manager</label>
+                  <span>{{ inc.portfolio|default:"-" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Person Completing Report</label>
+                  <span>{{ inc.person_completing|default:"-" }}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Critical</label>
+                  <span>{% if inc.is_critical_final %}<span class="badge badge-critical">Yes</span>{% else %}No{% endif %}</span>
+                </div>
+                <div class="drawer-meta-item">
+                  <label>Insurance Claim</label>
+                  <span>{{ inc.insurance_claim|default:"-" }}</span>
+                </div>
+                {% if inc.date_resolved %}
+                <div class="drawer-meta-item">
+                  <label>Date Resolved</label>
+                  <span>{{ inc.date_resolved|date:"M j, Y" }}</span>
+                </div>
+                {% endif %}
+                {% if inc.parts_arrival %}
+                <div class="drawer-meta-item">
+                  <label>Parts Arrival</label>
+                  <span>{{ inc.parts_arrival }}</span>
+                </div>
+                {% endif %}
+              </div>
+
+              <div class="drawer-field">
+                <label>Property Description of Incident</label>
+                <p>{{ inc.description|default:"No description provided." }}</p>
+              </div>
+
+              {% if inc.actions_taken %}
+              <div class="drawer-field">
+                <label>Actions Taken</label>
+                <p>{{ inc.actions_taken }}</p>
+              </div>
+              {% endif %}
+
+              {% if inc.next_steps_raw %}
+              <div class="drawer-field">
+                <label>Next Steps</label>
+                <p>{{ inc.next_steps_raw }}</p>
+              </div>
+              {% endif %}
+
+              {% if inc.other_services %}
+              <div class="drawer-field">
+                <label>Other Services Contacted</label>
+                <p>{{ inc.other_services }}</p>
+              </div>
+              {% endif %}
+
+              {% if inc.resolution_details %}
+              <div class="drawer-field">
+                <label>Resolution Details</label>
+                <p>{{ inc.resolution_details }}</p>
+              </div>
+              {% endif %}
+
+              {% if inc.elevator_desc and inc.elevator_desc.strip %}
+              <div class="drawer-field"><label>Elevator</label><p>{{ inc.elevator_desc }}</p></div>
+              {% endif %}
+              {% if inc.plumbing_desc and inc.plumbing_desc.strip %}
+              <div class="drawer-field"><label>Major Plumbing</label><p>{{ inc.plumbing_desc }}</p></div>
+              {% endif %}
+              {% if inc.roof_desc and inc.roof_desc.strip %}
+              <div class="drawer-field"><label>Roof</label><p>{{ inc.roof_desc }}</p></div>
+              {% endif %}
+              {% if inc.gates_desc and inc.gates_desc.strip %}
+              <div class="drawer-field"><label>Access Gates</label><p>{{ inc.gates_desc }}</p></div>
+              {% endif %}
+              {% if inc.pool_desc and inc.pool_desc.strip %}
+              <div class="drawer-field"><label>Pool / Spa / Outdoor</label><p>{{ inc.pool_desc }}</p></div>
+              {% endif %}
+              {% if inc.fire_desc and inc.fire_desc.strip %}
+              <div class="drawer-field"><label>Fire Systems</label><p>{{ inc.fire_desc }}</p></div>
+              {% endif %}
+              {% if inc.safety_desc and inc.safety_desc.strip %}
+              <div class="drawer-field"><label>Life/Safety</label><p>{{ inc.safety_desc }}</p></div>
+              {% endif %}
+            </div>
+          </template>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="empty-state">No {{ view_mode }} incidents found matching your filters.</div>
+    {% endif %}
+  </div>
+
+</div><!-- /.ci-wrap -->
+
+<!-- Detail drawer overlay -->
+<div class="detail-overlay" id="detailOverlay" onclick="closeDetail()"></div>
+<div class="detail-drawer" id="detailDrawer"></div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script>
+// ── Collapsible state section ──
+var mapInitialized = false;
+function toggleStateSection() {
+  var toggle = document.getElementById('stateToggle');
+  var content = document.getElementById('stateCollapsible');
+  var label = document.getElementById('stateToggleLabel');
+  var isCollapsed = toggle.classList.contains('collapsed');
+  toggle.classList.toggle('collapsed', !isCollapsed);
+  content.classList.toggle('collapsed', !isCollapsed);
+  label.textContent = isCollapsed ? 'Hide' : 'Show';
+  // Initialize map on first open (Leaflet needs visible container)
+  if (isCollapsed && !mapInitialized) {
+    mapInitialized = true;
+    setTimeout(initIncidentMap, 150);
+  }
+}
+
+// ── Leaflet Map ──
+var mapProperties = {{ map_data_json|safe }};
+var viewMode = '{{ view_mode }}';
+var criticalOnly = {{ critical_only|yesno:"true,false" }};
+
+function initIncidentMap() {
+  var usBounds = L.latLngBounds([24.396308, -125.0], [49.384358, -66.93457]);
+  var map = L.map('incidentMap', {
+    scrollWheelZoom: true,
+    maxBounds: usBounds.pad(0.1),
+    maxBoundsViscosity: 1.0,
+    minZoom: 3
+  }).setView([37.5, -96], 4);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
+  }).addTo(map);
+
+  var markers = L.markerClusterGroup({
+    maxClusterRadius: 45,
+    iconCreateFunction: function(cluster) {
+      var children = cluster.getAllChildMarkers();
+      var total = 0, crit = 0;
+      children.forEach(function(m) { total += m.options._incTotal || 0; crit += m.options._incCritical || 0; });
+      var color = crit > 0 ? '#D44040' : '#E67E22';
+      var size = total > 50 ? 48 : total > 20 ? 40 : 32;
+      return L.divIcon({
+        html: '<div style="background:' + color + ';color:#fff;width:' + size + 'px;height:' + size + 'px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;font-family:DM Sans,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25);border:2px solid #fff">' + total + '</div>',
+        className: '', iconSize: [size, size]
+      });
+    }
+  });
+
+  // Geocode cache in localStorage
+  var GEO_CACHE_KEY = 'oly_incident_geocache';
+  var geoCache = {};
+  try { geoCache = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}'); } catch(e) {}
+  function saveGeoCache() { try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(geoCache)); } catch(e) {} }
+
+  var queue = mapProperties.slice();
+  var delay = 0;
+
+  function processNext() {
+    if (queue.length === 0) {
+      map.addLayer(markers);
+      if (markers.getLayers().length > 0) {
+        var bounds = markers.getBounds().pad(0.1);
+        // Clamp to US bounds
+        if (usBounds.contains(bounds)) {
+          map.fitBounds(bounds);
+        } else {
+          map.fitBounds(usBounds);
+        }
+      }
+      return;
+    }
+    var prop = queue.shift();
+    var addr = prop.address;
+    var cacheKey = addr.replace(/\s+/g, ' ').trim().toLowerCase();
+
+    if (geoCache[cacheKey]) {
+      addMarker(prop, geoCache[cacheKey]);
+      processNext();
+      return;
+    }
+
+    // Geocode via Nominatim (free, 1 req/sec)
+    setTimeout(function() {
+      var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(addr);
+      fetch(url, { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (data && data.length > 0) {
+            var coords = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+            geoCache[cacheKey] = coords;
+            saveGeoCache();
+            addMarker(prop, coords);
+          }
+          processNext();
+        })
+        .catch(function() { processNext(); });
+    }, delay);
+    delay = 1100; // 1 req/sec after first
+  }
+
+  function addMarker(prop, coords) {
+    var hasCritical = prop.critical > 0;
+    var color = hasCritical ? '#D44040' : '#E67E22';
+    var icon = L.divIcon({
+      html: '<div style="background:' + color + ';color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;font-family:DM Sans,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">' + prop.total + '</div>',
+      className: '', iconSize: [28, 28], iconAnchor: [14, 14]
+    });
+
+    var streetViewUrl = 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + coords[0] + ',' + coords[1];
+    var googleMapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(prop.address);
+
+    var popup = '<strong>' + prop.name + '</strong><br>'
+      + '<span style="color:#6D6A63;font-size:11px">' + prop.address.split(',').slice(0,2).join(',') + '</span><br>'
+      + '<span style="font-size:11px">' + prop.state + ' &middot; ' + prop.total + ' incident' + (prop.total !== 1 ? 's' : '')
+      + (prop.critical > 0 ? ' &middot; <span style="color:#D44040;font-weight:600">' + prop.critical + ' critical</span>' : '')
+      + '</span><br>'
+      + '<a href="' + googleMapsUrl + '" target="_blank" class="popup-street-view" style="margin-right:4px">'
+      + '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg> Google Maps</a>'
+      + '<a href="' + streetViewUrl + '" target="_blank" class="popup-street-view">'
+      + '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/><line x1="2" y1="12" x2="22" y2="12"/></svg> Street View</a>';
+
+    var marker = L.marker(coords, { icon: icon, _incTotal: prop.total, _incCritical: prop.critical });
+    marker.bindPopup(popup, { maxWidth: 280 });
+    markers.addLayer(marker);
+  }
+
+  processNext();
+}
+
+function openDetail(row) {
+  var id = row.getAttribute('data-id');
+  var tpl = document.querySelector('template.detail-data[data-row-id="' + id + '"]');
+  if (!tpl) return;
+  var drawer = document.getElementById('detailDrawer');
+  var overlay = document.getElementById('detailOverlay');
+  drawer.innerHTML = tpl.innerHTML;
+  drawer.classList.add('active');
+  overlay.classList.add('active');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeDetail() {
+  document.getElementById('detailDrawer').classList.remove('active');
+  document.getElementById('detailOverlay').classList.remove('active');
+  document.body.style.overflow = '';
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') closeDetail();
+});
+
+// Column sort
+document.querySelectorAll('#incidentTable th').forEach(function(th, idx) {
+  th.style.cursor = 'pointer';
+  th.addEventListener('click', function() {
+    var table = document.getElementById('incidentTable');
+    var tbody = table.querySelector('tbody');
+    var rows = Array.from(tbody.querySelectorAll('tr:not(template)'));
+    // Filter to only real rows (not templates)
+    rows = rows.filter(function(r) { return r.tagName === 'TR'; });
+
+    var asc = th.getAttribute('data-sort') !== 'asc';
+    // Reset all
+    table.querySelectorAll('th').forEach(function(h) { h.removeAttribute('data-sort'); });
+    th.setAttribute('data-sort', asc ? 'asc' : 'desc');
+
+    // Update sort indicator text
+    var meta = document.querySelector('.tbl-meta');
+    if (meta) {
+      var colName = th.textContent.trim();
+      meta.textContent = 'Sorted by ' + colName + (asc ? ' (ascending)' : ' (descending)');
+    }
+
+    rows.sort(function(a, b) {
+      var aVal = (a.children[idx] || {}).textContent.trim() || '';
+      var bVal = (b.children[idx] || {}).textContent.trim() || '';
+      // Try date (MM/DD/YYYY)
+      var dateRe = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+      var aDate = aVal.match(dateRe);
+      var bDate = bVal.match(dateRe);
+      if (aDate && bDate) {
+        var aT = new Date(aDate[3], aDate[1]-1, aDate[2]).getTime();
+        var bT = new Date(bDate[3], bDate[1]-1, bDate[2]).getTime();
+        return asc ? aT - bT : bT - aT;
+      }
+      // Try numeric
+      var aNum = parseFloat(aVal.replace(/[^0-9.-]/g, ''));
+      var bNum = parseFloat(bVal.replace(/[^0-9.-]/g, ''));
+      if (!isNaN(aNum) && !isNaN(bNum)) {
+        return asc ? aNum - bNum : bNum - aNum;
+      }
+      return asc ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+    });
+
+    // Re-append rows (with their templates)
+    rows.forEach(function(row) {
+      var tpl = row.nextElementSibling;
+      tbody.appendChild(row);
+      // Templates are between rows as siblings - skip them
+    });
+  });
+});
+</script>
+{% endblock %}

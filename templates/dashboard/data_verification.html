@@ -1,0 +1,901 @@
+{% extends "base.html" %}
+{% block title %}Data Verification{% endblock %}
+{% block extra_head %}
+<style>
+  /* ── Page shell ── */
+  .verif-wrap { padding:20px 28px 64px; margin:-8px -16px; width:calc(100% + 32px); }
+  .page-hdr { background:#fff; border-bottom:1px solid var(--bdr); padding:10px 32px; display:flex; justify-content:space-between; align-items:center; margin:-20px -32px 28px; position:sticky; top:0; z-index:50; }
+  .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
+  .page-crumb a { color:var(--t2); text-decoration:none; }
+  .page-crumb a:hover { color:var(--gold); }
+  .page-crumb-sep { color:var(--bdr2); margin:0 4px; }
+  .page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+
+  /* ── Run all button ── */
+  .run-all-btn { background:var(--gold); color:#fff; border:none; padding:10px 24px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; margin-bottom:20px; font-family:inherit; transition:background .15s; }
+  .run-all-btn:hover { background:var(--gold3); }
+  .run-all-btn:disabled { opacity:.5; cursor:not-allowed; }
+
+  /* ── KPI accordion sections ── */
+  .kpi-section { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); margin-bottom:14px; overflow:hidden; }
+  .kpi-header { display:flex; align-items:center; justify-content:space-between; padding:14px 20px; cursor:pointer; user-select:none; border-bottom:1px solid transparent; transition:background .15s; }
+  .kpi-header:hover { background:var(--bg2); }
+  .kpi-section.open .kpi-header { border-bottom-color:var(--bdr); }
+  .kpi-title { font-size:13.5px; font-weight:650; color:var(--gold); }
+  .kpi-badge { font-size:9px; padding:3px 10px; border-radius:20px; font-weight:700; margin-left:12px; letter-spacing:.5px; text-transform:uppercase; }
+  .badge-ok   { background:rgba(34,145,90,.1);  color:var(--green); }
+  .badge-warn { background:rgba(212,120,32,.1); color:var(--amber); }
+  .badge-err  { background:rgba(212,64,64,.12); color:var(--red); }
+  .badge-idle { background:var(--bg2); color:var(--t3); border:1px solid var(--bdr); }
+  .kpi-actions { display:flex; gap:10px; align-items:center; }
+  .kpi-run-btn { background:var(--gold); color:#fff; border:none; padding:7px 18px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer; font-family:inherit; transition:background .15s; }
+  .kpi-run-btn:hover { background:var(--gold3); }
+  .kpi-run-btn:disabled { opacity:.5; cursor:not-allowed; }
+  .kpi-chevron { color:var(--t3); font-size:1rem; transition:transform .2s; margin-left:8px; }
+  .kpi-section.open .kpi-chevron { transform:rotate(180deg); }
+
+  .kpi-body { display:none; padding:0 20px 18px; }
+  .kpi-section.open .kpi-body { display:block; }
+
+  /* ── KPI summary stats ── */
+  .kpi-summary { display:flex; gap:12px; margin:16px 0 14px; flex-wrap:wrap; }
+  .kpi-stat { background:var(--bg2); border:1px solid var(--bdr); border-radius:10px; padding:10px 16px; min-width:110px; }
+  .kpi-stat-label { font-size:9px; color:var(--t3); text-transform:uppercase; letter-spacing:1px; font-weight:600; }
+  .kpi-stat-val { font-size:22px; font-weight:750; color:var(--gold); margin-top:2px; line-height:1.1; letter-spacing:-.02em; }
+
+  /* ── KPI table ── */
+  .kpi-table-wrap { overflow-x:auto; max-height:500px; overflow-y:auto; border-radius:8px; border:1px solid var(--bdr); }
+  .kpi-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .kpi-table th { background:var(--bg2); color:var(--t3); padding:8px 10px; text-align:left; position:sticky; top:0; z-index:2; font-weight:600; white-space:nowrap; border-bottom:2px solid var(--bdr); font-size:9.5px; text-transform:uppercase; letter-spacing:1px; }
+  .kpi-table td { padding:8px 10px; border-bottom:1px solid var(--bdr); color:var(--t2); white-space:nowrap; }
+  .kpi-table tbody tr:last-child td { border-bottom:none; }
+  .kpi-table tbody tr:hover td { background:var(--bg2); }
+  .match-yes { color:var(--green); font-weight:600; }
+  .match-no  { color:var(--red);   font-weight:600; }
+  .match-na  { color:var(--t3); }
+  .diff-pos  { color:var(--amber); }
+  .diff-neg  { color:var(--sky); }
+
+  /* ── Loading / error states ── */
+  .kpi-loading { text-align:center; padding:30px; color:var(--t3); }
+  .kpi-loading .spin { display:inline-block; width:24px; height:24px; border:3px solid var(--bdr); border-top-color:var(--gold); border-radius:50%; animation:spin .8s linear infinite; margin-right:10px; vertical-align:middle; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .kpi-error { background:rgba(212,64,64,.06); border:1px solid rgba(212,64,64,.2); border-radius:8px; padding:12px 16px; color:var(--red); margin-bottom:14px; font-size:13px; }
+  .kpi-ts { font-size:10px; color:var(--t3); margin-left:10px; }
+  .kpi-report-info { font-size:11px; color:var(--t3); padding:10px 20px 8px; border-bottom:1px solid var(--bdr); background:var(--bg2); }
+  .kpi-report-info strong { color:var(--t1); }
+
+  /* ── Renewal monthly expansion ── */
+  .renewal-expand-btn { background:none; border:1px solid var(--bdr); color:var(--t3); padding:3px 10px; border-radius:5px; font-size:11px; cursor:pointer; font-family:inherit; }
+  .renewal-expand-btn:hover { background:var(--bg2); color:var(--t1); }
+  .renewal-months-row td { padding:0 !important; border-bottom:2px solid var(--bdr) !important; }
+  .renewal-months-wrap { background:var(--bg2); padding:10px 14px; }
+  .renewal-months-table { width:100%; border-collapse:collapse; font-size:11px; margin:0; }
+  .renewal-months-table th { background:var(--bg3); color:var(--t3); padding:5px 8px; text-align:left; font-weight:600; font-size:9px; text-transform:uppercase; border-bottom:1px solid var(--bdr); }
+  .renewal-months-table td { padding:4px 8px; border-bottom:1px solid var(--bdr); color:var(--t2); }
+  .renewal-months-table tr:hover td { background:var(--bg3); }
+  .renewal-months-table .month-current td { background:rgba(39,59,86,.06); color:var(--t1); font-weight:600; }
+  .crosscheck-ok   { color:var(--green); }
+  .crosscheck-warn { color:var(--amber); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="verif-wrap">
+  <!-- Page header -->
+  <div class="page-hdr">
+    <div>
+      <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Data Verification</div>
+      <div class="page-title-text">Data Verification</div>
+    </div>
+    <div style="font-size:11px;color:var(--t3);">RealPage vs database · 6 metrics</div>
+  </div>
+
+  <button class="run-all-btn" onclick="runAll()" id="runAllBtn">Run All Verifications</button>
+
+  <!-- 1. OCCUPANCY -->
+  <div class="kpi-section" id="sec-occupancy">
+    <div class="kpi-header" onclick="toggleSection('occupancy')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Occupancy</span>
+        <span class="kpi-badge badge-idle" id="badge-occupancy">Not Run</span>
+        <span class="kpi-ts" id="ts-occupancy"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('occupancy')" id="btn-occupancy">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-occupancy" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-occupancy" class="kpi-summary"></div>
+      <div id="content-occupancy"></div>
+    </div>
+  </div>
+
+  <!-- 2. EXPOSURE -->
+  <div class="kpi-section" id="sec-exposure">
+    <div class="kpi-header" onclick="toggleSection('exposure')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Exposure</span>
+        <span class="kpi-badge badge-idle" id="badge-exposure">Not Run</span>
+        <span class="kpi-ts" id="ts-exposure"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('exposure')" id="btn-exposure">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-exposure" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-exposure" class="kpi-summary"></div>
+      <div id="content-exposure"></div>
+    </div>
+  </div>
+
+  <!-- 3. RENEWAL CONVERSION -->
+  <div class="kpi-section" id="sec-renewal">
+    <div class="kpi-header" onclick="toggleSection('renewal')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Renewal Conversion</span>
+        <span class="kpi-badge badge-idle" id="badge-renewal">Not Run</span>
+        <span class="kpi-ts" id="ts-renewal"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('renewal')" id="btn-renewal">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-renewal" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-renewal" class="kpi-summary"></div>
+      <div id="content-renewal"></div>
+    </div>
+  </div>
+
+  <!-- 4. AVG TURN TIME -->
+  <div class="kpi-section" id="sec-turn-time">
+    <div class="kpi-header" onclick="toggleSection('turn-time')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">AVG Turn Time</span>
+        <span class="kpi-badge badge-idle" id="badge-turn-time">Not Run</span>
+        <span class="kpi-ts" id="ts-turn-time"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('turn-time')" id="btn-turn-time">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-turn-time" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-turn-time" class="kpi-summary"></div>
+      <div id="content-turn-time"></div>
+    </div>
+  </div>
+
+  <!-- 5. TRADE OUT -->
+  <div class="kpi-section" id="sec-trade-out">
+    <div class="kpi-header" onclick="toggleSection('trade-out')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Trade Out</span>
+        <span class="kpi-badge badge-idle" id="badge-trade-out">Not Run</span>
+        <span class="kpi-ts" id="ts-trade-out"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('trade-out')" id="btn-trade-out">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-trade-out" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-trade-out" class="kpi-summary"></div>
+      <div id="content-trade-out"></div>
+    </div>
+  </div>
+
+  <!-- 6. DELINQUENCY -->
+  <div class="kpi-section" id="sec-delinquency">
+    <div class="kpi-header" onclick="toggleSection('delinquency')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Delinquency</span>
+        <span class="kpi-badge badge-idle" id="badge-delinquency">Not Run</span>
+        <span class="kpi-ts" id="ts-delinquency"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('delinquency')" id="btn-delinquency">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-delinquency" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-delinquency" class="kpi-summary"></div>
+      <div id="content-delinquency"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const KPI_CONFIG = {
+  'occupancy': {
+    url: '/verification/occupancy/',
+    storageKey: 'verif_occupancy',
+    custom: true
+  },
+  'exposure': {
+    url: '/verification/exposure/',
+    storageKey: 'verif_exposure',
+    columns: [
+      {key:'file_property', label:'Property (File)'},
+      {key:'db_property', label:'Property (DB)'},
+      {key:'file_total_units', label:'File Units'},
+      {key:'file_vacant_not_leased', label:'File VNL'},
+      {key:'file_ntv_not_leased', label:'File NTV'},
+      {key:'file_exposed', label:'File Exp'},
+      {key:'file_exposure_pct', label:'File %', fmt:'pct'},
+      {key:'db_total_units', label:'DB Units'},
+      {key:'db_vacant_not_leased', label:'DB VNL'},
+      {key:'db_ntv_not_leased', label:'DB NTV'},
+      {key:'db_exposed', label:'DB Exp'},
+      {key:'db_exposure_pct', label:'DB %', fmt:'pct'},
+      {key:'diff', label:'Diff', fmt:'diff'},
+      {key:'match', label:'Match', fmt:'match'},
+    ]
+  },
+  'renewal': {
+    url: '/verification/renewal/',
+    storageKey: 'verif_renewal',
+    custom: true
+  },
+  'turn-time': {
+    url: '/verification/turn-time/',
+    storageKey: 'verif_turn_time',
+    custom: true
+  },
+  'trade-out': {
+    url: '/verification/trade-out/',
+    storageKey: 'verif_trade_out',
+    custom: true
+  },
+  'delinquency': {
+    url: '/verification/delinquency/',
+    storageKey: 'verif_delinquency',
+    custom: true
+  }
+};
+
+function toggleSection(id) {
+  document.getElementById('sec-' + id).classList.toggle('open');
+}
+
+function fmtCell(val, fmt) {
+  if (val === null || val === undefined) return '<span class="match-na">--</span>';
+  if (fmt === 'pct') return (typeof val === 'number' ? val.toFixed(2) : val) + '%';
+  if (fmt === 'dollar') return '$' + (typeof val === 'number' ? val.toFixed(2) : val);
+  if (fmt === 'match') {
+    if (val === true) return '<span class="match-yes">YES</span>';
+    if (val === false) return '<span class="match-no">NO</span>';
+    return '<span class="match-na">--</span>';
+  }
+  if (fmt === 'diff') {
+    if (typeof val !== 'number') return '<span class="match-na">--</span>';
+    var cls = val > 0 ? 'diff-pos' : val < 0 ? 'diff-neg' : '';
+    var sign = val > 0 ? '+' : '';
+    return '<span class="' + cls + '">' + sign + val.toFixed(2) + '</span>';
+  }
+  if (fmt === 'num') {
+    if (typeof val !== 'number') return '<span class="match-na">--</span>';
+    return val.toFixed(2);
+  }
+  return val;
+}
+
+function buildTable(rows, columns) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  columns.forEach(function(c) { html += '<th>' + c.label + '</th>'; });
+  html += '</tr></thead><tbody>';
+  rows.forEach(function(r) {
+    html += '<tr>';
+    columns.forEach(function(c) {
+      html += '<td>' + fmtCell(r[c.key], c.fmt) + '</td>';
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  return html;
+}
+
+/* --- Renewal Monthly custom table --- */
+function buildRenewalTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>Total</th><th>Renewed</th><th>Vacating</th><th>Moved Out</th><th>Unknown</th><th>MTM</th>';
+  html += '<th>File %</th><th>DB %</th><th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    // Current month summary row
+    var curMatch = null;
+    var curDiff = null;
+    if (r.current_file_rate !== null && r.current_file_rate !== undefined &&
+        r.current_db_rate !== null && r.current_db_rate !== undefined) {
+      curDiff = r.current_file_rate - r.current_db_rate;
+      curMatch = Math.abs(curDiff) < 5.0;
+    }
+
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_total + '</td>';
+    html += '<td>' + r.current_renewed + '</td>';
+    html += '<td>' + r.current_vacating + '</td>';
+    html += '<td>' + r.current_moved_out + '</td>';
+    html += '<td>' + r.current_unknown + '</td>';
+    html += '<td>' + r.current_mtm + '</td>';
+    html += '<td>' + fmtCell(r.current_file_rate, 'pct') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_rate, 'pct') + '</td>';
+    html += '<td>' + fmtCell(curDiff !== null ? Math.round(curDiff * 100) / 100 : null, 'diff') + '</td>';
+    html += '<td>' + fmtCell(curMatch, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleRenewalMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row
+    html += '<tr class="renewal-months-row" id="renewal-months-' + idx + '" style="display:none">';
+    html += '<td colspan="14">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>Total</th><th>Renewed</th><th>Vacating</th><th>Moved Out</th><th>Unknown</th><th>MTM</th>';
+    html += '<th>File %</th><th>Cross-check Renewed</th><th>DB %</th><th>Diff</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_total + '</td>';
+        html += '<td>' + m.file_renewed + '</td>';
+        html += '<td>' + m.file_vacating + '</td>';
+        html += '<td>' + m.file_moved_out + '</td>';
+        html += '<td>' + m.file_unknown + '</td>';
+        html += '<td>' + m.file_mtm + '</td>';
+        html += '<td>' + fmtCell(m.file_rate, 'pct') + '</td>';
+
+        // Cross-check column
+        if (m.crosscheck_renewed !== null && m.crosscheck_renewed !== undefined) {
+          var ccMatch = m.crosscheck_renewed === m.file_renewed;
+          var ccCls = ccMatch ? 'crosscheck-ok' : 'crosscheck-warn';
+          html += '<td class="' + ccCls + '">' + m.crosscheck_renewed;
+          if (!ccMatch) html += ' (file: ' + m.file_renewed + ')';
+          html += '</td>';
+        } else {
+          html += '<td class="match-na">--</td>';
+        }
+
+        html += '<td>' + fmtCell(m.db_rate, 'pct') + '</td>';
+        html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="12" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleRenewalMonths(idx, btn) {
+  var row = document.getElementById('renewal-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Turn Time Monthly custom table --- */
+function buildTurnTimeTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>Move-outs</th><th>Avg Turnover</th><th>Avg Make Ready</th>';
+  html += '<th>DB Avg Turn</th><th>Diff (days)</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_count + '</td>';
+    html += '<td>' + fmtCell(r.current_avg_turnover, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_avg_make_ready, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_val, 'num') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleTurnMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row
+    html += '<tr class="renewal-months-row" id="turn-months-' + idx + '" style="display:none">';
+    html += '<td colspan="10">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>Move-outs</th><th>Avg Turnover</th><th>Avg Make Ready</th>';
+    html += '<th>DB Avg Turn</th><th>Diff</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_count + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_turnover, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_make_ready, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_turn_time, 'num') + '</td>';
+        html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="7" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleTurnMonths(idx, btn) {
+  var row = document.getElementById('turn-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Trade Out Monthly custom table --- */
+function buildTradeOutTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th><th>Month</th>';
+  html += '<th>File Leases</th><th>File Avg $</th><th>File Avg %</th>';
+  html += '<th>DB Leases</th><th>DB Avg $</th><th>DB Avg %</th>';
+  html += '<th>Diff $</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + r.current_file_count + '</td>';
+    html += '<td>' + fmtCell(r.current_file_avg_dollar, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_avg_pct, 'pct') + '</td>';
+    html += '<td>' + r.current_db_count + '</td>';
+    html += '<td>' + fmtCell(r.current_db_avg_dollar, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_avg_pct, 'pct') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleTradeMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    html += '<tr class="renewal-months-row" id="trade-months-' + idx + '" style="display:none">';
+    html += '<td colspan="12">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th><th>File Leases</th><th>File Avg $</th><th>File Avg %</th>';
+    html += '<th>DB Leases</th><th>DB Avg $</th><th>DB Avg %</th>';
+    html += '<th>Diff $</th><th>Diff %</th><th>Match</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        html += '<td>' + m.file_count + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_dollar, 'dollar') + '</td>';
+        html += '<td>' + fmtCell(m.file_avg_pct, 'pct') + '</td>';
+        html += '<td>' + m.db_count + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_dollar, 'dollar') + '</td>';
+        html += '<td>' + fmtCell(m.db_avg_pct, 'pct') + '</td>';
+        html += '<td>' + fmtCell(m.diff_dollar, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.diff_pct, 'diff') + '</td>';
+        html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="10" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleTradeMonths(idx, btn) {
+  var row = document.getElementById('trade-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+
+
+/* --- Occupancy custom table with expandable months --- */
+function buildOccupancyTable(rows, dbSnap) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property (File)</th><th>Property (DB)</th>';
+  html += '<th>File Occ</th><th>File Vac</th><th>File Total</th><th>File %</th>';
+  html += '<th>DB Occ</th><th>DB Total</th><th>DB %</th><th>DB Snap</th>';
+  html += '<th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td>' + (r.file_occupied != null ? r.file_occupied : '--') + '</td>';
+    html += '<td>' + (r.file_vacant != null ? r.file_vacant : '--') + '</td>';
+    html += '<td>' + (r.file_total != null ? r.file_total : '--') + '</td>';
+    html += '<td>' + fmtCell(r.file_percent, 'pct') + '</td>';
+    html += '<td>' + (r.db_occupied != null ? r.db_occupied : '--') + '</td>';
+    html += '<td>' + (r.db_total != null ? r.db_total : '--') + '</td>';
+    html += '<td>' + fmtCell(r.db_percent, 'pct') + '</td>';
+    html += '<td style="font-size:.72rem;color:#64748b">' + (dbSnap || '--') + '</td>';
+    html += '<td>' + fmtCell(r.diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" data-oid="' + r.onesite_id + '" onclick="toggleOccMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row (loaded on demand)
+    html += '<tr class="renewal-months-row" id="occ-months-' + idx + '" style="display:none">';
+    html += '<td colspan="13">';
+    html += '<div class="renewal-months-wrap" id="occ-months-content-' + idx + '">';
+    html += '<div class="kpi-loading"><span class="spin"></span> Loading monthly data...</div>';
+    html += '</div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleOccMonths(idx, btn) {
+  var row = document.getElementById('occ-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+    var wrap = document.getElementById('occ-months-content-' + idx);
+    if (wrap.dataset.loaded) return;
+    var oid = btn.dataset.oid;
+    fetch('/verification/occupancy/months/?onesite_id=' + encodeURIComponent(oid))
+      .then(function(resp) { return resp.json(); })
+      .then(function(data) {
+        wrap.dataset.loaded = '1';
+        if (!data.months || !data.months.length) {
+          wrap.innerHTML = '<p style="color:#64748b;text-align:center">No monthly data found</p>';
+          return;
+        }
+        var html = '<table class="renewal-months-table"><thead><tr>';
+        html += '<th>Month</th><th>File Occ</th><th>File Vac</th><th>File Total</th><th>File %</th>';
+        html += '<th>DB Occ</th><th>DB Total</th><th>DB %</th>';
+        html += '<th>Diff</th><th>Match</th>';
+        html += '</tr></thead><tbody>';
+        data.months.forEach(function(m) {
+          var rowCls = m.is_current ? ' class="month-current"' : '';
+          html += '<tr' + rowCls + '>';
+          html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+          html += '<td>' + (m.file_occ != null ? m.file_occ : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_vacant != null ? m.file_vacant : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_total != null ? m.file_total : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.file_pct != null ? fmtCell(m.file_pct, 'pct') : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_occ != null ? m.eom_occ : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_total != null ? m.eom_total : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + (m.eom_pct != null ? fmtCell(m.eom_pct, 'pct') : '<span style="color:#475569">--</span>') + '</td>';
+          html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+          html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+        wrap.innerHTML = html;
+      })
+      .catch(function(e) {
+        wrap.innerHTML = '<div class="kpi-error">Failed to load months: ' + e.message + '</div>';
+      });
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+/* --- Delinquency custom table --- */
+function buildDelinquencyTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>ID</th><th>Property (File)</th><th>Property (DB)</th><th>Month</th><th>File As-Of</th><th>DB As-Of</th>';
+  html += '<th>File Delinquent</th><th>File Prepaid</th><th>File Net</th><th>Units w/ Deli</th>';
+  html += '<th>DB Delinquent</th><th>DB Prepaid</th><th>Diff</th><th>Match</th><th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    html += '<tr>';
+    html += '<td>' + r.onesite_id + '</td>';
+    html += '<td>' + (r.file_property || '--') + '</td>';
+    html += '<td>' + (r.db_property || '<span class="match-na">--</span>') + '</td>';
+    html += '<td><strong>' + r.current_month + '</strong></td>';
+    html += '<td>' + (r.current_as_of || '--') + '</td>';
+    html += '<td>' + (r.db_as_of || '--') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_delinquent, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_prepaid, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_file_net, 'dollar') + '</td>';
+    html += '<td>' + r.current_units_delinquent + '</td>';
+    html += '<td>' + fmtCell(r.current_db_delinquent, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_db_prepaid, 'dollar') + '</td>';
+    html += '<td>' + fmtCell(r.current_diff, 'diff') + '</td>';
+    html += '<td>' + fmtCell(r.current_match, 'match') + '</td>';
+    html += '<td><button class="renewal-expand-btn" data-oid="' + r.onesite_id + '" onclick="toggleDeliMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Hidden expandable months row (loaded on demand)
+    html += '<tr class="renewal-months-row" id="deli-months-' + idx + '" style="display:none">';
+    html += '<td colspan="15">';
+    html += '<div class="renewal-months-wrap" id="deli-months-content-' + idx + '">';
+    html += '<div class="kpi-loading"><span class="spin"></span> Loading month-end data...</div>';
+    html += '</div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleDeliMonths(idx, btn) {
+  var row = document.getElementById('deli-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+    // Lazy-load month data if not already loaded
+    var wrap = document.getElementById('deli-months-content-' + idx);
+    if (wrap.dataset.loaded) return;
+    var oid = btn.dataset.oid;
+    fetch('/verification/delinquency/months/?onesite_id=' + encodeURIComponent(oid))
+      .then(function(resp) { return resp.json(); })
+      .then(function(data) {
+        wrap.dataset.loaded = '1';
+        if (!data.months || !data.months.length) {
+          wrap.innerHTML = '<p style="color:#64748b;text-align:center">No month-end data found</p>';
+          return;
+        }
+        var html = '<table class="renewal-months-table"><thead><tr>';
+        html += '<th>Month</th><th>File Delinquent</th><th>File Prepaid</th>';
+        html += '<th>DB Deli %</th><th>DB Deli $</th><th>Diff</th><th>Match</th>';
+        html += '</tr></thead><tbody>';
+        data.months.forEach(function(m) {
+          var rowCls = m.is_current ? ' class="month-current"' : '';
+          html += '<tr' + rowCls + '>';
+          html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+          html += '<td>' + fmtCell(m.file_total_delinquent, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.file_total_prepaid, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.db_delinquency_pct, 'pct') + '</td>';
+          html += '<td>' + fmtCell(m.db_delinquency_amt, 'dollar') + '</td>';
+          html += '<td>' + fmtCell(m.diff, 'diff') + '</td>';
+          html += '<td>' + fmtCell(m.match, 'match') + '</td>';
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+        wrap.innerHTML = html;
+      })
+      .catch(function(e) {
+        wrap.innerHTML = '<div class="kpi-error">Failed to load months: ' + e.message + '</div>';
+      });
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
+function buildSummary(summary) {
+  if (!summary) return '';
+  var html = '';
+  if (summary.total !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Properties</div><div class="kpi-stat-val">' + summary.total + '</div></div>';
+  if (summary.matched !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Matched</div><div class="kpi-stat-val" style="color:#6ee7b7">' + summary.matched + '</div></div>';
+  if (summary.mismatched !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">Mismatched</div><div class="kpi-stat-val" style="color:#fca5a5">' + summary.mismatched + '</div></div>';
+  if (summary.no_db_match !== undefined) html += '<div class="kpi-stat"><div class="kpi-stat-label">No DB Match</div><div class="kpi-stat-val" style="color:#fbbf24">' + summary.no_db_match + '</div></div>';
+  return html;
+}
+
+function updateBadge(id, data) {
+  var badge = document.getElementById('badge-' + id);
+  if (data.status === 'error') {
+    badge.className = 'kpi-badge badge-err';
+    badge.textContent = 'Error';
+    return;
+  }
+  var s = data.summary;
+  if (s.mismatched !== undefined && s.mismatched > 0) {
+    badge.className = 'kpi-badge badge-warn';
+    badge.textContent = s.matched + '/' + s.total + ' Match';
+  } else {
+    badge.className = 'kpi-badge badge-ok';
+    badge.textContent = s.total + ' OK';
+  }
+}
+
+function saveResult(id, data) {
+  try {
+    var key = KPI_CONFIG[id].storageKey;
+    localStorage.setItem(key, JSON.stringify({data: data, ts: new Date().toISOString()}));
+  } catch(e) {}
+}
+
+function loadResult(id) {
+  try {
+    var key = KPI_CONFIG[id].storageKey;
+    var raw = localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch(e) { return null; }
+}
+
+function renderResult(id, data, ts) {
+  var cfg = KPI_CONFIG[id];
+  var summaryEl = document.getElementById('summary-' + id);
+  var contentEl = document.getElementById('content-' + id);
+  var tsEl = document.getElementById('ts-' + id);
+
+  if (data.status === 'error') {
+    contentEl.innerHTML = '<div class="kpi-error">' + (data.message || 'Unknown error') + '</div>';
+    summaryEl.innerHTML = '';
+  } else if (cfg.custom && id === 'occupancy') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildOccupancyTable(data.rows, data.db_snapshot_date);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'renewal') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildRenewalTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'turn-time') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildTurnTimeTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'trade-out') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildTradeOutTable(data.rows);
+    updateBadge(id, data);
+  } else if (cfg.custom && id === 'delinquency') {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildDelinquencyTable(data.rows);
+    updateBadge(id, data);
+  } else {
+    summaryEl.innerHTML = buildSummary(data.summary);
+    contentEl.innerHTML = buildTable(data.rows, cfg.columns);
+    updateBadge(id, data);
+  }
+  // Show report name and As of Date
+  var infoEl = document.getElementById('report-info-' + id);
+  if (infoEl && data.report_name) {
+    var info = 'Report: <strong>' + data.report_name + '</strong>';
+    if (data.as_of_date) info += ' &nbsp;|&nbsp; As of: <strong>' + data.as_of_date + '</strong>';
+    infoEl.innerHTML = info;
+    infoEl.style.display = '';
+  }
+  if (ts) {
+    var d = new Date(ts);
+    tsEl.textContent = 'Last run: ' + d.toLocaleString();
+  }
+}
+
+function runKpi(id) {
+  var cfg = KPI_CONFIG[id];
+  var btn = document.getElementById('btn-' + id);
+  var badge = document.getElementById('badge-' + id);
+  var contentEl = document.getElementById('content-' + id);
+  var summaryEl = document.getElementById('summary-' + id);
+  var sec = document.getElementById('sec-' + id);
+
+  btn.disabled = true;
+  btn.textContent = 'Running...';
+  badge.className = 'kpi-badge badge-idle';
+  badge.textContent = 'Running...';
+  summaryEl.innerHTML = '';
+  contentEl.innerHTML = '<div class="kpi-loading"><span class="spin"></span> Processing report files...</div>';
+  sec.classList.add('open');
+
+  fetch(cfg.url)
+    .then(function(resp) { return resp.json(); })
+    .then(function(data) {
+      saveResult(id, data);
+      renderResult(id, data, new Date().toISOString());
+    })
+    .catch(function(e) {
+      contentEl.innerHTML = '<div class="kpi-error">Request failed: ' + e.message + '</div>';
+      badge.className = 'kpi-badge badge-err';
+      badge.textContent = 'Error';
+    })
+    .finally(function() {
+      btn.disabled = false;
+      btn.textContent = 'Run';
+    });
+}
+
+function runAll() {
+  var btn = document.getElementById('runAllBtn');
+  btn.disabled = true;
+  btn.textContent = 'Running All...';
+  var ids = Object.keys(KPI_CONFIG);
+  var idx = 0;
+
+  function next() {
+    if (idx >= ids.length) {
+      btn.disabled = false;
+      btn.textContent = 'Run All Verifications';
+      return;
+    }
+    var id = ids[idx++];
+    var cfg = KPI_CONFIG[id];
+    var btnK = document.getElementById('btn-' + id);
+    var badge = document.getElementById('badge-' + id);
+    var contentEl = document.getElementById('content-' + id);
+    var summaryEl = document.getElementById('summary-' + id);
+    var sec = document.getElementById('sec-' + id);
+
+    btnK.disabled = true;
+    btnK.textContent = 'Running...';
+    badge.className = 'kpi-badge badge-idle';
+    badge.textContent = 'Running...';
+    summaryEl.innerHTML = '';
+    contentEl.innerHTML = '<div class="kpi-loading"><span class="spin"></span> Processing report files...</div>';
+    sec.classList.add('open');
+
+    fetch(cfg.url)
+      .then(function(resp) { return resp.json(); })
+      .then(function(data) {
+        saveResult(id, data);
+        renderResult(id, data, new Date().toISOString());
+      })
+      .catch(function(e) {
+        contentEl.innerHTML = '<div class="kpi-error">Request failed: ' + e.message + '</div>';
+        badge.className = 'kpi-badge badge-err';
+        badge.textContent = 'Error';
+      })
+      .finally(function() {
+        btnK.disabled = false;
+        btnK.textContent = 'Run';
+        next();
+      });
+  }
+  next();
+}
+
+// Restore from localStorage on page load
+document.addEventListener('DOMContentLoaded', function() {
+  Object.keys(KPI_CONFIG).forEach(function(id) {
+    var stored = loadResult(id);
+    if (stored && stored.data) {
+      renderResult(id, stored.data, stored.ts);
+    }
+  });
+});
+</script>
+{% endblock %}

@@ -1,222 +1,502 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
-{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
+{% block drillthrough_title %}Unit Availability{% endblock %}
+{% block drill_page_title %}Unit Availability{% endblock %}
+{% block drill_subtitle %}{% if metrics.available_as_of %}As of {{ metrics.available_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
-  .metric-card .info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#127c8a;color:#fff;font-size:11px;font-weight:700;cursor:default;outline:none}
-.metric-card .info-tooltip{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);background:rgba(15,23,42,.82);color:#fff;padding:10px 14px;border-radius:6px;font-size:11px;line-height:1.45;max-width:360px;min-width:240px;box-shadow:0 6px 16px rgba(15,23,42,.2);opacity:0;pointer-events:none;transition:opacity .2s ease;z-index:20;white-space:normal;text-transform:none;text-align:left}
-.metric-card .info:hover .info-tooltip,.metric-card .info:focus .info-tooltip{opacity:1}
-.metric-card strong{font-size:28px;font-weight:600;color:#0f172a}
-.metric-card small{color:#6b7280}{% endblock %}
+/* 3-column layout for this page */
+.metrics-grid { grid-template-columns: repeat(3, 1fr); }
+/* Taller chart container for bottom legend */
+.chart-container { height: 320px; }
+/* Card top row with label + icon */
+.mc-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:14px; }
+.mc-icon { color:#273B56; opacity:.8; flex-shrink:0; position:relative; cursor:help; }
+.mc-icon::after {
+  content:attr(data-tip); position:absolute; right:0; top:calc(100% + 8px);
+  background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
+  padding:10px 14px; border-radius:8px; width:220px;
+  box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
+  text-transform:none; letter-spacing:0; font-weight:400;
+  white-space:normal; pointer-events:none;
+  opacity:0; transition:opacity .18s;
+}
+.mc-icon:hover::after { opacity:1; }
+/* Active chart filter indicator */
+.chart-filter-bar {
+  display:flex; align-items:center; gap:10px; padding:8px 16px;
+  background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px;
+  margin:-8px 0 12px; font-size:13px; color:#166534;
+}
+.chart-filter-bar .filter-dot {
+  width:10px; height:10px; border-radius:50%; flex-shrink:0;
+}
+.chart-filter-bar .clear-filter {
+  margin-left:auto; background:none; border:1px solid #86efac;
+  border-radius:6px; padding:3px 10px; font-size:12px;
+  color:#166534; cursor:pointer; font-family:inherit;
+}
+.chart-filter-bar .clear-filter:hover { background:#dcfce7; }
+/* ── Property snapshot button ── */
+.occ-prop-btn {
+  background: none; border: 1px solid #D1D5DB; border-radius: 5px;
+  padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1;
+  transition: all .2s;
+}
+.occ-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
+/* ── Snapshot modal ── */
+#occ-snap-modal {
+  position: fixed; z-index: 1100; inset: 0; background: rgba(0,0,0,0.45);
+  display: none; align-items: center; justify-content: center;
+}
+.occ-snap-box {
+  background: #fff; border-radius: 14px; width: 560px; max-height: 80vh;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.25); display: flex; flex-direction: column;
+}
+.occ-snap-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 22px 12px; border-bottom: 1px solid #ECEAE5;
+}
+.occ-snap-hdr h3 { margin: 0; font-size: 15px; color: #1D1B18; }
+.occ-snap-close {
+  background: none; border: none; font-size: 20px; cursor: pointer;
+  color: #94A3B8; line-height: 1;
+}
+.occ-snap-close:hover { color: #1D1B18; }
+.occ-snap-search {
+  margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #ECEAE5;
+  border-radius: 8px; font-size: 13px; width: calc(100% - 44px); font-family: inherit;
+}
+.occ-snap-body { overflow-y: auto; padding: 0 22px 18px; }
+#occ-snap-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+#occ-snap-table th {
+  text-align: left; padding: 8px 10px; border-bottom: 2px solid #ECEAE5;
+  color: #6D6A63; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap;
+}
+#occ-snap-table th:hover { color: #273B56; }
+#occ-snap-table th.active-sort { color: #273B56; }
+#occ-snap-table td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; color: #334155; }
+#occ-snap-table tr.top-row td { background: #f0fdfa; font-weight: 600; }
+{% endblock %}
 
 {% block metric_cards %}
-  <article class="metric-card">
-    <span class="label">
-      Unit Count
-      <span class="info" tabindex="0" aria-label="Distinct units after filters">
-        i
-        <span class="info-tooltip">Distinct units that match your filters and access, excluding Livcor investor properties.</span>
-      </span>
-    </span>
-    <strong>{{ metrics.unit_count|default:'--'|intcomma }}</strong>
-    <small>{{ metrics.unit_count|intcomma }} total units</small>
-  </article>
-  <article class="metric-card">
-    <span class="label">
-      Available as Of
-      <span class="info" tabindex="0" aria-label="Snapshot date">
-        i
-        <span class="info-tooltip">Latest available snapshot date for the filtered dataset; defaults to today when the source omits a date.</span>
-      </span>
-    </span>
-    <strong>
-      {% if metrics.available_as_of %}
-        {{ metrics.available_as_of }}
-      {% else %}
-        --
-      {% endif %}
-    </strong>
-    <small>Current snapshot date</small>
-  </article>
-  <article class="metric-card">
-    <span class="label">
-      Units Available
-      <span class="info" tabindex="0" aria-label="Units marked not leased">
-        i
-        <span class="info-tooltip">Counts distinct units where the Leased/Not Leased column reports Not Leased after filters and access limits.</span>
-      </span>
-    </span>
-    <strong>{{ metrics.units_available|default:'--' }}</strong>
-    <small>Units available for lease</small>
-  </article>
-  <article class="metric-card">
-    <span class="label">
-      Average Vacant Days Units Not Ready
-      <span class="info" tabindex="0" aria-label="Average vacant days">
-        i
-        <span class="info-tooltip">Average days vacant for units flagged Not Ready within the filtered result set.</span>
-      </span>
-    </span>
-    <strong>{{ metrics.avg_vacant_days|default:'--' }}</strong>
-    <small>Avg days vacant</small>
-  </article>
-  <article class="metric-card">
-    <span class="label">
-      Vacant Units Ready &gt; 30 days
-      <span class="info" tabindex="0" aria-label="Ready units older than 30 days">
-        i
-        <span class="info-tooltip">Number of vacant units with Ready status that have been on the market for more than 30 days.</span>
-      </span>
-    </span>
-    <strong>{{ metrics.vacant_ready_30_days|default:'--' }}</strong>
-    <small>Units ready over 30 days</small>
-  </article>
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Units Available</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Counts distinct units where the Leased/Not Leased column reports Not Leased after filters and access limits.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </div>
+      <button class="occ-prop-btn" onclick="openOccSnapshot('units_available')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.units_available|default:'--' }}</strong>
+  {% if metrics.yoy.units_available %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.units_available.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.units_available.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.units_available.pct }}% YoY
+    </div>
+    {% if metrics.yoy.units_available.curr and metrics.yoy.units_available.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.units_available.curr }} · Prior: {{ metrics.yoy.units_available.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
+</article>
+
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Avg Vacant Days (Not Ready)</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Average days vacant for units flagged Not Ready within the filtered result set.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+      <button class="occ-prop-btn" onclick="openOccSnapshot('avg_vacant_days')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.avg_vacant_days|default:'--' }}</strong>
+  {% if metrics.yoy.avg_vacant_days %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.avg_vacant_days.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.avg_vacant_days.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_vacant_days.pct }}% YoY
+    </div>
+    {% if metrics.yoy.avg_vacant_days.curr and metrics.yoy.avg_vacant_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_vacant_days.curr }} days · Prior: {{ metrics.yoy.avg_vacant_days.prior }} days</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
+</article>
+
+<article class="metric-card accent-teal">
+  <div class="mc-top">
+    <span>Vacant Ready &gt; 30 Days</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="mc-icon" data-tip="Number of vacant units with Ready status that have been on the market for more than 30 days.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </div>
+      <button class="occ-prop-btn" onclick="openOccSnapshot('vacant_ready_30')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.vacant_ready_30_days|default:'--' }}</strong>
+  {% if metrics.yoy.vacant_ready_30_days %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.vacant_ready_30_days.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.vacant_ready_30_days.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.vacant_ready_30_days.pct }}% YoY
+    </div>
+    {% if metrics.yoy.vacant_ready_30_days.curr and metrics.yoy.vacant_ready_30_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.vacant_ready_30_days.curr }} · Prior: {{ metrics.yoy.vacant_ready_30_days.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
+</article>
+{% endblock %}
+
+{% block metrics_section %}
+{% if no_property_access %}
+<section class="metrics-grid" style="margin-top:8px;">
+  <div class="empty-state" style="grid-column:1 / -1;">You do not have access to availability data for the selected communities.</div>
+</section>
+{% else %}
+{{ block.super }}
+{% endif %}
 {% endblock %}
 
 {% block charts_section %}
-{% if chart_data %}
+{% if chart_data and not no_property_access %}
 <section class="charts-grid">
   <article class="chart-card">
-    <h3>AVAILABILITY BY UNIT STATUS</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;">Availability by Unit Status</h3>
+      <select class="chart-select" id="availChartType">
+        <option value="doughnut">Donut</option>
+        <option value="bar">Bar</option>
+        <option value="horizontalBar">Horizontal Bar</option>
+        <option value="line">Line</option>
+        <option value="polarArea">Polar Area</option>
+      </select>
+    </div>
     <div class="chart-container">
       <canvas id="availabilityChart"></canvas>
     </div>
   </article>
   <article class="chart-card">
-    <h3>VACANT UNIT MAKE READY STATUS</h3>
-    <div class="chart-container">
-      <canvas id="vacantStatusChart"></canvas>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;">Vacant Unit Make-Ready Status</h3>
+      <select class="chart-select" id="vacantChartType">
+        <option value="doughnut">Donut</option>
+        <option value="bar">Bar</option>
+        <option value="horizontalBar">Horizontal Bar</option>
+        <option value="line">Line</option>
+        <option value="polarArea">Polar Area</option>
+      </select>
     </div>
+    <div class="chart-container">
+      <canvas id="vacantStatusChart" style="cursor:pointer;"></canvas>
+    </div>
+    <div id="vacantStatusEmpty" style="display:flex;align-items:center;justify-content:center;height:180px;color:#94a3b8;font-size:13px;">No vacant unit data for the selected filters.</div>
   </article>
 </section>
 {% endif %}
 {% endblock %}
 
+{% block pre_table %}
+<div id="chartFilterBar" class="chart-filter-bar" style="display:none;">
+  <span class="filter-dot" id="chartFilterDot"></span>
+  <span id="chartFilterText"></span>
+  <button class="clear-filter" onclick="clearChartFilter()">Clear filter</button>
+</div>
+{% endblock %}
+{% block table_title %}Availability Detail{% endblock %}
+{% block pagination_label %}units{% endblock %}
+{% block bottom_pagination_label %}units{% endblock %}
+
 {% block extra_drillthrough_scripts %}
-{% if chart_data %}
+{% if chart_data and not no_property_access %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
-let availabilityChartInstance = null;
-let vacantStatusChartInstance = null;
+var availabilityChartInstance = null;
+var vacantStatusChartInstance = null;
+var activeChartFilter = null;   /* {chart, label, colIndex, color} */
 
-document.addEventListener('DOMContentLoaded', function(){
-  // Parse chart data from backend
-  const chartData = JSON.parse('{{ chart_data|escapejs }}');
-  
-  // Destroy existing chart instances if they exist
-  if (availabilityChartInstance) {
-    availabilityChartInstance.destroy();
+/* ── Find column index by header text ── */
+function findColIndex(headerText){
+  var ths = document.querySelectorAll('.drill-table thead th');
+  for(var i=0;i<ths.length;i++){
+    if(ths[i].textContent.trim().replace(/\s+/g,' ').toLowerCase() === headerText.toLowerCase()) return i;
   }
-  if (vacantStatusChartInstance) {
-    vacantStatusChartInstance.destroy();
+  return -1;
+}
+
+/* ── Apply / toggle chart filter ── */
+function applyChartFilter(chart, label, colIndex, color){
+  if(activeChartFilter && activeChartFilter.chart === chart && activeChartFilter.label === label){
+    clearChartFilter();
+    return;
   }
-  
-  // Availability by Unit Status Chart
-  const availabilityCtx = document.getElementById('availabilityChart');
-  if(availabilityCtx && chartData.availability && chartData.availability.labels.length > 0){
-    const colorMap = {
-      'Vacant': '#10b981',
-      'On Notice': '#3b82f6', 
-      'Leased': '#a855f7',
-      'Non Revenue': '#ef4444'
-    };
-    
-    const colors = chartData.availability.labels.map(label => colorMap[label] || '#6b7280');
-    
-    availabilityChartInstance = new Chart(availabilityCtx, {
-      type: 'doughnut',
-      data: {
-        labels: chartData.availability.labels,
-        datasets: [{
-          data: chartData.availability.values,
-          backgroundColor: colors,
-          borderWidth: 2,
-          borderColor: '#fff'
-        }]
+  activeChartFilter = {chart:chart, label:label, colIndex:colIndex, color:color};
+  var rows = document.querySelectorAll('.drill-table tbody tr');
+  var shown = 0;
+  rows.forEach(function(tr){
+    var cells = tr.querySelectorAll('td');
+    if(cells.length > colIndex){
+      var cellText = cells[colIndex].textContent.trim();
+      if(cellText.toLowerCase() === label.toLowerCase()){
+        tr.style.display = '';
+        shown++;
+      } else {
+        tr.style.display = 'none';
+      }
+    }
+  });
+  var bar = document.getElementById('chartFilterBar');
+  var dot = document.getElementById('chartFilterDot');
+  var txt = document.getElementById('chartFilterText');
+  if(bar){
+    bar.style.display = 'flex';
+    dot.style.background = color;
+    txt.textContent = 'Filtered by: ' + label + ' (' + shown + ' unit' + (shown!==1?'s':'') + ')';
+  }
+  var emptyMsg = document.querySelector('.js-drill-table-empty');
+  if(emptyMsg) emptyMsg.style.display = shown === 0 ? '' : 'none';
+}
+
+/* ── Clear chart filter ── */
+function clearChartFilter(){
+  activeChartFilter = null;
+  var rows = document.querySelectorAll('.drill-table tbody tr');
+  rows.forEach(function(tr){ tr.style.display = ''; });
+  var bar = document.getElementById('chartFilterBar');
+  if(bar) bar.style.display = 'none';
+  var emptyMsg = document.querySelector('.js-drill-table-empty');
+  if(emptyMsg) emptyMsg.style.display = 'none';
+}
+
+/* ── Reusable chart builder ── */
+function buildChart(canvasId, chartType, labels, values, colors, onClick){
+  /* Resolve horizontalBar to bar + indexAxis:'y' */
+  var realType = chartType === 'horizontalBar' ? 'bar' : chartType;
+  var isHorizontal = chartType === 'horizontalBar';
+
+  /* Destroy existing instance on this canvas */
+  var canvas = document.getElementById(canvasId);
+  var existing = Chart.getChart(canvas);
+  if(existing) existing.destroy();
+
+  var datasetOpts = {
+    data: values,
+    backgroundColor: colors,
+    borderWidth: 2,
+    borderColor: realType === 'line' ? colors : '#fff'
+  };
+  if(realType === 'line'){
+    datasetOpts.fill = true;
+    datasetOpts.tension = 0.3;
+    datasetOpts.pointBackgroundColor = colors;
+    datasetOpts.pointRadius = 5;
+    datasetOpts.backgroundColor = colors.map(function(c){ return c + '33'; });
+    datasetOpts.borderColor = colors;
+    datasetOpts.borderWidth = 2;
+  }
+
+  var opts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        position: 'bottom',
+        labels: { usePointStyle:true, padding:20, font:{ size:12, family:"'DM Sans',system-ui,sans-serif" }, color:'#374151' }
       },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            position: 'right',
-            labels: {
-              usePointStyle: true,
-              padding: 15,
-              font: { size: 12 }
-            }
-          },
-          tooltip: {
-            callbacks: {
-              label: function(context) {
-                const label = context.label || '';
-                const value = context.parsed || 0;
-                const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : 0;
-                return label + ': ' + value + ' units (' + percentage + '%)';
-              }
-            }
+      tooltip: {
+        callbacks: {
+          label: function(ctx){
+            var val = ctx.parsed.y !== undefined ? ctx.parsed.y : (ctx.parsed.x !== undefined ? ctx.parsed.x : ctx.parsed);
+            var total = ctx.dataset.data.reduce(function(a,b){ return a+b; }, 0);
+            var pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
+            return (ctx.label || '') + ': ' + val.toLocaleString() + ' units (' + pct + '%)';
           }
         }
       }
+    }
+  };
+
+  if(isHorizontal) opts.indexAxis = 'y';
+  if(realType === 'bar' || realType === 'line'){
+    opts.scales = {
+      y: { beginAtZero:true, ticks:{ font:{ size:11 } } },
+      x: { ticks:{ font:{ size:11 } } }
+    };
+  }
+  if(onClick) opts.onClick = onClick;
+
+  return new Chart(canvas, {
+    type: realType,
+    data: { labels: labels, datasets: [datasetOpts] },
+    options: opts
+  });
+}
+
+document.addEventListener('DOMContentLoaded', function(){
+  var chartData = JSON.parse('{{ chart_data|escapejs }}');
+  var typeIdx = findColIndex('Type');
+
+  /* ── Color maps ── */
+  var colorMap = {
+    'Vacant':'#34d399','On Notice':'#60a5fa','Leased':'#a78bfa','Non Revenue':'#fb923c'
+  };
+  var statusColorMap = {
+    'Vacant Not Leased Ready':'#34d399','Not Ready / Past Date':'#f87171',
+    'Vacant Leased Ready':'#a78bfa','Vacant Not Leased Not Ready':'#fbbf24',
+    'Vacant Leased Not Ready':'#60a5fa'
+  };
+
+  /* ── Availability chart ── */
+  var availCtx = document.getElementById('availabilityChart');
+  if(availCtx && chartData.availability && chartData.availability.labels.length > 0){
+    var availLabels = chartData.availability.labels;
+    var availValues = chartData.availability.values;
+    var availColors = availLabels.map(function(l){ return colorMap[l] || '#94a3b8'; });
+
+    availabilityChartInstance = buildChart('availabilityChart','doughnut', availLabels, availValues, availColors);
+
+    document.getElementById('availChartType').addEventListener('change', function(){
+      availabilityChartInstance = buildChart('availabilityChart', this.value, availLabels, availValues, availColors);
     });
   }
 
-  // Vacant Unit Make Ready Status Chart
-  const vacantStatusCtx = document.getElementById('vacantStatusChart');
-  if(vacantStatusCtx && chartData.vacant_status && chartData.vacant_status.labels.length > 0){
-    const statusColorMap = {
-      'Vacant Not Leased Ready': '#10b981',
-      'Not Ready / Past Date': '#ef4444',
-      'Vacant Leased Ready': '#a855f7',
-      'Vacant Not Leased Not Ready': '#f59e0b',
-      'Vacant Leased Not Ready': '#3b82f6'
-    };
-    
-    const colors = chartData.vacant_status.labels.map(label => statusColorMap[label] || '#6b7280');
-    
-    vacantStatusChartInstance = new Chart(vacantStatusCtx, {
-      type: 'doughnut',
-      data: {
-        labels: chartData.vacant_status.labels,
-        datasets: [{
-          data: chartData.vacant_status.values,
-          backgroundColor: colors,
-          borderWidth: 2,
-          borderColor: '#fff'
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            position: 'right',
-            labels: {
-              usePointStyle: true,
-              padding: 15,
-              font: { size: 12 }
-            }
-          },
-          tooltip: {
-            callbacks: {
-              label: function(context) {
-                const label = context.label || '';
-                const value = context.parsed || 0;
-                const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : 0;
-                return label + ': ' + value + ' units (' + percentage + '%)';
-              }
-            }
-          }
-        }
+  /* ── Vacant Make-Ready Status chart ── */
+  var vacantCtx = document.getElementById('vacantStatusChart');
+  var vacantEmpty = document.getElementById('vacantStatusEmpty');
+  if(vacantCtx && chartData.vacant_status && chartData.vacant_status.labels.length > 0){
+    if(vacantEmpty) vacantEmpty.style.display = 'none';
+    var vacLabels = chartData.vacant_status.labels;
+    var vacValues = chartData.vacant_status.values;
+    var vacColors = vacLabels.map(function(l){ return statusColorMap[l] || '#94a3b8'; });
+
+    var vacantOnClick = function(evt, elements){
+      if(elements.length > 0 && typeIdx >= 0){
+        var idx = elements[0].index;
+        applyChartFilter('vacant_status', vacLabels[idx], typeIdx, vacColors[idx]);
       }
+    };
+
+    vacantStatusChartInstance = buildChart('vacantStatusChart','doughnut', vacLabels, vacValues, vacColors, vacantOnClick);
+
+    document.getElementById('vacantChartType').addEventListener('change', function(){
+      vacantStatusChartInstance = buildChart('vacantStatusChart', this.value, vacLabels, vacValues, vacColors, vacantOnClick);
     });
   }
 });
 </script>
 {% endif %}
-{% endblock %}
+<!-- ── Property Snapshot Modal ── -->
+<div id="occ-snap-modal" onclick="if(event.target===this)closeOccSnapshot();">
+  <div class="occ-snap-box">
+    <div class="occ-snap-hdr">
+      <h3 id="occ-snap-title">Property Snapshot</h3>
+      <button class="occ-snap-close" onclick="closeOccSnapshot();">&times;</button>
+    </div>
+    <input type="text" class="occ-snap-search" id="occ-snap-search" placeholder="Search properties..." oninput="renderOccSnapshot();">
+    <div class="occ-snap-body">
+      <table id="occ-snap-table">
+        <thead>
+          <tr>
+            <th onclick="sortOccSnapshot('name')">Property</th>
+            <th onclick="sortOccSnapshot('value')" style="text-align:right;">Value ▾</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</div>
 
-{% block table_title %}Unit Occupancy Details{% endblock %}
-{% block empty_message %}No unit-level records were returned for the selected filters.{% endblock %}
+<script>
+(function(){
+  var snapData = JSON.parse('{{ property_snapshot_json|escapejs }}');
+  var _key = 'units_available';
+  var _sortKey = 'value', _sortAsc = false;
+  var _titles = {
+    units_available: 'Units Available by Property',
+    avg_vacant_days: 'Avg Vacant Days (Not Ready) by Property',
+    vacant_ready_30: 'Vacant Ready > 30 Days by Property'
+  };
+
+  function _val(row){
+    if(_key === 'units_available') return row.units_available || 0;
+    if(_key === 'avg_vacant_days') return row.avg_vacant_days != null ? row.avg_vacant_days : 0;
+    if(_key === 'vacant_ready_30') return row.vacant_ready_30 || 0;
+    return 0;
+  }
+
+  function _fmt(v){
+    if(_key === 'avg_vacant_days'){
+      return v != null && v !== 0 ? v + ' days' : '--';
+    }
+    return v.toLocaleString();
+  }
+
+  window.openOccSnapshot = function(key){
+    _key = key; _sortKey = 'value'; _sortAsc = false;
+    document.getElementById('occ-snap-search').value = '';
+    document.getElementById('occ-snap-title').textContent = _titles[key] || 'Property Snapshot';
+    document.querySelectorAll('#occ-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
+    renderOccSnapshot();
+    document.getElementById('occ-snap-modal').style.display = 'flex';
+  };
+
+  window.closeOccSnapshot = function(){
+    document.getElementById('occ-snap-modal').style.display = 'none';
+  };
+
+  window.sortOccSnapshot = function(col){
+    if(_sortKey === col){ _sortAsc = !_sortAsc; } else { _sortKey = col; _sortAsc = col === 'name'; }
+    var ths = document.querySelectorAll('#occ-snap-table thead th');
+    ths.forEach(function(th){th.classList.remove('active-sort');});
+    if(col === 'name') ths[0].classList.add('active-sort');
+    else ths[1].classList.add('active-sort');
+    renderOccSnapshot();
+  };
+
+  window.renderOccSnapshot = function(){
+    var q = (document.getElementById('occ-snap-search').value || '').toLowerCase();
+    var filtered = snapData.filter(function(r){ return !q || (r.property_name || '').toLowerCase().indexOf(q) >= 0; });
+
+    filtered.sort(function(a,b){
+      var av, bv;
+      if(_sortKey === 'name'){
+        av = (a.property_name || '').toLowerCase();
+        bv = (b.property_name || '').toLowerCase();
+        return _sortAsc ? (av < bv ? -1 : av > bv ? 1 : 0) : (bv < av ? -1 : bv > av ? 1 : 0);
+      }
+      av = _val(a); bv = _val(b);
+      return _sortAsc ? av - bv : bv - av;
+    });
+
+    /* Top 3 by descending value for highlighting */
+    var sorted_desc = filtered.slice().sort(function(a,b){ return _val(b) - _val(a); });
+    var top3 = {};
+    for(var i = 0; i < Math.min(3, sorted_desc.length); i++){
+      if(_val(sorted_desc[i]) > 0) top3[sorted_desc[i].property_name] = true;
+    }
+
+    var tbody = document.querySelector('#occ-snap-table tbody');
+    var html = '';
+    filtered.forEach(function(r){
+      var isTop = top3[r.property_name] ? ' class="top-row"' : '';
+      html += '<tr' + isTop + '><td>' + (r.property_name || '--') + '</td><td style="text-align:right;">' + _fmt(_val(r)) + '</td></tr>';
+    });
+    tbody.innerHTML = html || '<tr><td colspan="2" style="text-align:center;color:#94a3b8;padding:20px;">No properties found.</td></tr>';
+  };
+})();
+</script>
+
+{% include "dashboard/partials/_property_list_modal.html" %}
+{% endblock %}

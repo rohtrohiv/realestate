@@ -1,0 +1,1505 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Acquisitions — Olympus{% endblock %}
+
+{% block extra_head %}
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  /* Page-specific tokens not in base.html */
+  --glass:#FFFFFF;--glass2:#FFFFFF;
+  --t4:#A8A49D;
+  --gold-glow:rgba(39,59,86,.15);--gold-glow2:rgba(39,59,86,.06);
+  --green-glow:rgba(34,145,90,.12);
+  --teal:#1A9A88;--rose:#B0446E;
+}
+html{scroll-behavior:smooth}
+body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+
+/* ── Page edge shading (hidden) ── */
+.page-shade{display:none}
+
+
+/* === TOP BAR (shared with dashboard) === */
+.topbar{position:fixed;top:0;left:0;right:0;z-index:1000;background:var(--nav-bg);color:var(--nav-text);width:100%;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+.topbar-inner{height:var(--topbar-h);padding:0 16px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.brand-logo{height:55px;width:auto;flex:0 0 auto;display:block;filter:sepia(1) saturate(3) hue-rotate(-5deg) brightness(1.1)}
+.brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'DM Sans',sans-serif}
+.hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
+.hamburger .bar{position:absolute;width:18px;height:2px;background:var(--nav-text);transition:.25s}
+.hamburger .bar:nth-child(1){transform:translateY(-5px)}
+.hamburger .bar:nth-child(2){transform:translateY(0)}
+.hamburger .bar:nth-child(3){transform:translateY(5px)}
+.hamburger.open .bar:nth-child(1){transform:rotate(45deg)}
+.hamburger.open .bar:nth-child(2){opacity:0}
+.hamburger.open .bar:nth-child(3){transform:rotate(-45deg)}
+.topbar-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:1}
+.topbar-link{color:var(--nav-text);text-decoration:none;padding:6px 8px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;display:inline-block;font-size:11.5px;font-family:'DM Sans',sans-serif}
+.topbar-link:hover{opacity:.8}
+.profile-pic{width:32px;height:32px;border-radius:50%;background:#C9A24D;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:bold;font-size:1em;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.profile-name{margin-left:6px;color:var(--nav-text);font-weight:600;font-size:12.5px;font-family:'DM Sans',sans-serif}
+.user-profile{display:flex;align-items:center;gap:8px;position:relative;cursor:pointer}
+.profile-panel{position:absolute;right:0;top:calc(100% + 8px);background:#fff;color:#0f172a;border-radius:10px;min-width:220px;max-width:360px;width:max-content;box-shadow:0 12px 24px rgba(15,23,42,0.18);padding:16px;display:none;z-index:1200;border:1px solid rgba(15,23,42,0.08)}
+.profile-panel.open{display:block}
+.profile-panel h4{margin:0 0 8px 0;font-size:16px;color:#1D1B18}
+.profile-panel .profile-email{font-size:13px;color:#334155;margin:0 0 12px 0;word-break:break-all}
+.profile-panel .profile-section-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin-bottom:6px}
+.profile-panel ul{list-style:none;padding:0;margin:0;max-height:160px;overflow:auto}
+.profile-panel li{font-size:13px;padding:4px 0;color:#0f172a;border-bottom:1px solid rgba(15,23,42,0.06)}
+.profile-panel li:last-child{border-bottom:none}
+.profile-panel-empty{font-size:12px;color:#94a3b8}
+.logout-btn{margin-left:6px;background:#C9A24D;color:#fff;border:none;border-radius:4px;padding:6px 12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;transition:background .2s,color .2s;display:inline-block;font-size:11.5px;font-family:'DM Sans',sans-serif}
+.logout-btn:hover{background:#A8862E;color:#fff}
+.overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:60}
+.drawer{position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;background:var(--nav-bg);color:var(--nav-text);transform:translateX(-100%);transition:.25s;box-shadow:2px 0 20px rgba(0,0,0,.25);padding:12px 12px 18px 12px;overflow:auto}
+.drawer.open{transform:translateX(0)}
+.overlay.open{display:block}
+.drawer .big-item{display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;padding:10px 6px;border-radius:4px;font-family:'DM Sans',sans-serif}
+.drawer .big-item:hover{background:rgba(255,255,255,.06)}
+.loading-overlay{position:fixed;inset:0;background:rgba(3,11,12,0.45);display:none;align-items:center;justify-content:center;z-index:1100}
+.loading-box{background:rgba(255,255,255,0.98);padding:12px 16px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 8px 40px rgba(2,6,8,0.35)}
+.loading-spinner{width:42px;height:42px;border-radius:50%;border:4px solid rgba(39,59,86,0.08);border-top-color:var(--accent-gold);animation:spin 1s linear infinite}
+.loading-text{font-weight:600;color:var(--gold);font-size:12px}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+
+.wrap{width:100%;margin:0 auto;padding:0 32px 60px;position:relative;z-index:1}
+
+/* === HERO BANNER === */
+.hero{padding:32px 0 44px;position:relative}
+.hero-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:40px}
+.hero-brand{display:flex;align-items:center;gap:14px}
+.hero-icon{width:36px;height:36px;border:2px solid var(--accent-gold);border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(196,150,15,.06)}
+.hero-icon svg{width:18px;height:18px;fill:var(--accent-gold)}
+.hero-eyebrow{font-size:9px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:var(--accent-gold);margin-bottom:2px}
+.hero-name{font-family:'DM Sans',sans-serif;font-size:22px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
+.hero-meta{font-size:10px;color:var(--t3);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hero-dot{width:3px;height:3px;border-radius:50%;background:var(--t4)}
+.hero-status{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);font-weight:600}
+.hero-status::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 2s ease infinite}
+@keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(5,150,105,.4)}50%{opacity:.7;box-shadow:0 0 0 6px rgba(5,150,105,0)}}
+
+/* === HERO METRICS === */
+.hero-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
+.hero-metrics{background:#FFFFFF;border-radius:14px;border:1px solid var(--bdr);box-shadow:0 1px 4px rgba(0,0,0,.04);overflow:hidden}
+.hm{padding:14px 24px;position:relative;text-align:left;border-right:1px solid var(--bdr)}
+.hm:last-child{border-right:none}
+.hm-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);margin-bottom:8px}
+.hm-val{font-family:'DM Sans',sans-serif;font-size:30px;font-weight:700;line-height:1.1;color:var(--gold)}
+.hm-val .unit{font-size:22px;font-weight:600;color:var(--t2);margin-left:2px}
+.hm-val.gold{color:var(--accent-gold)}
+.hm-val.green{color:var(--green)}
+.hm-sub{font-size:12px;color:var(--t2);margin-top:6px;font-weight:500}
+.hm-sub strong{color:var(--t2);font-weight:700}
+
+/* === KPI STRIP === */
+.kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
+.kpi{background:#FFFFFF;border:1px solid #ECEAE5;border-radius:14px;padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,.05);transition:box-shadow .2s,border-color .2s;position:relative;overflow:hidden}
+.kpi:hover{box-shadow:0 6px 20px rgba(39,59,86,.1);border-color:#D8D4CE}
+.kpi-label{font-size:9px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
+.kpi-val{font-family:'DM Sans',sans-serif;font-size:25px;font-weight:750;line-height:1.1;color:var(--gold);margin-bottom:4px;letter-spacing:-.02em}
+.kpi-val.gold{color:var(--accent-gold)}.kpi-val.green{color:var(--green)}
+.kpi-meta{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
+.kpi-meta strong{color:var(--t2);font-weight:700}
+.kpi-meta .g{color:var(--green);font-weight:700}
+
+/* === SECTION === */
+.sec{display:flex;align-items:center;gap:16px;margin:40px 0 20px}
+.sec-num{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--gold3)}
+.sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:var(--t3);white-space:nowrap}
+.sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
+
+/* === GLASS CARD === */
+.card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:22px 24px;position:relative;transition:box-shadow .2s;overflow:hidden}
+.card:hover{box-shadow:0 4px 16px rgba(39,59,86,.07)}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+.card-title{font-size:13.5px;font-weight:650;color:var(--gold);font-family:'DM Sans',sans-serif;letter-spacing:.01em}
+.card-sub{font-size:11px;color:var(--t3);margin-top:2px}
+.card-badge{font-size:8.5px;font-weight:700;padding:4px 11px;border-radius:20px;letter-spacing:.6px;text-transform:uppercase;background:var(--bg2);color:var(--t3);border:1px solid var(--bdr)}
+.card-badge.warn{background:rgba(220,38,38,.06);color:var(--red);border-color:rgba(220,38,38,.12)}
+.chart-box{position:relative;width:100%;height:260px}
+.chart-box canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+.chart-box.tall{height:290px}
+
+/* === US CHOROPLETH MAP === */
+#geoMap{width:100%;height:230px;position:relative}
+#geoMap svg{width:100%;height:100%;display:block}
+.geo-tt{position:fixed;z-index:300;pointer-events:none;background:#FFFFFF;border:1px solid var(--bdr);border-radius:9px;padding:9px 13px;font-size:11px;color:var(--t1);display:none;white-space:nowrap;line-height:1.65;box-shadow:0 4px 12px rgba(0,0,0,.1)}
+.geo-legend{display:flex;align-items:center;gap:8px;margin-top:10px}
+.geo-legend-bar{height:5px;flex:1;border-radius:3px;background:linear-gradient(90deg,rgba(39,59,86,.1) 0%,rgba(39,59,86,.5) 50%,rgba(39,59,86,1) 100%)}
+.geo-legend-lbl{font-size:8.5px;color:var(--t3);font-weight:600;white-space:nowrap}
+
+/* === GRIDS === */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.g73{display:grid;grid-template-columns:7fr 3fr;gap:14px;margin-bottom:14px}
+.g64{display:grid;grid-template-columns:3fr 2fr;gap:14px;margin-bottom:14px}
+
+/* === PERF === */
+.perf-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
+.perf-box{background:var(--bg2);border:1px solid var(--bdr);border-radius:10px;padding:18px 14px;text-align:center;position:relative;overflow:hidden}
+.perf-val{font-family:'DM Sans',sans-serif;font-size:24px;font-weight:700;line-height:1}
+.perf-val.green{color:var(--green)}.perf-val.gold{color:var(--accent-gold)}.perf-val.sky{color:var(--sky)}
+.perf-lbl{font-size:8px;color:var(--t3);margin-top:7px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
+
+/* === PROGRESS === */
+.prog{margin-top:14px}
+.prog-head{display:flex;justify-content:space-between;margin-bottom:5px}
+.prog-label{font-size:10.5px;color:var(--t2)}
+.prog-value{font-size:11px;font-weight:700;color:var(--t1)}
+.prog-track{height:3px;background:var(--bg);border-radius:2px;overflow:hidden;position:relative}
+.prog-fill{height:100%;border-radius:2px;position:relative}
+.prog-fill::after{content:'';position:absolute;right:0;top:-1px;width:5px;height:5px;border-radius:50%;background:inherit;box-shadow:0 0 8px currentColor}
+
+/* === STAT ROWS === */
+.stat-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--bdr)}
+.stat-row:last-child{border-bottom:none}
+.stat-left{display:flex;align-items:center;gap:10px;min-width:0}
+.stat-dot{width:8px;height:8px;border-radius:3px;flex-shrink:0}
+.stat-name{font-size:11.5px;color:var(--t2);font-weight:500}
+.stat-right{display:flex;gap:18px;align-items:baseline;flex-shrink:0}
+.stat-num{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--t1);min-width:48px;text-align:right}
+.stat-sub{font-size:9.5px;color:var(--t3);min-width:34px;text-align:right;font-weight:600}
+
+/* === DEAL ROWS === */
+.deal-row{display:flex;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid var(--bdr)}
+.deal-row:last-child{border-bottom:none}
+.deal-rank{font-family:'DM Sans',sans-serif;font-size:18px;font-weight:700;color:var(--t4);width:24px;text-align:center;flex-shrink:0}
+.deal-info{flex:1;min-width:0}
+.deal-name{font-size:12px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deal-loc{font-size:9.5px;color:var(--t3);margin-top:2px}
+.deal-val{text-align:right;flex-shrink:0}
+.deal-price{font-family:'DM Sans',sans-serif;font-size:14px;font-weight:700;color:var(--accent-gold)}
+.deal-units{font-size:9px;color:var(--t3);font-weight:600;margin-top:1px}
+
+/* === TABLE === */
+.tbl-card{background:#FFFFFF;border:1px solid var(--bdr);border-radius:14px;padding:22px 24px;overflow:hidden;position:relative}
+.tbl-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
+.tbl-tabs{display:flex;gap:0;margin-bottom:16px;border-bottom:1px solid var(--bdr)}
+.tbl-tab{background:none;border:none;font-family:inherit;font-size:12px;font-weight:600;color:var(--t3);padding:11px 22px;cursor:pointer;border-bottom:2px solid transparent;transition:all .25s;letter-spacing:.3px}
+.tbl-tab:hover{color:var(--t2)}.tbl-tab.on{color:var(--gold);border-bottom-color:var(--accent-gold)}
+.search-box{background:var(--bg2);border:1px solid var(--bdr);color:var(--t1);padding:10px 14px 10px 38px;border-radius:var(--radius-sm);font-size:12px;font-family:inherit;width:280px;outline:none;transition:all .3s;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='%2364748B' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:14px center}
+.search-box:focus{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-glow2)}
+.search-box::placeholder{color:var(--t4)}
+.tbl-scroll{max-height:580px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(39,59,86,.15) transparent}
+.tbl-scroll::-webkit-scrollbar{width:4px}
+.tbl-scroll::-webkit-scrollbar-thumb{background:rgba(39,59,86,.2);border-radius:4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+thead{position:sticky;top:0;z-index:2}
+th{text-align:left;padding:9px 10px;font-size:9.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--t3);font-weight:600;border-bottom:2px solid var(--bdr);background:var(--bg2);cursor:pointer;white-space:nowrap;user-select:none;transition:color .2s;position:sticky;top:0;z-index:1}
+th:hover{color:var(--gold)}th.on{color:var(--gold)}
+td{padding:8px 10px;border-bottom:1px solid #F3F2EE;color:var(--t2);white-space:nowrap}
+tr{transition:background .15s}
+tr:hover td{background:var(--bg2)}
+.td-name{color:var(--t1);font-weight:600;max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.pill{display:inline-block;padding:3px 10px;border-radius:5px;font-size:8.5px;font-weight:700;letter-spacing:.5px}
+.pill-gold{background:rgba(39,59,86,.08);color:var(--gold)}
+.pill-blue{background:rgba(46,134,193,.08);color:var(--sky)}
+.pill-green{background:rgba(5,150,105,.08);color:var(--green)}
+.pill-red{background:rgba(220,38,38,.08);color:var(--red)}
+.pill-muted{background:rgba(0,0,0,.04);color:var(--t2)}
+.r{text-align:right}
+.tbl-count{font-size:10px;color:var(--t3)}
+
+/* === DEV PIPELINE === */
+.pipeline-board{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:20px;overflow-x:auto}
+.pipe-col{min-width:160px;display:flex;flex-direction:column;gap:8px}
+.pipe-col-header{padding:10px 12px;border-radius:10px 10px 0 0;display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid transparent}
+.pipe-col-title{font-size:9.5px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase}
+.pipe-col-count{font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:rgba(0,0,0,.06)}
+.pipe-card{background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:12px 14px;cursor:pointer;transition:box-shadow .2s,transform .2s;position:relative;overflow:hidden}
+.pipe-card:hover{box-shadow:0 4px 16px rgba(39,59,86,.1);transform:translateY(-1px)}
+.pipe-card-name{font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px;line-height:1.3}
+.pipe-card-loc{font-size:9.5px;color:var(--t3);margin-bottom:8px}
+.pipe-card-val{font-family:'DM Sans',sans-serif;font-size:15px;font-weight:700;color:var(--accent-gold)}
+.pipe-card-units{font-size:9px;color:var(--t3);margin-top:2px}
+.pipe-card-bar{position:absolute;top:0;left:0;right:0;height:3px}
+.pipe-stage-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.pipe-tag{display:inline-block;font-size:8px;font-weight:700;letter-spacing:.4px;padding:2px 7px;border-radius:4px;margin-top:6px;text-transform:uppercase}
+.pipe-empty{font-size:10.5px;color:var(--t4);text-align:center;padding:18px 8px;background:var(--bg2);border-radius:8px;border:1px dashed var(--bdr2)}
+
+/* pipeline detail table */
+.pipe-tbl td{vertical-align:middle}
+.stage-badge{display:inline-flex;align-items:center;gap:5px;font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:3px 10px;border-radius:5px;text-transform:uppercase;white-space:nowrap}
+.pipe-filter-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.pipe-filter-btn{background:var(--bg2);border:1px solid var(--bdr);color:var(--t3);font-size:10.5px;font-weight:600;padding:6px 14px;border-radius:20px;cursor:pointer;transition:all .2s;font-family:inherit;letter-spacing:.2px}
+.pipe-filter-btn.active,.pipe-filter-btn:hover{background:var(--gold);color:#fff;border-color:var(--gold)}
+
+/* === FOOTER === */
+.ftr{margin-top:56px;padding-top:20px;border-top:1px solid var(--bdr);display:flex;justify-content:space-between;opacity:.5}
+.ftr-text{font-size:9px;color:var(--t4);letter-spacing:.5px}
+
+/* === ANIMATIONS === */
+@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+.reveal{opacity:0;transform:translateY(20px);transition:all .7s cubic-bezier(.22,.61,.36,1)}
+.reveal.visible{opacity:1;transform:translateY(0)}
+.hero{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) both}
+.hero-metrics{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) .2s both}
+
+@media(max-width:1300px){.hero-metrics{grid-template-columns:repeat(2,1fr)}.kpi-strip{grid-template-columns:repeat(2,1fr)}.g2,.g3,.g73,.g64{grid-template-columns:1fr}.perf-row{grid-template-columns:1fr 1fr}}
+@media(max-width:768px){.hero-top{flex-direction:column;gap:14px}.hero-metrics{grid-template-columns:1fr}.topbar-nav{display:none}}
+
+/* === PAGE HEADER + TABS === */
+.page-header{display:flex;flex-direction:column;margin-bottom:20px;padding:0;width:100%}
+.page-header-banner{
+  background:#fff;border-bottom:1px solid var(--bdr);
+  padding:10px 32px;margin:0 -32px 0;
+  position:sticky;top:var(--topbar-h);z-index:50;
+  display:flex;align-items:center;justify-content:space-between;
+}
+.page-title{font-size:13px;font-weight:700;color:var(--accent-gold);text-transform:uppercase;letter-spacing:.06em;margin:0;font-family:'DM Sans',sans-serif;}
+.page-sub{font-size:11px;color:var(--t3);letter-spacing:.02em;text-transform:none;margin-top:0}
+.tab-nav{display:flex;gap:0;border-bottom:1px solid var(--bdr);margin-top:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.tab-nav::-webkit-scrollbar{display:none}
+.tab-btn{background:none;border:none;font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:500;color:var(--t3);padding:10px 20px;cursor:pointer;border-bottom:2.5px solid transparent;margin-bottom:-1px;transition:all .25s;letter-spacing:.2px;white-space:nowrap}
+.tab-btn:hover{color:var(--t2)}
+.tab-btn.active{color:var(--accent-gold);border-bottom-color:var(--accent-gold);font-weight:650}
+.tab-panel{display:none}.tab-panel.active{display:block;animation:fadeUp .35s ease both}
+@media(max-width:768px){.tab-btn{padding:9px 14px;font-size:12px}}
+
+/* ── Olympus AI panel ── */
+.ai-float-btn{position:fixed;top:calc(var(--topbar-h) + 16px);right:24px;z-index:999;display:flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;background:var(--gold);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:13px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(39,59,86,.35);transition:all .2s}
+.ai-float-btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(39,59,86,.45)}
+.ai-float-btn.active{background:#1E2E45}
+.ai-btn-label{white-space:nowrap}
+.ai-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.4);transition:all .3s}
+.ai-float-btn.active .ai-dot{background:#E0BC64;box-shadow:0 0 8px rgba(224,188,100,.6)}
+#aiPanel{position:fixed;top:0;right:0;bottom:0;width:0;overflow:hidden;transition:width .35s cubic-bezier(.4,0,.2,1);z-index:1000}
+#aiPanel.open{width:440px}
+.ai-panel-inner{width:440px;height:100%;background:linear-gradient(180deg,#1E2E45 0%,#162238 100%);border-left:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;font-family:'DM Sans',sans-serif}
+.ai-panel-header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,.07);display:flex;justify-content:space-between;align-items:center}
+.ai-panel-header img{filter:sepia(1) saturate(3) hue-rotate(-5deg) brightness(1.1)}
+.ai-panel-title{font-size:14px;font-weight:600;color:#F7FAFC;font-family:'DM Sans',sans-serif}
+.ai-panel-mode{font-size:10px;color:#94A3B8;text-transform:uppercase;letter-spacing:.1em}
+.ai-close-btn{background:none;border:none;color:#94A3B8;cursor:pointer;padding:4px;border-radius:6px}
+.ai-close-btn:hover{background:rgba(255,255,255,.06);color:#F7FAFC}
+.ai-tabs{display:flex;padding:12px 16px 0;gap:4px;border-bottom:1px solid rgba(255,255,255,.05)}
+.ai-tab{flex:1;padding:9px 4px;border:none;border-bottom:2px solid transparent;background:transparent;cursor:pointer;font-size:11px;font-weight:500;font-family:'DM Sans',sans-serif;color:#64748B;display:flex;align-items:center;justify-content:center;gap:5px;transition:all .2s;border-radius:8px 8px 0 0}
+.ai-tab.active{border-bottom-color:var(--tab-color);color:var(--tab-color);background:rgba(255,255,255,.04)}
+.ai-messages{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.ai-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px 0;text-align:center}
+.ai-empty-icon{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center}
+.ai-empty-title{font-size:14px;font-weight:600;color:#E2E8F0}
+.ai-empty-desc{font-size:12px;color:#64748B;max-width:240px;line-height:1.5}
+.quick-btn{padding:8px 12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:10px;cursor:pointer;text-align:left;font-size:12px;color:#94A3B8;font-family:'DM Sans',sans-serif;transition:all .2s;display:flex;flex-direction:column;gap:2px}
+.quick-btn:hover{background:rgba(255,255,255,.06);border-color:rgba(89,230,246,.25);color:#CBD5E1}
+.quick-btn-text{line-height:1.3}
+.quick-filter-badge{font-size:9px;color:#48C9B0;opacity:.8;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-pdf-btn{display:inline-flex;align-items:center;gap:5px;margin-top:6px;padding:5px 12px;background:rgba(167,139,250,.12);border:1px solid rgba(167,139,250,.3);border-radius:8px;color:#C4B5FD;font-size:11px;font-family:'DM Sans',sans-serif;cursor:pointer;transition:all .2s}
+.ai-pdf-btn:hover{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.5);color:#DDD6FE}
+.msg-user{align-self:flex-end;max-width:85%}
+.msg-asst{align-self:flex-start;max-width:95%}
+.bubble{padding:10px 14px;border-radius:12px;font-size:12.5px;line-height:1.6;white-space:pre-wrap}
+.bubble-user{background:rgba(39,59,86,.25);border:1px solid rgba(39,59,86,.4);color:#F0F4F8;border-radius:12px 12px 2px 12px}
+.bubble-asst{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);color:#CBD5E1;border-radius:12px 12px 12px 2px}
+.bubble-asst-label{font-size:10px;color:#64748B;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;display:flex;align-items:center;gap:5px}
+.ai-input-wrap{padding:12px 16px 16px;border-top:1px solid rgba(255,255,255,.06)}
+.ai-input-row{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:4px 6px 4px 16px;transition:border-color .2s}
+.ai-input-row:focus-within{border-color:rgba(39,59,86,.4)}
+.ai-input{flex:1;background:none;border:none;outline:none;color:#E2E8F0;font-size:13px;font-family:'DM Sans',sans-serif;padding:10px 0}
+.ai-input::placeholder{color:#475569}
+.ai-send{width:36px;height:36px;border-radius:8px;border:none;cursor:pointer;background:rgba(255,255,255,.06);color:#475569;display:flex;align-items:center;justify-content:center;transition:all .2s}
+.ai-send.ready{background:linear-gradient(135deg,var(--gold),var(--gold2));color:#fff}
+.ai-footer{font-size:10px;color:#334155;text-align:center;margin-top:8px}
+.ai-quick-bar{border-bottom:1px solid rgba(255,255,255,.05)}
+.ai-quick-toggle{width:100%;padding:9px 20px;background:none;border:none;cursor:pointer;display:flex;align-items:center;gap:7px;color:#475569;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-family:'DM Sans',sans-serif;transition:color .2s}
+.ai-quick-toggle:hover{color:#64748B}
+.ai-quick-toggle.open{color:#59E6F6}
+.ai-quick-chevron{margin-left:auto;transition:transform .25s}
+.ai-quick-toggle.open .ai-quick-chevron{transform:rotate(180deg)}
+.ai-quick-drawer{display:none;padding:4px 16px 12px;flex-direction:column;gap:5px}
+.ai-quick-drawer.open{display:flex}
+@media(max-width:500px){#aiPanel.open{width:100vw}.ai-panel-inner{width:100vw}.ai-btn-label{display:none}.ai-float-btn{padding:11px 14px;border-radius:50%}}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-shade page-shade-l"></div>
+<div class="page-shade page-shade-r"></div>
+
+<div class="geo-tt" id="geoTooltip"></div>
+<div class="wrap">
+
+<!-- PAGE HEADER -->
+<div class="page-header">
+  <div class="page-header-banner">
+    <div class="page-title">Acquisitions</div>
+  </div>
+  <nav class="tab-nav" id="tabNav">
+    <button class="tab-btn active" data-tab="overview">Overview</button>
+    <button class="tab-btn" data-tab="pipeline">Pipeline</button>
+    <button class="tab-btn" data-tab="model">Acq Model</button>
+    <button class="tab-btn" data-tab="acquisitions">Acquisitions</button>
+    <button class="tab-btn" data-tab="dispositions">Dispositions</button>
+    <button class="tab-btn" data-tab="debt">Debt &amp; Loans</button>
+    <button class="tab-btn" data-tab="geography">Geography</button>
+  </nav>
+</div>
+
+<!-- TAB: OVERVIEW -->
+<div class="tab-panel active" id="tab-overview">
+  <div class="kpi-strip" id="heroMetrics"></div>
+  <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
+  <div id="maturityAlert" style="margin-top:14px"></div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Units Under Management</div><div class="card-sub">Owned vs. third-party breakdown</div></div></div>
+      <div id="unitsSplitCard"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Largest Active Positions — Owned</div><div class="card-sub">Top 10 by total basis · Olympus equity</div></div></div>
+      <div id="topDealsOwned"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Largest Active Positions — Managed</div><div class="card-sub">Top 10 by total basis · third-party equity</div></div></div>
+      <div id="topDealsManaged"></div>
+    </div>
+  </div>
+  <div class="tbl-card" style="margin-top:14px">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Portfolio Detail</div><div class="tbl-count" id="tblCount"></div></div>
+      <input type="text" class="search-box" placeholder="Search assets, cities, states..." id="searchBox" oninput="renderTable()">
+    </div>
+    <div class="tbl-tabs">
+      <button class="tbl-tab on" data-subtab="portfolio">Asset Overview</button>
+      <button class="tbl-tab" data-subtab="managed">3rd Party Managed</button>
+      <button class="tbl-tab" data-subtab="loans">Loan Detail</button>
+      <button class="tbl-tab" data-subtab="dispositions">Dispositions</button>
+    </div>
+    <div class="tbl-scroll" id="tblScroll"></div>
+  </div>
+</div>
+
+<!-- TAB: ACQ MODEL -->
+<div class="tab-panel" id="tab-model">
+  <div class="kpi-strip" id="modelKpis"></div>
+  <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;margin-top:14px;align-items:start">
+    <!-- LEFT: Assumptions sidebar -->
+    <div class="card" style="position:sticky;top:16px">
+      <div class="card-head"><div><div class="card-title">Assumptions</div><div class="card-sub">Adjust inputs to update model</div></div></div>
+      <div id="modelDealCard"></div>
+      <div id="modelIncomeCard"></div>
+      <div id="modelDebtCard"></div>
+    </div>
+    <!-- RIGHT: Output cards -->
+    <div>
+      <div class="tbl-card">
+        <div class="card-head" style="margin-bottom:14px">
+          <div><div class="card-title">FL Portfolio Comps</div><div class="card-sub">Actual T-12 performance · managed Florida properties · vs. Palmilla model</div></div>
+          <div class="card-badge">Gulf Coast highlighted</div>
+        </div>
+        <div id="modelComps"></div>
+      </div>
+      <div class="tbl-card" style="margin-top:14px">
+        <div class="card-head" style="margin-bottom:14px">
+          <div><div class="card-title">5-Year Cash Flow Pro Forma</div><div class="card-sub">Palmilla Apartments · 240 units · 7-year IO · 5.3% exit cap</div></div>
+          <div class="card-badge">Palmilla — Pensacola, FL</div>
+        </div>
+        <div id="modelProforma" style="overflow-x:auto"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">
+          <div><div class="card-title">Debt Sensitivity Analysis</div><div class="card-sub">Year 1 CoC &amp; Leveraged IRR vs. interest rate &times; LTV &middot; base case outlined</div></div>
+          <div class="card-badge">Base: 5.10% &middot; 65% LTV</div>
+        </div>
+        <div id="modelSensitivity"></div>
+      </div>
+      <div class="g2" style="margin-top:14px">
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Sources &amp; Uses</div><div class="card-sub">Total capitalization · $77.2M</div></div></div>
+          <div id="modelSourcesCard"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Distribution Waterfall</div><div class="card-sub">LP / GP allocation by return tier · 5-yr exit</div></div></div>
+          <div class="chart-box tall"><canvas id="cWaterfall"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: ACQUISITIONS -->
+<div class="tab-panel" id="tab-acquisitions">
+  <div class="kpi-strip" id="acqKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head">
+        <div><div class="card-title">Capital Deployment</div><div class="card-sub">Annual volume ($M) and deal count</div></div>
+        <div class="card-badge" id="acqBadge"></div>
+      </div>
+      <div class="chart-box tall"><canvas id="cAcq"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Price Per Unit Trend</div><div class="card-sub">Weighted avg PPU by vintage</div></div></div>
+      <div class="chart-box"><canvas id="cPPU"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: GEOGRAPHY -->
+<div class="tab-panel" id="tab-geography">
+  <div class="kpi-strip" id="geoKpis"></div>
+  <div class="g64" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Geographic Distribution</div><div class="card-sub">Active portfolio by state &middot; hover for detail</div></div></div>
+      <div id="geoMap"></div>
+      <div class="geo-legend"><span class="geo-legend-lbl">Fewer units</span><div class="geo-legend-bar"></div><span class="geo-legend-lbl">More units</span></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Market Exposure</div><div class="card-sub">Top markets by units</div></div></div>
+      <div id="stateSection" style="max-height:340px;overflow-y:auto"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><div><div class="card-title">Vintage Profile</div><div class="card-sub">Year built, active owned</div></div></div>
+    <div class="chart-box"><canvas id="cYB"></canvas></div>
+  </div>
+</div>
+
+<!-- TAB: DEBT & LOANS -->
+<div class="tab-panel" id="tab-debt">
+  <div class="kpi-strip" id="debtKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head">
+        <div><div class="card-title">Near-Term Debt Maturities</div><div class="card-sub">Loans maturing within 12 months · sorted by date</div></div>
+        <div class="card-badge warn" id="nearTermBadge"></div>
+      </div>
+      <div id="nearTermList" style="margin-top:4px"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div><div class="card-title">Maturity Schedule</div><div class="card-sub">Outstanding principal by maturity year ($M)</div></div>
+        <div class="card-badge warn" id="debtBadge"></div>
+      </div>
+      <div class="chart-box tall"><canvas id="cMat"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: DISPOSITIONS -->
+<div class="tab-panel" id="tab-dispositions">
+  <div class="kpi-strip" id="dispKpis"></div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Realized Returns</div><div class="card-sub">Performance across dispositions</div></div></div>
+      <div class="perf-row" id="perfGrid"></div>
+      <div id="perfBars"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><div class="card-title">Realized Gains by Exit</div><div class="card-sub">Dollar gain per disposition · sorted by proceeds</div></div></div>
+      <div class="chart-box" style="height:360px"><canvas id="cIRR"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: DEV PIPELINE -->
+<div class="tab-panel" id="tab-pipeline">
+  <div class="kpi-strip" id="pipeKpis" style="margin-bottom:20px"></div>
+  <div class="tbl-card" style="margin-bottom:14px">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Acquisition Pipeline Board</div><div class="card-sub">Active opportunities by stage</div></div>
+    </div>
+    <div id="pipelineBoard" class="pipeline-board"></div>
+  </div>
+  <div class="tbl-card">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Pipeline Detail</div><div class="tbl-count" id="pipeTblCount"></div></div>
+    </div>
+    <div class="pipe-filter-bar" id="pipeFilters"></div>
+    <div class="tbl-scroll"><table class="pipe-tbl"><thead id="pipeTblHead"></thead><tbody id="pipeTblBody"></tbody></table></div>
+  </div>
+</div>
+
+<div class="ftr">
+  <div class="ftr-text">OLYMPUS PROPERTY GROUP &nbsp;·&nbsp; MULTIFAMILY ACQUISITIONS INTELLIGENCE</div>
+  <div class="ftr-text">PREPARED MARCH 2026 &nbsp;·&nbsp; CONFIDENTIAL</div>
+</div>
+
+</div><!-- /.wrap -->
+
+<script>
+// ============================================================
+// DATA
+// ============================================================
+const D={{ D_json|safe }};
+const THIRD_PARTY_NAMES=new Set((D.third_party_names||[]).map(function(n){return n.toLowerCase();}));
+const TP={{ TP_json|safe }};
+const TL={{ TL_json|safe }};
+const TS={{ TS_json|safe }};
+const FL_COMPS={{ fl_comps_json|default:'[]'|safe }};
+
+// ============================================================
+// HELPERS
+// ============================================================
+var fM=function(v){return v>=1e9?'$'+(v/1e9).toFixed(1)+'B':'$'+Math.round(v/1e6)+'M'};
+var fK=function(v){return '$'+Math.round(v/1000)+'K'};
+var fP=function(v){return (v*100).toFixed(1)+'%'};
+var fN=function(v){return v.toLocaleString()};
+var f$=function(v){return '$'+Math.round(v).toLocaleString()};
+var fDate=function(s){if(!s||s.length<10)return s||'\u2014';var p=s.split('-');return p[1]+'/'+p[2]+'/'+p[0];};
+var K=D.kpi;
+
+// Populate page subtitle with pertinent data
+(function(){
+  var parts=[];
+  if(K.active_count)parts.push(fN(K.active_count)+' PROPERTIES');
+  if(K.total_units)parts.push(fN(K.total_units)+' UNITS');
+  if(K.unique_states)parts.push(K.unique_states+' STATES');
+  if(K.loan_count)parts.push(fN(K.loan_count)+' LOANS');
+  var el=document.getElementById('pageSub');
+  if(el&&parts.length)el.textContent=parts.join('  \u00B7  ');
+})();
+
+function kpiHTML(items){return items.map(function(k){return '<div class="kpi"><div class="kpi-label">'+k.l+'</div><div class="kpi-val'+(k.c?' '+k.c:'')+'">'+k.v+'</div><div class="kpi-meta">'+k.m+'</div></div>'}).join('')}
+
+// ============================================================
+// CHART GLOBALS
+// ============================================================
+Chart.defaults.color='#A8A49D';
+Chart.defaults.font.family="'DM Sans','Figtree',sans-serif";
+Chart.defaults.font.size=11;
+Chart.defaults.font.weight=400;
+Chart.defaults.plugins.legend.display=false;
+var GR={color:'rgba(0,0,0,.04)',drawBorder:false},NG={display:false};
+var TT={backgroundColor:'#FFFFFF',titleColor:'#1D1B18',bodyColor:'#6D6A63',borderColor:'#ECEAE5',borderWidth:1,padding:{x:14,y:10},cornerRadius:10,titleFont:{weight:'700',size:12},bodyFont:{size:11},displayColors:false};
+var gold='#273B56',gold2='rgba(39,59,86,.25)',green='#22915A',sky='#4080D0',red='#D44040',violet='#7640BF',teal='#1B8F7E',amber='#D47418',rose='#B04070';
+var P=[gold,sky,teal,violet,amber,green,'#C69214',rose,red,'#3D587A','#2B8E52','#CC3D3D'];
+
+// ============================================================
+// TAB SWITCHING
+// ============================================================
+var tabInited={overview:true};
+document.querySelectorAll('#tabNav .tab-btn').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var tabId=btn.dataset.tab;
+    document.querySelectorAll('#tabNav .tab-btn').forEach(function(b){b.classList.remove('active')});
+    document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.remove('active')});
+    btn.classList.add('active');
+    document.getElementById('tab-'+tabId).classList.add('active');
+    if(!tabInited[tabId]){tabInited[tabId]=true;initTab(tabId)}
+    else{resizeTabCharts(tabId)}
+  });
+});
+
+function initTab(id){
+  switch(id){
+    case 'acquisitions':initAcqTab();break;
+    case 'geography':initGeoTab();break;
+    case 'debt':initDebtTab();break;
+    case 'dispositions':initDispTab();break;
+    case 'pipeline':initPipelineTab();break;
+    case 'model':initModelTab();break;
+  }
+}
+
+function resizeTabCharts(tabId){
+  var panel=document.getElementById('tab-'+tabId);
+  if(!panel)return;
+  panel.querySelectorAll('canvas').forEach(function(cv){
+    var chart=Chart.getChart(cv);
+    if(chart)chart.resize();
+  });
+}
+
+// ============================================================
+// OVERVIEW TAB (renders immediately)
+// ============================================================
+// Hero Metrics
+document.getElementById('heroMetrics').innerHTML=kpiHTML([
+  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),m:K.active_count+' active assets · avg '+fN(K.avg_units)+' units'},
+  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
+  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),m:(K.active_count+K.sold_count)+' transactions since 2003'},
+]);
+
+// KPI Strip
+document.getElementById('kpis').innerHTML=kpiHTML([
+  {l:'Portfolio LTV',v:fP(K.avg_ltv),m:'Across '+K.ltv_count+' levered assets'},
+  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',m:'Fixed-rate portfolio'},
+  {l:'Debt Outstanding',v:fM(K.total_debt),m:'<strong>'+K.loan_count+'</strong> active loans'},
+  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
+]);
+
+// Top 5 Deals — Owned & Managed
+function renderDealList(id,data){document.getElementById(id).innerHTML=data.map(function(d,i){return '<div class="deal-row"><div class="deal-rank">'+(i+1)+'</div><div class="deal-info"><div class="deal-name">'+d[0]+'</div><div class="deal-loc">'+d[1]+', '+d[2]+' \u00B7 '+d[5].substring(0,4)+'</div></div><div class="deal-val"><div class="deal-price">'+fM(d[4])+'</div><div class="deal-units">'+fN(d[3])+' units</div></div></div>'}).join('');}
+renderDealList('topDealsOwned',D.top5_owned);
+renderDealList('topDealsManaged',D.top5_managed);
+
+// Units Under Management split
+(function(){
+  var typeRows=K.units_by_type||[];
+  var tot=typeRows.reduce(function(s,r){return s+r.units},0)||1;
+  var colors=['var(--gold)','var(--sky)','var(--violet)','var(--green)','var(--teal)','var(--amber)','var(--rose)'];
+
+  var html='<div>';
+
+  // ── Type rows ──
+  typeRows.forEach(function(r,i){
+    var pct=Math.round(r.units/tot*100);
+    var col=colors[i%colors.length];
+    if(i>0) html+='<div style="height:1px;background:var(--bdr);margin:14px 0"></div>';
+
+    // Header: label + unit count + pct pill
+    html+='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+    html+='<div style="display:flex;align-items:center;gap:7px">';
+    html+='<div style="width:8px;height:8px;border-radius:2px;background:'+col+'"></div>';
+    html+='<span style="font-size:12px;font-weight:700;color:var(--t1);letter-spacing:.01em">'+r.label+'</span>';
+    html+='</div>';
+    html+='<div style="display:flex;align-items:baseline;gap:7px">';
+    html+='<span style="font-family:\'DM Sans\',sans-serif;font-size:17px;font-weight:700;color:var(--t1)">'+fN(r.units)+'</span>';
+    html+='<span style="font-size:9px;font-weight:700;letter-spacing:.4px;color:#fff;background:'+col+';padding:2px 7px;border-radius:10px">'+pct+'%</span>';
+    html+='</div>';
+    html+='</div>';
+
+    // Progress bar
+    html+='<div style="height:4px;background:var(--bg2);border-radius:2px;margin-bottom:10px;overflow:hidden">';
+    html+='<div style="height:4px;width:'+pct+'%;background:'+col+';border-radius:2px;transition:width .6s ease"></div>';
+    html+='</div>';
+
+    // Partner sub-rows
+    if(r.partners&&r.partners.length){
+      r.partners.forEach(function(p){
+        var ppct=Math.round(p.units/r.units*100);
+        html+='<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0 3px 14px">';
+        html+='<div style="display:flex;align-items:center;gap:6px">';
+        html+='<div style="width:3px;height:3px;border-radius:50%;background:'+col+';opacity:.5;flex-shrink:0"></div>';
+        html+='<span style="font-size:10.5px;color:var(--t3)">'+p.label+'</span>';
+        html+='</div>';
+        html+='<div style="display:flex;align-items:baseline;gap:5px">';
+        html+='<span style="font-size:10.5px;font-weight:600;color:var(--t2)">'+fN(p.units)+'</span>';
+        html+='<span style="font-size:9px;color:var(--t4)">'+ppct+'%</span>';
+        html+='</div>';
+        html+='</div>';
+      });
+    }
+  });
+
+  html+='</div>';
+  document.getElementById('unitsSplitCard').innerHTML=html;
+})();
+
+// Near-Term Maturity Alert
+(function(){
+  var now=new Date();
+  var in12=new Date(now.getFullYear(),now.getMonth()+12,now.getDate());
+  var in6=new Date(now.getFullYear(),now.getMonth()+6,now.getDate());
+  var maturing=TL.filter(function(r){
+    if(!r[6])return false;
+    var d=new Date(r[6]);
+    return d<=in12;
+  }).sort(function(a,b){return new Date(a[6])-new Date(b[6]);});
+  var el=document.getElementById('maturityAlert');
+  if(!maturing.length){el.style.display='none';return;}
+  var totalExp=maturing.reduce(function(s,r){return s+(r[3]||0)},0);
+  var html='<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.05);padding:18px 20px">';
+  html+='<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">';
+  html+='<div style="display:flex;align-items:center;gap:10px">';
+  html+='<div style="width:8px;height:8px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 3px rgba(245,158,11,.15)"></div>';
+  html+='<span style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--t3)">Near-Term Loan Maturities</span>';
+  html+='<span style="font-size:11px;color:var(--t4)">Next 12 months</span>';
+  html+='</div>';
+  html+='<div style="font-size:13px;font-weight:700;color:var(--tx)">';
+  html+=maturing.length+' loan'+(maturing.length>1?'s':'')+' &nbsp;·&nbsp; '+fM(totalExp)+' exposure';
+  html+='</div></div>';
+  html+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px">';
+  maturing.forEach(function(r){
+    var d=new Date(r[6]);
+    var pastDue=d<now;
+    var urgent=!pastDue&&d<=in6;
+    var mo=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+d.getFullYear();
+    var bg=pastDue?'rgba(239,68,68,.06)':urgent?'rgba(245,158,11,.06)':'var(--bg2)';
+    var bdr=pastDue?'rgba(239,68,68,.25)':urgent?'rgba(245,158,11,.25)':'transparent';
+    var dateColor=pastDue?'var(--rose)':urgent?'var(--amber)':'var(--tx)';
+    html+='<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:'+bg+';border-radius:10px;border:1px solid '+bdr+'">';
+    html+='<div>';
+    html+='<div style="font-size:13px;font-weight:600;color:var(--tx)">'+r[0]+(pastDue?'&nbsp;<span style="font-size:9px;font-weight:700;color:var(--rose);background:rgba(239,68,68,.1);border-radius:4px;padding:1px 5px">PAST DUE</span>':'')+'</div>';
+    html+='<div style="font-size:11px;color:var(--t3);margin-top:2px">'+(r[1]||'N/A')+' &nbsp;·&nbsp; '+r[4]+'</div>';
+    html+='</div>';
+    html+='<div style="text-align:right">';
+    html+='<div style="font-size:13px;font-weight:700;color:'+dateColor+'">'+mo+'</div>';
+    html+='<div style="font-size:11px;color:var(--t3)">'+fM(r[3])+'</div>';
+    html+='</div></div>';
+  });
+  html+='</div></div>';
+  el.innerHTML=html;
+})();
+
+
+
+// ============================================================
+// ACQUISITIONS TAB (deferred)
+// ============================================================
+function initAcqTab(){
+  // KPIs
+  var peakIdx=0;D.acq.volume.forEach(function(v,i){if(v>D.acq.volume[peakIdx])peakIdx=i});
+  var recentVol=0,recentDeals=0;
+  D.acq.labels.forEach(function(yr,i){if(+yr>=2023){recentVol+=D.acq.volume[i];recentDeals+=D.acq.counts[i]}});
+  var totalDeals=D.acq.counts.reduce(function(s,v){return s+v},0);
+  document.getElementById('acqKpis').innerHTML=kpiHTML([
+    {l:'Peak Year',v:D.acq.labels[peakIdx],c:'gold',m:D.acq.counts[peakIdx]+' deals \u00B7 $'+D.acq.volume[peakIdx]+'M'},
+    {l:'2023\u201325 Activity',v:recentVol>=1000?'$'+(recentVol/1000).toFixed(1)+'B':'$'+recentVol+'M',m:recentDeals+' deals in last 3 years'},
+    {l:'Total All-Time Deals',v:totalDeals.toString(),m:D.acq.labels[0]+'\u2013'+D.acq.labels[D.acq.labels.length-1]},
+    {l:'Total Units',v:fN(K.total_units),m:K.active_count+' active properties'},
+  ]);
+  document.getElementById('acqBadge').textContent=D.acq.labels.length+' vintages';
+
+  // Capital Deployment chart
+  new Chart(document.getElementById('cAcq'),{type:'bar',data:{labels:D.acq.labels,datasets:[
+    {label:'Volume ($M)',data:D.acq.volume,backgroundColor:gold2,borderColor:gold,borderWidth:1,borderRadius:3,yAxisID:'y',barPercentage:.68,categoryPercentage:.8,borderSkipped:false},
+    {label:'Deals',data:D.acq.counts,type:'line',borderColor:teal,backgroundColor:'transparent',pointRadius:3,pointBackgroundColor:teal,tension:.35,yAxisID:'y1',borderWidth:2}
+  ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:7,padding:14,font:{size:10,weight:'600'},usePointStyle:true,pointStyle:'circle',color:'#A8A49D'}},tooltip:{...TT,callbacks:{label:function(c){return c.dataset.label==='Volume ($M)'?'  $'+c.raw+'M':'  '+c.raw+' deals'}}}},scales:{y:{position:'left',grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{stepSize:5,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+
+  // PPU Trend chart
+  new Chart(document.getElementById('cPPU'),{type:'line',data:{labels:D.ppu.labels,datasets:[{data:D.ppu.data,borderColor:gold,backgroundColor:function(ctx){var g=ctx.chart.ctx.createLinearGradient(0,0,0,260);g.addColorStop(0,'rgba(39,59,86,.15)');g.addColorStop(1,'rgba(39,59,86,0)');return g},fill:true,tension:.4,pointRadius:3,pointBackgroundColor:gold,pointBorderColor:'transparent',borderWidth:2.5,pointHoverRadius:7,pointHoverBackgroundColor:'#fff',pointHoverBorderColor:gold,pointHoverBorderWidth:3}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+fK(c.raw)+' per unit'}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+Math.round(v/1000)+'K'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10},maxRotation:0},border:{display:false}}}}});
+}
+
+// ============================================================
+// GEOGRAPHY TAB (deferred)
+// ============================================================
+function initGeoTab(){
+  // KPIs — top 3 markets
+  var top3=D.states.slice(0,3);
+  var geoItems=top3.map(function(s,i){return {l:'#'+(i+1)+' Market',v:s[0],c:i===0?'gold':'',m:s[1]+' props \u00B7 '+fN(s[2])+' units'}});
+  geoItems.push({l:'Total Markets',v:K.unique_states.toString(),m:'States with active holdings'});
+  document.getElementById('geoKpis').innerHTML=kpiHTML(geoItems);
+
+  // State exposure list
+  var stC=P;var tSU=D.states.reduce(function(s,r){return s+r[2]},0);
+  document.getElementById('stateSection').innerHTML=D.states.map(function(r,i){var pct=((r[2]/tSU)*100).toFixed(1);return '<div class="stat-row"><div class="stat-left"><div class="stat-dot" style="background:'+stC[i%12]+'"></div><div class="stat-name">'+r[0]+'</div></div><div class="stat-right"><div class="stat-sub">'+r[1]+'</div><div class="stat-num">'+fN(r[2])+'</div><div class="stat-sub">'+pct+'%</div></div></div>'}).join('');
+
+  // Geo choropleth map (D3)
+  (function(){
+    var su={};
+    D.states.forEach(function(r){su[r[0]]={units:r[2],assets:r[1],vol:r[3]};});
+    var vals=D.states.map(function(r){return r[2];});
+    var maxU=vals.length?Math.max.apply(null,vals):1;
+    var tt=document.getElementById('geoTooltip');
+    var FIPS={
+      '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
+      '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
+      '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
+      '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
+      '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
+      '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
+      '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
+      '55':'WI','56':'WY'
+    };
+    function goldColor(intensity){
+      var a=intensity>0?(0.15+intensity*0.85).toFixed(2):'0.05';
+      return 'rgba(39,59,86,'+a+')';
+    }
+    fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+      .then(function(r){return r.json();})
+      .then(function(us){
+        var container=document.getElementById('geoMap');
+        var W=container.offsetWidth||520;
+        var H=container.offsetHeight||230;
+        var features=topojson.feature(us,us.objects.states);
+        var projection=d3.geoAlbersUsa().fitSize([W,H],features);
+        var pathGen=d3.geoPath().projection(projection);
+        var svg=d3.select('#geoMap').append('svg')
+          .attr('viewBox','0 0 '+W+' '+H)
+          .attr('preserveAspectRatio','xMidYMid meet');
+        svg.append('g').selectAll('path')
+          .data(features.features).join('path')
+          .attr('d',pathGen)
+          .attr('fill',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info||!info.units)return 'rgba(0,0,0,0.04)';
+            return goldColor(Math.pow(info.units/maxU,0.5));
+          })
+          .attr('stroke','rgba(39,59,86,0.18)')
+          .attr('stroke-width',0.5)
+          .style('cursor',function(feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            return (abbr&&su[abbr])?'pointer':'default';
+          })
+          .on('mousemove',function(event,feat){
+            var abbr=FIPS[String(feat.id).padStart(2,'0')];
+            var info=abbr?su[abbr]:null;
+            if(!info)return;
+            tt.innerHTML='<strong style="color:#273B56;font-size:12px">'+abbr+'</strong><br>'+
+              fN(info.units)+' units &nbsp;&middot;&nbsp; '+info.assets+' assets<br>'+
+              '<span style="color:#A8A49D">$'+Math.round(info.vol/1e6)+'M total basis</span>';
+            tt.style.display='block';
+            var tw=tt.offsetWidth||180,tth=tt.offsetHeight||70;
+            var vw=window.innerWidth,vh=window.innerHeight;
+            var tx=event.clientX+14,ty=event.clientY-10;
+            if(tx+tw>vw-8)tx=event.clientX-tw-14;
+            if(ty+tth>vh-8)ty=event.clientY-tth-10;
+            if(ty<8)ty=8;
+            tt.style.left=tx+'px';tt.style.top=ty+'px';
+          })
+          .on('mouseleave',function(){tt.style.display='none';});
+        svg.append('path')
+          .datum(topojson.mesh(us,us.objects.states,function(a,b){return a!==b;}))
+          .attr('fill','none')
+          .attr('stroke','rgba(39,59,86,0.12)')
+          .attr('stroke-width',0.6)
+          .attr('d',pathGen);
+      })
+      .catch(function(){
+        document.getElementById('geoMap').innerHTML=
+          '<div style="text-align:center;padding:60px 20px;color:#94A3B8;font-size:12px;">Map unavailable.</div>';
+      });
+  })();
+
+  // Year Built chart
+  var ybC=['#94A3B8',sky,teal,gold,green];
+  new Chart(document.getElementById('cYB'),{type:'bar',data:{labels:D.yb.labels,datasets:[{data:D.yb.data,backgroundColor:ybC.map(function(c){return c+'44'}),borderColor:ybC,borderWidth:1.5,borderRadius:4,barPercentage:.55,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  '+c.raw+' assets'}}}},scales:{y:{grid:GR,ticks:{stepSize:10,font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10}},border:{display:false}}}}});
+}
+
+// ============================================================
+// DEBT & LOANS TAB (deferred)
+// ============================================================
+function initDebtTab(){
+  // KPIs
+  document.getElementById('debtKpis').innerHTML=kpiHTML([
+    {l:'Debt Outstanding',v:fM(K.total_debt),c:'gold',m:'<strong>'+K.loan_count+'</strong> active loans'},
+    {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
+    {l:'Near-Term Maturities',v:fM(K.near_term),c:'',m:'Maturing 2026\u201327'},
+    {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
+  ]);
+  document.getElementById('debtBadge').textContent=fM(K.near_term)+' near-term';
+
+  // Maturity Schedule chart
+  var mC=D.maturity.labels.map(function(y){var n=+y;return n<=2026?red:n<=2027?amber:gold});
+  new Chart(document.getElementById('cMat'),{type:'bar',data:{labels:D.maturity.labels,datasets:[{data:D.maturity.data,backgroundColor:mC.map(function(c){return c+'44'}),borderColor:mC,borderWidth:1.5,borderRadius:4,barPercentage:.6,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{...TT,callbacks:{label:function(c){return '  $'+c.raw+'M maturing '+c.label}}}},scales:{y:{grid:GR,ticks:{callback:function(v){return '$'+v+'M'},font:{size:10},padding:5},border:{display:false}},x:{grid:NG,ticks:{font:{size:10,weight:'600'}},border:{display:false}}}}});
+
+  // Lender Doughnut chart
+  // Near-Term Maturities list
+  var today=new Date();
+  var cutoff=new Date(today.getFullYear()+1,today.getMonth(),today.getDate());
+  var nearLoans=TL
+    .filter(function(r){return r[6]&&new Date(r[6])<=cutoff&&!THIRD_PARTY_NAMES.has(r[0].toLowerCase());})
+    .sort(function(a,b){return new Date(a[6])-new Date(b[6]);});
+  document.getElementById('nearTermBadge').textContent=nearLoans.length+' loans';
+  document.getElementById('nearTermList').innerHTML=nearLoans.length?nearLoans.map(function(r){
+    var mat=new Date(r[6]);
+    var months=Math.round((mat-today)/(1000*60*60*24*30.4));
+    var urgColor=months<=0?'var(--red)':months<=6?'var(--red)':months<=18?'var(--amber)':'var(--gold)';
+    var urgLabel=months<=0?'PAST DUE':months<12?months+'mo':months<24?(Math.floor(months/12)+'yr '+(months%12?months%12+'mo':'')).trim():(Math.round(months/12))+'yr';
+    var agClass=r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold';
+    return '<div style="display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid var(--bdr)">'
+      +'<div style="width:8px;height:8px;border-radius:50%;background:'+urgColor+';flex-shrink:0"></div>'
+      +'<div style="flex:1;min-width:0">'
+        +'<div style="font-size:13px;font-weight:650;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+r[0]+'</div>'
+        +'<div style="font-size:11px;color:var(--t3);margin-top:2px;display:flex;align-items:center;gap:6px">'
+          +'<span class="pill '+agClass+'">'+(r[1]||'N/A')+'</span>'
+          +'<span>Rate: '+(r[4]!=null&&r[4]!==''?(parseFloat(r[4])*100).toFixed(2)+'%':'N/A')+(r[5]?' (Float)':'')+'</span>'
+          +(r[9]?'<span>&middot; Prepay: '+r[9]+'</span>':'')
+        +'</div>'
+      +'</div>'
+      +'<div style="text-align:right;flex-shrink:0;min-width:90px">'
+        +'<div style="font-size:13px;font-weight:700;color:var(--t1)">'+f$(r[3])+'</div>'
+        +'<div style="font-size:11px;color:var(--t3);margin-top:1px">matures '+fDate(r[6])+'</div>'
+      +'</div>'
+      +'<div style="width:48px;height:48px;border-radius:50%;border:2.5px solid '+urgColor+';display:flex;align-items:center;justify-content:center;flex-shrink:0;background:'+urgColor+'11">'
+        +'<span style="font-size:9.5px;font-weight:800;color:'+urgColor+';text-align:center;line-height:1.2">'+urgLabel+'</span>'
+      +'</div>'
+    +'</div>';
+  }).join(''):'<div style="padding:24px;text-align:center;color:var(--t3);font-size:13px">No loans maturing within 12 months.</div>';
+}
+
+// ============================================================
+// DISPOSITIONS TAB (deferred)
+// ============================================================
+function initDispTab(){
+  // KPIs
+  document.getElementById('dispKpis').innerHTML=kpiHTML([
+    {l:'Dispositions',v:K.sold_count.toString(),c:'gold',m:'Total properties sold'},
+    {l:'Total Proceeds',v:fM(K.total_sale),m:'Gross sale price'},
+    {l:'Avg Exit IRR',v:fP(K.avg_irr),c:'green',m:'On realized exits'},
+    {l:'Avg Equity Multiple',v:K.avg_em+'x',c:'green',m:'On realized exits'},
+  ]);
+
+  // Performance Grid
+  document.getElementById('perfGrid').innerHTML=[
+    {v:fP(K.avg_irr),l:'Average IRR',c:'green'},
+    {v:K.avg_em+'x',l:'Avg Equity Multiple',c:'green'},
+    {v:fP(K.max_irr),l:'Best IRR',c:'sky'},
+    {v:fM(K.total_sale),l:'Gross Proceeds',c:'gold'},
+  ].map(function(p){return '<div class="perf-box"><div class="perf-val '+p.c+'">'+p.v+'</div><div class="perf-lbl">'+p.l+'</div></div>'}).join('');
+
+  var gains=K.total_sale-K.total_cost_sold;
+  document.getElementById('perfBars').innerHTML=
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Total realized gains</div><div class="prog-value" style="color:var(--green)">'+fM(gains)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(gains/K.total_cost_sold*100)).toFixed(0)+'%;background:var(--green);color:var(--green)"></div></div></div>'+
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Active net equity deployed</div><div class="prog-value">'+fM(K.total_equity)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.total_equity/K.total_purchase*100)).toFixed(0)+'%;background:var(--gold);color:var(--gold)"></div></div></div>'+
+    '<div class="prog"><div class="prog-head"><div class="prog-label">Near-term maturities (2026\u201327)</div><div class="prog-value" style="color:var(--red)">'+fM(K.near_term)+'</div></div><div class="prog-track"><div class="prog-fill" style="width:'+Math.min(100,(K.near_term/K.total_debt*100)).toFixed(0)+'%;background:var(--red);color:var(--red)"></div></div></div>';
+
+  // Realized Gains by Exit — horizontal bar chart
+  var gD=TS.filter(function(r){return r[4]>0&&r[5]>0}).map(function(r){return{name:r[0],gain:(r[5]-r[4])/1e6,proceeds:r[5]/1e6,cost:r[4]/1e6,irr:r[8]!=null?r[8]*100:null}});
+  gD.sort(function(a,b){return b.gain-a.gain});
+  var gLabels=gD.map(function(d){return d.name+(d.irr!=null?' ('+d.irr.toFixed(0)+'% IRR)':'')});
+  var gGains=gD.map(function(d){return+d.gain.toFixed(1)});
+  var gColors=gD.map(function(d){if(d.irr==null)return gold+'99';if(d.irr>=40)return green;if(d.irr>=20)return gold;return amber;});
+  new Chart(document.getElementById('cIRR'),{type:'bar',data:{labels:gLabels,datasets:[{label:'Gain ($M)',data:gGains,backgroundColor:gColors,borderColor:gColors,borderWidth:0,borderRadius:4,barPercentage:.7}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{...TT,callbacks:{label:function(c){var d=gD[c.dataIndex];return['  Gain: $'+d.gain.toFixed(1)+'M','  Proceeds: $'+d.proceeds.toFixed(1)+'M','  Cost: $'+d.cost.toFixed(1)+'M',(d.irr!=null?'  IRR: '+d.irr.toFixed(1)+'%':'')]}}}},scales:{x:{grid:GR,ticks:{font:{size:10},callback:function(v){return '$'+v+'M'}},border:{display:false}},y:{grid:NG,ticks:{font:{size:9.5},color:'#6B6860'},border:{display:false}}}}});
+}
+
+// ============================================================
+// TABLE (Portfolio tab — deferred, uses data-subtab)
+// ============================================================
+var tblTab='portfolio',sC=-1,sD=1,sq='';
+document.querySelectorAll('.tbl-tab').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.tbl-tab').forEach(function(t){t.classList.remove('on')});
+    b.classList.add('on');tblTab=b.dataset.subtab;sC=-1;sD=1;renderTable();
+  });
+});
+renderTable();
+
+function renderTable(){
+  var searchEl=document.getElementById('searchBox');
+  if(!searchEl)return;
+  sq=searchEl.value.toLowerCase();
+  var el=document.getElementById('tblScroll'),cnt=document.getElementById('tblCount');
+  var PORTFOLIO_COLS=['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Loan Maturity','Acq Date'];
+  var portfolioRow=function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>';};
+  var portfolioHead=function(){return '<table><thead><tr>'+PORTFOLIO_COLS.map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>';};
+  if(tblTab==='portfolio'){
+    var data=TP.filter(function(r){return !THIRD_PARTY_NAMES.has(r[0].toLowerCase())&&(!sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq))});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' active owned assets';
+    el.innerHTML=portfolioHead()+data.map(portfolioRow).join('')+'</tbody></table>';
+  }else if(tblTab==='managed'){
+    var data=TP.filter(function(r){return THIRD_PARTY_NAMES.has(r[0].toLowerCase())&&(!sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq))});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' third-party managed assets';
+    el.innerHTML=portfolioHead()+data.map(portfolioRow).join('')+'</tbody></table>';
+  }else if(tblTab==='loans'){
+    var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' loans';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td style="text-align:center">'+f$(r[2])+'</td><td style="text-align:center">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+fDate(r[6])+'</td><td class="r">'+(r[7]||'\u2014')+'</td><td class="r">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+  }else{
+    var data=TS.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
+    if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
+    cnt.textContent=data.length+' dispositions';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','City','State','Units','Acq Date','Exit Date','Acq Price','Sale Price','PPU','EM','IRR'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+(r[11]?' <span style="display:inline-block;font-size:9px;font-weight:700;color:var(--gold);border:1px solid var(--gold);border-radius:3px;padding:0 4px;vertical-align:middle;margin-left:5px;opacity:.85">R</span>':'')+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td style="text-align:center">'+fN(r[3])+'</td><td>'+fDate(r[9])+'</td><td>'+fDate(r[10])+'</td><td style="text-align:center">'+f$(r[4])+'</td><td style="text-align:center">'+(r[5]?f$(r[5]):'\u2014')+'</td><td style="text-align:center">'+fK(r[6])+'</td><td style="text-align:center;'+(r[7]?'color:var(--green);font-weight:700':'')+'">'+(r[7]?r[7].toFixed(2)+'x':'\u2014')+'</td><td style="text-align:center;'+(r[8]?'color:var(--green);font-weight:700':'')+'">'+(r[8]?fP(r[8]):'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+  }
+}
+function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}
+
+// ============================================================
+// DEV PIPELINE TAB
+// ============================================================
+var PIPELINE_STAGES=[
+  {id:'prospecting', label:'Prospecting',      color:'#6D6A63', bg:'rgba(109,106,99,.08)',  border:'rgba(109,106,99,.3)'},
+  {id:'loi',         label:'LOI Submitted',    color:'#3B7DD8', bg:'rgba(59,125,216,.08)',  border:'rgba(59,125,216,.3)'},
+  {id:'contract',    label:'Under Contract',   color:'#D47820', bg:'rgba(212,120,32,.08)',  border:'rgba(212,120,32,.3)'},
+  {id:'diligence',   label:'Due Diligence',    color:'#7B44C9', bg:'rgba(123,68,201,.08)',  border:'rgba(123,68,201,.3)'},
+  {id:'financing',   label:'Financing',        color:'#1A9A88', bg:'rgba(26,154,136,.08)',  border:'rgba(26,154,136,.3)'},
+  {id:'closing',     label:'Closing',          color:'#C69214', bg:'rgba(198,146,20,.08)',  border:'rgba(198,146,20,.3)'},
+];
+
+var PIPELINE_DEALS=[
+  {name:'Palmilla Apartments',       city:'Pensacola',     state:'FL', units:240, price:73.2e6,stage:'contract',    target:'Q2 2026', type:'Class A', note:'PSA executed'},
+  {name:'Ascend by the Sea',         city:'Millville',     state:'DE', units:216, price:58.5e6,stage:'contract',    target:'Q2 2026', type:'Class B', note:'PSA executed'},
+];
+
+var pipeFilter='all';
+
+function initPipelineTab(){
+  // KPI Strip
+  var totalDeals=PIPELINE_DEALS.length;
+  var totalVal=PIPELINE_DEALS.reduce(function(s,d){return s+d.price},0);
+  var totalUnits=PIPELINE_DEALS.reduce(function(s,d){return s+d.units},0);
+  var closingVal=PIPELINE_DEALS.filter(function(d){return d.stage==='closing'||d.stage==='financing'||d.stage==='diligence'}).reduce(function(s,d){return s+d.price},0);
+  document.getElementById('pipeKpis').innerHTML=kpiHTML([
+    {l:'Deals in Pipeline',   v:totalDeals.toString(),      m:PIPELINE_STAGES.length+' active stages'},
+    {l:'Total Pipeline Value',v:fM(totalVal),   c:'gold',  m:fN(totalUnits)+' prospective units'},
+    {l:'Late-Stage Value',    v:fM(closingVal), c:'green', m:'Due diligence through closing'},
+    {l:'Avg Deal Size',       v:fM(totalVal/totalDeals),    m:'Across all pipeline stages'},
+  ]);
+
+  renderPipelineBoard('all');
+  renderPipelineFilters();
+  renderPipelineTable('all');
+}
+
+function renderPipelineFilters(){
+  var bar=document.getElementById('pipeFilters');
+  if(!bar)return;
+  var stages=[{id:'all',label:'All Stages'}].concat(PIPELINE_STAGES.map(function(s){return{id:s.id,label:s.label}}));
+  bar.innerHTML=stages.map(function(s){
+    var cnt=s.id==='all'?PIPELINE_DEALS.length:PIPELINE_DEALS.filter(function(d){return d.stage===s.id}).length;
+    return '<button class="pipe-filter-btn'+(pipeFilter===s.id?' active':'')+'" onclick="setPipeFilter(\''+s.id+'\')">'+s.label+' <span style="opacity:.6;font-size:9px">('+cnt+')</span></button>';
+  }).join('');
+}
+
+function setPipeFilter(stage){
+  pipeFilter=stage;
+  renderPipelineFilters();
+  renderPipelineBoard(stage);
+  renderPipelineTable(stage);
+}
+
+function renderPipelineBoard(filter){
+  var board=document.getElementById('pipelineBoard');
+  if(!board)return;
+  board.innerHTML=PIPELINE_STAGES.map(function(st){
+    var deals=PIPELINE_DEALS.filter(function(d){return d.stage===st.id&&(filter==='all'||filter===st.id)});
+    var cards=deals.length
+      ? deals.map(function(d){
+          return '<div class="pipe-card">'+
+            '<div class="pipe-card-bar" style="background:'+st.color+'"></div>'+
+            '<div class="pipe-card-name">'+d.name+'</div>'+
+            '<div class="pipe-card-loc">'+d.city+', '+d.state+'</div>'+
+            '<div class="pipe-card-val">'+fM(d.price)+'</div>'+
+            '<div class="pipe-card-units">'+fN(d.units)+' units &nbsp;&middot;&nbsp; '+d.target+'</div>'+
+            '<div class="pipe-tag" style="background:'+st.bg+';color:'+st.color+';border:1px solid '+st.border+'">'+d.type+'</div>'+
+          '</div>';
+        }).join('')
+      : '<div class="pipe-empty">No active deals</div>';
+    var colVal=deals.reduce(function(s,d){return s+d.price},0);
+    return '<div class="pipe-col">'+
+      '<div class="pipe-col-header" style="background:'+st.bg+';border-color:'+st.color+'">'+
+        '<span class="pipe-col-title" style="color:'+st.color+'">'+st.label+'</span>'+
+        '<span class="pipe-col-count" style="color:'+st.color+'">'+deals.length+'</span>'+
+      '</div>'+
+      (deals.length?'<div style="font-size:9.5px;color:var(--t3);padding:4px 2px;font-weight:600">'+fM(colVal)+'</div>':'')+
+      cards+
+    '</div>';
+  }).join('');
+}
+
+function renderPipelineTable(filter){
+  var data=filter==='all'?PIPELINE_DEALS:PIPELINE_DEALS.filter(function(d){return d.stage===filter});
+  var cnt=document.getElementById('pipeTblCount');
+  if(cnt)cnt.textContent=data.length+' deal'+(data.length!==1?'s':'');
+  var head=document.getElementById('pipeTblHead');
+  var body=document.getElementById('pipeTblBody');
+  if(!head||!body)return;
+  head.innerHTML='<tr>'+['Property','Location','Units','Price','PPU','Stage','Type','Target Close','Notes'].map(function(h){return '<th>'+h+'</th>'}).join('')+'</tr>';
+  body.innerHTML=data.map(function(d){
+    var st=PIPELINE_STAGES.find(function(s){return s.id===d.stage})||PIPELINE_STAGES[0];
+    var ppu=Math.round(d.price/d.units);
+    return '<tr>'+
+      '<td class="td-name">'+d.name+'</td>'+
+      '<td>'+d.city+', '+d.state+'</td>'+
+      '<td class="r">'+fN(d.units)+'</td>'+
+      '<td class="r" style="font-weight:700;color:var(--accent-gold)">'+fM(d.price)+'</td>'+
+      '<td class="r">'+fK(ppu)+'</td>'+
+      '<td><span class="stage-badge" style="background:'+st.bg+';color:'+st.color+';border:1px solid '+st.border+'">'+
+        '<span style="width:5px;height:5px;border-radius:50%;background:'+st.color+';display:inline-block;flex-shrink:0"></span>'+
+        st.label+'</span></td>'+
+      '<td><span class="pill pill-muted">'+d.type+'</span></td>'+
+      '<td>'+d.target+'</td>'+
+      '<td style="color:var(--t3);font-size:11px">'+d.note+'</td>'+
+    '</tr>';
+  }).join('');
+}
+
+// ============================================================
+// ACQ MODEL TAB — Interactive
+// ============================================================
+var _mWfc=null; // waterfall chart instance
+
+function initModelTab(){
+  function fmtInput(val,isDol){
+    if(isDol||val>=10000) return parseFloat(val).toLocaleString('en-US',{maximumFractionDigits:0});
+    return val;
+  }
+  function iRow(lbl,id,val,step,sfx){
+    var isDol=sfx==='$';
+    var dispVal=fmtInput(val,isDol);
+    var inSt='width:88px;border:none;border-bottom:1.5px solid var(--bdr2);background:transparent;'
+      +'font-size:12px;font-weight:600;color:var(--t1);font-family:inherit;text-align:right;outline:none;padding:2px 2px';
+    return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #F3F2EE">'
+      +'<span style="font-size:11px;color:var(--t2)">'+lbl+'</span>'
+      +'<div style="display:flex;align-items:center;gap:2px">'
+      +(isDol?'<span style="font-size:11px;color:var(--t3)">$</span>':'')
+      +'<input id="'+id+'" type="text" value="'+dispVal+'" data-raw="'+val+'" '
+      +'style="'+inSt+'" '
+      +'oninput="recalcModel()" '
+      +'onfocus="this.value=this.value.replace(/,/g,\'\');this.style.borderBottomColor=\'var(--gold)\';this.style.background=\'var(--bg2)\'" '
+      +'onblur="var _n=parseFloat(this.value.replace(/,/g,\'\'));if(!isNaN(_n)){this.value='
+        +'(_n>=10000||'+isDol+')?_n.toLocaleString(\'en-US\',{maximumFractionDigits:0}):_n;}'
+        +'this.style.borderBottomColor=\'var(--bdr2)\';this.style.background=\'transparent\'" '
+      +'>'
+      +(sfx&&!isDol?'<span style="font-size:11px;color:var(--t3);min-width:20px">'+sfx+'</span>':'')
+      +'</div></div>';
+  }
+  function cRow(lbl,id,bold,col){
+    return '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:8px 0;border-bottom:1px solid #F3F2EE">'
+      +'<span style="font-size:11.5px;color:'+(bold?'var(--t1)':'var(--t2)')+(bold?';font-weight:600':'')+'">'+lbl+'</span>'
+      +'<span id="'+id+'" style="font-size:12px;font-weight:'+(bold?700:500)+';color:'+(col||'var(--t1)')+'">—</span></div>';
+  }
+  function sec(lbl){
+    return '<div style="padding:10px 0 4px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">'+lbl+'</span></div>';
+  }
+
+  var divider='<div style="border-top:1px solid var(--bdr);margin:6px 0"></div>';
+
+  document.getElementById('modelDealCard').innerHTML=
+    sec('Property & Pricing')
+    +iRow('Purchase Price','m_price',73200000,100000,'$')
+    +iRow('Units','m_units',240,1)
+    +iRow('Year Built','m_yearBuilt',2023,1)
+    +cRow('Price / Unit','m_ppu',true,'var(--accent-gold)');
+
+  document.getElementById('modelIncomeCard').innerHTML=
+    divider
+    +sec('Income & Operations')
+    +iRow('Gross Potential Rent','m_gpr',6337207,10000,'$')
+    +iRow('Vacancy Rate','m_vacancy',8.0,0.5,'%')
+    +iRow('Other Income','m_otherIncome',774750,5000,'$')
+    +cRow('Eff. Gross Income','m_egi',true)
+    +sec('Expenses')
+    +iRow('Operating Expenses','m_opex',2549719,10000,'$')
+    +cRow('Net Operating Income','m_noi',true,'var(--green)')
+    +cRow('Going-In Cap Rate','m_capRate',false,'var(--accent-gold)');
+
+  document.getElementById('modelDebtCard').innerHTML=
+    divider
+    +sec('Financing, Hold & Waterfall')
+    +iRow('Interest Rate','m_rate',5.10,0.25,'%')
+    +iRow('LTV','m_ltv',65.0,5,'%')
+    +iRow('IO Period','m_ioPeriod',7,1,'yrs')
+    +cRow('Loan Amount','m_loanAmt',false)
+    +cRow('Annual Debt Service','m_annDS',false,'var(--red)')
+    +cRow('Year 1 DSCR','m_dscr',true,'var(--green)')
+    +sec('Hold & Exit')
+    +iRow('Hold Period','m_holdPeriod',5,1,'yrs')
+    +iRow('Exit Cap Rate','m_exitCap',5.30,0.25,'%')
+    +iRow('Revenue Growth','m_revGrow',1.00,0.25,'%')
+    +iRow('Expense Growth','m_expGrow',2.0,0.25,'%')
+    +sec('Waterfall')
+    +iRow('LP Equity %','m_lpPct',95.0,5,'%')
+    +iRow('Preferred Return (LP)','m_pref',7.0,0.5,'%')
+    +iRow('GP Promote','m_promote',30.0,5,'%')
+    +cRow('Total Equity Required','m_equity',true,'var(--accent-gold)')
+    +cRow('LP Equity','m_lpEquity',false)
+    +cRow('GP Equity','m_gpEquity',false);
+
+  recalcModel();
+}
+
+function recalcModel(){
+  if(!document.getElementById('m_price'))return;
+  var g=function(id){var el=document.getElementById(id);return el?parseFloat((el.value||'').replace(/,/g,''))||0:0;};
+  var s=function(id,v){var e=document.getElementById(id);if(e)e.textContent=v;};
+  // Fixed closing/origination costs (Palmilla: legal+title+DD+working capital+equity placement+acq fee+loan fee+stamp tax)
+  var FC=50000+100000+85000+300000+888324+1830000+475800+261690;
+
+  // Read inputs
+  var price=g('m_price'), units=g('m_units');
+  var gpr=g('m_gpr'), vacPct=g('m_vacancy')/100, oi=g('m_otherIncome'), opex=g('m_opex');
+  var rate=g('m_rate')/100, ltv=g('m_ltv')/100;
+  var ioPer=Math.max(0,Math.round(g('m_ioPeriod')));
+  var hold=Math.max(1,Math.min(10,Math.round(g('m_holdPeriod'))));
+  var exitCap=g('m_exitCap')/100, revGrow=g('m_revGrow')/100, expGrow=g('m_expGrow')/100;
+  var pref=g('m_pref')/100, promote=g('m_promote')/100, lpPct=g('m_lpPct')/100||0.90;
+
+  // Year-1 derived
+  var egi=gpr*(1-vacPct)+oi, noi=egi-opex;
+  var capRate=price>0?noi/price:0;
+  var loanAmt=price*ltv, equity=price*(1-ltv)+FC;
+  var annDS_IO=loanAmt*rate;
+  var mr=rate/12, annDS_Am=loanAmt>0&&mr>0?12*(loanAmt*mr/(1-Math.pow(1+mr,-360))):annDS_IO;
+  var y1DS=ioPer>=1?annDS_IO:annDS_Am;
+  var dscr=annDS_IO>0?noi/annDS_IO:0, ppu=units>0?price/units:0;
+
+  // Update computed card spans
+  s('m_ppu','$'+Math.round(ppu).toLocaleString()+'/unit');
+  s('m_egi','$'+Math.round(egi).toLocaleString());
+  s('m_noi','$'+Math.round(noi).toLocaleString());
+  s('m_capRate',(capRate*100).toFixed(2)+'%');
+  var lpEq=equity*lpPct, gpEq=equity*(1-lpPct);
+  s('m_loanAmt','$'+Math.round(loanAmt/1e6*10)/10+'M');
+  s('m_annDS','($'+Math.round(y1DS).toLocaleString()+')');
+  s('m_dscr',dscr.toFixed(2)+'x');
+  s('m_equity','$'+Math.round(equity/1e6*10)/10+'M');
+  s('m_lpEquity',fM(lpEq));
+  s('m_gpEquity',fM(gpEq));
+
+  // Build pro forma (hold years)
+  var pf=[];
+  for(var yr=1;yr<=hold;yr++){
+    var rg=Math.pow(1+revGrow,yr-1),eg=Math.pow(1+expGrow,yr-1);
+    var _gpr=gpr*rg,_vac=_gpr*vacPct,_oi=oi*rg;
+    var _egi=_gpr-_vac+_oi,_opex=opex*eg,_noi=_egi-_opex;
+    var _ds=yr<=ioPer?annDS_IO:annDS_Am, _cf=_noi-_ds;
+    pf.push({yr:yr,gpr:_gpr,vac:_vac,oi:_oi,egi:_egi,opex:_opex,noi:_noi,ds:_ds,cf:_cf,
+             coc:equity>0?_cf/equity:0,capRate:price>0?_noi/price:0,io:yr<=ioPer});
+  }
+
+  // Exit — apply cap rate to forward (Year N+1) NOI, standard institutional practice
+  var lastNOI=pf.length?pf[pf.length-1].noi:noi;
+  var fwdNOI=lastNOI*(1+revGrow);
+  var exitPrice=exitCap>0?fwdNOI/exitCap:0;
+  var sellCosts=Math.round(exitPrice*0.01);  // 1% — institutional multifamily standard
+  var exitProc=exitPrice-loanAmt-sellCosts;
+
+  // IRR helper
+  function calcIRR(cfs){
+    var g=0.10;
+    for(var i=0;i<80;i++){
+      var npv=0,d=0;
+      for(var j=0;j<cfs.length;j++){var dj=Math.pow(1+g,j);npv+=cfs[j]/dj;d-=j*cfs[j]/(dj*(1+g));}
+      if(Math.abs(d)<1e-12)break;
+      var nx=g-npv/d;if(Math.abs(nx-g)<1e-6){g=nx;break;}g=nx;
+    }
+    return isFinite(g)?g:0;
+  }
+
+  var irrCFs=[-equity];
+  pf.forEach(function(r,i){irrCFs.push(r.cf+(i===pf.length-1?exitProc:0));});
+  var irr=calcIRR(irrCFs);
+  var totalDist=equity+pf.reduce(function(a,r){return a+r.cf;},0)+exitProc;
+  var em=equity>0?totalDist/equity:0;
+  var y1CoC=pf.length?pf[0].coc:0, stabCoC=pf.length?pf[pf.length-1].coc:0;
+
+  // ── KPI strip ────────────────────────────────────────────────
+  document.getElementById('modelKpis').innerHTML=kpiHTML([
+    {l:'Leveraged IRR',v:(irr*100).toFixed(1)+'%',m:hold+'-yr hold · '+Math.round(units)+' units',c:irr>=0.12?'green':''},
+    {l:'Equity Multiple',v:em.toFixed(2)+'x',m:'Total equity $'+Math.round(equity/1e6*10)/10+'M',c:em>=1.8?'green':''},
+    {l:'Year 1 Cash-on-Cash',v:(y1CoC*100).toFixed(1)+'%',m:'Stabilized '+(stabCoC*100).toFixed(1)+'% by Yr '+hold},
+    {l:'Year 1 DSCR',v:dscr.toFixed(2)+'x',m:'NOI '+fM(noi)+' · DS '+fM(y1DS),c:dscr>=1.25?'green':''},
+  ]);
+
+  // ── 5-Year pro forma table ───────────────────────────────────
+  var colW='min-width:100px;text-align:right;padding:8px 10px';
+  var labW='min-width:180px;padding:8px 12px;font-size:11.5px';
+  var thSt='font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);position:sticky;top:0;z-index:1;border-bottom:2px solid var(--bdr)';
+  function pfFmt(n,red){var neg=n<0,s='$'+Math.abs(Math.round(n/1000)).toLocaleString()+'K';if(neg)s='('+s+')';return '<span style="color:'+(neg||red?'var(--red)':'inherit')+'">'+s+'</span>';}
+  function pctFmt(n){return '<span style="color:var(--accent-gold);font-weight:700">'+(n*100).toFixed(1)+'%</span>';}
+  // vals length = hold + 1 (last = exit col)
+  function makeRow(lbl,vals,bold,btop){
+    return '<tr style="border-bottom:1px solid #F3F2EE'+(btop?';border-top:2px solid var(--bdr)':'')+'">'
+      +'<td style="'+labW+';color:'+(bold?'var(--t1)':'var(--t2)')+';font-weight:'+(bold?700:400)+'">'+lbl+'</td>'
+      +vals.map(function(v){return '<td style="'+colW+';font-weight:'+(bold?600:400)+'">'+(v===null?'<span style="color:var(--t4)">—</span>':v)+'</td>';}).join('')
+      +'</tr>';
+  }
+  function exitCol(v){return pf.map(function(){return null;}).concat([v]);}
+  function yearCols(fn){return pf.map(fn).concat([null]);}
+
+  var hdr='<th style="'+labW+';'+thSt+'">Line Item</th>'
+    +pf.map(function(r){return '<th style="'+colW+';'+thSt+'">Yr '+r.yr+(r.io?' <span style="opacity:.5;font-size:8px">(IO)</span>':'')+' </th>';}).join('')
+    +'<th style="'+colW+';'+thSt+'">Exit Sale</th>';
+
+  document.getElementById('modelProforma').innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+    +'<thead><tr>'+hdr+'</tr></thead><tbody>'
+    +makeRow('Gross Potential Rent',yearCols(function(r){return pfFmt(r.gpr);}))
+    +makeRow('Vacancy & Credit Loss',yearCols(function(r){return pfFmt(-r.vac,true);}))
+    +makeRow('Other Income',yearCols(function(r){return pfFmt(r.oi);}))
+    +makeRow('Effective Gross Income',yearCols(function(r){return pfFmt(r.egi);}),true)
+    +makeRow('Operating Expenses',yearCols(function(r){return pfFmt(-r.opex,true);}))
+    +makeRow('Net Operating Income',yearCols(function(r){return '<span style="color:var(--green);font-weight:700">'+pfFmt(r.noi)+'</span>';}),true,true)
+    +makeRow('Cap Rate (on cost)',yearCols(function(r){return pctFmt(r.capRate);}))
+    +makeRow('Debt Service',yearCols(function(r){return pfFmt(-r.ds,true);}),false,true)
+    +makeRow('Cash Flow Before Tax',yearCols(function(r){return '<span style="font-weight:700">'+pfFmt(r.cf)+'</span>';}),true,true)
+    +makeRow('Cash-on-Cash Return',yearCols(function(r){return pctFmt(r.coc);}))
+    +makeRow('Exit Sale Price (fwd cap)',exitCol('<span style="color:var(--green);font-weight:700">$'+Math.round(exitPrice/1e6).toLocaleString()+'M</span>'),false,true)
+    +makeRow('Less: Loan Payoff',exitCol('<span style="color:var(--red)">('+fM(loanAmt)+')</span>'))
+    +makeRow('Less: Selling Costs (1%)',exitCol('<span style="color:var(--red)">('+fK(sellCosts)+')</span>'))
+    +makeRow('Net Sale Proceeds',exitCol('<span style="color:var(--green);font-weight:700">'+fM(exitProc)+'</span>'),true)
+    +'</tbody></table></div>';
+
+  // ── Debt sensitivity matrices ────────────────────────────────
+  var S_RATES=[0.045,0.050,0.055,0.060,0.065,0.070];
+  var S_LTVS=[0.50,0.55,0.60,0.65,0.70,0.75];
+  var pfNOI=pf.map(function(r){return r.noi;});
+  function cocColor(v){
+    if(v<0)    return{bg:'rgba(212,64,64,.14)',tx:'#C03030'};
+    if(v<0.02) return{bg:'rgba(212,120,50,.12)',tx:'#B06020'};
+    if(v<0.04) return{bg:'rgba(198,146,20,.13)',tx:'#8C6800'};
+    if(v<0.06) return{bg:'rgba(34,145,90,.11)',tx:'#1A8050'};
+    return{bg:'rgba(34,145,90,.22)',tx:'#166040'};
+  }
+  function irrColor(v){
+    if(v<0.08) return{bg:'rgba(212,64,64,.14)',tx:'#C03030'};
+    if(v<0.10) return{bg:'rgba(212,120,50,.12)',tx:'#B06020'};
+    if(v<0.12) return{bg:'rgba(198,146,20,.13)',tx:'#8C6800'};
+    if(v<0.15) return{bg:'rgba(34,145,90,.11)',tx:'#1A8050'};
+    return{bg:'rgba(34,145,90,.22)',tx:'#166040'};
+  }
+  var TH_S='padding:8px 12px;font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);text-align:center;border-bottom:2px solid var(--bdr)';
+  var TD_L='padding:9px 12px;font-size:11px;font-weight:600;color:var(--t2);background:var(--bg2);text-align:center;border-bottom:1px solid #F3F2EE;white-space:nowrap';
+  function buildMatrix(lbl,colorFn,valFn){
+    var h='<div style="flex:1;min-width:0"><div style="font-size:11px;font-weight:650;color:var(--t1);margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--bdr)">'+lbl+'</div>'
+      +'<table style="width:100%;border-collapse:collapse"><thead><tr>'
+      +'<th style="'+TH_S+'">Rate ↓ / LTV →</th>'
+      +S_LTVS.map(function(l){return '<th style="'+TH_S+'">'+Math.round(l*100)+'%</th>';}).join('')
+      +'</tr></thead><tbody>';
+    S_RATES.forEach(function(sr){
+      h+='<tr><td style="'+TD_L+'">'+(sr*100).toFixed(2)+'%</td>';
+      S_LTVS.forEach(function(sl){
+        var isBase=Math.abs(sr-rate)<0.001&&Math.abs(sl-ltv)<0.001;
+        var v=valFn(sr,sl),c=colorFn(v);
+        h+='<td style="padding:9px 12px;text-align:center;background:'+c.bg+';color:'+c.tx
+          +';font-size:11.5px;font-weight:'+(isBase?750:600)
+          +';border-bottom:1px solid #F3F2EE'+(isBase?';box-shadow:inset 0 0 0 2px var(--gold)':'')
+          +';white-space:nowrap">'+(v*100).toFixed(1)+'%</td>';
+      });
+      h+='</tr>';
+    });
+    h+='</tbody></table></div>';
+    return h;
+  }
+  document.getElementById('modelSensitivity').innerHTML=
+    '<div style="display:flex;gap:24px;align-items:flex-start">'
+    +buildMatrix('Year 1 Cash-on-Cash Return',cocColor,function(sr,sl){
+      var ln=price*sl,eq=price*(1-sl)+FC,ds=ln*sr;
+      return pfNOI.length?(pfNOI[0]-ds)/eq:0;
+    })
+    +buildMatrix('Leveraged IRR — '+hold+'-Year Hold',irrColor,function(sr,sl){
+      var ln=price*sl,eq=price*(1-sl)+FC,ds=ln*sr,ep=exitPrice-ln-sellCosts;
+      var cfs=[-eq];
+      pfNOI.forEach(function(n,i){cfs.push(n-ds+(i===pfNOI.length-1?ep:0));});
+      return calcIRR(cfs);
+    })
+    +'</div>';
+  // Update sensitivity badge label
+  var badge=document.querySelector('#tab-model .card-badge');
+  if(badge)badge.textContent=(rate*100).toFixed(2)+'% Rate · '+(ltv*100).toFixed(0)+'% LTV';
+
+  // ── Sources & uses ───────────────────────────────────────────
+  var totalCap=price+FC;
+  function suRow(d){
+    return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #F3F2EE">'
+      +'<div style="width:8px;height:8px;border-radius:2px;background:'+d.color+';flex-shrink:0"></div>'
+      +'<div style="flex:1;font-size:11.5px;color:var(--t2)">'+d.label+'</div>'
+      +'<div style="font-size:11.5px;font-weight:600;color:var(--t1);white-space:nowrap">'+fM(d.amt)+'</div>'
+      +'<div style="font-size:10px;color:var(--t3);width:36px;text-align:right">'+(totalCap>0?(d.amt/totalCap*100).toFixed(1):'0')+'%</div>'
+      +'<div style="width:80px;height:4px;background:var(--bg3);border-radius:2px;overflow:hidden"><div style="width:'+Math.min(100,totalCap>0?d.amt/totalCap*100:0)+'%;height:100%;background:'+d.color+';border-radius:2px"></div></div>'
+      +'</div>';
+  }
+  document.getElementById('modelSourcesCard').innerHTML=
+    '<div style="margin-bottom:12px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">Sources</span></div>'
+    +[{label:'Senior Loan ('+(ltv*100).toFixed(0)+'% LTV)',amt:loanAmt,color:sky},
+      {label:'LP Equity ('+(lpPct*100).toFixed(0)+'%)',amt:lpEq,color:gold},
+      {label:'GP Equity ('+((1-lpPct)*100).toFixed(0)+'%)',amt:gpEq,color:amber}].map(suRow).join('')
+    +'<div style="display:flex;justify-content:space-between;padding:10px 0 14px"><span style="font-size:12px;font-weight:700;color:var(--t1)">Total Sources</span><span style="font-size:13px;font-weight:750;color:var(--accent-gold)">'+fM(totalCap)+'</span></div>'
+    +'<div style="border-top:1px solid var(--bdr);margin-bottom:12px;padding-top:14px"><span style="font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3)">Uses</span></div>'
+    +[{label:'Purchase Price',amt:price,color:gold},
+      {label:'Acq & Asset Mgt Fee (2.5%)',amt:1830000,color:sky},
+      {label:'Equity Placement Fee (3.0%)',amt:888324,color:violet},
+      {label:'Senior Loan Fees (1.0%)',amt:475800,color:teal},
+      {label:'Closing Costs (Legal/Title/DD)',amt:235000,color:'#A8A49D'},
+      {label:'Working Capital & Stamp Tax',amt:561690,color:'#BFBBB4'}].map(suRow).join('')
+    +'<div style="display:flex;justify-content:space-between;padding:10px 0 0"><span style="font-size:12px;font-weight:700;color:var(--t1)">Total Uses</span><span style="font-size:13px;font-weight:750;color:var(--accent-gold)">'+fM(totalCap)+'</span></div>';
+
+  // ── Waterfall chart ──────────────────────────────────────────
+  var profit=totalDist-equity;
+  var totalPref=lpEq*pref*hold;  // pref applies to LP equity only
+  var abovePref=Math.max(0,profit-totalPref);
+  var lpProfit=abovePref*(1-promote), gpPromote=abovePref*promote;
+  if(_mWfc){_mWfc.destroy();_mWfc=null;}
+  _mWfc=new Chart(document.getElementById('cWaterfall'),{
+    type:'bar',
+    data:{
+      labels:['Return of\nCapital','LP Pref\n('+(pref*100).toFixed(0)+'%)','Profit Split\n('+(Math.round((1-promote)*100))+'/'+Math.round(promote*100)+')'],
+      datasets:[
+        {label:'LP',data:[lpEq,totalPref,lpProfit],backgroundColor:gold+'CC',borderColor:gold,borderWidth:1.5,borderRadius:4},
+        {label:'GP',data:[gpEq,0,gpPromote],backgroundColor:amber+'CC',borderColor:amber,borderWidth:1.5,borderRadius:4},
+      ]
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{
+        legend:{display:true,position:'bottom',labels:{boxWidth:10,font:{size:10},color:'#A8A49D',padding:16}},
+        tooltip:{...TT,callbacks:{label:function(c){return '  '+c.dataset.label+': '+fM(c.raw);}}}
+      },
+      scales:{
+        x:{stacked:true,grid:NG,ticks:{font:{size:9.5},color:'#A8A49D'},border:{display:false}},
+        y:{stacked:true,grid:GR,ticks:{callback:function(v){return fM(v);},font:{size:10}},border:{display:false}}
+      }
+    }
+  });
+
+  // ── FL Portfolio Comps card ──────────────────────────────────
+  var compsEl=document.getElementById('modelComps');
+  if(compsEl&&FL_COMPS&&FL_COMPS.length){
+    // Model (Palmilla) computed row
+    var m_revPu=Math.round((egi)/units), m_opexPu=Math.round(opex/units), m_noiPu=Math.round(noi/units);
+    var m_noiM=noi>0&&egi>0?(noi/egi*100).toFixed(1):0, m_vac=vacPct*100;
+
+    // Weighted avg across all FL comps
+    var tot_u=FL_COMPS.reduce(function(a,p){return a+p.units;},0);
+    var wa=FL_COMPS.reduce(function(a,p){
+      return {rev:a.rev+p.rev_pu*p.units,opex:a.opex+p.opex_pu*p.units,
+              noi:a.noi+p.noi_pu*p.units,nm:a.nm+p.noi_margin*p.units,vac:a.vac+p.vac_pct*p.units};
+    },{rev:0,opex:0,noi:0,nm:0,vac:0});
+    var avg={rev_pu:Math.round(wa.rev/tot_u),opex_pu:Math.round(wa.opex/tot_u),
+             noi_pu:Math.round(wa.noi/tot_u),noi_margin:(wa.nm/tot_u).toFixed(1),vac_pct:(wa.vac/tot_u).toFixed(1)};
+
+    function deltaSpan(model,comp,pct,higherBetter){
+      var diff=model-comp, good=higherBetter?(diff>=0):(diff<=0);
+      var sign=diff>=0?'+':'';
+      var col=good?'var(--green)':'var(--rose)';
+      var fmt=pct?(sign+diff.toFixed(1)+'%'):(sign+'$'+Math.abs(Math.round(diff)).toLocaleString()+(diff<0?'':''));
+      if(pct&&diff<0)fmt=diff.toFixed(1)+'%';
+      return '<span style="font-size:10px;color:'+col+';margin-left:4px">('+fmt+')</span>';
+    }
+
+    var TH='padding:8px 10px;font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);border-bottom:2px solid var(--bdr);white-space:nowrap;text-align:right';
+    var THl=TH+';text-align:left';
+    var TD='padding:8px 10px;font-size:11.5px;text-align:right;border-bottom:1px solid #F3F2EE;white-space:nowrap';
+    var TDl=TD+';text-align:left;font-weight:500;color:var(--t1)';
+
+    var rows='';
+    // Palmilla model row first
+    rows+='<tr style="background:rgba(39,59,86,.04)">'
+      +'<td style="'+TDl+';font-weight:700;color:var(--gold)">Palmilla (Model)</td>'
+      +'<td style="'+TD+';color:var(--t3)">Pensacola, FL</td>'
+      +'<td style="'+TD+'">240</td>'
+      +'<td style="'+TD+'">$'+m_revPu.toLocaleString()+'</td>'
+      +'<td style="'+TD+'">$'+m_opexPu.toLocaleString()+'</td>'
+      +'<td style="'+TD+';color:var(--green);font-weight:700">$'+m_noiPu.toLocaleString()+'</td>'
+      +'<td style="'+TD+'">'+m_noiM+'%</td>'
+      +'<td style="'+TD+'">'+m_vac.toFixed(1)+'%</td>'
+      +'</tr>';
+
+    FL_COMPS.forEach(function(p){
+      var gc=p.is_gulf_coast;
+      var rowBg=gc?'background:rgba(26,154,136,.04)':'';
+      rows+='<tr style="'+rowBg+'">'
+        +'<td style="'+TDl+(gc?';color:var(--teal)':'')+'">'+(gc?'★ ':'')+p.name+'</td>'
+        +'<td style="'+TD+';color:var(--t3)">'+p.city+'</td>'
+        +'<td style="'+TD+'">'+p.units.toLocaleString()+'</td>'
+        +'<td style="'+TD+'">$'+p.rev_pu.toLocaleString()+deltaSpan(m_revPu,p.rev_pu,false,true)+'</td>'
+        +'<td style="'+TD+'">$'+p.opex_pu.toLocaleString()+deltaSpan(m_opexPu,p.opex_pu,false,false)+'</td>'
+        +'<td style="'+TD+';color:var(--green)">$'+p.noi_pu.toLocaleString()+deltaSpan(m_noiPu,p.noi_pu,false,true)+'</td>'
+        +'<td style="'+TD+'">'+p.noi_margin+'%'+deltaSpan(parseFloat(m_noiM),p.noi_margin,true,true)+'</td>'
+        +'<td style="'+TD+'">'+p.vac_pct+'%</td>'
+        +'</tr>';
+    });
+    // FL avg footer
+    rows+='<tr style="border-top:2px solid var(--bdr);background:var(--bg2)">'
+      +'<td style="'+TDl+';font-weight:700;color:var(--t1)">FL Portfolio Avg</td>'
+      +'<td style="'+TD+';color:var(--t3)">'+FL_COMPS.length+' properties</td>'
+      +'<td style="'+TD+';font-weight:600">'+tot_u.toLocaleString()+'</td>'
+      +'<td style="'+TD+';font-weight:600">$'+avg.rev_pu.toLocaleString()+deltaSpan(m_revPu,avg.rev_pu,false,true)+'</td>'
+      +'<td style="'+TD+';font-weight:600">$'+avg.opex_pu.toLocaleString()+deltaSpan(m_opexPu,avg.opex_pu,false,false)+'</td>'
+      +'<td style="'+TD+';color:var(--green);font-weight:700">$'+avg.noi_pu.toLocaleString()+deltaSpan(m_noiPu,avg.noi_pu,false,true)+'</td>'
+      +'<td style="'+TD+';font-weight:600">'+avg.noi_margin+'%'+deltaSpan(parseFloat(m_noiM),parseFloat(avg.noi_margin),true,true)+'</td>'
+      +'<td style="'+TD+';font-weight:600">'+avg.vac_pct+'%</td>'
+      +'</tr>';
+
+    compsEl.innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+      +'<thead><tr>'
+      +'<th style="'+THl+';min-width:200px">Property</th>'
+      +'<th style="'+TH+'">City</th>'
+      +'<th style="'+TH+'">Units</th>'
+      +'<th style="'+TH+'">Rev / Unit</th>'
+      +'<th style="'+TH+'">OpEx / Unit</th>'
+      +'<th style="'+TH+'">NOI / Unit</th>'
+      +'<th style="'+TH+'">NOI Margin</th>'
+      +'<th style="'+TH+'">Vacancy</th>'
+      +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
+      +'<div style="font-size:10px;color:var(--t4);margin-top:10px;padding-top:8px;border-top:1px solid var(--bdr)">★ Gulf Coast / Panhandle — closest geographic comps to Pensacola · Deltas vs. Palmilla model · T-12 actuals</div>';
+  }
+}
+
+
+</script>
+
+{% endblock %}

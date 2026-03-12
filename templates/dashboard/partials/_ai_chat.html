@@ -1,0 +1,436 @@
+{% load static %}
+<!-- ── Olympus AI floating button ── -->
+<button class="ai-float-btn" id="aiToggle" onclick="toggleAI()" title="Olympus AI">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+  <span class="ai-btn-label">Olympus AI</span>
+  <span class="ai-dot" id="aiDot"></span>
+</button>
+
+<!-- ── AI Panel ── -->
+<div id="aiPanel">
+  <div class="ai-panel-inner">
+
+    <!-- Header -->
+    <div class="ai-panel-header">
+      <div style="display:flex;align-items:center;gap:10px">
+        <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" style="height:55px;width:auto;flex-shrink:0;display:block;">
+        <div>
+          <div class="ai-panel-title">Olympus AI</div>
+          <div class="ai-panel-mode" id="activeModeLbl">Chat Mode</div>
+        </div>
+      </div>
+      <button class="ai-close-btn" onclick="toggleAI()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <!-- Mode tabs -->
+    <div class="ai-tabs">
+      <button class="ai-tab active" data-mode="chat" style="--tab-color:#2E86C1" onclick="setMode('chat',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>Chat
+      </button>
+      <button class="ai-tab" data-mode="insights" style="--tab-color:#E8B74A" onclick="setMode('insights',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg>Insights
+      </button>
+      <button class="ai-tab" data-mode="search" style="--tab-color:#48C9B0" onclick="setMode('search',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Search
+      </button>
+      <button class="ai-tab" data-mode="report" style="--tab-color:#A78BFA" onclick="setMode('report',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Reports
+      </button>
+      <button class="ai-tab" data-mode="agent" style="--tab-color:#F97316" onclick="setMode('agent',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Agent
+      </button>
+    </div>
+
+    <!-- Quick Actions bar (persistent, below tabs) -->
+    <div class="ai-quick-bar">
+      <button class="ai-quick-toggle" id="aiQuickToggle" onclick="toggleQuickBar()">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        Quick Actions
+        <svg class="ai-quick-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div class="ai-quick-drawer" id="aiQuickDrawer">
+        <div id="quickBtns"></div>
+      </div>
+    </div>
+
+    <!-- Messages -->
+    <div class="ai-messages" id="aiMessages">
+      <div class="ai-empty" id="aiEmpty">
+        <div class="ai-empty-icon" style="background:rgba(46,134,193,.15);color:#5DADE2">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        </div>
+        <div>
+          <div class="ai-empty-title" id="modeTitle">Chat Mode</div>
+          <div class="ai-empty-desc" id="modeDesc">Ask questions about your portfolio data and get instant answers.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Input -->
+    <div class="ai-input-wrap">
+      <div class="ai-input-row">
+        <input class="ai-input" id="aiInput" placeholder="Ask about your portfolio data…"
+          oninput="document.getElementById('aiSend').classList.toggle('ready', this.value.trim().length>0)"
+          onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendAI();}"/>
+        <button class="ai-send" id="aiSend" onclick="sendAI()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+      <div class="ai-footer">Powered by Claude · Olympus AI</div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── Olympus AI Panel ──
+let aiOpen = false;
+let activeMode = 'chat';
+
+// ── Detect current page from URL ──
+function getCurrentPage(){
+  const p = window.location.pathname;
+  if (p.startsWith('/demographics'))    return 'demographics';
+  if (p.startsWith('/financial-report')) return 'financial';
+  if (p.startsWith('/card-transaction')) return 'cards';
+  if (p.startsWith('/analytics'))        return 'analytics';
+  if (p.startsWith('/overview'))         return 'overview';
+  if (p.startsWith('/acquisitions'))     return 'acquisitions';
+  if (p.startsWith('/critical-incident')) return 'incidents';
+  return 'dashboard'; // default: /dashboard/ or /
+}
+
+// ── Base mode labels / colors (shared across pages) ──
+const modeBase = {
+  chat:     { label: 'Chat Mode',     color: '#2E86C1' },
+  insights: { label: 'Insights Mode', color: '#E8B74A' },
+  search:   { label: 'Search Mode',   color: '#48C9B0' },
+  report:   { label: 'Reports Mode',  color: '#A78BFA' },
+  agent:    { label: 'Agent Mode',    color: '#F97316' },
+};
+
+// ── Page-specific quick actions per mode ──
+const pageActions = {
+  dashboard: {
+    chat:     { desc: 'Ask questions about portfolio occupancy, rents, and leasing activity.',
+                quick: ['What is our current occupancy rate?', 'Which properties have the lowest occupancy?', 'Summarize move-ins and move-outs this month'] },
+    insights: { desc: 'Get AI analysis of occupancy trends, exposure risk, and renewal opportunities.',
+                quick: ['Analyze occupancy trends over the last 6 months', 'Which properties have the highest exposure risk?', 'Renewal conversion opportunities this quarter'] },
+    search:   { desc: 'Search portfolio data by occupancy, rent, delinquency, and more.',
+                quick: ['Properties with occupancy below 90%', 'Top 5 properties by effective rent', 'Highest delinquency properties this month'] },
+    report:   { desc: 'Generate portfolio performance reports and investor summaries.',
+                quick: ['Monthly portfolio performance summary', 'Occupancy and revenue investor brief', 'Leasing activity report this month'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy', 'Compare top 3 vs bottom 3 properties by revenue'] },
+  },
+  overview: {
+    chat:     { desc: 'Ask high-level questions about overall portfolio health and trends.',
+                quick: ['How is portfolio performance trending?', 'What are the biggest risks right now?', 'Compare this month to last month'] },
+    insights: { desc: 'Get executive-level analysis of portfolio health, growth, and risk.',
+                quick: ['Portfolio health score and key risks', 'Year-over-year occupancy comparison', 'Top 3 improvement opportunities'] },
+    search:   { desc: 'Search for portfolio-wide performance metrics and benchmarks.',
+                quick: ['Best performing regions by occupancy', 'Properties with rent growth above average', 'Communities below portfolio occupancy average'] },
+    report:   { desc: 'Generate executive summaries and regional performance overviews.',
+                quick: ['Executive portfolio overview report', 'Regional manager performance summary', 'Quarterly portfolio trend brief'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties are underperforming vs portfolio average?', 'Find the biggest risks across the portfolio right now', 'Which regional manager has the best occupancy performance?'] },
+  },
+  financial: {
+    chat:     { desc: 'Ask questions about revenue, delinquency, and financial performance.',
+                quick: ['What is total portfolio revenue this month?', 'Which properties have the highest delinquency?', 'Show revenue breakdown by investor'] },
+    insights: { desc: 'Get financial trend analysis, delinquency risk flags, and income insights.',
+                quick: ['Revenue trend analysis — last 6 months', 'Which properties are at delinquency risk?', 'Income growth vs prior year comparison'] },
+    search:   { desc: 'Search financial data by revenue, delinquency rate, and expense metrics.',
+                quick: ['Properties with delinquency above 5%', 'Top 10 properties by total rental income', 'Properties with declining revenue trend'] },
+    report:   { desc: 'Generate financial reports for investors, accounting, and management.',
+                quick: ['Monthly revenue and delinquency report', 'Investor financial performance summary', 'Delinquency aging breakdown report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the worst delinquency trend over 3 months?', 'Find properties where revenue is declining and occupancy is also falling', 'Rank all properties by NOI per unit and flag outliers'] },
+  },
+  demographics: {
+    chat:     { desc: 'Ask questions about resident profiles, income, age, and employment.',
+                quick: ['What is the average resident age across the portfolio?', 'Summarize income distribution for residents', 'What is the employment rate for current residents?'] },
+    insights: { desc: 'Analyze resident demographic trends, screening flags, and affordability.',
+                quick: ['How do demographics vary across properties?', 'Screening flag risk analysis', 'Income-to-rent affordability analysis'] },
+    search:   { desc: 'Search resident demographics by age, income, status, or property.',
+                quick: ['Properties with the youngest resident average age', 'Highest average income communities', 'Eviction and broken lease history breakdown'] },
+    report:   { desc: 'Generate resident demographic profiles and screening summaries.',
+                quick: ['Resident demographic profile report', 'Screening flags and risk summary', 'Income and employment status report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the highest concentration of screening risk flags?', 'Find communities where income-to-rent affordability is most stretched', 'Compare resident age and income profiles across top 5 properties'] },
+  },
+  cards: {
+    chat:     { desc: 'Ask questions about corporate card transactions and spending.',
+                quick: ['What is total card spend this month?', 'Which property has the highest spending?', 'Top spending categories this month'] },
+    insights: { desc: 'Analyze corporate card spending patterns, trends, and anomalies.',
+                quick: ['Spending trend — last 3 months', 'Unusual or high-value transactions to review', 'Which categories are growing fastest?'] },
+    search:   { desc: 'Search card transactions by amount, category, property, or vendor.',
+                quick: ['Transactions over $500 this month', 'Maintenance spend by property', 'Top vendors by total spend'] },
+    report:   { desc: 'Generate card spending reports by property, category, or time period.',
+                quick: ['Monthly corporate card spend report', 'Property-by-property expense summary', 'Spend category breakdown report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Find unusual or high-value card transactions that need review', 'Which properties are overspending vs their unit count?', 'Identify the fastest-growing spend categories over the last 3 months'] },
+  },
+  analytics: {
+    chat:     { desc: 'Ask questions about leasing velocity, market rent, and property analytics.',
+                quick: ['How does effective rent compare to market rent?', 'Which properties have the best leasing velocity?', 'Show application and denial trends'] },
+    insights: { desc: 'Get advanced analytics on market positioning, leasing performance, and turn times.',
+                quick: ['Market rent vs effective rent gap analysis', 'Leasing performance — best and worst properties', 'Turn time impact on occupancy and revenue'] },
+    search:   { desc: 'Search analytics data by rent, applications, renewals, and leasing metrics.',
+                quick: ['Properties with best renewal conversion rates', 'Highest application-to-approval rates', 'Properties with market rent upside opportunity'] },
+    report:   { desc: 'Generate leasing analytics and market positioning reports.',
+                quick: ['Leasing analytics and pipeline report', 'Market rent positioning summary', 'Property performance benchmarking report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
+  },
+  acquisitions: {
+    chat:     { desc: 'Ask questions about acquisitions activity, AUM, IRR, and portfolio composition.',
+                quick: ['What is our total AUM and how many active assets?', 'Which state has the most units in the portfolio?', 'What is the average exit IRR across realized deals?'] },
+    insights: { desc: 'Analyze acquisition pipeline, equity deployment, hold periods, and return profiles.',
+                quick: ['Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?', 'Equity partner concentration and exposure analysis'] },
+    search:   { desc: 'Search acquisitions data by state, vintage, LTV, equity partner, or maturity.',
+                quick: ['Assets with LTV above 70%', 'Loans maturing in the next 12 months', 'Top 5 assets by total basis'] },
+    report:   { desc: 'Generate acquisitions intelligence reports for investors and deal teams.',
+                quick: ['Portfolio acquisitions summary report', 'Debt maturity and LTV risk brief', 'Capital deployment and IRR performance report'] },
+    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
+                quick: ['Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure', 'Compare IRR performance across vintages and identify best performers'] },
+  },
+  incidents: {
+    chat:     { desc: 'Ask questions about critical incidents — status, trends, properties affected, and resolution times.',
+                quick: ['How many pending incidents do we have right now?', 'Which properties have the most critical incidents?', 'What is the average days to resolve an incident?'] },
+    insights: { desc: 'Analyze incident patterns, identify recurring issues, and highlight at-risk properties.',
+                quick: ['Which issue types are most common?', 'Are incidents trending up or down this quarter?', 'Properties with repeated incidents in the last 90 days'] },
+    search:   { desc: 'Search critical incidents by state, property, issue type, status, or date.',
+                quick: ['All critical incidents in Texas', 'Pending elevator incidents', 'Incidents older than 60 days still unresolved'] },
+    report:   { desc: 'Generate critical incident summary reports for management and compliance.',
+                quick: ['Weekly incident summary report', 'Critical incidents by state breakdown', 'Incident resolution time analysis report'] },
+    agent:    { desc: 'Agent autonomously queries your incident database to answer complex questions.',
+                quick: ['Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times', 'Compare incident rates across states and identify hotspots'] },
+  },
+};
+
+function getModeConfig(mode){
+  const page = getCurrentPage();
+  const pageCfg = (pageActions[page] || pageActions.dashboard)[mode];
+  return { ...modeBase[mode], ...pageCfg };
+}
+
+// ── Read active filters from current page URL ──
+function getPageFilters(){
+  const params = new URLSearchParams(window.location.search);
+  const f = {};
+
+  // Time period (dashboard / overview / financial / analytics)
+  const pm = params.get('period_month');
+  const pq = params.get('period_quarter');
+  const py = params.get('period_year');
+  if (pm) f.period = pm;
+  else if (pq) f.period = pq;
+  else if (py && py.toLowerCase() !== 'all') f.period = py;
+  else if (py === 'all') f.period = 'All Time';
+
+  // Community / property (dashboard multi-select)
+  const communities = params.getAll('community');
+  if (communities.length === 1) f.property = communities[0];
+  else if (communities.length > 1) f.property = communities.length + ' Properties';
+  if (communities.length > 0) f.properties_list = communities;
+
+  // Demographics property filter (uses 'properties' key)
+  if (!f.property) {
+    const dProps = params.getAll('properties');
+    if (dProps.length === 1) f.property = dProps[0];
+    else if (dProps.length > 1) f.property = dProps.length + ' Properties';
+    if (dProps.length > 0) f.properties_list = dProps;
+  }
+
+  // Investor
+  const investor = params.get('investor');
+  if (investor) f.investor = investor;
+
+  // Regional manager
+  const mgr = params.get('regional_manager');
+  if (mgr) f.manager = mgr;
+
+  // Demographics resident status
+  const status = params.get('status');
+  if (status && status !== 'all') f.status = status.charAt(0).toUpperCase() + status.slice(1) + ' Residents';
+
+  // Critical Incidents page filters
+  const view = params.get('view');
+  if (view) f.view_mode = view;
+  const stateF = params.get('state');
+  if (stateF) f.state = stateF;
+  const propF = params.get('property');
+  if (propF && !f.property) f.property = propF;
+  const rmF = params.get('rm');
+  if (rmF) f.rm = rmF;
+  const issueF = params.get('issue_type');
+  if (issueF) f.issue_type = issueF;
+  const critF = params.get('critical');
+  if (critF === '1') f.critical_only = true;
+
+  return f;
+}
+
+// Returns a short human-readable filter string, e.g. "Capitol Flats · Jan-2026"
+function getFilterSummary(){
+  const f = getPageFilters();
+  const parts = [];
+  if (f.property) parts.push(f.property);
+  if (f.period)   parts.push(f.period);
+  if (f.investor) parts.push(f.investor);
+  if (f.manager)  parts.push(f.manager);
+  if (f.status)   parts.push(f.status);
+  return parts.join(' · ');
+}
+
+// Appends filter context to a question string for sending to AI
+function withFilters(q){
+  const f = getPageFilters();
+  const parts = [];
+  if (f.property) parts.push('for ' + f.property);
+  if (f.period)   parts.push('in ' + f.period);
+  if (f.investor) parts.push('investor: ' + f.investor);
+  if (f.manager)  parts.push('manager: ' + f.manager);
+  if (f.status)   parts.push(f.status.toLowerCase());
+  return parts.length ? q + ' (' + parts.join(', ') + ')' : q;
+}
+
+function toggleAI(){
+  aiOpen = !aiOpen;
+  document.getElementById('aiPanel').classList.toggle('open', aiOpen);
+  document.getElementById('aiToggle').classList.toggle('active', aiOpen);
+  document.getElementById('aiDot').style.background  = aiOpen ? '#48C9B0' : '';
+  document.getElementById('aiDot').style.boxShadow   = aiOpen ? '0 0 8px rgba(72,201,176,.5)' : '';
+}
+
+function toggleQuickBar(){
+  const toggle = document.getElementById('aiQuickToggle');
+  const drawer = document.getElementById('aiQuickDrawer');
+  const open = !toggle.classList.contains('open');
+  toggle.classList.toggle('open', open);
+  drawer.classList.toggle('open', open);
+}
+
+function setMode(mode, el){
+  activeMode = mode;
+  document.querySelectorAll('.ai-tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  const cfg = getModeConfig(mode);
+  document.getElementById('activeModeLbl').textContent = cfg.label;
+  document.getElementById('modeTitle').textContent     = cfg.label;
+  document.getElementById('modeDesc').textContent      = cfg.desc;
+  document.getElementById('aiInput').placeholder       = cfg.label.split(' ')[0] + ' — type your question…';
+  renderQuickBtns();
+}
+
+function renderQuickBtns(){
+  const cfg = getModeConfig(activeMode);
+  const filterSummary = getFilterSummary();
+  document.getElementById('quickBtns').innerHTML = cfg.quick.map(q => {
+    const fullQ = withFilters(q);
+    const escaped = fullQ.replace(/'/g, "\\'");
+    return `<button class="quick-btn" onclick="sendAI('${escaped}')">
+      <span class="quick-btn-text">${q}</span>
+      ${filterSummary ? `<span class="quick-filter-badge">${filterSummary}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+renderQuickBtns();
+
+function appendMsg(role, text){
+  const empty = document.getElementById('aiEmpty');
+  if(empty) empty.style.display = 'none';
+  const msgs = document.getElementById('aiMessages');
+  const div  = document.createElement('div');
+  div.className = role === 'user' ? 'msg-user' : 'msg-asst';
+  if(role === 'assistant'){
+    const pdfBtn = (activeMode === 'report')
+      ? `<button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${text.replace(/"/g,'&quot;')}">
+           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+           Download PDF
+         </button>`
+      : '';
+    div.innerHTML = `<div class="bubble-asst-label">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+      ${getModeConfig(activeMode).label}
+    </div>
+    <div class="bubble bubble-asst">${text}</div>
+    ${pdfBtn}`;
+  } else {
+    div.innerHTML = `<div class="bubble bubble-user">${text}</div>`;
+  }
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+async function downloadReportPDF(btn){
+  const content = btn.getAttribute('data-content');
+  const filterSummary = getFilterSummary();
+  const _pageTitles = {dashboard:'Portfolio',overview:'Executive Overview',financial:'Financial',demographics:'Demographics',cards:'Card Transactions',analytics:'Analytics',acquisitions:'Acquisitions Intelligence'};
+  const title = (_pageTitles[getCurrentPage()] || 'Portfolio') + ' Report';
+  btn.textContent = 'Generating PDF…';
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/ai-report-pdf/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({
+        content: content,
+        title: title,
+        filters: filterSummary,
+        filters_dict: getPageFilters(),
+        page: getCurrentPage(),
+      })
+    });
+    if (!resp.ok) throw new Error('PDF generation failed');
+    const blob = await resp.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = title.replace(/\s+/g, '_') + '_' + new Date().toISOString().slice(0,10) + '.pdf';
+    a.click();
+    URL.revokeObjectURL(url);
+    btn.innerHTML = '✓ Downloaded';
+  } catch(e) {
+    btn.textContent = 'Error — try again';
+    btn.disabled = false;
+  }
+}
+
+async function sendAI(prefill){
+  const input = document.getElementById('aiInput');
+  const msg   = (prefill || input.value).trim();
+  if(!msg) return;
+  input.value = '';
+  document.getElementById('aiSend').classList.remove('ready');
+  appendMsg('user', msg);
+
+  const typingId  = 'typing-' + Date.now();
+  const msgs      = document.getElementById('aiMessages');
+  const typingDiv = document.createElement('div');
+  typingDiv.className = 'msg-asst';
+  typingDiv.id        = typingId;
+  const isAgent = activeMode === 'agent';
+  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${isAgent ? '⚡ Agent is working…' : 'Olympus AI is thinking…'}</div>`;
+  msgs.appendChild(typingDiv);
+  msgs.scrollTop = msgs.scrollHeight;
+
+  try {
+    const endpoint = isAgent ? '/ai-agent/' : '/ai-chat/';
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({ message: msg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters() })
+    });
+    const data = await resp.json();
+    document.getElementById(typingId)?.remove();
+    appendMsg('assistant', data.reply || 'No response received.');
+  } catch(err) {
+    document.getElementById(typingId)?.remove();
+    appendMsg('assistant', 'Connection error — please try again.');
+  }
+}
+</script>

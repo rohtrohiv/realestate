@@ -10,9 +10,15 @@
       this.currentSort = null;
       this.originalRows = [];
       this.filteredRows = [];
+      this._storageKey = 'drillCols_' + location.pathname;
     }
 
     init(){
+      // Always attach column toggle/reorder/resize (even if table is empty)
+      this._attachColumnToggle();
+      this._attachColumnReorder();
+      this._attachColumnResize();
+
       if(!this.table || !this.tbody || !this.tbody.rows.length){
         return;
       }
@@ -27,6 +33,7 @@
       this._apply();
     }
 
+    /* ── Search ── */
     _normalize(value){
       return (value || '').toString().replace(/\s+/g, ' ').trim().toLowerCase();
     }
@@ -45,6 +52,7 @@
       });
     }
 
+    /* ── Sorting ── */
     _attachSorting(){
       this.sortButtons = Array.from(this.card.querySelectorAll('.table-sort'));
       if(!this.sortButtons.length){
@@ -152,6 +160,308 @@
       }
       return normalized.toLowerCase();
     }
+
+    /* ── Column Visibility Toggle ── */
+    _attachColumnToggle(){
+      const btn = this.card.querySelector('.js-column-toggle-btn');
+      const dropdown = this.card.querySelector('.js-column-dropdown');
+      if(!btn || !dropdown || !this.table){ return; }
+
+      const headers = Array.from(this.table.querySelectorAll('thead th[data-col-index]'));
+      if(!headers.length){ return; }
+
+      // Load saved hidden columns
+      const saved = this._loadColumnState();
+      const hiddenSet = new Set(saved.hidden || []);
+
+      // Build dropdown checkboxes
+      headers.forEach(th => {
+        const idx = Number(th.dataset.colIndex);
+        const label = (th.dataset.colLabel || th.textContent).replace(/[↕↑↓]/g,'').trim();
+        const row = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !hiddenSet.has(idx);
+        cb.dataset.colIdx = idx;
+        row.appendChild(cb);
+        row.appendChild(document.createTextNode(label));
+        dropdown.appendChild(row);
+        cb.addEventListener('change', () => {
+          this._toggleColumn(idx, cb.checked);
+          this._saveColumnState();
+        });
+      });
+
+      // Apply saved hidden state
+      hiddenSet.forEach(idx => this._toggleColumn(idx, false));
+
+      // Toggle dropdown open/close
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = dropdown.style.display !== 'none';
+        dropdown.style.display = isOpen ? 'none' : '';
+      });
+
+      // Close on outside click
+      document.addEventListener('click', (e) => {
+        if(!dropdown.contains(e.target) && e.target !== btn){
+          dropdown.style.display = 'none';
+        }
+      });
+    }
+
+    _toggleColumn(colIndex, visible){
+      const cls = 'col-hidden';
+      // Toggle header
+      const th = this.table.querySelector('thead th[data-col-index="' + colIndex + '"]');
+      if(th){ th.classList.toggle(cls, !visible); }
+      // Toggle all body cells
+      this.table.querySelectorAll('tbody td[data-col-index="' + colIndex + '"]').forEach(td => {
+        td.classList.toggle(cls, !visible);
+      });
+    }
+
+    _loadColumnState(){
+      try {
+        return JSON.parse(localStorage.getItem(this._storageKey + '_vis')) || {};
+      } catch(e){ return {}; }
+    }
+
+    _saveColumnState(){
+      const hidden = [];
+      this.card.querySelectorAll('.js-column-dropdown input[type="checkbox"]').forEach(cb => {
+        if(!cb.checked){ hidden.push(Number(cb.dataset.colIdx)); }
+      });
+      try {
+        localStorage.setItem(this._storageKey + '_vis', JSON.stringify({ hidden }));
+      } catch(e){}
+    }
+
+    /* ── Column Drag Reorder ── */
+    _attachColumnReorder(){
+      if(!this.table){ return; }
+      const headers = Array.from(this.table.querySelectorAll('thead th[data-col-index]'));
+      if(headers.length < 2){ return; }
+
+      let dragSrcIdx = null;
+
+      headers.forEach(th => {
+        th.setAttribute('draggable', 'true');
+
+        th.addEventListener('dragstart', (e) => {
+          dragSrcIdx = Number(th.dataset.colIndex);
+          th.classList.add('dragging');
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', dragSrcIdx);
+        });
+
+        th.addEventListener('dragend', () => {
+          th.classList.remove('dragging');
+          headers.forEach(h => h.classList.remove('drag-over'));
+        });
+
+        th.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          headers.forEach(h => h.classList.remove('drag-over'));
+          th.classList.add('drag-over');
+        });
+
+        th.addEventListener('dragleave', () => {
+          th.classList.remove('drag-over');
+        });
+
+        th.addEventListener('drop', (e) => {
+          e.preventDefault();
+          th.classList.remove('drag-over');
+          const targetIdx = Number(th.dataset.colIndex);
+          if(dragSrcIdx === null || dragSrcIdx === targetIdx){ return; }
+          this._reorderColumns(dragSrcIdx, targetIdx);
+          this._saveColumnOrder();
+          dragSrcIdx = null;
+        });
+      });
+
+      // Apply saved order on load
+      const savedOrder = this._loadColumnOrder();
+      if(savedOrder && savedOrder.length){
+        this._applyColumnOrder(savedOrder);
+      }
+    }
+
+    _reorderColumns(fromIdx, toIdx){
+      const thead = this.table.querySelector('thead tr');
+      const ths = Array.from(thead.querySelectorAll('th'));
+      const fromPos = ths.findIndex(th => Number(th.dataset.colIndex) === fromIdx);
+      const toPos = ths.findIndex(th => Number(th.dataset.colIndex) === toIdx);
+      if(fromPos < 0 || toPos < 0){ return; }
+
+      // Reorder headers
+      const movedTh = ths[fromPos];
+      thead.removeChild(movedTh);
+      const targetTh = thead.querySelectorAll('th')[toPos > fromPos ? toPos : toPos];
+      if(toPos >= ths.length - 1 && toPos > fromPos){
+        thead.appendChild(movedTh);
+      } else {
+        thead.insertBefore(movedTh, targetTh);
+      }
+
+      // Reorder body cells in each row
+      Array.from(this.table.querySelectorAll('tbody tr')).forEach(tr => {
+        const tds = Array.from(tr.querySelectorAll('td'));
+        const movedTd = tds[fromPos];
+        if(!movedTd){ return; }
+        tr.removeChild(movedTd);
+        const targetTd = tr.querySelectorAll('td')[toPos > fromPos ? toPos : toPos];
+        if(toPos >= tds.length - 1 && toPos > fromPos){
+          tr.appendChild(movedTd);
+        } else {
+          tr.insertBefore(movedTd, targetTd);
+        }
+      });
+
+      // Update sort indices to match new visual order
+      this._updateSortIndices();
+    }
+
+    _applyColumnOrder(order){
+      const thead = this.table.querySelector('thead tr');
+      const currentThs = Array.from(thead.querySelectorAll('th'));
+      const thMap = {};
+      currentThs.forEach(th => { thMap[Number(th.dataset.colIndex)] = th; });
+
+      // Reorder headers
+      order.forEach(colIdx => {
+        const th = thMap[colIdx];
+        if(th){ thead.appendChild(th); }
+      });
+      // Append any remaining columns not in saved order
+      currentThs.forEach(th => {
+        if(!order.includes(Number(th.dataset.colIndex))){
+          thead.appendChild(th);
+        }
+      });
+
+      // Reorder body cells
+      Array.from(this.table.querySelectorAll('tbody tr')).forEach(tr => {
+        const tds = Array.from(tr.querySelectorAll('td'));
+        const tdMap = {};
+        tds.forEach(td => { tdMap[Number(td.dataset.colIndex)] = td; });
+        order.forEach(colIdx => {
+          const td = tdMap[colIdx];
+          if(td){ tr.appendChild(td); }
+        });
+        tds.forEach(td => {
+          if(!order.includes(Number(td.dataset.colIndex))){
+            tr.appendChild(td);
+          }
+        });
+      });
+
+      this._updateSortIndices();
+    }
+
+    _updateSortIndices(){
+      const ths = Array.from(this.table.querySelectorAll('thead th'));
+      ths.forEach((th, visualIdx) => {
+        const btn = th.querySelector('.table-sort');
+        if(btn){ btn.dataset.sortIndex = visualIdx; }
+      });
+      this.sortButtons = Array.from(this.card.querySelectorAll('.table-sort'));
+    }
+
+    _loadColumnOrder(){
+      try {
+        return JSON.parse(localStorage.getItem(this._storageKey + '_order')) || null;
+      } catch(e){ return null; }
+    }
+
+    _saveColumnOrder(){
+      const order = Array.from(this.table.querySelectorAll('thead th[data-col-index]'))
+        .map(th => Number(th.dataset.colIndex));
+      try {
+        localStorage.setItem(this._storageKey + '_order', JSON.stringify(order));
+      } catch(e){}
+    }
+
+    /* ── Column Resize ── */
+    _attachColumnResize(){
+      if(!this.table){ return; }
+      const headers = Array.from(this.table.querySelectorAll('thead th[data-col-index]'));
+      if(!headers.length){ return; }
+
+      // Set table to fixed layout so widths are respected
+      this.table.style.tableLayout = 'fixed';
+
+      // Set initial widths from current rendered sizes before switching to fixed
+      headers.forEach(th => {
+        if(!th.style.width){
+          th.style.width = th.offsetWidth + 'px';
+        }
+      });
+
+      // Add resize handles
+      headers.forEach(th => {
+        const handle = document.createElement('span');
+        handle.className = 'col-resize-handle';
+        th.appendChild(handle);
+
+        let startX, startW;
+
+        const onMouseMove = (e) => {
+          const diff = e.clientX - startX;
+          const newW = Math.max(40, startW + diff);
+          th.style.width = newW + 'px';
+        };
+
+        const onMouseUp = () => {
+          document.removeEventListener('mousemove', onMouseMove);
+          document.removeEventListener('mouseup', onMouseUp);
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+          this._saveColumnWidths();
+        };
+
+        handle.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          startX = e.clientX;
+          startW = th.offsetWidth;
+          document.body.style.cursor = 'col-resize';
+          document.body.style.userSelect = 'none';
+          document.addEventListener('mousemove', onMouseMove);
+          document.addEventListener('mouseup', onMouseUp);
+        });
+      });
+
+      // Apply saved widths
+      const saved = this._loadColumnWidths();
+      if(saved){
+        headers.forEach(th => {
+          const idx = Number(th.dataset.colIndex);
+          if(saved[idx] !== undefined){
+            th.style.width = saved[idx] + 'px';
+          }
+        });
+      }
+    }
+
+    _saveColumnWidths(){
+      const widths = {};
+      this.table.querySelectorAll('thead th[data-col-index]').forEach(th => {
+        widths[Number(th.dataset.colIndex)] = th.offsetWidth;
+      });
+      try {
+        localStorage.setItem(this._storageKey + '_widths', JSON.stringify(widths));
+      } catch(e){}
+    }
+
+    _loadColumnWidths(){
+      try {
+        return JSON.parse(localStorage.getItem(this._storageKey + '_widths')) || null;
+      } catch(e){ return null; }
+    }
+
   }
 
   function initDrillTables(){

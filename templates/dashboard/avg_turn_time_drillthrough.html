@@ -1,80 +1,301 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
 
-{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
+{% block drillthrough_title %}AVG Turn Time{% endblock %}
+{% block drill_page_title %}Average Turn Time{% endblock %}
+{% block drill_subtitle %}{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if portfolio_unit_count %}{{ portfolio_unit_count }} Units{% else %}--{% endif %}{% endblock %}
+
+{% block extra_drillthrough_styles %}
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* 5-column metric grid */
+.metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
+
+/* Metric cards — border-top accent per card */
+.metric-card {
+  border-top: 3px solid var(--mc-accent, #273B56) !important;
+  border-left: none !important;
+}
+.metric-card:hover {
+  background: color-mix(in srgb, var(--mc-accent, #273B56) 8%, #fff) !important;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--mc-accent, #273B56) 18%, transparent) !important;
+}
+.metric-card .kpi-card-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  width: 100%; margin-bottom: 12px;
+}
+.metric-card span {
+  font-size: 11px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
+}
+.metric-card strong {
+  font-size: 28px; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
+}
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Icon box — matches overview/move-out style */
+.kpi-icon-plain {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: color-mix(in srgb, var(--mc-accent, #273B56) 12%, #fff);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--mc-accent, #273B56); flex-shrink: 0; position: relative; cursor: help;
+}
+.kpi-icon-plain::after {
+  content: attr(data-tip);
+  position: absolute; bottom: calc(100% + 10px); right: 0;
+  background: #1E293B; color: #FDFCFA;
+  font-size: 12px; font-weight: 400; line-height: 1.55;
+  padding: 9px 13px; border-radius: 7px; width: 230px;
+  white-space: normal; text-align: left;
+  box-shadow: 0 4px 12px rgba(0,0,0,.2);
+  pointer-events: none; opacity: 0; transition: opacity .15s ease; z-index: 500;
+  letter-spacing: 0; text-transform: none; font-family: 'DM Sans', system-ui, sans-serif;
+}
+.kpi-icon-plain::before {
+  content: ''; position: absolute; bottom: calc(100% + 4px); right: 6px;
+  border: 6px solid transparent; border-top-color: #1E293B;
+  pointer-events: none; opacity: 0; transition: opacity .15s ease; z-index: 500;
+}
+.kpi-icon-plain:hover::after, .kpi-icon-plain:hover::before { opacity: 1; }
+
+/* Charts */
+.att-charts-section { display: flex; flex-direction: column; gap: 16px; }
+section.charts-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+}
+section.charts-grid .chart-card {
+  display: flex !important; flex-direction: column !important;
+  align-items: stretch !important; justify-content: flex-start !important;
+  height: 330px; padding: 24px !important;
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+}
+.chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
+.chart-canvas-wrap canvas { width: 100% !important; height: 100% !important; display: block; }
+.chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
+.chart-card-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0; }
+.chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
+
+/* Property snapshot button */
+.att-icon-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.att-prop-btn {
+  background: none; border: 1px solid #D1D5DB; border-radius: 5px;
+  padding: 3px 5px; cursor: pointer; color: #94A3B8; line-height: 1; transition: all .2s;
+}
+.att-prop-btn:hover { color: #273B56; border-color: #273B56; background: #f0fdfa; }
+
+/* ── Property snapshot modal ── */
+#att-snap-modal {
+  display:none; position:fixed; inset:0; z-index:2000;
+  background:rgba(15,23,42,.45); align-items:center; justify-content:center;
+}
+#att-snap-modal.open { display:flex; }
+.att-snap-box {
+  background:#fff; border-radius:14px; width:440px; max-height:82vh;
+  box-shadow:0 20px 60px rgba(0,0,0,.28); display:flex; flex-direction:column; overflow:hidden;
+}
+.att-snap-hdr {
+  padding:18px 22px 14px; border-bottom:1px solid #ECEAE5;
+  display:flex; align-items:center; justify-content:space-between;
+}
+.att-snap-hdr h3 { margin:0; font-size:16px; font-weight:700; color:#1D1B18; }
+.att-snap-close {
+  background:none; border:none; font-size:22px; cursor:pointer; color:#94A3B8;
+  line-height:1; padding:0 2px;
+}
+.att-snap-close:hover { color:#1D1B18; }
+.att-snap-toolbar {
+  padding:10px 22px; display:flex; gap:8px; align-items:center; border-bottom:1px solid #F1F5F9;
+}
+.att-snap-search {
+  flex:1; padding:7px 12px; border:1px solid #ECEAE5; border-radius:8px;
+  font-size:13px; outline:none; font-family:inherit;
+}
+.att-snap-search:focus { border-color:#273B56; }
+.att-snap-sort {
+  padding:7px 10px; border:1px solid #ECEAE5; border-radius:8px;
+  font-size:12px; cursor:pointer; background:#FDFCFA; font-family:inherit;
+}
+.att-snap-list { overflow-y:auto; padding:6px 0; flex:1; }
+.att-snap-row {
+  display:flex; justify-content:space-between; align-items:center;
+  padding:9px 22px; font-size:13px; border-bottom:1px solid #FDFCFA; gap:12px;
+}
+.att-snap-row:hover { background:#FDFCFA; }
+.att-snap-row.top3 { background:#f0fdfa; }
+.att-snap-row .prop-name {
+  flex:1; color:#334155; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.att-snap-row .prop-val { font-weight:600; color:#1D1B18; white-space:nowrap; }
+{% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
-  <span>Apartment Homes</span>
-  <strong>{{ metrics.apartment_homes|floatformat:0|intcomma|default:'0' }}</strong>
-  <small>Total Units</small>
-</article>
-<article class="metric-card">
-  <span>Total Turns</span>
+<article class="metric-card" style="--mc-accent:#273B56">
+  <div class="kpi-card-top">
+    <span>Total Turns</span>
+    <div class="att-icon-col">
+      <div class="kpi-icon-plain" data-tip="Total number of unit turnovers completed within the selected date range.">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+      </div>
+      <button class="att-prop-btn" onclick="openAttSnapshot('total_turns')" title="View by property">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
+    </div>
+  </div>
   <strong>{{ metrics.total_turns|floatformat:0|intcomma|default:'0' }}</strong>
-  <small>Unit turnovers</small>
+  {% if metrics.yoy.total_turns %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge" style="color:#6D6A63;">
+      {% if metrics.yoy.total_turns.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_turns.pct }}% YoY
+    </div>
+    {% if metrics.yoy.total_turns.curr and metrics.yoy.total_turns.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_turns.curr }} · Prior: {{ metrics.yoy.total_turns.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
 </article>
-<article class="metric-card">
-  <span>Average Turn Days</span>
-  <strong>{{ metrics.avg_turn_days|floatformat:2|default:'0.00' }}</strong>
-  <small>Days to turn unit</small>
+
+<article class="metric-card" style="--mc-accent:{% if metrics.avg_turn_days > 14 %}#D44040{% elif metrics.avg_turn_days > 10 %}#D47820{% else %}#22915A{% endif %}">
+  <div class="kpi-card-top">
+    <span>Average Turn Days</span>
+    <div class="att-icon-col">
+      <div class="kpi-icon-plain" data-tip="The average number of days from move-out to unit readiness. Lower values indicate faster turnovers.">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+      <button class="att-prop-btn" onclick="openAttSnapshot('avg_turn_days')" title="View by property">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.avg_turn_days|floatformat:1|default:'0.0' }}</strong>
+  {% if metrics.yoy.avg_turn_days %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.avg_turn_days.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.avg_turn_days.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_turn_days.pct }}% YoY
+    </div>
+    {% if metrics.yoy.avg_turn_days.curr and metrics.yoy.avg_turn_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_turn_days.curr }} days · Prior: {{ metrics.yoy.avg_turn_days.prior }} days</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
 </article>
-<article class="metric-card">
-  <span>&lt; 7 Turn Days</span>
-  <strong>{{ metrics.percent_under_7_days|floatformat:2|default:'0.00' }}%</strong>
-  <small>Fast turnovers</small>
+
+<article class="metric-card" style="--mc-accent:#22915A">
+  <div class="kpi-card-top">
+    <span>&lt; 7 Days</span>
+    <div class="att-icon-col">
+      <div class="kpi-icon-plain" data-tip="Percentage of turns completed in 7 days or fewer, indicating fast unit turnaround performance.">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <button class="att-prop-btn" onclick="openAttSnapshot('pct_under_7')" title="View by property">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>{{ metrics.percent_under_7_days|floatformat:1|default:'0.0' }}%</strong>
+  {% if metrics.yoy.percent_under_7_days %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.percent_under_7_days.up %}yoy-up{% else %}yoy-down{% endif %}">
+      {% if metrics.yoy.percent_under_7_days.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.percent_under_7_days.pct }}% YoY
+    </div>
+    {% if metrics.yoy.percent_under_7_days.curr and metrics.yoy.percent_under_7_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.percent_under_7_days.curr }} · Prior: {{ metrics.yoy.percent_under_7_days.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
 </article>
-<article class="metric-card">
-  <span>Total Expenses</span>
+
+<article class="metric-card" style="--mc-accent:#2E86C1">
+  <div class="kpi-card-top">
+    <span>Total Expenses</span>
+    <div class="att-icon-col">
+      <div class="kpi-icon-plain" data-tip="Total dollar amount of turn-related expenses (standard, CapEx, and rehab) across all turns in the selected period.">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+      <button class="att-prop-btn" onclick="openAttSnapshot('total_expenses')" title="View by property">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
+    </div>
+  </div>
   <strong>${{ metrics.total_expenses|floatformat:0|intcomma|default:'0' }}</strong>
-  <small>Turn-related costs</small>
+  {% if metrics.yoy.total_expenses %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.total_expenses.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.total_expenses.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.total_expenses.pct }}% YoY
+    </div>
+    {% if metrics.yoy.total_expenses.curr and metrics.yoy.total_expenses.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_expenses.curr }} · Prior: {{ metrics.yoy.total_expenses.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
 </article>
-<article class="metric-card">
-  <span>Avg Turn Cost</span>
+
+<article class="metric-card" style="--mc-accent:#6D28D9">
+  <div class="kpi-card-top">
+    <span>Avg Turn Cost</span>
+    <div class="att-icon-col">
+      <div class="kpi-icon-plain" data-tip="Average cost per unit turn, calculated as total expenses divided by total turns.">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+      </div>
+      <button class="att-prop-btn" onclick="openAttSnapshot('avg_turn_cost')" title="View by property">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </button>
+    </div>
+  </div>
   <strong>${{ metrics.avg_turn_cost|floatformat:0|intcomma|default:'0' }}</strong>
-  <small>Cost per turn</small>
+  {% if metrics.yoy.avg_turn_cost %}
+  <div class="yoy-tip-wrap">
+    <div class="yoy-badge {% if metrics.yoy.avg_turn_cost.up %}yoy-down{% else %}yoy-up{% endif %}">
+      {% if metrics.yoy.avg_turn_cost.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.avg_turn_cost.pct }}% YoY
+    </div>
+    {% if metrics.yoy.avg_turn_cost.curr and metrics.yoy.avg_turn_cost.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_turn_cost.curr }} · Prior: {{ metrics.yoy.avg_turn_cost.prior }}</div>{% endif %}
+  </div>
+  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
+  {% endif %}
 </article>
 {% endblock %}
 
 {% block charts_section %}
 {% if chart_has_data %}
-<section class="charts-grid">
-  <article class="chart-card">
-    <h3>Turn Costs</h3>
-    <div class="chart-container">
-      <canvas id="turnCostChart"></canvas>
-    </div>
-  </article>
-  <article class="chart-card">
-    <h3>Percentage of Turns Completed in <=7 Days</h3>
-    <div class="chart-container">
-      <canvas id="turnCompletionChart"></canvas>
-    </div>
-  </article>
-</section>
+<div class="att-charts-section">
+  <section class="charts-grid">
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Turn Costs</div>
+          <div class="chart-card-sub">Standard · CapEx · Rehab expenses over time</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="turnCostChart"></canvas>
+      </div>
+    </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Turns Completed in &le;7 Days</div>
+          <div class="chart-card-sub">% of turns hitting the fast-turn threshold</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="turnCompletionChart"></canvas>
+      </div>
+    </article>
+  </section>
+</div>
 {% endif %}
 {% endblock %}
 
 {% block criteria_date_filters %}
-<!-- Date Range Filters -->
-<div class="criteria-date-filters">
-    <div class="date-filter-box">
-        <label><strong>Date Range (Previous Lease Move Out):</strong></label>
-        <div class="date-inputs">
-            <div class="date-input-group">
-                <label for="start_date">From:</label>
-                <input type="date" id="start_date" name="start_date" value="{{ filters.start_date }}" form="drillthroughFilterForm">
-            </div>
-            <div class="date-input-group">
-                <label for="end_date">To:</label>
-                <input type="date" id="end_date" name="end_date" value="{{ filters.end_date }}" form="drillthroughFilterForm">
-            </div>
-        </div>
-    </div>
+<div class="pane-date-section">
+  <div class="pane-section-label">Date Range (Previous Lease Move Out)</div>
+  <div class="pane-date-inputs">
+    <input type="date" id="start_date" name="start_date" value="{{ filters.start_date }}" form="drillthroughFilterForm">
+    <div class="pane-date-sep">to</div>
+    <input type="date" id="end_date" name="end_date" value="{{ filters.end_date }}" form="drillthroughFilterForm">
+  </div>
 </div>
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
 {% if chart_has_data %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
@@ -321,4 +542,114 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 {% endif %}
+
+<!-- Property Snapshot Modal -->
+<div id="att-snap-modal" onclick="if(event.target===this)closeAttSnapshot()">
+  <div class="att-snap-box">
+    <div class="att-snap-hdr">
+      <h3 id="att-snap-title">Properties</h3>
+      <button class="att-snap-close" onclick="closeAttSnapshot()">&times;</button>
+    </div>
+    <div class="att-snap-toolbar">
+      <input class="att-snap-search" type="text" placeholder="Search properties…" oninput="filterAttSnapshot(this.value)">
+      <select class="att-snap-sort" onchange="sortAttSnapshot(this.value)">
+        <option value="value_desc">Value ↓</option>
+        <option value="value_asc">Value ↑</option>
+        <option value="name_asc">Name A-Z</option>
+        <option value="name_desc">Name Z-A</option>
+      </select>
+    </div>
+    <div class="att-snap-list" id="att-snap-list"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var _snapData = [];
+  try { _snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  var _activeMetric = '';
+  var _sortMode = 'value_desc';
+  var _searchTerm = '';
+
+  var _titles = {
+    total_turns:    'Total Turns by Property',
+    avg_turn_days:  'Avg Turn Days by Property',
+    pct_under_7:    '< 7 Turn Days % by Property',
+    total_expenses: 'Total Expenses by Property',
+    avg_turn_cost:  'Avg Turn Cost by Property'
+  };
+
+  function _getVal(item, metric) {
+    if (metric === 'total_turns')    return item.total_turns || 0;
+    if (metric === 'avg_turn_days')  return item.avg_turn_days || 0;
+    if (metric === 'pct_under_7')    return item.pct_under_7 || 0;
+    if (metric === 'total_expenses') return item.total_expenses || 0;
+    if (metric === 'avg_turn_cost')  return item.avg_turn_cost || 0;
+    return 0;
+  }
+
+  function _fmtVal(v, metric) {
+    if (metric === 'total_turns')    return v.toLocaleString();
+    if (metric === 'avg_turn_days')  return v.toFixed(2);
+    if (metric === 'pct_under_7')    return v.toFixed(2) + '%';
+    if (metric === 'total_expenses') return '$' + v.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0});
+    if (metric === 'avg_turn_cost')  return '$' + v.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0});
+    return String(v);
+  }
+
+  function _render() {
+    var items = _snapData.map(function(d){ return {name: d.name, val: _getVal(d, _activeMetric)}; });
+    if (_searchTerm) {
+      var q = _searchTerm.toLowerCase();
+      items = items.filter(function(d){ return d.name.toLowerCase().indexOf(q) !== -1; });
+    }
+    if (_sortMode === 'value_desc')    items.sort(function(a,b){ return b.val - a.val; });
+    else if (_sortMode === 'value_asc') items.sort(function(a,b){ return a.val - b.val; });
+    else if (_sortMode === 'name_asc')  items.sort(function(a,b){ return a.name.localeCompare(b.name); });
+    else if (_sortMode === 'name_desc') items.sort(function(a,b){ return b.name.localeCompare(a.name); });
+
+    // Top 3 by value (descending)
+    var sorted = items.slice().sort(function(a,b){ return b.val - a.val; });
+    var top3 = {};
+    for (var i = 0; i < Math.min(3, sorted.length); i++) top3[sorted[i].name] = true;
+
+    var html = '';
+    for (var j = 0; j < items.length; j++) {
+      var cls = top3[items[j].name] ? ' top3' : '';
+      html += '<div class="att-snap-row' + cls + '">'
+            + '<span class="prop-name">' + items[j].name + '</span>'
+            + '<span class="prop-val">' + _fmtVal(items[j].val, _activeMetric) + '</span>'
+            + '</div>';
+    }
+    document.getElementById('att-snap-list').innerHTML = html;
+  }
+
+  window.openAttSnapshot = function(metric) {
+    _activeMetric = metric;
+    _searchTerm = '';
+    _sortMode = 'value_desc';
+    document.getElementById('att-snap-title').textContent = _titles[metric] || 'Properties';
+    var search = document.querySelector('#att-snap-modal .att-snap-search');
+    if (search) search.value = '';
+    var sort = document.querySelector('#att-snap-modal .att-snap-sort');
+    if (sort) sort.value = 'value_desc';
+    _render();
+    document.getElementById('att-snap-modal').classList.add('open');
+  };
+
+  window.closeAttSnapshot = function() {
+    document.getElementById('att-snap-modal').classList.remove('open');
+  };
+
+  window.filterAttSnapshot = function(val) {
+    _searchTerm = val;
+    _render();
+  };
+
+  window.sortAttSnapshot = function(mode) {
+    _sortMode = mode;
+    _render();
+  };
+})();
+</script>
 {% endblock %}

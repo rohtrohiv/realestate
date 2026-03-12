@@ -6,11 +6,185 @@ import calendar
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import IntegerField, Max, Avg, Q, Sum, F, OuterRef, Subquery
+from django.db.models import IntegerField, Max, Avg, Q, Sum, F, OuterRef, Subquery, FloatField
+from django.db.models.functions import Cast
 from django.db.models.functions import ExtractYear, ExtractMonth
 from django.db import connection
 
 from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly, OlympusLeaseMoveoutReasonsTrendMonthly
+
+_DRILL_VIEW = 'web_ai.total_unit_occupancy_drill_through'
+
+# Module-level cache for the column introspection result so information_schema
+# is only queried once per process lifetime instead of on every request.
+_DRILL_VIEW_COLUMNS_CACHE: list | None = None
+_DRILL_VIEW_TYPE_COL_CACHE: str | None = None
+
+
+def _get_drill_view_columns():
+    """Return (columns, type_col) for the drill-through view, cached after first call."""
+    global _DRILL_VIEW_COLUMNS_CACHE, _DRILL_VIEW_TYPE_COL_CACHE
+    if _DRILL_VIEW_COLUMNS_CACHE is not None:
+        return _DRILL_VIEW_COLUMNS_CACHE, _DRILL_VIEW_TYPE_COL_CACHE
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+            ['web_ai', 'total_unit_occupancy_drill_through'],
+        )
+        columns = [r[0] for r in cur.fetchall()]
+    type_col = None
+    for candidate in ['type', 'unit_type', 'Unit Type', 'Vacant Status']:
+        for c in columns:
+            if c and c.lower() == candidate.lower():
+                type_col = c
+                break
+        if type_col:
+            break
+    _DRILL_VIEW_COLUMNS_CACHE = columns
+    _DRILL_VIEW_TYPE_COL_CACHE = type_col
+    return columns, type_col
+
+
+def _compute_live_occupancy(selected_community=None, selected_investor=None,
+                            selected_regional_manager=None,
+                            allowed_property_numbers=None, allowed_property_names=None):
+    """Calculate occupancy from the unit-level materialized view.
+
+    Uses the same methodology as the exposure drill-through page:
+    nonoccupiable = rows where type IS NOT NULL AND type NOT IN ('NTV Leased','NTV Not Leased')
+    occupancy = (total_units - nonoccupiable) / total_units * 100
+
+    Returns the occupancy percentage as a float, or None on failure.
+    """
+    columns, type_col = _get_drill_view_columns()
+
+    if not columns:
+        return None
+
+    if not type_col:
+        return None
+
+    # Build filter clauses
+    clauses = []
+    params = []
+
+    # RLS: restrict to allowed properties
+    if allowed_property_numbers is not None:
+        prop_col = next((c for c in columns if c and 'property' in c.lower() and 'number' in c.lower()), None)
+        community_col = next((c for c in columns if c and c.lower() == 'community'), None)
+        if prop_col and allowed_property_numbers:
+            phs = ','.join(['%s'] * len(allowed_property_numbers))
+            clauses.append(f'TRIM("{prop_col}"::text) IN ({phs})')
+            params.extend(str(n) for n in allowed_property_numbers)
+        elif community_col and allowed_property_numbers:
+            parts = []
+            for n in allowed_property_numbers:
+                parts.append(f'TRIM("{community_col}"::text) ILIKE %s')
+                params.append(f'{n}-%')
+            clauses.append('(' + ' OR '.join(parts) + ')')
+        elif allowed_property_numbers:
+            return None  # Cannot apply RLS
+
+    # Community filter
+    if selected_community:
+        comm_col = next((c for c in columns if c and c.lower() == 'community'), None)
+        if not comm_col:
+            comm_col = next((c for c in columns if c and 'property' in c.lower() and 'name' in c.lower()), None)
+        if comm_col:
+            phs = ','.join(['%s'] * len(selected_community))
+            clauses.append(f'TRIM("{comm_col}"::text) IN ({phs})')
+            params.extend(selected_community)
+
+    # Investor filter
+    if selected_investor:
+        inv_col = next((c for c in columns if c and c.lower() == 'investor'), None)
+        if inv_col:
+            phs = ','.join(['%s'] * len(selected_investor))
+            clauses.append(f'TRIM("{inv_col}"::text) IN ({phs})')
+            params.extend(selected_investor)
+
+    # Regional manager filter
+    if selected_regional_manager:
+        rm_col = next((c for c in columns if c and 'regional' in c.lower() and 'manager' in c.lower()), None)
+        if rm_col:
+            phs = ','.join(['%s'] * len(selected_regional_manager))
+            clauses.append(f'TRIM("{rm_col}"::text) IN ({phs})')
+            params.extend(selected_regional_manager)
+
+    # Exclude rows with null/empty property_name (matches exposure drill-through)
+    prop_name_col = next((c for c in columns if c and 'property' in c.lower() and 'name' in c.lower()), None)
+    prop_name_filter = ''
+    if prop_name_col:
+        prop_name_filter = f'"{prop_name_col}" IS NOT NULL AND TRIM("{prop_name_col}"::text) <> \'\''
+
+    where = ''
+    all_clauses = list(clauses)
+    if prop_name_filter:
+        all_clauses.append(prop_name_filter)
+    if all_clauses:
+        where = ' WHERE ' + ' AND '.join(all_clauses)
+
+    # Total units
+    with connection.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) FROM {_DRILL_VIEW}{where}", params)
+        live_total = cur.fetchone()[0] or 0
+
+    if not live_total:
+        return None
+
+    # Nonoccupiable units
+    type_ident = f'"{type_col}"'
+    nonocc_sql = (
+        f"SELECT COUNT(*) FROM {_DRILL_VIEW} "
+        f"WHERE {type_ident} IS NOT NULL "
+        f"AND {type_ident}::text NOT IN ('NTV Leased', 'NTV Not Leased')"
+    )
+    if prop_name_filter:
+        nonocc_sql += ' AND ' + prop_name_filter
+    if clauses:
+        nonocc_sql += ' AND ' + ' AND '.join(clauses)
+
+    with connection.cursor() as cur:
+        cur.execute(nonocc_sql, params)
+        nonoccupiable = cur.fetchone()[0] or 0
+
+    return round(((live_total - nonoccupiable) / live_total) * 100.0, 2)
+
+
+def _parse_month_start(pm: str):
+    if not pm:
+        return None
+    m = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm.strip())
+    if not m:
+        return None
+    mon_abbr, yr = m.groups()
+    try:
+        mon_num = datetime.strptime(mon_abbr, "%b").month
+        return date(int(yr), mon_num, 1)
+    except Exception:
+        return None
+
+
+def _add_months(d: date, months: int) -> date:
+    y = d.year + (d.month - 1 + months) // 12
+    m = (d.month - 1 + months) % 12 + 1
+    return date(y, m, 1)
+
+def _rls_hash(allowed_property_numbers, allowed_property_names) -> str:
+    """Return a short MD5 digest of the RLS restriction.
+
+    Keeps cache keys well under the 250-char memcached/Redis limit regardless
+    of how many property numbers or names the user can access.
+    Shared by DashboardService and DashboardPageService.
+    """
+    import hashlib
+    raw = (
+        ','.join(str(n) for n in (allowed_property_numbers or []))
+        or ','.join(allowed_property_names or [])
+        or 'all'
+    )
+    return hashlib.md5(raw.encode()).hexdigest()
 
 
 class DashboardService:
@@ -47,7 +221,17 @@ class DashboardService:
         """Return structured periods dict used by the UI: {year: {months: [...], quarters: {...}}}
 
         This encapsulates the DB query that extracts distinct year/month pairs.
+        Result is cached in Django's cache backend for 1 hour (periods change only
+        when new data is loaded, at most once per day).
         """
+        # Build a cache key scoped to the property-access restriction.
+        # Hash the property list so the key stays under 250 chars regardless
+        # of how many properties the user can access.
+        cache_key = f'dashboard_periods_v1_{self._rls_hash()}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         periods = {}
         base_qs = OlympusLeaseTrendAnalysis.objects.all()
         base_qs = self._filter_queryset(base_qs)
@@ -80,6 +264,8 @@ class DashboardService:
                 "months": sorted(periods[year]["months"], key=lambda m: datetime.strptime(m, "%b")),
                 "quarters": {q: sorted(periods[year]["quarters"][q], key=lambda m: datetime.strptime(m, "%b")) for q in sorted(periods[year]["quarters"].keys())}
             }
+
+        cache.set(cache_key, sorted_periods, timeout=3600)  # 1 hour
         return sorted_periods
 
     def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
@@ -93,6 +279,9 @@ class DashboardService:
                 return queryset.none()
             return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
         return queryset
+
+    def _rls_hash(self) -> str:
+        return _rls_hash(self.allowed_property_numbers, self.allowed_property_names)
 
     def _get_previous_month_period(self, sorted_periods):
         """Calculate the previous month's period string from available data.
@@ -474,10 +663,30 @@ class DashboardService:
             'total_properties': total_properties,
             'total_units': total_units,
             'occupied_units': occupied_units,
-            'avg_occupancy': f"{avg_occupancy:.2f}%",
+            'avg_occupancy': f"{avg_occupancy:.1f}%",
             # legacy template key expected by _kpi_cards.html
-            'occupancy': f"{avg_occupancy:.2f}%",
+            'occupancy': f"{avg_occupancy:.1f}%",
+            'occupancy_raw': round(avg_occupancy, 1),
         }
+
+        # ── Override occupancy with live unit-level calculation ──────────────
+        # Match the exposure drill-through methodology: query the unit-level
+        # materialized view and count nonoccupiable units (status NOT IN
+        # ('NTV Leased', 'NTV Not Leased')).
+        try:
+            live_occ = _compute_live_occupancy(
+                selected_community=selected_community,
+                selected_investor=selected_investor,
+                selected_regional_manager=selected_regional_manager,
+                allowed_property_numbers=self.allowed_property_numbers,
+                allowed_property_names=self.allowed_property_names,
+            )
+            if live_occ is not None:
+                kpi['avg_occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy_raw'] = round(live_occ, 1)
+        except Exception as exc:
+            print('Live occupancy override failed, using snapshot value:', exc)
 
         # Capture the snapshot date used for KPI (latest snapshot within the selected period)
         kpi_snapshot_date = None
@@ -494,8 +703,7 @@ class DashboardService:
         # When multiple months are selected, show aggregated monthly data instead of snapshots
         if period_mode == 'month' and has_multiple_periods:
             # Build aggregated monthly data from period_qs (all days in selected months)
-            from django.db.models import Avg, Max
-            from django.db.models.functions import ExtractYear, ExtractMonth
+            # Note: Avg, Max, Sum, Q, F already imported at module level (line 9)
             import calendar as month_calendar
             
             # Group by property and month, then aggregate
@@ -617,7 +825,24 @@ class DashboardService:
                 mo_map = {r['property_number']: int(r['total_move_outs_sum'] or 0) for r in mo_agg}
             except Exception:
                 mo_map = {}
-            
+
+            # Build market_rent fallback map from unit-level drill-through view
+            market_rent_map = {}
+            try:
+                from dashboard.models import TotalUnitOccupancyDrillThrough
+                mr_agg = (
+                    TotalUnitOccupancyDrillThrough.objects
+                    .filter(market_rent__isnull=False)
+                    .values('property_name')
+                    .annotate(avg_market_rent=Avg(Cast('market_rent', FloatField())))
+                )
+                market_rent_map = {
+                    r['property_name']: round(float(r['avg_market_rent']))
+                    for r in mr_agg if r['avg_market_rent'] is not None and r['property_name']
+                }
+            except Exception:
+                market_rent_map = {}
+
             # Fetch delinquency data for the selected period
             delinq_map = {}
             exposure_map = {}
@@ -695,9 +920,10 @@ class DashboardService:
                 for r in kpi_agg:
                     prop_num = r['property_number']
                     # Convert decimal values to percentages (multiply by 100)
-                    if r['delinquency'] is not None:
+                    # Filter out extreme outliers: valid range is 0–1 (0%–100%)
+                    if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                         delinq_map[prop_num] = r['delinquency'] * 100
-                    if r['exposure'] is not None:
+                    if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
                         exposure_map[prop_num] = r['exposure'] * 100
                 
                 # Calculate average delinquency and exposure for KPI cards
@@ -747,7 +973,7 @@ class DashboardService:
                     'period_label': r.get('period_label'),
                     'occupancy_pct': (r.get('occupancy_pct') if r.get('occupancy_pct') is not None else r.get('percentage_occupacy')),
                     'effective_rent': _round_currency(r.get('effective_rent')),
-                    'market_rent': _round_currency(r.get('market_rent')),
+                    'market_rent': _round_currency(r.get('market_rent')) or market_rent_map.get(r.get('property_name')),
                     'total_move_ins': r.get('total_move_ins') or 0,
                     # prefer aggregated move-out totals from the moveout reasons table when available
                     'total_move_outs': (mo_map.get(r.get('property_number')) if mo_map.get(r.get('property_number')) is not None else (r.get('total_move_outs') or 0)),
@@ -760,21 +986,52 @@ class DashboardService:
                 } for r in prop_list
             ], key=lambda x: (x['property_name'] or '').lower())
         except Exception:
-            properties_full = []
+            properties_full = []            
 
         # --- Time series charts: chartRent and chartOccRev ---
         # Prepare rows for the selected period (period_qs already filtered to the period)
+        
+        chart_qs = qs
+
+        if period_mode == 'month':
+            period_months = []
+            if hasattr(self.params, 'getlist'):
+                period_months = [m for m in self.params.getlist('period_month') if m]
+            if not period_months and period_month:
+                period_months = [period_month]
+
+            parsed_months = [d for d in (_parse_month_start(m) for m in period_months) if d]
+            end_month = max(parsed_months) if parsed_months else _parse_month_start(period_month)
+
+            if end_month is None:
+                max_sd = qs.aggregate(max_date=Max('snapshotdate'))['max_date']
+                end_month = date(max_sd.year, max_sd.month, 1) if max_sd else date.today().replace(day=1)
+
+            start_month = _add_months(end_month, -11)
+            next_month = _add_months(end_month, 1)
+
+            chart_qs = qs.filter(
+                snapshotdate__gte=start_month,
+                snapshotdate__lt=next_month
+            )
+        else:
+            chart_qs = period_qs
+
         rows = list(
-            period_qs
+            chart_qs
             .order_by('snapshotdate', 'property_number')
             .values(
                 'property_number', 'property_name', 'snapshotdate',
-                'effective_rent', 'market_rent', 'occupied_units', 'percentage_occupacy', 'total_units', 'total_rental_income'
+                'effective_rent', 'market_rent', 'occupied_units',
+                'percentage_occupacy', 'total_units', 'total_rental_income'
             )
         )
 
         # Helper: build bucket key depending on mode
         buckets = {}  # bucket_key -> { prop_key -> (snap_date, row) }
+        # Pre-create 12 monthly buckets for month mode (ensures labels always render)
+        if period_mode == 'month':
+            buckets = { _add_months(start_month, i): {} for i in range(12) }
 
         # Determine if we should use weekly bucketing: only when exactly ONE month is selected
         selected_months_count = 0
@@ -785,7 +1042,8 @@ class DashboardService:
             if selected_months_count == 0 and period_month:
                 selected_months_count = 1
 
-        use_weekly_bucketing = (period_mode == 'month' and selected_months_count == 1)
+        #use_weekly_bucketing = (period_mode == 'month' and selected_months_count == 1)
+        use_weekly_bucketing = False
 
         if use_weekly_bucketing:
             # Bucket by week within the selected month: Week 1 = days 1-7, Week 2 = 8-14, etc.
@@ -875,7 +1133,7 @@ class DashboardService:
                 if isinstance(key, int):
                     labels.append(str(key))
                 else:
-                    labels.append(key.strftime('%b %Y'))
+                    labels.append(key.strftime('%b-%Y'))
             eff_vals = []
             mkt_vals = []
             occ_vals = []
@@ -952,8 +1210,30 @@ class DashboardService:
         chart_occrev = {
             'labels': labels,
             'datasets': [
-                {'type': 'bar', 'label': 'Occupancy %', 'yAxisID': 'yL', 'data': occ_series, 'backgroundColor': '#0E555A', 'borderColor': '#0E555A'},
-                {'label': 'Total Revenue (k$)', 'yAxisID': 'yR', 'data': rev_series, 'backgroundColor': '#C69A58'},
+                {
+                    'type': 'line',
+                    'label': 'Occupancy %',
+                    'yAxisID': 'yL',
+                    'data': occ_series,
+                    'borderColor': '#C69A58',
+                    'backgroundColor': 'transparent',
+                    'borderWidth': 2,
+                    'tension': 0.3,
+                    'pointRadius': 2,
+                    'fill': False
+                },
+                {
+                    'type': 'line',
+                    'label': ' Revenue ($k)',
+                    'yAxisID': 'yR',
+                    'data': rev_series,
+                    'borderColor': '#0E555A',
+                    'backgroundColor': 'transparent',
+                    'borderWidth': 2,
+                    'tension': 0.3,
+                    'pointRadius': 2,
+                    'fill': False
+                },
             ]
         }
 
@@ -1137,6 +1417,9 @@ class DashboardPageService:
             return queryset.filter(**{f"{name_field}__in": self.allowed_property_names})
         return queryset
 
+    def _rls_hash(self) -> str:
+        return _rls_hash(self.allowed_property_numbers, self.allowed_property_names)
+
     def _build_where(self):
         where = []
         params = []
@@ -1270,14 +1553,16 @@ class DashboardPageService:
             cur.execute(kpi_sql, params)
             row = cur.fetchone()
         if row:
+            _occ = round(float(row[3] or 0), 1)
             return {
                 'total_properties': int(row[0] or 0),
                 'total_units': int(row[1] or 0),
                 'occupied_units': int(row[2] or 0),
-                'avg_occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
-                'occupancy': f"{round(float(row[3] or 0), 2):.2f}%",
+                'avg_occupancy': f"{_occ:.1f}%",
+                'occupancy': f"{_occ:.1f}%",
+                'occupancy_raw': _occ,
             }
-        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.00%', 'occupancy': '0.00%'}
+        return {'total_properties': 0, 'total_units': 0, 'occupied_units': 0, 'avg_occupancy': '0.0%', 'occupancy': '0.0%', 'occupancy_raw': 0.0}
 
     def _get_snapshot_range(self, where_sql, params):
         range_sql = f"SELECT MIN(snapshot_date), MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis {where_sql};"
@@ -1601,7 +1886,76 @@ class DashboardPageService:
 
         return chart_rent, chart_occrev, chart_properties
 
+    def get_filter_options(self):
+        """Return only the investor/manager/community dropdown data and the
+        investor_properties / property_managers / investor_managers mappings.
+
+        This is a lightweight alternative to a full get_context() call and is
+        used by the view to build the unfiltered dropdown lists without running
+        the expensive KPI, chart, and occupancy queries a second time.
+
+        Result is cached per RLS identity for 30 minutes.
+        """
+        cache_key = f'dashboard_filter_options_v1_{self._rls_hash()}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        base_qs = OlympusLeaseTrendAnalysis.objects.all()
+        base_qs = self._filter_queryset(base_qs)
+        distinct_rows = list(
+            base_qs.values('investor', 'regional_area_manager', 'property_name').distinct()
+        )
+
+        prop_set, inv_set, mgr_set = set(), set(), set()
+        investor_properties: dict = {}
+        investor_managers: dict = {}
+        property_managers: dict = {}
+        for row in distinct_rows:
+            inv  = (row.get('investor') or '').strip()
+            rm   = (row.get('regional_area_manager') or '').strip()
+            prop = (row.get('property_name') or '').strip()
+            if prop: prop_set.add(prop)
+            if inv:  inv_set.add(inv)
+            if rm:   mgr_set.add(rm)
+            if inv:
+                investor_properties.setdefault(inv, set()).add(prop)
+                investor_managers.setdefault(inv, set()).add(rm)
+            if prop:
+                property_managers.setdefault(prop, set()).add(rm)
+
+        result = {
+            'properties':          sorted(p for p in prop_set if p),
+            'investors':           sorted(i for i in inv_set if i),
+            'managers':            sorted(m for m in mgr_set if m),
+            'investor_properties': {k: sorted(p for p in v if p) for k, v in investor_properties.items()},
+            'investor_managers':   {k: sorted(m for m in v) for k, v in investor_managers.items()},
+            'property_managers':   {k: sorted(m for m in v) for k, v in property_managers.items()},
+        }
+        cache.set(cache_key, result, timeout=1800)  # 30 minutes
+        return result
+
+    def _context_cache_key(self):
+        """Build a stable, short cache key from all params + RLS identity."""
+        import hashlib, json as _json
+        # Normalise params to a plain dict; handle both QueryDict and plain dict
+        if hasattr(self.params, 'lists'):
+            raw = {k: self.params.getlist(k) for k in self.params}
+        elif hasattr(self.params, 'items'):
+            raw = dict(self.params.items())
+        else:
+            raw = {}
+        payload = _json.dumps({'p': raw, 'rls': self._rls_hash()}, sort_keys=True, default=str)
+        digest = hashlib.md5(payload.encode()).hexdigest()
+        return f'dashboard_ctx_v1_{digest}'
+
     def get_context(self):
+        # --- cache check ---
+        _cache_key = self._context_cache_key()
+        _cached = cache.get(_cache_key)
+        if _cached is not None:
+            return _cached
+
         svc = DashboardService(
             self.params,
             allowed_property_numbers=self.allowed_property_numbers,
@@ -1619,7 +1973,9 @@ class DashboardPageService:
 
         use_sql_summary = (period_mode == 'year' and str(period_year).lower() == 'all')
         if not use_sql_summary:
-            return svc.get_context()
+            result = svc.get_context()
+            cache.set(_cache_key, result, timeout=300)  # 5 minutes
+            return result
 
         where_sql, params = self._build_where()
         rows = self._fetch_unique_properties_raw(where_sql, params)
@@ -1635,15 +1991,50 @@ class DashboardPageService:
 
         if yearly_rows:
             latest_year = yearly_rows[0]
+            _occ_val = latest_year.get('weighted_occupancy_pct') or 0
             kpi = {
                 'total_properties': int(latest_year.get('total_properties') or 0),
                 'total_units': int(latest_year.get('total_units_sum') or 0),
                 'occupied_units': int(latest_year.get('total_occupied_units') or 0),
-                'avg_occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
-                'occupancy': f"{(latest_year.get('weighted_occupancy_pct') or 0):.2f}%",
+                'avg_occupancy': f"{_occ_val:.1f}%",
+                'occupancy': f"{_occ_val:.1f}%",
+                'occupancy_raw': round(float(_occ_val), 1),
             }
         else:
             kpi = self._fetch_kpi(where_sql, params)
+
+        # ── Override occupancy with live unit-level calculation ──────────────
+        # Match the exposure drill-through methodology.
+        try:
+            sel_comm = self.params.getlist('community') if hasattr(self.params, 'getlist') else (
+                self.params.get('community', []) if isinstance(self.params.get('community', ''), list) else
+                [self.params.get('community', '')] if self.params.get('community', '') else []
+            )
+            sel_inv = self.params.getlist('investor') if hasattr(self.params, 'getlist') else (
+                self.params.get('investor', []) if isinstance(self.params.get('investor', ''), list) else
+                [self.params.get('investor', '')] if self.params.get('investor', '') else []
+            )
+            sel_mgr = self.params.getlist('regional_manager') if hasattr(self.params, 'getlist') else (
+                self.params.get('regional_manager', []) if isinstance(self.params.get('regional_manager', ''), list) else
+                [self.params.get('regional_manager', '')] if self.params.get('regional_manager', '') else []
+            )
+            sel_comm = [c for c in sel_comm if c]
+            sel_inv = [i for i in sel_inv if i]
+            sel_mgr = [m for m in sel_mgr if m]
+
+            live_occ = _compute_live_occupancy(
+                selected_community=sel_comm,
+                selected_investor=sel_inv,
+                selected_regional_manager=sel_mgr,
+                allowed_property_numbers=self.allowed_property_numbers,
+                allowed_property_names=self.allowed_property_names,
+            )
+            if live_occ is not None:
+                kpi['avg_occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy'] = f"{live_occ:.1f}%"
+                kpi['occupancy_raw'] = round(live_occ, 1)
+        except Exception as exc:
+            print('Live occupancy override failed (DashboardPageService), using snapshot value:', exc)
 
         prop_values = rows
         paginator = Paginator(prop_values, 10)
@@ -1718,7 +2109,7 @@ class DashboardPageService:
         else:
             chart_rent, chart_occrev, chart_properties = self._build_charts_from_rows(rows, period_mode, period_year, period_month)
 
-        return {
+        result = {
             'periods': sorted_periods,
             'period_mode': period_mode,
             'period_year': period_year,
@@ -1737,6 +2128,8 @@ class DashboardPageService:
             'chart_occrev': chart_occrev,
             'chart_properties': chart_properties,
         }
+        cache.set(_cache_key, result, timeout=300)  # 5 minutes
+        return result
 
 
 

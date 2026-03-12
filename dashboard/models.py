@@ -122,6 +122,24 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 		db_table = '"web_ai"."olympus_lease_kpis_trend_monthly"'
 
 
+class FactLeaseExpirationRenewal(models.Model):
+	"""Unmanaged model for analytics.fact_lease_expiration_renewal.
+
+	Lease expiration/renewal decisions used for the renewal conversion KPI.
+	Each row represents a lease with a decision (Renewed, Vacating, MTM, etc.).
+	"""
+	lease_exp_re_id = models.IntegerField(primary_key=True)
+	site_id_property_unit_number = models.CharField(max_length=255, blank=True, null=True)
+	decision = models.CharField(max_length=100, blank=True, null=True)
+	lease_end_date = models.DateField(blank=True, null=True)
+	import_type = models.CharField(max_length=50, blank=True, null=True)
+	insert_date = models.DateTimeField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"analytics"."fact_lease_expiration_renewal"'
+
+
 class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
 	"""Unmanaged mapping for the move-out reasons monthly table.
 
@@ -489,7 +507,6 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	"""Unmanaged materialized view for unit occupancy drill-through data."""
 	# Primary identifier columns
 	property_name = models.TextField(blank=True, null=True)
-	property_number = models.IntegerField(blank=True, null=True)
 	unit = models.TextField(blank=True, null=True)
 	unit_identifier = models.TextField(blank=True, null=True)
 	onesite_id = models.TextField(blank=True, null=True)
@@ -520,7 +537,7 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 	days_until_vacant = models.IntegerField(blank=True, null=True)
 	
 	# Financial
-	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='Market Rent')
 	lease_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	lease_term = models.IntegerField(blank=True, null=True)
@@ -931,3 +948,213 @@ class Demographics(models.Model):
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."demographics"'
+
+
+class RenewalTrackingOverride(models.Model):
+	"""User-editable override data for renewal tracking drillthrough rows.
+	Keyed by site_id_property_unit_number + lease_expiration."""
+	site_id_property_unit_number = models.CharField(max_length=50)
+	lease_expiration = models.DateField()
+	override_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	override_pct_increase = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+	contact_1 = models.TextField(blank=True, default='')
+	contact_2 = models.TextField(blank=True, default='')
+	contact_3 = models.TextField(blank=True, default='')
+	contact_4 = models.TextField(blank=True, default='')
+	actual_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	term_chosen = models.CharField(max_length=20, blank=True, default='')
+	concession = models.TextField(blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	renewal_decision = models.CharField(max_length=20, blank=True, default='')
+	agent_assigned = models.CharField(max_length=100, blank=True, default='')
+	updated_by = models.CharField(max_length=150, blank=True, default='')
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		db_table = 'renewal_tracking_override'
+		unique_together = ('site_id_property_unit_number', 'lease_expiration')
+
+
+class CriticalIncident(models.Model):
+	"""Stores incident reports from Leonardo (weekly Excel import).
+
+	Raw fields map 1:1 to the 25 columns in the incoming Leonardo report.
+	Computed fields replace the Excel formula columns (Z-AI) from the
+	master workbook's Data tab.
+	"""
+	# --- Raw fields from Leonardo (columns A-Y) ---
+	portfolio = models.CharField(max_length=200, blank=True, default='')
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	property_address = models.TextField(blank=True, default='')
+	incident_datetime = models.DateTimeField(null=True, blank=True)
+	reported_datetime = models.DateTimeField(null=True, blank=True)
+	critical_issue_type = models.CharField(max_length=100, blank=True, default='')
+	is_critical_user = models.CharField(max_length=10, blank=True, default='')
+	elevator_desc = models.TextField(blank=True, default='')
+	plumbing_desc = models.TextField(blank=True, default='')
+	roof_desc = models.TextField(blank=True, default='')
+	gates_desc = models.TextField(blank=True, default='')
+	pool_desc = models.TextField(blank=True, default='')
+	fire_desc = models.TextField(blank=True, default='')
+	safety_desc = models.TextField(blank=True, default='')
+	actions_taken = models.TextField(blank=True, default='')
+	next_steps_raw = models.TextField(blank=True, default='')
+	point_of_contact = models.CharField(max_length=200, blank=True, default='')
+	description = models.TextField(blank=True, default='')
+	other_services = models.TextField(blank=True, default='')
+	person_completing = models.CharField(max_length=200, blank=True, default='')
+	incident_status = models.CharField(max_length=100, blank=True, default='')
+	parts_arrival = models.CharField(max_length=100, blank=True, default='')
+	insurance_claim = models.CharField(max_length=10, blank=True, default='')
+	resolution_details = models.TextField(blank=True, default='')
+	date_resolved = models.DateField(null=True, blank=True)
+
+	# --- Computed fields (replace Excel formula columns Z-AI) ---
+	is_resolved = models.BooleanField(default=False)
+	state = models.CharField(max_length=2, blank=True, default='')
+	combined_details = models.TextField(blank=True, default='')
+	is_critical_final = models.BooleanField(default=False)
+
+	# --- Metadata ---
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'critical_incident'
+		ordering = ['-incident_datetime']
+		indexes = [
+			models.Index(fields=['state']),
+			models.Index(fields=['is_resolved']),
+			models.Index(fields=['is_critical_final']),
+			models.Index(fields=['incident_datetime']),
+			models.Index(fields=['property_name']),
+		]
+
+	def __str__(self):
+		return f"{self.property_name} - {self.incident_datetime}"
+
+	@property
+	def days_since_incident(self):
+		"""Always-fresh days count (replaces Excel TODAY()-date formula)."""
+		if self.incident_datetime:
+			from datetime import date
+			return (date.today() - self.incident_datetime.date()).days
+		return None
+
+
+class BudgetLineItem(models.Model):
+	"""
+	Flat budget data imported from quarterly CSV/Excel budget reports.
+	Each row = one account line item for one property for one month.
+	Covers 2019-2026+ with quarterly upsert updates.
+	"""
+	property_code = models.CharField(max_length=10, db_index=True)
+	property_name = models.CharField(max_length=200)
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
+	year = models.SmallIntegerField(db_index=True)
+	month = models.SmallIntegerField()  # 1-12
+	account_code = models.CharField(max_length=30)  # "4010", "5515.01", etc.
+	account_name = models.CharField(max_length=200)  # "Gross Potential Rent"
+	category = models.CharField(max_length=50)  # "Income" or "Expense"
+	subcategory = models.CharField(max_length=100)  # "Rental Income", "Payroll & Benefits", etc.
+	is_summary_line = models.BooleanField(default=False)  # True for "Total" / "Net" rows
+	amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+	# Import metadata
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'budget_line_item'
+		unique_together = ('property_code', 'year', 'month', 'account_code')
+		indexes = [
+			models.Index(fields=['year', 'month']),
+			models.Index(fields=['property_code', 'year']),
+			models.Index(fields=['category']),
+			models.Index(fields=['subcategory']),
+		]
+
+	def __str__(self):
+		return f"{self.property_name} {self.year}-{self.month:02d} {self.account_code}"
+
+
+class IncomeStatementActual(models.Model):
+	"""
+	Actual (not budget) income statement data from the trailing-12-month
+	P&L report. Per-property, updated daily.
+	"""
+	property_code = models.CharField(max_length=20, db_index=True)
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
+	year = models.SmallIntegerField(db_index=True)
+	month = models.SmallIntegerField()  # 1-12
+	is_mtd = models.BooleanField(default=False)  # True for the partial current-month column
+	account_code = models.CharField(max_length=30)
+	account_name = models.CharField(max_length=200)
+	category = models.CharField(max_length=50)
+	subcategory = models.CharField(max_length=100)
+	is_summary_line = models.BooleanField(default=False)
+	amount = models.DecimalField(max_digits=16, decimal_places=2)
+
+	# Import metadata
+	as_of_date = models.DateField(null=True, blank=True)  # "As Of" date from the report
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'income_statement_actual'
+		unique_together = ('property_code', 'year', 'month', 'account_code', 'is_mtd')
+		indexes = [
+			models.Index(fields=['property_code']),
+			models.Index(fields=['year', 'month']),
+			models.Index(fields=['category']),
+			models.Index(fields=['account_code']),
+		]
+
+	def __str__(self):
+		mtd = ' (MTD)' if self.is_mtd else ''
+		return f"Actual {self.property_code} {self.year}-{self.month:02d}{mtd} {self.account_code}"
+
+
+class IncomeStatementSummary(models.Model):
+	"""
+	Year-over-year income statement summary (2019–2025+) with YTD comparison.
+	Per-property data. One row per property per account per period.
+	Imported from the 'IS Summary w/ Period Comp' CSV. Updated as needed.
+	"""
+	PERIOD_TYPE_CHOICES = [
+		('annual', 'Full Year'),
+		('ytd', 'Year To Date'),
+		('prior_ytd', 'Prior Year To Date'),
+	]
+
+	property_code = models.CharField(max_length=20, db_index=True)
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
+	account_name = models.CharField(max_length=200)
+	category = models.CharField(max_length=50)  # Income, Expense, NOI, CapEx, Debt
+	year = models.SmallIntegerField(db_index=True)
+	period_type = models.CharField(max_length=12, choices=PERIOD_TYPE_CHOICES, default='annual')
+	amount = models.DecimalField(max_digits=16, decimal_places=2)
+	period_diff = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+	period_pct_var = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+	# Import metadata
+	as_of_date = models.DateField(null=True, blank=True)
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'income_statement_summary'
+		unique_together = ('property_code', 'account_name', 'year', 'period_type')
+		indexes = [
+			models.Index(fields=['property_code']),
+			models.Index(fields=['year', 'period_type']),
+			models.Index(fields=['category']),
+		]
+
+	def __str__(self):
+		return f"IS Summary {self.property_code} {self.year} ({self.period_type}) {self.account_name}"

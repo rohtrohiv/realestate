@@ -1,0 +1,24 @@
+<article class="metric-card" style="position:relative;">
+  <div class="kpi-card-top">
+    <span>Delinquent As Of</span>
+    <div class="kpi-icon-plain snapshot-date-trigger" id="snapshotDateTrigger" data-tip="Click to open calendar and select a daily snapshot date." style="cursor:pointer;">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    </div>
+  </div>
+  <strong id="snapshotDateDisplay">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
+  <!-- Snapshot calendar picker -->
+  <div id="snapshotCalendar" class="snap-cal" style="display:none;">
+    <div class="snap-cal-nav">
+      <button type="button" id="calPrev" class="snap-cal-arrow">&#8249;</button>
+      <span id="calMonthLabel" class="snap-cal-month"></span>
+      <button type="button" id="calNext" class="snap-cal-arrow">&#8250;</button>
+    </div>
+    <div class="snap-cal-weekdays">
+      <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+    </div>
+    <div class="snap-cal-grid" id="calGrid"></div>
+    <div class="snap-cal-footer">
+      <button type="button" id="calShowLatest" class="snap-cal-latest">Show Latest</button>
+    </div>
+  </div>
+</article>

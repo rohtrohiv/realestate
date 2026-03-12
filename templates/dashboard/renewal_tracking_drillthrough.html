@@ -1,0 +1,1557 @@
+{% extends "dashboard/drillthrough_base.html" %}
+{% load static humanize %}
+
+{% block drillthrough_title %}Renewal Tracker{% endblock %}
+{% block drill_page_title %}Renewal Tracker{% endblock %}
+{% block drill_subtitle_row %}
+<div class="drill-sub" style="font-size:12px;color:#6D6A63;margin-top:3px;display:flex;align-items:center;gap:4px;">
+  {% if expiry_start_display and expiry_end_display %}
+    {{ expiry_start_display }} &ndash; {{ expiry_end_display }} &nbsp;&middot;&nbsp;
+  {% endif %}
+  {% if property_count > 1 %}
+    <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
+      <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-prop-popup').style.display=document.getElementById('ren-prop-popup').style.display==='block'?'none':'block';">{{ property_count }} Properties</span>
+      <div id="ren-prop-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:280px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
+        <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Properties <span style="color:#6D6A63;font-weight:500;">({{ property_count }})</span></div>
+        <div id="ren-prop-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
+      </div>
+    </span>
+  {% elif property_count == 1 %}
+    <span id="ren-single-prop-name">{{ property_display }}</span>
+  {% endif %}
+  &nbsp;&middot;&nbsp;
+  <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
+    <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-units-popup').style.display=document.getElementById('ren-units-popup').style.display==='block'?'none':'block';">{{ total_property_units|intcomma }} Units</span>
+    <div id="ren-units-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:300px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
+      <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Units by Property <span style="color:#6D6A63;font-weight:500;">({{ total_property_units|intcomma }} total)</span></div>
+      <div id="ren-units-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
+    </div>
+  </span>
+</div>
+<script>
+(function(){
+  var propData = JSON.parse('{{ property_list_json|escapejs }}');
+  // If single property, show its name
+  if(propData.length === 1){
+    var el = document.getElementById('ren-single-prop-name');
+    if(el) el.textContent = propData[0].name;
+  }
+  // Sort by name
+  var byName = propData.slice().sort(function(a,b){ return a.name.localeCompare(b.name); });
+  var byUnits = propData.slice().sort(function(a,b){ return b.units - a.units; });
+  // Render properties popup
+  var ph = '';
+  byName.forEach(function(p){
+    ph += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;border-bottom:1px solid #F8FAFC;">';
+    ph += '<span style="color:#1D1B18;">' + p.name + '</span>';
+    ph += '<span style="color:#6D6A63;font-weight:600;">' + p.units + ' units</span></div>';
+  });
+  var propBody = document.getElementById('ren-prop-popup-body');
+  if(propBody) propBody.innerHTML = ph;
+  // Render units popup (sorted by units desc)
+  var uh = '';
+  byUnits.forEach(function(p,i){
+    uh += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #F8FAFC;">';
+    uh += '<span style="color:#1D1B18;">' + p.name + '</span>';
+    uh += '<span style="color:#1D1B18;font-weight:700;">' + p.units.toLocaleString() + '</span></div>';
+  });
+  var unitsBody = document.getElementById('ren-units-popup-body');
+  if(unitsBody) unitsBody.innerHTML = uh;
+  // Close popups on click outside
+  document.addEventListener('click', function(e){
+    var pp = document.getElementById('ren-prop-popup');
+    var up = document.getElementById('ren-units-popup');
+    if(pp && pp.style.display === 'block' && !pp.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) pp.style.display = 'none';
+    if(up && up.style.display === 'block' && !up.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) up.style.display = 'none';
+  });
+})();
+</script>
+{% endblock %}
+
+{% block extra_drillthrough_styles %}
+<style>
+/* ── Decision Summary Box ── */
+.ren-dec-box {
+  display:inline-block; border:1px solid #E5E9F0; border-radius:12px; margin:0;
+  font-family:'DM Sans',system-ui,sans-serif; font-size:16px;
+  background:#fff; border-top:3px solid #273B56; overflow:hidden;
+}
+.ren-dec-box-header {
+  padding:10px 18px; background:#F8FAFC; border-bottom:1px solid #E5E9F0;
+  font-weight:700; font-size:22px; color:#1D1B18;
+  font-family:'DM Sans',system-ui,sans-serif; letter-spacing:0;
+  display:flex; align-items:baseline; gap:10px;
+}
+.ren-dec-box-header span { color:#273B56; font-size:22px; }
+/* Month box color palette */
+.ren-dec-box.month-0 { border-top-color:#0D9488 !important; }
+.ren-dec-box.month-1 { border-top-color:#059669 !important; }
+.ren-dec-box.month-2 { border-top-color:#D97706 !important; }
+.ren-dec-box.month-3 { border-top-color:#7C3AED !important; }
+.ren-dec-box.month-4 { border-top-color:#DC2626 !important; }
+.ren-dec-box.month-5 { border-top-color:#2563EB !important; }
+.ren-dec-box.month-6 { border-top-color:#DB2777 !important; }
+.ren-dec-box.month-7 { border-top-color:#65A30D !important; }
+.ren-dec-box.month-8 { border-top-color:#0891B2 !important; }
+.ren-dec-box.month-9 { border-top-color:#EA580C !important; }
+.ren-dec-box.month-10 { border-top-color:#4F46E5 !important; }
+.ren-dec-box.month-11 { border-top-color:#273B56 !important; }
+.ren-dec-box-body { padding:10px 18px; }
+.ren-dec-box-row { display:flex; gap:8px; padding:3px 0; color:#1D1B18; }
+.ren-dec-box-row .lbl { min-width:160px; }
+.ren-dec-box-row .cnt { min-width:40px; text-align:right; font-weight:700; }
+.ren-dec-box-row .pct { min-width:50px; text-align:right; color:#6D6A63; }
+.ren-dec-box-row .yoy, .ren-dec-box-total .yoy { min-width:60px; text-align:right; font-size:13px; font-weight:600; }
+.yoy-up { color:#059669; }
+.yoy-down { color:#DC2626; }
+.yoy-flat { color:#94A3B8; }
+.ren-dec-box-total {
+  display:flex; gap:8px; padding:8px 0 0; margin-top:6px;
+  border-top:1px solid #CBD5E1; font-weight:700;
+}
+.ren-dec-box-total .lbl { min-width:160px; }
+.ren-dec-box-total .cnt { min-width:40px; text-align:right; }
+.ren-dec-box-total .pct { min-width:50px; text-align:right; }
+/* Unit drill-down panel */
+.unit-drill-panel table { width:100%; border-collapse:collapse; font-size:11px; margin:4px 0 8px; }
+.unit-drill-panel th { text-align:left; font-weight:600; padding:3px 6px; border-bottom:1px solid #E5E9F0; color:#6D6A63; font-size:10px; text-transform:uppercase; }
+.unit-drill-panel td { padding:3px 6px; border-bottom:1px solid #F3F4F6; white-space:nowrap; }
+.unit-drill-panel .udp-loading { padding:8px; color:#6D6A63; font-size:11px; }
+.unit-drill-trigger:hover { color:#273B56; }
+/* Lease flag rows (Early Termination, Skip, Eviction) */
+.lease-flag-row { border-top:1px dashed #E5E9F0; padding-top:4px; margin-top:2px; font-size:12px; }
+.lease-flag-row:first-of-type { border-top:1px dashed #CBD5E1; margin-top:6px; padding-top:6px; }
+/* Early Termination hover tooltip */
+
+/* Decision badges (for table cells) */
+.badge-decision { display:inline-block; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:600; text-transform:capitalize; }
+.badge-renewed    { background:#D1FAE5; color:#065F46; }
+.badge-vacating   { background:#FEE2E2; color:#991B1B; }
+.badge-mtm        { background:#DBEAFE; color:#1E40AF; }
+.badge-unknown    { background:#F1F5F9; color:#475569; }
+.badge-moved-out  { background:#FEF3C7; color:#92400E; }
+.badge-transfer   { background:#EDE9FE; color:#5B21B6; }
+
+/* Increase coloring */
+.val-pos { color:#059669; font-weight:600; }
+.val-neg { color:#DC2626; font-weight:600; }
+
+/* Date filter in pane */
+.pane-date-section { padding:12px 16px; }
+.pane-section-label { font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:#94A3B8; margin-bottom:8px; font-weight:600; }
+.pane-date-inputs { display:flex; align-items:center; gap:8px; }
+.pane-date-inputs input[type="date"] {
+  flex:1; padding:7px 10px; border-radius:6px; border:1px solid rgba(255,255,255,.15);
+  background:rgba(255,255,255,.06); color:#F1F5F9; font-size:12px; font-family:'DM Sans',system-ui,sans-serif;
+}
+.pane-date-sep { color:#6D6A63; font-size:11px; }
+
+/* ── Expiration Property Breakdown Modal ── */
+#exp-prop-modal {
+  display:none; position:fixed; inset:0; z-index:2000;
+  background:rgba(0,0,0,.45); align-items:center; justify-content:center;
+}
+#exp-prop-modal .exp-content {
+  background:#fff; border-radius:14px; width:92%; max-width:720px;
+  max-height:85vh; display:flex; flex-direction:column;
+  box-shadow:0 12px 48px rgba(0,0,0,.25); font-family:'DM Sans',system-ui,sans-serif;
+}
+#exp-prop-modal .exp-header {
+  padding:18px 24px 14px; border-bottom:1px solid #E5E9F0;
+  display:flex; align-items:center; justify-content:space-between; flex-shrink:0;
+}
+#exp-prop-modal .exp-header h2 { font-size:18px; font-weight:700; color:#1D1B18; margin:0; }
+#exp-prop-modal .exp-close {
+  background:none; border:none; font-size:24px; cursor:pointer; color:#6D6A63;
+  padding:4px 8px; border-radius:6px;
+}
+#exp-prop-modal .exp-close:hover { background:#F1F5F9; }
+#exp-prop-modal .exp-search {
+  margin:12px 24px 0; padding:8px 12px; border:1px solid #E5E9F0; border-radius:8px;
+  font-size:13px; width:calc(100% - 48px); font-family:'DM Sans',system-ui,sans-serif;
+}
+#exp-prop-modal .exp-body { overflow-y:auto; padding:0 24px 18px; flex:1; }
+.exp-month-section { margin-top:18px; }
+.exp-month-title {
+  font-size:15px; font-weight:700; color:#1D1B18; padding-bottom:6px;
+  border-bottom:2px solid #273B56; margin-bottom:0;
+  display:flex; align-items:baseline; gap:8px;
+}
+.exp-month-title span { font-size:13px; color:#6D6A63; font-weight:600; }
+.exp-prop-table { width:100%; border-collapse:collapse; font-size:12px; }
+.exp-prop-table th {
+  text-align:left; padding:6px 8px; font-size:11px; font-weight:600;
+  color:#6D6A63; text-transform:uppercase; letter-spacing:.04em;
+  border-bottom:1px solid #E5E9F0; position:sticky; top:0; background:#fff;
+}
+.exp-prop-table th:not(:first-child) { text-align:right; }
+.exp-prop-table td { padding:5px 8px; border-bottom:1px solid #F3F4F6; }
+.exp-prop-table td:not(:first-child) { text-align:right; font-weight:600; }
+.exp-prop-table tr:hover td { background:#F8FAFC; }
+.exp-prop-rank {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:22px; height:22px; border-radius:50%; font-size:10px; font-weight:700;
+  background:#F1F5F9; color:#64748B;
+}
+.exp-prop-rank.top3 { background:#273B56; color:#fff; }
+
+/* ── Row clickable hint for renewal tracker ── */
+.table-scroll tbody tr[data-site-unit] { cursor:pointer; }
+.table-scroll tbody tr[data-site-unit]:hover td { background:#EFF6FF; }
+
+/* ── Override indicator dot ── */
+.has-override { position:relative; }
+.has-override::after {
+  content:''; position:absolute; top:4px; right:4px; width:6px; height:6px;
+  background:#273B56; border-radius:50%;
+}
+
+/* ── Renewal Edit Modal ── */
+.ren-modal-backdrop {
+  position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:1000;
+  display:flex; align-items:center; justify-content:center;
+  animation: renFadeIn .15s ease;
+}
+@keyframes renFadeIn { from { opacity:0; } to { opacity:1; } }
+.ren-modal {
+  background:#fff; border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,.25);
+  width:min(720px, 94vw); max-height:90vh; display:flex; flex-direction:column;
+  animation: renSlideUp .2s ease;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+@keyframes renSlideUp { from { transform:translateY(20px); opacity:0; } to { transform:translateY(0); opacity:1; } }
+.ren-modal-header {
+  display:flex; justify-content:space-between; align-items:flex-start;
+  padding:24px 28px 16px; border-bottom:1px solid #ECEAE5;
+}
+.ren-modal-title { font-size:18px; font-weight:700; color:#1D1B18; margin:0; font-family:'DM Sans',system-ui,sans-serif; }
+.ren-modal-subtitle { font-size:12px; color:#6D6A63; margin-top:4px; }
+.ren-modal-close {
+  background:none; border:none; font-size:22px; color:#94A3B8; cursor:pointer;
+  padding:4px 8px; border-radius:6px; line-height:1; transition:all .15s;
+}
+.ren-modal-close:hover { background:#F1F5F9; color:#1D1B18; }
+
+/* Modal body */
+.ren-modal-body { padding:20px 28px; overflow-y:auto; flex:1; }
+
+/* Read-only info section */
+.ren-modal-info {
+  display:grid; grid-template-columns:1fr 1fr; gap:8px 24px;
+  padding:14px 18px; background:#FDFCFA; border-radius:10px;
+  border:1px solid #ECEAE5; margin-bottom:20px; font-size:13px;
+}
+.ren-info-item { display:flex; gap:6px; }
+.ren-info-label { color:#6D6A63; font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+.ren-info-value { color:#1D1B18; font-weight:500; }
+
+/* Form fields */
+.ren-modal-form { display:flex; flex-direction:column; gap:14px; }
+.ren-form-row { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+@media (max-width:500px) { .ren-form-row { grid-template-columns:1fr; } }
+.ren-form-group { display:flex; flex-direction:column; gap:4px; }
+.ren-form-group.full-width { grid-column:1/-1; }
+.ren-form-group label {
+  font-size:11px; font-weight:600; color:#6D6A63;
+  text-transform:uppercase; letter-spacing:.06em;
+}
+.ren-form-group input,
+.ren-form-group select,
+.ren-form-group textarea {
+  padding:9px 12px; border:1px solid #ECEAE5; border-radius:8px;
+  font-size:13px; font-family:'DM Sans',system-ui,sans-serif;
+  color:#1D1B18; background:#fff; transition:border-color .15s, box-shadow .15s;
+}
+.ren-form-group input:focus,
+.ren-form-group select:focus,
+.ren-form-group textarea:focus {
+  outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.15);
+}
+.ren-form-group textarea { resize:vertical; min-height:60px; }
+
+/* Footer */
+.ren-modal-footer {
+  display:flex; align-items:center; gap:10px; padding:16px 28px;
+  border-top:1px solid #ECEAE5; background:#FDFCFA; border-radius:0 0 16px 16px;
+}
+.ren-modal-updated { flex:1; font-size:11px; color:#94A3B8; }
+.ren-modal-cancel {
+  padding:9px 20px; border:1px solid #ECEAE5; border-radius:8px; background:#fff;
+  color:#475569; font-weight:600; font-size:13px; cursor:pointer; transition:all .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.ren-modal-cancel:hover { background:#F1F5F9; border-color:#CBD5E1; }
+.ren-modal-save {
+  padding:9px 24px; border:none; border-radius:8px;
+  background:#273B56; color:#fff;
+  font-weight:700; font-size:13px; cursor:pointer; transition:all .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.ren-modal-save:hover { background:#1C2E47; }
+.ren-modal-save:disabled { opacity:.5; cursor:not-allowed; }
+
+/* Save flash */
+.ren-save-success {
+  position:fixed; top:20px; right:20px; z-index:1100;
+  padding:12px 20px; border-radius:10px;
+  background:#059669; color:#fff; font-weight:600; font-size:13px;
+  box-shadow:0 4px 16px rgba(5,150,105,.3);
+  animation: renToast .3s ease, renToast .3s ease 2s reverse forwards;
+}
+@keyframes renToast { from { transform:translateX(100px); opacity:0; } to { transform:translateX(0); opacity:1; } }
+
+/* ── Contact Step Tabs ── */
+.ren-step-tabs { display:flex; gap:0; margin-bottom:14px; }
+.ren-step-tab {
+  flex:1; padding:10px 8px; border:1px solid #ECEAE5; background:#fff;
+  font-size:12px; font-weight:600; cursor:pointer; text-align:center;
+  color:#6D6A63; transition:all .15s; position:relative;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.ren-step-tab:first-child { border-radius:8px 0 0 8px; }
+.ren-step-tab:last-child { border-radius:0 8px 8px 0; }
+.ren-step-tab + .ren-step-tab { border-left:none; }
+.ren-step-tab.active { background:#273B56; color:#fff; border-color:#273B56; }
+.ren-step-tab.completed { background:#D1FAE5; color:#065F46; border-color:#A7F3D0; }
+.ren-step-tab.completed.active { background:#273B56; color:#fff; border-color:#273B56; }
+.ren-step-tab.locked { opacity:.4; cursor:not-allowed; }
+.ren-step-tab .step-check { font-size:10px; margin-left:3px; }
+
+/* ── Section Headers ── */
+.ren-section-header {
+  font-size:11px; font-weight:700; color:#6D6A63; text-transform:uppercase;
+  letter-spacing:.08em; margin:18px 0 10px; padding-bottom:6px;
+  border-bottom:1px solid #ECEAE5;
+}
+.ren-section-header:first-child { margin-top:0; }
+
+/* ── Contact Step Form ── */
+.ren-step-form {
+  padding:14px 16px; background:#FDFCFA; border-radius:10px;
+  border:1px solid #ECEAE5; margin-bottom:14px;
+}
+.ren-step-form-row { display:flex; gap:12px; align-items:end; }
+.ren-step-form-row .ren-form-group { flex:1; }
+.ren-step-skip-note {
+  font-size:11px; color:#94A3B8; margin-top:8px; font-style:italic;
+}
+
+/* ── Contact History ── */
+.ren-contact-history { display:flex; flex-direction:column; gap:6px; margin-bottom:4px; }
+.ren-contact-chip {
+  display:inline-flex; align-items:center; gap:8px;
+  padding:7px 14px; background:#F1F5F9; border-radius:8px;
+  font-size:12px; color:#334155; cursor:pointer; transition:all .15s;
+  border:1px solid transparent;
+}
+.ren-contact-chip:hover { background:#ECEAE5; border-color:#CBD5E1; }
+.ren-contact-chip.chip-active { border-color:#273B56; background:#ECFDF5; }
+.ren-contact-chip .chip-label { font-weight:700; color:#273B56; min-width:28px; }
+.ren-contact-chip .chip-value { color:#1D1B18; }
+.ren-contact-empty { font-size:12px; color:#94A3B8; font-style:italic; padding:4px 0; }
+</style>
+{% endblock %}
+
+{% block criteria_date_filters %}
+<div class="pane-date-section">
+  <div class="pane-section-label">Lease Expiration Range</div>
+  <div class="pane-date-inputs">
+    <input type="date" name="expiry_start" value="{{ filters.expiry_start }}">
+    <div class="pane-date-sep">to</div>
+    <input type="date" name="expiry_end" value="{{ filters.expiry_end }}">
+  </div>
+</div>
+{% endblock %}
+
+{% block metrics_section %}
+<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:4px;">
+  <!-- Decision Summary Box -->
+  <div class="ren-dec-box" style="flex:0 0 auto;border-top-color:#273B56;">
+    <div class="ren-dec-box-header" style="cursor:pointer;" onclick="openExpPropertyModal();" title="View by property">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6D6A63" stroke-width="2" style="flex-shrink:0;margin-right:2px;"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      Expirations <span>{{ metrics.total_expirations|default:"0" }}</span>
+      <span style="font-size:14px;color:#6D6A63;font-weight:600;">({{ metrics.exp_pct_of_year }}% of year)</span>
+      {% if kpi_yoy %}
+      <span style="font-size:13px;font-weight:600;margin-left:auto;" class="{% if kpi_yoy.expirations_pct > 0 %}yoy-up{% elif kpi_yoy.expirations_pct < 0 %}yoy-down{% else %}yoy-flat{% endif %}">
+        {% if kpi_yoy.expirations_pct > 0 %}&#9650;+{{ kpi_yoy.expirations_pct }}%{% elif kpi_yoy.expirations_pct < 0 %}&#9660;{{ kpi_yoy.expirations_pct }}%{% else %}&mdash;{% endif %} YOY
+      </span>
+      {% endif %}
+    </div>
+    <div class="ren-dec-box-body">
+      {% for d in decision_breakdown %}
+      <div class="ren-dec-box-row{% if d.is_lease_flag %} lease-flag-row{% endif %}">
+        <span class="lbl"{% if d.is_lease_flag %} style="color:#64748B;"{% endif %}>{{ d.label }}</span>
+        <span class="cnt"{% if d.is_lease_flag %} style="color:{% if d.label == 'Eviction' or d.label == 'Skip' %}#DC2626{% else %}#D97706{% endif %};"{% endif %}>{{ d.count }}</span>
+        <span class="pct">{% if d.count %}{{ d.pct }}%{% endif %}</span>
+      </div>
+      {% endfor %}
+      <div class="ren-dec-box-total">
+        <span class="lbl">Total</span>
+        <span class="cnt">{{ metrics.total_expirations|default:"0" }}</span>
+        <span class="pct">100%</span>
+      </div>
+      {% if kpi_yoy %}
+      <div style="display:flex;gap:16px;margin-top:10px;padding-top:8px;border-top:1px dashed #CBD5E1;font-size:12px;">
+        <div>
+          <span style="color:#6D6A63;">Conversion</span>
+          <span class="{% if kpi_yoy.conversion > 0 %}yoy-up{% elif kpi_yoy.conversion < 0 %}yoy-down{% else %}yoy-flat{% endif %}" style="font-weight:700;margin-left:4px;">
+            {% if kpi_yoy.conversion > 0 %}+{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion == 0 %}&mdash;{% else %}{{ kpi_yoy.conversion }}pp{% endif %}
+          </span>
+        </div>
+        <div>
+          <span style="color:#6D6A63;">Rent Increase</span>
+          <span class="{% if kpi_yoy.rent_pct > 0 %}yoy-up{% elif kpi_yoy.rent_pct < 0 %}yoy-down{% else %}yoy-flat{% endif %}" style="font-weight:700;margin-left:4px;">
+            {% if kpi_yoy.rent_pct > 0 %}+{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct == 0 %}&mdash;{% else %}{{ kpi_yoy.rent_pct }}pp{% endif %}
+          </span>
+        </div>
+        <span title="pp = percentage points. Shows how much the rate changed vs. the same period last year. Example: -6.2pp means the rate is 6.2 percentage points lower than last year." style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid #CBD5E1;color:#94A3B8;font-size:9px;font-weight:700;cursor:help;font-style:italic;font-family:Georgia,serif;flex-shrink:0;">i</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% if monthly_breakdowns %}
+  {% for mb in monthly_breakdowns %}
+  <div class="ren-dec-box month-{{ forloop.counter0 }}" style="flex:0 0 auto;min-width:240px;">
+    <div class="ren-dec-box-header">
+      {{ mb.label }} <span>{{ mb.total }}</span>
+    </div>
+    <div class="ren-dec-box-body">
+      {% for d in mb.breakdown %}
+      <div class="ren-dec-box-row{% if d.is_lease_flag %} lease-flag-row{% endif %}">
+        <span class="lbl"{% if d.is_lease_flag %} style="color:#64748B;"{% endif %}>{{ d.label }}</span>
+        <span class="cnt unit-drill-trigger" data-year="{{ mb.year }}" data-month="{{ mb.month }}" data-decision="{{ d.label }}" title="Click to see units" style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;{% if d.is_lease_flag %}color:{% if d.label == 'Eviction' or d.label == 'Skip' %}#DC2626{% else %}#D97706{% endif %};{% endif %}">{{ d.count }}</span>
+        <span class="pct">{% if d.count %}{{ d.pct }}%{% endif %}</span>
+      </div>
+      <div class="unit-drill-panel" data-year="{{ mb.year }}" data-month="{{ mb.month }}" data-decision="{{ d.label }}" style="display:none;"></div>
+      {% endfor %}
+      <div class="ren-dec-box-total">
+        <span class="lbl">Total</span>
+        <span class="cnt">{{ mb.total }}</span>
+        <span class="pct">100%</span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block charts_section %}
+<script>
+(function(){
+  document.querySelectorAll('.unit-drill-trigger').forEach(function(el){
+    el.addEventListener('click', function(){
+      var yr = el.dataset.year, mo = el.dataset.month, dec = el.dataset.decision;
+      var panel = el.closest('.ren-dec-box-body').querySelector(
+        '.unit-drill-panel[data-year="'+yr+'"][data-month="'+mo+'"][data-decision="'+dec+'"]'
+      );
+      if(!panel) return;
+      if(panel.style.display !== 'none'){
+        panel.style.display = 'none';
+        return;
+      }
+      // Close other panels in this box
+      panel.closest('.ren-dec-box-body').querySelectorAll('.unit-drill-panel').forEach(function(p){ p.style.display='none'; });
+      panel.innerHTML = '<div class="udp-loading">Loading units…</div>';
+      panel.style.display = 'block';
+      var qs = new URLSearchParams(window.location.search);
+      qs.delete('decision');  // Remove page-level decision filter; use drill_decision for this API
+      qs.set('year', yr); qs.set('month', mo); qs.set('drill_decision', dec);
+      fetch('/drillthrough/renewal-tracking/unit-breakdown/?' + qs.toString())
+        .then(function(r){ return r.json(); })
+        .then(function(data){
+          if(!data.units || !data.units.length){
+            panel.innerHTML = '<div class="udp-loading">No unit details available.</div>';
+            return;
+          }
+          var isFlag = data.is_lease_flag;
+          var h = '<div style="max-height:240px;overflow-y:auto;"><table><thead><tr><th>Property</th><th>Unit</th><th>Floor Plan</th><th>Rent</th>';
+          if(isFlag) h += '<th>Lease Start</th>';
+          h += '<th>Lease Exp</th>';
+          if(isFlag) h += '<th>Move-Out</th><th>Notice</th><th>Reason</th>';
+          else h += '<th>Decision</th>';
+          h += '</tr></thead><tbody>';
+          data.units.forEach(function(u){
+            h += '<tr><td>'+esc(u.property)+'</td><td>'+esc(u.unit)+'</td><td>'+esc(u.floor_plan||'')+'</td><td>'+(u.rent ? '$'+Number(u.rent).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) : '')+'</td>';
+            if(isFlag) h += '<td>'+esc(u.lease_start||'')+'</td>';
+            h += '<td>'+esc(u.expiration)+'</td>';
+            if(isFlag) h += '<td>'+esc(u.move_out_date||'')+'</td><td>'+esc(u.notice_date||'')+'</td><td>'+esc(u.reason||'')+'</td>';
+            else h += '<td>'+esc(u.decision)+'</td>';
+            h += '</tr>';
+          });
+          h += '</tbody></table></div>';
+          h += '<div style="padding:2px 6px;font-size:10px;color:#6D6A63;">'+data.count+' unit'+(data.count!==1?'s':'')+'</div>';
+          panel.innerHTML = h;
+        })
+        .catch(function(){ panel.innerHTML = '<div class="udp-loading">Error loading units.</div>'; });
+    });
+  });
+  function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+})();
+</script>
+
+<!-- Renewals Chart — Monthly Trend / Forecast -->
+<div id="renewalsChartCard" style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
+  <div style="padding:14px 18px 0;display:flex;align-items:center;justify-content:space-between;">
+    <div style="display:flex;align-items:baseline;gap:8px;">
+      <div style="font-family:'DM Sans',system-ui,sans-serif;font-size:18px;font-weight:700;color:#1D1B18;">Renewals</div>
+      <div id="chartPeriodLabel" style="font-size:12px;color:#6D6A63;"></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="btnCollapseRenewals" onclick="toggleRenewalsChart()" class="js-table-collapse-btn table-collapse-btn" aria-expanded="true">
+        <svg id="renewalsChevron" class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+        <span id="renewalsCollapseLabel">Hide chart</span>
+      </button>
+      <div id="renewalsTrendBtns" style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
+        <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#273B56;color:#fff;">Trend</button>
+        <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#6D6A63;">Forecast</button>
+      </div>
+    </div>
+  </div>
+  <div id="renewalsCollapsible">
+    <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:480px;">
+      <canvas id="chartRenewals"></canvas>
+    </div>
+    <div id="chartHoverPanel" style="display:none;"></div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+<script>
+Chart.register(ChartDataLabels);
+
+function toggleRenewalsChart(){
+  var body = document.getElementById('renewalsCollapsible');
+  var chevron = document.getElementById('renewalsChevron');
+  var btn = document.getElementById('btnCollapseRenewals');
+  var label = document.getElementById('renewalsCollapseLabel');
+  var trendBtns = document.getElementById('renewalsTrendBtns');
+  var expanded = btn.getAttribute('aria-expanded') === 'true';
+  expanded = !expanded;
+  btn.setAttribute('aria-expanded', String(expanded));
+  body.style.display = expanded ? '' : 'none';
+  trendBtns.style.display = expanded ? 'flex' : 'none';
+  chevron.style.transform = expanded ? 'rotate(180deg)' : '';
+  if(label) label.textContent = expanded ? 'Hide chart' : 'Show chart';
+}
+
+var _renewalsChart = null;
+var _trendData = {};
+var _forecastData = {};
+try { _trendData = JSON.parse('{{ chart_trend_json|escapejs }}'); } catch(e){}
+try { _forecastData = JSON.parse('{{ chart_forecast_json|escapejs }}'); } catch(e){}
+var _trendLabel = '{{ chart_trend_period_label|escapejs }}';
+var _forecastLabel = '{{ chart_forecast_period_label|escapejs }}';
+
+var _hoveredIndex = -1;
+
+var _chartOpts = {
+  responsive:true,
+  maintainAspectRatio:false,
+  interaction:{ mode:'index', intersect:false },
+  layout:{ padding:{ top:18, bottom:4, left:4, right:4 } },
+  onHover: function(event, elements, chart){
+    var newIdx = elements.length > 0 ? elements[0].index : -1;
+    if(newIdx !== _hoveredIndex){
+      _hoveredIndex = newIdx;
+      chart.update('none');
+    }
+  },
+  plugins:{
+    title:{ display:false },
+    legend:{
+      display:true, position:'top',
+      labels:{ usePointStyle:true, pointStyle:'circle', boxWidth:7, boxHeight:7, padding:10, font:{ size:10 } }
+    },
+    datalabels:{
+      display: function(ctx){ return ctx.dataIndex === _hoveredIndex; },
+      anchor:'end', align:'top', offset:2,
+      font:{ size:9, weight:'600' },
+      color: function(ctx){
+        var dsLabel = ctx.dataset.label || '';
+        if(dsLabel === 'Rent Renewal Increase $') return '#BE185D';
+        if(dsLabel === 'Rent Renewal Increase %') return '#15803D';
+        if(dsLabel === 'Renewal Conversion %') return '#B45309';
+        if(dsLabel === 'Renewed') return '#1D4ED8';
+        return '#273B56';
+      },
+      formatter: function(value, ctx){
+        if(value === null || value === undefined) return '';
+        var dsLabel = ctx.dataset.label || '';
+        if(dsLabel === 'Rent Renewal Increase $') return '$' + Math.round(value).toLocaleString();
+        if(dsLabel === 'Rent Renewal Increase %' || dsLabel === 'Renewal Conversion %') return value + '%';
+        return value.toLocaleString();
+      }
+    },
+    tooltip:{
+      enabled: true,
+      mode: 'index',
+      intersect: false,
+      backgroundColor: '#1D1B18',
+      titleColor: '#fff',
+      titleFont: { size:13, weight:'700' },
+      bodyColor: '#E2E0DB',
+      bodyFont: { size:12 },
+      bodySpacing: 6,
+      padding: { top:10, bottom:10, left:14, right:14 },
+      cornerRadius: 8,
+      displayColors: true,
+      boxWidth: 10,
+      boxHeight: 10,
+      boxPadding: 4,
+      callbacks:{
+        label: function(ctx){
+          var dsLabel = ctx.dataset.label || '';
+          var val = ctx.parsed.y;
+          if(val === null || val === undefined) return null;
+          if(dsLabel === 'Expirations') return '  Expirations: ' + val.toLocaleString();
+          if(dsLabel === 'Renewed') return '  Renewed: ' + val.toLocaleString();
+          if(dsLabel === 'Renewal Conversion %') return '  Conversion: ' + val + '%  (renewed \u00F7 expirations)';
+          if(dsLabel === 'Rent Renewal Increase %') return '  Rent Increase: ' + val + '%  (avg % change)';
+          if(dsLabel === 'Rent Renewal Increase $') return '  Rent Increase: $' + Math.round(val).toLocaleString() + '  (avg $ per unit)';
+          return '  ' + dsLabel + ': ' + val;
+        }
+      }
+    }
+  },
+  scales:{
+    x:{
+      grid:{ display:false },
+      title:{ display:false },
+      ticks:{ font:{ size:11 } }
+    },
+    y:{
+      type:'linear', position:'left', beginAtZero:true,
+      grid:{ color:'rgba(0,0,0,.06)' },
+      title:{ display:true, text:'Units', font:{ size:10 }, color:'#6D6A63' },
+      ticks:{ font:{ size:10 } }
+    },
+    y1:{
+      type:'linear', position:'right',
+      grid:{ drawOnChartArea:false },
+      title:{ display:true, text:'%', font:{ size:10 }, color:'#6D6A63' },
+      ticks:{ font:{ size:10 }, callback:function(v){ return v+'%'; } }
+    },
+    y2:{
+      type:'linear', position:'right',
+      display:false,
+      grid:{ drawOnChartArea:false },
+      beginAtZero:true
+    }
+  }
+};
+
+function renderRenewalsChart(data){
+  var container = document.getElementById('chartRenewalsContainer');
+  if(!container) return;
+  if(_renewalsChart){ _renewalsChart.destroy(); _renewalsChart = null; }
+  if(!data || !data.labels || data.labels.length === 0){
+    container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6D6A63;font-size:14px;">No data available for this period</div>';
+    return;
+  }
+  if(!document.getElementById('chartRenewals')){
+    container.innerHTML = '<canvas id="chartRenewals"></canvas>';
+  }
+  var ctx = document.getElementById('chartRenewals');
+  _renewalsChart = new Chart(ctx, { type:'bar', data: data, options: _chartOpts });
+  ctx.addEventListener('mouseleave', function(){
+    _hoveredIndex = -1;
+    if(_renewalsChart){ _renewalsChart.update('none'); }
+    var panel = document.getElementById('chartHoverPanel');
+    if(panel) panel.innerHTML = '';
+  });
+}
+
+function switchChartMode(mode){
+  var btnTrend = document.getElementById('btnTrend');
+  var btnForecast = document.getElementById('btnForecast');
+  var label = document.getElementById('chartPeriodLabel');
+  if(mode === 'forecast'){
+    btnForecast.style.background = '#273B56'; btnForecast.style.color = '#fff'; btnForecast.style.fontWeight = '600';
+    btnTrend.style.background = '#fff'; btnTrend.style.color = '#6D6A63'; btnTrend.style.fontWeight = '500';
+    label.textContent = 'Forecast \u00b7 ' + _forecastLabel;
+    renderRenewalsChart(_forecastData);
+  } else {
+    btnTrend.style.background = '#273B56'; btnTrend.style.color = '#fff'; btnTrend.style.fontWeight = '600';
+    btnForecast.style.background = '#fff'; btnForecast.style.color = '#6D6A63'; btnForecast.style.fontWeight = '500';
+    label.textContent = 'Trend \u00b7 ' + _trendLabel;
+    renderRenewalsChart(_trendData);
+  }
+}
+
+// Initial render
+switchChartMode('trend');
+</script>
+{% endblock %}
+
+{% block extra_drillthrough_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  /* ── Build column-label → data-col-index map (stable across reorder) ── */
+  var colMap = {};
+  document.querySelectorAll('[data-drill-table] thead th[data-col-label]').forEach(function(th){
+    colMap[th.dataset.colLabel] = th.dataset.colIndex;
+  });
+
+  function findCell(tr, label){
+    var ci = colMap[label];
+    return ci !== undefined ? tr.querySelector('td[data-col-index="' + ci + '"]') : null;
+  }
+
+  /* ── Decision Badge Colorizer ── */
+  var incLabels = ['$ Increase', '% Increase', 'Last Inc/Dec Amt'];
+
+  document.querySelectorAll('[data-drill-table] tbody tr').forEach(function(tr){
+    var decCell = findCell(tr, 'Decision');
+    if(decCell){
+      var txt = decCell.textContent.trim();
+      if(txt && txt !== '-'){
+        var cls = 'badge-unknown';
+        var lower = txt.toLowerCase();
+        if(lower==='renewed') cls='badge-renewed';
+        else if(lower==='vacating') cls='badge-vacating';
+        else if(lower==='mtm') cls='badge-mtm';
+        else if(lower.indexOf('moved')>=0) cls='badge-moved-out';
+        else if(lower.indexOf('transfer')>=0) cls='badge-transfer';
+        decCell.innerHTML = '<span class="badge-decision '+cls+'">'+txt+'</span>';
+      }
+    }
+    /* Color $ increase, % increase, and last inc/dec amount */
+    incLabels.forEach(function(label){
+      var c = findCell(tr, label);
+      if(!c) return;
+      var t = c.textContent.trim();
+      if(t.charAt(0)==='+' && t!=='+$0' && t!=='+0.0%') c.classList.add('val-pos');
+      else if(t.charAt(0)==='-') c.classList.add('val-neg');
+    });
+  });
+});
+</script>
+
+<!-- ── Renewal Edit Modal ── -->
+<div id="renewalEditModal" class="ren-modal-backdrop" style="display:none;">
+  <div class="ren-modal">
+    <div class="ren-modal-header">
+      <div>
+        <h2 class="ren-modal-title">Edit Renewal Override</h2>
+        <div class="ren-modal-subtitle" id="renModalSubtitle"></div>
+      </div>
+      <button class="ren-modal-close" id="renModalClose">&times;</button>
+    </div>
+    <div class="ren-modal-body">
+      <!-- Read-only info -->
+      <div class="ren-modal-info" id="renModalInfo"></div>
+
+      <div class="ren-modal-form" id="renModalForm">
+        <!-- Hidden contact fields (updated by step UI) -->
+        <input type="hidden" id="ren_contact_1" data-field="contact_1">
+        <input type="hidden" id="ren_contact_2" data-field="contact_2">
+        <input type="hidden" id="ren_contact_3" data-field="contact_3">
+        <input type="hidden" id="ren_contact_4" data-field="contact_4">
+
+        <!-- Override Offer -->
+        <div class="ren-section-header">Override Offer</div>
+        <div class="ren-form-row">
+          <div class="ren-form-group">
+            <label for="ren_override_offer">Override Offer ($)</label>
+            <input type="number" step="0.01" id="ren_override_offer" data-field="override_offer">
+          </div>
+          <div class="ren-form-group">
+            <label for="ren_override_pct_increase">Override % Increase</label>
+            <input type="number" step="0.01" id="ren_override_pct_increase" data-field="override_pct_increase" readonly style="background:#F1F5F9;cursor:default;">
+          </div>
+        </div>
+
+        <!-- Contact Tracking -->
+        <div class="ren-section-header">Contact Tracking</div>
+
+        <!-- Step tabs -->
+        <div class="ren-step-tabs" id="renStepTabs">
+          <button type="button" class="ren-step-tab" data-step="1">1st Contact</button>
+          <button type="button" class="ren-step-tab" data-step="2">2nd Contact</button>
+          <button type="button" class="ren-step-tab" data-step="3">3rd Contact</button>
+          <button type="button" class="ren-step-tab" data-step="4">4th Contact</button>
+        </div>
+
+        <!-- Step form (date + type for the selected step) -->
+        <div class="ren-step-form" id="renStepForm">
+          <div class="ren-step-form-row">
+            <div class="ren-form-group">
+              <label for="ren_contact_date">Contact Date</label>
+              <input type="date" id="ren_contact_date">
+            </div>
+            <div class="ren-form-group">
+              <label for="ren_contact_type">Contact Type</label>
+              <select id="ren_contact_type">
+                <option value="">-- Select --</option>
+                <option value="Email">Email</option>
+                <option value="Text">Text</option>
+                <option value="Call">Call</option>
+                <option value="Letter">Letter</option>
+              </select>
+            </div>
+          </div>
+          <div class="ren-step-skip-note" id="renStepNote"></div>
+        </div>
+
+        <!-- Contact History -->
+        <div class="ren-contact-history" id="renContactHistory"></div>
+
+        <!-- Deal Terms -->
+        <div class="ren-section-header">Deal Terms</div>
+        <div class="ren-form-row">
+          <div class="ren-form-group">
+            <label for="ren_actual_offer">Actual Offer ($)</label>
+            <input type="number" step="0.01" id="ren_actual_offer" data-field="actual_offer">
+          </div>
+          <div class="ren-form-group">
+            <label for="ren_term_chosen">Term Chosen</label>
+            <input type="text" id="ren_term_chosen" data-field="term_chosen" placeholder="e.g. 12">
+          </div>
+        </div>
+        <div class="ren-form-row">
+          <div class="ren-form-group">
+            <label for="ren_concession">Concession</label>
+            <input type="text" id="ren_concession" data-field="concession">
+          </div>
+          <div class="ren-form-group">
+            <label for="ren_renewal_decision">Renewal Decision</label>
+            <select id="ren_renewal_decision" data-field="renewal_decision">
+              <option value="">--</option>
+              <option value="MTM">MTM</option>
+              <option value="NTV">NTV</option>
+              <option value="Renew">Renew</option>
+              <option value="Transfer">Transfer</option>
+              <option value="Lease Break">Lease Break</option>
+            </select>
+          </div>
+        </div>
+        <div class="ren-form-row">
+          <div class="ren-form-group">
+            <label for="ren_agent_assigned">Agent Assigned</label>
+            <select id="ren_agent_assigned" data-field="agent_assigned">
+              <option value="">--</option>
+            </select>
+          </div>
+          <div class="ren-form-group"></div>
+        </div>
+        <div class="ren-form-group full-width">
+          <label for="ren_notes">Notes</label>
+          <textarea id="ren_notes" data-field="notes" rows="3" placeholder="Any pertinent reasons for changes (e.g. prior discount removed, term changed, customer satisfaction issue...)"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="ren-modal-footer">
+      <div class="ren-modal-updated" id="renModalUpdated"></div>
+      <button type="button" class="ren-modal-cancel" id="renModalCancel">Cancel</button>
+      <button type="button" class="ren-modal-save" id="renModalSave">Save Changes</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ── Renewal Edit Modal Logic (Stepped Contact Workflow) ── */
+(function(){
+  'use strict';
+
+  var overrides = JSON.parse('{{ overrides_json|escapejs }}');
+  var csrfToken = '{{ csrf_token }}';
+  var agentCache = {};
+
+  /* DOM refs */
+  var modal     = document.getElementById('renewalEditModal');
+  var subtitle  = document.getElementById('renModalSubtitle');
+  var infoEl    = document.getElementById('renModalInfo');
+  var updatedEl = document.getElementById('renModalUpdated');
+  var saveBtn   = document.getElementById('renModalSave');
+  var cancelBtn = document.getElementById('renModalCancel');
+  var closeBtn  = document.getElementById('renModalClose');
+  var stepTabs  = document.querySelectorAll('#renStepTabs .ren-step-tab');
+  var contactDateInput  = document.getElementById('ren_contact_date');
+  var contactTypeSelect = document.getElementById('ren_contact_type');
+  var stepNoteEl = document.getElementById('renStepNote');
+  var historyEl  = document.getElementById('renContactHistory');
+
+  var currentSiteUnit = '';
+  var currentLeaseExp = '';
+  var currentStep = 1;
+  var contactData = {1:'', 2:'', 3:'', 4:''};
+  var currentRowTr = null;
+
+  /* Column label → stable data-col-index map (survives drag reorder) */
+  var colMap = {};
+  document.querySelectorAll('[data-drill-table] thead th[data-col-label]').forEach(function(th){
+    colMap[th.dataset.colLabel] = th.dataset.colIndex;
+  });
+
+  /* ── Open modal on row click ── */
+  document.querySelectorAll('[data-drill-table] tbody tr[data-site-unit]').forEach(function(tr){
+    tr.addEventListener('click', function(e){
+      if(e.target.closest('a') || e.target.closest('button')) return;
+      openModal(tr);
+    });
+  });
+
+  function getCellText(tr, colName){
+    var colIdx = colMap[colName];
+    if(colIdx === undefined) return '-';
+    var td = tr.querySelector('td[data-col-index="' + colIdx + '"]');
+    return td ? td.textContent.trim() : '-';
+  }
+
+  function todayISO(){
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  }
+
+  function ordinal(n){
+    return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : '4th';
+  }
+
+  /* Parse stored contact string like "02/28 - Email" or "02/28/2026 - Call" */
+  function parseContact(str){
+    if(!str || str === '-') return {date:'', type:''};
+    var dashIdx = str.indexOf(' - ');
+    if(dashIdx === -1) return {date:str.trim(), type:''};
+    return {date:str.substring(0, dashIdx).trim(), type:str.substring(dashIdx + 3).trim()};
+  }
+
+  /* Convert MM/DD or MM/DD/YYYY to YYYY-MM-DD for input[type=date] */
+  function toISODate(dateStr){
+    if(!dateStr) return '';
+    var parts = dateStr.split('/');
+    if(parts.length === 2){
+      return new Date().getFullYear() + '-' + parts[0].padStart(2,'0') + '-' + parts[1].padStart(2,'0');
+    } else if(parts.length === 3){
+      var yr = parts[2].length === 2 ? '20' + parts[2] : parts[2];
+      return yr + '-' + parts[0].padStart(2,'0') + '-' + parts[1].padStart(2,'0');
+    }
+    return dateStr;
+  }
+
+  /* Format YYYY-MM-DD + type into the stored string "MM/DD - Type" */
+  function formatContactStr(isoDate, typeStr){
+    if(!isoDate && !typeStr) return '';
+    var datePart = '';
+    if(isoDate){
+      var p = isoDate.split('-');
+      datePart = p[1] + '/' + p[2];
+    }
+    if(typeStr){
+      return datePart + ' - ' + typeStr;
+    }
+    return datePart;
+  }
+
+  /* ── Step tab logic ── */
+  function isStepAccessible(step){
+    /* Step 1 and 2 are always accessible (step 1 is skippable) */
+    if(step <= 2) return true;
+    /* Step 3 requires step 2 filled; step 4 requires step 3 filled */
+    return !!contactData[step - 1];
+  }
+
+  function updateStepTabs(){
+    stepTabs.forEach(function(tab){
+      var step = parseInt(tab.dataset.step);
+      tab.classList.remove('active', 'completed', 'locked');
+
+      if(contactData[step]){
+        tab.classList.add('completed');
+        tab.innerHTML = ordinal(step) + ' Contact <span class="step-check">&#10003;</span>';
+      } else {
+        tab.innerHTML = ordinal(step) + ' Contact';
+      }
+
+      if(step === currentStep) tab.classList.add('active');
+
+      if(!isStepAccessible(step) && !contactData[step]){
+        tab.classList.add('locked');
+      }
+    });
+  }
+
+  function selectStep(step){
+    /* Save current step form data to contactData before switching */
+    commitCurrentStep();
+
+    currentStep = step;
+    updateStepTabs();
+
+    /* Populate the step form with this step's data */
+    var parsed = parseContact(contactData[step]);
+    if(parsed.date){
+      contactDateInput.value = toISODate(parsed.date);
+      contactTypeSelect.value = parsed.type || '';
+    } else {
+      contactDateInput.value = todayISO();
+      contactTypeSelect.value = '';
+    }
+
+    /* Show helpful note */
+    if(step === 1 && !contactData[1]){
+      stepNoteEl.textContent = 'This step can be skipped if the pre-renewal contact window has passed.';
+    } else if(!isStepAccessible(step)){
+      stepNoteEl.textContent = 'Complete ' + ordinal(step - 1) + ' Contact before logging this one.';
+    } else {
+      stepNoteEl.textContent = '';
+    }
+  }
+
+  /* Write the date/type form values into contactData for the current step */
+  function commitCurrentStep(){
+    var dateVal = contactDateInput.value;
+    var typeVal = contactTypeSelect.value;
+    if(dateVal && typeVal){
+      contactData[currentStep] = formatContactStr(dateVal, typeVal);
+    } else if(dateVal && !typeVal){
+      /* Date entered but no type - still save the date */
+      contactData[currentStep] = formatContactStr(dateVal, '');
+    }
+    /* If both empty, leave as-is (don't clear existing data) */
+    syncHiddenFields();
+    renderContactHistory();
+  }
+
+  function syncHiddenFields(){
+    for(var s = 1; s <= 4; s++){
+      document.getElementById('ren_contact_' + s).value = contactData[s];
+    }
+  }
+
+  function renderContactHistory(){
+    historyEl.innerHTML = '';
+    var hasAny = false;
+    for(var s = 1; s <= 4; s++){
+      if(contactData[s]){
+        hasAny = true;
+        var chip = document.createElement('div');
+        chip.className = 'ren-contact-chip' + (s === currentStep ? ' chip-active' : '');
+        chip.dataset.step = s;
+        chip.innerHTML = '<span class="chip-label">' + ordinal(s) + ':</span> <span class="chip-value">' + contactData[s] + '</span>';
+        chip.addEventListener('click', (function(step){
+          return function(){ if(isStepAccessible(step) || contactData[step]) selectStep(step); };
+        })(s));
+        historyEl.appendChild(chip);
+      }
+    }
+    if(!hasAny){
+      historyEl.innerHTML = '<div class="ren-contact-empty">No contacts logged yet</div>';
+    }
+  }
+
+  /* Step tab click handlers */
+  stepTabs.forEach(function(tab){
+    tab.addEventListener('click', function(){
+      var step = parseInt(tab.dataset.step);
+      if(!isStepAccessible(step) && !contactData[step]) return;
+      selectStep(step);
+    });
+  });
+
+  /* When date or type changes, auto-commit to contactData */
+  contactDateInput.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
+  contactTypeSelect.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
+
+  /* ── Open modal ── */
+  function openModal(tr){
+    currentSiteUnit = tr.dataset.siteUnit || '';
+    currentLeaseExp = tr.dataset.leaseExp || '';
+    if(!currentSiteUnit) return;
+    currentRowTr = tr;
+
+    /* Subtitle */
+    var unit = getCellText(tr, 'Unit');
+    var prop = getCellText(tr, 'Property Name');
+    subtitle.textContent = prop + ' \u00B7 Unit ' + unit;
+
+    /* Read-only info */
+    var infoFields = [
+      ['Resident', 'Resident'], ['Floor Plan', 'Floor Plan'],
+      ['Lease End', 'Lease End'], ['Move-In', 'Move-In'],
+      ['Actual Rent', 'Actual Rent'], ['Current Eff. Rent', 'Current Eff. Rent'],
+      ['New Rent', 'New Rent'], ['$ Increase', '$ Increase'],
+      ['% Increase', '% Increase'], ['Decision', 'Decision'],
+      ['Best Rate', 'Best Rate'], ['Tenure', 'Tenure'],
+    ];
+    infoEl.innerHTML = '';
+    infoFields.forEach(function(pair){
+      var div = document.createElement('div');
+      div.className = 'ren-info-item';
+      div.innerHTML = '<span class="ren-info-label">' + pair[0] + ':</span> ' +
+                       '<span class="ren-info-value">' + getCellText(tr, pair[1]) + '</span>';
+      infoEl.appendChild(div);
+    });
+
+    /* Populate overrides from cache */
+    var key = currentSiteUnit + '|' + currentLeaseExp;
+    var ov = overrides[key] || {};
+    document.getElementById('ren_override_offer').value = ov.override_offer || '';
+    document.getElementById('ren_override_pct_increase').value = ov.override_pct_increase || '';
+    document.getElementById('ren_actual_offer').value = ov.actual_offer || '';
+    document.getElementById('ren_term_chosen').value = ov.term_chosen || '';
+    document.getElementById('ren_concession').value = ov.concession || '';
+    document.getElementById('ren_notes').value = ov.notes || '';
+    document.getElementById('ren_renewal_decision').value = ov.renewal_decision || '';
+
+    /* Contact data */
+    contactData = {
+      1: ov.contact_1 || '',
+      2: ov.contact_2 || '',
+      3: ov.contact_3 || '',
+      4: ov.contact_4 || '',
+    };
+    syncHiddenFields();
+
+    /* Updated info */
+    if(ov.updated_by || ov.updated_at){
+      updatedEl.textContent = 'Last saved' + (ov.updated_by ? ' by ' + ov.updated_by : '') +
+                              (ov.updated_at ? ' on ' + ov.updated_at : '');
+    } else {
+      updatedEl.textContent = '';
+    }
+
+    /* Load agents for this property */
+    var propNum = currentSiteUnit.split('-')[1] || '';
+    loadAgents(propNum, ov.agent_assigned || '');
+
+    /* Auto-calculate override % when override offer changes */
+    var offerInput = document.getElementById('ren_override_offer');
+    var pctInput = document.getElementById('ren_override_pct_increase');
+    offerInput.oninput = function(){
+      var actualRentText = getCellText(tr, 'Actual Rent').replace(/[^0-9.-]/g, '');
+      var actualRent = parseFloat(actualRentText);
+      var offerVal = parseFloat(offerInput.value);
+      if(actualRent > 0 && !isNaN(offerVal)){
+        pctInput.value = ((offerVal - actualRent) / actualRent * 100).toFixed(1);
+      } else {
+        pctInput.value = '';
+      }
+    };
+
+    /* Determine which step to show — first incomplete step */
+    var startStep = 1;
+    for(var s = 1; s <= 4; s++){
+      if(!contactData[s]){ startStep = s; break; }
+      if(s === 4) startStep = 4;
+    }
+    currentStep = startStep;
+    updateStepTabs();
+    selectStep(currentStep);
+    renderContactHistory();
+
+    /* Show modal */
+    modal.style.display = '';
+    document.body.style.overflow = 'hidden';
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save Changes';
+  }
+
+  /* ── Close modal ── */
+  function closeModal(){
+    modal.style.display = 'none';
+    document.body.style.overflow = '';
+    currentSiteUnit = '';
+    currentLeaseExp = '';
+    currentRowTr = null;
+  }
+
+  closeBtn.addEventListener('click', closeModal);
+  cancelBtn.addEventListener('click', closeModal);
+  modal.addEventListener('click', function(e){
+    if(e.target === modal) closeModal();
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape' && modal.style.display !== 'none') closeModal();
+  });
+
+  /* ── Load agent dropdown ── */
+  function loadAgents(propNum, selectedAgent){
+    var sel = document.getElementById('ren_agent_assigned');
+    sel.innerHTML = '<option value="">--</option>';
+    if(!propNum){ sel.value = selectedAgent; return; }
+
+    if(agentCache[propNum]){
+      populateAgentSelect(agentCache[propNum], selectedAgent);
+      return;
+    }
+
+    fetch('/drillthrough/renewal-tracking/agents/?property=' + encodeURIComponent(propNum))
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        agentCache[propNum] = data.agents || [];
+        populateAgentSelect(agentCache[propNum], selectedAgent);
+      })
+      .catch(function(){ sel.value = selectedAgent; });
+  }
+
+  function populateAgentSelect(agents, selectedAgent){
+    var sel = document.getElementById('ren_agent_assigned');
+    sel.innerHTML = '<option value="">--</option>';
+    agents.forEach(function(name){
+      var opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      sel.appendChild(opt);
+    });
+    if(selectedAgent && !agents.includes(selectedAgent)){
+      var opt = document.createElement('option');
+      opt.value = selectedAgent;
+      opt.textContent = selectedAgent;
+      sel.appendChild(opt);
+    }
+    sel.value = selectedAgent;
+  }
+
+  /* ── Helper: update a table cell by column label ── */
+  function setTableCell(tr, label, value){
+    var ci = colMap[label];
+    if(ci !== undefined){
+      var td = tr.querySelector('td[data-col-index="' + ci + '"]');
+      if(td) td.textContent = value || '-';
+    }
+  }
+
+  /* ── Save ── */
+  saveBtn.addEventListener('click', function(){
+    if(!currentSiteUnit || !currentLeaseExp) return;
+
+    /* Commit current step before saving */
+    commitCurrentStep();
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+
+    var fields = {};
+    document.querySelectorAll('#renModalForm [data-field]').forEach(function(el){
+      fields[el.dataset.field] = el.value;
+    });
+
+    fetch('/drillthrough/renewal-tracking/save/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrfToken,
+      },
+      body: JSON.stringify({
+        site_unit: currentSiteUnit,
+        lease_exp: currentLeaseExp,
+        fields: fields,
+      }),
+    })
+    .then(function(r){
+      if(!r.ok) throw new Error('Save failed');
+      return r.json();
+    })
+    .then(function(data){
+      /* Update local overrides cache */
+      var key = currentSiteUnit + '|' + currentLeaseExp;
+      overrides[key] = overrides[key] || {};
+      Object.keys(fields).forEach(function(k){ overrides[key][k] = fields[k]; });
+
+      /* Update table cells with the new override data */
+      var tr = currentRowTr || document.querySelector('tr[data-site-unit="' + currentSiteUnit + '"][data-lease-exp="' + currentLeaseExp + '"]');
+      if(tr){
+        tr.classList.add('has-override');
+
+        /* Override Offer */
+        var ovOffer = fields.override_offer;
+        try { setTableCell(tr, 'Override Offer', ovOffer ? '$' + parseInt(parseFloat(ovOffer)).toLocaleString() : '-'); }
+        catch(e){ setTableCell(tr, 'Override Offer', ovOffer || '-'); }
+
+        /* Override % */
+        var ovPct = fields.override_pct_increase;
+        try { setTableCell(tr, 'Override %', ovPct ? parseFloat(ovPct).toFixed(1) + '%' : '-'); }
+        catch(e){ setTableCell(tr, 'Override %', ovPct || '-'); }
+
+        /* Contacts */
+        setTableCell(tr, '1st Contact', fields.contact_1 || '-');
+        setTableCell(tr, '2nd Contact', fields.contact_2 || '-');
+        setTableCell(tr, '3rd Contact', fields.contact_3 || '-');
+        setTableCell(tr, '4th Contact', fields.contact_4 || '-');
+
+        /* Actual Offer */
+        var actOffer = fields.actual_offer;
+        try { setTableCell(tr, 'Actual Offer', actOffer ? '$' + parseInt(parseFloat(actOffer)).toLocaleString() : '-'); }
+        catch(e){ setTableCell(tr, 'Actual Offer', actOffer || '-'); }
+
+        /* Other deal terms */
+        setTableCell(tr, 'Term Chosen', fields.term_chosen || '-');
+        setTableCell(tr, 'Concession', fields.concession || '-');
+        setTableCell(tr, 'Notes', fields.notes || '-');
+        setTableCell(tr, 'Renewal Decision', fields.renewal_decision || '-');
+        setTableCell(tr, 'Agent Assigned', fields.agent_assigned || '-');
+      }
+
+      /* Show success toast */
+      var toast = document.createElement('div');
+      toast.className = 'ren-save-success';
+      toast.textContent = 'Saved successfully';
+      document.body.appendChild(toast);
+      setTimeout(function(){ toast.remove(); }, 2500);
+
+      closeModal();
+    })
+    .catch(function(err){
+      alert('Failed to save. Please try again.');
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Changes';
+    });
+  });
+
+  /* ── Mark rows that already have overrides ── */
+  document.querySelectorAll('[data-drill-table] tbody tr[data-site-unit]').forEach(function(tr){
+    var key = (tr.dataset.siteUnit || '') + '|' + (tr.dataset.leaseExp || '');
+    if(overrides[key]) tr.classList.add('has-override');
+  });
+
+})();
+</script>
+
+<!-- ── Expiration Property Breakdown Modal ── -->
+<div id="exp-prop-modal" onclick="if(event.target===this)closeExpPropertyModal();">
+  <div class="exp-content">
+    <div class="exp-header">
+      <h2>Expirations by Property</h2>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div style="position:relative;display:inline-block;">
+          <button id="expEmailBtn" onclick="document.getElementById('expEmailMenu').style.display=document.getElementById('expEmailMenu').style.display==='block'?'none':'block';" style="display:flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1px solid #CBD5E1;background:#fff;cursor:pointer;font-size:12px;font-weight:600;color:#334155;font-family:'DM Sans',system-ui,sans-serif;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,7 12,13 2,7"/></svg>
+            Email
+          </button>
+          <div id="expEmailMenu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:50;min-width:200px;overflow:hidden;">
+            <div onclick="emailExpAsHtml();document.getElementById('expEmailMenu').style.display='none';" style="padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;cursor:pointer;border-bottom:1px solid #F1F5F9;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,7 12,13 2,7"/></svg>
+              Send as HTML Email
+            </div>
+            <div onclick="emailExpAsAttachment();document.getElementById('expEmailMenu').style.display='none';" style="padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;cursor:pointer;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22915A" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              Send as Attachment
+            </div>
+          </div>
+        </div>
+        <button class="exp-close" onclick="closeExpPropertyModal();">&times;</button>
+      </div>
+    </div>
+    <input type="text" class="exp-search" id="expPropSearch" placeholder="Search properties..." oninput="filterExpProps();">
+    <div class="exp-body" id="expPropBody">
+      <div style="text-align:center;padding:32px;color:#6D6A63;">Loading...</div>
+    </div>
+  </div>
+</div>
+<script>
+var _expPropData = null;
+var _expPropSearchQ = '';
+
+function openExpPropertyModal(){
+  document.getElementById('exp-prop-modal').style.display = 'flex';
+  document.getElementById('expPropSearch').value = '';
+  _expPropSearchQ = '';
+  if(_expPropData){
+    renderExpProps(_expPropData);
+  } else {
+    document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">Loading property data...</div>';
+    var qs = window.location.search;
+    fetch('/drillthrough/renewal-tracking/property-breakdown/' + qs, {headers:{'Accept':'application/json'}})
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        _expPropData = data.months || [];
+        renderExpProps(_expPropData);
+      })
+      .catch(function(){
+        document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">Failed to load data.</div>';
+      });
+  }
+}
+
+function closeExpPropertyModal(){
+  document.getElementById('exp-prop-modal').style.display = 'none';
+}
+
+function filterExpProps(){
+  _expPropSearchQ = document.getElementById('expPropSearch').value.toLowerCase();
+  if(_expPropData) renderExpProps(_expPropData);
+}
+
+function renderExpProps(months){
+  var body = document.getElementById('expPropBody');
+  if(!months || !months.length){
+    body.innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">No data available.</div>';
+    return;
+  }
+  var html = '';
+  for(var m = 0; m < months.length; m++){
+    var mo = months[m];
+    var props = mo.properties;
+    if(_expPropSearchQ){
+      props = props.filter(function(p){ return p.name.toLowerCase().indexOf(_expPropSearchQ) !== -1; });
+    }
+    if(props.length === 0 && _expPropSearchQ) continue;
+    var moTotal = 0;
+    props.forEach(function(p){ moTotal += p.expirations; });
+    html += '<div class="exp-month-section">';
+    html += '<div class="exp-month-title">' + mo.label + ' <span>' + moTotal.toLocaleString() + ' expirations</span></div>';
+    html += '<table class="exp-prop-table"><thead><tr>';
+    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Unknown</th><th>Other</th>';
+    html += '</tr></thead><tbody>';
+    // Sort by expirations desc
+    props = props.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    function _pct(v, total){ return (v && total) ? (v / total * 100).toFixed(1) + '%' : ''; }
+    for(var i = 0; i < props.length; i++){
+      var p = props[i];
+      var exp = p.expirations || 0;
+      var rankCls = i < 3 ? 'exp-prop-rank top3' : 'exp-prop-rank';
+      html += '<tr>';
+      html += '<td><span class="' + rankCls + '">' + (i+1) + '</span></td>';
+      html += '<td>' + p.name + '</td>';
+      html += '<td>' + exp.toLocaleString() + '</td>';
+      html += '<td>' + (p.renewed || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.renewed || 0, exp) + '</span></td>';
+      html += '<td>' + (p.notice_given || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.notice_given || 0, exp) + '</span></td>';
+      html += '<td>' + (p.mtm || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.mtm || 0, exp) + '</span></td>';
+      html += '<td>' + (p.transferring || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.transferring || 0, exp) + '</span></td>';
+      html += '<td>' + (p.unknown || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.unknown || 0, exp) + '</span></td>';
+      html += '<td>' + (p.other || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.other || 0, exp) + '</span></td>';
+      html += '</tr>';
+    }
+    html += '</tbody></table></div>';
+  }
+  if(!html) html = '<div style="text-align:center;padding:32px;color:#6D6A63;">No matching properties.</div>';
+  body.innerHTML = html;
+}
+
+/* ── Email Functions ── */
+function _buildExpHtmlTable(months){
+  if(!months || !months.length) return '<p>No data available.</p>';
+  var pct = function(v,t){ return (v && t) ? (v/t*100).toFixed(1)+'%' : ''; };
+  var h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:13px;color:#1D1B18;">';
+  h += '<h2 style="color:#273B56;margin:0 0 8px;">Expirations by Property</h2>';
+  for(var m=0;m<months.length;m++){
+    var mo = months[m];
+    var props = mo.properties.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    var moTotal = 0; props.forEach(function(p){ moTotal += p.expirations; });
+    h += '<h3 style="color:#1D1B18;margin:16px 0 4px;border-bottom:2px solid #273B56;padding-bottom:4px;">' + mo.label + ' &mdash; ' + moTotal.toLocaleString() + ' expirations</h3>';
+    h += '<table style="border-collapse:collapse;width:100%;font-size:12px;">';
+    h += '<tr style="background:#F1F5F9;">';
+    h += '<th style="padding:5px 8px;text-align:left;border:1px solid #E5E9F0;">#</th>';
+    h += '<th style="padding:5px 8px;text-align:left;border:1px solid #E5E9F0;">Property</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Expirations</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Renewed</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Notice Given</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">MTM</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Transferring</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Unknown</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Other</th>';
+    h += '</tr>';
+    for(var i=0;i<props.length;i++){
+      var p = props[i], exp = p.expirations||0;
+      var bg = i%2===0 ? '#fff' : '#F8FAFC';
+      h += '<tr style="background:'+bg+';">';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:center;">'+(i+1)+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;">'+p.name+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;font-weight:700;">'+exp+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.renewed||0)+' <span style="color:#888;">'+pct(p.renewed||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.notice_given||0)+' <span style="color:#888;">'+pct(p.notice_given||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.mtm||0)+' <span style="color:#888;">'+pct(p.mtm||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.transferring||0)+' <span style="color:#888;">'+pct(p.transferring||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.unknown||0)+' <span style="color:#888;">'+pct(p.unknown||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.other||0)+' <span style="color:#888;">'+pct(p.other||0,exp)+'</span></td>';
+      h += '</tr>';
+    }
+    h += '</table>';
+  }
+  h += '</div>';
+  return h;
+}
+
+function emailExpAsHtml(){
+  if(!_expPropData || !_expPropData.length){ alert('No data loaded yet.'); return; }
+  var htmlBody = _buildExpHtmlTable(_expPropData);
+  var subject = 'Expirations by Property - Renewal Tracker';
+  // Build .eml file (MIME format) that Outlook opens as a draft
+  var boundary = 'boundary_' + Date.now();
+  var eml = 'To: \r\n';
+  eml += 'Subject: ' + subject + '\r\n';
+  eml += 'X-Unsent: 1\r\n';
+  eml += 'Content-Type: multipart/alternative; boundary="' + boundary + '"\r\n\r\n';
+  eml += '--' + boundary + '\r\n';
+  eml += 'Content-Type: text/html; charset=UTF-8\r\n';
+  eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n';
+  eml += '<html><body>' + htmlBody + '</body></html>\r\n';
+  eml += '--' + boundary + '--\r\n';
+  var blob = new Blob([eml], {type: 'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'Expirations_by_Property.eml';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function emailExpAsAttachment(){
+  if(!_expPropData || !_expPropData.length){ alert('No data loaded yet.'); return; }
+  // Build CSV content
+  var csv = 'Month,#,Property,Expirations,Renewed,Renewed %,Notice Given,Notice Given %,MTM,MTM %,Transferring,Transferring %,Unknown,Unknown %,Other,Other %\r\n';
+  for(var m=0;m<_expPropData.length;m++){
+    var mo = _expPropData[m];
+    var props = mo.properties.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    for(var i=0;i<props.length;i++){
+      var p = props[i], exp = p.expirations||0;
+      var pct = function(v,t){ return t ? (v/t*100).toFixed(1)+'%' : ''; };
+      csv += '"' + mo.label + '",' + (i+1) + ',"' + p.name.replace(/"/g,'""') + '",' + exp;
+      csv += ',' + (p.renewed||0) + ',' + pct(p.renewed||0,exp);
+      csv += ',' + (p.notice_given||0) + ',' + pct(p.notice_given||0,exp);
+      csv += ',' + (p.mtm||0) + ',' + pct(p.mtm||0,exp);
+      csv += ',' + (p.transferring||0) + ',' + pct(p.transferring||0,exp);
+      csv += ',' + (p.unknown||0) + ',' + pct(p.unknown||0,exp);
+      csv += ',' + (p.other||0) + ',' + pct(p.other||0,exp) + '\r\n';
+    }
+  }
+  // Build .eml with CSV attachment (MIME multipart)
+  var boundary = '----=_Part_' + Date.now();
+  var csvB64 = btoa(unescape(encodeURIComponent(csv)));
+  // Break base64 into 76-char lines for MIME compliance
+  var csvB64Lines = csvB64.match(/.{1,76}/g).join('\r\n');
+  var eml = 'From: \r\n'
+    + 'To: \r\n'
+    + 'Subject: Expirations by Property - Renewal Tracker\r\n'
+    + 'X-Unsent: 1\r\n'
+    + 'MIME-Version: 1.0\r\n'
+    + 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n'
+    + '\r\n'
+    + '--' + boundary + '\r\n'
+    + 'Content-Type: text/plain; charset="utf-8"\r\n'
+    + 'Content-Transfer-Encoding: 7bit\r\n'
+    + '\r\n'
+    + 'Please find the attached Expirations by Property report.\r\n'
+    + '\r\n'
+    + '--' + boundary + '\r\n'
+    + 'Content-Type: text/csv; name="Expirations_by_Property.csv"\r\n'
+    + 'Content-Transfer-Encoding: base64\r\n'
+    + 'Content-Disposition: attachment; filename="Expirations_by_Property.csv"\r\n'
+    + '\r\n'
+    + csvB64Lines + '\r\n'
+    + '\r\n'
+    + '--' + boundary + '--\r\n';
+  var blob = new Blob([eml], {type:'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'Expirations_by_Property.eml';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// Close email menu on outside click
+document.addEventListener('click', function(e){
+  var menu = document.getElementById('expEmailMenu');
+  var btn = document.getElementById('expEmailBtn');
+  if(menu && menu.style.display==='block' && !menu.contains(e.target) && !btn.contains(e.target)){
+    menu.style.display='none';
+  }
+});
+</script>
+{% endblock %}
