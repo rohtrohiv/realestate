@@ -1,4 +1,5 @@
 import logging
+import os
 import csv
 import json
 from typing import Dict, List, Optional, Set, Tuple
@@ -6104,42 +6105,57 @@ def move_out_reasons_drillthrough(request):
 			'total_move_outs': total_records,
 			'date_range': f"{start_date} to {end_date}" if start_date and end_date else 'All dates',
 			'category_breakdown': [],
+			'community_count': 0,
+			'avg_per_community': '—',
 		}
-		
+
+		# Distinct community count for the filtered period
+		try:
+			cursor.execute(
+				f'SELECT COUNT(DISTINCT community) FROM "web_ai"."move_out_reasons_drill_through" {where_sql}',
+				params
+			)
+			comm_count = cursor.fetchone()[0] or 0
+			metrics['community_count'] = comm_count
+			if comm_count and total_records:
+				metrics['avg_per_community'] = round(total_records / comm_count, 1)
+		except Exception:
+			pass
+
 		# Get category and reason breakdown for expandable table
 		try:
 			cursor.execute(f'''
-				SELECT 
+				SELECT
 					"Move-Out Category",
 					"Move-Out Reason",
 					COUNT(*) as cnt
-				FROM "web_ai"."move_out_reasons_drill_through" 
+				FROM "web_ai"."move_out_reasons_drill_through"
 				{where_sql}
 				GROUP BY "Move-Out Category", "Move-Out Reason"
 				ORDER BY "Move-Out Category", cnt DESC
 			''', params)
 			results = cursor.fetchall()
-			
+
 			# Organize by category with nested reasons
 			category_dict = {}
 			for row in results:
 				category = row[0] or 'Unknown'
 				reason = row[1] or 'Not specified'
 				count = row[2]
-				
+
 				if category not in category_dict:
 					category_dict[category] = {
 						'name': category,
 						'count': 0,
 						'reasons': []
 					}
-				
+
 				category_dict[category]['count'] += count
 				category_dict[category]['reasons'].append({
 					'name': reason,
 					'count': count
 				})
-			
+
 			# Convert to list and sort by total count
 			metrics['category_breakdown'] = sorted(
 				category_dict.values(),
@@ -6147,7 +6163,25 @@ def move_out_reasons_drillthrough(request):
 				reverse=True
 			)
 		except Exception as exc:
-			print(f'Move-out category breakdown query failed: {exc}')
+			logger.warning('Move-out category breakdown query failed: %s', exc)
+
+		# Top communities by move-out count (for chart)
+		metrics['top_communities'] = []
+		try:
+			cursor.execute(f'''
+				SELECT property_name, COUNT(*) as cnt
+				FROM "web_ai"."move_out_reasons_drill_through"
+				{where_sql}
+				GROUP BY property_name
+				ORDER BY cnt DESC
+				LIMIT 15
+			''', params)
+			metrics['top_communities'] = [
+				{'name': row[0] or 'Unknown', 'count': row[1]}
+				for row in cursor.fetchall()
+			]
+		except Exception as exc:
+			logger.warning('Move-out top communities query failed: %s', exc)
 
 		page_size = 100
 		try:
@@ -16925,44 +16959,91 @@ def renewal_tracking_drillthrough(request):
 		}
 
 		# ── 2. Decision Distribution Chart ──
-		decision_sql = ROAR_CTE + f"""
-		SELECT ler.decision, COUNT(*) AS cnt
-		FROM roar_pivoted rp
-		LEFT JOIN prop d ON d.property_number = rp.property_number
+		# Unified query: fact_lease + ler as single source (no ROAR dependency for counts).
+		# Priority: Transfer > Skip > Eviction > Notice Given > ET > ler decision > Unknown
+		_fl_where = []
+		_fl_params = []
+		if prop_nums:
+			_ph = ','.join(['%s'] * len(set(prop_nums)))
+			_fl_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+			_fl_params.extend(list(set(prop_nums)))
+		if filters.get('expiry_start'):
+			_fl_where.append("fl.lease_end_date >= %s")
+			_fl_params.append(filters['expiry_start'])
+		if filters.get('expiry_end'):
+			_fl_where.append("fl.lease_end_date <= %s")
+			_fl_params.append(filters['expiry_end'])
+		_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
+
+		_unified_decision_sql = f"""
+		SELECT
+			CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				     THEN 'Early Termination'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END AS category,
+			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
+		FROM analytics.fact_lease fl
 		LEFT JOIN analytics.fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = rp."Current_Lease_Expiration"
-		WHERE {where_sql} AND ler.decision IS NOT NULL
-		GROUP BY ler.decision
+			AND ler.lease_end_date = fl.lease_end_date
+		WHERE {_fl_where_sql}
+		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+		GROUP BY category
 		ORDER BY cnt DESC
 		"""
-		cur.execute(decision_sql, params)
+		cur.execute(_unified_decision_sql, _fl_params)
 		dec_rows = cur.fetchall()
+
 		decision_chart = {
 			'labels': [r[0] for r in dec_rows],
 			'values': [r[1] for r in dec_rows],
 		}
+		total_units = sum(decision_chart['values'])
+		metrics['total_expirations'] = total_units
+		metrics['exp_pct_of_year'] = round(total_units / metrics['full_year_expirations'] * 100, 1) if metrics['full_year_expirations'] else 0
 
 		# Build decision breakdown (YOY now uses KPI data, computed later)
 		_dec_colors = {
-			'Renewed': ('#D1FAE5', '#065F46'), 'Vacating': ('#FEE2E2', '#991B1B'),
+			'Renewed': ('#D1FAE5', '#065F46'), 'Notice Given': ('#FEE2E2', '#991B1B'),
+			'Vacating': ('#FEE2E2', '#991B1B'),
 			'MTM': ('#DBEAFE', '#1E40AF'), 'Unknown': ('#F1F5F9', '#475569'),
 			'Moved out': ('#FEF3C7', '#92400E'), 'Transferring': ('#EDE9FE', '#5B21B6'),
 			'NTV': ('#FEE2E2', '#991B1B'), 'Renew': ('#D1FAE5', '#065F46'),
 			'Transfer': ('#EDE9FE', '#5B21B6'), 'Pending': ('#FEF3C7', '#92400E'),
 			'In Process Renewal': ('#FED7AA', '#9A3412'), 'Lease Break': ('#FECACA', '#991B1B'),
+			'Early Termination': ('#FEF3C7', '#D97706'), 'Eviction': ('#FECACA', '#DC2626'),
+			'Skip': ('#FEE2E2', '#DC2626'),
 		}
 		_dec_total = sum(decision_chart['values']) or 1
 		decision_breakdown = []
 		for l, c in zip(decision_chart['labels'], decision_chart['values']):
 			cur_pct = round(c / _dec_total * 100, 1)
-			decision_breakdown.append({
+			entry = {
 				'label': l, 'count': c,
 				'pct': cur_pct,
 				'bg': _dec_colors.get(l, ('#F1F5F9', '#475569'))[0],
 				'fg': _dec_colors.get(l, ('#F1F5F9', '#475569'))[1],
-			})
+			}
+			decision_breakdown.append(entry)
 
 		# ── 3. Floor Plan Comparison Chart ──
 		fp_sql = ROAR_CTE + f"""
@@ -17305,6 +17386,45 @@ def renewal_tracking_drillthrough(request):
 			.values_list('property_name', flat=True).first() or f'{unique_props} Properties'
 		)
 
+	# ── Property list for subtitle popup ──
+	# Get property numbers from ROAR in selection, then total_units from snapshot
+	_prop_list_sql = ROAR_CTE + f"""
+	SELECT COALESCE(d.property_name, rp."Property_Name") AS prop_name,
+	       rp.property_number
+	FROM roar_pivoted rp
+	LEFT JOIN prop d ON d.property_number = rp.property_number
+	WHERE {where_sql}
+	GROUP BY prop_name, rp.property_number
+	ORDER BY prop_name
+	"""
+	_prop_list = []
+	_prop_num_set = set()
+	with connection.cursor() as _plc:
+		_plc.execute(_prop_list_sql, params)
+		for r in _plc.fetchall():
+			_prop_list.append({'name': r[0] or f'Property {r[1]}', 'property_number': r[1], 'units': 0})
+			_prop_num_set.add(r[1])
+	# Get actual total_units from latest snapshot
+	if _prop_num_set:
+		_latest_snap = OlympusLeaseTrendAnalysis.objects.order_by('-snapshotdate').values_list('snapshotdate', flat=True).first()
+		if _latest_snap:
+			_unit_map = dict(
+				OlympusLeaseTrendAnalysis.objects.filter(
+					snapshotdate=_latest_snap,
+					property_number__in=list(_prop_num_set),
+					total_units__gt=0,
+				).values_list('property_number', 'total_units')
+			)
+			_total_units_sum = 0
+			for p in _prop_list:
+				p['units'] = _unit_map.get(p['property_number'], 0)
+				_total_units_sum += p['units']
+			total_property_units = _total_units_sum
+	_property_count = len(_prop_list)
+	# Remove property_number from JSON output
+	for p in _prop_list:
+		p.pop('property_number', None)
+
 	# ── Format expiry dates for display (YYYY-MM-DD → MM/DD/YYYY) ──
 	from datetime import datetime as _dt
 	def _fmt_date(s):
@@ -17331,11 +17451,13 @@ def renewal_tracking_drillthrough(request):
 		_sel_end_dt = (_sel_start_dt + relativedelta(months=3)) - timedelta(days=1)
 
 	_sel_start_m = _sel_start_dt.replace(day=1)
-	# Number of months in the selected period (the "chunk size")
-	_chunk_months = ((_sel_end_dt.year - _sel_start_m.year) * 12
-	                 + _sel_end_dt.month - _sel_start_m.month + 1)
-	_chunk_months = max(_chunk_months, 1)
-	_num_chunks = max(12 // _chunk_months, 1)  # how many chunks fit in 12 months
+	# Number of months in the selected period
+	_sel_months = ((_sel_end_dt.year - _sel_start_m.year) * 12
+	               + _sel_end_dt.month - _sel_start_m.month + 1)
+	_sel_months = max(_sel_months, 1)
+	# Always use 1-month bars; show 12 months of history / forecast
+	_chunk_months = 1
+	_num_chunks = 12
 
 	# Property filter clause for fact_lease-only queries (trend/historical)
 	_prop_clause_fact = ''
@@ -17397,8 +17519,9 @@ def renewal_tracking_drillthrough(request):
 		full_end = chunks[-1][1]
 
 		if direction == 'forecast':
-			# ── FORECAST: use ROAR snapshot + fact_lease join (matches page metrics) ──
-			_sql = ROAR_CTE + """
+			# ── FORECAST: merge ROAR (near-term) + fact_lease (far-out) ──
+			# Query both sources and take the one with more expirations per month.
+			_sql_roar = ROAR_CTE + """
 				SELECT EXTRACT(YEAR FROM rp."Current_Lease_Expiration")::int AS r_year,
 				       EXTRACT(MONTH FROM rp."Current_Lease_Expiration")::int AS r_month,
 				       COUNT(*) AS expirations,
@@ -17429,7 +17552,98 @@ def renewal_tracking_drillthrough(request):
 				GROUP BY r_year, r_month
 				ORDER BY r_year, r_month
 			"""
-			_params = [full_start, full_end] + _roar_prop_params
+			_sql_fact = """
+				SELECT EXTRACT(YEAR FROM ler.lease_end_date)::int AS r_year,
+				       EXTRACT(MONTH FROM ler.lease_end_date)::int AS r_month,
+				       COUNT(*) AS expirations,
+				       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                     AND ler.actual_rent::numeric > 0
+				                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+				                     / ler.actual_rent::numeric * 100 END) AS sum_inc_pct,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                       AND ler.actual_rent::numeric > 0
+				                  THEN 1 END) AS cnt_inc_pct,
+				       SUM(CASE WHEN ler.decision = 'Renewed'
+				                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                THEN ler.new_rent::numeric - ler.actual_rent::numeric END) AS sum_inc_amt,
+				       COUNT(CASE WHEN ler.decision = 'Renewed'
+				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				                  THEN 1 END) AS cnt_inc_amt
+				FROM analytics.fact_lease_expiration_renewal ler
+				WHERE ler.import_type = 'Current'
+				  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
+			""" + _prop_clause_fact + """
+				GROUP BY r_year, r_month
+				ORDER BY r_year, r_month
+			"""
+			# Run both queries
+			_monthly_roar = {}
+			with connection.cursor() as _cur:
+				_cur.execute(_sql_roar, [full_start, full_end] + _roar_prop_params)
+				for row in _cur.fetchall():
+					_monthly_roar[(int(row[0]), int(row[1]))] = {
+						'exp': row[2] or 0, 'ren': row[3] or 0,
+						'sum_pct': float(row[4] or 0), 'cnt_pct': row[5] or 0,
+						'sum_amt': float(row[6] or 0), 'cnt_amt': row[7] or 0,
+					}
+			_monthly_fact = {}
+			with connection.cursor() as _cur:
+				_cur.execute(_sql_fact, [full_start, full_end] + _prop_params_fact)
+				for row in _cur.fetchall():
+					_monthly_fact[(int(row[0]), int(row[1]))] = {
+						'exp': row[2] or 0, 'ren': row[3] or 0,
+						'sum_pct': float(row[4] or 0), 'cnt_pct': row[5] or 0,
+						'sum_amt': float(row[6] or 0), 'cnt_amt': row[7] or 0,
+					}
+			# 3rd source: fact_lease_all_units (active leases — has 2027+ data)
+			_prop_clause_allunits = ''
+			_prop_params_allunits = []
+			if prop_nums:
+				_ph = ','.join(['%s'] * len(set(prop_nums)))
+				_prop_clause_allunits = f" AND SPLIT_PART(au.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+				_prop_params_allunits = list(set(prop_nums))
+			_sql_allunits = """
+				SELECT EXTRACT(YEAR FROM au.lease_end)::int AS r_year,
+				       EXTRACT(MONTH FROM au.lease_end)::int AS r_month,
+				       COUNT(*) AS expirations
+				FROM analytics.fact_lease_all_units au
+				WHERE au.lease_end >= %s AND au.lease_end <= %s
+				  AND au.lease_end < '2028-01-01'
+			""" + _prop_clause_allunits + """
+				GROUP BY r_year, r_month
+				ORDER BY r_year, r_month
+			"""
+			_monthly_allunits = {}
+			with connection.cursor() as _cur:
+				_cur.execute(_sql_allunits, [full_start, full_end] + _prop_params_allunits)
+				for row in _cur.fetchall():
+					_monthly_allunits[(int(row[0]), int(row[1]))] = {
+						'exp': row[2] or 0, 'ren': 0,
+						'sum_pct': 0.0, 'cnt_pct': 0,
+						'sum_amt': 0.0, 'cnt_amt': 0,
+					}
+			# Merge: ROAR first, then fact_lease, only fall back to all_units
+			# when both primary sources have zero data for a month.
+			all_months = set(_monthly_roar.keys()) | set(_monthly_fact.keys()) | set(_monthly_allunits.keys())
+			monthly = {}
+			for ym in all_months:
+				roar_d = _monthly_roar.get(ym)
+				fact_d = _monthly_fact.get(ym)
+				# Prefer ROAR (has all current units), then fact_lease (has decisions)
+				if roar_d and fact_d:
+					best = roar_d if roar_d['exp'] >= fact_d['exp'] else fact_d
+				elif roar_d:
+					best = roar_d
+				elif fact_d:
+					best = fact_d
+				else:
+					# Neither primary source has data — use all_units as fallback
+					allunits_d = _monthly_allunits.get(ym)
+					best = allunits_d if allunits_d else {'exp': 0, 'ren': 0, 'sum_pct': 0.0, 'cnt_pct': 0, 'sum_amt': 0.0, 'cnt_amt': 0}
+				monthly[ym] = best
 		else:
 			# ── TREND: use fact_lease directly (historical data) ──
 			_sql = """
@@ -17461,19 +17675,20 @@ def renewal_tracking_drillthrough(request):
 			"""
 			_params = [full_start, full_end] + _prop_params_fact
 
-		# Fetch monthly data into dict
-		monthly = {}
-		with connection.cursor() as _cur:
-			_cur.execute(_sql, _params)
-			for row in _cur.fetchall():
-				monthly[(int(row[0]), int(row[1]))] = {
-					'exp': row[2] or 0,
-					'ren': row[3] or 0,
-					'sum_pct': float(row[4] or 0),
-					'cnt_pct': row[5] or 0,
-					'sum_amt': float(row[6] or 0),
-					'cnt_amt': row[7] or 0,
-				}
+		# Fetch monthly data into dict (forecast already set `monthly` above)
+		if direction != 'forecast':
+			monthly = {}
+			with connection.cursor() as _cur:
+				_cur.execute(_sql, _params)
+				for row in _cur.fetchall():
+					monthly[(int(row[0]), int(row[1]))] = {
+						'exp': row[2] or 0,
+						'ren': row[3] or 0,
+						'sum_pct': float(row[4] or 0),
+						'cnt_pct': row[5] or 0,
+						'sum_amt': float(row[6] or 0),
+						'cnt_amt': row[7] or 0,
+					}
 
 		# Aggregate each chunk
 		labels, d_exp, d_ren, d_pct, d_conv, d_amt = [], [], [], [], [], []
@@ -17506,11 +17721,11 @@ def renewal_tracking_drillthrough(request):
 			'labels': labels,
 			'period_label': period_label,
 			'datasets': [
-				{'label': 'Expirations', 'type': 'bar', 'data': d_exp, 'backgroundColor': '#2563EB', 'borderColor': '#2563EB', 'yAxisID': 'y'},
-				{'label': 'Renewed', 'type': 'bar', 'data': d_ren, 'backgroundColor': '#A5B4FC', 'borderColor': '#A5B4FC', 'yAxisID': 'y'},
-				{'label': 'Rent Renewal Increase %', 'type': 'bar', 'data': d_pct, 'backgroundColor': '#22C55E', 'borderColor': '#22C55E', 'borderWidth': 1, 'yAxisID': 'y1'},
-				{'label': 'Renewal Conversion %', 'type': 'bar', 'data': d_conv, 'backgroundColor': '#F59E0B', 'borderColor': '#F59E0B', 'borderWidth': 1, 'yAxisID': 'y1'},
-				{'label': 'Rent Renewal Increase $', 'type': 'bar', 'data': d_amt, 'backgroundColor': '#EC4899', 'borderColor': '#EC4899', 'borderWidth': 1, 'yAxisID': 'y2'},
+				{'label': 'Expirations', 'type': 'bar', 'data': d_exp, 'backgroundColor': '#3B82C4', 'borderColor': '#3B82C4', 'yAxisID': 'y'},
+				{'label': 'Renewed', 'type': 'bar', 'data': d_ren, 'backgroundColor': '#93B5D6', 'borderColor': '#93B5D6', 'yAxisID': 'y'},
+				{'label': 'Rent Renewal Increase %', 'type': 'line', 'data': d_pct, 'borderColor': '#4CAF7D', 'backgroundColor': 'rgba(76,175,125,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#4CAF7D', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
+				{'label': 'Renewal Conversion %', 'type': 'line', 'data': d_conv, 'borderColor': '#D4956A', 'backgroundColor': 'rgba(212,149,106,0.1)', 'borderWidth': 2, 'yAxisID': 'y1', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#D4956A', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
+				{'label': 'Rent Renewal Increase $', 'type': 'line', 'data': d_amt, 'borderColor': '#C46B8A', 'backgroundColor': 'rgba(196,107,138,0.1)', 'borderWidth': 2, 'yAxisID': 'y2', 'fill': False, 'tension': 0.35, 'pointRadius': 4, 'pointBackgroundColor': '#C46B8A', 'pointBorderColor': '#fff', 'pointBorderWidth': 1.5},
 			],
 		}
 
@@ -17518,6 +17733,72 @@ def renewal_tracking_drillthrough(request):
 	chart_forecast = _build_chunked_chart('forecast')
 	_chart_period_label = chart_trend.get('period_label', '')
 	_fc_period_label = chart_forecast.get('period_label', '')
+
+	# ── Per-month expiration breakdown (when multiple months selected) ──
+	monthly_breakdowns = []
+	if _sel_months > 1:
+		# Unified per-month query: fact_lease + ler (same CASE as summary)
+		_mb_unified_sql = f"""
+		SELECT
+			EXTRACT(YEAR FROM fl.lease_end_date)::int AS r_year,
+			EXTRACT(MONTH FROM fl.lease_end_date)::int AS r_month,
+			CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				     THEN 'Early Termination'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END AS category,
+			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
+		FROM analytics.fact_lease fl
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = fl.lease_end_date
+		WHERE {_fl_where_sql}
+		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+		GROUP BY r_year, r_month, category
+		ORDER BY r_year, r_month, cnt DESC
+		"""
+		from collections import OrderedDict
+		_mb_map = OrderedDict()
+		with connection.cursor() as _mb_cur:
+			_mb_cur.execute(_mb_unified_sql, _fl_params)
+			for row in _mb_cur.fetchall():
+				ym = (int(row[0]), int(row[1]))
+				if ym not in _mb_map:
+					_mb_map[ym] = {}
+				_mb_map[ym][row[2]] = _mb_map[ym].get(row[2], 0) + row[3]
+		_mb_map = OrderedDict(sorted(_mb_map.items()))
+		for (yr, mo), cats in _mb_map.items():
+			total = sum(cats.values())
+			breakdown = []
+			for d, c in sorted(cats.items(), key=lambda x: -x[1]):
+				pct = round(c / total * 100, 1) if total else 0
+				breakdown.append({'label': d, 'count': c, 'pct': pct})
+			month_label = f"{_cal.month_name[mo]} {yr}"
+			monthly_breakdowns.append({
+				'label': month_label,
+				'year': yr,
+				'month': mo,
+				'total': total,
+				'breakdown': breakdown,
+			})
 
 	# ── YOY comparison ──
 	# Current period: use already-computed ROAR metrics (matches page numbers).
@@ -17595,9 +17876,191 @@ def renewal_tracking_drillthrough(request):
 		'chart_trend_period_label': _chart_period_label,
 		'chart_forecast_period_label': _fc_period_label,
 		'kpi_yoy': _kpi_yoy,
+		'monthly_breakdowns': monthly_breakdowns,
+		'property_count': _property_count,
+		'property_list_json': json.dumps(_prop_list),
 	}
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
+
+
+@login_required
+def renewal_tracking_property_breakdown(request):
+	"""API: per-property expiration breakdown for the Renewal Tracker modal."""
+	from django.db import connection
+	import json as _json
+
+	flt = _build_renewal_tracking_filters(request)
+	where_sql = flt['where_sql']
+	params = flt['params']
+
+	sql = ROAR_CTE + f"""
+	SELECT
+		COALESCE(d.property_name, rp."Property_Name") AS prop_name,
+		rp.property_number,
+		EXTRACT(YEAR FROM rp."Current_Lease_Expiration")::int AS r_year,
+		EXTRACT(MONTH FROM rp."Current_Lease_Expiration")::int AS r_month,
+		COUNT(*) AS expirations,
+		COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+		COUNT(*) FILTER (WHERE ler.decision = 'Vacating') AS notice_given,
+		COUNT(*) FILTER (WHERE ler.decision = 'MTM') AS mtm,
+		COUNT(*) FILTER (WHERE ler.decision IN ('Transferring','Transfer')) AS transferring,
+		COUNT(*) FILTER (WHERE ler.decision IS NULL) AS unknown,
+		COUNT(*) FILTER (WHERE ler.decision NOT IN ('Renewed','Vacating','MTM','Transferring','Transfer') AND ler.decision IS NOT NULL) AS other
+	FROM roar_pivoted rp
+	LEFT JOIN prop d ON d.property_number = rp.property_number
+	LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+		AND ler.import_type = 'Current'
+		AND ler.lease_end_date = rp."Current_Lease_Expiration"
+	WHERE {where_sql}
+	GROUP BY prop_name, rp.property_number, r_year, r_month
+	ORDER BY r_year, r_month, expirations DESC
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, params)
+		rows = cur.fetchall()
+
+	import calendar as _cal
+	months = {}  # {(yr, mo): [rows]}
+	for r in rows:
+		ym = (r[2], r[3])
+		if ym not in months:
+			months[ym] = []
+		months[ym].append({
+			'name': r[0] or f'Property {r[1]}',
+			'property_number': r[1],
+			'expirations': r[4],
+			'renewed': r[5],
+			'notice_given': r[6],
+			'mtm': r[7],
+			'transferring': r[8],
+			'unknown': r[9],
+			'other': r[10],
+		})
+
+	result = []
+	for (yr, mo) in sorted(months.keys()):
+		props = months[(yr, mo)]
+		total = sum(p['expirations'] for p in props)
+		result.append({
+			'label': f"{_cal.month_name[mo]} {yr}",
+			'total': total,
+			'properties': props,
+		})
+
+	return JsonResponse({'months': result})
+
+
+@login_required
+def renewal_tracking_unit_breakdown(request):
+	"""API: unit-level list for a specific month + decision in Renewal Tracker."""
+	from django.db import connection
+
+	flt = _build_renewal_tracking_filters(request)
+	where_sql = flt['where_sql']
+	params = list(flt['params'])
+
+	year = request.GET.get('year')
+	month = request.GET.get('month')
+	decision = request.GET.get('drill_decision', '')
+
+	if not year or not month:
+		return JsonResponse({'units': []})
+
+	# Unified drill-down: fact_lease + ler as single source for ALL decisions
+	_ub_where = []
+	_ub_params = []
+	prop_nums = flt.get('prop_nums', [])
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_ub_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_ub_params.extend(list(set(prop_nums)))
+	_ub_where.append("EXTRACT(YEAR FROM fl.lease_end_date)::int = %s")
+	_ub_params.append(int(year))
+	_ub_where.append("EXTRACT(MONTH FROM fl.lease_end_date)::int = %s")
+	_ub_params.append(int(month))
+	_ub_where_sql = ' AND '.join(_ub_where) if _ub_where else '1=1'
+
+	# Build the unified CASE as a CTE so we can filter by category
+	sql = f"""
+	WITH categorized AS (
+		SELECT DISTINCT ON (fl.site_id_property_unit_number)
+			dip.property_name AS prop_name,
+			fl.site_id_property_unit_number,
+			fl.floor_plan,
+			fl.lease_rent,
+			fl.lease_start_date,
+			fl.lease_end_date,
+			fl.moved_out_date,
+			fl.move_out_reason,
+			fl.notice_given_date,
+			CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				     THEN 'Early Termination'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END AS category
+		FROM analytics.fact_lease fl
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = fl.lease_end_date
+		LEFT JOIN (
+			SELECT DISTINCT ON (property_number) property_number, property_name
+			FROM analytics.dim_info_property
+			WHERE property_number IS NOT NULL
+			ORDER BY property_number, modified_date DESC NULLS LAST
+		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+		WHERE {_ub_where_sql}
+		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+		ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+	)
+	SELECT prop_name, site_id_property_unit_number, floor_plan, lease_rent,
+	       lease_start_date, lease_end_date, moved_out_date, move_out_reason,
+	       notice_given_date, category
+	FROM categorized
+	WHERE category = %s
+	ORDER BY prop_name, site_id_property_unit_number
+	"""
+	_ub_params.append(decision)
+
+	units = []
+	with connection.cursor() as cur:
+		cur.execute(sql, _ub_params)
+		for r in cur.fetchall():
+			parts = (r[1] or '').split('-')
+			unit_num = '-'.join(parts[2:]) if len(parts) > 2 else r[1]
+			units.append({
+				'property': r[0] or '',
+				'unit': unit_num,
+				'floor_plan': r[2] or '',
+				'rent': float(r[3].replace('$','').replace(',','')) if r[3] else None,
+				'lease_start': r[4].strftime('%m/%d/%Y') if r[4] else '',
+				'expiration': r[5].strftime('%m/%d/%Y') if r[5] else '',
+				'move_out_date': r[6].strftime('%m/%d/%Y') if r[6] else '',
+				'reason': r[7] or '',
+				'notice_date': r[8].strftime('%m/%d/%Y') if r[8] else '',
+				'decision': decision,
+			})
+
+	return JsonResponse({'units': units, 'count': len(units), 'is_lease_flag': True})
 
 
 @login_required
@@ -18004,9 +18467,35 @@ _PROPERTY_STATE_MAP = {
 }
 
 _EXCEL_FILE_PATH = (
-    r'C:\Users\Administrator\OneDrive - Olympus Property'
+    r'C:\Users\NehalPatel\OneDrive - Olympus Property'
     r'\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm'
 )
+
+_PORTFOLIO_EXCEL_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+)
+
+def _get_disposed_property_codes():
+	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel."""
+	import openpyxl as _openpyxl
+	disposed = set()
+	try:
+		with _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True) as wb:
+			ws = wb['Portfolio']
+			for row in ws.iter_rows(min_row=2, values_only=True):
+				if row[1] and row[26]:  # Asset Name and Disposition Date both present
+					code = str(row[0]).strip() if row[0] is not None else ''
+					try:
+						code = str(int(float(code)))
+					except (ValueError, TypeError):
+						pass
+					if code:
+						disposed.add(code)
+	except Exception:
+		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
+	return disposed
+
 
 def _load_property_excel_data():
 	"""
@@ -20626,10 +21115,7 @@ def _load_acquisitions_excel():
 	from collections import defaultdict
 	from datetime import date as _date
 
-	_ACQUISITIONS_EXCEL_PATH = os.path.join(
-		os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-		'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
-	)
+	_ACQUISITIONS_EXCEL_PATH = _PORTFOLIO_EXCEL_PATH
 
 	EMPTY_D = {
 		'kpi': {
@@ -20774,7 +21260,7 @@ def _load_acquisitions_excel():
 			str(r[P_CITY]).strip() if r[P_CITY] else '',
 			str(r[P_STATE]).strip() if r[P_STATE] else '',
 			_i(r[P_UNITS]),
-			_i(r[P_YEAR_BUILT]),
+			str(r[P_YEAR_BUILT]).strip() if r[P_YEAR_BUILT] else None,
 			_f(r[P_PURCHASE_PRICE]),
 			_f(r[P_PPU]),
 			_f(r[P_LTV]) if r[P_LTV] is not None else None,
@@ -20789,8 +21275,15 @@ def _load_acquisitions_excel():
 	# [name, lender, orig_balance, current_balance, rate_str, is_floating, maturity, term, io, prepayment]
 	TL = []
 	for r in loan_rows:
+		if r[12]:  # skip sold properties
+			continue
 		rate_str = str(r[5]).strip() if r[5] else ''
 		is_floating = any(x in rate_str.upper() for x in ('SOFR', 'LIBOR', 'PRIME', '+'))
+		if rate_str and not is_floating and '%' not in rate_str:
+			try:
+				rate_str = f"{float(rate_str) * 100:.3f}".rstrip('0').rstrip('.') + '%'
+			except ValueError:
+				pass
 		TL.append([
 			str(r[1]).strip(),
 			str(r[3]).strip() if r[3] else '',
@@ -20824,6 +21317,7 @@ def _load_acquisitions_excel():
 			_f(r[P_IRR]),
 			_ds(r[P_ACQ_DATE]),
 			_ds(r[P_DISPOSITION_DATE]),
+			bool(r[P_RECAP] and str(r[P_RECAP]).strip().upper() == 'X'),  # index 11: is_recap
 		])
 
 	# ── Aggregated KPIs ──
@@ -20858,11 +21352,13 @@ def _load_acquisitions_excel():
 		if r[P_ACQ_DATE] and r[P_DISPOSITION_DATE] and hasattr(r[P_ACQ_DATE], 'year') and hasattr(r[P_DISPOSITION_DATE], 'year'):
 			hold_periods.append((r[P_DISPOSITION_DATE] - r[P_ACQ_DATE]).days / 365.25)
 
-	loan_balances = [_f(r[10]) for r in loan_rows if r[10]]
+	loan_balances = [_f(r[10]) for r in loan_rows if r[10] and not r[12]]
 	total_debt = sum(loan_balances)
 
 	loan_rates = []
 	for r in loan_rows:
+		if r[12]:
+			continue
 		bal = _f(r[10])
 		if bal <= 0:
 			continue
@@ -20885,9 +21381,10 @@ def _load_acquisitions_excel():
 	wavg_rate = round(
 		sum(rt * bal for rt, bal in loan_rates) / sum(bal for _, bal in loan_rates), 2
 	) if loan_rates else 0.0
+	active_loan_rows = [r for r in loan_rows if not r[12]]
 	today = _date.today()
 	near_term = sum(
-		_f(r[10]) for r in loan_rows
+		_f(r[10]) for r in active_loan_rows
 		if r[6] and hasattr(r[6], 'year')
 		and 0 <= (r[6].year - today.year) * 12 + (r[6].month - today.month) <= 18
 	)
@@ -20937,7 +21434,7 @@ def _load_acquisitions_excel():
 
 	# Debt maturity by year
 	mat_by_year = defaultdict(float)
-	for r in loan_rows:
+	for r in active_loan_rows:
 		if r[6] and hasattr(r[6], 'year') and r[10]:
 			mat_by_year[str(r[6].year)] += _f(r[10])
 	mat_years = sorted(mat_by_year.keys())
@@ -20960,18 +21457,31 @@ def _load_acquisitions_excel():
 		elif yb < 2020: yb_buckets[3] += 1
 		elif yb >= 2020: yb_buckets[4] += 1
 
-	# Top 5 by purchase price — split owned (Olympus equity) vs managed
+	# Top 10 by purchase price — split owned (Olympus equity) vs managed
 	def _top5_rows(rows):
 		return sorted(
 			[(str(r[P_ASSET_NAME]).strip(), str(r[P_CITY] or '').strip(), str(r[P_STATE] or '').strip(),
 			  _i(r[P_UNITS]), _f(r[P_PURCHASE_PRICE]), _ds(r[P_ACQ_DATE]))
 			 for r in rows if r[P_PURCHASE_PRICE]],
 			key=lambda x: -x[4]
-		)[:5]
+		)[:10]
 
 	owned_rows        = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
 	managed_rows      = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
 	third_party_names = [str(r[P_ASSET_NAME]).strip() for r in managed_rows]
+
+	# Units by type + equity partner breakdown
+	_type_ep = {}  # type -> {ep -> units}
+	for r in active_rows:
+		_t = str(r[P_TYPE]).strip() if r[P_TYPE] else 'Unknown'
+		_ep = str(r[P_EQUITY_PARTNER]).strip() if r[P_EQUITY_PARTNER] else 'Unknown'
+		if _t not in _type_ep:
+			_type_ep[_t] = {}
+		_type_ep[_t][_ep] = _type_ep[_t].get(_ep, 0) + _i(r[P_UNITS])
+	units_by_type = []
+	for _t, _ep_map in sorted(_type_ep.items(), key=lambda x: -sum(x[1].values())):
+		_partners = [{'label': ep, 'units': u} for ep, u in sorted(_ep_map.items(), key=lambda x: -x[1])]
+		units_by_type.append({'label': _t, 'units': sum(_ep_map.values()), 'partners': _partners})
 	top5         = _top5_rows(active_rows)   # kept for backwards compat
 	top5_owned   = _top5_rows(owned_rows)
 	top5_managed = _top5_rows(managed_rows)
@@ -20983,7 +21493,10 @@ def _load_acquisitions_excel():
 			'total_purchase':  sum(all_purchase_active),
 			'active_count':    len(active_rows),
 			'owned_count':     sum(1 for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()),
-			'total_units':     sum(all_units),
+			'total_units':     sum(t['units'] for t in units_by_type),
+			'owned_units':     sum(_i(r[P_UNITS]) for r in owned_rows if r[P_UNITS]),
+			'third_party_units': sum(_i(r[P_UNITS]) for r in managed_rows if r[P_UNITS]),
+			'units_by_type':   units_by_type,
 			'avg_units':       round(sum(all_units) / len(all_units)) if all_units else 0,
 			'avg_ppu':         round(sum(all_ppu) / len(all_ppu)) if all_ppu else 0,
 			'avg_yb':          round(sum(all_yb) / len(all_yb)) if all_yb else 0,
@@ -21049,12 +21562,45 @@ def _load_acquisitions_excel():
 def acquisitions_dashboard(request):
 	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
 	import json
+	from django.core.cache import cache
 	D, TP, TL, TS = _load_acquisitions_excel()
+
+	# Build FL regional comps from financial data (cached)
+	fl_comps = []
+	try:
+		fin_json = cache.get('financial_reporting_d_object')
+		if fin_json:
+			fin = json.loads(fin_json)
+		else:
+			from dashboard.financial_data_builder import build_financial_data
+			fin = build_financial_data(investor_exclude='LivCor')
+		fl_props = [p for p in fin.get('props', []) if p.get('state') == 'FL']
+		# Gulf Coast / Panhandle properties flagged as closest comps to Pensacola
+		gulf_coast = {'Olympus Emerald Coast', 'Primrose at Santa Rosa Beach'}
+		for p in fl_props:
+			k = p.get('kpis', {})
+			fl_comps.append({
+				'name': p['name'],
+				'city': p.get('city', ''),
+				'units': p['units'],
+				'rev_pu': k.get('rev_pu', 0),
+				'opex_pu': k.get('opex_pu', 0),
+				'noi_pu': k.get('noi_pu', 0),
+				'noi_margin': round(k.get('noi_margin', 0), 1),
+				'vac_pct': round(k.get('vac_pct', 0), 1),
+				'is_gulf_coast': p['name'] in gulf_coast,
+			})
+		# Sort: gulf coast first, then by rev_pu desc
+		fl_comps.sort(key=lambda x: (not x['is_gulf_coast'], -x['rev_pu']))
+	except Exception:
+		logger.warning('acquisitions_dashboard: failed to build FL comps', exc_info=True)
+
 	return render(request, 'dashboard/acquisitions.html', {
 		'D_json': json.dumps(D),
 		'TP_json': json.dumps(TP),
 		'TL_json': json.dumps(TL),
 		'TS_json': json.dumps(TS),
+		'fl_comps_json': json.dumps(fl_comps),
 	})
 
 

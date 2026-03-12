@@ -1,131 +1,347 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
-{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
+
+{% block drillthrough_title %}Move-Out Analysis{% endblock %}
+{% block drill_page_title %}Move-Out Reasons Analysis{% endblock %}
+
+{% block extra_drillthrough_styles %}
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
+.container { padding: 0 24px 48px !important; }
+
+/* 4-column metric grid */
+.metrics-grid { grid-template-columns: repeat(4, 1fr) !important; }
+
+/* Metric card styling */
+.metric-card { border-top: 3px solid var(--mc-accent, #273B56) !important; border-left: none !important; }
+.metric-card:hover { background: color-mix(in srgb, var(--mc-accent, #273B56) 8%, #fff) !important; box-shadow: 0 6px 20px color-mix(in srgb, var(--mc-accent, #273B56) 18%, transparent) !important; }
+.metric-card .mc-top { display: flex; align-items: flex-start; justify-content: space-between; width: 100%; margin-bottom: 12px; }
+.metric-card .mc-label { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #6D6A63; }
+.metric-card .mc-icon { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--mc-accent, #273B56) 12%, #fff); display: flex; align-items: center; justify-content: center; color: var(--mc-accent, #273B56); flex-shrink: 0; }
+.metric-card strong { font-size: 28px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1; }
+.metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Charts layout */
+.mo-charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.mo-chart-card { background: #fff; border: 1px solid #ECEAE5; border-radius: 14px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+.mo-chart-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; }
+.mo-chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0; }
+.mo-chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
+.mo-canvas-wrap { position: relative; }
+
+/* Reason summary card */
+.reason-summary-card { background: #fff; border: 1px solid #ECEAE5; border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05); overflow: hidden; }
+.reason-summary-hdr { padding: 18px 24px; border-bottom: 1px solid #ECEAE5; display: flex; align-items: center; justify-content: space-between; }
+.reason-summary-title { font-size: 15px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
+.reason-summary-sub { font-size: 12px; color: #6D6A63; margin-top: 2px; }
+
+/* Category rows */
+.cat-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; padding: 13px 24px; border-bottom: 1px solid #F1F5F9; cursor: pointer; transition: background .12s; gap: 16px; }
+.cat-row:hover { background: #F8FAFC; }
+.cat-row:last-child { border-bottom: none; }
+.cat-name { display: flex; align-items: center; gap: 10px; font-weight: 600; color: #1D1B18; font-size: 14px; }
+.cat-expand-icon { width: 20px; height: 20px; border-radius: 50%; background: #F1F5F9; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background .15s, transform .2s; color: #6D6A63; }
+.cat-row:hover .cat-expand-icon { background: #E2E8F0; color: #273B56; }
+.cat-row.expanded .cat-expand-icon { transform: rotate(90deg); background: color-mix(in srgb, #273B56 12%, #fff); color: #273B56; }
+.cat-bar-wrap { flex: 1; max-width: 180px; }
+.cat-bar-bg { height: 6px; background: #F1F5F9; border-radius: 3px; overflow: hidden; }
+.cat-bar-fill { height: 100%; border-radius: 3px; background: #273B56; transition: width .4s ease; }
+.cat-pct { font-size: 12px; color: #6D6A63; font-weight: 500; min-width: 36px; text-align: right; }
+.cat-count { font-size: 16px; font-weight: 700; color: #1D1B18; min-width: 40px; text-align: right; }
+
+/* Reason sub-rows */
+.reason-rows { display: none; background: #FAFBFC; }
+.reason-rows.open { display: block; }
+.reason-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; padding: 9px 24px 9px 54px; border-bottom: 1px solid #F1F5F9; gap: 16px; }
+.reason-row:last-child { border-bottom: none; }
+.reason-name { font-size: 13px; color: #475569; }
+.reason-bar-wrap { flex: 1; max-width: 180px; }
+.reason-bar-fill { height: 4px; border-radius: 2px; background: #94A3B8; }
+.reason-pct { font-size: 11px; color: #94a3b8; min-width: 36px; text-align: right; }
+.reason-count { font-size: 13px; font-weight: 600; color: #475569; min-width: 40px; text-align: right; }
+
+@media (max-width: 900px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  .mo-charts-grid { grid-template-columns: 1fr; }
+}
+{% endblock %}
+
+{% block criteria_date_filters %}
+<div class="pane-date-section">
+  <div class="pane-section-label">Move-Out Date Range</div>
+  <div class="pane-date-inputs">
+    <input type="date" name="start_date" value="{{ filters.start_date }}" placeholder="From">
+    <div class="pane-date-sep">to</div>
+    <input type="date" name="end_date" value="{{ filters.end_date }}" placeholder="To">
+  </div>
+</div>
+{% endblock %}
 
 {% block metric_cards %}
-<!-- Metrics integrated with date filter - no cards here -->
-{% endblock %}
-
-{% block extra_filters %}
-<!-- Combined Date Range Filter and Metrics -->
-<section style="margin-top:16px;">
-  <div style="display:grid;grid-template-columns:1fr auto auto;gap:16px;align-items:start">
-    <!-- Date Range Filter -->
-    <form method="get" id="dateRangeForm" style="background:#fff;padding:20px 24px;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.08)">
-      <input type="hidden" name="return_url" value="{{ dashboard_return_url }}">
-      <input type="hidden" name="community" value="{{ filters.community }}">
-      <input type="hidden" name="regional_vp" value="{{ filters.regional_vp }}">
-      <input type="hidden" name="regional_manager" value="{{ filters.regional_manager }}">
-      <input type="hidden" name="page" value="1">
-      
-      <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-        <label style="display:flex;flex-direction:column;gap:6px;flex:0 0 auto">
-          <span style="font-size:12px;font-weight:600;color:#425466;text-transform:uppercase;letter-spacing:.05em">Move-Out Date From</span>
-          <input type="date" name="start_date" value="{{ filters.start_date }}" style="padding:10px 12px;border:1px solid #d7dde5;border-radius:10px;font-size:14px;background:#fdfefe;min-width:160px">
-        </label>
-        <label style="display:flex;flex-direction:column;gap:6px;flex:0 0 auto">
-          <span style="font-size:12px;font-weight:600;color:#425466;text-transform:uppercase;letter-spacing:.05em">Move-Out Date To</span>
-          <input type="date" name="end_date" value="{{ filters.end_date }}" style="padding:10px 12px;border:1px solid #d7dde5;border-radius:10px;font-size:14px;background:#fdfefe;min-width:160px">
-        </label>
-      </div>
-    </form>
-    
-    <!-- Metric Cards -->
-    <article class="metric-card" style="margin:0">
-      <span>Date Range</span>
-      <strong style="font-size:16px">{{ metrics.date_range }}</strong>
-      <small>Move-out period selected</small>
-    </article>
-    <article class="metric-card" style="margin:0">
-      <span>Total Move-Outs</span>
-      <strong>{{ metrics.total_move_outs|default:'0'|intcomma }}</strong>
-      <small>Residents moved out</small>
-    </article>
-  </div>
-</section>
-
-<!-- Move-Out Reason Summary Table -->
-<section style="margin-top:24px;">
-  <div style="background:#fff;border-radius:16px;box-shadow:0 12px 30px rgba(15,23,42,.08);overflow:hidden">
-    <header style="padding:20px 24px;border-bottom:1px solid #e5e9f0;font-weight:600;color:#0f172a">
-      Move-Out Reason Analysis
-    </header>
-    <div style="padding:0">
-      <table style="width:100%;border-collapse:collapse;font-size:14px">
-        <thead>
-          <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0">
-            <th style="text-align:left;padding:12px 24px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#41506b">Move-Out Reason</th>
-            <th style="text-align:right;padding:12px 24px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#41506b;width:100px">Count</th>
-          </tr>
-        </thead>
-        <tbody id="moveOutReasonTable">
-          {% for category in metrics.category_breakdown %}
-            <tr class="category-row" data-category="{{ forloop.counter }}" style="cursor:pointer;background:#fff;border-bottom:1px solid #f0f4f8">
-              <td style="padding:14px 24px;font-weight:600;color:#0f172a">
-                <span class="expand-icon" style="display:inline-block;width:16px;margin-right:8px">▶</span>
-                {{ category.name }}
-              </td>
-              <td style="padding:14px 24px;text-align:right;font-weight:600;color:#0f172a">{{ category.count }}</td>
-            </tr>
-            {% for reason in category.reasons %}
-              <tr class="reason-row category-{{ forloop.parentloop.counter }}" style="display:none;background:#fcfeff;border-bottom:1px solid #f0f4f8">
-                <td style="padding:12px 24px 12px 56px;color:#475569">{{ reason.name }}</td>
-                <td style="padding:12px 24px;text-align:right;color:#475569">{{ reason.count }}</td>
-              </tr>
-            {% endfor %}
-          {% empty %}
-            <tr>
-              <td colspan="2" style="padding:20px 24px;text-align:center;color:#6b7280">No move-out data available for the selected period.</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+{% with top=metrics.category_breakdown.0 total=metrics.total_move_outs %}
+<article class="metric-card" style="--mc-accent:#273B56">
+  <div class="mc-top">
+    <span class="mc-label">Total Move-Outs</span>
+    <div class="mc-icon">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
     </div>
   </div>
-</section>
+  <strong>{{ total|default:0|intcomma }}</strong>
+  <small>{{ metrics.date_range }}</small>
+</article>
+
+<article class="metric-card" style="--mc-accent:#2E86C1">
+  <div class="mc-top">
+    <span class="mc-label">Categories</span>
+    <div class="mc-icon">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+    </div>
+  </div>
+  <strong>{{ metrics.category_breakdown|length|default:0 }}</strong>
+  <small>Distinct reason categories</small>
+</article>
+
+<article class="metric-card" style="--mc-accent:{% if top %}#6D28D9{% else %}#94A3B8{% endif %}">
+  <div class="mc-top">
+    <span class="mc-label">Top Category</span>
+    <div class="mc-icon">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+    </div>
+  </div>
+  <strong style="font-size:18px !important;">{{ top.name|default:"—"|truncatechars:22 }}</strong>
+  <small>{{ top.count|default:0|intcomma }} move-out{% if top.count != 1 %}s{% endif %}{% if total and total > 0 %} · {% widthratio top.count|default:0 total 100 %}%{% endif %}</small>
+</article>
+
+<article class="metric-card" style="--mc-accent:#22915A">
+  <div class="mc-top">
+    <span class="mc-label">Avg / Community</span>
+    <div class="mc-icon">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+    </div>
+  </div>
+  <strong>{{ metrics.avg_per_community|default:"—" }}</strong>
+  <small>Move-outs per property</small>
+</article>
+{% endwith %}
 {% endblock %}
 
-{% block table_title %}Move-Out Reason Details{% endblock %}
+{% block charts_section %}
+{% if metrics.category_breakdown %}
+<div style="display:flex;flex-direction:column;gap:20px;">
+
+  <!-- Charts Row -->
+  <div class="mo-charts-grid">
+    <article class="mo-chart-card">
+      <div class="mo-chart-hdr">
+        <div>
+          <div class="mo-chart-title">Move-Out Categories</div>
+          <div class="mo-chart-sub">Count by category · {{ metrics.date_range }}</div>
+        </div>
+      </div>
+      <div class="mo-canvas-wrap" id="moCategoryBarWrap" style="height:260px;max-height:380px;">
+        <canvas id="moCategoryBar"></canvas>
+      </div>
+    </article>
+
+    <article class="mo-chart-card">
+      <div class="mo-chart-hdr">
+        <div>
+          <div class="mo-chart-title">Top Communities</div>
+          <div class="mo-chart-sub">Move-out count by property · {{ metrics.date_range }}</div>
+        </div>
+      </div>
+      <div class="mo-canvas-wrap" id="moCommunityBarWrap" style="height:260px;max-height:380px;">
+        <canvas id="moCommunityBar"></canvas>
+      </div>
+    </article>
+  </div>
+
+  <!-- Expandable Category / Reason Table -->
+  <div class="reason-summary-card">
+    <div class="reason-summary-hdr">
+      <div>
+        <div class="reason-summary-title">Move-Out Reason Breakdown</div>
+        <div class="reason-summary-sub">Click a category to expand individual reasons</div>
+      </div>
+      <span style="font-size:12px;color:#6D6A63;font-weight:500;">{{ metrics.total_move_outs|default:0|intcomma }} total</span>
+    </div>
+    <div id="categoryList">
+      {% for category in metrics.category_breakdown %}
+      {% with cat_pct=category.count|default:0 %}
+      <div class="cat-row" data-category="{{ forloop.counter }}" onclick="toggleCategory({{ forloop.counter }}, this)">
+        <div class="cat-name">
+          <div class="cat-expand-icon">
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          {{ category.name }}
+        </div>
+        <div class="cat-bar-wrap">
+          <div class="cat-bar-bg">
+            <div class="cat-bar-fill" style="width:{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}{% else %}0{% endif %}%"></div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span class="cat-pct">{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}%{% else %}—{% endif %}</span>
+          <span class="cat-count">{{ category.count|intcomma }}</span>
+        </div>
+      </div>
+      <div class="reason-rows" id="reasons-{{ forloop.counter }}">
+        {% for reason in category.reasons %}
+        <div class="reason-row">
+          <span class="reason-name">{{ reason.name }}</span>
+          <div class="reason-bar-wrap">
+            <div class="cat-bar-bg">
+              <div class="reason-bar-fill" style="width:{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}{% else %}0{% endif %}%"></div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span class="reason-pct">{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}%{% else %}—{% endif %}</span>
+            <span class="reason-count">{{ reason.count|intcomma }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endwith %}
+      {% endfor %}
+    </div>
+  </div>
+
+</div>
+{% endif %}
+{% endblock %}
+
 {% block empty_message %}No move-out records were returned for the selected filters.{% endblock %}
 
-{% block extra_drillthrough_styles %}{% endblock %}
-
 {% block extra_drillthrough_scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
-document.addEventListener('DOMContentLoaded', function(){
-  // Auto-submit date range form when dates change
-  var dateForm = document.getElementById('dateRangeForm');
-  if(dateForm){
-    var dateInputs = dateForm.querySelectorAll('input[type="date"]');
-    dateInputs.forEach(function(input){
-      input.addEventListener('change', function(){
-        if(typeof dateForm.requestSubmit === 'function'){
-          dateForm.requestSubmit();
-        }else{
-          dateForm.submit();
+(function(){
+  /* ── Build data from Django template ── */
+  var cats = [
+    {% for cat in metrics.category_breakdown %}
+    { label: "{{ cat.name|escapejs }}", count: {{ cat.count }} }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  ];
+  var total = {{ metrics.total_move_outs|default:0 }};
+
+  if (!cats.length) return;
+
+  /* Colour palette */
+  var palette = [
+    'rgba(39,59,86,.8)', 'rgba(46,134,193,.8)', 'rgba(34,145,90,.8)',
+    'rgba(109,40,217,.8)', 'rgba(212,120,32,.8)', 'rgba(212,64,64,.8)',
+    'rgba(72,201,176,.8)', 'rgba(125,206,160,.8)', 'rgba(149,117,205,.8)',
+    'rgba(247,186,77,.8)'
+  ];
+
+  /* ── Horizontal Bar: Categories by count ── */
+  var barCtx = document.getElementById('moCategoryBar');
+  if (barCtx) {
+    var barH = Math.min(Math.max(cats.length, 4) * 44 + 40, 380);
+    var barWrap = document.getElementById('moCategoryBarWrap');
+    if (barWrap) barWrap.style.height = barH + 'px';
+    new Chart(barCtx, {
+      type: 'bar',
+      data: {
+        labels: cats.map(function(c){ return c.label; }),
+        datasets: [{
+          label: 'Move-Outs',
+          data: cats.map(function(c){ return c.count; }),
+          backgroundColor: cats.map(function(_, i){ return palette[i % palette.length]; }),
+          borderRadius: 4,
+          borderSkipped: false,
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                var pct = total > 0 ? (ctx.parsed.x / total * 100).toFixed(1) : 0;
+                return ctx.parsed.x.toLocaleString() + ' (' + pct + '%)';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            ticks: { font: { size: 11 }, callback: function(v){ return Number(v).toLocaleString(); } },
+            grid: { color: 'rgba(0,0,0,.04)' }
+          },
+          y: {
+            ticks: { font: { size: 12 } },
+            grid: { display: false }
+          }
         }
-      });
-    });
-  }
-  
-  // Expand/collapse category rows
-  var categoryRows = document.querySelectorAll('.category-row');
-  categoryRows.forEach(function(row){
-    row.addEventListener('click', function(){
-      var categoryId = this.getAttribute('data-category');
-      var reasonRows = document.querySelectorAll('.reason-row.category-' + categoryId);
-      var icon = this.querySelector('.expand-icon');
-      var isExpanded = reasonRows[0] && reasonRows[0].style.display !== 'none';
-      
-      reasonRows.forEach(function(reasonRow){
-        reasonRow.style.display = isExpanded ? 'none' : 'table-row';
-      });
-      
-      if(icon){
-        icon.textContent = isExpanded ? '▶' : '▼';
       }
     });
-  });
-});
+  }
+
+  /* ── Horizontal Bar: Top communities by count ── */
+  var comms = [
+    {% for c in metrics.top_communities %}
+    { label: "{{ c.name|escapejs }}", count: {{ c.count }} }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  ];
+  var commCtx = document.getElementById('moCommunityBar');
+  if (commCtx && comms.length) {
+    var commH = Math.min(Math.max(comms.length, 4) * 36 + 40, 380);
+    var commWrap = document.getElementById('moCommunityBarWrap');
+    if (commWrap) commWrap.style.height = commH + 'px';
+    new Chart(commCtx, {
+      type: 'bar',
+      data: {
+        labels: comms.map(function(c){ return c.label; }),
+        datasets: [{
+          label: 'Move-Outs',
+          data: comms.map(function(c){ return c.count; }),
+          backgroundColor: 'rgba(39,59,86,.75)',
+          borderRadius: 4,
+          borderSkipped: false,
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                var pct = total > 0 ? (ctx.parsed.x / total * 100).toFixed(1) : 0;
+                return ctx.parsed.x.toLocaleString() + ' (' + pct + '% of total)';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            ticks: { font: { size: 11 }, callback: function(v){ return Number(v).toLocaleString(); } },
+            grid: { color: 'rgba(0,0,0,.04)' }
+          },
+          y: {
+            ticks: { font: { size: 11 } },
+            grid: { display: false }
+          }
+        }
+      }
+    });
+  }
+})();
+
+/* ── Expand / collapse category rows ── */
+function toggleCategory(id, rowEl) {
+  var reasons = document.getElementById('reasons-' + id);
+  if (!reasons) return;
+  var open = reasons.classList.contains('open');
+  reasons.classList.toggle('open', !open);
+  rowEl.classList.toggle('expanded', !open);
+}
 </script>
 {% endblock %}

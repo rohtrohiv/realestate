@@ -11,6 +11,7 @@ Output format matches the React SPA's `const D = {...}` structure used in
 templates/dashboard/financial_reporting.html.
 """
 
+import logging
 import re
 import calendar
 from collections import defaultdict, OrderedDict
@@ -26,6 +27,7 @@ from dashboard.models import (
     OlympusLeaseTrendAnalysis,
 )
 
+logger = logging.getLogger(__name__)
 
 # ── Account-code → KPI key mapping ────────────────────────────────────────
 _SUMMARY_KPI_MAP = {
@@ -159,9 +161,29 @@ def build_financial_data(investor_exclude='LivCor'):
 
     # From _PROPERTY_STATE_MAP (imported from views to avoid duplication)
     try:
-        from dashboard.views import _PROPERTY_STATE_MAP
+        from dashboard.views import _PROPERTY_STATE_MAP, _load_property_excel_data
     except ImportError:
         _PROPERTY_STATE_MAP = {}
+        _load_property_excel_data = lambda: {}
+
+    # Build code-keyed city/state lookup from Excel (prop_num is the 3-digit code)
+    prop_location = {}  # property_code (str) -> {city, state}
+    try:
+        for _pname, _info in _load_property_excel_data().items():
+            _code = str(_info.get('prop_num', '')).strip()
+            # Normalize float-strings from Excel (e.g. "123.0" → "123")
+            if _code:
+                try:
+                    _code = str(int(float(_code)))
+                except ValueError:
+                    pass
+            if _code:
+                prop_location[_code] = {
+                    'city': _info.get('city', ''),
+                    'state': _info.get('state', ''),
+                }
+    except Exception:
+        pass
 
     # ── 2. Determine which properties have financial data ─────────────────
     actual_props = set(
@@ -187,6 +209,13 @@ def build_financial_data(investor_exclude='LivCor'):
             if meta.get('investor', '').lower() == investor_exclude.lower():
                 exclude_codes.add(code)
         all_prop_codes -= exclude_codes
+
+    # Filter out disposed/sold properties
+    try:
+        from dashboard.views import _get_disposed_property_codes
+        all_prop_codes -= _get_disposed_property_codes()
+    except Exception:
+        logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
     # ── 3. Get property names/units from financial tables ─────────────────
     # Some properties might not be in OlympusLeaseTrendAnalysis
@@ -274,7 +303,9 @@ def build_financial_data(investor_exclude='LivCor'):
         pname = meta.get('name') or info_a.get('name') or info_b.get('name') or f'Property {code}'
         units = meta.get('units') or info_a.get('units') or info_b.get('units') or 0
         sqft = info_a.get('sqft') or info_b.get('sqft') or 0
-        state = _PROPERTY_STATE_MAP.get(pname, '')
+        location = prop_location.get(code, {})
+        city = location.get('city', '')
+        state = location.get('state', '') or _PROPERTY_STATE_MAP.get(pname, '')
 
         prop_actuals = actual_by_prop.get(code, [])
         prop_budget = budget_by_prop.get(code, [])
@@ -285,7 +316,7 @@ def build_financial_data(investor_exclude='LivCor'):
             continue
 
         prop_data = _build_property(
-            code, pname, units, sqft, state, meta,
+            code, pname, units, sqft, city, state, meta,
             prop_actuals, prop_budget, prop_summary,
         )
 
@@ -344,7 +375,7 @@ def build_financial_data(investor_exclude='LivCor'):
     return {'portfolio': portfolio, 'props': props}
 
 
-def _build_property(code, name, units, sqft, state, meta,
+def _build_property(code, name, units, sqft, city, state, meta,
                     actual_rows, budget_rows, summary_rows):
     """Build a single property's data dict."""
     # ── Determine actual period (trailing 12 months) ──────────────────────
@@ -414,7 +445,7 @@ def _build_property(code, name, units, sqft, state, meta,
         'short': _short_name(name),
         'units': units,
         'sqft': sqft_str,
-        'city': '',
+        'city': city,
         'state': state,
         'has_mpr': has_mpr,
         'kpis': kpis,
@@ -673,6 +704,8 @@ def _build_statement(actual_rows, months):
 
     def _subcat_sort_key(cat, subcat):
         """Return (cat_order, subcat_order) for sorting."""
+        if subcat == 'Adjusted Net Cash Flow':
+            return (5, 0)
         if cat == 'Income':
             order_list = _INCOME_SECTIONS
             cat_idx = 0
@@ -765,7 +798,7 @@ def _build_statement(actual_rows, months):
 def _build_yoy(summary_rows):
     """Build year-over-year data from IncomeStatementSummary."""
     if not summary_rows:
-        return {'ytd': {}, 'yoy_stmt': []}
+        return {'ytd': {}, 'yoy_stmt': [], 'yoy_chart': []}
 
     # ── YTD comparison ────────────────────────────────────────────────────
     ytd_data = {}
@@ -854,7 +887,30 @@ def _build_yoy(summary_rows):
 
             yoy_stmt.append({'n': acct_name, 'l': l, 't': t, 'y': y_dict})
 
-    return {'ytd': ytd, 'yoy_stmt': yoy_stmt}
+    # ── Annual trend chart data ────────────────────────────────────────────
+    _chart_kpi_accounts = {
+        'rev':  'Total Operating Revenue',
+        'opex': 'Total Operating Expense',
+        'noi':  'Net Operating Income',
+        'ni':   'Net Income',
+    }
+    yoy_chart = []
+    for yr in all_years:
+        rev  = annual_by_name[_chart_kpi_accounts['rev']].get(yr, 0)
+        opex = annual_by_name[_chart_kpi_accounts['opex']].get(yr, 0)
+        noi  = annual_by_name[_chart_kpi_accounts['noi']].get(yr, 0)
+        ni   = annual_by_name[_chart_kpi_accounts['ni']].get(yr, 0)
+        noi_margin = round(noi / rev * 100, 1) if rev else 0
+        yoy_chart.append({
+            'year': yr,
+            'rev':  _to_int(rev),
+            'opex': _to_int(opex),
+            'noi':  _to_int(noi),
+            'ni':   _to_int(ni),
+            'noi_margin': noi_margin,
+        })
+
+    return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart}
 
 
 def _build_budget(budget_rows, units):

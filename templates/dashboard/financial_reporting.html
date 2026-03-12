@@ -63,10 +63,11 @@ const Card=({children,title,sub,style:st,noPad})=>(<div style={{background:C.car
   {title&&<div style={{marginBottom:14,...(noPad?{padding:"22px 24px 0"}:{})}}><div style={{fontSize:13.5,fontWeight:650,color:C.navy,letterSpacing:"0.01em"}}>{title}</div>
   {sub&&<div style={{fontSize:11,color:C.txL,marginTop:2}}>{sub}</div>}</div>}{children}</div>);
 
-const Metric=({label,value,sub,accent,small})=>(<div style={{background:accent?C.goldBg:C.card,border:`1px solid ${accent?"rgba(198,146,20,0.12)":C.border}`,borderRadius:14,padding:small?"14px 16px":"18px 20px"}}>
-  <div style={{fontSize:9,color:C.txL,textTransform:"uppercase",letterSpacing:"1.5px",fontWeight:600}}>{label}</div>
-  <div style={{fontSize:small?20:25,fontWeight:750,color:accent?C.gold:C.navy,marginTop:4,lineHeight:1.1,letterSpacing:"-0.02em"}}>{value}</div>
-  {sub&&<div style={{fontSize:11,color:C.txL,marginTop:4,lineHeight:1.35}}>{sub}</div>}</div>);
+const Metric=({label,value,sub,accent,small})=>(<div style={{background:C.card,border:`1px solid ${C.border}`,borderTop:`3px solid ${accent?C.gold:C.navy}`,borderRadius:14,padding:small?"14px 16px":"18px 20px",display:"flex",flexDirection:"column"}}>
+  <div style={{fontSize:11,color:"#6D6A63",textTransform:"uppercase",letterSpacing:".1em",fontWeight:700,marginBottom:6}}>{label}</div>
+  <div style={{fontSize:small?20:24,fontWeight:700,color:C.navy,lineHeight:1.1}}>{value}</div>
+  {sub&&<div style={{fontSize:11,color:"#94a3b8",marginTop:"auto",paddingTop:6,lineHeight:1.35}}>{sub}</div>}
+</div>);
 
 const Tag=({color,children})=>(<span style={{display:"inline-block",padding:"2px 9px",borderRadius:99,fontSize:10,fontWeight:600,background:color+"14",color,whiteSpace:"nowrap"}}>{children}</span>);
 
@@ -545,7 +546,7 @@ function Property({prop,onBack}){
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
   const pc=PAL[pi%PAL.length];
-  const tabs=[{id:"summary",l:"Summary"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"statement",l:"Income Statement"},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"}];
+  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"}];
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
@@ -1148,54 +1149,125 @@ function PropBudget({prop,pc}){
   if(!b) return null;
   const bk=b.kpis;
   const[expanded,setExpanded]=useState(false);
+  const[mode,setMode]=useState('ytd'); // 'ytd' = 2026 actual vs budget, 'prior' = 2025 actual vs budget
 
-  const noiDelta=bk.noi-k.noi;
-  const niDelta=bk.ni-k.ni;
+  // ── Derive 2026 YTD actuals from prop.stmt monthly columns ──────────────
+  // prop.months = period month labels e.g. ['Nov 25','Dec 25','Jan 26','Feb 26','Mar 26']
+  // b.months    = budget month labels ['Jan 26','Feb 26',...,'Dec 26']
+  const act26Idx=prop.months.map((m,i)=>/26/.test(m)?i:-1).filter(i=>i>=0);
+  const act26Labels=act26Idx.map(i=>prop.months[i]); // e.g. ['Jan 26','Feb 26','Mar 26']
+  const bgt26Idx=act26Labels.map(m=>b.months.indexOf(m)).filter(i=>i>=0);
+  const has26=act26Idx.length>0;
+  // Default to ytd if 2026 data available, else prior
+  const useYTD=mode==='ytd'&&has26;
+  const nMo=act26Idx.length;
+  const moLabel=nMo===1?act26Labels[0]:`${act26Labels[0]}–${act26Labels[nMo-1]}`;
 
-  // Comparison bars
+  // Sum monthly values for given indices from a stmt line
+  function sumMo(lineM,idxArr){
+    if(!lineM||!lineM.length) return null;
+    return idxArr.reduce((s,i)=>s+(lineM[i]||0),0);
+  }
+
+  // Get comparison value for a budget stmt line
+  function getActVal(bLine){
+    if(useYTD){
+      return sumMo(bLine.m, bgt26Idx);
+    } else {
+      const al=prop.stmt.find(l=>l.n===bLine.n);
+      return al?.a??null;
+    }
+  }
+
+  // KPI-level 2026 YTD actuals (sum chart for speed)
+  const ytdKpi={rev:0,opex:0,noi:0,interest:0,capex:0,ni:0,ancf:0};
+  if(has26){
+    prop.stmt.forEach(l=>{
+      const v=sumMo(l.m,act26Idx);
+      if(v==null) return;
+      const n=l.n;
+      if(n==='Total Operating Revenue'||n==='Total Revenue') ytdKpi.rev=v;
+      if(n==='Total Operating Expenses'||n==='Total Expenses') ytdKpi.opex=v;
+      if(n==='Net Operating Income') ytdKpi.noi=v;
+      if(n==='Net Income') ytdKpi.ni=v;
+      if(n==='Adjusted Net Cash Flow') ytdKpi.ancf=v;
+    });
+  }
+  const cmpKpi=useYTD?ytdKpi:k;
+  const cmpLabel=useYTD?`2026 YTD (${moLabel})`:'2025 Actual';
+
+  // YTD budget (same months as actuals, for fair variance)
+  const ytdBgtKpi={rev:0,noi:0,opex:0,ni:0,ancf:0};
+  b.stmt.forEach(l=>{
+    const v=sumMo(l.m,bgt26Idx);
+    if(v==null) return;
+    const n=l.n;
+    if(n==='Total Operating Revenue'||n==='Total Revenue') ytdBgtKpi.rev=v;
+    if(n==='Total Operating Expenses'||n==='Total Expenses') ytdBgtKpi.opex=v;
+    if(n==='Net Operating Income') ytdBgtKpi.noi=v;
+    if(n==='Net Income') ytdBgtKpi.ni=v;
+    if(n==='Adjusted Net Cash Flow') ytdBgtKpi.ancf=v;
+  });
+  const cmpBgtKpi=useYTD?ytdBgtKpi:bk;
+
+  const noiDelta=cmpBgtKpi.noi-cmpKpi.noi;
+  const niDelta=cmpBgtKpi.ni-cmpKpi.ni;
+
   const bars=[
-    {n:'Revenue',a:k.rev,b:bk.rev},
-    {n:'OpEx',a:k.opex,b:bk.opex},
-    {n:'NOI',a:k.noi,b:bk.noi},
-    {n:'Interest',a:k.interest,b:bk.interest},
-    {n:'CapEx',a:k.capex,b:bk.capex},
-    {n:'Net Income',a:k.ni,b:bk.ni},
+    {n:'Revenue',a:cmpKpi.rev,b:cmpBgtKpi.rev},
+    {n:'OpEx',a:cmpKpi.opex,b:cmpBgtKpi.opex},
+    {n:'NOI',a:cmpKpi.noi,b:cmpBgtKpi.noi},
+    {n:'Interest',a:cmpKpi.interest||k.interest,b:cmpBgtKpi.interest||bk.interest},
+    {n:'CapEx',a:cmpKpi.capex||k.capex,b:cmpBgtKpi.capex||bk.capex},
+    {n:'Net Income',a:cmpKpi.ni,b:cmpBgtKpi.ni},
   ];
-  if(k.ancf!==k.ni||bk.ancf!==bk.ni) bars.push({n:'Adj NCF',a:k.ancf,b:bk.ancf});
+
+  const toggleSt={padding:"6px 14px",fontSize:11,border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",fontWeight:500};
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
-    {/* KPIs */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:14}}>
-      <Metric label="2026 Budget Revenue" value={f$(bk.rev)} sub={`2025 Actual: ${f$(k.rev)} (${((bk.rev-k.rev)/k.rev*100).toFixed(1)}%)`} accent small/>
-      <Metric label="2026 Budget NOI" value={f$(bk.noi)} sub={`${fP(bk.noi_margin)} margin (${noiDelta>=0?"+":""}${f$(noiDelta)})`} small/>
-      <Metric label="2026 Budget OpEx" value={f$(bk.opex)} sub={`2025: ${f$(k.opex)} (${((bk.opex-k.opex)/k.opex*100).toFixed(1)}%)`} small/>
-      <Metric label="2026 Budget Net Income" value={f$(bk.ni)} sub={`${niDelta>=0?"+":""}${fF(niDelta)} vs 2025`} small/>
-      <Metric label="2026 Budget Adj NCF" value={f$(bk.ancf)} sub={bk.ancf!==bk.ni?"After mortgage principal":"Equals net income"} small/>
+
+    {/* Mode toggle */}
+    <div style={{display:"flex",alignItems:"center",gap:8}}>
+      <span style={{fontSize:11,color:C.txL,marginRight:4}}>Compare budget vs:</span>
+      {has26&&<button onClick={()=>setMode('ytd')} style={{...toggleSt,background:useYTD?C.navy:"transparent",color:useYTD?"#fff":C.txM,borderColor:useYTD?C.navy:C.border}}>
+        2026 YTD Actual {nMo>0&&`(${nMo} mo)`}</button>}
+      <button onClick={()=>setMode('prior')} style={{...toggleSt,background:!useYTD?C.navy:"transparent",color:!useYTD?"#fff":C.txM,borderColor:!useYTD?C.navy:C.border}}>
+        2025 Full-Year Actual</button>
     </div>
 
-    {/* Actual vs Budget chart */}
-    <Card title="2025 Actual vs 2026 Budget" sub="Key P&L line items comparison">
+    {/* KPIs */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:14}}>
+      <Metric label={useYTD?"2026 YTD Budget Revenue":"2026 Budget Revenue"} value={f$(cmpBgtKpi.rev)} sub={`${cmpLabel}: ${f$(cmpKpi.rev)} (${cmpKpi.rev?((cmpBgtKpi.rev-cmpKpi.rev)/Math.abs(cmpKpi.rev)*100).toFixed(1)+"%" :"–"})`} accent small/>
+      <Metric label={useYTD?"2026 YTD Budget NOI":"2026 Budget NOI"} value={f$(cmpBgtKpi.noi)} sub={`${noiDelta>=0?"+":""}${f$(noiDelta)} vs ${cmpLabel}`} small/>
+      <Metric label={useYTD?"2026 YTD Budget OpEx":"2026 Budget OpEx"} value={f$(cmpBgtKpi.opex)} sub={`${cmpLabel}: ${f$(cmpKpi.opex)} (${cmpKpi.opex?((cmpBgtKpi.opex-cmpKpi.opex)/Math.abs(cmpKpi.opex)*100).toFixed(1)+"%":"–"})`} small/>
+      <Metric label={useYTD?"2026 YTD Budget Net Income":"2026 Budget Net Income"} value={f$(cmpBgtKpi.ni)} sub={`${niDelta>=0?"+":""}${fF(niDelta)} vs ${cmpLabel}`} small/>
+    </div>
+
+    {/* Chart */}
+    <Card title={useYTD?`2026 YTD Actual vs 2026 YTD Budget (${moLabel})`:"2025 Actual vs 2026 Full-Year Budget"} sub="Key P&L line items comparison">
       <ResponsiveContainer width="100%" height={bars.length*46+40}>
         <BarChart data={bars} layout="vertical" margin={{left:90,right:20,top:10,bottom:4}}>
           <CartesianGrid strokeDasharray="3 3" stroke={C.borderL} horizontal={false}/>
           <XAxis type="number" tick={{fill:C.txL,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={f$}/>
           <YAxis type="category" dataKey="n" tick={{fill:C.txM,fontSize:12,fontWeight:500}} axisLine={false} tickLine={false} width={85}/>
           <Tooltip content={<Tip fmt={fF}/>}/>
-          <Bar dataKey="a" fill={C.navy} name="2025 Actual" barSize={14} radius={[0,4,4,0]} opacity={0.75}/>
-          <Bar dataKey="b" fill={C.gold} name="2026 Budget" barSize={14} radius={[0,4,4,0]} opacity={0.75}/>
+          <Bar dataKey="a" fill={C.navy} name={useYTD?"2026 YTD Actual":"2025 Actual"} barSize={14} radius={[0,4,4,0]} opacity={0.75}/>
+          <Bar dataKey="b" fill={C.gold} name={useYTD?`2026 YTD Budget (${moLabel})`:"2026 Budget"} barSize={14} radius={[0,4,4,0]} opacity={0.75}/>
         </BarChart>
       </ResponsiveContainer>
       <div style={{display:"flex",gap:20,justifyContent:"center",marginTop:8}}>
         <div style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.txM}}>
-          <span style={{width:10,height:10,borderRadius:2,background:C.navy,opacity:0.75}}/> 2025 Actual</div>
+          <span style={{width:10,height:10,borderRadius:2,background:C.navy,opacity:0.75}}/>{useYTD?"2026 YTD Actual":"2025 Actual"}</div>
         <div style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.txM}}>
-          <span style={{width:10,height:10,borderRadius:2,background:C.gold,opacity:0.75}}/> 2026 Budget</div>
+          <span style={{width:10,height:10,borderRadius:2,background:C.gold,opacity:0.75}}/>{useYTD?`2026 YTD Budget`:"2026 Budget"}</div>
       </div>
     </Card>
 
-    {/* Budget P&L table with monthly detail */}
+    {/* P&L table */}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-      <div style={{fontSize:11,color:C.txL}}>2026 Budget · Monthly detail with 2025 actual comparison</div>
+      <div style={{fontSize:11,color:C.txL}}>
+        {useYTD?`2026 Budget vs 2026 YTD Actual · ${moLabel} · ${nMo}-month comparison`:"2026 Budget · Monthly detail with 2025 actual comparison"}
+      </div>
       <button onClick={()=>setExpanded(!expanded)} style={{padding:"7px 14px",fontSize:11.5,background:C.card,border:`1px solid ${C.border}`,borderRadius:8,cursor:"pointer",fontFamily:"inherit",color:C.txM,fontWeight:500}}>
         {expanded?"Summary Only":"Show All Months"}</button>
     </div>
@@ -1204,9 +1276,11 @@ function PropBudget({prop,pc}){
         <table style={{width:expanded?"100%":"auto",borderCollapse:"collapse",minWidth:expanded?1200:500}}>
           <thead><tr style={{background:C.alt}}>
             <th style={{padding:"10px 12px",textAlign:"left",fontSize:9.5,fontWeight:600,color:C.txL,textTransform:"uppercase",letterSpacing:"1.2px",position:"sticky",left:0,background:C.alt,zIndex:2,minWidth:190,borderBottom:`2px solid ${C.border}`}}>Account</th>
-            {expanded&&b.months.map((m,i)=>(<th key={i} style={{padding:"10px 8px",textAlign:"right",fontSize:9.5,fontWeight:600,color:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:72,whiteSpace:"nowrap"}}>{m}</th>))}
-            <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:700,color:C.gold,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:90,background:C.goldBg}}>2026 Budget</th>
-            <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:700,color:C.navy,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:90}}>2025 Actual</th>
+            {expanded&&b.months.map((m,i)=>{
+              const isAct=act26Labels.includes(m);
+              return(<th key={i} style={{padding:"10px 8px",textAlign:"right",fontSize:9.5,fontWeight:isAct?700:600,color:isAct?C.navy:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:72,whiteSpace:"nowrap",background:isAct?"rgba(39,59,86,.04)":"transparent"}}>{m}{isAct?" ✓":""}</th>);})}
+            <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:700,color:C.gold,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:90,background:C.goldBg}}>{useYTD?`YTD Budget`:"2026 Budget"}</th>
+            <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:700,color:C.navy,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:100}}>{useYTD?`2026 YTD Actual`:"2025 Actual"}</th>
             <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:600,color:C.txL,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:80}}>$ Variance</th>
             <th style={{padding:"10px 12px",textAlign:"right",fontSize:9.5,fontWeight:600,color:C.txL,letterSpacing:"1px",borderBottom:`2px solid ${C.border}`,minWidth:65}}>% Chg</th>
           </tr></thead>
@@ -1221,16 +1295,16 @@ function PropBudget({prop,pc}){
               const bb=isGrand?`2px solid ${C.gold}33`:`1px solid ${C.borderL}`;
               if(isHdr)return(<tr key={idx}><td colSpan={20} style={{padding:"12px 12px 5px",fontWeight:700,fontSize:12,color:C.navy,background:C.alt}}>{line.n}</td></tr>);
               const pl=line.l*16+8;
-              // Find matching 2025 actual line
-              const actLine=prop.stmt.find(al=>al.n===line.n);
-              const actVal=actLine?.a;
-              const budVal=line.a;
-              const diff=budVal!=null&&actVal!=null?budVal-actVal:null;
-              const diffPct=diff!=null&&actVal?Math.round(diff/Math.abs(actVal)*1000)/10:null;
+              const budVal=useYTD?sumMo(line.m,bgt26Idx):line.a;
+              const actVal=getActVal(line);
+              const diff=budVal!=null&&actVal!=null?actVal-budVal:null; // actual vs budget (positive = over budget)
+              const diffPct=diff!=null&&budVal?Math.round(diff/Math.abs(budVal)*1000)/10:null;
               return(<tr key={idx} style={{background:bg}}>
                 <td style={{padding:"6px 12px",paddingLeft:pl,position:"sticky",left:0,zIndex:1,background:bg||C.card,fontWeight:fw,fontSize:fs,color:clr,borderTop:bt,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
-                {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"6px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:fw,color:v<0&&!isGrand?C.red:clr,borderTop:bt,borderBottom:bb}}>{v!==0?v.toLocaleString():"–"}</td>))}
-                {expanded&&!line.m&&b.months.map((_,i)=>(<td key={i} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
+                {expanded&&b.months.map((m,i)=>{
+                  const v=line.m?line.m[i]:null;
+                  const isAct=act26Labels.includes(m);
+                  return(<td key={i} style={{padding:"6px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:fw,color:v<0&&!isGrand?C.red:clr,borderTop:bt,borderBottom:bb,background:isAct?"rgba(39,59,86,.03)":"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:C.gold):C.txL,background:C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>

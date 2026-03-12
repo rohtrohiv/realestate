@@ -3,27 +3,99 @@
 
 {% block drillthrough_title %}Renewal Tracker{% endblock %}
 {% block drill_page_title %}Renewal Tracker{% endblock %}
-{% block drill_subtitle %}
-  {{ property_display }} &middot; {{ total_property_units|intcomma }} Units
+{% block drill_subtitle_row %}
+<div class="drill-sub" style="font-size:12px;color:#6D6A63;margin-top:3px;display:flex;align-items:center;gap:4px;">
   {% if expiry_start_display and expiry_end_display %}
-    &middot; {{ expiry_start_display }} &ndash; {{ expiry_end_display }}
+    {{ expiry_start_display }} &ndash; {{ expiry_end_display }} &nbsp;&middot;&nbsp;
   {% endif %}
+  {% if property_count > 1 %}
+    <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
+      <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-prop-popup').style.display=document.getElementById('ren-prop-popup').style.display==='block'?'none':'block';">{{ property_count }} Properties</span>
+      <div id="ren-prop-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:280px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
+        <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Properties <span style="color:#6D6A63;font-weight:500;">({{ property_count }})</span></div>
+        <div id="ren-prop-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
+      </div>
+    </span>
+  {% elif property_count == 1 %}
+    <span id="ren-single-prop-name">{{ property_display }}</span>
+  {% endif %}
+  &nbsp;&middot;&nbsp;
+  <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
+    <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-units-popup').style.display=document.getElementById('ren-units-popup').style.display==='block'?'none':'block';">{{ total_property_units|intcomma }} Units</span>
+    <div id="ren-units-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:300px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
+      <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Units by Property <span style="color:#6D6A63;font-weight:500;">({{ total_property_units|intcomma }} total)</span></div>
+      <div id="ren-units-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
+    </div>
+  </span>
+</div>
+<script>
+(function(){
+  var propData = JSON.parse('{{ property_list_json|escapejs }}');
+  // If single property, show its name
+  if(propData.length === 1){
+    var el = document.getElementById('ren-single-prop-name');
+    if(el) el.textContent = propData[0].name;
+  }
+  // Sort by name
+  var byName = propData.slice().sort(function(a,b){ return a.name.localeCompare(b.name); });
+  var byUnits = propData.slice().sort(function(a,b){ return b.units - a.units; });
+  // Render properties popup
+  var ph = '';
+  byName.forEach(function(p){
+    ph += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;border-bottom:1px solid #F8FAFC;">';
+    ph += '<span style="color:#1D1B18;">' + p.name + '</span>';
+    ph += '<span style="color:#6D6A63;font-weight:600;">' + p.units + ' units</span></div>';
+  });
+  var propBody = document.getElementById('ren-prop-popup-body');
+  if(propBody) propBody.innerHTML = ph;
+  // Render units popup (sorted by units desc)
+  var uh = '';
+  byUnits.forEach(function(p,i){
+    uh += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #F8FAFC;">';
+    uh += '<span style="color:#1D1B18;">' + p.name + '</span>';
+    uh += '<span style="color:#1D1B18;font-weight:700;">' + p.units.toLocaleString() + '</span></div>';
+  });
+  var unitsBody = document.getElementById('ren-units-popup-body');
+  if(unitsBody) unitsBody.innerHTML = uh;
+  // Close popups on click outside
+  document.addEventListener('click', function(e){
+    var pp = document.getElementById('ren-prop-popup');
+    var up = document.getElementById('ren-units-popup');
+    if(pp && pp.style.display === 'block' && !pp.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) pp.style.display = 'none';
+    if(up && up.style.display === 'block' && !up.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) up.style.display = 'none';
+  });
+})();
+</script>
 {% endblock %}
 
 {% block extra_drillthrough_styles %}
 <style>
 /* ── Decision Summary Box ── */
 .ren-dec-box {
-  display:inline-block; border:1px solid #1D1B18; margin:0 0 16px;
+  display:inline-block; border:1px solid #E5E9F0; border-radius:12px; margin:0;
   font-family:'DM Sans',system-ui,sans-serif; font-size:16px;
+  background:#fff; border-top:3px solid #273B56; overflow:hidden;
 }
 .ren-dec-box-header {
-  padding:10px 18px; background:#F1F5F9; border-bottom:1px solid #1D1B18;
+  padding:10px 18px; background:#F8FAFC; border-bottom:1px solid #E5E9F0;
   font-weight:700; font-size:22px; color:#1D1B18;
   font-family:'DM Sans',system-ui,sans-serif; letter-spacing:0;
   display:flex; align-items:baseline; gap:10px;
 }
 .ren-dec-box-header span { color:#273B56; font-size:22px; }
+/* Month box color palette */
+.ren-dec-box.month-0 { border-top-color:#0D9488 !important; }
+.ren-dec-box.month-1 { border-top-color:#059669 !important; }
+.ren-dec-box.month-2 { border-top-color:#D97706 !important; }
+.ren-dec-box.month-3 { border-top-color:#7C3AED !important; }
+.ren-dec-box.month-4 { border-top-color:#DC2626 !important; }
+.ren-dec-box.month-5 { border-top-color:#2563EB !important; }
+.ren-dec-box.month-6 { border-top-color:#DB2777 !important; }
+.ren-dec-box.month-7 { border-top-color:#65A30D !important; }
+.ren-dec-box.month-8 { border-top-color:#0891B2 !important; }
+.ren-dec-box.month-9 { border-top-color:#EA580C !important; }
+.ren-dec-box.month-10 { border-top-color:#4F46E5 !important; }
+.ren-dec-box.month-11 { border-top-color:#273B56 !important; }
 .ren-dec-box-body { padding:10px 18px; }
 .ren-dec-box-row { display:flex; gap:8px; padding:3px 0; color:#1D1B18; }
 .ren-dec-box-row .lbl { min-width:160px; }
@@ -35,11 +107,21 @@
 .yoy-flat { color:#94A3B8; }
 .ren-dec-box-total {
   display:flex; gap:8px; padding:8px 0 0; margin-top:6px;
-  border-top:1px solid #1D1B18; font-weight:700;
+  border-top:1px solid #CBD5E1; font-weight:700;
 }
 .ren-dec-box-total .lbl { min-width:160px; }
 .ren-dec-box-total .cnt { min-width:40px; text-align:right; }
 .ren-dec-box-total .pct { min-width:50px; text-align:right; }
+/* Unit drill-down panel */
+.unit-drill-panel table { width:100%; border-collapse:collapse; font-size:11px; margin:4px 0 8px; }
+.unit-drill-panel th { text-align:left; font-weight:600; padding:3px 6px; border-bottom:1px solid #E5E9F0; color:#6D6A63; font-size:10px; text-transform:uppercase; }
+.unit-drill-panel td { padding:3px 6px; border-bottom:1px solid #F3F4F6; white-space:nowrap; }
+.unit-drill-panel .udp-loading { padding:8px; color:#6D6A63; font-size:11px; }
+.unit-drill-trigger:hover { color:#273B56; }
+/* Lease flag rows (Early Termination, Skip, Eviction) */
+.lease-flag-row { border-top:1px dashed #E5E9F0; padding-top:4px; margin-top:2px; font-size:12px; }
+.lease-flag-row:first-of-type { border-top:1px dashed #CBD5E1; margin-top:6px; padding-top:6px; }
+/* Early Termination hover tooltip */
 
 /* Decision badges (for table cells) */
 .badge-decision { display:inline-block; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:600; text-transform:capitalize; }
@@ -63,6 +145,55 @@
   background:rgba(255,255,255,.06); color:#F1F5F9; font-size:12px; font-family:'DM Sans',system-ui,sans-serif;
 }
 .pane-date-sep { color:#6D6A63; font-size:11px; }
+
+/* ── Expiration Property Breakdown Modal ── */
+#exp-prop-modal {
+  display:none; position:fixed; inset:0; z-index:2000;
+  background:rgba(0,0,0,.45); align-items:center; justify-content:center;
+}
+#exp-prop-modal .exp-content {
+  background:#fff; border-radius:14px; width:92%; max-width:720px;
+  max-height:85vh; display:flex; flex-direction:column;
+  box-shadow:0 12px 48px rgba(0,0,0,.25); font-family:'DM Sans',system-ui,sans-serif;
+}
+#exp-prop-modal .exp-header {
+  padding:18px 24px 14px; border-bottom:1px solid #E5E9F0;
+  display:flex; align-items:center; justify-content:space-between; flex-shrink:0;
+}
+#exp-prop-modal .exp-header h2 { font-size:18px; font-weight:700; color:#1D1B18; margin:0; }
+#exp-prop-modal .exp-close {
+  background:none; border:none; font-size:24px; cursor:pointer; color:#6D6A63;
+  padding:4px 8px; border-radius:6px;
+}
+#exp-prop-modal .exp-close:hover { background:#F1F5F9; }
+#exp-prop-modal .exp-search {
+  margin:12px 24px 0; padding:8px 12px; border:1px solid #E5E9F0; border-radius:8px;
+  font-size:13px; width:calc(100% - 48px); font-family:'DM Sans',system-ui,sans-serif;
+}
+#exp-prop-modal .exp-body { overflow-y:auto; padding:0 24px 18px; flex:1; }
+.exp-month-section { margin-top:18px; }
+.exp-month-title {
+  font-size:15px; font-weight:700; color:#1D1B18; padding-bottom:6px;
+  border-bottom:2px solid #273B56; margin-bottom:0;
+  display:flex; align-items:baseline; gap:8px;
+}
+.exp-month-title span { font-size:13px; color:#6D6A63; font-weight:600; }
+.exp-prop-table { width:100%; border-collapse:collapse; font-size:12px; }
+.exp-prop-table th {
+  text-align:left; padding:6px 8px; font-size:11px; font-weight:600;
+  color:#6D6A63; text-transform:uppercase; letter-spacing:.04em;
+  border-bottom:1px solid #E5E9F0; position:sticky; top:0; background:#fff;
+}
+.exp-prop-table th:not(:first-child) { text-align:right; }
+.exp-prop-table td { padding:5px 8px; border-bottom:1px solid #F3F4F6; }
+.exp-prop-table td:not(:first-child) { text-align:right; font-weight:600; }
+.exp-prop-table tr:hover td { background:#F8FAFC; }
+.exp-prop-rank {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:22px; height:22px; border-radius:50%; font-size:10px; font-weight:700;
+  background:#F1F5F9; color:#64748B;
+}
+.exp-prop-rank.top3 { background:#273B56; color:#fff; }
 
 /* ── Row clickable hint for renewal tracker ── */
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
@@ -233,10 +364,11 @@
 {% endblock %}
 
 {% block metrics_section %}
-<div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-bottom:4px;">
+<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:4px;">
   <!-- Decision Summary Box -->
-  <div class="ren-dec-box" style="flex:0 0 auto;">
-    <div class="ren-dec-box-header">
+  <div class="ren-dec-box" style="flex:0 0 auto;border-top-color:#273B56;">
+    <div class="ren-dec-box-header" style="cursor:pointer;" onclick="openExpPropertyModal();" title="View by property">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6D6A63" stroke-width="2" style="flex-shrink:0;margin-right:2px;"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       Expirations <span>{{ metrics.total_expirations|default:"0" }}</span>
       <span style="font-size:14px;color:#6D6A63;font-weight:600;">({{ metrics.exp_pct_of_year }}% of year)</span>
       {% if kpi_yoy %}
@@ -247,10 +379,10 @@
     </div>
     <div class="ren-dec-box-body">
       {% for d in decision_breakdown %}
-      <div class="ren-dec-box-row">
-        <span class="lbl">{{ d.label }}</span>
-        <span class="cnt">{{ d.count }}</span>
-        <span class="pct">{{ d.pct }}%</span>
+      <div class="ren-dec-box-row{% if d.is_lease_flag %} lease-flag-row{% endif %}">
+        <span class="lbl"{% if d.is_lease_flag %} style="color:#64748B;"{% endif %}>{{ d.label }}</span>
+        <span class="cnt"{% if d.is_lease_flag %} style="color:{% if d.label == 'Eviction' or d.label == 'Skip' %}#DC2626{% else %}#D97706{% endif %};"{% endif %}>{{ d.count }}</span>
+        <span class="pct">{% if d.count %}{{ d.pct }}%{% endif %}</span>
       </div>
       {% endfor %}
       <div class="ren-dec-box-total">
@@ -272,45 +404,137 @@
             {% if kpi_yoy.rent_pct > 0 %}+{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct == 0 %}&mdash;{% else %}{{ kpi_yoy.rent_pct }}pp{% endif %}
           </span>
         </div>
+        <span title="pp = percentage points. Shows how much the rate changed vs. the same period last year. Example: -6.2pp means the rate is 6.2 percentage points lower than last year." style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid #CBD5E1;color:#94A3B8;font-size:9px;font-weight:700;cursor:help;font-style:italic;font-family:Georgia,serif;flex-shrink:0;">i</span>
       </div>
       {% endif %}
     </div>
   </div>
-
-  <!-- Current Period Mini Chart -->
-  <div style="flex:1 1 320px;border:1px solid #1D1B18;display:flex;flex-direction:column;">
-    <div style="padding:10px 14px 0;font-size:12px;color:#6D6A63;font-weight:600;text-align:center;">
-      Renewals &middot; {% if expiry_start_display and expiry_end_display %}{{ expiry_start_display }} &ndash; {{ expiry_end_display }}{% endif %}
+  {% if monthly_breakdowns %}
+  {% for mb in monthly_breakdowns %}
+  <div class="ren-dec-box month-{{ forloop.counter0 }}" style="flex:0 0 auto;min-width:240px;">
+    <div class="ren-dec-box-header">
+      {{ mb.label }} <span>{{ mb.total }}</span>
     </div>
-    <div style="flex:1;padding:4px 10px 10px;min-height:200px;">
-      <canvas id="chartCurrentPeriod"></canvas>
+    <div class="ren-dec-box-body">
+      {% for d in mb.breakdown %}
+      <div class="ren-dec-box-row{% if d.is_lease_flag %} lease-flag-row{% endif %}">
+        <span class="lbl"{% if d.is_lease_flag %} style="color:#64748B;"{% endif %}>{{ d.label }}</span>
+        <span class="cnt unit-drill-trigger" data-year="{{ mb.year }}" data-month="{{ mb.month }}" data-decision="{{ d.label }}" title="Click to see units" style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;{% if d.is_lease_flag %}color:{% if d.label == 'Eviction' or d.label == 'Skip' %}#DC2626{% else %}#D97706{% endif %};{% endif %}">{{ d.count }}</span>
+        <span class="pct">{% if d.count %}{{ d.pct }}%{% endif %}</span>
+      </div>
+      <div class="unit-drill-panel" data-year="{{ mb.year }}" data-month="{{ mb.month }}" data-decision="{{ d.label }}" style="display:none;"></div>
+      {% endfor %}
+      <div class="ren-dec-box-total">
+        <span class="lbl">Total</span>
+        <span class="cnt">{{ mb.total }}</span>
+        <span class="pct">100%</span>
+      </div>
     </div>
   </div>
+  {% endfor %}
+  {% endif %}
 </div>
 {% endblock %}
 
 {% block charts_section %}
-<!-- Renewals Chart — Chunked Trend / Forecast -->
-<div style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
+<script>
+(function(){
+  document.querySelectorAll('.unit-drill-trigger').forEach(function(el){
+    el.addEventListener('click', function(){
+      var yr = el.dataset.year, mo = el.dataset.month, dec = el.dataset.decision;
+      var panel = el.closest('.ren-dec-box-body').querySelector(
+        '.unit-drill-panel[data-year="'+yr+'"][data-month="'+mo+'"][data-decision="'+dec+'"]'
+      );
+      if(!panel) return;
+      if(panel.style.display !== 'none'){
+        panel.style.display = 'none';
+        return;
+      }
+      // Close other panels in this box
+      panel.closest('.ren-dec-box-body').querySelectorAll('.unit-drill-panel').forEach(function(p){ p.style.display='none'; });
+      panel.innerHTML = '<div class="udp-loading">Loading units…</div>';
+      panel.style.display = 'block';
+      var qs = new URLSearchParams(window.location.search);
+      qs.delete('decision');  // Remove page-level decision filter; use drill_decision for this API
+      qs.set('year', yr); qs.set('month', mo); qs.set('drill_decision', dec);
+      fetch('/drillthrough/renewal-tracking/unit-breakdown/?' + qs.toString())
+        .then(function(r){ return r.json(); })
+        .then(function(data){
+          if(!data.units || !data.units.length){
+            panel.innerHTML = '<div class="udp-loading">No unit details available.</div>';
+            return;
+          }
+          var isFlag = data.is_lease_flag;
+          var h = '<div style="max-height:240px;overflow-y:auto;"><table><thead><tr><th>Property</th><th>Unit</th><th>Floor Plan</th><th>Rent</th>';
+          if(isFlag) h += '<th>Lease Start</th>';
+          h += '<th>Lease Exp</th>';
+          if(isFlag) h += '<th>Move-Out</th><th>Notice</th><th>Reason</th>';
+          else h += '<th>Decision</th>';
+          h += '</tr></thead><tbody>';
+          data.units.forEach(function(u){
+            h += '<tr><td>'+esc(u.property)+'</td><td>'+esc(u.unit)+'</td><td>'+esc(u.floor_plan||'')+'</td><td>'+(u.rent ? '$'+Number(u.rent).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) : '')+'</td>';
+            if(isFlag) h += '<td>'+esc(u.lease_start||'')+'</td>';
+            h += '<td>'+esc(u.expiration)+'</td>';
+            if(isFlag) h += '<td>'+esc(u.move_out_date||'')+'</td><td>'+esc(u.notice_date||'')+'</td><td>'+esc(u.reason||'')+'</td>';
+            else h += '<td>'+esc(u.decision)+'</td>';
+            h += '</tr>';
+          });
+          h += '</tbody></table></div>';
+          h += '<div style="padding:2px 6px;font-size:10px;color:#6D6A63;">'+data.count+' unit'+(data.count!==1?'s':'')+'</div>';
+          panel.innerHTML = h;
+        })
+        .catch(function(){ panel.innerHTML = '<div class="udp-loading">Error loading units.</div>'; });
+    });
+  });
+  function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+})();
+</script>
+
+<!-- Renewals Chart — Monthly Trend / Forecast -->
+<div id="renewalsChartCard" style="margin-top:16px;border:1px solid #ECEAE5;border-radius:14px;background:#fff;">
   <div style="padding:14px 18px 0;display:flex;align-items:center;justify-content:space-between;">
     <div style="display:flex;align-items:baseline;gap:8px;">
       <div style="font-family:'DM Sans',system-ui,sans-serif;font-size:18px;font-weight:700;color:#1D1B18;">Renewals</div>
       <div id="chartPeriodLabel" style="font-size:12px;color:#6D6A63;"></div>
     </div>
-    <div style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
-      <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#273B56;color:#fff;">Trend</button>
-      <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#6D6A63;">Forecast</button>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="btnCollapseRenewals" onclick="toggleRenewalsChart()" class="js-table-collapse-btn table-collapse-btn" aria-expanded="true">
+        <svg id="renewalsChevron" class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+        <span id="renewalsCollapseLabel">Hide chart</span>
+      </button>
+      <div id="renewalsTrendBtns" style="display:flex;border:1px solid #CBD5E1;border-radius:6px;overflow:hidden;font-size:12px;">
+        <button id="btnTrend" onclick="switchChartMode('trend')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:600;background:#273B56;color:#fff;">Trend</button>
+        <button id="btnForecast" onclick="switchChartMode('forecast')" style="padding:4px 12px;border:none;cursor:pointer;font-weight:500;background:#fff;color:#6D6A63;">Forecast</button>
+      </div>
     </div>
   </div>
-  <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:340px;">
-    <canvas id="chartRenewals"></canvas>
+  <div id="renewalsCollapsible">
+    <div id="chartRenewalsContainer" style="padding:8px 14px 14px;height:480px;">
+      <canvas id="chartRenewals"></canvas>
+    </div>
+    <div id="chartHoverPanel" style="display:none;"></div>
   </div>
-  <div id="chartHoverPanel" style="padding:0 18px 14px;font-size:12px;color:#334155;min-height:24px;"></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <script>
 Chart.register(ChartDataLabels);
+
+function toggleRenewalsChart(){
+  var body = document.getElementById('renewalsCollapsible');
+  var chevron = document.getElementById('renewalsChevron');
+  var btn = document.getElementById('btnCollapseRenewals');
+  var label = document.getElementById('renewalsCollapseLabel');
+  var trendBtns = document.getElementById('renewalsTrendBtns');
+  var expanded = btn.getAttribute('aria-expanded') === 'true';
+  expanded = !expanded;
+  btn.setAttribute('aria-expanded', String(expanded));
+  body.style.display = expanded ? '' : 'none';
+  trendBtns.style.display = expanded ? 'flex' : 'none';
+  chevron.style.transform = expanded ? 'rotate(180deg)' : '';
+  if(label) label.textContent = expanded ? 'Hide chart' : 'Show chart';
+}
+
 var _renewalsChart = null;
 var _trendData = {};
 var _forecastData = {};
@@ -319,10 +543,20 @@ try { _forecastData = JSON.parse('{{ chart_forecast_json|escapejs }}'); } catch(
 var _trendLabel = '{{ chart_trend_period_label|escapejs }}';
 var _forecastLabel = '{{ chart_forecast_period_label|escapejs }}';
 
+var _hoveredIndex = -1;
+
 var _chartOpts = {
   responsive:true,
   maintainAspectRatio:false,
+  interaction:{ mode:'index', intersect:false },
   layout:{ padding:{ top:18, bottom:4, left:4, right:4 } },
+  onHover: function(event, elements, chart){
+    var newIdx = elements.length > 0 ? elements[0].index : -1;
+    if(newIdx !== _hoveredIndex){
+      _hoveredIndex = newIdx;
+      chart.update('none');
+    }
+  },
   plugins:{
     title:{ display:false },
     legend:{
@@ -330,16 +564,16 @@ var _chartOpts = {
       labels:{ usePointStyle:true, pointStyle:'circle', boxWidth:7, boxHeight:7, padding:10, font:{ size:10 } }
     },
     datalabels:{
-      display: true,
+      display: function(ctx){ return ctx.dataIndex === _hoveredIndex; },
       anchor:'end', align:'top', offset:2,
       font:{ size:9, weight:'600' },
       color: function(ctx){
         var dsLabel = ctx.dataset.label || '';
-        if(dsLabel === 'Rent Renewal Increase $') return '#EC4899';
-        if(dsLabel === 'Rent Renewal Increase %') return '#16A34A';
-        if(dsLabel === 'Renewal Conversion %') return '#D97706';
-        if(dsLabel === 'Renewed') return '#6366F1';
-        return '#1E40AF';
+        if(dsLabel === 'Rent Renewal Increase $') return '#BE185D';
+        if(dsLabel === 'Rent Renewal Increase %') return '#15803D';
+        if(dsLabel === 'Renewal Conversion %') return '#B45309';
+        if(dsLabel === 'Renewed') return '#1D4ED8';
+        return '#273B56';
       },
       formatter: function(value, ctx){
         if(value === null || value === undefined) return '';
@@ -350,20 +584,33 @@ var _chartOpts = {
       }
     },
     tooltip:{
-      enabled: false,
-      external: function(context){
-        var panel = document.getElementById('chartHoverPanel');
-        if(!panel) return;
-        var tooltip = context.tooltip;
-        if(tooltip.opacity === 0){ panel.innerHTML = ''; return; }
-        var label = tooltip.title && tooltip.title[0] ? tooltip.title[0] : '';
-        var lines = [];
-        if(tooltip.body){
-          tooltip.body.forEach(function(b){ if(b.lines) lines = lines.concat(b.lines); });
+      enabled: true,
+      mode: 'index',
+      intersect: false,
+      backgroundColor: '#1D1B18',
+      titleColor: '#fff',
+      titleFont: { size:13, weight:'700' },
+      bodyColor: '#E2E0DB',
+      bodyFont: { size:12 },
+      bodySpacing: 6,
+      padding: { top:10, bottom:10, left:14, right:14 },
+      cornerRadius: 8,
+      displayColors: true,
+      boxWidth: 10,
+      boxHeight: 10,
+      boxPadding: 4,
+      callbacks:{
+        label: function(ctx){
+          var dsLabel = ctx.dataset.label || '';
+          var val = ctx.parsed.y;
+          if(val === null || val === undefined) return null;
+          if(dsLabel === 'Expirations') return '  Expirations: ' + val.toLocaleString();
+          if(dsLabel === 'Renewed') return '  Renewed: ' + val.toLocaleString();
+          if(dsLabel === 'Renewal Conversion %') return '  Conversion: ' + val + '%  (renewed \u00F7 expirations)';
+          if(dsLabel === 'Rent Renewal Increase %') return '  Rent Increase: ' + val + '%  (avg % change)';
+          if(dsLabel === 'Rent Renewal Increase $') return '  Rent Increase: $' + Math.round(val).toLocaleString() + '  (avg $ per unit)';
+          return '  ' + dsLabel + ': ' + val;
         }
-        var html = '<strong style="color:#1D1B18;font-size:13px;">' + label + '</strong>';
-        lines.forEach(function(line){ html += '<div style="padding:1px 0;">' + line + '</div>'; });
-        panel.innerHTML = html;
       }
     }
   },
@@ -407,6 +654,12 @@ function renderRenewalsChart(data){
   }
   var ctx = document.getElementById('chartRenewals');
   _renewalsChart = new Chart(ctx, { type:'bar', data: data, options: _chartOpts });
+  ctx.addEventListener('mouseleave', function(){
+    _hoveredIndex = -1;
+    if(_renewalsChart){ _renewalsChart.update('none'); }
+    var panel = document.getElementById('chartHoverPanel');
+    if(panel) panel.innerHTML = '';
+  });
 }
 
 function switchChartMode(mode){
@@ -428,63 +681,6 @@ function switchChartMode(mode){
 
 // Initial render
 switchChartMode('trend');
-
-// ── Mini chart: current period (first chunk of forecast) ──
-(function(){
-  var fc = _forecastData;
-  if(!fc || !fc.labels || fc.labels.length === 0) return;
-  var miniData = {
-    labels: [fc.labels[0]],
-    datasets: fc.datasets.map(function(ds){
-      return {
-        label: ds.label, type: ds.type,
-        data: [ds.data[0]],
-        backgroundColor: ds.backgroundColor,
-        borderColor: ds.borderColor,
-        borderWidth: ds.borderWidth || 0,
-        yAxisID: ds.yAxisID
-      };
-    })
-  };
-  var ctx = document.getElementById('chartCurrentPeriod');
-  if(!ctx) return;
-  new Chart(ctx, {
-    type:'bar', data: miniData,
-    options:{
-      responsive:true, maintainAspectRatio:false,
-      layout:{ padding:{ top:18, bottom:0, left:0, right:0 } },
-      plugins:{
-        legend:{ display:false },
-        datalabels:{
-          display:true, anchor:'end', align:'top', offset:2,
-          font:{ size:9, weight:'600' },
-          color: function(c){
-            var l = c.dataset.label||'';
-            if(l==='Rent Renewal Increase $') return '#EC4899';
-            if(l==='Rent Renewal Increase %') return '#16A34A';
-            if(l==='Renewal Conversion %') return '#D97706';
-            if(l==='Renewed') return '#6366F1';
-            return '#1E40AF';
-          },
-          formatter: function(v, c){
-            if(v===null||v===undefined) return '';
-            var l = c.dataset.label||'';
-            if(l==='Rent Renewal Increase $') return '$'+Math.round(v).toLocaleString();
-            if(l.indexOf('%')>=0) return v+'%';
-            return v.toLocaleString();
-          }
-        },
-        tooltip:{ enabled:false }
-      },
-      scales:{
-        x:{ display:false },
-        y:{ type:'linear', position:'left', beginAtZero:true, grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:9}} },
-        y1:{ type:'linear', position:'right', grid:{drawOnChartArea:false}, ticks:{font:{size:9}, callback:function(v){return v+'%';}} },
-        y2:{ type:'linear', position:'right', display:false, beginAtZero:true }
-      }
-    }
-  });
-})();
 </script>
 {% endblock %}
 
@@ -1110,5 +1306,252 @@ document.addEventListener('DOMContentLoaded', function(){
   });
 
 })();
+</script>
+
+<!-- ── Expiration Property Breakdown Modal ── -->
+<div id="exp-prop-modal" onclick="if(event.target===this)closeExpPropertyModal();">
+  <div class="exp-content">
+    <div class="exp-header">
+      <h2>Expirations by Property</h2>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div style="position:relative;display:inline-block;">
+          <button id="expEmailBtn" onclick="document.getElementById('expEmailMenu').style.display=document.getElementById('expEmailMenu').style.display==='block'?'none':'block';" style="display:flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1px solid #CBD5E1;background:#fff;cursor:pointer;font-size:12px;font-weight:600;color:#334155;font-family:'DM Sans',system-ui,sans-serif;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,7 12,13 2,7"/></svg>
+            Email
+          </button>
+          <div id="expEmailMenu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:50;min-width:200px;overflow:hidden;">
+            <div onclick="emailExpAsHtml();document.getElementById('expEmailMenu').style.display='none';" style="padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;cursor:pointer;border-bottom:1px solid #F1F5F9;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,7 12,13 2,7"/></svg>
+              Send as HTML Email
+            </div>
+            <div onclick="emailExpAsAttachment();document.getElementById('expEmailMenu').style.display='none';" style="padding:10px 16px;font-size:13px;font-weight:600;color:#0F172A;cursor:pointer;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22915A" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              Send as Attachment
+            </div>
+          </div>
+        </div>
+        <button class="exp-close" onclick="closeExpPropertyModal();">&times;</button>
+      </div>
+    </div>
+    <input type="text" class="exp-search" id="expPropSearch" placeholder="Search properties..." oninput="filterExpProps();">
+    <div class="exp-body" id="expPropBody">
+      <div style="text-align:center;padding:32px;color:#6D6A63;">Loading...</div>
+    </div>
+  </div>
+</div>
+<script>
+var _expPropData = null;
+var _expPropSearchQ = '';
+
+function openExpPropertyModal(){
+  document.getElementById('exp-prop-modal').style.display = 'flex';
+  document.getElementById('expPropSearch').value = '';
+  _expPropSearchQ = '';
+  if(_expPropData){
+    renderExpProps(_expPropData);
+  } else {
+    document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">Loading property data...</div>';
+    var qs = window.location.search;
+    fetch('/drillthrough/renewal-tracking/property-breakdown/' + qs, {headers:{'Accept':'application/json'}})
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        _expPropData = data.months || [];
+        renderExpProps(_expPropData);
+      })
+      .catch(function(){
+        document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">Failed to load data.</div>';
+      });
+  }
+}
+
+function closeExpPropertyModal(){
+  document.getElementById('exp-prop-modal').style.display = 'none';
+}
+
+function filterExpProps(){
+  _expPropSearchQ = document.getElementById('expPropSearch').value.toLowerCase();
+  if(_expPropData) renderExpProps(_expPropData);
+}
+
+function renderExpProps(months){
+  var body = document.getElementById('expPropBody');
+  if(!months || !months.length){
+    body.innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">No data available.</div>';
+    return;
+  }
+  var html = '';
+  for(var m = 0; m < months.length; m++){
+    var mo = months[m];
+    var props = mo.properties;
+    if(_expPropSearchQ){
+      props = props.filter(function(p){ return p.name.toLowerCase().indexOf(_expPropSearchQ) !== -1; });
+    }
+    if(props.length === 0 && _expPropSearchQ) continue;
+    var moTotal = 0;
+    props.forEach(function(p){ moTotal += p.expirations; });
+    html += '<div class="exp-month-section">';
+    html += '<div class="exp-month-title">' + mo.label + ' <span>' + moTotal.toLocaleString() + ' expirations</span></div>';
+    html += '<table class="exp-prop-table"><thead><tr>';
+    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Unknown</th><th>Other</th>';
+    html += '</tr></thead><tbody>';
+    // Sort by expirations desc
+    props = props.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    function _pct(v, total){ return (v && total) ? (v / total * 100).toFixed(1) + '%' : ''; }
+    for(var i = 0; i < props.length; i++){
+      var p = props[i];
+      var exp = p.expirations || 0;
+      var rankCls = i < 3 ? 'exp-prop-rank top3' : 'exp-prop-rank';
+      html += '<tr>';
+      html += '<td><span class="' + rankCls + '">' + (i+1) + '</span></td>';
+      html += '<td>' + p.name + '</td>';
+      html += '<td>' + exp.toLocaleString() + '</td>';
+      html += '<td>' + (p.renewed || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.renewed || 0, exp) + '</span></td>';
+      html += '<td>' + (p.notice_given || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.notice_given || 0, exp) + '</span></td>';
+      html += '<td>' + (p.mtm || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.mtm || 0, exp) + '</span></td>';
+      html += '<td>' + (p.transferring || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.transferring || 0, exp) + '</span></td>';
+      html += '<td>' + (p.unknown || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.unknown || 0, exp) + '</span></td>';
+      html += '<td>' + (p.other || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.other || 0, exp) + '</span></td>';
+      html += '</tr>';
+    }
+    html += '</tbody></table></div>';
+  }
+  if(!html) html = '<div style="text-align:center;padding:32px;color:#6D6A63;">No matching properties.</div>';
+  body.innerHTML = html;
+}
+
+/* ── Email Functions ── */
+function _buildExpHtmlTable(months){
+  if(!months || !months.length) return '<p>No data available.</p>';
+  var pct = function(v,t){ return (v && t) ? (v/t*100).toFixed(1)+'%' : ''; };
+  var h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:13px;color:#1D1B18;">';
+  h += '<h2 style="color:#273B56;margin:0 0 8px;">Expirations by Property</h2>';
+  for(var m=0;m<months.length;m++){
+    var mo = months[m];
+    var props = mo.properties.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    var moTotal = 0; props.forEach(function(p){ moTotal += p.expirations; });
+    h += '<h3 style="color:#1D1B18;margin:16px 0 4px;border-bottom:2px solid #273B56;padding-bottom:4px;">' + mo.label + ' &mdash; ' + moTotal.toLocaleString() + ' expirations</h3>';
+    h += '<table style="border-collapse:collapse;width:100%;font-size:12px;">';
+    h += '<tr style="background:#F1F5F9;">';
+    h += '<th style="padding:5px 8px;text-align:left;border:1px solid #E5E9F0;">#</th>';
+    h += '<th style="padding:5px 8px;text-align:left;border:1px solid #E5E9F0;">Property</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Expirations</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Renewed</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Notice Given</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">MTM</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Transferring</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Unknown</th>';
+    h += '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E9F0;">Other</th>';
+    h += '</tr>';
+    for(var i=0;i<props.length;i++){
+      var p = props[i], exp = p.expirations||0;
+      var bg = i%2===0 ? '#fff' : '#F8FAFC';
+      h += '<tr style="background:'+bg+';">';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:center;">'+(i+1)+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;">'+p.name+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;font-weight:700;">'+exp+'</td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.renewed||0)+' <span style="color:#888;">'+pct(p.renewed||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.notice_given||0)+' <span style="color:#888;">'+pct(p.notice_given||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.mtm||0)+' <span style="color:#888;">'+pct(p.mtm||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.transferring||0)+' <span style="color:#888;">'+pct(p.transferring||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.unknown||0)+' <span style="color:#888;">'+pct(p.unknown||0,exp)+'</span></td>';
+      h += '<td style="padding:4px 8px;border:1px solid #E5E9F0;text-align:right;">'+(p.other||0)+' <span style="color:#888;">'+pct(p.other||0,exp)+'</span></td>';
+      h += '</tr>';
+    }
+    h += '</table>';
+  }
+  h += '</div>';
+  return h;
+}
+
+function emailExpAsHtml(){
+  if(!_expPropData || !_expPropData.length){ alert('No data loaded yet.'); return; }
+  var htmlBody = _buildExpHtmlTable(_expPropData);
+  var subject = 'Expirations by Property - Renewal Tracker';
+  // Build .eml file (MIME format) that Outlook opens as a draft
+  var boundary = 'boundary_' + Date.now();
+  var eml = 'To: \r\n';
+  eml += 'Subject: ' + subject + '\r\n';
+  eml += 'X-Unsent: 1\r\n';
+  eml += 'Content-Type: multipart/alternative; boundary="' + boundary + '"\r\n\r\n';
+  eml += '--' + boundary + '\r\n';
+  eml += 'Content-Type: text/html; charset=UTF-8\r\n';
+  eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n';
+  eml += '<html><body>' + htmlBody + '</body></html>\r\n';
+  eml += '--' + boundary + '--\r\n';
+  var blob = new Blob([eml], {type: 'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'Expirations_by_Property.eml';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function emailExpAsAttachment(){
+  if(!_expPropData || !_expPropData.length){ alert('No data loaded yet.'); return; }
+  // Build CSV content
+  var csv = 'Month,#,Property,Expirations,Renewed,Renewed %,Notice Given,Notice Given %,MTM,MTM %,Transferring,Transferring %,Unknown,Unknown %,Other,Other %\r\n';
+  for(var m=0;m<_expPropData.length;m++){
+    var mo = _expPropData[m];
+    var props = mo.properties.slice().sort(function(a,b){ return b.expirations - a.expirations; });
+    for(var i=0;i<props.length;i++){
+      var p = props[i], exp = p.expirations||0;
+      var pct = function(v,t){ return t ? (v/t*100).toFixed(1)+'%' : ''; };
+      csv += '"' + mo.label + '",' + (i+1) + ',"' + p.name.replace(/"/g,'""') + '",' + exp;
+      csv += ',' + (p.renewed||0) + ',' + pct(p.renewed||0,exp);
+      csv += ',' + (p.notice_given||0) + ',' + pct(p.notice_given||0,exp);
+      csv += ',' + (p.mtm||0) + ',' + pct(p.mtm||0,exp);
+      csv += ',' + (p.transferring||0) + ',' + pct(p.transferring||0,exp);
+      csv += ',' + (p.unknown||0) + ',' + pct(p.unknown||0,exp);
+      csv += ',' + (p.other||0) + ',' + pct(p.other||0,exp) + '\r\n';
+    }
+  }
+  // Build .eml with CSV attachment (MIME multipart)
+  var boundary = '----=_Part_' + Date.now();
+  var csvB64 = btoa(unescape(encodeURIComponent(csv)));
+  // Break base64 into 76-char lines for MIME compliance
+  var csvB64Lines = csvB64.match(/.{1,76}/g).join('\r\n');
+  var eml = 'From: \r\n'
+    + 'To: \r\n'
+    + 'Subject: Expirations by Property - Renewal Tracker\r\n'
+    + 'X-Unsent: 1\r\n'
+    + 'MIME-Version: 1.0\r\n'
+    + 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n'
+    + '\r\n'
+    + '--' + boundary + '\r\n'
+    + 'Content-Type: text/plain; charset="utf-8"\r\n'
+    + 'Content-Transfer-Encoding: 7bit\r\n'
+    + '\r\n'
+    + 'Please find the attached Expirations by Property report.\r\n'
+    + '\r\n'
+    + '--' + boundary + '\r\n'
+    + 'Content-Type: text/csv; name="Expirations_by_Property.csv"\r\n'
+    + 'Content-Transfer-Encoding: base64\r\n'
+    + 'Content-Disposition: attachment; filename="Expirations_by_Property.csv"\r\n'
+    + '\r\n'
+    + csvB64Lines + '\r\n'
+    + '\r\n'
+    + '--' + boundary + '--\r\n';
+  var blob = new Blob([eml], {type:'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'Expirations_by_Property.eml';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// Close email menu on outside click
+document.addEventListener('click', function(e){
+  var menu = document.getElementById('expEmailMenu');
+  var btn = document.getElementById('expEmailBtn');
+  if(menu && menu.style.display==='block' && !menu.contains(e.target) && !btn.contains(e.target)){
+    menu.style.display='none';
+  }
+});
 </script>
 {% endblock %}
