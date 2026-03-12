@@ -1,4 +1,5 @@
 import logging
+import os
 import csv
 import json
 from typing import Dict, List, Optional, Set, Tuple
@@ -6104,42 +6105,57 @@ def move_out_reasons_drillthrough(request):
 			'total_move_outs': total_records,
 			'date_range': f"{start_date} to {end_date}" if start_date and end_date else 'All dates',
 			'category_breakdown': [],
+			'community_count': 0,
+			'avg_per_community': '—',
 		}
-		
+
+		# Distinct community count for the filtered period
+		try:
+			cursor.execute(
+				f'SELECT COUNT(DISTINCT community) FROM "web_ai"."move_out_reasons_drill_through" {where_sql}',
+				params
+			)
+			comm_count = cursor.fetchone()[0] or 0
+			metrics['community_count'] = comm_count
+			if comm_count and total_records:
+				metrics['avg_per_community'] = round(total_records / comm_count, 1)
+		except Exception:
+			pass
+
 		# Get category and reason breakdown for expandable table
 		try:
 			cursor.execute(f'''
-				SELECT 
+				SELECT
 					"Move-Out Category",
 					"Move-Out Reason",
 					COUNT(*) as cnt
-				FROM "web_ai"."move_out_reasons_drill_through" 
+				FROM "web_ai"."move_out_reasons_drill_through"
 				{where_sql}
 				GROUP BY "Move-Out Category", "Move-Out Reason"
 				ORDER BY "Move-Out Category", cnt DESC
 			''', params)
 			results = cursor.fetchall()
-			
+
 			# Organize by category with nested reasons
 			category_dict = {}
 			for row in results:
 				category = row[0] or 'Unknown'
 				reason = row[1] or 'Not specified'
 				count = row[2]
-				
+
 				if category not in category_dict:
 					category_dict[category] = {
 						'name': category,
 						'count': 0,
 						'reasons': []
 					}
-				
+
 				category_dict[category]['count'] += count
 				category_dict[category]['reasons'].append({
 					'name': reason,
 					'count': count
 				})
-			
+
 			# Convert to list and sort by total count
 			metrics['category_breakdown'] = sorted(
 				category_dict.values(),
@@ -6147,7 +6163,25 @@ def move_out_reasons_drillthrough(request):
 				reverse=True
 			)
 		except Exception as exc:
-			print(f'Move-out category breakdown query failed: {exc}')
+			logger.warning('Move-out category breakdown query failed: %s', exc)
+
+		# Top communities by move-out count (for chart)
+		metrics['top_communities'] = []
+		try:
+			cursor.execute(f'''
+				SELECT property_name, COUNT(*) as cnt
+				FROM "web_ai"."move_out_reasons_drill_through"
+				{where_sql}
+				GROUP BY property_name
+				ORDER BY cnt DESC
+				LIMIT 15
+			''', params)
+			metrics['top_communities'] = [
+				{'name': row[0] or 'Unknown', 'count': row[1]}
+				for row in cursor.fetchall()
+			]
+		except Exception as exc:
+			logger.warning('Move-out top communities query failed: %s', exc)
 
 		page_size = 100
 		try:
@@ -18437,6 +18471,32 @@ _EXCEL_FILE_PATH = (
     r'\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm'
 )
 
+_PORTFOLIO_EXCEL_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+)
+
+def _get_disposed_property_codes():
+	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel."""
+	import openpyxl as _openpyxl
+	disposed = set()
+	try:
+		with _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True) as wb:
+			ws = wb['Portfolio']
+			for row in ws.iter_rows(min_row=2, values_only=True):
+				if row[1] and row[26]:  # Asset Name and Disposition Date both present
+					code = str(row[0]).strip() if row[0] is not None else ''
+					try:
+						code = str(int(float(code)))
+					except (ValueError, TypeError):
+						pass
+					if code:
+						disposed.add(code)
+	except Exception:
+		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
+	return disposed
+
+
 def _load_property_excel_data():
 	"""
 	Read RevenueManagementPropertyInfo.xlsm and return a dict mapping
@@ -21055,10 +21115,7 @@ def _load_acquisitions_excel():
 	from collections import defaultdict
 	from datetime import date as _date
 
-	_ACQUISITIONS_EXCEL_PATH = os.path.join(
-		os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-		'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
-	)
+	_ACQUISITIONS_EXCEL_PATH = _PORTFOLIO_EXCEL_PATH
 
 	EMPTY_D = {
 		'kpi': {
@@ -21218,8 +21275,15 @@ def _load_acquisitions_excel():
 	# [name, lender, orig_balance, current_balance, rate_str, is_floating, maturity, term, io, prepayment]
 	TL = []
 	for r in loan_rows:
+		if r[12]:  # skip sold properties
+			continue
 		rate_str = str(r[5]).strip() if r[5] else ''
 		is_floating = any(x in rate_str.upper() for x in ('SOFR', 'LIBOR', 'PRIME', '+'))
+		if rate_str and not is_floating and '%' not in rate_str:
+			try:
+				rate_str = f"{float(rate_str) * 100:.3f}".rstrip('0').rstrip('.') + '%'
+			except ValueError:
+				pass
 		TL.append([
 			str(r[1]).strip(),
 			str(r[3]).strip() if r[3] else '',
@@ -21288,11 +21352,13 @@ def _load_acquisitions_excel():
 		if r[P_ACQ_DATE] and r[P_DISPOSITION_DATE] and hasattr(r[P_ACQ_DATE], 'year') and hasattr(r[P_DISPOSITION_DATE], 'year'):
 			hold_periods.append((r[P_DISPOSITION_DATE] - r[P_ACQ_DATE]).days / 365.25)
 
-	loan_balances = [_f(r[10]) for r in loan_rows if r[10]]
+	loan_balances = [_f(r[10]) for r in loan_rows if r[10] and not r[12]]
 	total_debt = sum(loan_balances)
 
 	loan_rates = []
 	for r in loan_rows:
+		if r[12]:
+			continue
 		bal = _f(r[10])
 		if bal <= 0:
 			continue
@@ -21315,9 +21381,10 @@ def _load_acquisitions_excel():
 	wavg_rate = round(
 		sum(rt * bal for rt, bal in loan_rates) / sum(bal for _, bal in loan_rates), 2
 	) if loan_rates else 0.0
+	active_loan_rows = [r for r in loan_rows if not r[12]]
 	today = _date.today()
 	near_term = sum(
-		_f(r[10]) for r in loan_rows
+		_f(r[10]) for r in active_loan_rows
 		if r[6] and hasattr(r[6], 'year')
 		and 0 <= (r[6].year - today.year) * 12 + (r[6].month - today.month) <= 18
 	)
@@ -21367,7 +21434,7 @@ def _load_acquisitions_excel():
 
 	# Debt maturity by year
 	mat_by_year = defaultdict(float)
-	for r in loan_rows:
+	for r in active_loan_rows:
 		if r[6] and hasattr(r[6], 'year') and r[10]:
 			mat_by_year[str(r[6].year)] += _f(r[10])
 	mat_years = sorted(mat_by_year.keys())
@@ -21390,14 +21457,14 @@ def _load_acquisitions_excel():
 		elif yb < 2020: yb_buckets[3] += 1
 		elif yb >= 2020: yb_buckets[4] += 1
 
-	# Top 5 by purchase price — split owned (Olympus equity) vs managed
+	# Top 10 by purchase price — split owned (Olympus equity) vs managed
 	def _top5_rows(rows):
 		return sorted(
 			[(str(r[P_ASSET_NAME]).strip(), str(r[P_CITY] or '').strip(), str(r[P_STATE] or '').strip(),
 			  _i(r[P_UNITS]), _f(r[P_PURCHASE_PRICE]), _ds(r[P_ACQ_DATE]))
 			 for r in rows if r[P_PURCHASE_PRICE]],
 			key=lambda x: -x[4]
-		)[:5]
+		)[:10]
 
 	owned_rows        = [r for r in active_rows if r[P_EQUITY_PARTNER] and 'olympus' in str(r[P_EQUITY_PARTNER]).lower()]
 	managed_rows      = [r for r in active_rows if r[P_TYPE] and str(r[P_TYPE]).strip() == '3rd Party']
@@ -21495,12 +21562,45 @@ def _load_acquisitions_excel():
 def acquisitions_dashboard(request):
 	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
 	import json
+	from django.core.cache import cache
 	D, TP, TL, TS = _load_acquisitions_excel()
+
+	# Build FL regional comps from financial data (cached)
+	fl_comps = []
+	try:
+		fin_json = cache.get('financial_reporting_d_object')
+		if fin_json:
+			fin = json.loads(fin_json)
+		else:
+			from dashboard.financial_data_builder import build_financial_data
+			fin = build_financial_data(investor_exclude='LivCor')
+		fl_props = [p for p in fin.get('props', []) if p.get('state') == 'FL']
+		# Gulf Coast / Panhandle properties flagged as closest comps to Pensacola
+		gulf_coast = {'Olympus Emerald Coast', 'Primrose at Santa Rosa Beach'}
+		for p in fl_props:
+			k = p.get('kpis', {})
+			fl_comps.append({
+				'name': p['name'],
+				'city': p.get('city', ''),
+				'units': p['units'],
+				'rev_pu': k.get('rev_pu', 0),
+				'opex_pu': k.get('opex_pu', 0),
+				'noi_pu': k.get('noi_pu', 0),
+				'noi_margin': round(k.get('noi_margin', 0), 1),
+				'vac_pct': round(k.get('vac_pct', 0), 1),
+				'is_gulf_coast': p['name'] in gulf_coast,
+			})
+		# Sort: gulf coast first, then by rev_pu desc
+		fl_comps.sort(key=lambda x: (not x['is_gulf_coast'], -x['rev_pu']))
+	except Exception:
+		logger.warning('acquisitions_dashboard: failed to build FL comps', exc_info=True)
+
 	return render(request, 'dashboard/acquisitions.html', {
 		'D_json': json.dumps(D),
 		'TP_json': json.dumps(TP),
 		'TL_json': json.dumps(TL),
 		'TS_json': json.dumps(TS),
+		'fl_comps_json': json.dumps(fl_comps),
 	})
 
 

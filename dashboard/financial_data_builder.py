@@ -11,6 +11,7 @@ Output format matches the React SPA's `const D = {...}` structure used in
 templates/dashboard/financial_reporting.html.
 """
 
+import logging
 import re
 import calendar
 from collections import defaultdict, OrderedDict
@@ -26,6 +27,7 @@ from dashboard.models import (
     OlympusLeaseTrendAnalysis,
 )
 
+logger = logging.getLogger(__name__)
 
 # ── Account-code → KPI key mapping ────────────────────────────────────────
 _SUMMARY_KPI_MAP = {
@@ -207,6 +209,13 @@ def build_financial_data(investor_exclude='LivCor'):
             if meta.get('investor', '').lower() == investor_exclude.lower():
                 exclude_codes.add(code)
         all_prop_codes -= exclude_codes
+
+    # Filter out disposed/sold properties
+    try:
+        from dashboard.views import _get_disposed_property_codes
+        all_prop_codes -= _get_disposed_property_codes()
+    except Exception:
+        logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
     # ── 3. Get property names/units from financial tables ─────────────────
     # Some properties might not be in OlympusLeaseTrendAnalysis

@@ -655,15 +655,15 @@ a.card.kpi, div.card.kpi {
     align-items: flex-start !important;
     justify-content: flex-start !important;
     text-align: left !important;
-    padding: 14px 24px !important;
+    padding: 14px 16px !important;
     min-width: 0 !important;
     flex: none !important;
-    border-top: none !important;
+    border-top: 3px solid var(--kpi-accent, #273B56) !important;
     border: 1px solid #ECEAE5 !important;
     border-radius: 14px !important;
-    box-shadow: 0 1px 4px rgba(0,0,0,.05) !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,.05) !important;
     background: #fff !important;
-    transition: box-shadow .2s, transform .2s;
+    transition: box-shadow .2s, transform .2s, background .25s;
     width: 100% !important;
     box-sizing: border-box !important;
     text-decoration: none !important;
@@ -676,12 +676,13 @@ a.card.kpi:hover, div.card.kpi:hover {
     transform: translateY(-2px);
     border-color: var(--kpi-accent, #273B56) !important;
 }
-/* Financial KPI row gets a colored top border */
-.sidebar .card.kpi.kpi-financial {
-    border-top: 3px solid var(--kpi-accent, #273B56) !important;
+.kpi-card-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:8px; }
+.kpi-icon-plain {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: color-mix(in srgb, var(--kpi-accent, #273B56) 12%, #fff);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--kpi-accent, #273B56); flex-shrink: 0; position: relative; cursor: help;
 }
-.kpi-card-top { display:flex; align-items:flex-start; justify-content:space-between; width:100%; margin-bottom:4px; }
-.kpi-icon-plain { color: var(--kpi-accent, #273B56); opacity: .8; flex-shrink: 0; position:relative; cursor:help; }
 .kpi-icon-plain::after {
     content: attr(data-tip);
     position: absolute;
@@ -722,11 +723,11 @@ a.card.kpi:hover, div.card.kpi:hover {
 .kpi-icon-plain:hover::before { opacity: 1; }
 .kpi .label { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#6D6A63; font-weight:600; line-height:1.4; }
 .kpi .value {
-    font-size: 30px !important; font-weight: 700 !important;
+    font-size: 24px !important; font-weight: 700 !important;
     font-family: 'DM Sans', system-ui, sans-serif !important;
-    color: #1D1B18 !important; line-height: 1.1; margin-top: 0 !important; margin-bottom: 8px;
+    color: #1D1B18 !important; line-height: 1; margin-top: 0 !important; margin-bottom: 8px;
 }
-.kpi-status { display:flex; align-items:center; gap:4px; font-size:12px; font-weight:600; color:var(--kpi-accent,#273B56); margin-top:6px; }
+.kpi-status { display:flex; align-items:center; gap:4px; font-size:11px; font-weight:500; color:#6D6A63; margin-top:0; }
 /* "View Trend" button inside a card-link — stops propagation */
 .kpi-trend-btn {
     margin-top:8px; font-size:11px; font-weight:600;
