@@ -62,5 +62,6 @@ urlpatterns = [
     path('verification/trade-out/', views.data_verification_trade_out_api, name='data_verification_trade_out'),
     path('verification/delinquency/', views.data_verification_delinquency_api, name='data_verification_delinquency'),
     path('verification/delinquency/months/', views.data_verification_delinquency_months_api, name='data_verification_delinquency_months'),
+    path('verification/renewal-tracking/', views.data_verification_renewal_tracking_api, name='data_verification_renewal_tracking'),
     path('critical-incidents/', views.critical_incidents, name='critical_incidents'),
 ]

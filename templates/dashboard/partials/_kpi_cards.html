@@ -49,7 +49,7 @@
   </a>
 
   <!-- ── Renewal Conversion ── -->
-  <a href="{% url 'renewal_tracking_drillthrough' %}" class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#22915A;">
+  <a href="{{ renewal_tracking_url|default:'/drillthrough/renewal-tracking/' }}" class="card kpi" id="renewal-conversion-card" style="--kpi-accent:#22915A;">
     <div class="kpi-card-top">
       <div class="label">Renewal Conversion</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">

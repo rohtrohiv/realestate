@@ -2,93 +2,81 @@
 {% block title %}Data Verification{% endblock %}
 {% block extra_head %}
 <style>
-  /* ── Page shell ── */
-  .verif-wrap { padding:20px 28px 64px; margin:-8px -16px; width:calc(100% + 32px); }
-  .page-hdr { background:#fff; border-bottom:1px solid var(--bdr); padding:10px 32px; display:flex; justify-content:space-between; align-items:center; margin:-20px -32px 28px; position:sticky; top:0; z-index:50; }
-  .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
-  .page-crumb a { color:var(--t2); text-decoration:none; }
-  .page-crumb a:hover { color:var(--gold); }
-  .page-crumb-sep { color:var(--bdr2); margin:0 4px; }
-  .page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+  .verif-page { max-width:1600px; margin:0 auto; padding:24px 20px 60px; }
+  .verif-banner { background:linear-gradient(135deg,#0d9488 0%,#065f5b 100%); border-radius:14px; padding:28px 36px; color:#fff; margin-bottom:28px; }
+  .verif-banner h1 { font-size:1.55rem; font-weight:700; margin:0; }
+  .verif-banner p { opacity:.85; margin:6px 0 0; font-size:.92rem; }
 
-  /* ── Run all button ── */
-  .run-all-btn { background:var(--gold); color:#fff; border:none; padding:10px 24px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; margin-bottom:20px; font-family:inherit; transition:background .15s; }
-  .run-all-btn:hover { background:var(--gold3); }
-  .run-all-btn:disabled { opacity:.5; cursor:not-allowed; }
-
-  /* ── KPI accordion sections ── */
-  .kpi-section { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); margin-bottom:14px; overflow:hidden; }
-  .kpi-header { display:flex; align-items:center; justify-content:space-between; padding:14px 20px; cursor:pointer; user-select:none; border-bottom:1px solid transparent; transition:background .15s; }
-  .kpi-header:hover { background:var(--bg2); }
-  .kpi-section.open .kpi-header { border-bottom-color:var(--bdr); }
-  .kpi-title { font-size:13.5px; font-weight:650; color:var(--gold); }
-  .kpi-badge { font-size:9px; padding:3px 10px; border-radius:20px; font-weight:700; margin-left:12px; letter-spacing:.5px; text-transform:uppercase; }
-  .badge-ok   { background:rgba(34,145,90,.1);  color:var(--green); }
-  .badge-warn { background:rgba(212,120,32,.1); color:var(--amber); }
-  .badge-err  { background:rgba(212,64,64,.12); color:var(--red); }
-  .badge-idle { background:var(--bg2); color:var(--t3); border:1px solid var(--bdr); }
+  .kpi-section { background:#1e293b; border:1px solid #334155; border-radius:12px; margin-bottom:20px; overflow:hidden; }
+  .kpi-header { display:flex; align-items:center; justify-content:space-between; padding:16px 22px; cursor:pointer; user-select:none; }
+  .kpi-header:hover { background:#263347; }
+  .kpi-title { font-size:1.05rem; font-weight:600; color:#e2e8f0; }
+  .kpi-badge { font-size:.78rem; padding:3px 10px; border-radius:20px; font-weight:600; margin-left:12px; }
+  .badge-ok { background:#065f46; color:#6ee7b7; }
+  .badge-warn { background:#78350f; color:#fbbf24; }
+  .badge-err { background:#7f1d1d; color:#fca5a5; }
+  .badge-idle { background:#334155; color:#94a3b8; }
   .kpi-actions { display:flex; gap:10px; align-items:center; }
-  .kpi-run-btn { background:var(--gold); color:#fff; border:none; padding:7px 18px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer; font-family:inherit; transition:background .15s; }
-  .kpi-run-btn:hover { background:var(--gold3); }
+  .kpi-run-btn { background:#0d9488; color:#fff; border:none; padding:8px 20px; border-radius:8px; font-size:.85rem; font-weight:600; cursor:pointer; }
+  .kpi-run-btn:hover { background:#0f766e; }
   .kpi-run-btn:disabled { opacity:.5; cursor:not-allowed; }
-  .kpi-chevron { color:var(--t3); font-size:1rem; transition:transform .2s; margin-left:8px; }
+  .kpi-chevron { color:#64748b; font-size:1.2rem; transition:transform .2s; margin-left:8px; }
   .kpi-section.open .kpi-chevron { transform:rotate(180deg); }
 
-  .kpi-body { display:none; padding:0 20px 18px; }
+  .kpi-body { display:none; padding:0 22px 18px; }
   .kpi-section.open .kpi-body { display:block; }
 
-  /* ── KPI summary stats ── */
-  .kpi-summary { display:flex; gap:12px; margin:16px 0 14px; flex-wrap:wrap; }
-  .kpi-stat { background:var(--bg2); border:1px solid var(--bdr); border-radius:10px; padding:10px 16px; min-width:110px; }
-  .kpi-stat-label { font-size:9px; color:var(--t3); text-transform:uppercase; letter-spacing:1px; font-weight:600; }
-  .kpi-stat-val { font-size:22px; font-weight:750; color:var(--gold); margin-top:2px; line-height:1.1; letter-spacing:-.02em; }
+  .kpi-summary { display:flex; gap:16px; margin-bottom:14px; flex-wrap:wrap; }
+  .kpi-stat { background:#0f172a; border:1px solid #334155; border-radius:8px; padding:10px 18px; min-width:120px; }
+  .kpi-stat-label { font-size:.72rem; color:#94a3b8; text-transform:uppercase; letter-spacing:.5px; }
+  .kpi-stat-val { font-size:1.3rem; font-weight:700; color:#e2e8f0; margin-top:2px; }
 
-  /* ── KPI table ── */
-  .kpi-table-wrap { overflow-x:auto; max-height:500px; overflow-y:auto; border-radius:8px; border:1px solid var(--bdr); }
-  .kpi-table { width:100%; border-collapse:collapse; font-size:12px; }
-  .kpi-table th { background:var(--bg2); color:var(--t3); padding:8px 10px; text-align:left; position:sticky; top:0; z-index:2; font-weight:600; white-space:nowrap; border-bottom:2px solid var(--bdr); font-size:9.5px; text-transform:uppercase; letter-spacing:1px; }
-  .kpi-table td { padding:8px 10px; border-bottom:1px solid var(--bdr); color:var(--t2); white-space:nowrap; }
-  .kpi-table tbody tr:last-child td { border-bottom:none; }
-  .kpi-table tbody tr:hover td { background:var(--bg2); }
-  .match-yes { color:var(--green); font-weight:600; }
-  .match-no  { color:var(--red);   font-weight:600; }
-  .match-na  { color:var(--t3); }
-  .diff-pos  { color:var(--amber); }
-  .diff-neg  { color:var(--sky); }
+  .kpi-table-wrap { overflow-x:auto; max-height:500px; overflow-y:auto; }
+  .kpi-table { width:100%; border-collapse:collapse; font-size:.82rem; }
+  .kpi-table th { background:#0f172a; color:#94a3b8; padding:8px 10px; text-align:left; position:sticky; top:0; z-index:2; font-weight:600; white-space:nowrap; border-bottom:2px solid #334155; }
+  .kpi-table td { padding:7px 10px; border-bottom:1px solid #1e293b; color:#cbd5e1; white-space:nowrap; }
+  .kpi-table tr:nth-child(even) td { background:#162032; }
+  .kpi-table tr:hover td { background:#1e3a5f; }
+  .match-yes { color:#6ee7b7; font-weight:600; }
+  .match-no { color:#fca5a5; font-weight:600; }
+  .match-na { color:#64748b; }
+  .diff-pos { color:#fbbf24; }
+  .diff-neg { color:#38bdf8; }
 
-  /* ── Loading / error states ── */
-  .kpi-loading { text-align:center; padding:30px; color:var(--t3); }
-  .kpi-loading .spin { display:inline-block; width:24px; height:24px; border:3px solid var(--bdr); border-top-color:var(--gold); border-radius:50%; animation:spin .8s linear infinite; margin-right:10px; vertical-align:middle; }
+  .kpi-loading { text-align:center; padding:30px; color:#94a3b8; }
+  .kpi-loading .spin { display:inline-block; width:24px; height:24px; border:3px solid #334155; border-top-color:#0d9488; border-radius:50%; animation:spin .8s linear infinite; margin-right:10px; vertical-align:middle; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  .kpi-error { background:rgba(212,64,64,.06); border:1px solid rgba(212,64,64,.2); border-radius:8px; padding:12px 16px; color:var(--red); margin-bottom:14px; font-size:13px; }
-  .kpi-ts { font-size:10px; color:var(--t3); margin-left:10px; }
-  .kpi-report-info { font-size:11px; color:var(--t3); padding:10px 20px 8px; border-bottom:1px solid var(--bdr); background:var(--bg2); }
-  .kpi-report-info strong { color:var(--t1); }
 
-  /* ── Renewal monthly expansion ── */
-  .renewal-expand-btn { background:none; border:1px solid var(--bdr); color:var(--t3); padding:3px 10px; border-radius:5px; font-size:11px; cursor:pointer; font-family:inherit; }
-  .renewal-expand-btn:hover { background:var(--bg2); color:var(--t1); }
-  .renewal-months-row td { padding:0 !important; border-bottom:2px solid var(--bdr) !important; }
-  .renewal-months-wrap { background:var(--bg2); padding:10px 14px; }
-  .renewal-months-table { width:100%; border-collapse:collapse; font-size:11px; margin:0; }
-  .renewal-months-table th { background:var(--bg3); color:var(--t3); padding:5px 8px; text-align:left; font-weight:600; font-size:9px; text-transform:uppercase; border-bottom:1px solid var(--bdr); }
-  .renewal-months-table td { padding:4px 8px; border-bottom:1px solid var(--bdr); color:var(--t2); }
-  .renewal-months-table tr:hover td { background:var(--bg3); }
-  .renewal-months-table .month-current td { background:rgba(39,59,86,.06); color:var(--t1); font-weight:600; }
-  .crosscheck-ok   { color:var(--green); }
-  .crosscheck-warn { color:var(--amber); }
+  .kpi-error { background:#451a1a; border:1px solid #7f1d1d; border-radius:8px; padding:14px 18px; color:#fca5a5; margin-bottom:14px; }
+  .kpi-ts { font-size:.72rem; color:#64748b; margin-left:10px; }
+  .kpi-report-info { font-size:.78rem; color:#94a3b8; padding:4px 22px 8px; border-bottom:1px solid #334155; }
+  .kpi-report-info strong { color:#e2e8f0; }
+
+  .run-all-btn { background:linear-gradient(135deg,#0d9488,#065f5b); color:#fff; border:none; padding:12px 28px; border-radius:10px; font-size:.95rem; font-weight:700; cursor:pointer; margin-bottom:24px; }
+  .run-all-btn:hover { filter:brightness(1.1); }
+  .run-all-btn:disabled { opacity:.5; cursor:not-allowed; }
+
+  /* Renewal monthly expansion */
+  .renewal-expand-btn { background:none; border:1px solid #475569; color:#94a3b8; padding:3px 10px; border-radius:5px; font-size:.75rem; cursor:pointer; }
+  .renewal-expand-btn:hover { background:#334155; color:#e2e8f0; }
+  .renewal-months-row td { padding:0 !important; border-bottom:2px solid #334155 !important; }
+  .renewal-months-wrap { background:#0f172a; padding:10px 14px; }
+  .renewal-months-table { width:100%; border-collapse:collapse; font-size:.78rem; margin:0; }
+  .renewal-months-table th { background:#162032; color:#64748b; padding:5px 8px; text-align:left; font-weight:600; font-size:.72rem; text-transform:uppercase; border-bottom:1px solid #334155; }
+  .renewal-months-table td { padding:4px 8px; border-bottom:1px solid #1e293b; color:#94a3b8; }
+  .renewal-months-table tr:hover td { background:#1e293b; }
+  .renewal-months-table .month-current { color:#e2e8f0; font-weight:600; }
+  .renewal-months-table .month-current td { background:#162848; color:#e2e8f0; }
+  .crosscheck-ok { color:#6ee7b7; }
+  .crosscheck-warn { color:#fbbf24; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="verif-wrap">
-  <!-- Page header -->
-  <div class="page-hdr">
-    <div>
-      <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Data Verification</div>
-      <div class="page-title-text">Data Verification</div>
-    </div>
-    <div style="font-size:11px;color:var(--t3);">RealPage vs database · 6 metrics</div>
+<div class="verif-page">
+  <div class="verif-banner">
+    <h1>Data Verification</h1>
+    <p>Compare daily RealPage report files against database values for 7 key metrics. Renewal Tracking cross-checks 3 data sources across 18 months. Results persist until re-run.</p>
   </div>
 
   <button class="run-all-btn" onclick="runAll()" id="runAllBtn">Run All Verifications</button>
@@ -193,6 +181,26 @@
     </div>
   </div>
 
+  <!-- 7. RENEWAL TRACKING -->
+  <div class="kpi-section" id="sec-renewal-tracking">
+    <div class="kpi-header" onclick="toggleSection('renewal-tracking')">
+      <div style="display:flex;align-items:center">
+        <span class="kpi-title">Renewal Tracking</span>
+        <span class="kpi-badge badge-idle" id="badge-renewal-tracking">Not Run</span>
+        <span class="kpi-ts" id="ts-renewal-tracking"></span>
+      </div>
+      <div class="kpi-actions">
+        <button class="kpi-run-btn" onclick="event.stopPropagation();runKpi('renewal-tracking')" id="btn-renewal-tracking">Run</button>
+        <span class="kpi-chevron">&#9660;</span>
+      </div>
+    </div>
+    <div class="kpi-body">
+      <div id="report-info-renewal-tracking" class="kpi-report-info" style="display:none"></div>
+      <div id="summary-renewal-tracking" class="kpi-summary"></div>
+      <div id="content-renewal-tracking"></div>
+    </div>
+  </div>
+
   <!-- 6. DELINQUENCY -->
   <div class="kpi-section" id="sec-delinquency">
     <div class="kpi-header" onclick="toggleSection('delinquency')">
@@ -254,6 +262,11 @@ const KPI_CONFIG = {
   'trade-out': {
     url: '/verification/trade-out/',
     storageKey: 'verif_trade_out',
+    custom: true
+  },
+  'renewal-tracking': {
+    url: '/verification/renewal-tracking/',
+    storageKey: 'verif_renewal_tracking',
     custom: true
   },
   'delinquency': {
@@ -715,6 +728,149 @@ function toggleDeliMonths(idx, btn) {
   }
 }
 
+/* --- Renewal Tracking custom summary --- */
+function buildRenewalTrackingSummary(s) {
+  if (!s) return '';
+  var html = '';
+  html += '<div class="kpi-stat"><div class="kpi-stat-label">Properties</div><div class="kpi-stat-val">' + s.total + '</div></div>';
+  html += '<div class="kpi-stat"><div class="kpi-stat-label">All Match</div><div class="kpi-stat-val" style="color:#6ee7b7">' + s.matched + '</div></div>';
+  html += '<div class="kpi-stat"><div class="kpi-stat-label">Mismatch</div><div class="kpi-stat-val" style="color:#fca5a5">' + s.mismatched + '</div></div>';
+  html += '<div class="kpi-stat"><div class="kpi-stat-label">No File on Z</div><div class="kpi-stat-val" style="color:#fbbf24">' + (s.no_file || 0) + '</div></div>';
+  return html;
+}
+
+function _rtCheck(val) {
+  if (val === true) return '<span style="color:#6ee7b7;font-weight:700">&#10003;</span>';
+  if (val === false) return '<span style="color:#fca5a5;font-weight:700">&#10007;</span>';
+  return '<span style="color:#64748b">--</span>';
+}
+function _rtDiff(val) {
+  if (val === null || val === undefined) return '<span style="color:#64748b">--</span>';
+  if (val === 0) return '<span style="color:#6ee7b7">0</span>';
+  var c = val > 0 ? '#fca5a5' : '#fbbf24';
+  return '<span style="color:' + c + '">' + (val > 0 ? '+' : '') + val + '</span>';
+}
+
+/* --- Renewal Tracking verification table --- */
+function buildRenewalTrackingTable(rows) {
+  if (!rows || !rows.length) return '<p style="color:#94a3b8">No data</p>';
+  var html = '<div class="kpi-table-wrap"><table class="kpi-table"><thead><tr>';
+  html += '<th>Property</th><th>#</th>';
+  html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Expirations</th>';
+  html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Renewed</th>';
+  html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Transfers</th>';
+  html += '<th>Exp</th><th>Ren</th><th>Xfr</th>';
+  html += '<th></th>';
+  html += '</tr><tr>';
+  html += '<th></th><th></th>';
+  html += '<th style="border-left:2px solid #0d9488">File</th><th>Website</th>';
+  html += '<th style="border-left:2px solid #0d9488">File</th><th>Website</th>';
+  html += '<th style="border-left:2px solid #0d9488">File</th><th>Website</th>';
+  html += '<th></th><th></th><th></th>';
+  html += '<th></th>';
+  html += '</tr></thead><tbody>';
+
+  rows.forEach(function(r, idx) {
+    var hf = r.has_file;
+    html += '<tr>';
+    html += '<td>' + (r.property || '--') + '</td>';
+    html += '<td>' + r.prop_num + '</td>';
+    // Expirations: File vs Website
+    html += '<td style="border-left:2px solid #0d9488">' + (hf ? r.cur_file_total : '<span style="color:#64748b">--</span>') + '</td>';
+    html += '<td>' + r.cur_web_total + '</td>';
+    // Renewed: File vs Website
+    html += '<td style="border-left:2px solid #0d9488">' + (hf ? r.cur_file_renewed : '<span style="color:#64748b">--</span>') + '</td>';
+    html += '<td>' + r.cur_web_renewed + '</td>';
+    // Transfers: File vs Website
+    html += '<td style="border-left:2px solid #0d9488">' + (hf ? r.cur_file_transfer : '<span style="color:#64748b">--</span>') + '</td>';
+    html += '<td>' + r.cur_web_transfer + '</td>';
+    // Checks
+    html += '<td>' + _rtCheck(r.total_match) + '</td>';
+    html += '<td>' + _rtCheck(r.renewed_match) + '</td>';
+    html += '<td>' + _rtCheck(r.transfer_match) + '</td>';
+    html += '<td><button class="renewal-expand-btn" onclick="toggleRTMonths(' + idx + ', this)">&#9654; Months</button></td>';
+    html += '</tr>';
+
+    // Expandable month detail
+    html += '<tr class="renewal-months-row" id="rt-months-' + idx + '" style="display:none">';
+    html += '<td colspan="12">';
+    html += '<div class="renewal-months-wrap">';
+    html += '<table class="renewal-months-table"><thead><tr>';
+    html += '<th>Month</th>';
+    html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Expirations</th>';
+    html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Renewed</th>';
+    html += '<th colspan="2" style="text-align:center;border-left:2px solid #0d9488">Transfers</th>';
+    html += '<th colspan="3" style="text-align:center;border-left:2px solid #334155">Checks</th>';
+    html += '<th colspan="3" style="text-align:center;border-left:2px solid #334155">Diffs</th>';
+    html += '<th colspan="4" style="text-align:center;border-left:2px solid #475569">File Detail</th>';
+    html += '<th colspan="4" style="text-align:center;border-left:2px solid #475569">Website Detail</th>';
+    html += '</tr><tr>';
+    html += '<th></th>';
+    html += '<th style="border-left:2px solid #0d9488">File</th><th>Web</th>';
+    html += '<th style="border-left:2px solid #0d9488">File</th><th>Web</th>';
+    html += '<th style="border-left:2px solid #0d9488">File</th><th>Web</th>';
+    html += '<th style="border-left:2px solid #334155">Exp</th><th>Ren</th><th>Xfr</th>';
+    html += '<th style="border-left:2px solid #334155">Exp</th><th>Ren</th><th>Xfr</th>';
+    html += '<th style="border-left:2px solid #475569">Vacating</th><th>MoveOut</th><th>MTM</th><th>Unknown</th>';
+    html += '<th style="border-left:2px solid #475569">Notice</th><th>Skip</th><th>Evict</th><th>ET</th>';
+    html += '</tr></thead><tbody>';
+
+    if (r.months && r.months.length) {
+      r.months.forEach(function(m) {
+        var rowCls = m.is_current ? ' class="month-current"' : '';
+        html += '<tr' + rowCls + '>';
+        html += '<td>' + (m.is_current ? '<strong>' + m.month + ' *</strong>' : m.month) + '</td>';
+        // Expirations
+        html += '<td style="border-left:2px solid #0d9488">' + (hf ? m.file_total : '--') + '</td>';
+        html += '<td>' + m.web_total + '</td>';
+        // Renewed
+        html += '<td style="border-left:2px solid #0d9488">' + (hf ? m.file_renewed : '--') + '</td>';
+        html += '<td>' + m.web_renewed + '</td>';
+        // Transfers
+        html += '<td style="border-left:2px solid #0d9488">' + (hf ? m.file_transfer : '--') + '</td>';
+        html += '<td>' + m.web_transfer + '</td>';
+        // Checks
+        html += '<td style="border-left:2px solid #334155">' + _rtCheck(m.total_match) + '</td>';
+        html += '<td>' + _rtCheck(m.renewed_match) + '</td>';
+        html += '<td>' + _rtCheck(m.transfer_match) + '</td>';
+        // Diffs
+        html += '<td style="border-left:2px solid #334155">' + _rtDiff(m.total_diff) + '</td>';
+        html += '<td>' + _rtDiff(m.renewed_diff) + '</td>';
+        html += '<td>' + _rtDiff(m.transfer_diff) + '</td>';
+        // File detail
+        html += '<td style="border-left:2px solid #475569">' + (hf ? m.file_vacating : '--') + '</td>';
+        html += '<td>' + (hf ? m.file_moved_out : '--') + '</td>';
+        html += '<td>' + (hf ? m.file_mtm : '--') + '</td>';
+        html += '<td>' + (hf ? m.file_unknown : '--') + '</td>';
+        // Website detail
+        html += '<td style="border-left:2px solid #475569">' + m.web_notice + '</td>';
+        html += '<td>' + m.web_skip + '</td>';
+        html += '<td>' + m.web_eviction + '</td>';
+        html += '<td>' + m.web_et + '</td>';
+        html += '</tr>';
+      });
+    } else {
+      html += '<tr><td colspan="21" style="color:#64748b;text-align:center">No monthly data</td></tr>';
+    }
+
+    html += '</tbody></table></div></td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleRTMonths(idx, btn) {
+  var row = document.getElementById('rt-months-' + idx);
+  if (row.style.display === 'none') {
+    row.style.display = '';
+    btn.innerHTML = '&#9660; Months';
+  } else {
+    row.style.display = 'none';
+    btn.innerHTML = '&#9654; Months';
+  }
+}
+
 function buildSummary(summary) {
   if (!summary) return '';
   var html = '';
@@ -783,6 +939,10 @@ function renderResult(id, data, ts) {
     summaryEl.innerHTML = buildSummary(data.summary);
     contentEl.innerHTML = buildTradeOutTable(data.rows);
     updateBadge(id, data);
+  } else if (cfg.custom && id === 'renewal-tracking') {
+    summaryEl.innerHTML = buildRenewalTrackingSummary(data.summary);
+    contentEl.innerHTML = buildRenewalTrackingTable(data.rows);
+    updateBadge(id, data);
   } else if (cfg.custom && id === 'delinquency') {
     summaryEl.innerHTML = buildSummary(data.summary);
     contentEl.innerHTML = buildDelinquencyTable(data.rows);
@@ -822,14 +982,22 @@ function runKpi(id) {
   contentEl.innerHTML = '<div class="kpi-loading"><span class="spin"></span> Processing report files...</div>';
   sec.classList.add('open');
 
-  fetch(cfg.url)
-    .then(function(resp) { return resp.json(); })
+  var controller = new AbortController();
+  var timeoutId = setTimeout(function(){ controller.abort(); }, 300000); // 5 min timeout
+  fetch(cfg.url, { signal: controller.signal })
+    .then(function(resp) {
+      clearTimeout(timeoutId);
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    })
     .then(function(data) {
       saveResult(id, data);
       renderResult(id, data, new Date().toISOString());
     })
     .catch(function(e) {
-      contentEl.innerHTML = '<div class="kpi-error">Request failed: ' + e.message + '</div>';
+      clearTimeout(timeoutId);
+      var msg = e.name === 'AbortError' ? 'Request timed out (5 min)' : e.message;
+      contentEl.innerHTML = '<div class="kpi-error">Request failed: ' + msg + '</div>';
       badge.className = 'kpi-badge badge-err';
       badge.textContent = 'Error';
     })
