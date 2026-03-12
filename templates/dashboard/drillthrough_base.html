@@ -5,7 +5,7 @@
 <style>
 /* ── Root ── */
 .drill-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; }
-.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:28px; }
+.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:8px; }
 
 /* ── Floating Filter Toggle ── */
 .filter-toggle-floating {
@@ -171,7 +171,7 @@
 /* ── Page Header ── */
 .drill-header {
   background:#fff; border-bottom:1px solid var(--bdr);
-  padding:10px 16px; margin:-28px -16px 24px;
+  padding:10px 16px; margin:-8px -16px 24px;
   display:flex; align-items:center; justify-content:space-between;
   position:sticky; top:0; z-index:50;
 }
@@ -520,6 +520,7 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
       <div class="drill-header-left">
         <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>Details</div>
         <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
+        {% block drill_subtitle_row %}{% endblock %}
       </div>
       <div class="drill-nav">
         <a href="{{ dashboard_return_url }}" class="drill-nav-link back">
