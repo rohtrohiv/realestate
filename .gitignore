@@ -49,5 +49,6 @@ cert.crt
 cert.key
 nohup.out
 
-# claude 
+# claude
 **.claude/Home Office Groups - BI Reports/
+.claude/settings.local.json
