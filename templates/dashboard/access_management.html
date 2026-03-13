@@ -1,0 +1,387 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Access Management | Olympus{% endblock %}
+
+{% block content %}
+<style>
+*,*::before,*::after{box-sizing:border-box}
+
+/* ── Page shell ── */
+.am-page{padding:20px 32px 64px;max-width:none;margin:0 auto;font-family:'DM Sans',system-ui,sans-serif}
+
+/* ── Sticky gradient page header ── */
+.am-page-hdr{background:linear-gradient(135deg,#1a3a4a 0%,#2d5f6e 50%,#1a3a4a 100%);padding:18px 32px;display:flex;justify-content:space-between;align-items:center;margin:-20px -32px 28px;position:sticky;top:0;z-index:50;box-shadow:0 2px 12px rgba(26,58,74,.18)}
+.am-page-hdr-left{display:flex;align-items:center;gap:10px}
+.am-page-hdr-icon{width:34px;height:34px;background:rgba(255,255,255,.12);border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff}
+.am-page-title{font-size:13px;font-weight:700;color:#fff;letter-spacing:1.5px;text-transform:uppercase}
+.am-page-sub{font-size:11px;color:rgba(255,255,255,.6);margin-top:1px}
+
+/* ── Tabs ── */
+.am-tabs{display:flex;gap:0;border-bottom:2px solid var(--bdr);margin-bottom:1.5rem}
+.am-tab{padding:.6rem 1.4rem;border:none;background:none;cursor:pointer;font-weight:700;font-size:.875rem;color:var(--t2);border-bottom:3px solid transparent;margin-bottom:-2px;font-family:inherit;transition:color .15s;letter-spacing:.02em}
+.am-tab:hover{color:var(--t1)}
+.am-tab.active{color:#1a3a4a;border-bottom-color:#2d5f6e}
+
+/* ── Card ── */
+.am-card{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);overflow:hidden;margin-bottom:1.5rem;box-shadow:0 1px 4px rgba(0,0,0,.04)}
+.am-card-header{display:flex;align-items:center;justify-content:space-between;padding:.75rem 1.25rem;background:#334155;color:#fff}
+.am-card-header h2{font-size:.82rem;font-weight:700;margin:0;letter-spacing:.06em;text-transform:uppercase}
+.am-card-header-meta{font-size:.78rem;opacity:.65;font-weight:400}
+.am-card-body{padding:1.1rem 1.25rem}
+
+/* ── Info strip ── */
+.am-info-strip{display:flex;align-items:center;gap:.6rem;background:rgba(45,95,110,.07);border:1px solid rgba(45,95,110,.22);border-radius:var(--radius-sm);padding:.55rem .9rem;font-size:.82rem;color:#1a3a4a;margin-bottom:1rem}
+
+/* ── Policy table ── */
+.policy-table{width:100%;border-collapse:collapse;font-size:.85rem}
+.policy-table th,.policy-table td{padding:.55rem .85rem;border:1px solid var(--bdr);text-align:center}
+.policy-table th:first-child,.policy-table td:first-child{text-align:left;min-width:210px}
+.policy-table thead th{background:#334155;color:#fff;font-weight:700;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+.policy-table td.page-name{font-weight:600;color:var(--t1);background:#fafaf9}
+.policy-table tbody tr:hover td{background:#f4f3ef}
+.policy-table tbody tr:hover td.page-name{background:#eeede8}
+
+/* ── Toggle ── */
+.toggle-wrap{display:flex;justify-content:center}
+.toggle{position:relative;display:inline-block;width:40px;height:22px}
+.toggle input{opacity:0;width:0;height:0}
+.slider{position:absolute;cursor:pointer;inset:0;background:var(--bdr3,#A8A49D);border-radius:22px;transition:.2s}
+.slider:before{position:absolute;content:"";height:16px;width:16px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+input:checked+.slider{background:var(--green)}
+input:checked+.slider:before{transform:translateX(18px)}
+.toggle.locked input{cursor:not-allowed}
+.toggle.locked .slider{opacity:.4}
+
+/* ── Overrides table ── */
+.overrides-table{width:100%;border-collapse:collapse;font-size:.85rem}
+.overrides-table th,.overrides-table td{padding:.55rem .85rem;border:1px solid var(--bdr);text-align:left;vertical-align:middle}
+.overrides-table thead th{background:#334155;color:#fff;font-weight:700;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+.overrides-table tbody tr:hover td{background:#f4f3ef}
+.badge-grant{background:#d4f4e4;color:#0d5c33;padding:.2rem .6rem;border-radius:20px;font-size:.72rem;font-weight:700;letter-spacing:.04em}
+.badge-deny{background:#fde8e8;color:#7f1d1d;padding:.2rem .6rem;border-radius:20px;font-size:.72rem;font-weight:700;letter-spacing:.04em}
+.btn-del{background:none;border:1px solid var(--bdr2,#D5D3CD);cursor:pointer;color:var(--red,#D44040);font-size:.78rem;padding:.25rem .6rem;border-radius:6px;font-family:inherit;transition:background .15s,border-color .15s}
+.btn-del:hover{background:#fde8e8;border-color:var(--red,#D44040)}
+
+/* ── Add override form ── */
+.add-form-body{background:var(--bg2,#F9F8F5);border-radius:0;padding:1.1rem 1.25rem;border-bottom:1px solid var(--bdr)}
+.add-form-body h3{font-size:.78rem;font-weight:700;color:var(--t2);margin:0 0 .85rem;text-transform:uppercase;letter-spacing:.06em}
+.form-row{display:flex;gap:.75rem;flex-wrap:wrap;align-items:flex-end}
+.form-group{display:flex;flex-direction:column;gap:.3rem;flex:1;min-width:150px}
+.form-group label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t2)}
+.form-group input,.form-group select{padding:.45rem .65rem;border:1px solid var(--bdr2,#D5D3CD);border-radius:6px;font-size:.875rem;font-family:inherit;background:#fff;color:var(--t1);transition:border-color .15s}
+.form-group input:focus,.form-group select:focus{outline:none;border-color:#2d5f6e;box-shadow:0 0 0 2px rgba(45,95,110,.1)}
+.btn-primary{background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff;border:none;padding:.5rem 1.25rem;border-radius:8px;font-weight:700;cursor:pointer;font-size:.875rem;font-family:inherit;letter-spacing:.02em;white-space:nowrap;transition:background .15s}
+.btn-primary:hover{background:#1a3a4a}
+
+/* ── Audit table ── */
+.audit-table{width:100%;border-collapse:collapse;font-size:.82rem}
+.audit-table th,.audit-table td{padding:.45rem .85rem;border:1px solid var(--bdr);vertical-align:top;text-align:left}
+.audit-table thead th{background:#334155;color:#fff;font-weight:700;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+.audit-table tbody tr:hover td{background:#f4f3ef}
+.audit-action{font-weight:700;color:#1a3a4a}
+
+/* ── Empty state ── */
+.am-empty{text-align:center;padding:2.5rem 1rem;color:var(--t2);font-size:.9rem}
+.am-empty svg{display:block;margin:0 auto .75rem;opacity:.3}
+
+/* ── Toast ── */
+.am-toast{position:fixed;bottom:1.5rem;right:1.5rem;background:#1a3a4a;color:#fff;padding:.65rem 1.2rem;border-radius:10px;font-size:.875rem;box-shadow:0 6px 20px rgba(0,0,0,.22);opacity:0;transition:opacity .25s;pointer-events:none;z-index:9999;font-family:inherit;font-weight:600;border-left:4px solid #59E6F6}
+.am-toast.show{opacity:1}
+.am-toast.err{border-left-color:var(--red,#D44040);background:#7f1d1d}
+</style>
+
+<div class="am-page">
+
+  <!-- Sticky gradient page header -->
+  <div class="am-page-hdr">
+    <div class="am-page-hdr-left">
+      <div class="am-page-hdr-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <div>
+        <div class="am-page-title">Access Management</div>
+        <div class="am-page-sub">Grant or revoke page access per group &mdash; spdeveloper always has full access</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="am-tabs" role="tablist">
+    <button class="am-tab active" data-tab="policies" role="tab">Group Policies</button>
+    <button class="am-tab" data-tab="overrides" role="tab">User Overrides</button>
+    <button class="am-tab" data-tab="audit" role="tab">Audit Log</button>
+  </div>
+
+  <!-- ══ TAB: GROUP POLICIES ══ -->
+  <div id="tab-policies" class="am-tab-panel">
+    <div class="am-info-strip">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span>All toggles are active. <strong>spdeveloper</strong> always has full access and is not shown here. <strong>spcorporate</strong> and <strong>spregionalmanager</strong> default to full access but can be restricted.</span>
+    </div>
+    <div class="am-card">
+      <div class="am-card-header">
+        <h2>Page Permissions Matrix</h2>
+        <span class="am-card-header-meta"><span id="pageCount">—</span> pages &middot; 3 groups</span>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="policy-table" id="policyTable">
+          <thead><tr><th>Page</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ TAB: USER OVERRIDES ══ -->
+  <div id="tab-overrides" class="am-tab-panel" style="display:none">
+    <div class="am-card">
+      <div class="am-card-header"><h2>Add / Update Override</h2></div>
+      <div class="add-form-body">
+        <h3>Grant or deny a specific user access to a page</h3>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;min-width:220px">
+            <label>Email Address</label>
+            <input type="email" id="ov-email" placeholder="user@olympusproperty.com">
+          </div>
+          <div class="form-group">
+            <label>Page</label>
+            <select id="ov-page"></select>
+          </div>
+          <div class="form-group">
+            <label>Override Type</label>
+            <select id="ov-type">
+              <option value="grant">Grant Access</option>
+              <option value="deny">Deny Access</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:2">
+            <label>Notes (optional)</label>
+            <input type="text" id="ov-notes" placeholder="Reason…">
+          </div>
+          <div class="form-group" style="min-width:auto;flex:none">
+            <label>&nbsp;</label>
+            <button class="btn-primary" onclick="addOverride()">Save Override</button>
+          </div>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="overrides-table" id="overridesTable">
+          <thead>
+            <tr><th>Email</th><th>Page</th><th>Type</th><th>Added By</th><th>Date</th><th>Notes</th><th style="width:80px"></th></tr>
+          </thead>
+          <tbody id="overridesTbody"></tbody>
+        </table>
+        <div id="noOverrides" class="am-empty" style="display:none">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+          No user overrides configured yet.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ TAB: AUDIT LOG ══ -->
+  <div id="tab-audit" class="am-tab-panel" style="display:none">
+    <div class="am-card">
+      <div class="am-card-header"><h2>Audit Log</h2></div>
+      <div style="overflow-x:auto">
+        <table class="audit-table">
+          <thead>
+            <tr><th>Timestamp</th><th>Changed By</th><th>Action</th><th>Target</th><th>Page</th><th>Details</th></tr>
+          </thead>
+          <tbody id="auditTbody"></tbody>
+        </table>
+        <div id="noAudit" class="am-empty" style="display:none">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          No audit entries yet.
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /am-page -->
+
+<div class="am-toast" id="amToast"></div>
+
+<script>
+var POLICY_MATRIX = {{ policy_matrix_json|safe }};
+var OVERRIDES     = {{ overrides_json|safe }};
+var AUDIT_LOG     = {{ audit_log_json|safe }};
+var ALL_PAGES     = {{ all_pages_json|safe }};
+// spdeveloper always has full access and is not shown in the matrix.
+var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanager'];
+var LOCKED_GROUPS = new Set([]);  // all groups are editable
+var CSRF = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
+
+document.getElementById('pageCount').textContent = ALL_PAGES.length;
+
+// ── Toast ──────────────────────────────────────────────────────────────────
+function showToast(msg, isErr) {
+  var t = document.getElementById('amToast');
+  t.textContent = msg;
+  t.className = 'am-toast show' + (isErr ? ' err' : '');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(function(){ t.classList.remove('show','err'); }, 3200);
+}
+
+// ── Tabs ───────────────────────────────────────────────────────────────────
+document.querySelectorAll('.am-tab').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    document.querySelectorAll('.am-tab').forEach(function(b){ b.classList.remove('active'); });
+    document.querySelectorAll('.am-tab-panel').forEach(function(p){ p.style.display='none'; });
+    btn.classList.add('active');
+    document.getElementById('tab-'+btn.dataset.tab).style.display='';
+  });
+});
+
+// ── Policy matrix ──────────────────────────────────────────────────────────
+(function buildPolicyTable(){
+  var thead = document.querySelector('#policyTable thead tr');
+  ALL_GROUPS.forEach(function(g){
+    var th = document.createElement('th');
+    th.textContent = g; th.style.minWidth = '120px';
+    thead.appendChild(th);
+  });
+
+  var tbody = document.querySelector('#policyTable tbody');
+  ALL_PAGES.forEach(function(page){
+    var tr = document.createElement('tr');
+
+    var tdName = document.createElement('td');
+    tdName.className = 'page-name';
+    tdName.innerHTML = esc(page.label) +
+      '<div style="font-size:.72rem;color:var(--t3,#A8A49D);font-weight:400;margin-top:.1rem">' + esc(page.slug) + '</div>';
+    tr.appendChild(tdName);
+
+    ALL_GROUPS.forEach(function(group){
+      var td = document.createElement('td');
+      var isAllowed = !!(POLICY_MATRIX[group] && POLICY_MATRIX[group][page.slug]);
+      var locked = LOCKED_GROUPS.has(group);
+
+      var label = document.createElement('label');
+      label.className = 'toggle' + (locked ? ' locked' : '');
+      label.title = locked ? group + ' always has full access' : '';
+
+      var input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = locked ? true : isAllowed;
+      input.disabled = locked;
+      input.addEventListener('change', function(){
+        togglePolicy(group, page.slug, page.label, input.checked, input);
+      });
+
+      var span = document.createElement('span'); span.className = 'slider';
+      label.appendChild(input); label.appendChild(span);
+
+      var wrap = document.createElement('div'); wrap.className = 'toggle-wrap'; wrap.appendChild(label);
+      td.appendChild(wrap); tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+})();
+
+function togglePolicy(group, pageSlug, pageLabel, newVal, inputEl){
+  fetch('/access-management/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': CSRF},
+    body: new URLSearchParams({action:'toggle_policy', group_name:group, page_slug:pageSlug, is_allowed:newVal?'true':'false'})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){
+      POLICY_MATRIX[group][pageSlug] = newVal;
+      showToast((newVal ? '✓ Granted' : '✕ Revoked') + ': ' + group + ' → ' + pageLabel);
+    } else {
+      inputEl.checked = !newVal;
+      showToast('Error saving policy', true);
+    }
+  })
+  .catch(function(){ inputEl.checked = !newVal; showToast('Network error', true); });
+}
+
+// ── Overrides ──────────────────────────────────────────────────────────────
+(function(){
+  var sel = document.getElementById('ov-page');
+  ALL_PAGES.forEach(function(p){
+    var opt = document.createElement('option');
+    opt.value = p.slug; opt.textContent = p.label; sel.appendChild(opt);
+  });
+  renderOverrides();
+})();
+
+function renderOverrides(){
+  var tbody = document.getElementById('overridesTbody');
+  tbody.innerHTML = '';
+  if(!OVERRIDES.length){ document.getElementById('noOverrides').style.display=''; return; }
+  document.getElementById('noOverrides').style.display = 'none';
+  OVERRIDES.forEach(function(ov){
+    var tr = tbody.insertRow();
+    tr.innerHTML =
+      '<td>' + esc(ov.email) + '</td>' +
+      '<td>' + esc(ov.page_label||ov.page_slug) + '</td>' +
+      '<td><span class="badge-'+ov.override_type+'">' + ov.override_type.toUpperCase() + '</span></td>' +
+      '<td>' + esc(ov.added_by||'—') + '</td>' +
+      '<td>' + esc((ov.added_at||'').slice(0,10)) + '</td>' +
+      '<td>' + esc(ov.notes||'') + '</td>' +
+      '<td><button class="btn-del" onclick="removeOverride('+ov.id+',this)">Remove</button></td>';
+  });
+}
+
+function addOverride(){
+  var email = document.getElementById('ov-email').value.trim().toLowerCase();
+  var pageSlug = document.getElementById('ov-page').value;
+  var overrideType = document.getElementById('ov-type').value;
+  var notes = document.getElementById('ov-notes').value.trim();
+  if(!email || !pageSlug){ showToast('Email and page are required', true); return; }
+
+  fetch('/access-management/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': CSRF},
+    body: new URLSearchParams({action:'add_override', email:email, page_slug:pageSlug, override_type:overrideType, notes:notes})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){ showToast('Override saved for ' + email); location.reload(); }
+    else { showToast(d.error || 'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
+
+function removeOverride(id, btn){
+  if(!confirm('Remove this override?')) return;
+  fetch('/access-management/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': CSRF},
+    body: new URLSearchParams({action:'remove_override', override_id:id})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){ OVERRIDES = OVERRIDES.filter(function(o){ return o.id !== id; }); renderOverrides(); showToast('Override removed'); }
+    else { showToast(d.error || 'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
+
+// ── Audit log ──────────────────────────────────────────────────────────────
+(function(){
+  var tbody = document.getElementById('auditTbody');
+  if(!AUDIT_LOG.length){ document.getElementById('noAudit').style.display=''; return; }
+  AUDIT_LOG.forEach(function(entry){
+    var tr = tbody.insertRow();
+    var details = '';
+    try{ details = JSON.stringify(entry.details); } catch(e){}
+    tr.innerHTML =
+      '<td style="white-space:nowrap">' + esc((entry.timestamp||'').slice(0,19).replace('T',' ')) + '</td>' +
+      '<td>' + esc(entry.changed_by) + '</td>' +
+      '<td class="audit-action">' + esc(entry.action) + '</td>' +
+      '<td>' + esc(entry.target_type) + ': ' + esc(entry.target) + '</td>' +
+      '<td>' + esc(entry.page_label||entry.page_slug||'—') + '</td>' +
+      '<td style="font-size:.75rem;color:var(--t2)">' + esc(details) + '</td>';
+  });
+})();
+
+function esc(s){
+  if(s == null) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+{% endblock %}
