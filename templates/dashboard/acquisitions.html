@@ -96,16 +96,20 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .hm-sub{font-size:12px;color:var(--t2);margin-top:6px;font-weight:500}
 .hm-sub strong{color:var(--t2);font-weight:700}
 
-/* === KPI STRIP === */
-.kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
-.kpi{background:#FFFFFF;border:1px solid #ECEAE5;border-radius:14px;padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,.05);transition:box-shadow .2s,border-color .2s;position:relative;overflow:hidden}
-.kpi:hover{box-shadow:0 6px 20px rgba(39,59,86,.1);border-color:#D8D4CE}
-.kpi-label{font-size:9px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
-.kpi-val{font-family:'DM Sans',sans-serif;font-size:25px;font-weight:750;line-height:1.1;color:var(--gold);margin-bottom:4px;letter-spacing:-.02em}
-.kpi-val.gold{color:var(--accent-gold)}.kpi-val.green{color:var(--green)}
-.kpi-meta{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
-.kpi-meta strong{color:var(--t2);font-weight:700}
-.kpi-meta .g{color:var(--green);font-weight:700}
+/* === KPI GRID (Overview-style) === */
+.kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.card-dark{background:#FFFFFF;border:1px solid #ECEAE5;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.05);transition:box-shadow .2s,transform .2s,background .25s}
+.card-dark:hover{background:color-mix(in srgb,#273B56 6%,#fff);box-shadow:0 6px 20px rgba(39,59,86,.1);transform:translateY(-2px)}
+.card-dark.kpi-card:hover{background:color-mix(in srgb,var(--accent,#273B56) 10%,#fff);box-shadow:0 6px 20px color-mix(in srgb,var(--accent,#273B56) 18%,transparent)}
+.kpi-card{padding:14px 16px;border-top:3px solid var(--accent) !important}
+.kpi-card .kpi-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6D6A63;margin-bottom:8px}
+.kpi-card .kpi-value{font-size:24px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;margin-bottom:8px}
+.kpi-card .kpi-icon{width:30px;height:30px;border-radius:8px;background:color-mix(in srgb,var(--accent) 12%,#fff);display:flex;align-items:center;justify-content:center;color:var(--accent);flex-shrink:0}
+.kpi-card .kpi-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+.kpi-change{font-size:11px;font-weight:500;color:#6D6A63;display:flex;align-items:center;gap:3px}
+.kpi-tip-wrap{position:relative;cursor:pointer}
+.kpi-tip{display:none;position:absolute;right:0;top:calc(100% + 8px);background:#1E293B;color:#E2E8F0;font-size:12px;line-height:1.5;padding:10px 14px;border-radius:8px;width:220px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:100;text-transform:none;letter-spacing:0;font-weight:400;pointer-events:none}
+.kpi-tip-wrap:hover .kpi-tip{display:block}
 
 /* === SECTION === */
 .sec{display:flex;align-items:center;gap:16px;margin:40px 0 20px}
@@ -241,7 +245,7 @@ tr:hover td{background:var(--bg2)}
 .hero{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) both}
 .hero-metrics{animation:fadeUp .8s cubic-bezier(.22,.61,.36,1) .2s both}
 
-@media(max-width:1300px){.hero-metrics{grid-template-columns:repeat(2,1fr)}.kpi-strip{grid-template-columns:repeat(2,1fr)}.g2,.g3,.g73,.g64{grid-template-columns:1fr}.perf-row{grid-template-columns:1fr 1fr}}
+@media(max-width:1300px){.hero-metrics{grid-template-columns:repeat(2,1fr)}.kpi-grid{grid-template-columns:repeat(2,1fr)}.g2,.g3,.g73,.g64{grid-template-columns:1fr}.perf-row{grid-template-columns:1fr 1fr}}
 @media(max-width:768px){.hero-top{flex-direction:column;gap:14px}.hero-metrics{grid-template-columns:1fr}.topbar-nav{display:none}}
 
 /* === PAGE HEADER + TABS === */
@@ -343,8 +347,8 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: OVERVIEW -->
 <div class="tab-panel active" id="tab-overview">
-  <div class="kpi-strip" id="heroMetrics"></div>
-  <div class="kpi-strip" id="kpis" style="margin-top:14px"></div>
+  <div class="kpi-grid" id="heroMetrics"></div>
+  <div class="kpi-grid" id="kpis" style="margin-top:14px"></div>
   <div id="maturityAlert" style="margin-top:14px"></div>
   <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px">
     <div class="card">
@@ -377,7 +381,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: ACQ MODEL -->
 <div class="tab-panel" id="tab-model">
-  <div class="kpi-strip" id="modelKpis"></div>
+  <div class="kpi-grid" id="modelKpis"></div>
   <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;margin-top:14px;align-items:start">
     <!-- LEFT: Assumptions sidebar -->
     <div class="card" style="position:sticky;top:16px">
@@ -425,7 +429,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: ACQUISITIONS -->
 <div class="tab-panel" id="tab-acquisitions">
-  <div class="kpi-strip" id="acqKpis"></div>
+  <div class="kpi-grid" id="acqKpis"></div>
   <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head">
@@ -443,7 +447,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: GEOGRAPHY -->
 <div class="tab-panel" id="tab-geography">
-  <div class="kpi-strip" id="geoKpis"></div>
+  <div class="kpi-grid" id="geoKpis"></div>
   <div class="g64" style="margin-top:14px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Geographic Distribution</div><div class="card-sub">Active portfolio by state &middot; hover for detail</div></div></div>
@@ -463,7 +467,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: DEBT & LOANS -->
 <div class="tab-panel" id="tab-debt">
-  <div class="kpi-strip" id="debtKpis"></div>
+  <div class="kpi-grid" id="debtKpis"></div>
   <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head">
@@ -484,7 +488,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: DISPOSITIONS -->
 <div class="tab-panel" id="tab-dispositions">
-  <div class="kpi-strip" id="dispKpis"></div>
+  <div class="kpi-grid" id="dispKpis"></div>
   <div class="g2" style="margin-top:14px">
     <div class="card">
       <div class="card-head"><div><div class="card-title">Realized Returns</div><div class="card-sub">Performance across dispositions</div></div></div>
@@ -500,7 +504,7 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: DEV PIPELINE -->
 <div class="tab-panel" id="tab-pipeline">
-  <div class="kpi-strip" id="pipeKpis" style="margin-bottom:20px"></div>
+  <div class="kpi-grid" id="pipeKpis" style="margin-bottom:20px"></div>
   <div class="tbl-card" style="margin-bottom:14px">
     <div class="tbl-header">
       <div><div class="card-title" style="font-size:15px">Acquisition Pipeline Board</div><div class="card-sub">Active opportunities by stage</div></div>
@@ -556,7 +560,7 @@ var K=D.kpi;
   if(el&&parts.length)el.textContent=parts.join('  \u00B7  ');
 })();
 
-function kpiHTML(items){return items.map(function(k){return '<div class="kpi"><div class="kpi-label">'+k.l+'</div><div class="kpi-val'+(k.c?' '+k.c:'')+'">'+k.v+'</div><div class="kpi-meta">'+k.m+'</div></div>'}).join('')}
+function kpiHTML(items){return items.map(function(k){return '<div class="card-dark kpi-card" style="--accent:'+(k.a||'#273B56')+'"><div class="kpi-top"><div class="kpi-label">'+k.l+'</div><div class="kpi-icon kpi-tip-wrap">'+(k.i||'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>')+(k.t?'<span class="kpi-tip">'+k.t+'</span>':'')+'</div></div><div class="kpi-value">'+k.v+'</div><div class="kpi-change">'+k.m+'</div></div>'}).join('')}
 
 // ============================================================
 // CHART GLOBALS
@@ -612,18 +616,18 @@ function resizeTabCharts(tabId){
 // ============================================================
 // Hero Metrics
 document.getElementById('heroMetrics').innerHTML=kpiHTML([
-  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states'},
-  {l:'Total Units',v:K.total_units.toLocaleString(),m:K.active_count+' active assets · avg '+fN(K.avg_units)+' units'},
-  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',c:'green',m:K.avg_em.toFixed(2)+'x avg equity multiple'},
-  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),m:(K.active_count+K.sold_count)+' transactions since 2003'},
+  {l:'Total AUM',v:(K.total_aum>=1e9?'$'+(K.total_aum/1e9).toFixed(1)+'B':'$'+Math.round(K.total_aum/1e6)+'M'),m:K.active_count+' active assets across '+K.unique_states+' states',a:'#2E86C1',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>',t:'Total assets under management across the active portfolio.'},
+  {l:'Total Units',v:K.total_units.toLocaleString(),m:K.active_count+' active assets · avg '+fN(K.avg_units)+' units',a:'#48C9B0',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22V12h6v10M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01"/></svg>',t:'Total apartment units across all active properties.'},
+  {l:'Avg Exit IRR',v:(K.avg_irr*100).toFixed(1)+'%',m:K.avg_em.toFixed(2)+'x avg equity multiple',a:'#7DCEA0',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',t:'Average internal rate of return on realized exits.'},
+  {l:'Lifetime Deployed',v:(K.total_lifetime>=1e9?'$'+(K.total_lifetime/1e9).toFixed(1)+'B':'$'+Math.round(K.total_lifetime/1e6)+'M'),m:(K.active_count+K.sold_count)+' transactions since 2003',a:'#E8B74A',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',t:'Total capital deployed across all acquisitions since inception.'},
 ]);
 
 // KPI Strip
 document.getElementById('kpis').innerHTML=kpiHTML([
-  {l:'Portfolio LTV',v:fP(K.avg_ltv),m:'Across '+K.ltv_count+' levered assets'},
-  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',m:'Fixed-rate portfolio'},
-  {l:'Debt Outstanding',v:fM(K.total_debt),m:'<strong>'+K.loan_count+'</strong> active loans'},
-  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits'},
+  {l:'Portfolio LTV',v:fP(K.avg_ltv),m:'Across '+K.ltv_count+' levered assets',a:'#8E7CC3',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>',t:'Average loan-to-value ratio across levered assets in the portfolio.'},
+  {l:'Wtd Avg Rate',v:K.wavg_rate+'%',m:'Fixed-rate portfolio',a:'#2563EB',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v20M2 12h20"/><circle cx="12" cy="12" r="10"/></svg>',t:'Weighted average interest rate across all active loans.'},
+  {l:'Debt Outstanding',v:fM(K.total_debt),m:K.loan_count+' active loans',a:'#E06469',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v16"/></svg>',t:'Total outstanding debt across all active loans in the portfolio.'},
+  {l:'Avg Hold Period',v:K.avg_hold+' yrs',m:K.sold_count+' realized exits',a:'#1A9A88',i:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',t:'Average number of years assets were held before exit.'},
 ]);
 
 // Top 5 Deals — Owned & Managed
@@ -742,10 +746,10 @@ function initAcqTab(){
   D.acq.labels.forEach(function(yr,i){if(+yr>=2023){recentVol+=D.acq.volume[i];recentDeals+=D.acq.counts[i]}});
   var totalDeals=D.acq.counts.reduce(function(s,v){return s+v},0);
   document.getElementById('acqKpis').innerHTML=kpiHTML([
-    {l:'Peak Year',v:D.acq.labels[peakIdx],c:'gold',m:D.acq.counts[peakIdx]+' deals \u00B7 $'+D.acq.volume[peakIdx]+'M'},
-    {l:'2023\u201325 Activity',v:recentVol>=1000?'$'+(recentVol/1000).toFixed(1)+'B':'$'+recentVol+'M',m:recentDeals+' deals in last 3 years'},
-    {l:'Total All-Time Deals',v:totalDeals.toString(),m:D.acq.labels[0]+'\u2013'+D.acq.labels[D.acq.labels.length-1]},
-    {l:'Total Units',v:fN(K.total_units),m:K.active_count+' active properties'},
+    {l:'Peak Year',v:D.acq.labels[peakIdx],m:D.acq.counts[peakIdx]+' deals \u00B7 $'+D.acq.volume[peakIdx]+'M',a:'#E8B74A',t:'Year with the highest acquisition activity by deal count and volume.'},
+    {l:'2023\u201325 Activity',v:recentVol>=1000?'$'+(recentVol/1000).toFixed(1)+'B':'$'+recentVol+'M',m:recentDeals+' deals in last 3 years',a:'#2E86C1',t:'Total acquisition volume and deal count over the most recent 3-year period.'},
+    {l:'Total All-Time Deals',v:totalDeals.toString(),m:D.acq.labels[0]+'\u2013'+D.acq.labels[D.acq.labels.length-1],a:'#48C9B0',t:'Cumulative number of acquisitions since inception.'},
+    {l:'Total Units',v:fN(K.total_units),m:K.active_count+' active properties',a:'#8E7CC3',t:'Total apartment units across the active portfolio.'},
   ]);
   document.getElementById('acqBadge').textContent=D.acq.labels.length+' vintages';
 
@@ -765,8 +769,9 @@ function initAcqTab(){
 function initGeoTab(){
   // KPIs — top 3 markets
   var top3=D.states.slice(0,3);
-  var geoItems=top3.map(function(s,i){return {l:'#'+(i+1)+' Market',v:s[0],c:i===0?'gold':'',m:s[1]+' props \u00B7 '+fN(s[2])+' units'}});
-  geoItems.push({l:'Total Markets',v:K.unique_states.toString(),m:'States with active holdings'});
+  var geoAccents=['#2E86C1','#48C9B0','#E8B74A'];
+  var geoItems=top3.map(function(s,i){return {l:'#'+(i+1)+' Market',v:s[0],m:s[1]+' props \u00B7 '+fN(s[2])+' units',a:geoAccents[i],t:'Market ranked #'+(i+1)+' by number of properties.'}});
+  geoItems.push({l:'Total Markets',v:K.unique_states.toString(),m:'States with active holdings',a:'#8E7CC3',t:'Number of distinct states with active holdings.'});
   document.getElementById('geoKpis').innerHTML=kpiHTML(geoItems);
 
   // State exposure list
@@ -862,10 +867,10 @@ function initGeoTab(){
 function initDebtTab(){
   // KPIs
   document.getElementById('debtKpis').innerHTML=kpiHTML([
-    {l:'Debt Outstanding',v:fM(K.total_debt),c:'gold',m:'<strong>'+K.loan_count+'</strong> active loans'},
-    {l:'Wtd Avg Rate',v:K.wavg_rate+'%',c:'gold',m:'Fixed-rate portfolio'},
-    {l:'Near-Term Maturities',v:fM(K.near_term),c:'',m:'Maturing 2026\u201327'},
-    {l:'Portfolio LTV',v:fP(K.avg_ltv),c:'gold',m:'Across '+K.ltv_count+' levered assets'},
+    {l:'Debt Outstanding',v:fM(K.total_debt),m:K.loan_count+' active loans',a:'#E06469',t:'Total outstanding debt across all active loans.'},
+    {l:'Wtd Avg Rate',v:K.wavg_rate+'%',m:'Fixed-rate portfolio',a:'#2563EB',t:'Weighted average interest rate across all active loans.'},
+    {l:'Near-Term Maturities',v:fM(K.near_term),m:'Maturing 2026\u201327',a:'#E8B74A',t:'Total debt maturing within the next two years.'},
+    {l:'Portfolio LTV',v:fP(K.avg_ltv),m:'Across '+K.ltv_count+' levered assets',a:'#8E7CC3',t:'Average loan-to-value ratio across levered assets.'},
   ]);
   document.getElementById('debtBadge').textContent=fM(K.near_term)+' near-term';
 
@@ -914,10 +919,10 @@ function initDebtTab(){
 function initDispTab(){
   // KPIs
   document.getElementById('dispKpis').innerHTML=kpiHTML([
-    {l:'Dispositions',v:K.sold_count.toString(),c:'gold',m:'Total properties sold'},
-    {l:'Total Proceeds',v:fM(K.total_sale),m:'Gross sale price'},
-    {l:'Avg Exit IRR',v:fP(K.avg_irr),c:'green',m:'On realized exits'},
-    {l:'Avg Equity Multiple',v:K.avg_em+'x',c:'green',m:'On realized exits'},
+    {l:'Dispositions',v:K.sold_count.toString(),m:'Total properties sold',a:'#2E86C1',t:'Number of properties that have been sold/exited.'},
+    {l:'Total Proceeds',v:fM(K.total_sale),m:'Gross sale price',a:'#E8B74A',t:'Total gross proceeds from all property dispositions.'},
+    {l:'Avg Exit IRR',v:fP(K.avg_irr),m:'On realized exits',a:'#7DCEA0',t:'Average internal rate of return on realized exits.'},
+    {l:'Avg Equity Multiple',v:K.avg_em+'x',m:'On realized exits',a:'#48C9B0',t:'Average equity multiple achieved on realized exits.'},
   ]);
 
   // Performance Grid
@@ -1013,10 +1018,10 @@ function initPipelineTab(){
   var totalUnits=PIPELINE_DEALS.reduce(function(s,d){return s+d.units},0);
   var closingVal=PIPELINE_DEALS.filter(function(d){return d.stage==='closing'||d.stage==='financing'||d.stage==='diligence'}).reduce(function(s,d){return s+d.price},0);
   document.getElementById('pipeKpis').innerHTML=kpiHTML([
-    {l:'Deals in Pipeline',   v:totalDeals.toString(),      m:PIPELINE_STAGES.length+' active stages'},
-    {l:'Total Pipeline Value',v:fM(totalVal),   c:'gold',  m:fN(totalUnits)+' prospective units'},
-    {l:'Late-Stage Value',    v:fM(closingVal), c:'green', m:'Due diligence through closing'},
-    {l:'Avg Deal Size',       v:fM(totalVal/totalDeals),    m:'Across all pipeline stages'},
+    {l:'Deals in Pipeline',   v:totalDeals.toString(),      m:PIPELINE_STAGES.length+' active stages',a:'#2E86C1',t:'Total number of deals currently in the acquisition pipeline.'},
+    {l:'Total Pipeline Value',v:fM(totalVal),  m:fN(totalUnits)+' prospective units',a:'#E8B74A',t:'Combined value of all deals in the pipeline.'},
+    {l:'Late-Stage Value',    v:fM(closingVal), m:'Due diligence through closing',a:'#7DCEA0',t:'Value of deals in late-stage (diligence, financing, closing).'},
+    {l:'Avg Deal Size',       v:fM(totalVal/totalDeals),    m:'Across all pipeline stages',a:'#8E7CC3',t:'Average deal size across all pipeline stages.'},
   ]);
 
   renderPipelineBoard('all');
@@ -1259,10 +1264,10 @@ function recalcModel(){
 
   // ── KPI strip ────────────────────────────────────────────────
   document.getElementById('modelKpis').innerHTML=kpiHTML([
-    {l:'Leveraged IRR',v:(irr*100).toFixed(1)+'%',m:hold+'-yr hold · '+Math.round(units)+' units',c:irr>=0.12?'green':''},
-    {l:'Equity Multiple',v:em.toFixed(2)+'x',m:'Total equity $'+Math.round(equity/1e6*10)/10+'M',c:em>=1.8?'green':''},
-    {l:'Year 1 Cash-on-Cash',v:(y1CoC*100).toFixed(1)+'%',m:'Stabilized '+(stabCoC*100).toFixed(1)+'% by Yr '+hold},
-    {l:'Year 1 DSCR',v:dscr.toFixed(2)+'x',m:'NOI '+fM(noi)+' · DS '+fM(y1DS),c:dscr>=1.25?'green':''},
+    {l:'Leveraged IRR',v:(irr*100).toFixed(1)+'%',m:hold+'-yr hold · '+Math.round(units)+' units',a:'#7DCEA0',t:'Projected internal rate of return with leverage.'},
+    {l:'Equity Multiple',v:em.toFixed(2)+'x',m:'Total equity $'+Math.round(equity/1e6*10)/10+'M',a:'#2E86C1',t:'Projected total return on equity invested.'},
+    {l:'Year 1 Cash-on-Cash',v:(y1CoC*100).toFixed(1)+'%',m:'Stabilized '+(stabCoC*100).toFixed(1)+'% by Yr '+hold,a:'#E8B74A',t:'Year 1 cash-on-cash return as a percentage of equity invested.'},
+    {l:'Year 1 DSCR',v:dscr.toFixed(2)+'x',m:'NOI '+fM(noi)+' · DS '+fM(y1DS),a:'#8E7CC3',t:'Year 1 debt service coverage ratio (NOI / annual debt service).'},
   ]);
 
   // ── 5-Year pro forma table ───────────────────────────────────

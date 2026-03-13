@@ -138,15 +138,15 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
         </div>
       </div>
       <div class="mo-canvas-wrap" id="moCategoryBarWrap" style="height:260px;max-height:380px;">
-        <canvas id="moCategoryBar"></canvas>
+        <canvas id="moCategoryBar" style="cursor:pointer;"></canvas>
       </div>
     </article>
 
     <article class="mo-chart-card">
       <div class="mo-chart-hdr">
         <div>
-          <div class="mo-chart-title">Top Communities</div>
-          <div class="mo-chart-sub">Move-out count by property · {{ metrics.date_range }}</div>
+          <div class="mo-chart-title" id="commChartTitle">Top Communities</div>
+          <div class="mo-chart-sub" id="commChartSub">Move-out count by property · {{ metrics.date_range }}</div>
         </div>
       </div>
       <div class="mo-canvas-wrap" id="moCommunityBarWrap" style="height:260px;max-height:380px;">
@@ -223,6 +223,17 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   ];
   var total = {{ metrics.total_move_outs|default:0 }};
 
+  /* Per-category community data for interactive filtering */
+  var catCommunities = {
+    {% for cat_name, comms in metrics.category_communities.items %}
+    "{{ cat_name|escapejs }}": [
+      {% for c in comms %}
+      { label: "{{ c.name|escapejs }}", count: {{ c.count }} }{% if not forloop.last %},{% endif %}
+      {% endfor %}
+    ]{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  };
+
   if (!cats.length) return;
 
   /* Colour palette */
@@ -239,7 +250,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
     var barH = Math.min(Math.max(cats.length, 4) * 44 + 40, 380);
     var barWrap = document.getElementById('moCategoryBarWrap');
     if (barWrap) barWrap.style.height = barH + 'px';
-    new Chart(barCtx, {
+    var catChart = new Chart(barCtx, {
       type: 'bar',
       data: {
         labels: cats.map(function(c){ return c.label; }),
@@ -255,6 +266,25 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
         indexAxis: 'y',
         responsive: true,
         maintainAspectRatio: false,
+        onClick: function(evt, elements) {
+          if (!elements.length) {
+            // Click on empty area — reset to all communities
+            updateCommunityChart(comms, 'All Categories');
+            selectedCatIdx = -1;
+            return;
+          }
+          var idx = elements[0].index;
+          var catName = cats[idx].label;
+          if (selectedCatIdx === idx) {
+            // Click same category again — deselect
+            updateCommunityChart(comms, 'All Categories');
+            selectedCatIdx = -1;
+          } else {
+            selectedCatIdx = idx;
+            var filtered = catCommunities[catName] || [];
+            updateCommunityChart(filtered, catName);
+          }
+        },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -273,12 +303,13 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
             grid: { color: 'rgba(0,0,0,.04)' }
           },
           y: {
-            ticks: { font: { size: 12 } },
+            ticks: { font: { size: 12, weight: function(ctx) { return ctx.index === selectedCatIdx ? 'bold' : 'normal'; } } },
             grid: { display: false }
           }
         }
       }
     });
+    var selectedCatIdx = -1;
   }
 
   /* ── Horizontal Bar: Top communities by count ── */
@@ -288,11 +319,35 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
     {% endfor %}
   ];
   var commCtx = document.getElementById('moCommunityBar');
+  var commChart = null;
+  var commWrap = document.getElementById('moCommunityBarWrap');
+
+  function updateCommunityChart(data, categoryName) {
+    var titleEl = document.getElementById('commChartTitle');
+    var subEl = document.getElementById('commChartSub');
+    if (categoryName === 'All Categories') {
+      if (titleEl) titleEl.textContent = 'Top Communities';
+      if (subEl) subEl.textContent = 'Move-out count by property · {{ metrics.date_range }}';
+    } else {
+      if (titleEl) titleEl.textContent = 'Top Communities — ' + categoryName;
+      if (subEl) subEl.textContent = data.length + ' properties · {{ metrics.date_range }}';
+    }
+    if (commChart) {
+      commChart.data.labels = data.map(function(c){ return c.label; });
+      commChart.data.datasets[0].data = data.map(function(c){ return c.count; });
+      commChart.update();
+      if (commWrap) {
+        var h = Math.min(Math.max(data.length, 4) * 36 + 40, 380);
+        commWrap.style.height = h + 'px';
+        commChart.resize();
+      }
+    }
+  }
+
   if (commCtx && comms.length) {
     var commH = Math.min(Math.max(comms.length, 4) * 36 + 40, 380);
-    var commWrap = document.getElementById('moCommunityBarWrap');
     if (commWrap) commWrap.style.height = commH + 'px';
-    new Chart(commCtx, {
+    commChart = new Chart(commCtx, {
       type: 'bar',
       data: {
         labels: comms.map(function(c){ return c.label; }),
@@ -313,8 +368,9 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
           tooltip: {
             callbacks: {
               label: function(ctx) {
-                var pct = total > 0 ? (ctx.parsed.x / total * 100).toFixed(1) : 0;
-                return ctx.parsed.x.toLocaleString() + ' (' + pct + '% of total)';
+                var catTotal = ctx.dataset.data.reduce(function(s, v){ return s + v; }, 0);
+                var pct = catTotal > 0 ? (ctx.parsed.x / catTotal * 100).toFixed(1) : 0;
+                return ctx.parsed.x.toLocaleString() + ' (' + pct + '%)';
               }
             }
           }

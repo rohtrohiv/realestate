@@ -919,6 +919,9 @@ def financial_reporting(request):
 	# Cache for 30 minutes to avoid 5s DB build on every page load
 	from dashboard.financial_data_builder import build_financial_data
 	cache_key = 'financial_reporting_d_object'
+	# Force rebuild if ?rebuild=1 in URL
+	if request.GET.get('rebuild') == '1':
+		cache.delete(cache_key)
 	financial_data_json = cache.get(cache_key)
 	if financial_data_json is None:
 		try:
@@ -963,6 +966,8 @@ def financial_reporting(request):
 	}
 
 	context = _apply_sso_context(context, request)
+	# NOTE: financial_dashboard.html is the canonical template (served at /investor/).
+	# financial_reporting.html is a legacy duplicate — do NOT add features there.
 	response = render(request, 'dashboard/financial_reporting.html', context)
 	response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
 	response['Pragma'] = 'no-cache'
@@ -6182,6 +6187,25 @@ def move_out_reasons_drillthrough(request):
 			]
 		except Exception as exc:
 			logger.warning('Move-out top communities query failed: %s', exc)
+
+		# Per-category community breakdown (for interactive filtering)
+		metrics['category_communities'] = {}
+		try:
+			cursor.execute(f'''
+				SELECT "Move-Out Category", property_name, COUNT(*) as cnt
+				FROM "web_ai"."move_out_reasons_drill_through"
+				{where_sql}
+				GROUP BY "Move-Out Category", property_name
+				ORDER BY "Move-Out Category", cnt DESC
+			''', params)
+			from collections import defaultdict
+			cat_comm = defaultdict(list)
+			for row in cursor.fetchall():
+				cat_comm[row[0] or 'Unknown'].append({'name': row[1] or 'Unknown', 'count': row[2]})
+			# Keep top 15 per category
+			metrics['category_communities'] = {k: v[:15] for k, v in cat_comm.items()}
+		except Exception as exc:
+			logger.warning('Move-out category communities query failed: %s', exc)
 
 		page_size = 100
 		try:
@@ -16233,10 +16257,17 @@ def demographics_analytics(request):
 
 	# Get filter parameters
 	property_filter = [p for p in request.GET.getlist('property') if p]
-	status_filter = request.GET.get('status', 'all')  # all, current, former
+	status_filter = request.GET.get('status', 'current')  # current, former, all
 
 	# Base queryset restricted by RLS before applying user filters
-	base_queryset = Demographics.objects.all()
+	# Exclude test/support accounts (materialized view is read-only)
+	base_queryset = Demographics.objects.exclude(
+		Q(first_name__icontains='support')
+		| Q(first_name__iexact='sample', last_name__iexact='prospect')
+		| Q(first_name__iregex=r'^(test|testing)$')
+		| Q(last_name__iregex=r'^(test|testing)$')
+		| Q(first_name__iexact='Bee', last_name__iexact='Rosemary')
+	)
 	if rls_active:
 		if allowed_names:
 			base_queryset = base_queryset.filter(property_name__in=allowed_names)
@@ -16264,7 +16295,7 @@ def demographics_analytics(request):
 	total_residents = queryset.count()
 	
 	# Age statistics (age is now IntegerField)
-	age_stats = queryset.filter(age__isnull=False).aggregate(
+	age_stats = queryset.filter(age__isnull=False, age__gt=0, age__lte=99).aggregate(
 		avg_age=Avg('age'),
 		min_age=Min('age'),
 		max_age=Max('age')
@@ -16272,7 +16303,9 @@ def demographics_analytics(request):
 	
 	# Income statistics (now DecimalField - can aggregate directly)
 	income_stats = queryset.filter(
-		current_employment_estimated_annual_income__isnull=False
+		current_employment_estimated_annual_income__isnull=False,
+		current_employment_estimated_annual_income__gt=0,
+		current_employment_estimated_annual_income__lte=5000000,
 	).aggregate(
 		avg_income=Avg('current_employment_estimated_annual_income'),
 		min_income=Min('current_employment_estimated_annual_income'),
@@ -16416,13 +16449,49 @@ def demographics_analytics(request):
 		if _unit_row:
 			selected_unit_count = _unit_row['total_units']
 	
-	# Average ledger balance (now DecimalField)
+	# Avg annual income by property (top 20, excludes garbage data)
+	income_by_property = list(
+		queryset.filter(
+			current_employment_estimated_annual_income__gt=0,
+			current_employment_estimated_annual_income__lte=5000000,
+			property_name__isnull=False,
+		).exclude(property_name='')
+		.values('property_name')
+		.annotate(avg_income=Avg('current_employment_estimated_annual_income'))
+		.order_by('-avg_income')[:20]
+	)
+
+	# Average ledger balance (only positive — amounts owed)
 	avg_balance = queryset.filter(
-		ledger_balance__isnull=False
+		ledger_balance__isnull=False,
+		ledger_balance__gt=0,
 	).aggregate(
 		avg_balance=Avg('ledger_balance')
 	)
-	
+
+	# Top employers (exclude blanks and corporate placeholders)
+	top_employers = list(
+		queryset.filter(
+			current_employment_name__isnull=False,
+		).exclude(current_employment_name='')
+		.exclude(current_employment_name__startswith='*')
+		.values('current_employment_name')
+		.annotate(count=Count('resident_member_id'))
+		.order_by('-count')[:15]
+	)
+
+	top_employers_chart = {
+		'labels': [r['current_employment_name'] for r in top_employers],
+		'datasets': [{
+			'label': 'Employees',
+			'data': [r['count'] for r in top_employers],
+			'backgroundColor': '#0B3A3F',
+			'borderColor': '#0B3A3F',
+			'borderRadius': 4,
+			'borderSkipped': False,
+		}]
+	}
+
 	# Prepare chart data
 	age_chart_data = {
 		'labels': list(age_buckets.keys()),
@@ -16489,6 +16558,19 @@ def demographics_analytics(request):
 		}]
 	}
 	
+	# Avg income by property chart data
+	income_by_prop_chart = {
+		'labels': [r['property_name'] for r in income_by_property],
+		'datasets': [{
+			'label': 'Avg Annual Income',
+			'data': [round(float(r['avg_income'])) for r in income_by_property],
+			'backgroundColor': '#273B56',
+			'borderColor': '#273B56',
+			'borderRadius': 4,
+			'borderSkipped': False,
+		}]
+	}
+
 	# Get resident data for table (limit to 100 records for performance)
 	resident_data = queryset.select_related().only(
 		'property_name', 'first_name', 'last_name', 'age', 'gender',
@@ -16513,6 +16595,8 @@ def demographics_analytics(request):
 		'age_chart_json': json.dumps(age_chart_data),
 		'gender_chart_json': json.dumps(gender_chart_data),
 		'income_chart_json': json.dumps(income_chart_data),
+		'income_by_prop_json': json.dumps(income_by_prop_chart),
+		'top_employers_json': json.dumps(top_employers_chart),
 		'all_properties': list(all_properties),
 		'selected_properties': property_filter,
 		'status_filter': status_filter,
@@ -18775,7 +18859,8 @@ def _get_disposed_property_codes():
 	import openpyxl as _openpyxl
 	disposed = set()
 	try:
-		with _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True) as wb:
+		wb = _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True)
+		try:
 			ws = wb['Portfolio']
 			for row in ws.iter_rows(min_row=2, values_only=True):
 				if row[1] and row[26]:  # Asset Name and Disposition Date both present
@@ -18786,6 +18871,8 @@ def _get_disposed_property_codes():
 						pass
 					if code:
 						disposed.add(code)
+		finally:
+			wb.close()
 	except Exception:
 		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
 	return disposed
@@ -21078,13 +21165,20 @@ def ai_report_pdf(request):
 
 @login_required
 def investor_dashboard(request):
-    """Investor Financial Dashboard - Portfolio and Property level financials."""
+    """Investor Financial Dashboard — canonical view at /investor/.
+
+    Uses financial_dashboard.html (the active template).
+    The /financial-reporting/ route uses financial_reporting.html (legacy duplicate).
+    All new features should go in financial_dashboard.html.
+    """
     import json as _json
     from django.core.serializers.json import DjangoJSONEncoder
     from dashboard.financial_data_builder import build_financial_data
 
     # Use cached dynamic data from database tables (30-min cache)
     cache_key = 'financial_reporting_d_object'
+    if request.GET.get('rebuild') == '1':
+        cache.delete(cache_key)
     financial_data_json = cache.get(cache_key)
     if financial_data_json is None:
         try:

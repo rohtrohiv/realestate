@@ -546,7 +546,7 @@ function Property({prop,onBack}){
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
   const pc=PAL[pi%PAL.length];
-  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"}];
+  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs}];
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
@@ -560,7 +560,7 @@ function Property({prop,onBack}){
     </div>
 
     <nav style={{display:"flex",gap:0,borderBottom:`1px solid ${C.border}`}}>
-      {tabs.map(t=>(<button key={t.id} onClick={()=>setTab(t.id)} style={{padding:"10px 20px",fontSize:12.5,fontWeight:tab===t.id?650:450,color:tab===t.id?C.navy:C.txL,background:"transparent",border:"none",borderBottom:tab===t.id?`2.5px solid ${pc}`:"2.5px solid transparent",cursor:"pointer",fontFamily:"inherit"}}>{t.l}</button>))}
+      {tabs.filter(t=>!t.hide).map(t=>(<button key={t.id} onClick={()=>setTab(t.id)} style={{padding:"10px 20px",fontSize:12.5,fontWeight:tab===t.id?650:450,color:tab===t.id?C.navy:C.txL,background:"transparent",border:"none",borderBottom:tab===t.id?`2.5px solid ${pc}`:"2.5px solid transparent",cursor:"pointer",fontFamily:"inherit"}}>{t.l}</button>))}
     </nav>
 
     {tab==="summary"&&<PropSummary prop={prop} pc={pc}/>}
@@ -569,6 +569,7 @@ function Property({prop,onBack}){
     {tab==="statement"&&<PropStatement prop={prop} pc={pc}/>}
     {tab==="annual"&&prop.yoy&&<PropAnnual prop={prop} pc={pc}/>}
     {tab==="budget"&&prop.budget&&<PropBudget prop={prop} pc={pc}/>}
+    {tab==="balancesheet"&&prop.bs&&<PropBalanceSheet prop={prop} pc={pc}/>}
   </div>);
 }
 
@@ -1315,6 +1316,114 @@ function PropBudget({prop,pc}){
         </table>
       </div>
     </Card>
+  </div>);
+}
+
+
+function PropBalanceSheet({prop,pc}){
+  const bs=prop.bs;
+  const s=bs.summary||{};
+  const[expandedSections,setExpanded]=useState({});
+  const toggle=name=>setExpanded(prev=>({...prev,[name]:!prev[name]}));
+
+  // Summary KPI cards
+  const ta=s.total_assets||{};
+  const tl=s.total_liabilities||{};
+  const te=s.total_equity||{};
+  const tca=s.total_current_assets||{};
+  const tfa=s.total_fixed_assets||{};
+  const tcl=s.total_current_liabilities||{};
+  const tll=s.total_long_term_liabilities||{};
+
+  // Liquidity metrics
+  const currentRatio=tcl.current?Math.round(tca.current/tcl.current*100)/100:0;
+  const debtToEquity=te.current?Math.round(tl.current/te.current*100)/100:0;
+
+  const fBs=n=>{if(n==null)return"–";const a=Math.abs(n),sg=n<0?"-":"";if(a>=1e9)return`${sg}$${(a/1e9).toFixed(1)}B`;if(a>=1e6)return`${sg}$${(a/1e6).toFixed(1)}M`;if(a>=1e3)return`${sg}$${(a/1e3).toFixed(0)}K`;return`${sg}$${a}`;};
+
+  // Group sections by parent for the detail view
+  const assetSections=bs.sections.filter(s=>s.parent==='Assets'||s.name==='Assets');
+  const liabSections=bs.sections.filter(s=>s.parent==='Liabilities'||s.parent==='Liabilities & Equity'||s.name==='Liabilities');
+  const eqSections=bs.sections.filter(s=>s.parent==='Equity'||s.name==='Equity'||s.name==='Retained Earnings'||s.name==='Current Year Earnings');
+
+  const SectionTable=({sections,title,accent})=>(
+    <Card title={title} style={{borderTop:`3px solid ${accent}`}}>
+      <div style={{overflowX:"auto"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+          <thead>
+            <tr>
+              <TH style={{minWidth:260}}>Account</TH>
+              <TH align="right" style={{minWidth:110}}>Current</TH>
+              <TH align="right" style={{minWidth:110}}>Prior Month</TH>
+              <TH align="right" style={{minWidth:100}}>Change</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {sections.map((sec,si)=>{
+              const isOpen=expandedSections[sec.name]!==false;
+              const hasItems=sec.items&&sec.items.length>0;
+              return(<React.Fragment key={si}>
+                {hasItems&&<tr onClick={()=>toggle(sec.name)} style={{cursor:"pointer",background:C.alt}}>
+                  <td colSpan={4} style={{padding:"8px 10px",fontSize:11.5,fontWeight:650,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
+                    <span style={{display:"inline-block",width:14,textAlign:"center",fontSize:10,color:C.txL,marginRight:6}}>{isOpen?"▼":"▶"}</span>
+                    {sec.name}
+                  </td>
+                </tr>}
+                {isOpen&&sec.items.map((item,ii)=>(<tr key={ii} style={{transition:"background .1s"}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                  <TD style={{paddingLeft:hasItems?30:10,fontSize:11.5,whiteSpace:"normal",maxWidth:300}}>{item.label}</TD>
+                  <TD style={{textAlign:"right",fontVariantNumeric:"tabular-nums"}}>{fF(item.current)}</TD>
+                  <TD style={{textAlign:"right",fontVariantNumeric:"tabular-nums",color:C.txL}}>{fF(item.prior)}</TD>
+                  <TD style={{textAlign:"right",fontVariantNumeric:"tabular-nums",color:item.change>0?C.green:item.change<0?C.red:C.txL,fontWeight:item.change!==0?600:400}}>{item.change>0?"+":""}{fF(item.change)}</TD>
+                </tr>))}
+                {sec.total&&<tr style={{background:C.alt}}>
+                  <TD bold style={{paddingLeft:hasItems?30:10,borderBottom:`2px solid ${C.border}`}}>{sec.total.label}</TD>
+                  <TD bold style={{textAlign:"right",borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums"}}>{fF(sec.total.current)}</TD>
+                  <TD bold style={{textAlign:"right",borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums",color:C.txL}}>{fF(sec.total.prior)}</TD>
+                  <TD bold style={{textAlign:"right",borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums",color:sec.total.change>0?C.green:sec.total.change<0?C.red:C.txL}}>{sec.total.change>0?"+":""}{fF(sec.total.change)}</TD>
+                </tr>}
+              </React.Fragment>);
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    {/* Header */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+      <div style={{fontSize:11,color:C.txL}}>As of {bs.as_of}{bs.prior_label?` vs ${bs.prior_label}`:""}</div>
+    </div>
+
+    {/* Summary KPI cards */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:14}}>
+      <Metric label="Total Assets" value={fBs(ta.current)} sub={`Change: ${ta.change>=0?"+":""}${fBs(ta.change)}`} accent small/>
+      <Metric label="Total Liabilities" value={fBs(tl.current)} sub={`Debt: ${fBs((tll.current||0))}`} small/>
+      <Metric label="Total Equity" value={fBs(te.current)} sub={`Change: ${te.change>=0?"+":""}${fBs(te.change)}`} small/>
+      <Metric label="Current Ratio" value={currentRatio.toFixed(2)+"x"} sub={`${fBs(tca.current)} / ${fBs(tcl.current)}`} small/>
+      <Metric label="Debt-to-Equity" value={debtToEquity.toFixed(2)+"x"} sub={`${fBs(tl.current)} / ${fBs(te.current)}`} small/>
+    </div>
+
+    {/* Visual balance bar */}
+    {ta.current!==0&&(()=>{
+      const liabPct=Math.round(Math.abs(tl.current)/Math.abs(ta.current)*100);
+      const eqPct=100-liabPct;
+      return(<Card title="Capital Structure" sub="Liabilities vs Equity as % of Total Assets">
+        <div style={{display:"flex",height:32,borderRadius:6,overflow:"hidden",border:`1px solid ${C.borderL}`}}>
+          <div style={{width:`${liabPct}%`,background:C.orange,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:10,fontWeight:600,minWidth:liabPct>8?0:"auto"}}>{liabPct>8?`Liabilities ${liabPct}%`:""}</div>
+          <div style={{width:`${eqPct}%`,background:C.teal,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:10,fontWeight:600,minWidth:eqPct>8?0:"auto"}}>{eqPct>8?`Equity ${eqPct}%`:""}</div>
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",marginTop:8,fontSize:11,color:C.txM}}>
+          <span>Liabilities: {fBs(tl.current)}</span>
+          <span>Equity: {fBs(te.current)}</span>
+        </div>
+      </Card>);
+    })()}
+
+    {/* Detail tables */}
+    {assetSections.length>0&&<SectionTable sections={assetSections} title="Assets" accent={C.navy}/>}
+    {liabSections.length>0&&<SectionTable sections={liabSections} title="Liabilities" accent={C.orange}/>}
+    {eqSections.length>0&&<SectionTable sections={eqSections} title="Equity" accent={C.teal}/>}
   </div>);
 }
 

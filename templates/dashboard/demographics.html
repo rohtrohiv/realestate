@@ -175,73 +175,76 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 }
 .btn-export:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 
-/* ── KPI section header — exact dashboard style ── */
-.kpi-section-hdr {
-    display: flex; align-items: center; gap: 10px;
-    padding: 4px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
-}
-.kpi-section-hdr::after { content: ''; flex: 1; height: 1px; }
-.kpi-section-label {
-    font-size: 15px; font-weight: 700;
-    font-family: 'DM Sans', system-ui, sans-serif;
-    color: var(--text); letter-spacing: 0;
-}
+/* ── Section headers — match overview ── */
+.section-hdr-ov { margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.section-title-ov { font-size: 20px; font-weight: 700; color: var(--text); letter-spacing: .01em; font-family: 'DM Sans', system-ui, sans-serif; }
+.section-sub-ov { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-top: 3px; }
 
-/* ── KPI grid — 6 columns like dashboard ── */
+/* ── KPI grid — 4 columns like overview ── */
 .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 14px;
-    margin-bottom: 24px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin: 20px 0;
 }
-@media (max-width: 1200px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
-@media (max-width: 800px)  { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 500px)  { .kpi-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 500px) { .kpi-grid { grid-template-columns: 1fr; } }
 
-/* ── KPI card — exact dashboard style ── */
+/* ── KPI card — match overview card-dark pattern ── */
 .kpi-card {
-    display: flex; flex-direction: column; align-items: flex-start;
-    padding: 22px 24px; border: 1px solid var(--border); border-radius: var(--radius);
-    background: var(--card-bg); box-shadow: 0 1px 4px rgba(0,0,0,.05);
-    transition: box-shadow .2s, transform .2s, border-color .2s;
-    text-decoration: none; color: inherit; cursor: default;
+    background: #FFFFFF; border: 1px solid #ECEAE5;
+    border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+    padding: 14px 16px; border-top: 3px solid var(--accent, #273B56);
+    transition: box-shadow .2s, transform .2s, background .25s;
 }
 .kpi-card:hover {
     background: color-mix(in srgb, var(--accent, #273B56) 10%, #fff);
     box-shadow: 0 6px 20px color-mix(in srgb, var(--accent, #273B56) 18%, transparent);
     transform: translateY(-2px);
-    border-color: var(--accent);
 }
-.kpi-card-top {
-    display: flex; align-items: flex-start; justify-content: space-between;
-    width: 100%; margin-bottom: 14px;
+.kpi-top {
+    display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;
 }
-.kpi-icon { color: var(--accent); opacity: .8; flex-shrink: 0; }
 .kpi-label {
-    font-size: 11px; text-transform: uppercase; letter-spacing: .1em;
-    color: var(--muted); font-weight: 600; line-height: 1.4;
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .07em; color: #6D6A63;
 }
+.kpi-icon {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: color-mix(in srgb, var(--accent, #273B56) 12%, #fff);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--accent, #273B56); flex-shrink: 0;
+}
+.kpi-icon-tip { position: relative; cursor: pointer; }
+.kpi-icon-tip .kpi-tip {
+    display: none; position: absolute; right: 0; top: calc(100% + 8px);
+    background: #1E293B; color: #E2E8F0; font-size: 12px; line-height: 1.5;
+    padding: 10px 14px; border-radius: 8px; width: 220px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 100;
+    text-transform: none; letter-spacing: 0; font-weight: 400;
+    pointer-events: none;
+}
+.kpi-icon-tip:hover .kpi-tip { display: block; }
 .kpi-value {
     font-family: 'DM Sans', system-ui, sans-serif;
-    font-size: 30px; font-weight: 700; color: var(--text);
-    line-height: 1.1; margin-bottom: 8px;
+    font-size: 24px; font-weight: 700; color: #1D1B18;
+    line-height: 1; margin-bottom: 8px;
 }
-.kpi-sub { font-size: 12px; color: var(--muted); }
+.kpi-change {
+    font-size: 11px; font-weight: 500; color: #6D6A63;
+    display: flex; align-items: center; gap: 3px;
+}
+.kpi-sub { font-size: 10.5px; color: #94A3B8; }
 
-/* Financial cards with colored top border */
-.kpi-card.kpi-financial { border-top: 3px solid var(--accent) !important; }
-.kpi-card.kpi-financial-gold { border-top: 3px solid #C69A58 !important; }
-.kpi-card.kpi-financial-blue { border-top: 3px solid #2563EB !important; }
-
-/* ── Charts container — 2 col like dashboard ── */
+/* ── Charts container — auto columns ── */
 .charts-container {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; margin-bottom: 24px;
 }
 @media (max-width: 900px) { .charts-container { grid-template-columns: 1fr; gap: 14px; } }
 
 .chart-card {
-    background: var(--card-bg); border: 1px solid rgba(229,231,235,.5);
-    border-radius: var(--radius); padding: 24px; height: 320px;
+    background: #FFFFFF; border: 1px solid #ECEAE5;
+    border-radius: 14px; padding: 24px; height: 320px;
     display: flex; flex-direction: column;
     box-shadow: 0 1px 3px rgba(0,0,0,.03);
     transition: box-shadow .2s, transform .2s;
@@ -259,8 +262,8 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 @media (max-width: 900px) { .data-grid { grid-template-columns: 1fr; } }
 
 .data-section {
-    background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 24px;
+    background: #FFFFFF; border: 1px solid #ECEAE5;
+    border-radius: 14px; padding: 24px;
     box-shadow: 0 1px 3px rgba(0,0,0,.05);
 }
 .section-hdr {
@@ -339,6 +342,16 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 @media (max-width: 700px) {
     .mini-kpi-grid { grid-template-columns: 1fr; }
 }
+
+/* ── Resident types hover — match overview health cards ── */
+.mini-kpi {
+    transition: background .25s, box-shadow .25s, transform .25s;
+}
+.mini-kpi:hover {
+    background: color-mix(in srgb, #273B56 6%, #fff);
+    box-shadow: 0 4px 12px rgba(39,59,86,.08);
+    transform: translateY(-1px);
+}
 </style>
 {% endblock %}
 
@@ -352,7 +365,6 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
       <div class="page-title-text">Demographics Analytics</div>
     </div>
     <div class="dash-actions">
-      <span style="font-size:11px;color:var(--t3);">Resident profiles &middot; Income &middot; Age &middot; Employment</span>
       {% if not no_property_access %}
       <a href="{% url 'demographics_export_csv' %}?{{ request.GET.urlencode }}" class="btn-export">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -417,8 +429,8 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
       <div class="pane-filter-group">
         <label>Residency Status</label>
         <select name="status" id="statusSelect">
-          <option value="all"     {% if status_filter == 'all' or not status_filter %}selected{% endif %}>All Residents</option>
-          <option value="current" {% if status_filter == 'current' %}selected{% endif %}>Current Residents</option>
+          <option value="all"     {% if status_filter == 'all' %}selected{% endif %}>All Residents</option>
+          <option value="current" {% if status_filter == 'current' or not status_filter %}selected{% endif %}>Current Residents</option>
           <option value="former"  {% if status_filter == 'former' %}selected{% endif %}>Former Residents</option>
         </select>
       </div>
@@ -433,110 +445,145 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
   </div>
   {% else %}
 
-  <!-- KPI SECTION HEADER -->
-  <div class="kpi-section-hdr">
-    <span class="kpi-section-label">Resident Overview</span>
-  </div>
-
   <!-- KPI GRID -->
   <div class="kpi-grid">
 
-    <div class="kpi-card kpi-financial">
-      <div class="kpi-card-top">
+    <div class="kpi-card" style="--accent:#2E86C1;">
+      <div class="kpi-top">
         <div class="kpi-label">Total Residents</div>
-        <div class="kpi-icon">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          <span class="kpi-tip">Total number of residents in the demographic database matching the current filter.</span>
         </div>
       </div>
       <div class="kpi-value">{{ total_residents|intcomma }}</div>
-      <div class="kpi-sub">In demographic database</div>
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        {{ status_filter|default:"current"|title }} residents
+      </div>
     </div>
 
-    <div class="kpi-card">
-      <div class="kpi-card-top">
+    <div class="kpi-card" style="--accent:#48C9B0;">
+      <div class="kpi-top">
         <div class="kpi-label">Average Age</div>
-        <div class="kpi-icon">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span class="kpi-tip">Average resident age (ages 1–99, excluding outliers).</span>
         </div>
       </div>
       <div class="kpi-value">{{ age_stats.avg_age|floatformat:1|default:"--" }}</div>
-      <div class="kpi-sub">Range: {{ age_stats.min_age|default:"--" }}–{{ age_stats.max_age|default:"--" }} yrs</div>
+      <div class="kpi-change">Range: {{ age_stats.min_age|default:"--" }}–{{ age_stats.max_age|default:"--" }} yrs</div>
     </div>
 
-    <div class="kpi-card kpi-financial-gold" style="--kpi-accent:#C69A58;">
-      <div class="kpi-card-top">
-        <div class="kpi-label" >Avg Annual Income</div>
-        <div class="kpi-icon" style="color:#C69A58;">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+    <div class="kpi-card" style="--accent:#E8B74A;">
+      <div class="kpi-top">
+        <div class="kpi-label">Avg Annual Income</div>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+          <span class="kpi-tip">Average reported annual income per resident, capped at $5M to exclude data entry errors.</span>
         </div>
       </div>
-      <div class="kpi-value" style="color:#C69A58;">${{ income_stats.avg_income|floatformat:0|intcomma|default:"--" }}</div>
-      <div class="kpi-sub">{{ employment_data.income_reported|intcomma }} reported</div>
+      <div class="kpi-value">${{ income_stats.avg_income|floatformat:0|intcomma|default:"--" }}</div>
+      <div class="kpi-change">{{ employment_data.income_reported|intcomma }} reported</div>
     </div>
 
-    <div class="kpi-card">
-      <div class="kpi-card-top">
+    <div class="kpi-card" style="--accent:#7DCEA0;">
+      <div class="kpi-top">
         <div class="kpi-label">Employment Rate</div>
-        <div class="kpi-icon">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v16"/></svg>
+          <span class="kpi-tip">Percentage of residents with a reported employer on file.</span>
         </div>
       </div>
       <div class="kpi-value">{% widthratio employment_data.employed total_residents 100 %}%</div>
-      <div class="kpi-sub">{{ employment_data.employed|intcomma }} employed</div>
+      <div class="kpi-change">{{ employment_data.employed|intcomma }} employed</div>
     </div>
 
-    <div class="kpi-card">
-      <div class="kpi-card-top">
+    <div class="kpi-card" style="--accent:#8E7CC3;">
+      <div class="kpi-top">
         <div class="kpi-label">Lease Signers</div>
-        <div class="kpi-icon">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          <span class="kpi-tip">Number of residents who are the primary lease signer on their unit.</span>
         </div>
       </div>
       <div class="kpi-value">{{ resident_types.lease_signers|intcomma }}</div>
-      <div class="kpi-sub">{% widthratio resident_types.lease_signers total_residents 100 %}% of total</div>
+      <div class="kpi-change">{% widthratio resident_types.lease_signers total_residents 100 %}% of total</div>
     </div>
 
-    <div class="kpi-card kpi-financial-blue" style="--kpi-accent:#2563EB;">
-      <div class="kpi-card-top">
+    <div class="kpi-card" style="--accent:#2563EB;">
+      <div class="kpi-top">
         <div class="kpi-label">Avg Ledger Balance</div>
-        <div class="kpi-icon" style="color:#2563EB;">
-          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+        <div class="kpi-icon kpi-icon-tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span class="kpi-tip">Average outstanding balance for residents with an amount owed (credits excluded).</span>
         </div>
       </div>
-      <div class="kpi-value" style="color:#2563EB;">${{ avg_balance.avg_balance|floatformat:0|intcomma|default:"0" }}</div>
-      <div class="kpi-sub">Per resident account</div>
+      <div class="kpi-value">${{ avg_balance.avg_balance|floatformat:0|intcomma|default:"0" }}</div>
+      <div class="kpi-change">Amounts owed only</div>
     </div>
 
   </div>
 
-  <!-- UNIFIED CHART CARD -->
-  <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Distribution Analysis</span>
+  <!-- CHARTS ROW -->
+  <div class="section-hdr-ov">
+    <div class="section-title-ov">Distribution Analysis</div>
+    <div class="section-sub-ov">Age, income &amp; employer breakdowns</div>
   </div>
-  <div class="chart-card" style="height:380px;margin-bottom:24px;">
-    <div class="chart-card-hdr">
-      <div>
-        <div class="chart-card-title" id="chartTitle">Age Distribution</div>
-        <div class="chart-card-sub" id="chartSub">Resident age ranges</div>
+  <div class="charts-container">
+    <!-- Left: Distribution switcher -->
+    <div class="chart-card" style="height:380px;">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title" id="chartTitle">Age Distribution</div>
+          <div class="chart-card-sub" id="chartSub">Resident age ranges</div>
+        </div>
+        <select id="chartSelect" class="chart-select">
+          <option value="age">Age Distribution</option>
+          <option value="gender">Gender Distribution</option>
+          <option value="income">Income Distribution</option>
+          <option value="marital">Marital Status</option>
+        </select>
       </div>
-      <select id="chartSelect" class="chart-select">
-        <option value="age">Age Distribution</option>
-        <option value="gender">Gender Distribution</option>
-        <option value="income">Income Distribution</option>
-        <option value="marital">Marital Status</option>
-      </select>
+      <div class="chart-canvas-wrap">
+        <canvas id="ageChart"></canvas>
+        <canvas id="genderChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
+        <canvas id="incomeChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
+        <canvas id="maritalChart" style="display:none;position:absolute;top:0;left:0;"></canvas>
+      </div>
     </div>
-    <div class="chart-canvas-wrap">
-      <canvas id="ageChart"></canvas>
-      <canvas id="genderChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
-      <canvas id="incomeChart"  style="display:none;position:absolute;top:0;left:0;"></canvas>
-      <canvas id="maritalChart" style="display:none;position:absolute;top:0;left:0;"></canvas>
+
+    <!-- Middle: Avg Annual Income by Property -->
+    <div class="chart-card" style="height:380px;">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Avg Annual Income by Property</div>
+          <div class="chart-card-sub">Top 20 properties</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="incomeByPropChart"></canvas>
+      </div>
+    </div>
+
+    <!-- Right: Top Employers -->
+    <div class="chart-card" style="height:380px;">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Top Employers</div>
+          <div class="chart-card-sub">Top 15 by resident count</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="topEmployersChart"></canvas>
+      </div>
     </div>
   </div>
 
   <!-- DATA ROW: Ethnicity + Resident Types & Screening -->
-  <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Demographics &amp; Screening</span>
+  <div class="section-hdr-ov">
+    <div class="section-title-ov">Demographics &amp; Screening</div>
+    <div class="section-sub-ov">Ethnicity, resident types &amp; history flags</div>
   </div>
   <div class="data-grid">
 
@@ -643,42 +690,11 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     </div>
   </div>
 
-  <!-- TOP PROPERTIES TABLE -->
-  <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Top Properties by Resident Count</span>
-  </div>
-  <div class="data-section" style="margin-bottom:24px;">
-    <div style="overflow-x:auto;">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Property</th>
-            <th>Resident Count</th>
-            <th style="min-width:180px;">Visual</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for prop in top_properties %}
-          <tr>
-            <td><strong>{{ prop.property_name }}</strong></td>
-            <td>{{ prop.resident_count|intcomma }}</td>
-            <td>
-              <div class="progress-bar">
-                <div class="progress-fill" style="width:{% widthratio prop.resident_count top_properties.0.resident_count 100 %}%"></div>
-              </div>
-            </td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="3" style="color:var(--muted);text-align:center;padding:24px;">No data</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
 
   <!-- RESIDENT DETAIL TABLE -->
-  <div class="kpi-section-hdr" style="margin-top:8px;">
-    <span class="kpi-section-label">Resident Detail</span>
+  <div class="section-hdr-ov">
+    <div class="section-title-ov">Resident Detail</div>
+    <div class="section-sub-ov">Individual resident records</div>
   </div>
   <div class="data-section">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
@@ -895,6 +911,76 @@ document.addEventListener('DOMContentLoaded', function() {
       scales: {
         x: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#6D6A63', font: { size: 11 } } },
         y: { grid: { display: false }, ticks: { color: '#6D6A63', font: { size: 11 } } }
+      }
+    }
+  });
+
+  // ── AVG INCOME BY PROPERTY (horizontal bar) ──
+  var incByPropData = JSON.parse('{{ income_by_prop_json|escapejs }}');
+  incByPropData.datasets.forEach(function(ds) {
+    ds.backgroundColor = '#273B56'; ds.borderColor = '#273B56';
+    ds.borderRadius = 4; ds.borderSkipped = false;
+  });
+  new Chart(document.getElementById('incomeByPropChart'), {
+    type: 'bar',
+    data: incByPropData,
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) { return '$' + ctx.raw.toLocaleString(); }
+          }
+        }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 }, callback: function(v) { return '$' + (v/1000) + 'k'; } }
+        },
+        y: {
+          grid: { display: false },
+          ticks: { color: '#6D6A63', font: { size: 10 } }
+        }
+      }
+    }
+  });
+
+  // ── TOP EMPLOYERS (horizontal bar) ──
+  var empData = JSON.parse('{{ top_employers_json|escapejs }}');
+  empData.datasets.forEach(function(ds) {
+    ds.backgroundColor = '#0B3A3F'; ds.borderColor = '#0B3A3F';
+    ds.borderRadius = 4; ds.borderSkipped = false;
+  });
+  new Chart(document.getElementById('topEmployersChart'), {
+    type: 'bar',
+    data: empData,
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) { return ctx.raw.toLocaleString() + ' residents'; }
+          }
+        }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 } }
+        },
+        y: {
+          grid: { display: false },
+          ticks: { color: '#6D6A63', font: { size: 10 } }
+        }
       }
     }
   });

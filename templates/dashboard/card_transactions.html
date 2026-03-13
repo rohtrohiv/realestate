@@ -33,18 +33,20 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .btn-range{background:var(--bg2);color:var(--t2);border-color:var(--bdr)}
 .btn-range:hover{background:var(--bdr);color:var(--t1)}
 
-/* ── Metric cards (matches FR Metric component exactly) ── */
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
-.metric{background:#fff;border:1px solid var(--bdr);border-radius:14px;padding:18px 20px}
-.metric.accent{background:rgba(198,146,20,0.04);border-color:rgba(198,146,20,0.12)}
-.metric.danger{border-color:rgba(212,64,64,.2)}
-.metric.link-m{text-decoration:none;display:block;cursor:pointer;transition:box-shadow .15s}
-.metric.link-m:hover{box-shadow:0 4px 16px rgba(39,59,86,.08)}
-.m-label{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:1.5px;color:var(--t3)}
-.m-val{font-size:25px;font-weight:750;color:var(--gold);margin-top:4px;line-height:1.1;letter-spacing:-.02em}
-.metric.accent .m-val{color:var(--accent-gold)}
+/* ── KPI cards (Overview-style) ── */
+.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:20px}
+.metric{background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;border-top:3px solid var(--accent,#273B56) !important;box-shadow:0 1px 3px rgba(0,0,0,.05);transition:box-shadow .2s,transform .2s,background .25s}
+.metric:hover{background:color-mix(in srgb,var(--accent,#273B56) 10%,#fff);box-shadow:0 6px 20px color-mix(in srgb,var(--accent,#273B56) 18%,transparent);transform:translateY(-2px)}
+.metric.link-m{text-decoration:none;display:block;cursor:pointer}
+.m-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+.m-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6D6A63;margin-bottom:0}
+.m-icon{width:30px;height:30px;border-radius:8px;background:color-mix(in srgb,var(--accent,#273B56) 12%,#fff);display:flex;align-items:center;justify-content:center;color:var(--accent,#273B56);flex-shrink:0}
+.m-val{font-size:24px;font-weight:700;color:#1D1B18;margin-top:0;margin-bottom:8px;line-height:1;letter-spacing:0;font-family:'DM Sans',system-ui,sans-serif}
 .metric.danger .m-val{color:var(--red)}
-.m-sub{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
+.m-sub{font-size:11px;font-weight:500;color:#6D6A63;margin-top:0;line-height:1.35;display:flex;align-items:center;gap:3px}
+.m-tip-wrap{position:relative;cursor:pointer}
+.m-tip{display:none;position:absolute;right:0;top:calc(100% + 8px);background:#1E293B;color:#E2E8F0;font-size:12px;line-height:1.5;padding:10px 14px;border-radius:8px;width:220px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:100;text-transform:none;letter-spacing:0;font-weight:400;pointer-events:none}
+.m-tip-wrap:hover .m-tip{display:block}
 
 /* ── Section dividers ── */
 .sec{display:flex;align-items:center;gap:14px;margin:32px 0 16px}
@@ -138,33 +140,69 @@ td.num{font-variant-numeric:tabular-nums}
 
   <!-- Metric cards -->
   <div class="metric-grid">
-    <div class="metric accent">
-      <div class="m-label">Total Spend</div>
+    <div class="metric" style="--accent:#E8B74A">
+      <div class="m-top">
+        <div class="m-label">Total Spend</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+          <span class="m-tip">Total corporate card spend across all cardholders in the selected date range.</span>
+        </div>
+      </div>
       <div class="m-val">${{ total_spend|floatformat:0|intcomma }}</div>
       <div class="m-sub">All transactions in range</div>
     </div>
-    <div class="metric">
-      <div class="m-label">Transactions</div>
+    <div class="metric" style="--accent:#2E86C1">
+      <div class="m-top">
+        <div class="m-label">Transactions</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+          <span class="m-tip">Total number of processed card transactions in the selected date range.</span>
+        </div>
+      </div>
       <div class="m-val">{{ total_transactions|intcomma }}</div>
       <div class="m-sub">Processed card swipes</div>
     </div>
-    <div class="metric">
-      <div class="m-label">Avg Ticket</div>
+    <div class="metric" style="--accent:#48C9B0">
+      <div class="m-top">
+        <div class="m-label">Avg Ticket</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+          <span class="m-tip">Average dollar amount per card transaction.</span>
+        </div>
+      </div>
       <div class="m-val">${{ avg_ticket|floatformat:0|intcomma }}</div>
       <div class="m-sub">Per transaction</div>
     </div>
-    <div class="metric">
-      <div class="m-label">Daily Average</div>
+    <div class="metric" style="--accent:#8E7CC3">
+      <div class="m-top">
+        <div class="m-label">Daily Average</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          <span class="m-tip">Average daily spend across all cardholders in the date range.</span>
+        </div>
+      </div>
       <div class="m-val">${{ daily_average|floatformat:0|intcomma }}</div>
       <div class="m-sub">Spend per calendar day</div>
     </div>
-    <div class="metric">
-      <div class="m-label">Cardholders</div>
+    <div class="metric" style="--accent:#2563EB">
+      <div class="m-top">
+        <div class="m-label">Cardholders</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          <span class="m-tip">Number of unique cardholders with transactions in the selected date range.</span>
+        </div>
+      </div>
       <div class="m-val">{{ unique_cardholders }}</div>
       <div class="m-sub">Active users in range</div>
     </div>
-    <a href="#flagged-detail" class="metric danger link-m">
-      <div class="m-label">Flagged</div>
+    <a href="#flagged-detail" class="metric danger link-m" style="--accent:#E06469">
+      <div class="m-top">
+        <div class="m-label">Flagged</div>
+        <div class="m-icon m-tip-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+          <span class="m-tip">Transactions flagged for review based on anomaly detection rules.</span>
+        </div>
+      </div>
       <div class="m-val">{{ flagged_count }}</div>
       <div class="m-sub">Review required &rarr;</div>
     </a>
