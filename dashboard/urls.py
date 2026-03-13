@@ -65,6 +65,7 @@ urlpatterns = [
     path('verification/renewal-tracking/', views.data_verification_renewal_tracking_api, name='data_verification_renewal_tracking'),
     path('critical-incidents/', views.critical_incidents, name='critical_incidents'),
     path('critical-incidents/email-report/', views.critical_incident_email_report, name='critical_incident_email_report'),
+    path('critical-incidents/toggle-critical/', views.toggle_incident_critical, name='toggle_incident_critical'),
     path('critical-incidents/refresh/', views.critical_incidents_refresh, name='critical_incidents_refresh'),
     path('access-management/', views.access_management, name='access_management'),
 ]

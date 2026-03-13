@@ -22474,6 +22474,7 @@ def critical_incidents(request):
     rm_filter = request.GET.get('rm', '')
     issue_filter = request.GET.get('issue_type', '')
     critical_only = request.GET.get('critical', '') == '1'
+    ai_flagged = request.GET.get('ai_flagged', '') == '1'
     search_q = request.GET.get('q', '').strip()
 
     if state_filter:
@@ -22486,6 +22487,8 @@ def critical_incidents(request):
         qs = qs.filter(critical_issue_type=issue_filter)
     if critical_only:
         qs = qs.filter(is_critical_final=True)
+    if ai_flagged:
+        qs = qs.filter(is_critical_ai=True, is_critical_override__isnull=True)
     if search_q:
         qs = qs.filter(
             Q(description__icontains=search_q) |
@@ -22636,6 +22639,7 @@ def critical_incidents(request):
         'rm_filter': rm_filter,
         'issue_filter': issue_filter,
         'critical_only': critical_only,
+        'ai_flagged': ai_flagged,
         'search_q': search_q,
         'last_import': last_import,
         'report_date_range': report_date_range,
@@ -22719,11 +22723,12 @@ def _import_incident_file(file_path):
             fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'  # updated after AI assessment
             fields['import_batch'] = batch_id
 
-            # Duplicate check: match on property + datetime + description
+            # Duplicate check: match on property address + datetime + issue type
+            # (description excluded — it can change between imports)
             lookup = {
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
-                'description': fields['description'],
+                'critical_issue_type': fields.get('critical_issue_type', ''),
             }
             # Mark as NEW if incident occurred within the last 7 days
             inc_dt = fields.get('incident_datetime')
@@ -22757,9 +22762,9 @@ def _assess_incident_criticality():
     if not api_key:
         return
 
-    # Get unassessed incidents
+    # Get unassessed incidents (skip ones with manual overrides)
     unassessed = list(
-        CriticalIncident.objects.filter(is_critical_ai__isnull=True)
+        CriticalIncident.objects.filter(is_critical_ai__isnull=True, is_critical_override__isnull=True)
         .values_list('id', 'property_name', 'critical_issue_type', 'description',
                      'combined_details', 'incident_status')
     )
@@ -22814,9 +22819,12 @@ def _assess_incident_criticality():
                     inc = CriticalIncident.objects.get(id=item['id'])
                     inc.is_critical_ai = bool(item.get('critical', False))
                     inc.ai_critical_reason = (item.get('reason', '') or '')[:200]
-                    # Update final: critical if EITHER user or AI says so
-                    user_says = inc.is_critical_user.strip().lower() == 'yes'
-                    inc.is_critical_final = user_says or inc.is_critical_ai
+                    # Update final: override wins, then user OR AI
+                    if inc.is_critical_override is not None:
+                        inc.is_critical_final = inc.is_critical_override
+                    else:
+                        user_says = inc.is_critical_user.strip().lower() == 'yes'
+                        inc.is_critical_final = user_says or inc.is_critical_ai
                     inc.save(update_fields=['is_critical_ai', 'ai_critical_reason', 'is_critical_final'])
                 except CriticalIncident.DoesNotExist:
                     pass
@@ -23084,18 +23092,24 @@ def critical_incident_email_report(request):
             h += '</tr>'
         h += '</table></div>'
 
-        # Open draft in Outlook via COM automation
-        try:
-            import win32com.client
-            outlook = win32com.client.Dispatch('Outlook.Application')
-            mail = outlook.CreateItem(0)  # 0 = olMailItem
-            mail.To = 'Theresa.Morgan@olympusproperty.com'
-            mail.Subject = subject
-            mail.HTMLBody = f'<html><body>{h}</body></html>'
-            mail.Display()  # Opens the compose window
-            return JsonResponse({'ok': True})
-        except Exception as e:
-            return JsonResponse({'ok': False, 'error': str(e)}, status=500)
+        # Return .eml file — X-Unsent: 1 makes Outlook open it as a draft
+        import uuid
+        to_addr = 'Theresa.Morgan@olympusproperty.com'
+        boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+        eml = f'To: {to_addr}\r\n'
+        eml += f'Subject: {subject}\r\n'
+        eml += 'X-Unsent: 1\r\n'
+        eml += 'MIME-Version: 1.0\r\n'
+        eml += f'Content-Type: multipart/alternative; boundary="{boundary}"\r\n\r\n'
+        eml += f'--{boundary}\r\n'
+        eml += 'Content-Type: text/html; charset=UTF-8\r\n'
+        eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
+        eml += f'<html><body>{h}</body></html>\r\n'
+        eml += f'--{boundary}--\r\n'
+        response = HttpResponse(eml, content_type='message/rfc822')
+        safe_date = report_date.replace('/', '-')
+        response['Content-Disposition'] = f'attachment; filename="Critical_Incidents_{safe_date}.eml"'
+        return response
 
     return JsonResponse({
         'properties': prop_list,
@@ -23104,6 +23118,37 @@ def critical_incident_email_report(request):
         'report_date': report_date,
         'view_label': view_label,
     })
+
+
+@login_required
+def toggle_incident_critical(request):
+    """Toggle the critical override for an incident."""
+    if request.method != 'POST':
+        return JsonResponse({'ok': False, 'error': 'POST required'}, status=405)
+
+    import json as _json
+    from .models import CriticalIncident
+    from django.utils import timezone as _tz
+
+    try:
+        data = _json.loads(request.body)
+        inc_id = data.get('id')
+        is_critical = data.get('critical')
+    except (ValueError, KeyError):
+        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+
+    try:
+        inc = CriticalIncident.objects.get(id=inc_id)
+    except CriticalIncident.DoesNotExist:
+        return JsonResponse({'ok': False, 'error': 'Not found'}, status=404)
+
+    inc.is_critical_override = bool(is_critical)
+    inc.is_critical_final = bool(is_critical)
+    inc.override_by = request.user.get_full_name() or request.user.username
+    inc.override_at = _tz.now()
+    inc.save(update_fields=['is_critical_override', 'is_critical_final', 'override_by', 'override_at'])
+
+    return JsonResponse({'ok': True, 'is_critical': inc.is_critical_final})
 
 
 # ─────────────────────────────────────────────────────────────

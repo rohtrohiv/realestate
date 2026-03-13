@@ -1016,6 +1016,9 @@ class CriticalIncident(models.Model):
 	is_critical_final = models.BooleanField(default=False)
 	is_critical_ai = models.BooleanField(null=True, default=None, help_text='AI-assessed criticality (None=not yet assessed)')
 	ai_critical_reason = models.CharField(max_length=200, blank=True, default='', help_text='Brief AI explanation for criticality assessment')
+	is_critical_override = models.BooleanField(null=True, default=None, help_text='Manual override: True=force critical, False=force not critical, None=use AI/user')
+	override_by = models.CharField(max_length=100, blank=True, default='', help_text='Who set the override')
+	override_at = models.DateTimeField(null=True, blank=True, help_text='When the override was set')
 
 	# --- Metadata ---
 	imported_at = models.DateTimeField(auto_now_add=True)

@@ -208,11 +208,11 @@ class Command(BaseCommand):
             )
             fields['import_batch'] = batch_id
 
-            # Duplicate check
+            # Duplicate check: match on property address + datetime + issue type
             lookup = {
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
-                'description': fields['description'],
+                'critical_issue_type': fields.get('critical_issue_type', ''),
             }
             inc_dt = fields.get('incident_datetime')
             fields['is_new'] = bool(inc_dt and inc_dt.date() >= cutoff)

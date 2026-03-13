@@ -107,6 +107,13 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 /* Badges */
 .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10px;font-weight:600;letter-spacing:.04em}
 .badge-critical{background:rgba(212,64,64,.08);color:var(--red);border:1px solid rgba(212,64,64,.15)}
+/* Critical toggle switch */
+.crit-toggle{position:relative;display:inline-block;width:36px;height:20px;cursor:pointer}
+.crit-toggle input{opacity:0;width:0;height:0}
+.crit-slider{position:absolute;top:0;left:0;right:0;bottom:0;background:#ccc;border-radius:20px;transition:.2s}
+.crit-slider:before{content:"";position:absolute;height:16px;width:16px;left:2px;bottom:2px;background:#fff;border-radius:50%;transition:.2s}
+.crit-toggle input:checked+.crit-slider{background:var(--red,#D44040)}
+.crit-toggle input:checked+.crit-slider:before{transform:translateX(16px)}
 .badge-pending{background:rgba(212,120,32,.08);color:var(--amber);border:1px solid rgba(212,120,32,.15)}
 .badge-resolved{background:rgba(34,145,90,.08);color:var(--green);border:1px solid rgba(34,145,90,.15)}
 .badge-days-high{background:rgba(212,64,64,.06);color:var(--red)}
@@ -212,6 +219,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
     </div>
   </div>
 
+  {% csrf_token %}
   <!-- Filter bar -->
   <form method="get" class="filter-bar" id="filterForm">
     <input type="hidden" name="view" value="{{ view_mode }}">
@@ -260,6 +268,10 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
       <label class="btn-apply" style="cursor:pointer;display:flex;align-items:center;gap:5px">
         <input type="checkbox" name="critical" value="1" {% if critical_only %}checked{% endif %} onchange="document.getElementById('filterForm').submit()" style="accent-color:var(--red);width:14px;height:14px">
         Critical Only
+      </label>
+      <label class="btn-apply" style="cursor:pointer;display:flex;align-items:center;gap:5px">
+        <input type="checkbox" name="ai_flagged" value="1" {% if ai_flagged %}checked{% endif %} onchange="document.getElementById('filterForm').submit()" style="accent-color:var(--teal,#1a9a8a);width:14px;height:14px">
+        AI Flagged
       </label>
       <a href="?view={{ view_mode }}" class="btn-reset">Reset</a>
     </div>
@@ -382,13 +394,24 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
                 </div>
                 <div class="drawer-meta-item">
                   <label>Critical</label>
-                  <span>
-                    {% if inc.is_critical_final %}
-                      <span class="badge badge-critical">Yes</span>
-                      {% if inc.is_critical_ai and inc.is_critical_user != "Yes" %}
-                        <span style="font-size:11px;color:var(--t3);margin-left:4px">(AI-detected)</span>
+                  <span style="display:flex;align-items:center;gap:8px;">
+                    <label class="crit-toggle" data-id="{{ inc.id }}">
+                      <input type="checkbox" {% if inc.is_critical_final %}checked{% endif %} onchange="toggleCritical(this, {{ inc.id }})">
+                      <span class="crit-slider"></span>
+                    </label>
+                    <span class="crit-label-{{ inc.id }}">
+                      {% if inc.is_critical_final %}
+                        <span class="badge badge-critical">Yes</span>
+                      {% else %}
+                        <span style="color:var(--t3)">No</span>
                       {% endif %}
-                    {% else %}No{% endif %}
+                    </span>
+                    {% if inc.is_critical_ai and inc.is_critical_user != "Yes" and inc.is_critical_override is None %}
+                      <span style="font-size:11px;color:var(--t3)">(AI-detected)</span>
+                    {% endif %}
+                    {% if inc.is_critical_override is not None %}
+                      <span style="font-size:11px;color:var(--teal)">(Override{% if inc.override_by %} by {{ inc.override_by }}{% endif %})</span>
+                    {% endif %}
                   </span>
                 </div>
                 {% if inc.ai_critical_reason %}
@@ -565,18 +588,60 @@ document.querySelectorAll('#incidentTable th').forEach(function(th, idx) {
   });
 });
 
+/* ── Toggle Critical Override ── */
+function toggleCritical(checkbox, incId){
+  var isCritical = checkbox.checked;
+  var csrfToken = document.querySelector('[name=csrfmiddlewaretoken]');
+  if(!csrfToken){
+    /* Grab from cookie */
+    var match = document.cookie.match(/csrftoken=([^;]+)/);
+    csrfToken = match ? match[1] : '';
+  } else {
+    csrfToken = csrfToken.value;
+  }
+  fetch('/critical-incidents/toggle-critical/', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json', 'X-CSRFToken': csrfToken},
+    body: JSON.stringify({id: incId, critical: isCritical})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(data){
+    if(data.ok){
+      /* Update the label next to the toggle */
+      var label = document.querySelector('.crit-label-' + incId);
+      if(label){
+        label.innerHTML = isCritical
+          ? '<span class="badge badge-critical">Yes</span>'
+          : '<span style="color:var(--t3)">No</span>';
+      }
+      /* Update the table row badge */
+      var row = document.querySelector('tr[data-id="' + incId + '"]');
+      if(row){
+        var critCell = row.querySelectorAll('td');
+        if(critCell.length > 6){
+          critCell[6].innerHTML = isCritical
+            ? '<span class="badge badge-critical">Critical</span>'
+            : '';
+        }
+      }
+    } else {
+      alert('Error: ' + (data.error || 'Unknown'));
+      checkbox.checked = !isCritical;
+    }
+  })
+  .catch(function(err){
+    alert('Error: ' + err.message);
+    checkbox.checked = !isCritical;
+  });
+}
+
 /* ── Generate Email for Current View ── */
 function generateCriticalEmail(){
-  /* Build query string: current page filters + format=draft */
+  /* Navigate to .eml endpoint — browser downloads, double-click opens in Outlook as draft */
   var params = new URLSearchParams(window.location.search);
   if (!params.has('view')) params.set('view', 'pending');
   params.set('format', 'draft');
-  fetch('/critical-incidents/email-report/?' + params.toString())
-    .then(function(r){ return r.json(); })
-    .then(function(data){
-      if(!data.ok) alert('Error: ' + (data.error || 'Could not open Outlook'));
-    })
-    .catch(function(err){ alert('Error: ' + err.message); });
+  window.location.href = '/critical-incidents/email-report/?' + params.toString();
 }
 </script>
 {% endblock %}
