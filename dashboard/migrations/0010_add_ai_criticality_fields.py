@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dashboard', '0008_add_is_new_to_criticalincident'),
+        ('dashboard', '0009_add_access_management_models'),
     ]
 
     operations = [
