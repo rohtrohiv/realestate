@@ -16339,7 +16339,7 @@ def demographics_analytics(request):
 		queryset = queryset.filter(lease_level_occupancy_status__icontains='Former')
 
 	# Calculate key metrics
-	total_residents = queryset.count()
+	total_residents = queryset.values('resident_member_id').distinct().count()
 	
 	# Age statistics (age is now IntegerField)
 	age_stats = queryset.filter(age__isnull=False, age__gt=0, age__lte=99).aggregate(
@@ -22402,7 +22402,50 @@ def critical_incidents(request):
 
     context = {}
 
+    # ── Auto-import: if Z: drive file is newer than last import, re-import ──
     upload_message = ''
+    _incident_file = _find_incident_file()
+    if _incident_file:
+        import os
+        from datetime import datetime as _dt
+        _file_mtime = os.path.getmtime(_incident_file)
+        # Track last imported file mtime in a stamp file to avoid re-importing
+        _stamp_file = os.path.join(INCIDENT_REPORT_DIR, '.last_import_stamp')
+        _last_stamp = 0
+        try:
+            if os.path.isfile(_stamp_file):
+                with open(_stamp_file, 'r') as _sf:
+                    _last_stamp = float(_sf.read().strip())
+        except (ValueError, OSError):
+            pass
+        if _file_mtime > _last_stamp:
+            # Write stamp FIRST to prevent other requests from also triggering import
+            try:
+                with open(_stamp_file, 'w') as _sf:
+                    _sf.write(str(_file_mtime))
+            except OSError:
+                pass
+            # Run import + AI assessment in a background thread so the page loads immediately
+            import threading
+            def _bg_import(_file, _stamp, _mtime):
+                try:
+                    import django
+                    django.db.connections.close_all()
+                    result = _import_incident_file(_file)
+                    if result.startswith('success:'):
+                        try:
+                            _assess_incident_criticality()
+                        except Exception:
+                            pass
+                except Exception:
+                    # If import fails, remove stamp so it retries next time
+                    try:
+                        os.remove(_stamp)
+                    except OSError:
+                        pass
+            t = threading.Thread(target=_bg_import, args=(_incident_file, _stamp_file, _file_mtime), daemon=True)
+            t.start()
+            upload_message = 'Import running in background...'
 
     # ── View toggle: all (default), pending, completed, new ──
     view_mode = request.GET.get('view', 'all')
@@ -22531,21 +22574,37 @@ def critical_incidents(request):
     # ── Last import info (use Z: drive file mod time if available) ──
     last_import = None
     report_date_range = ''
-    _incident_file = _find_incident_file()
     if _incident_file:
-        import os
-        from datetime import datetime as _dt
         _mtime = os.path.getmtime(_incident_file)
         last_import = timezone.make_aware(_dt.fromtimestamp(_mtime), timezone=__import__('zoneinfo').ZoneInfo('America/Chicago'))
-        # Read date range from row 5 of the Excel file
+        # Read cached date range (written during import), or read from Excel
+        _cache_file = os.path.join(INCIDENT_REPORT_DIR, '.date_range_cache')
         try:
-            import openpyxl as _opx
-            _wb = _opx.load_workbook(_incident_file, read_only=True, data_only=True)
-            _ws = _wb.worksheets[0]
-            _row5_val = _ws.cell(5, 1).value
-            _wb.close()
-            if _row5_val:
-                report_date_range = str(_row5_val).strip()
+            if os.path.isfile(_cache_file) and os.path.getmtime(_cache_file) >= _mtime:
+                with open(_cache_file, 'r') as _cf:
+                    report_date_range = _cf.read().strip()
+            else:
+                import openpyxl as _opx
+                _wb = _opx.load_workbook(_incident_file, read_only=True, data_only=True)
+                _ws = _wb.worksheets[0]
+                # Date range is in row 2 (merged cell with Portfolio/Property/Dates)
+                _row2_val = _ws.cell(2, 1).value
+                _wb.close()
+                if _row2_val:
+                    _row2_str = str(_row2_val)
+                    # Extract "Dates: From: MM/DD/YYYY ... - To: MM/DD/YYYY ..."
+                    import re as _re2
+                    _dates_match = _re2.search(
+                        r'From:\s*(\d{2}/\d{2}/\d{4})\s.*?To:\s*(\d{2}/\d{2}/\d{4})',
+                        _row2_str,
+                    )
+                    if _dates_match:
+                        report_date_range = f'{_dates_match.group(1)} - {_dates_match.group(2)}'
+                    else:
+                        _fallback = _re2.search(r'Dates:\s*(.+)', _row2_str)
+                        report_date_range = (_fallback.group(1) if _fallback else _row2_str).strip()
+                    with open(_cache_file, 'w') as _cf:
+                        _cf.write(report_date_range)
         except Exception:
             pass
     if not last_import:
@@ -22657,7 +22716,7 @@ def _import_incident_file(file_path):
                 fields.get('other_services', ''),
                 fields.get('resolution_details', ''),
             ]))
-            fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'
+            fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'  # updated after AI assessment
             fields['import_batch'] = batch_id
 
             # Duplicate check: match on property + datetime + description
@@ -22686,6 +22745,83 @@ def _import_incident_file(file_path):
 
     except Exception as e:
         return f'error:Import failed: {str(e)}'
+
+
+def _assess_incident_criticality():
+    """Use AI to assess criticality for incidents not yet evaluated."""
+    from .models import CriticalIncident
+    from django.conf import settings as _settings
+    import json as _json
+
+    api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return
+
+    # Get unassessed incidents
+    unassessed = list(
+        CriticalIncident.objects.filter(is_critical_ai__isnull=True)
+        .values_list('id', 'property_name', 'critical_issue_type', 'description',
+                     'combined_details', 'incident_status')
+    )
+    if not unassessed:
+        return
+
+    import anthropic
+    client = anthropic.Anthropic(api_key=api_key)
+
+    SYSTEM = (
+        'You are an apartment property management incident assessor. '
+        'Determine if each incident is CRITICAL infrastructure.\n\n'
+        'CRITICAL means:\n'
+        '- Life/safety risk: fire system failure, gas leak, structural collapse, sinkholes, flooding affecting habitability\n'
+        '- Major infrastructure failure: water main break, elevator outage, roof failure, gate malfunction causing injury\n'
+        '- Loss of essential services: no hot water/heat for residents, building-wide plumbing failure\n'
+        '- Active property damage: ongoing flooding, fire damage, sewage backup\n'
+        '- Regulatory/code violation: fire suppression down, pool health hazard\n\n'
+        'NOT CRITICAL:\n'
+        '- Theft, vehicle break-ins, vandalism (property crime)\n'
+        '- Noise complaints, resident disputes\n'
+        '- Cosmetic damage, individual appliance issues\n'
+        '- Identity fraud, lease violations\n'
+        '- Minor pest issues, duck/animal nuisance\n\n'
+        'Return ONLY a JSON array of objects: [{"id":123,"critical":true,"reason":"brief reason"},...]'
+    )
+
+    # Process in batches of 40
+    BATCH = 40
+    for i in range(0, len(unassessed), BATCH):
+        batch = unassessed[i:i + BATCH]
+        lines = []
+        for row in batch:
+            _id, prop, issue, desc, details, status = row
+            text = (desc or details or '')[:300]
+            lines.append(f'[{_id}] {prop} | {issue} | {text}')
+
+        try:
+            resp = client.messages.create(
+                model='claude-haiku-4-5-20251001',
+                max_tokens=4000,
+                system=SYSTEM,
+                messages=[{'role': 'user', 'content': '\n'.join(lines)}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith('```'):
+                raw = raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+            results = _json.loads(raw)
+
+            for item in results:
+                try:
+                    inc = CriticalIncident.objects.get(id=item['id'])
+                    inc.is_critical_ai = bool(item.get('critical', False))
+                    inc.ai_critical_reason = (item.get('reason', '') or '')[:200]
+                    # Update final: critical if EITHER user or AI says so
+                    user_says = inc.is_critical_user.strip().lower() == 'yes'
+                    inc.is_critical_final = user_says or inc.is_critical_ai
+                    inc.save(update_fields=['is_critical_ai', 'ai_critical_reason', 'is_critical_final'])
+                except CriticalIncident.DoesNotExist:
+                    pass
+        except Exception:
+            continue  # Skip failed batches, try next
 
 
 def _find_incident_file():
@@ -22724,20 +22860,51 @@ def critical_incidents_refresh(request):
 
 @login_required
 def critical_incident_email_report(request):
-    """Generate HTML email report for pending critical incidents.
+    """Generate email report for currently-viewed critical incidents.
 
-    Criteria: incident_status starts with 'Pending' AND is_resolved=False.
-    Critical flag: is_critical_final=True (column G = 'Yes' in Leonardo file).
+    Accepts the same query params as the main critical_incidents view:
+    view (all/pending/completed/new), state, property, rm, issue_type, critical, q.
     """
     from .models import CriticalIncident
     from django.db.models import Q
     from datetime import date
 
-    # All pending incidents (status starts with 'Pending', not resolved)
-    incidents = CriticalIncident.objects.filter(
-        is_resolved=False,
-        incident_status__istartswith='Pending',
-    ).order_by('property_name', '-incident_datetime')
+    # Base queryset — same filter logic as main view
+    view_mode = request.GET.get('view', 'pending')
+    qs = CriticalIncident.objects.all()
+    if view_mode == 'pending':
+        qs = qs.filter(is_resolved=False)
+    elif view_mode == 'completed':
+        qs = qs.filter(is_resolved=True)
+    elif view_mode == 'new':
+        qs = qs.filter(is_new=True)
+
+    state_filter = request.GET.get('state', '')
+    property_filter = request.GET.get('property', '')
+    rm_filter = request.GET.get('rm', '')
+    issue_filter = request.GET.get('issue_type', '')
+    critical_only = request.GET.get('critical', '') == '1'
+    search_q = request.GET.get('q', '').strip()
+
+    if state_filter:
+        qs = qs.filter(state=state_filter)
+    if property_filter:
+        qs = qs.filter(property_name=property_filter)
+    if rm_filter:
+        qs = qs.filter(portfolio=rm_filter)
+    if issue_filter:
+        qs = qs.filter(critical_issue_type=issue_filter)
+    if critical_only:
+        qs = qs.filter(is_critical_final=True)
+    if search_q:
+        qs = qs.filter(
+            Q(description__icontains=search_q) |
+            Q(property_name__icontains=search_q) |
+            Q(portfolio__icontains=search_q) |
+            Q(incident_status__icontains=search_q)
+        )
+
+    incidents = qs.order_by('property_name', '-incident_datetime')
 
     # Group by property
     properties = {}
@@ -22789,11 +22956,153 @@ def critical_incident_email_report(request):
     prop_list = sorted(properties.values(), key=lambda p: p['name'])
     total_incidents = sum(p['count'] for p in prop_list)
 
+    # Build a human-readable label for the current view
+    label_parts = []
+    if view_mode == 'pending':
+        label_parts.append('pending')
+    elif view_mode == 'completed':
+        label_parts.append('completed')
+    elif view_mode == 'new':
+        label_parts.append('new')
+    else:
+        label_parts.append('all')
+    if critical_only:
+        label_parts.append('critical')
+    if state_filter:
+        label_parts.append(state_filter)
+    if property_filter:
+        label_parts.append(property_filter)
+    view_label = ' '.join(label_parts)
+    report_date = date.today().strftime('%m/%d/%Y')
+
+    # If ?format=draft, create Outlook draft via COM and display it
+    if request.GET.get('format') == 'draft':
+        subject_label = view_label.title() if view_label else 'Pending Critical'
+        subject = f'{subject_label} Incidents Report - {report_date}'
+
+        # ── AI-summarize descriptions & still-needed in one batch call ──
+        summaries = {}
+        try:
+            import anthropic as _anthropic
+            from django.conf import settings as _settings
+            _api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+            if _api_key and prop_list:
+                # Build a numbered list of all incidents for the AI
+                lines = []
+                idx = 0
+                for prop in prop_list:
+                    for inc in prop['incidents']:
+                        desc = (inc['description'] or '').strip()
+                        still = (inc['still_needed'] or '').strip()
+                        lines.append(
+                            f'[{idx}] Property: {prop["name"]}\n'
+                            f'  Description: {desc}\n'
+                            f'  Still needed: {still}'
+                        )
+                        idx += 1
+
+                prompt = (
+                    'Summarize each incident below into exactly 2 parts:\n'
+                    '- "description": 1-2 sentence summary of what happened\n'
+                    '- "still_needed": 1 sentence summary of what is still needed\n\n'
+                    'Return ONLY a JSON array in order, like:\n'
+                    '[{"description":"...","still_needed":"..."},{"description":"...","still_needed":"..."}]\n\n'
+                    'Keep it professional and concise. Do not add any text outside the JSON array.\n\n'
+                    + '\n\n'.join(lines)
+                )
+                client = _anthropic.Anthropic(api_key=_api_key)
+                resp = client.messages.create(
+                    model='claude-sonnet-4-20250514',
+                    max_tokens=4000,
+                    messages=[{'role': 'user', 'content': prompt}],
+                )
+                import json as _json
+                raw = resp.content[0].text.strip()
+                # Extract JSON array even if wrapped in markdown code block
+                if raw.startswith('```'):
+                    raw = raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+                parsed = _json.loads(raw)
+                idx = 0
+                for prop in prop_list:
+                    for inc in prop['incidents']:
+                        if idx < len(parsed):
+                            summaries[id(inc)] = parsed[idx]
+                        idx += 1
+        except Exception:
+            pass  # Fall back to truncated text if AI fails
+
+        # Build HTML body
+        h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#1D1B18;">'
+        h += f'<p>Please see the attached critical infrastructure report for {view_label} incidents as of today.</p>'
+        h += '<ul style="list-style-type:disc;padding-left:20px;">'
+        for prop in prop_list:
+            h += f'<li style="margin-top:16px;margin-bottom:0;"><strong style="font-style:italic;">{prop["name"]}</strong>'
+            for inc in prop['incidents']:
+                h += '<ul style="list-style-type:circle;margin:2px 0 0 20px;">'
+                ai = summaries.get(id(inc))
+                if ai:
+                    desc = ai.get('description', inc['description'] or '')
+                    still = ai.get('still_needed', inc['still_needed'] or '')
+                else:
+                    desc = inc['description'] or ''
+                    if len(desc) > 300:
+                        desc = desc[:300] + '...'
+                    still = inc['still_needed'] or ''
+                    if len(still) > 250:
+                        still = still[:250] + '...'
+                h += f'<li>{desc}</li>'
+                h += f'<li>Still needed: {still}</li>'
+                h += '</ul>'
+            h += '</li>'
+        h += '</ul>'
+
+        # Summary table
+        all_inc = []
+        for prop in prop_list:
+            for inc in prop['incidents']:
+                all_inc.append({'prop': prop, 'inc': inc})
+        all_inc.sort(key=lambda x: x['inc']['days'])
+
+        h += '<table style="border-collapse:collapse;font-size:13px;margin-top:20px;">'
+        h += '<tr style="background:#1D4477;color:#fff;">'
+        h += '<th style="padding:6px 14px;text-align:left;white-space:nowrap;">Since Incident</th>'
+        h += '<th style="padding:6px 14px;text-align:left;">Property</th>'
+        h += '<th style="padding:6px 14px;text-align:left;">State</th>'
+        h += '<th style="padding:6px 14px;text-align:left;">Critical Issue Type</th>'
+        h += '<th style="padding:6px 14px;text-align:left;">Incident Status</th>'
+        h += '<th style="padding:6px 14px;text-align:left;">Portfolio</th>'
+        h += '</tr>'
+        for i, row in enumerate(all_inc):
+            bg = '#fff' if i % 2 == 0 else '#F5F5F5'
+            h += f'<tr style="background:{bg};">'
+            h += f'<td style="padding:4px 14px;text-align:right;font-weight:700;">{row["inc"]["days"]}</td>'
+            h += f'<td style="padding:4px 14px;font-weight:600;">{row["prop"]["name"]}</td>'
+            h += f'<td style="padding:4px 14px;">{row["prop"]["state"]}</td>'
+            h += f'<td style="padding:4px 14px;">{row["inc"]["issue_type"]}</td>'
+            h += f'<td style="padding:4px 14px;">{row["inc"]["status"]}</td>'
+            h += f'<td style="padding:4px 14px;">{row["inc"]["regional_manager"]}</td>'
+            h += '</tr>'
+        h += '</table></div>'
+
+        # Open draft in Outlook via COM automation
+        try:
+            import win32com.client
+            outlook = win32com.client.Dispatch('Outlook.Application')
+            mail = outlook.CreateItem(0)  # 0 = olMailItem
+            mail.To = 'Theresa.Morgan@olympusproperty.com'
+            mail.Subject = subject
+            mail.HTMLBody = f'<html><body>{h}</body></html>'
+            mail.Display()  # Opens the compose window
+            return JsonResponse({'ok': True})
+        except Exception as e:
+            return JsonResponse({'ok': False, 'error': str(e)}, status=500)
+
     return JsonResponse({
         'properties': prop_list,
         'total_properties': len(prop_list),
         'total_incidents': total_incidents,
-        'report_date': date.today().strftime('%m/%d/%Y'),
+        'report_date': report_date,
+        'view_label': view_label,
     })
 
 
