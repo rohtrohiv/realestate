@@ -63,4 +63,10 @@ urlpatterns = [
     path('verification/delinquency/', views.data_verification_delinquency_api, name='data_verification_delinquency'),
     path('verification/delinquency/months/', views.data_verification_delinquency_months_api, name='data_verification_delinquency_months'),
     path('critical-incidents/', views.critical_incidents, name='critical_incidents'),
+    # Developer Access Management
+    path('dev/access/', views.dev_access_page, name='dev_access_page'),
+    path('dev/access/api/', views.dev_access_api, name='dev_access_api'),
+    path('dev/access/upload-properties/', views.dev_access_upload_properties, name='dev_access_upload_properties'),
+    path('dev/access/export-csv/', views.dev_access_export_csv, name='dev_access_export_csv'),
+    path('dev/access/property-report/', views.dev_access_property_report, name='dev_access_property_report'),
 ]

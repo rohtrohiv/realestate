@@ -226,6 +226,121 @@ class UserRoles(models.Model):
 		db_table = '"web_ai"."user_roles"'
 
 
+# ---------------------------------------------------------------------------
+# Access Management Models (Phase 1 — SSO Access Management Proposal)
+# ---------------------------------------------------------------------------
+
+class PagePermission(models.Model):
+    """A controllable page/endpoint in the application."""
+    slug = models.SlugField(unique=True)          # e.g. 'financial-reporting'
+    name = models.CharField(max_length=200)       # e.g. 'Financial Reporting'
+    url_pattern = models.CharField(max_length=300) # e.g. '/financial-reporting/'
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class AccessRole(models.Model):
+    """A composable role that bundles a set of page permissions."""
+    name = models.CharField(max_length=100, unique=True)
+    pages = models.ManyToManyField(PagePermission, blank=True)
+    is_default = models.BooleanField(default=False)  # assigned to new users automatically
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class UserPropertyMapping(models.Model):
+    """Writable Django-managed table for user → property assignments.
+
+    This is the writable counterpart to the read-only web_ai.user_roles view.
+    _get_user_property_access() checks this table first, falling back to UserRoles.
+    """
+    email = models.CharField(max_length=255, db_index=True)
+    entity_id = models.IntegerField()                      # Onesite property number
+    property_name = models.CharField(max_length=255, blank=True, default='')
+    created_by = models.ForeignKey(
+        'auth.User', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='property_grants'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [('email', 'entity_id')]
+        ordering = ['email', 'entity_id']
+
+    def __str__(self):
+        return f'{self.email} → {self.entity_id}'
+
+
+class UserAccess(models.Model):
+    """Per-user access record: role + individual page overrides + property list."""
+    user = models.OneToOneField(
+        'auth.User', on_delete=models.CASCADE, related_name='access_record'
+    )
+    role = models.ForeignKey(
+        AccessRole, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='user_accesses'
+    )
+    extra_pages = models.ManyToManyField(
+        PagePermission, blank=True,
+        help_text='Individual page grants beyond the assigned role'
+    )
+    created_by = models.ForeignKey(
+        'auth.User', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='access_grants'
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['user__email']
+
+    def __str__(self):
+        return f'{self.user.email} ({self.role})'
+
+    def allowed_pages(self):
+        """Return combined set of page slugs from role + individual overrides."""
+        slugs = set()
+        if self.role_id:
+            slugs.update(self.role.pages.values_list('slug', flat=True))
+        slugs.update(self.extra_pages.values_list('slug', flat=True))
+        return slugs
+
+
+class AccessAuditLog(models.Model):
+    """Immutable log of every permission / property change."""
+    ACTION_CHOICES = [
+        ('role_assign', 'Role Assigned'),
+        ('role_remove', 'Role Removed'),
+        ('page_grant', 'Page Granted'),
+        ('page_revoke', 'Page Revoked'),
+        ('property_add', 'Property Added'),
+        ('property_remove', 'Property Removed'),
+    ]
+    actor = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, related_name='audit_actions'
+    )
+    target_user = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, related_name='audit_events'
+    )
+    action = models.CharField(max_length=30, choices=ACTION_CHOICES)
+    detail = models.TextField(blank=True, default='')
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f'{self.timestamp:%Y-%m-%d %H:%M} | {self.action} | {self.target_user}'
+
+
 class CardTransactions(models.Model):
 	"""Unmanaged model for web_ai.card_transactions materialized view."""
 	cardholder = models.TextField(blank=True, null=True)

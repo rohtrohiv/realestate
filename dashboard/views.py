@@ -81,7 +81,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     # ==============================
     # RLS TESTING OVERRIDE
     # ==============================
-    RLS_TESTING = False   # <-- set False in prod
+    RLS_TESTING = os.environ.get('RLS_TESTING', 'false').lower() == 'true'
 
     if RLS_TESTING:
         test_user = {
@@ -252,18 +252,36 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 		return [], []
 
 	number_set: Set[int] = set()
-	property_numbers_qs = (
-		UserRoles.objects
+
+	# Check writable UserPropertyMapping first (managed Django table)
+	from dashboard.models import UserPropertyMapping
+	writable_qs = (
+		UserPropertyMapping.objects
 		.filter(email__iexact=email)
 		.values_list('entity_id', flat=True)
 	)
-	for pn in property_numbers_qs:
+	for pn in writable_qs:
 		if pn is None:
 			continue
 		try:
 			number_set.add(int(pn))
 		except (TypeError, ValueError):
 			continue
+
+	# Fall back to read-only web_ai.user_roles view if writable table has no entries
+	if not number_set:
+		property_numbers_qs = (
+			UserRoles.objects
+			.filter(email__iexact=email)
+			.values_list('entity_id', flat=True)
+		)
+		for pn in property_numbers_qs:
+			if pn is None:
+				continue
+			try:
+				number_set.add(int(pn))
+			except (TypeError, ValueError):
+				continue
 
 	property_numbers = sorted(number_set)
 	if not property_numbers:
@@ -19132,6 +19150,7 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 	return JsonResponse({'reply': reply})
 
 
+@login_required
 def ai_chat(request):
 	"""Backend endpoint for the Olympus AI chat panel on the Overview page."""
 	if request.method != 'POST':
@@ -22202,3 +22221,363 @@ def _handle_incident_upload(request):
             os.unlink(tmp_path)
         except OSError:
             pass
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Developer Access Management  (/dev/access/)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _is_dev_admin(request):
+    """Return True if the user has spcorporate or spdeveloper group access."""
+    _resolve_sso_context(request)
+    group_set = {str(g).lower() for g in (getattr(request, 'sso_groups', []) or [])}
+    group_names = {str(v).lower() for v in (getattr(request, 'sso_group_names', {}) or {}).values()}
+    allowed = {'spcorporate', 'spdeveloper'}
+    return bool((group_set | group_names) & allowed) or request.user.is_superuser
+
+
+@login_required
+def dev_access_page(request):
+    """Developer Access Management admin page."""
+    from dashboard.models import (
+        PagePermission, AccessRole, UserAccess,
+        UserPropertyMapping, AccessAuditLog,
+    )
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+
+    if not _is_dev_admin(request):
+        return HttpResponseForbidden('Access denied. Requires spcorporate or spdeveloper role.')
+
+    # ── Handle POST actions ────────────────────────────────────────────
+    if request.method == 'POST':
+        action = request.POST.get('action', '')
+
+        if action == 'assign_role':
+            user_id = request.POST.get('user_id')
+            role_id = request.POST.get('role_id') or None
+            try:
+                target = User.objects.get(pk=user_id)
+                role = AccessRole.objects.get(pk=role_id) if role_id else None
+                ua, _ = UserAccess.objects.get_or_create(
+                    user=target,
+                    defaults={'created_by': request.user},
+                )
+                old_role = ua.role
+                ua.role = role
+                ua.save()
+                AccessAuditLog.objects.create(
+                    actor=request.user,
+                    target_user=target,
+                    action='role_assign' if role else 'role_remove',
+                    detail=f'{getattr(old_role, "name", "None")} → {getattr(role, "name", "None")}',
+                )
+            except (User.DoesNotExist, AccessRole.DoesNotExist):
+                pass
+
+        elif action == 'add_property':
+            user_email = request.POST.get('email', '').strip().lower()
+            entity_id = request.POST.get('entity_id', '').strip()
+            prop_name = request.POST.get('property_name', '').strip()
+            if user_email and entity_id:
+                try:
+                    target = User.objects.filter(email__iexact=user_email).first()
+                    mapping, created = UserPropertyMapping.objects.get_or_create(
+                        email=user_email,
+                        entity_id=int(entity_id),
+                        defaults={'property_name': prop_name, 'created_by': request.user},
+                    )
+                    if target and created:
+                        AccessAuditLog.objects.create(
+                            actor=request.user, target_user=target,
+                            action='property_add',
+                            detail=f'entity_id={entity_id} ({prop_name})',
+                        )
+                except (ValueError, Exception):
+                    pass
+
+        elif action == 'remove_property':
+            mapping_id = request.POST.get('mapping_id')
+            try:
+                mapping = UserPropertyMapping.objects.get(pk=mapping_id)
+                target = User.objects.filter(email__iexact=mapping.email).first()
+                detail = f'entity_id={mapping.entity_id} ({mapping.property_name})'
+                mapping.delete()
+                if target:
+                    AccessAuditLog.objects.create(
+                        actor=request.user, target_user=target,
+                        action='property_remove', detail=detail,
+                    )
+            except UserPropertyMapping.DoesNotExist:
+                pass
+
+        elif action == 'create_role':
+            role_name = request.POST.get('role_name', '').strip()
+            if role_name:
+                AccessRole.objects.get_or_create(name=role_name)
+
+        return redirect('dev_access_page')
+
+    # ── Build context ──────────────────────────────────────────────────
+    users = User.objects.all().order_by('email').prefetch_related(
+        'access_record', 'access_record__role'
+    )
+    user_rows = []
+    for u in users:
+        ua = getattr(u, 'access_record', None)
+        prop_count = UserPropertyMapping.objects.filter(email__iexact=u.email).count()
+        user_rows.append({
+            'user': u,
+            'role': ua.role if ua else None,
+            'prop_count': prop_count,
+            'last_login': u.last_login,
+        })
+
+    roles = AccessRole.objects.prefetch_related('pages').all()
+    pages = PagePermission.objects.filter(is_active=True)
+    audit_log = AccessAuditLog.objects.select_related(
+        'actor', 'target_user'
+    ).order_by('-timestamp')[:50]
+
+    # Selected user detail (from ?user_id= query param)
+    selected_user = None
+    selected_ua = None
+    selected_props = []
+    user_id = request.GET.get('user_id')
+    if user_id:
+        try:
+            selected_user = User.objects.get(pk=user_id)
+            selected_ua = getattr(selected_user, 'access_record', None)
+            selected_props = UserPropertyMapping.objects.filter(
+                email__iexact=selected_user.email
+            ).order_by('entity_id')
+        except User.DoesNotExist:
+            pass
+
+    return render(request, 'dashboard/dev_access.html', {
+        'user_rows': user_rows,
+        'roles': roles,
+        'pages': pages,
+        'audit_log': audit_log,
+        'selected_user': selected_user,
+        'selected_ua': selected_ua,
+        'selected_props': selected_props,
+    })
+
+
+@login_required
+def dev_access_api(request):
+    """JSON API for dev access management — used by the admin page."""
+    from dashboard.models import PagePermission, AccessRole, UserAccess, UserPropertyMapping
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+
+    if not _is_dev_admin(request):
+        return JsonResponse({'error': 'Access denied'}, status=403)
+
+    resource = request.GET.get('resource', '')
+
+    if resource == 'users':
+        users = User.objects.all().order_by('email')
+        rows = []
+        for u in users:
+            ua = getattr(u, 'access_record', None)
+            prop_count = UserPropertyMapping.objects.filter(email__iexact=u.email).count()
+            rows.append({
+                'id': u.pk,
+                'email': u.email,
+                'name': u.get_full_name() or u.username,
+                'role': ua.role.name if ua and ua.role else None,
+                'prop_count': prop_count,
+                'last_login': u.last_login.isoformat() if u.last_login else None,
+            })
+        return JsonResponse({'users': rows})
+
+    if resource == 'roles':
+        roles = list(AccessRole.objects.values('id', 'name', 'is_default'))
+        return JsonResponse({'roles': roles})
+
+    if resource == 'properties':
+        email = request.GET.get('email', '').strip()
+        if not email:
+            return JsonResponse({'error': 'email required'}, status=400)
+        props = list(UserPropertyMapping.objects.filter(
+            email__iexact=email
+        ).values('id', 'entity_id', 'property_name', 'created_at'))
+        return JsonResponse({'properties': props})
+
+    return JsonResponse({'error': 'unknown resource'}, status=400)
+
+
+# ── Phase 2: Bulk Property Upload ─────────────────────────────────────────────
+
+@login_required
+def dev_access_upload_properties(request):
+    """
+    POST: Accept an Excel or CSV file with columns (email, entity_id, property_name).
+    Creates UserPropertyMapping records in bulk and returns a JSON summary.
+    """
+    from dashboard.models import UserPropertyMapping, AccessAuditLog
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+
+    if not _is_dev_admin(request):
+        return JsonResponse({'error': 'Access denied'}, status=403)
+
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+
+    uploaded = request.FILES.get('file')
+    if not uploaded:
+        return JsonResponse({'error': 'No file provided'}, status=400)
+
+    fname = uploaded.name.lower()
+    rows = []
+
+    try:
+        if fname.endswith('.csv'):
+            import csv, io
+            text = uploaded.read().decode('utf-8-sig')
+            reader = csv.DictReader(io.StringIO(text))
+            for r in reader:
+                rows.append(r)
+        elif fname.endswith(('.xlsx', '.xls')):
+            import openpyxl
+            wb = openpyxl.load_workbook(uploaded, read_only=True, data_only=True)
+            ws = wb.active
+            headers = None
+            for row in ws.iter_rows(values_only=True):
+                if headers is None:
+                    headers = [str(c).strip().lower() if c else '' for c in row]
+                    continue
+                if not any(row):
+                    continue
+                rows.append(dict(zip(headers, row)))
+            wb.close()
+        else:
+            return JsonResponse({'error': 'Unsupported file type. Use .csv or .xlsx'}, status=400)
+    except Exception as exc:
+        return JsonResponse({'error': f'File parse error: {exc}'}, status=400)
+
+    created_count = 0
+    skipped_count = 0
+    error_rows = []
+
+    for i, row in enumerate(rows, start=2):  # row 1 is header
+        email = str(row.get('email') or '').strip().lower()
+        raw_eid = row.get('entity_id') or row.get('entityid') or row.get('entity id') or ''
+        prop_name = str(row.get('property_name') or row.get('propertyname') or '').strip()
+
+        if not email:
+            error_rows.append({'row': i, 'reason': 'Missing email'})
+            continue
+        try:
+            entity_id = int(float(str(raw_eid).replace(',', '')))
+        except (ValueError, TypeError):
+            error_rows.append({'row': i, 'reason': f'Invalid entity_id: {raw_eid!r}'})
+            continue
+
+        _, created = UserPropertyMapping.objects.get_or_create(
+            email=email,
+            entity_id=entity_id,
+            defaults={'property_name': prop_name, 'created_by': request.user},
+        )
+        if created:
+            created_count += 1
+            target = User.objects.filter(email__iexact=email).first()
+            if target:
+                AccessAuditLog.objects.create(
+                    actor=request.user, target_user=target,
+                    action='property_add',
+                    detail=f'bulk upload — entity_id={entity_id} ({prop_name})',
+                )
+        else:
+            skipped_count += 1
+
+    return JsonResponse({
+        'created': created_count,
+        'skipped': skipped_count,
+        'errors': error_rows,
+    })
+
+
+# ── Phase 4: CSV Export ────────────────────────────────────────────────────────
+
+@login_required
+def dev_access_export_csv(request):
+    """
+    GET: Download all users with roles and property counts as a CSV.
+    """
+    from dashboard.models import UserAccess, UserPropertyMapping
+    from django.contrib.auth import get_user_model
+    import csv
+    User = get_user_model()
+
+    if not _is_dev_admin(request):
+        return HttpResponseForbidden('Access denied')
+
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="user_access_export.csv"'
+
+    writer = csv.writer(response)
+    writer.writerow(['email', 'first_name', 'last_name', 'role', 'property_count', 'last_login'])
+
+    users = User.objects.all().order_by('email').prefetch_related('access_record', 'access_record__role')
+    for u in users:
+        ua = getattr(u, 'access_record', None)
+        role_name = ua.role.name if ua and ua.role else ''
+        prop_count = UserPropertyMapping.objects.filter(email__iexact=u.email).count()
+        writer.writerow([
+            u.email or u.username,
+            u.first_name,
+            u.last_name,
+            role_name,
+            prop_count,
+            u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '',
+        ])
+
+    return response
+
+
+# ── Phase 4: Property Access Report ───────────────────────────────────────────
+
+@login_required
+def dev_access_property_report(request):
+    """
+    GET: JSON list of all UserPropertyMapping rows, grouped by entity_id.
+    Useful for auditing which users have access to each property.
+    """
+    from dashboard.models import UserPropertyMapping
+
+    if not _is_dev_admin(request):
+        return JsonResponse({'error': 'Access denied'}, status=403)
+
+    rows = list(
+        UserPropertyMapping.objects
+        .values('entity_id', 'property_name', 'email', 'created_at')
+        .order_by('entity_id', 'email')
+    )
+
+    # Group by entity_id
+    from collections import defaultdict
+    by_prop = defaultdict(list)
+    prop_name_map = {}
+    for r in rows:
+        eid = r['entity_id']
+        prop_name_map[eid] = r['property_name'] or ''
+        by_prop[eid].append({
+            'email': r['email'],
+            'created_at': r['created_at'].isoformat() if r['created_at'] else '',
+        })
+
+    result = [
+        {
+            'entity_id': eid,
+            'property_name': prop_name_map[eid],
+            'users': users,
+            'user_count': len(users),
+        }
+        for eid, users in sorted(by_prop.items())
+    ]
+
+    return JsonResponse({'properties': result})

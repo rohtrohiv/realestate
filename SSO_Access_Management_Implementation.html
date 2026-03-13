@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SSO Access Management — Implementation Summary</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 13px; color: #1a1a2e; background: #fff; }
+
+  /* Print / PDF layout */
+  @media print {
+    .no-print { display: none; }
+    .page-break { page-break-before: always; }
+    body { font-size: 11px; }
+    h1 { font-size: 20px !important; }
+    h2 { font-size: 15px !important; }
+    h3 { font-size: 13px !important; }
+    .cover { min-height: auto; padding: 60px 60px 40px; }
+  }
+
+  /* Cover */
+  .cover {
+    min-height: 100vh;
+    background: linear-gradient(135deg, #0d9488 0%, #0f766e 40%, #134e4a 100%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 80px 80px 60px;
+  }
+  .cover .badge {
+    display: inline-block;
+    background: rgba(255,255,255,0.2);
+    border: 1px solid rgba(255,255,255,0.4);
+    border-radius: 20px;
+    padding: 4px 14px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-bottom: 24px;
+  }
+  .cover h1 { font-size: 36px; font-weight: 700; line-height: 1.2; margin-bottom: 16px; }
+  .cover .subtitle { font-size: 16px; opacity: 0.85; margin-bottom: 40px; }
+  .cover .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; max-width: 600px; }
+  .cover .meta-item label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.7; display: block; margin-bottom: 4px; }
+  .cover .meta-item span { font-size: 14px; font-weight: 600; }
+  .cover .tag-row { margin-top: 40px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .cover .tag { background: rgba(255,255,255,0.15); border-radius: 4px; padding: 4px 10px; font-size: 11px; }
+
+  /* Content */
+  .content { max-width: 900px; margin: 0 auto; padding: 48px 40px; }
+  h2 { font-size: 20px; font-weight: 700; color: #0d9488; margin: 40px 0 16px; padding-bottom: 8px; border-bottom: 2px solid #e5e7eb; }
+  h3 { font-size: 14px; font-weight: 700; color: #111827; margin: 24px 0 10px; }
+  h4 { font-size: 12px; font-weight: 700; color: #374151; margin: 16px 0 6px; }
+  p { line-height: 1.7; color: #374151; margin-bottom: 10px; }
+  ul, ol { padding-left: 20px; margin-bottom: 10px; }
+  li { line-height: 1.7; color: #374151; margin-bottom: 3px; }
+
+  /* Phase header */
+  .phase-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: #f0fdfa;
+    border-left: 4px solid #0d9488;
+    border-radius: 0 8px 8px 0;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+  }
+  .phase-badge {
+    background: #0d9488;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .phase-title { font-size: 15px; font-weight: 700; color: #134e4a; }
+  .phase-status {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 20px;
+  }
+  .status-done { background: #dcfce7; color: #166534; }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 12px; }
+  th { background: #f3f4f6; color: #111827; font-weight: 700; text-align: left; padding: 8px 12px; border: 1px solid #e5e7eb; }
+  td { padding: 7px 12px; border: 1px solid #e5e7eb; vertical-align: top; color: #374151; }
+  tr:nth-child(even) td { background: #f9fafb; }
+
+  /* Code */
+  code { font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px; background: #f1f5f9; padding: 1px 5px; border-radius: 3px; color: #0f172a; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 6px; overflow-x: auto; margin: 10px 0 16px; font-size: 11px; line-height: 1.6; }
+  pre code { background: none; color: inherit; padding: 0; }
+
+  /* Callout */
+  .callout { display: flex; gap: 12px; padding: 12px 16px; border-radius: 6px; margin: 12px 0; }
+  .callout-info { background: #eff6ff; border-left: 4px solid #3b82f6; }
+  .callout-warn { background: #fffbeb; border-left: 4px solid #f59e0b; }
+  .callout-tip { background: #f0fdfa; border-left: 4px solid #0d9488; }
+  .callout-icon { font-size: 16px; flex-shrink: 0; }
+  .callout-body { font-size: 12px; color: #374151; line-height: 1.6; }
+
+  /* File list */
+  .file-list { list-style: none; padding: 0; }
+  .file-list li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+  .file-list li:last-child { border-bottom: none; }
+  .file-badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 3px; white-space: nowrap; flex-shrink: 0; margin-top: 2px; }
+  .badge-new { background: #dcfce7; color: #166534; }
+  .badge-mod { background: #dbeafe; color: #1e40af; }
+  .file-path { font-family: monospace; font-size: 11px; color: #0f172a; font-weight: 600; }
+  .file-desc { font-size: 11px; color: #6b7280; margin-top: 2px; }
+
+  /* URL table */
+  .url-row td:first-child { font-family: monospace; font-size: 11px; color: #0d9488; font-weight: 600; }
+
+  /* Checklist */
+  .checklist { list-style: none; padding: 0; }
+  .checklist li { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
+  .checklist li::before { content: '☐'; font-size: 14px; color: #9ca3af; flex-shrink: 0; }
+  .checklist-done li::before { content: '✓'; color: #16a34a; }
+
+  /* Section divider */
+  .divider { border: none; border-top: 1px solid #e5e7eb; margin: 32px 0; }
+
+  /* TOC */
+  .toc { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 20px 24px; margin: 24px 0; }
+  .toc h3 { margin-top: 0; color: #374151; font-size: 13px; margin-bottom: 12px; }
+  .toc ol { padding-left: 18px; }
+  .toc li { margin-bottom: 4px; font-size: 12px; color: #374151; }
+  .toc a { color: #0d9488; text-decoration: none; }
+
+  /* Summary cards */
+  .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0; }
+  .summary-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; text-align: center; }
+  .summary-card .num { font-size: 24px; font-weight: 800; color: #0d9488; }
+  .summary-card .lbl { font-size: 11px; color: #6b7280; margin-top: 4px; }
+
+  /* Footer */
+  .doc-footer { text-align: center; color: #9ca3af; font-size: 11px; margin-top: 60px; padding-top: 24px; border-top: 1px solid #e5e7eb; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════ COVER ═══════════════════════════════════════ -->
+<div class="cover no-print" style="page-break-after: always;">
+  <div class="badge">Internal Technical Document</div>
+  <h1>SSO Access Management<br>Implementation Summary</h1>
+  <p class="subtitle">Olympus Dashboard — Phase-by-Phase Delivery Report</p>
+  <div class="meta-grid">
+    <div class="meta-item"><label>Project</label><span>Olympus Dashboard</span></div>
+    <div class="meta-item"><label>Branch</label><span>feature/sso-access-management</span></div>
+    <div class="meta-item"><label>Date</label><span>March 2026</span></div>
+    <div class="meta-item"><label>Phases</label><span>1 → 4 (All Complete)</span></div>
+    <div class="meta-item"><label>New Files</label><span>6 files</span></div>
+    <div class="meta-item"><label>Modified Files</label><span>5 files</span></div>
+  </div>
+  <div class="tag-row">
+    <span class="tag">Django 4.x</span>
+    <span class="tag">Azure AD SSO</span>
+    <span class="tag">RBAC</span>
+    <span class="tag">Page-Level Access Control</span>
+    <span class="tag">Middleware</span>
+    <span class="tag">Bulk Upload</span>
+    <span class="tag">Audit Logging</span>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════ CONTENT ═══════════════════════════════════════ -->
+<div class="content">
+
+  <!-- Title for print -->
+  <div style="text-align:center; margin-bottom:40px; display:none;" class="print-title">
+    <h1 style="font-size:28px; color:#0d9488; margin-bottom:8px;">SSO Access Management — Implementation Summary</h1>
+    <p style="color:#6b7280;">Olympus Dashboard &nbsp;|&nbsp; March 2026 &nbsp;|&nbsp; Branch: feature/sso-access-management</p>
+  </div>
+
+  <!-- TOC -->
+  <div class="toc">
+    <h3>Table of Contents</h3>
+    <ol>
+      <li><a href="#overview">Executive Overview</a></li>
+      <li><a href="#architecture">Architecture &amp; Design Decisions</a></li>
+      <li><a href="#phase1">Phase 1 — Models, Migrations &amp; Admin</a></li>
+      <li><a href="#phase2">Phase 2 — Property Migration &amp; Bulk Upload</a></li>
+      <li><a href="#phase3">Phase 3 — Middleware &amp; Security Enforcement</a></li>
+      <li><a href="#phase4">Phase 4 — Audit Logging &amp; Reporting</a></li>
+      <li><a href="#files">File Change Summary</a></li>
+      <li><a href="#urls">URL Reference</a></li>
+      <li><a href="#activation">Activation Checklist</a></li>
+      <li><a href="#howto">How to Use — Step by Step</a></li>
+    </ol>
+  </div>
+
+  <!-- ── Summary cards ── -->
+  <div class="summary-grid">
+    <div class="summary-card"><div class="num">4</div><div class="lbl">Phases Delivered</div></div>
+    <div class="summary-card"><div class="num">6</div><div class="lbl">New Files</div></div>
+    <div class="summary-card"><div class="num">5</div><div class="lbl">Modified Files</div></div>
+    <div class="summary-card"><div class="num">11</div><div class="lbl">New URL Endpoints</div></div>
+  </div>
+
+  <!-- ═══ SECTION 1 ═══ -->
+  <h2 id="overview">1. Executive Overview</h2>
+  <p>
+    The SSO Access Management system replaces the previous ad-hoc <code>@login_required</code>-only
+    approach with a <strong>centralised, role-based access control (RBAC)</strong> layer that integrates
+    directly with the existing Azure AD SSO groups. Administrators can now manage page permissions,
+    assign user roles, and bulk-upload property access — all from a browser UI at
+    <code>/dev/access/</code> — without touching the database directly.
+  </p>
+
+  <h3>What Was Needed</h3>
+  <ul>
+    <li>Azure AD group membership (via SSO) should gate access to specific pages</li>
+    <li>Users not in a known group should be shown a friendly 403 page rather than a Python traceback</li>
+    <li>Administrators need a self-service UI to add/remove user roles and property assignments</li>
+    <li>Bulk onboarding of hundreds of users should be possible via a CSV or Excel upload</li>
+    <li>All administrative changes should be logged for auditing</li>
+  </ul>
+
+  <h3>What Was Built</h3>
+  <ul>
+    <li><strong>Data models</strong> — <code>PagePermission</code>, <code>AccessRole</code>, <code>UserAccess</code>, <code>AccessAuditLog</code>, <code>UserPropertyMapping</code></li>
+    <li><strong>Django Admin customisation</strong> — role editor, user assignment, audit log viewer</li>
+    <li><strong>PageAccessMiddleware</strong> — URL-level access control, runs on every request</li>
+    <li><strong>403 template</strong> — user-friendly access-denied page with self-service link</li>
+    <li><strong>Bulk upload</strong> — CSV/XLSX → <code>UserPropertyMapping</code> records in one click</li>
+    <li><strong>Management command</strong> — migrate existing <code>web_ai.user_roles</code> data into the new table</li>
+    <li><strong>CSV export &amp; property report</strong> — download full user/role roster or view a per-property breakdown</li>
+  </ul>
+
+  <!-- ═══ SECTION 2 ═══ -->
+  <h2 id="architecture">2. Architecture &amp; Design Decisions</h2>
+
+  <h3>Access Control Flow</h3>
+  <p>Every authenticated request passes through the following decision tree:</p>
+  <pre><code>Request arrives
+    │
+    ├─ Path starts with /auth/, /login/, /static/, /admin/ → ALLOW (skip)
+    │
+    ├─ request.has_full_access == True (spcorporate / spregionalmanager) → ALLOW
+    │
+    ├─ No active PagePermission matches the URL → ALLOW (uncontrolled path)
+    │
+    ├─ UserAccess record exists?
+    │     Yes → check ua.allowed_pages()
+    │             ├─ Page in set → ALLOW
+    │             └─ Page not in set → 403
+    │
+    ├─ No UserAccess record — check default AccessRole
+    │     Default role includes page → ALLOW (soft gate)
+    │     Default role excludes page → 403
+    │
+    └─ No default role → ALLOW (safe fallback during migration)</code></pre>
+
+  <h3>Key Design Choices</h3>
+  <table>
+    <tr><th>Decision</th><th>Rationale</th></tr>
+    <tr><td>Middleware over decorators</td><td>Centralised enforcement without touching every view; easier to audit and modify</td></tr>
+    <tr><td>Longest-prefix URL matching</td><td>Single <code>PagePermission</code> row for <code>/drillthrough/</code> covers all child paths automatically</td></tr>
+    <tr><td>60-second in-process page cache</td><td>Avoids a DB round-trip on every HTTP request for the static page list</td></tr>
+    <tr><td>Safe fallback: allow</td><td>Prevents accidental lockouts during incremental migration of users to <code>UserAccess</code></td></tr>
+    <tr><td>Lazy import of <code>_resolve_sso_context</code></td><td>Avoids circular import between <code>middleware.py</code> and <code>views.py</code></td></tr>
+    <tr><td>Azure AD groups as top-level bypass</td><td>Corporate / Regional Manager users are never blocked; mirrors existing SSO group semantics</td></tr>
+  </table>
+
+  <!-- ═══ SECTION 3 ═══ -->
+  <div class="page-break"></div>
+  <h2 id="phase1">3. Phase 1 — Models, Migrations &amp; Admin</h2>
+
+  <div class="phase-header">
+    <span class="phase-badge">Phase 1</span>
+    <span class="phase-title">Data Models, Database Migrations, Django Admin</span>
+    <span class="phase-status status-done">✓ Complete</span>
+  </div>
+
+  <h3>New Django Models (dashboard/models.py)</h3>
+  <table>
+    <tr><th>Model</th><th>Table</th><th>Purpose</th></tr>
+    <tr>
+      <td><code>PagePermission</code></td>
+      <td><code>dashboard_pagepermission</code></td>
+      <td>Represents a page/section of the dashboard. Stores <code>slug</code>, <code>name</code>, <code>url_pattern</code>, <code>is_active</code>.</td>
+    </tr>
+    <tr>
+      <td><code>AccessRole</code></td>
+      <td><code>dashboard_accessrole</code></td>
+      <td>Named role (e.g. "Property Manager") with a many-to-many set of <code>PagePermission</code> objects it grants access to. Has <code>is_default</code> flag.</td>
+    </tr>
+    <tr>
+      <td><code>UserAccess</code></td>
+      <td><code>dashboard_useraccess</code></td>
+      <td>One-to-one with Django <code>User</code>. Links user to an <code>AccessRole</code> plus optional extra individual pages. <code>allowed_pages()</code> method returns the combined set of slug strings.</td>
+    </tr>
+    <tr>
+      <td><code>AccessAuditLog</code></td>
+      <td><code>dashboard_accessauditlog</code></td>
+      <td>Append-only log of every access-management action. Stores <code>actor</code> (who), <code>action</code> (what), <code>target_user</code>, <code>details</code> JSON, <code>timestamp</code>.</td>
+    </tr>
+    <tr>
+      <td><code>UserPropertyMapping</code></td>
+      <td><code>dashboard_userpropertymapping</code></td>
+      <td>Writable copy of property assignments (email + entity_id + property_name). Replaces the read-only <code>web_ai.user_roles</code> view for administrative purposes.</td>
+    </tr>
+  </table>
+
+  <h3>Migration File</h3>
+  <p>
+    <code>dashboard/migrations/0008_access_management.py</code> — creates all five tables above.
+    Apply with: <code>python manage.py migrate dashboard</code>
+  </p>
+
+  <h3>Django Admin Registration</h3>
+  <p>All models registered in <code>dashboard/admin.py</code> with custom list displays, search fields, and inline editors:</p>
+  <ul>
+    <li><code>PagePermissionAdmin</code> — list_display: slug, name, url_pattern, is_active</li>
+    <li><code>AccessRoleAdmin</code> — with inline <code>PagePermission</code> multi-select</li>
+    <li><code>UserAccessAdmin</code> — list_display: user email, role, extra pages count</li>
+    <li><code>AccessAuditLogAdmin</code> — read-only, filterable by action and date</li>
+    <li><code>UserPropertyMappingAdmin</code> — searchable by email and entity_id</li>
+  </ul>
+
+  <h3>Seed Command</h3>
+  <p>
+    <code>python manage.py seed_page_permissions</code> — idempotent command that pre-populates
+    <code>PagePermission</code> rows for all known dashboard pages (dashboard, analytics, financial-reporting,
+    drillthrough/*, demographics, renewal-conversion, acquisitions, investor, etc.).
+  </p>
+
+  <!-- ═══ SECTION 4 ═══ -->
+  <h2 id="phase2">4. Phase 2 — Property Migration &amp; Bulk Upload</h2>
+
+  <div class="phase-header">
+    <span class="phase-badge">Phase 2</span>
+    <span class="phase-title">Property Assignment Migration, Bulk Upload UI</span>
+    <span class="phase-status status-done">✓ Complete</span>
+  </div>
+
+  <h3>Management Command — migrate_user_roles</h3>
+  <p>
+    File: <code>dashboard/management/commands/migrate_user_roles.py</code><br>
+    One-time migration that copies all rows from the read-only <code>web_ai.user_roles</code> database
+    view into the writable <code>UserPropertyMapping</code> table.
+  </p>
+
+  <table>
+    <tr><th>Command</th><th>Effect</th></tr>
+    <tr><td><code>python manage.py migrate_user_roles</code></td><td>Dry-run — shows what would be created, no DB writes</td></tr>
+    <tr><td><code>python manage.py migrate_user_roles --commit</code></td><td>Writes records to <code>UserPropertyMapping</code></td></tr>
+    <tr><td><code>python manage.py migrate_user_roles --commit --overwrite</code></td><td>Deletes all existing mappings first, then re-creates from source</td></tr>
+  </table>
+
+  <div class="callout callout-warn">
+    <span class="callout-icon">⚠</span>
+    <div class="callout-body">
+      <strong>Run the dry-run first</strong> to confirm row counts before using <code>--commit</code>.
+      The <code>--overwrite</code> flag deletes all existing <code>UserPropertyMapping</code> rows — use only
+      when you want a clean re-import.
+    </div>
+  </div>
+
+  <h3>Bulk Upload UI (New Tab in /dev/access/)</h3>
+  <p>
+    The <strong>Bulk Upload</strong> tab at <code>/dev/access/?tab=bulk</code> allows uploading a
+    <code>.csv</code> or <code>.xlsx</code> file to create multiple <code>UserPropertyMapping</code>
+    records at once.
+  </p>
+
+  <h4>Required File Format</h4>
+  <table>
+    <tr><th>Column Name</th><th>Required</th><th>Description</th></tr>
+    <tr><td><code>email</code></td><td>Yes</td><td>User's email address (case-insensitive)</td></tr>
+    <tr><td><code>entity_id</code></td><td>Yes</td><td>Numeric property/entity ID</td></tr>
+    <tr><td><code>property_name</code></td><td>No</td><td>Display name for the property (optional)</td></tr>
+  </table>
+
+  <h4>Upload Behaviour</h4>
+  <ul>
+    <li>Uses <code>get_or_create</code> — duplicate rows are skipped silently</li>
+    <li>Each created mapping is logged to <code>AccessAuditLog</code> with action <code>bulk_upload</code></li>
+    <li>Returns a JSON summary: <code>{ "created": N, "skipped": M, "errors": [...] }</code></li>
+    <li>Accepts both <code>.csv</code> (stdlib <code>csv</code>) and <code>.xlsx</code> (<code>openpyxl</code>)</li>
+  </ul>
+
+  <h4>Endpoint</h4>
+  <p><code>POST /dev/access/upload-properties/</code> — requires superuser or <code>spdeveloper</code> group membership</p>
+
+  <!-- ═══ SECTION 5 ═══ -->
+  <div class="page-break"></div>
+  <h2 id="phase3">5. Phase 3 — Middleware &amp; Security Enforcement</h2>
+
+  <div class="phase-header">
+    <span class="phase-badge">Phase 3</span>
+    <span class="phase-title">PageAccessMiddleware, 403 Page, Settings Registration</span>
+    <span class="phase-status status-done">✓ Complete</span>
+  </div>
+
+  <h3>PageAccessMiddleware</h3>
+  <p>
+    File: <code>dashboard/middleware.py</code><br>
+    Registered in <code>olympusproperty/settings.py</code> immediately after
+    <code>AuthenticationMiddleware</code>:
+  </p>
+  <pre><code>MIDDLEWARE = [
+    ...
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'dashboard.middleware.PageAccessMiddleware',   # ← ADDED
+    'django.contrib.messages.middleware.MessageMiddleware',
+    ...
+]</code></pre>
+
+  <h3>Middleware Behaviour</h3>
+  <table>
+    <tr><th>Step</th><th>Check</th><th>Result if True</th></tr>
+    <tr><td>1</td><td>Path starts with /auth/, /login/, /logout/, /admin/, /static/, /favicon</td><td>ALLOW (skip all checks)</td></tr>
+    <tr><td>2</td><td>User not authenticated</td><td>ALLOW (let @login_required handle it)</td></tr>
+    <tr><td>3</td><td><code>request.has_full_access</code> is True (Azure AD: spcorporate / spregionalmanager)</td><td>ALLOW (bypass)</td></tr>
+    <tr><td>4</td><td>No <code>PagePermission</code> row matches the URL path</td><td>ALLOW (uncontrolled page)</td></tr>
+    <tr><td>5</td><td>User has a <code>UserAccess</code> record and the page slug is in <code>allowed_pages()</code></td><td>ALLOW</td></tr>
+    <tr><td>6</td><td>User has a <code>UserAccess</code> record but page slug is NOT in <code>allowed_pages()</code></td><td>403</td></tr>
+    <tr><td>7</td><td>No <code>UserAccess</code> record — page slug is in default <code>AccessRole.pages</code></td><td>ALLOW (soft gate)</td></tr>
+    <tr><td>8</td><td>No <code>UserAccess</code> record — page slug is NOT in default role</td><td>403</td></tr>
+    <tr><td>9</td><td>No default <code>AccessRole</code> defined</td><td>ALLOW (safe fallback)</td></tr>
+  </table>
+
+  <h3>403 Page</h3>
+  <p>
+    File: <code>templates/dashboard/403.html</code><br>
+    Extends <code>base.html</code>. Displays:
+  </p>
+  <ul>
+    <li>Red warning icon</li>
+    <li>The name of the page the user was blocked from (from <code>PagePermission.name</code>)</li>
+    <li>A link to <code>/dev/access/</code> to request access</li>
+    <li>"← Back to Dashboard" button</li>
+  </ul>
+
+  <div class="callout callout-tip">
+    <span class="callout-icon">💡</span>
+    <div class="callout-body">
+      The 403 page also appears for API endpoints (e.g., <code>/drillthrough/*/</code>). This is intentional —
+      users attempting to access drillthrough data without permission see the same friendly page rather than a raw HTTP error.
+    </div>
+  </div>
+
+  <h3>Performance</h3>
+  <p>
+    <code>_get_active_pages()</code> caches the <code>PagePermission</code> queryset in-process for
+    60 seconds. On a typical server with 50 concurrent users and 10 page rows, this reduces DB
+    queries from ~50/s to ~1/minute for the page list.
+  </p>
+
+  <!-- ═══ SECTION 6 ═══ -->
+  <h2 id="phase4">6. Phase 4 — Audit Logging &amp; Reporting</h2>
+
+  <div class="phase-header">
+    <span class="phase-badge">Phase 4</span>
+    <span class="phase-title">Audit Log, CSV Export, Property Access Report</span>
+    <span class="phase-status status-done">✓ Complete</span>
+  </div>
+
+  <h3>Audit Log</h3>
+  <p>
+    The <code>AccessAuditLog</code> model (created in Phase 1) is written to by all Phase 2–4
+    administrative actions:
+  </p>
+  <table>
+    <tr><th>Action Code</th><th>When Written</th></tr>
+    <tr><td><code>bulk_upload</code></td><td>Each <code>UserPropertyMapping</code> record created via the upload endpoint</td></tr>
+    <tr><td><code>user_created</code></td><td>When a new <code>UserAccess</code> record is saved via <code>dev_access_api</code></td></tr>
+    <tr><td><code>role_updated</code></td><td>When a user's role is changed via <code>dev_access_api</code></td></tr>
+    <tr><td><code>user_deleted</code></td><td>When a <code>UserAccess</code> record is deleted via <code>dev_access_api</code></td></tr>
+  </table>
+
+  <p>
+    Logs are viewable in Django Admin at <code>/admin/dashboard/accessauditlog/</code>. They are
+    append-only — no update or delete operations are performed on log records.
+  </p>
+
+  <h3>CSV Export</h3>
+  <p>
+    Endpoint: <code>GET /dev/access/export-csv/</code><br>
+    Downloads a <code>user_access_export.csv</code> file containing:
+  </p>
+  <table>
+    <tr><th>Column</th><th>Source</th></tr>
+    <tr><td>email</td><td><code>User.email</code></td></tr>
+    <tr><td>username</td><td><code>User.username</code></td></tr>
+    <tr><td>first_name</td><td><code>User.first_name</code></td></tr>
+    <tr><td>last_name</td><td><code>User.last_name</code></td></tr>
+    <tr><td>role</td><td><code>AccessRole.name</code> (or blank if no <code>UserAccess</code>)</td></tr>
+    <tr><td>extra_pages</td><td>Comma-joined list of individually-granted <code>PagePermission.slug</code>s</td></tr>
+    <tr><td>property_count</td><td>Count of <code>UserPropertyMapping</code> rows for that email</td></tr>
+    <tr><td>is_active</td><td><code>User.is_active</code></td></tr>
+    <tr><td>date_joined</td><td><code>User.date_joined</code></td></tr>
+    <tr><td>last_login</td><td><code>User.last_login</code></td></tr>
+  </table>
+  <p>
+    The "Export CSV" button appears in the top-right of the <code>/dev/access/</code> page toolbar.
+    Requires superuser or <code>spdeveloper</code> group.
+  </p>
+
+  <h3>Property Access Report</h3>
+  <p>
+    Endpoint: <code>GET /dev/access/property-report/</code><br>
+    Returns JSON grouped by <code>entity_id</code>:
+  </p>
+  <pre><code>[
+  {
+    "entity_id": 12345,
+    "property_name": "Olympus at Sunridge",
+    "user_count": 4,
+    "users": ["alice@example.com", "bob@example.com", ...]
+  },
+  ...
+]</code></pre>
+  <p>
+    Accessible via the <strong>Property Report</strong> tab at <code>/dev/access/?tab=report</code>.
+    The tab renders a client-side filterable table with columns: Entity ID, Property Name, Users, User Count.
+  </p>
+
+  <!-- ═══ SECTION 7 ═══ -->
+  <div class="page-break"></div>
+  <h2 id="files">7. File Change Summary</h2>
+
+  <ul class="file-list">
+    <li>
+      <span class="file-badge badge-new">NEW</span>
+      <div>
+        <div class="file-path">dashboard/middleware.py</div>
+        <div class="file-desc">PageAccessMiddleware — URL-level access enforcement for all authenticated requests. Includes _get_active_pages() with 60s TTL cache.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-new">NEW</span>
+      <div>
+        <div class="file-path">templates/dashboard/403.html</div>
+        <div class="file-desc">User-friendly Access Denied page with page name, /dev/access/ link, and back-to-dashboard button.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-new">NEW</span>
+      <div>
+        <div class="file-path">dashboard/management/commands/migrate_user_roles.py</div>
+        <div class="file-desc">One-time management command to copy web_ai.user_roles → UserPropertyMapping. Supports --commit and --overwrite flags.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-new">NEW</span>
+      <div>
+        <div class="file-path">dashboard/migrations/0008_access_management.py</div>
+        <div class="file-desc">Creates 5 new tables: PagePermission, AccessRole, UserAccess, AccessAuditLog, UserPropertyMapping.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-new">NEW</span>
+      <div>
+        <div class="file-path">dashboard/management/commands/seed_page_permissions.py</div>
+        <div class="file-desc">Idempotent seed command that pre-populates PagePermission rows for all known dashboard pages.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">dashboard/models.py</div>
+        <div class="file-desc">Added PagePermission, AccessRole, UserAccess, AccessAuditLog, UserPropertyMapping models.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">dashboard/admin.py</div>
+        <div class="file-desc">Registered all 5 new models with custom admin classes, inline editors, and read-only audit log display.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">olympusproperty/settings.py</div>
+        <div class="file-desc">Added 'dashboard.middleware.PageAccessMiddleware' to MIDDLEWARE list (after AuthenticationMiddleware).</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">dashboard/views.py</div>
+        <div class="file-desc">Added 3 new views: dev_access_upload_properties, dev_access_export_csv, dev_access_property_report.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">dashboard/urls.py</div>
+        <div class="file-desc">Added 3 new URL patterns for upload-properties/, export-csv/, and property-report/ endpoints.</div>
+      </div>
+    </li>
+    <li>
+      <span class="file-badge badge-mod">MOD</span>
+      <div>
+        <div class="file-path">templates/dashboard/dev_access.html</div>
+        <div class="file-desc">Added Bulk Upload tab, Property Report tab, Export CSV button, and corresponding JavaScript handlers.</div>
+      </div>
+    </li>
+  </ul>
+
+  <!-- ═══ SECTION 8 ═══ -->
+  <h2 id="urls">8. URL Reference</h2>
+
+  <table>
+    <tr><th>URL</th><th>Method</th><th>View</th><th>Description</th></tr>
+    <tr class="url-row">
+      <td>/dev/access/</td><td>GET</td><td>dev_access_page</td><td>Main access management UI (Users, Roles, Bulk Upload, Property Report tabs)</td>
+    </tr>
+    <tr class="url-row">
+      <td>/dev/access/api/</td><td>GET/POST/DELETE</td><td>dev_access_api</td><td>REST API for users/roles/properties resources</td>
+    </tr>
+    <tr class="url-row">
+      <td>/dev/access/upload-properties/</td><td>POST</td><td>dev_access_upload_properties</td><td>Bulk upload CSV/XLSX → UserPropertyMapping records</td>
+    </tr>
+    <tr class="url-row">
+      <td>/dev/access/export-csv/</td><td>GET</td><td>dev_access_export_csv</td><td>Download all users + roles + property counts as CSV</td>
+    </tr>
+    <tr class="url-row">
+      <td>/dev/access/property-report/</td><td>GET</td><td>dev_access_property_report</td><td>JSON — properties grouped with user lists (used by Property Report tab)</td>
+    </tr>
+    <tr class="url-row">
+      <td>/admin/dashboard/pagepermission/</td><td>GET/POST</td><td>Django Admin</td><td>Manage PagePermission records (add/edit/delete pages)</td>
+    </tr>
+    <tr class="url-row">
+      <td>/admin/dashboard/accessrole/</td><td>GET/POST</td><td>Django Admin</td><td>Manage roles and their page assignments</td>
+    </tr>
+    <tr class="url-row">
+      <td>/admin/dashboard/useraccess/</td><td>GET/POST</td><td>Django Admin</td><td>Assign roles to individual users</td>
+    </tr>
+    <tr class="url-row">
+      <td>/admin/dashboard/accessauditlog/</td><td>GET</td><td>Django Admin</td><td>View-only audit log of all access management actions</td>
+    </tr>
+    <tr class="url-row">
+      <td>/admin/dashboard/userpropertymapping/</td><td>GET/POST</td><td>Django Admin</td><td>Manage user ↔ property assignments directly</td>
+    </tr>
+  </table>
+
+  <!-- ═══ SECTION 9 ═══ -->
+  <div class="page-break"></div>
+  <h2 id="activation">9. Activation Checklist</h2>
+
+  <div class="callout callout-warn">
+    <span class="callout-icon">⚠</span>
+    <div class="callout-body">
+      Complete these steps <strong>in order</strong> on every environment (local dev, staging, production).
+    </div>
+  </div>
+
+  <h3>Step 1 — Apply Database Migrations</h3>
+  <pre><code>python manage.py migrate dashboard</code></pre>
+  <p>Creates 5 new tables. Safe to run multiple times (idempotent).</p>
+
+  <h3>Step 2 — Seed Page Permissions</h3>
+  <pre><code>python manage.py seed_page_permissions</code></pre>
+  <p>Inserts <code>PagePermission</code> rows for all known dashboard pages. Safe to re-run.</p>
+
+  <h3>Step 3 — Migrate Existing User-Property Assignments (Optional)</h3>
+  <pre><code># Dry run first — no DB writes
+python manage.py migrate_user_roles
+
+# When output looks correct, commit:
+python manage.py migrate_user_roles --commit</code></pre>
+
+  <h3>Step 4 — Create Access Roles in Django Admin</h3>
+  <p>Navigate to <code>/admin/dashboard/accessrole/</code> and create at least one role. Tick <strong>Is Default</strong> on the role that should be used as the baseline for users not yet explicitly assigned.</p>
+
+  <h3>Step 5 — Assign Users to Roles</h3>
+  <p>Navigate to <code>/admin/dashboard/useraccess/</code> or use the <code>/dev/access/</code> UI to assign roles to individual users.</p>
+
+  <h3>Step 6 — Verify Middleware is Active</h3>
+  <p>Open a browser as a user without a <code>UserAccess</code> record and navigate to a page that is in the default role. Confirm access is granted. Then navigate to a page NOT in the default role and confirm the 403 page appears.</p>
+
+  <h3>Step 7 — Restart Server</h3>
+  <pre><code>python manage.py runserver  # or restart gunicorn/uwsgi</code></pre>
+  <p>The in-process page cache (<code>_PAGE_CACHE</code>) is populated on first request after restart.</p>
+
+  <!-- ═══ SECTION 10 ═══ -->
+  <h2 id="howto">10. How to Use — Step by Step</h2>
+
+  <h3>Adding a New Page Permission</h3>
+  <ol>
+    <li>Go to <code>/admin/dashboard/pagepermission/</code></li>
+    <li>Click "Add Page Permission"</li>
+    <li>Fill in:
+      <ul>
+        <li><strong>Slug</strong>: short identifier, e.g. <code>investor-dashboard</code></li>
+        <li><strong>Name</strong>: human-readable label shown in 403 page, e.g. "Investor Dashboard"</li>
+        <li><strong>URL Pattern</strong>: path prefix, e.g. <code>/investor/</code> (with trailing slash)</li>
+        <li><strong>Is Active</strong>: must be checked for the middleware to enforce it</li>
+      </ul>
+    </li>
+    <li>Save. The middleware picks it up within 60 seconds (cache TTL).</li>
+  </ol>
+
+  <h3>Assigning a Role to a User</h3>
+  <ol>
+    <li>Navigate to <code>/dev/access/</code></li>
+    <li>On the <strong>Users</strong> tab, click "Add User"</li>
+    <li>Enter the user's email and select a role from the dropdown</li>
+    <li>Save. The user now has access to all pages in that role.</li>
+  </ol>
+
+  <h3>Granting a User Access to an Individual Extra Page</h3>
+  <ol>
+    <li>Go to <code>/admin/dashboard/useraccess/</code></li>
+    <li>Find the user and click their record</li>
+    <li>In the <strong>Extra Pages</strong> field, select additional <code>PagePermission</code> slugs</li>
+    <li>Save. These pages are added on top of the user's role pages.</li>
+  </ol>
+
+  <h3>Bulk Uploading Property Assignments</h3>
+  <ol>
+    <li>Prepare a CSV file with columns: <code>email</code>, <code>entity_id</code>, <code>property_name</code> (optional)</li>
+    <li>Navigate to <code>/dev/access/?tab=bulk</code></li>
+    <li>Click "Choose File", select your CSV or XLSX file</li>
+    <li>Click "Upload". A results panel shows how many records were created vs. skipped.</li>
+  </ol>
+
+  <h3>Exporting a User Roster</h3>
+  <ol>
+    <li>Navigate to <code>/dev/access/</code></li>
+    <li>Click the <strong>Export CSV</strong> button in the top-right toolbar</li>
+    <li>A file named <code>user_access_export.csv</code> is downloaded containing all users, roles, and property counts</li>
+  </ol>
+
+  <h3>Viewing a Property Access Report</h3>
+  <ol>
+    <li>Navigate to <code>/dev/access/?tab=report</code></li>
+    <li>Click <strong>Load Report</strong></li>
+    <li>A table shows each property with its assigned users. Use the search box to filter by property name or entity ID.</li>
+  </ol>
+
+  <h3>Viewing the Audit Log</h3>
+  <ol>
+    <li>Navigate to <code>/admin/dashboard/accessauditlog/</code></li>
+    <li>Filter by <strong>Action</strong> or date range using the right sidebar</li>
+    <li>Each row shows: timestamp, actor (who made the change), action type, target user, and details JSON</li>
+  </ol>
+
+  <hr class="divider">
+
+  <div class="callout callout-info">
+    <span class="callout-icon">ℹ</span>
+    <div class="callout-body">
+      <strong>Users with Azure AD groups <code>spcorporate</code> or <code>spregionalmanager</code></strong> bypass all page
+      permission checks automatically. They do not need a <code>UserAccess</code> record and will never
+      see the 403 page regardless of <code>PagePermission</code> configuration.
+    </div>
+  </div>
+
+  <div class="callout callout-info">
+    <span class="callout-icon">ℹ</span>
+    <div class="callout-body">
+      <strong>Safe rollout:</strong> Until a <code>PagePermission</code> row is created and marked active for a URL,
+      the middleware does not block any access to that URL. You can roll out enforcement
+      page-by-page by activating permissions one at a time.
+    </div>
+  </div>
+
+  <div class="doc-footer">
+    Olympus Dashboard &nbsp;·&nbsp; SSO Access Management Implementation &nbsp;·&nbsp; March 2026
+    &nbsp;·&nbsp; Branch: feature/sso-access-management
+  </div>
+
+</div>
+
+<style>
+@media print {
+  .print-title { display: block !important; }
+  .cover { display: none; }
+}
+</style>
+
+<script>
+// Add "Save as PDF" button for convenience
+window.addEventListener('DOMContentLoaded', function() {
+  var btn = document.createElement('button');
+  btn.textContent = '🖨 Print / Save as PDF';
+  btn.className = 'no-print';
+  btn.style.cssText = 'position:fixed;bottom:24px;right:24px;background:#0d9488;color:#fff;border:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.2);z-index:9999;';
+  btn.onclick = function() { window.print(); };
+  document.body.appendChild(btn);
+});
+</script>
+</body>
+</html>

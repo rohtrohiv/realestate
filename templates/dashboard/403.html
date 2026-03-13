@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Access Denied{% endblock %}
+
+{% block content %}
+<div style="max-width:520px;margin:80px auto;text-align:center;padding:40px 24px;">
+  <div style="width:72px;height:72px;background:#fee2e2;border-radius:50%;
+              display:flex;align-items:center;justify-content:center;margin:0 auto 24px;">
+    <svg width="36" height="36" fill="none" viewBox="0 0 24 24" stroke="#dc2626" stroke-width="2">
+      <path stroke-linecap="round" stroke-linejoin="round"
+            d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+    </svg>
+  </div>
+  <h1 style="font-size:1.5rem;font-weight:700;color:#111827;margin:0 0 8px;">Access Denied</h1>
+  {% if page_name %}
+  <p style="color:#6b7280;margin:0 0 6px;font-size:.95rem;">
+    You do not have permission to access <strong>{{ page_name }}</strong>.
+  </p>
+  {% else %}
+  <p style="color:#6b7280;margin:0 0 6px;font-size:.95rem;">
+    You do not have permission to access this page.
+  </p>
+  {% endif %}
+  <p style="color:#9ca3af;font-size:.8rem;margin:0 0 32px;">
+    If you believe this is an error, contact your administrator or visit
+    <a href="/dev/access/" style="color:#0d9488;">Developer Access Management</a>
+    to request access.
+  </p>
+  <a href="/" style="display:inline-block;background:#0d9488;color:#fff;
+                     padding:10px 24px;border-radius:6px;font-size:.875rem;
+                     font-weight:500;text-decoration:none;">
+    ← Back to Dashboard
+  </a>
+</div>
+{% endblock %}

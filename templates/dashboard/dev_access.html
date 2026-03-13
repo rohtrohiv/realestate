@@ -1,0 +1,517 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Developer Access Management{% endblock %}
+
+{% block extra_head %}
+<style>
+  .dev-access-wrap { max-width: 1400px; margin: 0 auto; padding: 24px; }
+  .dev-header { margin-bottom: 24px; }
+  .dev-header h1 { font-size: 1.6rem; font-weight: 700; margin: 0 0 4px; }
+  .dev-header p  { color: #6b7280; margin: 0; font-size: .875rem; }
+
+  /* Tabs */
+  .tab-bar { display: flex; gap: 4px; border-bottom: 2px solid #e5e7eb; margin-bottom: 24px; }
+  .tab-btn {
+    padding: 8px 18px; border: none; background: none; cursor: pointer;
+    font-size: .875rem; font-weight: 500; color: #6b7280;
+    border-bottom: 2px solid transparent; margin-bottom: -2px;
+  }
+  .tab-btn.active { color: #0d9488; border-bottom-color: #0d9488; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  /* Tables */
+  .data-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  .data-table th { background: #f9fafb; text-align: left; padding: 10px 12px;
+                   font-weight: 600; color: #374151; border-bottom: 1px solid #e5e7eb; }
+  .data-table td { padding: 10px 12px; border-bottom: 1px solid #f3f4f6; vertical-align: middle; }
+  .data-table tr:hover td { background: #f9fafb; }
+
+  /* Badges */
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px;
+           font-size: .75rem; font-weight: 600; }
+  .badge-green  { background: #d1fae5; color: #065f46; }
+  .badge-blue   { background: #dbeafe; color: #1e40af; }
+  .badge-gray   { background: #f3f4f6; color: #6b7280; }
+  .badge-orange { background: #fed7aa; color: #9a3412; }
+
+  /* Cards */
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
+          padding: 20px; margin-bottom: 20px; }
+  .card h3 { font-size: 1rem; font-weight: 600; margin: 0 0 16px; }
+
+  /* Forms */
+  .form-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
+  .form-group { display: flex; flex-direction: column; gap: 4px; }
+  .form-group label { font-size: .75rem; font-weight: 500; color: #6b7280; }
+  .form-group input, .form-group select {
+    border: 1px solid #d1d5db; border-radius: 6px; padding: 7px 10px;
+    font-size: .875rem; min-width: 160px;
+  }
+  .btn { padding: 8px 16px; border-radius: 6px; border: none; cursor: pointer;
+         font-size: .875rem; font-weight: 500; }
+  .btn-primary { background: #0d9488; color: #fff; }
+  .btn-primary:hover { background: #0f766e; }
+  .btn-danger  { background: #fee2e2; color: #991b1b; }
+  .btn-danger:hover { background: #fecaca; }
+  .btn-sm { padding: 4px 10px; font-size: .75rem; }
+
+  /* Detail panel */
+  .detail-panel { background: #f0fdf4; border: 1px solid #a7f3d0;
+                  border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+  .detail-panel h3 { color: #065f46; margin: 0 0 12px; font-size: 1rem; }
+
+  /* Audit log */
+  .audit-action { font-size: .75rem; }
+  .audit-detail { color: #6b7280; font-size: .75rem; }
+
+  /* Search */
+  .search-box { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;
+                font-size: .875rem; width: 260px; margin-bottom: 16px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="dev-access-wrap">
+  <div class="dev-header">
+    <h1>Developer Access Management</h1>
+    <p>Manage user roles, page permissions, and property assignments without Azure AD changes.</p>
+  </div>
+
+  <!-- ── Tabs ───────────────────────────────────── -->
+  <div class="tab-bar" style="justify-content:space-between;align-items:center;">
+    <div style="display:flex;gap:4px;">
+      <button class="tab-btn active" onclick="showTab('users')">Users</button>
+      <button class="tab-btn" onclick="showTab('roles')">Roles</button>
+      <button class="tab-btn" onclick="showTab('bulk')">Bulk Upload</button>
+      <button class="tab-btn" onclick="showTab('report')">Property Report</button>
+      <button class="tab-btn" onclick="showTab('audit')">Audit Log</button>
+    </div>
+    <a href="{% url 'dev_access_export_csv' %}" class="btn btn-primary btn-sm"
+       style="margin-bottom:-2px;">&#11015; Export CSV</a>
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       TAB 1: Users
+  ══════════════════════════════════════════════ -->
+  <div id="tab-users" class="tab-pane active">
+
+    {% if selected_user %}
+    <!-- User Detail Panel -->
+    <div class="detail-panel">
+      <h3>{{ selected_user.get_full_name|default:selected_user.email }}
+          <span class="badge badge-blue">{{ selected_user.email }}</span></h3>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+        <!-- Role assignment -->
+        <div>
+          <p style="font-size:.875rem;font-weight:600;margin:0 0 8px;">Assign Role</p>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="assign_role">
+            <input type="hidden" name="user_id" value="{{ selected_user.pk }}">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Role</label>
+                <select name="role_id">
+                  <option value="">— No role —</option>
+                  {% for role in roles %}
+                  <option value="{{ role.pk }}"
+                    {% if selected_ua and selected_ua.role_id == role.pk %}selected{% endif %}>
+                    {{ role.name }}
+                  </option>
+                  {% endfor %}
+                </select>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Add property -->
+        <div>
+          <p style="font-size:.875rem;font-weight:600;margin:0 0 8px;">Add Property Access</p>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add_property">
+            <input type="hidden" name="email" value="{{ selected_user.email }}">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Entity ID</label>
+                <input type="number" name="entity_id" placeholder="12345" style="width:100px">
+              </div>
+              <div class="form-group">
+                <label>Property Name</label>
+                <input type="text" name="property_name" placeholder="Olympus Midtown">
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Property list -->
+      {% if selected_props %}
+      <p style="font-size:.875rem;font-weight:600;margin:16px 0 8px;">
+        Assigned Properties ({{ selected_props|length }})
+      </p>
+      <table class="data-table">
+        <thead>
+          <tr><th>Entity ID</th><th>Property Name</th><th>Added</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for p in selected_props %}
+          <tr>
+            <td>{{ p.entity_id }}</td>
+            <td>{{ p.property_name|default:"—" }}</td>
+            <td>{{ p.created_at|date:"M d, Y" }}</td>
+            <td>
+              <form method="post" style="display:inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="remove_property">
+                <input type="hidden" name="mapping_id" value="{{ p.pk }}">
+                <button type="submit" class="btn btn-danger btn-sm"
+                  onclick="return confirm('Remove this property?')">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#6b7280;font-size:.875rem;margin-top:12px;">
+        No properties assigned via UserPropertyMapping.
+        Properties may still come from the read-only <code>web_ai.user_roles</code> view.
+      </p>
+      {% endif %}
+
+      <a href="?#" style="font-size:.875rem;color:#6b7280;display:block;margin-top:12px;">
+        ← Back to user list
+      </a>
+    </div>
+    {% endif %}
+
+    <!-- User table -->
+    <div class="card">
+      <h3>All Users ({{ user_rows|length }})</h3>
+      <input type="text" class="search-box" placeholder="Search by email or name…"
+             onkeyup="filterTable('userTable', this.value)">
+      <table class="data-table" id="userTable">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Name</th>
+            <th>Role</th>
+            <th>Properties</th>
+            <th>Last Login</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in user_rows %}
+          <tr>
+            <td>{{ row.user.email|default:row.user.username }}</td>
+            <td>{{ row.user.get_full_name|default:"—" }}</td>
+            <td>
+              {% if row.role %}
+                <span class="badge badge-green">{{ row.role.name }}</span>
+              {% else %}
+                <span class="badge badge-gray">No role</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if row.prop_count %}
+                <span class="badge badge-blue">{{ row.prop_count }} props</span>
+              {% else %}
+                <span class="badge badge-gray">DB view</span>
+              {% endif %}
+            </td>
+            <td>{{ row.last_login|date:"M d, Y"|default:"Never" }}</td>
+            <td>
+              <a href="?user_id={{ row.user.pk }}#tab-users"
+                 class="btn btn-primary btn-sm">Edit</a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" style="color:#6b7280;text-align:center;">No users found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       TAB 2: Roles
+  ══════════════════════════════════════════════ -->
+  <div id="tab-roles" class="tab-pane">
+    <div class="card">
+      <h3>Create Role</h3>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_role">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Role Name</label>
+            <input type="text" name="role_name" placeholder="e.g. Corporate">
+          </div>
+          <button type="submit" class="btn btn-primary">Create</button>
+        </div>
+      </form>
+    </div>
+
+    {% for role in roles %}
+    <div class="card">
+      <h3>{{ role.name }}
+        {% if role.is_default %}
+          <span class="badge badge-orange">Default</span>
+        {% endif %}
+      </h3>
+      <p style="font-size:.875rem;color:#6b7280;">
+        {{ role.pages.count }} page permission{{ role.pages.count|pluralize }}
+        &nbsp;·&nbsp; {{ role.user_accesses.count }} user{{ role.user_accesses.count|pluralize }}
+      </p>
+      {% if role.pages.all %}
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        {% for page in role.pages.all %}
+        <span class="badge badge-blue">{{ page.name }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="color:#6b7280;font-size:.875rem;">No page permissions assigned yet.
+        Seed page permissions via the management command first.</p>
+      {% endif %}
+    </div>
+    {% empty %}
+    <div class="card">
+      <p style="color:#6b7280;">No roles created yet. Create a role above, or run the seed command:
+        <code>python manage.py seed_page_permissions</code>
+      </p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       TAB 3: Bulk Property Upload
+  ══════════════════════════════════════════════ -->
+  <div id="tab-bulk" class="tab-pane">
+    <div class="card">
+      <h3>Bulk Property Upload</h3>
+      <p style="font-size:.875rem;color:#6b7280;margin:0 0 16px;">
+        Upload a <strong>CSV or Excel (.xlsx)</strong> file with columns:
+        <code>email</code>, <code>entity_id</code>, <code>property_name</code> (optional).
+        Existing mappings are skipped (no duplicates created).
+      </p>
+      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:16px;margin-bottom:16px;">
+        <p style="margin:0;font-size:.8rem;color:#6b7280;font-weight:600;">Expected format:</p>
+        <code style="font-size:.8rem;display:block;margin-top:6px;color:#374151;">
+          email, entity_id, property_name<br>
+          user@example.com, 12345, Olympus Midtown<br>
+          user2@example.com, 67890, Olympus Heights
+        </code>
+      </div>
+      <div id="bulkUploadForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Select File (.csv or .xlsx)</label>
+            <input type="file" id="bulkFile" accept=".csv,.xlsx,.xls"
+                   style="border:1px solid #d1d5db;border-radius:6px;padding:6px 10px;font-size:.875rem;">
+          </div>
+          <button type="button" class="btn btn-primary" onclick="uploadBulkProperties()">Upload</button>
+        </div>
+        <div id="bulkResult" style="display:none;margin-top:12px;"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Migrate from UserRoles View</h3>
+      <p style="font-size:.875rem;color:#6b7280;margin:0 0 12px;">
+        Run the management command to copy existing <code>web_ai.user_roles</code> entries
+        into the writable <code>UserPropertyMapping</code> table.
+      </p>
+      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:12px;">
+        <code style="font-size:.8rem;color:#374151;">
+          # Dry-run (shows what would be created):<br>
+          python manage.py migrate_user_roles<br><br>
+          # Write to DB:<br>
+          python manage.py migrate_user_roles --commit
+        </code>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       TAB 4: Property Access Report
+  ══════════════════════════════════════════════ -->
+  <div id="tab-report" class="tab-pane">
+    <div class="card">
+      <h3>Property Access Report</h3>
+      <p style="font-size:.875rem;color:#6b7280;margin:0 0 16px;">
+        Shows all properties with their assigned users (from <code>UserPropertyMapping</code>).
+        Click "Load Report" to fetch the latest data.
+      </p>
+      <button class="btn btn-primary btn-sm" onclick="loadPropertyReport()">Load Report</button>
+      <input type="text" class="search-box" id="reportSearch" placeholder="Filter by property or email…"
+             onkeyup="filterReportTable(this.value)" style="display:none;margin-left:12px;">
+      <div id="reportContainer" style="margin-top:16px;"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       TAB 5: Audit Log
+  ══════════════════════════════════════════════ -->
+  <div id="tab-audit" class="tab-pane">
+    <div class="card">
+      <h3>Recent Changes (last 50)</h3>
+      <table class="data-table">
+        <thead>
+          <tr><th>Time</th><th>Actor</th><th>Target User</th><th>Action</th><th>Detail</th></tr>
+        </thead>
+        <tbody>
+          {% for entry in audit_log %}
+          <tr>
+            <td style="white-space:nowrap">{{ entry.timestamp|date:"M d, Y H:i" }}</td>
+            <td>{{ entry.actor.email|default:"—" }}</td>
+            <td>{{ entry.target_user.email|default:"—" }}</td>
+            <td>
+              <span class="badge
+                {% if 'add' in entry.action or 'assign' in entry.action or 'grant' in entry.action %}badge-green
+                {% else %}badge-orange{% endif %}">
+                {{ entry.get_action_display }}
+              </span>
+            </td>
+            <td class="audit-detail">{{ entry.detail|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" style="color:#6b7280;text-align:center;">
+            No audit entries yet. Changes made via this page will appear here.
+          </td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function showTab(name) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  event.target.classList.add('active');
+}
+
+// ── Bulk property upload ──────────────────────────────────────────────────
+function uploadBulkProperties() {
+  const fileInput = document.getElementById('bulkFile');
+  const resultDiv = document.getElementById('bulkResult');
+  if (!fileInput.files.length) {
+    alert('Please select a file first.');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('file', fileInput.files[0]);
+  fd.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+  resultDiv.style.display = 'block';
+  resultDiv.innerHTML = '<span style="color:#6b7280;">Uploading…</span>';
+
+  fetch('{% url "dev_access_upload_properties" %}', {method:'POST', body:fd})
+    .then(r => r.json())
+    .then(data => {
+      if (data.error) {
+        resultDiv.innerHTML = `<span style="color:#dc2626;">Error: ${data.error}</span>`;
+        return;
+      }
+      let html = `<span class="badge badge-green">&#10003; ${data.created} created</span>
+                  <span class="badge badge-gray" style="margin-left:6px;">${data.skipped} skipped</span>`;
+      if (data.errors && data.errors.length) {
+        html += `<details style="margin-top:8px;">
+          <summary style="font-size:.8rem;color:#dc2626;cursor:pointer;">${data.errors.length} row errors</summary>
+          <ul style="margin:6px 0 0 16px;font-size:.8rem;color:#6b7280;">
+            ${data.errors.map(e => `<li>Row ${e.row}: ${e.reason}</li>`).join('')}
+          </ul></details>`;
+      }
+      resultDiv.innerHTML = html;
+    })
+    .catch(() => {
+      resultDiv.innerHTML = '<span style="color:#dc2626;">Upload failed. Check console.</span>';
+    });
+}
+
+// ── Property access report ────────────────────────────────────────────────
+let _reportData = [];
+
+function loadPropertyReport() {
+  const container = document.getElementById('reportContainer');
+  const search = document.getElementById('reportSearch');
+  container.innerHTML = '<span style="color:#6b7280;font-size:.875rem;">Loading…</span>';
+  fetch('{% url "dev_access_property_report" %}')
+    .then(r => r.json())
+    .then(data => {
+      _reportData = data.properties || [];
+      search.style.display = 'inline-block';
+      renderReportTable(_reportData);
+    })
+    .catch(() => {
+      container.innerHTML = '<span style="color:#dc2626;">Failed to load report.</span>';
+    });
+}
+
+function renderReportTable(rows) {
+  const container = document.getElementById('reportContainer');
+  if (!rows.length) {
+    container.innerHTML = '<p style="color:#6b7280;font-size:.875rem;">No property assignments found.</p>';
+    return;
+  }
+  let html = `<table class="data-table" id="reportTable">
+    <thead><tr><th>Entity ID</th><th>Property Name</th><th>Users</th><th>Count</th></tr></thead>
+    <tbody>`;
+  rows.forEach(p => {
+    const userList = p.users.map(u => `<span class="badge badge-gray" style="margin:2px;">${u.email}</span>`).join(' ');
+    html += `<tr>
+      <td>${p.entity_id}</td>
+      <td>${p.property_name || '—'}</td>
+      <td style="max-width:480px;">${userList}</td>
+      <td><span class="badge badge-blue">${p.user_count}</span></td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  container.innerHTML = html;
+}
+
+function filterReportTable(query) {
+  const q = query.toLowerCase();
+  const filtered = _reportData.filter(p =>
+    String(p.entity_id).includes(q) ||
+    (p.property_name || '').toLowerCase().includes(q) ||
+    p.users.some(u => u.email.toLowerCase().includes(q))
+  );
+  renderReportTable(filtered);
+}
+
+function filterTable(tableId, query) {
+  const q = query.toLowerCase();
+  const rows = document.getElementById(tableId).querySelectorAll('tbody tr');
+  rows.forEach(row => {
+    row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+// Open the correct tab if ?user_id= is in the URL or ?tab= is specified
+(function() {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab') || (params.has('user_id') ? 'users' : null);
+  if (tab && document.getElementById('tab-' + tab)) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('tab-' + tab).classList.add('active');
+    // Activate the matching button
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      if (b.getAttribute('onclick') && b.getAttribute('onclick').includes("'" + tab + "'")) {
+        b.classList.add('active');
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}
