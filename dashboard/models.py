@@ -1018,6 +1018,7 @@ class CriticalIncident(models.Model):
 	# --- Metadata ---
 	imported_at = models.DateTimeField(auto_now_add=True)
 	import_batch = models.CharField(max_length=50, blank=True, default='')
+	is_new = models.BooleanField(default=False, help_text='True for incidents added in the latest upload that were not in the prior upload')
 
 	class Meta:
 		db_table = 'critical_incident'
@@ -1158,3 +1159,66 @@ class IncomeStatementSummary(models.Model):
 
 	def __str__(self):
 		return f"IS Summary {self.property_code} {self.year} ({self.period_type}) {self.account_name}"
+
+
+# ─────────────────────────────────────────────────────────────
+# Access Management Models
+# ─────────────────────────────────────────────────────────────
+
+class GroupAccessPolicy(models.Model):
+    """Page-level access policy per group. Managed via /access-management/ UI."""
+    group_name = models.CharField(max_length=100, db_index=True)
+    azure_group_id = models.CharField(max_length=36, blank=True, default='')
+    page_slug = models.CharField(max_length=100)
+    page_label = models.CharField(max_length=200)
+    page_url_prefix = models.CharField(max_length=200, blank=True, default='')
+    is_allowed = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'group_access_policy'
+        unique_together = ('group_name', 'page_slug')
+        ordering = ['group_name', 'page_slug']
+
+    def __str__(self):
+        return f"{self.group_name} → {self.page_slug} ({'allow' if self.is_allowed else 'deny'})"
+
+
+class UserAccessOverride(models.Model):
+    """Per-email grant or deny override on top of group-level policies."""
+    OVERRIDE_CHOICES = [('grant', 'Grant'), ('deny', 'Deny')]
+
+    email = models.EmailField(db_index=True)
+    page_slug = models.CharField(max_length=100)
+    page_label = models.CharField(max_length=200, blank=True, default='')
+    override_type = models.CharField(max_length=10, choices=OVERRIDE_CHOICES)
+    added_by = models.EmailField(blank=True, default='')
+    added_at = models.DateTimeField(auto_now_add=True)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'user_access_override'
+        unique_together = ('email', 'page_slug')
+        ordering = ['email', 'page_slug']
+
+    def __str__(self):
+        return f"{self.email} → {self.page_slug} ({self.override_type})"
+
+
+class AccessChangeLog(models.Model):
+    """Audit trail for all access management changes."""
+    changed_by = models.EmailField()
+    action = models.CharField(max_length=50)
+    target_type = models.CharField(max_length=10)  # 'group' or 'email'
+    target = models.CharField(max_length=200)
+    page_slug = models.CharField(max_length=100, blank=True, default='')
+    page_label = models.CharField(max_length=200, blank=True, default='')
+    timestamp = models.DateTimeField(auto_now_add=True)
+    details = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = 'access_change_log'
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"[{self.timestamp:%Y-%m-%d %H:%M}] {self.changed_by} {self.action} {self.target_type}:{self.target}"

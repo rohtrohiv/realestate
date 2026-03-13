@@ -69,6 +69,44 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 
 logger = logging.getLogger(__name__)
 
+
+def _get_user_group_slugs(request) -> set:
+    """
+    UUID-safe group slug resolution for access decisions.
+
+    Resolution order:
+    1. Django mirrored groups (request.user.groups) — may be UUIDs when MIRROR_GROUPS=True
+    2. AZURE_GROUP_UUID_MAP in settings.py — maps UUID → slug (e.g. 'spcorporate')
+    3. Graph-resolved display names cached in session (fallback supplement)
+
+    Access decisions are always made from this function, never directly from Graph API.
+    """
+    from django.conf import settings
+    uuid_map = {k.lower(): v.lower() for k, v in getattr(settings, 'AZURE_GROUP_UUID_MAP', {}).items()}
+    resolved = set()
+
+    # Layer 1: Django mirrored groups (reliable even without Graph API)
+    user = getattr(request, 'user', None)
+    if user and user.is_authenticated:
+        for name in user.groups.values_list('name', flat=True):
+            slug = uuid_map.get(str(name).lower(), str(name).lower())
+            resolved.add(slug)
+
+        # Superusers always get full developer-level access as a fallback admin override
+        if user.is_superuser:
+            resolved.add('spdeveloper')
+            resolved.add('spcorporate')
+
+    # Layer 2: Graph-resolved display names (supplements Layer 1 if Graph API succeeded)
+    sso_group_names = getattr(request, 'sso_group_names', {}) or {}
+    for display_name in sso_group_names.values():
+        if display_name:
+            slug = uuid_map.get(display_name.lower(), display_name.lower())
+            resolved.add(slug)
+
+    return resolved
+
+
 def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, object]:
     """
     Populate SSO profile and group display names.
@@ -212,11 +250,11 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	context['sso_context'] = resolved
 	context['sso_group_display_names'] = resolved.get('group_names', {})
 
-	group_values = request.sso_groups or []
-	group_set = {str(value).lower() for value in group_values if value}
-	full_access_groups = {'spcorporate', 'spregionalmanager'}
+	group_set = _get_user_group_slugs(request)
+	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	context['has_full_access'] = bool(group_set & full_access_groups)
 	context['dashboard_only_access'] = 'spbusinessmanager' in group_set and not context['has_full_access']
+	context['user_group_slugs'] = list(group_set)
 	return context
 
 
@@ -232,12 +270,21 @@ def _split_community_label(label: str) -> Tuple[str, str]:
 
 
 def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[List[str]]]:
-	"""Resolve allowed property numbers and names for the requesting user."""
+	"""Resolve allowed property numbers and names for the requesting user.
+
+	Returns (None, None) for groups with unrestricted access (corporate, regional, developer).
+	Returns ([], []) when no properties can be resolved (unauthenticated or no mapping).
+	"""
 	if request is None:
 		return [], []
 
 	if not getattr(request, 'sso_profile', None):
 		_resolve_sso_context(request)
+
+	# Full-access groups bypass property filtering entirely
+	_full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
+	if _get_user_group_slugs(request) & _full_access_groups:
+		return None, None
 
 	profile = getattr(request, 'sso_profile', {}) or {}
 	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
@@ -919,6 +966,9 @@ def financial_reporting(request):
 	# Cache for 30 minutes to avoid 5s DB build on every page load
 	from dashboard.financial_data_builder import build_financial_data
 	cache_key = 'financial_reporting_d_object'
+	# Force rebuild if ?rebuild=1 in URL
+	if request.GET.get('rebuild') == '1':
+		cache.delete(cache_key)
 	financial_data_json = cache.get(cache_key)
 	if financial_data_json is None:
 		try:
@@ -963,6 +1013,8 @@ def financial_reporting(request):
 	}
 
 	context = _apply_sso_context(context, request)
+	# NOTE: financial_dashboard.html is the canonical template (served at /investor/).
+	# financial_reporting.html is a legacy duplicate — do NOT add features there.
 	response = render(request, 'dashboard/financial_reporting.html', context)
 	response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
 	response['Pragma'] = 'no-cache'
@@ -6182,6 +6234,25 @@ def move_out_reasons_drillthrough(request):
 			]
 		except Exception as exc:
 			logger.warning('Move-out top communities query failed: %s', exc)
+
+		# Per-category community breakdown (for interactive filtering)
+		metrics['category_communities'] = {}
+		try:
+			cursor.execute(f'''
+				SELECT "Move-Out Category", property_name, COUNT(*) as cnt
+				FROM "web_ai"."move_out_reasons_drill_through"
+				{where_sql}
+				GROUP BY "Move-Out Category", property_name
+				ORDER BY "Move-Out Category", cnt DESC
+			''', params)
+			from collections import defaultdict
+			cat_comm = defaultdict(list)
+			for row in cursor.fetchall():
+				cat_comm[row[0] or 'Unknown'].append({'name': row[1] or 'Unknown', 'count': row[2]})
+			# Keep top 15 per category
+			metrics['category_communities'] = {k: v[:15] for k, v in cat_comm.items()}
+		except Exception as exc:
+			logger.warning('Move-out category communities query failed: %s', exc)
 
 		page_size = 100
 		try:
@@ -14417,12 +14488,15 @@ def dashboard(request):
 		# ── Renewal conversion from fact_lease_expiration_renewal ──
 		# Formula: Renewed / Total Expirations * 100
 		# Filters by lease_end_date for the selected period, falls back to
-		# import_type='Current' when no period is selected.
+		# Uses unified fact_lease CASE logic (same as Renewal Tracking page) so
+		# all 119 properties are covered, not just the 76 in fact_lease_expiration_renewal.
 		try:
 			import calendar as _rc_cal
 			from django.db import connection as _conn
 			# Resolve active filters to property_numbers using the same KPI queryset
-			_filter_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+			_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+				investor__iexact='BLACKSTONE/LIVCOR'
+			).exclude(investor__iexact='Livcor')
 			if allowed_property_numbers is not None:
 				_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
 			elif allowed_property_names is not None:
@@ -14439,7 +14513,7 @@ def dashboard(request):
 			rc_params = []
 			if _prop_nums:
 				placeholders = ','.join(['%s'] * len(_prop_nums))
-				rc_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+				rc_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
 				rc_params.extend(_prop_nums)
 
 			# Build date filter from selected period
@@ -14451,7 +14525,7 @@ def dashboard(request):
 						mon_abbr, yr = mm.groups()
 						try:
 							mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-							_rc_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+							_rc_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
 							rc_params.extend([mon_num, int(yr)])
 						except Exception:
 							pass
@@ -14464,25 +14538,41 @@ def dashboard(request):
 						qnum = int(re.sub('[^0-9]', '', qpart))
 						start_month = (qnum - 1) * 3 + 1
 						for m in range(start_month, start_month + 3):
-							_rc_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+							_rc_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
 							rc_params.extend([m, int(yr)])
 					except Exception:
 						pass
 			elif sel_mode == 'year' and selected_years:
 				for py in selected_years:
 					if py and py != 'all' and str(py).isdigit():
-						_rc_date_clauses.append("EXTRACT(YEAR FROM r.lease_end_date) = %s")
+						_rc_date_clauses.append("EXTRACT(YEAR FROM fl.lease_end_date) = %s")
 						rc_params.append(int(py))
 
-			rc_where.append("r.import_type = 'Current'")
+			rc_where.append("fl.occupancy_status IN ('Current resident', 'Former resident')")
 			if _rc_date_clauses:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
+			else:
+				# Default: trailing 12 months of lease expirations
+				rc_where.append("fl.lease_end_date >= (CURRENT_DATE - INTERVAL '12 months')")
+				rc_where.append("fl.lease_end_date <= CURRENT_DATE")
 
 			rc_sql = f"""
+				WITH base AS (
+					SELECT DISTINCT ON (fl.site_id_property_unit_number)
+						fl.site_id_property_unit_number,
+						ler.decision AS ler_decision,
+						fl.renewal_start_date
+					FROM analytics.fact_lease fl
+					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+						ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+						AND ler.import_type = 'Current'
+						AND ler.lease_end_date = fl.lease_end_date
+					WHERE {' AND '.join(rc_where)}
+					ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+				)
 				SELECT COUNT(*) AS total,
-				       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
-				FROM analytics.fact_lease_expiration_renewal r
-				WHERE {' AND '.join(rc_where)}
+				       COUNT(*) FILTER (WHERE ler_decision = 'Renewed' OR (ler_decision IS NULL AND renewal_start_date IS NOT NULL)) AS renewed
+				FROM base
 			"""
 			with _conn.cursor() as _cur:
 				_cur.execute(rc_sql, rc_params)
@@ -14494,11 +14584,11 @@ def dashboard(request):
 				print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
 
 				# ── Prior-year renewal conversion for YoY comparison ──
-				rc_py_where = ["r.import_type = 'Current'"]
+				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')"]
 				rc_py_params = []
 				if _prop_nums:
 					ph = ','.join(['%s'] * len(_prop_nums))
-					rc_py_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({ph})")
+					rc_py_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({ph})")
 					rc_py_params.extend(_prop_nums)
 
 				_rc_py_date_clauses = []
@@ -14509,7 +14599,7 @@ def dashboard(request):
 							mon_abbr, yr = mm.groups()
 							try:
 								mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
 								rc_py_params.extend([mon_num, int(yr) - 1])
 							except Exception:
 								pass
@@ -14522,23 +14612,38 @@ def dashboard(request):
 							qnum = int(re.sub('[^0-9]', '', qpart))
 							start_month = (qnum - 1) * 3 + 1
 							for m in range(start_month, start_month + 3):
-								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM r.lease_end_date) = %s AND EXTRACT(YEAR FROM r.lease_end_date) = %s)")
+								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
 								rc_py_params.extend([m, int(yr) - 1])
 						except Exception:
 							pass
 				elif sel_mode == 'year' and selected_years:
 					for py in selected_years:
 						if py and py != 'all' and str(py).isdigit():
-							_rc_py_date_clauses.append("EXTRACT(YEAR FROM r.lease_end_date) = %s")
+							_rc_py_date_clauses.append("EXTRACT(YEAR FROM fl.lease_end_date) = %s")
 							rc_py_params.append(int(py) - 1)
+				else:
+					# Default: trailing 12 months offset by 1 year (prior-year comparison)
+					_rc_py_date_clauses.append("fl.lease_end_date >= (CURRENT_DATE - INTERVAL '24 months') AND fl.lease_end_date <= (CURRENT_DATE - INTERVAL '12 months')")
 
 				if _rc_py_date_clauses:
 					rc_py_where.append(f"({' OR '.join(_rc_py_date_clauses)})")
 					rc_py_sql = f"""
+						WITH base AS (
+							SELECT DISTINCT ON (fl.site_id_property_unit_number)
+								fl.site_id_property_unit_number,
+								ler.decision AS ler_decision,
+								fl.renewal_start_date
+							FROM analytics.fact_lease fl
+							LEFT JOIN analytics.fact_lease_expiration_renewal ler
+								ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+								AND ler.import_type = 'Current'
+								AND ler.lease_end_date = fl.lease_end_date
+							WHERE {' AND '.join(rc_py_where)}
+							ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+						)
 						SELECT COUNT(*) AS total,
-						       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
-						FROM analytics.fact_lease_expiration_renewal r
-						WHERE {' AND '.join(rc_py_where)}
+						       COUNT(*) FILTER (WHERE ler_decision = 'Renewed' OR (ler_decision IS NULL AND renewal_start_date IS NOT NULL)) AS renewed
+						FROM base
 					"""
 					with _conn.cursor() as _cur_py:
 						_cur_py.execute(rc_py_sql, rc_py_params)
@@ -14921,6 +15026,29 @@ def dashboard(request):
 		else:
 			selected_months_json = json.dumps([])
 
+	# Build renewal tracking URL with dashboard's selected period
+	_rt_url = reverse('renewal_tracking_drillthrough')
+	try:
+		from dateutil.relativedelta import relativedelta as _rtrd
+		_rt_period = svc_ctx.get('period_month') or svc_ctx.get('selected_period')
+		if _rt_period and sel_mode == 'month':
+			# Parse "Mar-2026" or "Mar 2026" format
+			import calendar as _rt_cal
+			_rt_match = re.match(r'([A-Za-z]{3})[- ](\d{4})', _rt_period)
+			if _rt_match:
+				_rt_mon_abbr, _rt_yr = _rt_match.groups()
+				_rt_mon_num = list(_rt_cal.month_abbr).index(_rt_mon_abbr)
+				_rt_start = date(int(_rt_yr), _rt_mon_num, 1)
+				_rt_end = _rt_start + _rtrd(months=1) - timedelta(days=1)
+				_rt_url += f'?expiry_start={_rt_start.isoformat()}&expiry_end={_rt_end.isoformat()}'
+		elif not _rt_period:
+			# Default: current month
+			_rt_start = date.today().replace(day=1)
+			_rt_end = _rt_start + _rtrd(months=1) - timedelta(days=1)
+			_rt_url += f'?expiry_start={_rt_start.isoformat()}&expiry_end={_rt_end.isoformat()}'
+	except Exception:
+		pass
+
 	context = {
 		'user': user,
 		'properties': svc_ctx.get('properties_page'),
@@ -14944,6 +15072,7 @@ def dashboard(request):
 		'selected_month': svc_ctx.get('period_month'),
 		'selected_month_json': selected_months_json,
 		'selected_period_mode': svc_ctx.get('period_mode'),
+		'renewal_tracking_url': _rt_url,
 		# Use filtered properties so the table reflects applied filters (period/investor/etc.)
 		'all_properties': svc_ctx.get('properties_list'),
 		# Conditionally exclude BLACKSTONE/LIVCOR from the investors dropdown for
@@ -16175,10 +16304,17 @@ def demographics_analytics(request):
 
 	# Get filter parameters
 	property_filter = [p for p in request.GET.getlist('property') if p]
-	status_filter = request.GET.get('status', 'all')  # all, current, former
+	status_filter = request.GET.get('status', 'current')  # current, former, all
 
 	# Base queryset restricted by RLS before applying user filters
-	base_queryset = Demographics.objects.all()
+	# Exclude test/support accounts (materialized view is read-only)
+	base_queryset = Demographics.objects.exclude(
+		Q(first_name__icontains='support')
+		| Q(first_name__iexact='sample', last_name__iexact='prospect')
+		| Q(first_name__iregex=r'^(test|testing)$')
+		| Q(last_name__iregex=r'^(test|testing)$')
+		| Q(first_name__iexact='Bee', last_name__iexact='Rosemary')
+	)
 	if rls_active:
 		if allowed_names:
 			base_queryset = base_queryset.filter(property_name__in=allowed_names)
@@ -16206,7 +16342,7 @@ def demographics_analytics(request):
 	total_residents = queryset.count()
 	
 	# Age statistics (age is now IntegerField)
-	age_stats = queryset.filter(age__isnull=False).aggregate(
+	age_stats = queryset.filter(age__isnull=False, age__gt=0, age__lte=99).aggregate(
 		avg_age=Avg('age'),
 		min_age=Min('age'),
 		max_age=Max('age')
@@ -16214,7 +16350,9 @@ def demographics_analytics(request):
 	
 	# Income statistics (now DecimalField - can aggregate directly)
 	income_stats = queryset.filter(
-		current_employment_estimated_annual_income__isnull=False
+		current_employment_estimated_annual_income__isnull=False,
+		current_employment_estimated_annual_income__gt=0,
+		current_employment_estimated_annual_income__lte=5000000,
 	).aggregate(
 		avg_income=Avg('current_employment_estimated_annual_income'),
 		min_income=Min('current_employment_estimated_annual_income'),
@@ -16358,13 +16496,49 @@ def demographics_analytics(request):
 		if _unit_row:
 			selected_unit_count = _unit_row['total_units']
 	
-	# Average ledger balance (now DecimalField)
+	# Avg annual income by property (top 20, excludes garbage data)
+	income_by_property = list(
+		queryset.filter(
+			current_employment_estimated_annual_income__gt=0,
+			current_employment_estimated_annual_income__lte=5000000,
+			property_name__isnull=False,
+		).exclude(property_name='')
+		.values('property_name')
+		.annotate(avg_income=Avg('current_employment_estimated_annual_income'))
+		.order_by('-avg_income')[:20]
+	)
+
+	# Average ledger balance (only positive — amounts owed)
 	avg_balance = queryset.filter(
-		ledger_balance__isnull=False
+		ledger_balance__isnull=False,
+		ledger_balance__gt=0,
 	).aggregate(
 		avg_balance=Avg('ledger_balance')
 	)
-	
+
+	# Top employers (exclude blanks and corporate placeholders)
+	top_employers = list(
+		queryset.filter(
+			current_employment_name__isnull=False,
+		).exclude(current_employment_name='')
+		.exclude(current_employment_name__startswith='*')
+		.values('current_employment_name')
+		.annotate(count=Count('resident_member_id'))
+		.order_by('-count')[:15]
+	)
+
+	top_employers_chart = {
+		'labels': [r['current_employment_name'] for r in top_employers],
+		'datasets': [{
+			'label': 'Employees',
+			'data': [r['count'] for r in top_employers],
+			'backgroundColor': '#0B3A3F',
+			'borderColor': '#0B3A3F',
+			'borderRadius': 4,
+			'borderSkipped': False,
+		}]
+	}
+
 	# Prepare chart data
 	age_chart_data = {
 		'labels': list(age_buckets.keys()),
@@ -16431,6 +16605,19 @@ def demographics_analytics(request):
 		}]
 	}
 	
+	# Avg income by property chart data
+	income_by_prop_chart = {
+		'labels': [r['property_name'] for r in income_by_property],
+		'datasets': [{
+			'label': 'Avg Annual Income',
+			'data': [round(float(r['avg_income'])) for r in income_by_property],
+			'backgroundColor': '#273B56',
+			'borderColor': '#273B56',
+			'borderRadius': 4,
+			'borderSkipped': False,
+		}]
+	}
+
 	# Get resident data for table (limit to 100 records for performance)
 	resident_data = queryset.select_related().only(
 		'property_name', 'first_name', 'last_name', 'age', 'gender',
@@ -16455,6 +16642,8 @@ def demographics_analytics(request):
 		'age_chart_json': json.dumps(age_chart_data),
 		'gender_chart_json': json.dumps(gender_chart_data),
 		'income_chart_json': json.dumps(income_chart_data),
+		'income_by_prop_json': json.dumps(income_by_prop_chart),
+		'top_employers_json': json.dumps(top_employers_chart),
 		'all_properties': list(all_properties),
 		'selected_properties': property_filter,
 		'status_filter': status_filter,
@@ -16806,8 +16995,10 @@ def _build_renewal_tracking_filters(request):
 		expiry_start = today.replace(day=1).isoformat()
 		expiry_end = (today.replace(day=1) + relativedelta(months=3) - relativedelta(days=1)).isoformat()
 
-	# Resolve property filters to property_numbers via KPI table
-	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.all()
+	# Resolve property filters to property_numbers via KPI table (exclude LivCor)
+	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+		investor__iexact='BLACKSTONE/LIVCOR'
+	).exclude(investor__iexact='Livcor')
 	_apply_sso_context({}, request)
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 	if allowed_property_numbers is not None:
@@ -16978,7 +17169,14 @@ def renewal_tracking_drillthrough(request):
 		_unified_decision_sql = f"""
 		SELECT
 			CASE
-				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
 				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
@@ -17073,80 +17271,125 @@ def renewal_tracking_drillthrough(request):
 			'offer': [int(r[3] or 0) for r in fp_rows],
 		}
 
-		# ── 4. Paginated Data Table ──
+		# ── 4. Paginated Data Table (lazy-loaded) ──
+		# Unit detail is NOT loaded on initial page render — loaded via AJAX when requested.
+		_load_table = request.GET.get('load_table') == '1'
 		page = int(request.GET.get('page', 1))
 		offset = (page - 1) * RENEWAL_TRACKING_PAGE_SIZE
+		total_count = 0
+		total_pages = 1
+		data_rows = []
 
-		count_sql = ROAR_CTE + f"""
-		SELECT COUNT(*)
-		FROM roar_pivoted rp
-		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = rp."Current_Lease_Expiration"
-		WHERE {where_sql}
-		"""
-		cur.execute(count_sql, params)
-		total_count = cur.fetchone()[0]
-		total_pages = max(1, (total_count + RENEWAL_TRACKING_PAGE_SIZE - 1) // RENEWAL_TRACKING_PAGE_SIZE)
-		page = min(page, total_pages)
+		if _load_table:
+			# Build fact_lease-based WHERE (same filters but using fl.* columns)
+			_dt_where = []
+			_dt_params = []
+			if prop_nums:
+				_ph = ','.join(['%s'] * len(set(prop_nums)))
+				_dt_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+				_dt_params.extend(list(set(prop_nums)))
+			if filters.get('expiry_start'):
+				_dt_where.append("fl.lease_end_date >= %s")
+				_dt_params.append(filters['expiry_start'])
+			if filters.get('expiry_end'):
+				_dt_where.append("fl.lease_end_date <= %s")
+				_dt_params.append(filters['expiry_end'])
+			if request.GET.getlist('floor_plan') and request.GET.getlist('floor_plan')[0]:
+				_fp = request.GET.getlist('floor_plan')
+				_ph = ','.join(['%s'] * len(_fp))
+				_dt_where.append(f"COALESCE(rp.\"Floor_Plan\", fl.floor_plan) IN ({_ph})")
+				_dt_params.extend(_fp)
+			if request.GET.getlist('decision') and request.GET.getlist('decision')[0]:
+				_dec = request.GET.getlist('decision')
+				_ph = ','.join(['%s'] * len(_dec))
+				_dt_where.append(f"ler.decision IN ({_ph})")
+				_dt_params.extend(_dec)
+			_dt_where_sql = ' AND '.join(_dt_where) if _dt_where else '1=1'
 
-		data_sql = ROAR_CTE + f"""
-		SELECT
-			COALESCE(d.property_name, rp."Property_Name") AS property_name,
-			SPLIT_PART(rp.site_id_property_unit_number, '-', 3) AS unit,
-			rp."Floor_Plan",
-			rp."Unit_Type",
-			ler.name AS resident_name,
-			ler.move_in_date,
-			CASE WHEN ler.move_in_date IS NOT NULL
-				THEN EXTRACT(YEAR FROM AGE(CURRENT_DATE, ler.move_in_date)) * 12
-					+ EXTRACT(MONTH FROM AGE(CURRENT_DATE, ler.move_in_date))
-				ELSE NULL END AS tenure_months,
-			rp."Current_Lease_Expiration",
-			rp.current_effective_rent,
-			ler.actual_rent::numeric AS actual_rent,
-			rp.current_lease_term,
-			rp.offer_12_month,
-			ler.new_rent::numeric AS new_rent,
-			ler.new_lease_term,
-			CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL
-				THEN rp.best_rate - ler.actual_rent::numeric
-				WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
-				WHEN ler.actual_rent IS NOT NULL
-				THEN ler.new_rent::numeric - ler.actual_rent::numeric
-				ELSE NULL END AS dollar_increase,
-			CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
-				THEN ROUND((rp.best_rate - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
-				WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
-				WHEN ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
-				THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
-				ELSE NULL END AS pct_increase,
-			rp.best_rate,
-			(SELECT r2."Term"
-			 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
-			 WHERE r2.site_id_property_unit_number = rp.site_id_property_unit_number
-			   AND r2.insert_date::date = ls2.max_date
-			   AND r2."Renewal_Offers_Rent" = rp.best_rate
-			 LIMIT 1) AS best_rate_term,
-			rp.offer_mtm,
-			ler.last_increase,
-			ler.last_increase_amount::numeric,
-			ler.decision,
-			rp.site_id_property_unit_number
-		FROM roar_pivoted rp
-		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = rp."Current_Lease_Expiration"
-		WHERE {where_sql}
-		ORDER BY COALESCE(d.property_name, rp."Property_Name"), rp."Current_Lease_Expiration"
-		LIMIT %s OFFSET %s
-		"""
-		cur.execute(data_sql, params + [RENEWAL_TRACKING_PAGE_SIZE, offset])
-		data_rows = cur.fetchall()
+			count_sql = ROAR_CTE + f"""
+			SELECT COUNT(DISTINCT fl.site_id_property_unit_number)
+			FROM analytics.fact_lease fl
+			LEFT JOIN analytics.fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			LEFT JOIN roar_pivoted rp
+				ON rp.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND rp."Current_Lease_Expiration" = fl.lease_end_date
+			WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
+			  AND {_dt_where_sql}
+			"""
+			cur.execute(count_sql, _dt_params)
+			total_count = cur.fetchone()[0]
+			total_pages = max(1, (total_count + RENEWAL_TRACKING_PAGE_SIZE - 1) // RENEWAL_TRACKING_PAGE_SIZE)
+			page = min(page, total_pages)
+
+			data_sql = ROAR_CTE + f"""
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				COALESCE(d.property_name, rp."Property_Name") AS property_name,
+				SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+				COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
+				rp."Unit_Type",
+				ler.name AS resident_name,
+				ler.move_in_date,
+				fl.moved_out_date,
+				CASE WHEN ler.move_in_date IS NOT NULL
+					THEN EXTRACT(YEAR FROM AGE(CURRENT_DATE, ler.move_in_date)) * 12
+						+ EXTRACT(MONTH FROM AGE(CURRENT_DATE, ler.move_in_date))
+					ELSE NULL END AS tenure_months,
+				fl.lease_end_date AS "Current_Lease_Expiration",
+				rp.current_effective_rent,
+				ler.actual_rent::numeric AS actual_rent,
+				rp.current_lease_term,
+				rp.offer_12_month,
+				ler.new_rent::numeric AS new_rent,
+				ler.new_lease_term,
+				CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL
+					THEN rp.best_rate - ler.actual_rent::numeric
+					WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+					WHEN ler.actual_rent IS NOT NULL
+					THEN ler.new_rent::numeric - ler.actual_rent::numeric
+					ELSE NULL END AS dollar_increase,
+				CASE WHEN COALESCE(ler.new_rent::numeric, 0) = 0 AND rp.best_rate IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+					THEN ROUND((rp.best_rate - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+					WHEN COALESCE(ler.new_rent::numeric, 0) = 0 THEN NULL
+					WHEN ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
+					THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
+					ELSE NULL END AS pct_increase,
+				rp.best_rate,
+				(SELECT r2."Term"
+				 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
+				 WHERE r2.site_id_property_unit_number = fl.site_id_property_unit_number
+				   AND r2.insert_date::date = ls2.max_date
+				   AND r2."Renewal_Offers_Rent" = rp.best_rate
+				 LIMIT 1) AS best_rate_term,
+				rp.offer_mtm,
+				ler.last_increase,
+				ler.last_increase_amount::numeric,
+				ler.decision,
+				fl.site_id_property_unit_number
+			FROM analytics.fact_lease fl
+			LEFT JOIN prop d ON d.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+			LEFT JOIN analytics.fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			LEFT JOIN roar_pivoted rp
+				ON rp.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND rp."Current_Lease_Expiration" = fl.lease_end_date
+			WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
+			  AND {_dt_where_sql}
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+			"""
+
+			# Wrap to apply sorting and pagination
+			data_sql = f"""
+			SELECT * FROM ({data_sql}) sub
+			ORDER BY property_name, "Current_Lease_Expiration"
+			LIMIT %s OFFSET %s
+			"""
+			cur.execute(data_sql, _dt_params + [RENEWAL_TRACKING_PAGE_SIZE, offset])
+			data_rows = cur.fetchall()
 
 		# ── 5. Filter Options ──
 		cur.execute("SELECT DISTINCT property_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE property_name IS NOT NULL AND property_name <> '' ORDER BY property_name")
@@ -17168,7 +17411,7 @@ def renewal_tracking_drillthrough(request):
 
 	# Load existing override data BEFORE formatting (needed for table columns)
 	from dashboard.models import RenewalTrackingOverride
-	_site_units = [row[22] for row in data_rows if len(row) > 22 and row[22]]
+	_site_units = [row[23] for row in data_rows if len(row) > 23 and row[23]]
 	overrides_map = {}
 	if _site_units:
 		for ov in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=_site_units):
@@ -17192,35 +17435,36 @@ def renewal_tracking_drillthrough(request):
 
 	# Format table rows
 	# Column indices: 0=Property, 1=Unit, 2=FloorPlan, 3=UnitType, 4=Resident,
-	#   5=MoveIn, 6=Tenure, 7=LeaseEnd, 8=CurrEffRent, 9=ActualRent, 10=CurrentTerm,
-	#   11=12moOffer, 12=NewRent, 13=NewLeaseTerm, 14=$Inc, 15=%Inc,
-	#   16=BestRate, 17=BestRateTerm, 18=MTM, 19=LastIncDate, 20=LastIncAmt, 21=Decision
-	#   22=OverrideOffer, 23=Override%, 24=1stContact, 25=2ndContact, 26=3rdContact, 27=4thContact,
-	#   28=ActualOffer, 29=TermChosen, 30=Concession, 31=Notes, 32=RenewalDecision, 33=AgentAssigned
+	#   5=MoveIn, 6=MoveOut, 7=Tenure, 8=LeaseEnd, 9=CurrEffRent, 10=ActualRent, 11=CurrentTerm,
+	#   12=12moOffer, 13=NewRent, 14=NewLeaseTerm, 15=$Inc, 16=%Inc,
+	#   17=BestRate, 18=BestRateTerm, 19=MTM, 20=LastIncDate, 21=LastIncAmt, 22=Decision,
+	#   23=site_id (hidden)
+	#   Then overrides: 24=OverrideOffer, 25=Override%, 26=1stContact, 27=2ndContact, 28=3rdContact, 29=4thContact,
+	#   30=ActualOffer, 31=TermChosen, 32=Concession, 33=Notes, 34=RenewalDecision, 35=AgentAssigned
 	table_rows = []
 	for row in data_rows:
-		site_unit = row[22] if len(row) > 22 else ''
-		lease_exp_raw = row[7]  # Current_Lease_Expiration (raw date)
+		site_unit = row[23] if len(row) > 23 else ''
+		lease_exp_raw = row[8]  # Current_Lease_Expiration (raw date)
 		lease_exp_str = lease_exp_raw.strftime('%Y-%m-%d') if hasattr(lease_exp_raw, 'strftime') else str(lease_exp_raw) if lease_exp_raw else ''
 		formatted = []
-		for i, val in enumerate(row[:22]):
+		for i, val in enumerate(row[:23]):
 			if val is None:
 				formatted.append('-')
-			elif i in (5, 7, 19):  # dates
+			elif i in (5, 6, 8, 20):  # dates (MoveIn, MoveOut, LeaseEnd, LastIncDate)
 				formatted.append(val.strftime('%m/%d/%Y') if hasattr(val, 'strftime') else str(val))
-			elif i == 6:  # tenure (months → "Xy Zm")
+			elif i == 7:  # tenure (months → "Xy Zm")
 				try:
 					m = int(val)
 					y, rm = divmod(m, 12)
 					formatted.append(f'{y}y {rm}m' if y else f'{rm}m')
 				except (ValueError, TypeError):
 					formatted.append(str(val))
-			elif i in (8, 9, 11, 12, 16, 18):  # currency
+			elif i in (9, 10, 12, 13, 17, 19):  # currency
 				try:
 					formatted.append(f'${int(val):,}')
 				except (ValueError, TypeError):
 					formatted.append(str(val))
-			elif i in (10, 13, 17):  # term columns (months)
+			elif i in (11, 14, 18):  # term columns (months)
 				try:
 					t = str(val).strip()
 					if t.upper() == 'MTM':
@@ -17230,13 +17474,13 @@ def renewal_tracking_drillthrough(request):
 						formatted.append(f'{v} mo' if v else '-')
 				except (ValueError, TypeError):
 					formatted.append(str(val))
-			elif i in (14, 20):  # $ increase / last inc/dec amount
+			elif i in (15, 21):  # $ increase / last inc/dec amount
 				try:
 					v = int(val)
 					formatted.append(f'+${v:,}' if v >= 0 else f'-${abs(v):,}')
 				except (ValueError, TypeError):
 					formatted.append(str(val))
-			elif i == 15:  # % increase
+			elif i == 16:  # % increase
 				try:
 					v = float(val)
 					formatted.append(f'+{v:.1f}%' if v >= 0 else f'{v:.1f}%')
@@ -17282,6 +17526,7 @@ def renewal_tracking_drillthrough(request):
 		{'label': 'Unit Type'},
 		{'label': 'Resident'},
 		{'label': 'Move-In'},
+		{'label': 'Move-Out Date'},
 		{'label': 'Tenure'},
 		{'label': 'Lease End'},
 		{'label': 'Current Eff. Rent'},
@@ -17387,20 +17632,39 @@ def renewal_tracking_drillthrough(request):
 		)
 
 	# ── Property list for subtitle popup ──
-	# Get property numbers from ROAR in selection, then total_units from snapshot
-	_prop_list_sql = ROAR_CTE + f"""
-	SELECT COALESCE(d.property_name, rp."Property_Name") AS prop_name,
-	       rp.property_number
-	FROM roar_pivoted rp
-	LEFT JOIN prop d ON d.property_number = rp.property_number
-	WHERE {where_sql}
-	GROUP BY prop_name, rp.property_number
+	# Use fact_lease (covers all properties) instead of ROAR (only ~half).
+	_prop_list_where = []
+	_prop_list_params = []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_prop_list_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_prop_list_params.extend(list(set(prop_nums)))
+	if filters.get('expiry_start'):
+		_prop_list_where.append("fl.lease_end_date >= %s")
+		_prop_list_params.append(filters['expiry_start'])
+	if filters.get('expiry_end'):
+		_prop_list_where.append("fl.lease_end_date <= %s")
+		_prop_list_params.append(filters['expiry_end'])
+	_prop_list_where_sql = ' AND '.join(_prop_list_where) if _prop_list_where else '1=1'
+	_prop_list_sql = f"""
+	SELECT dip.property_name AS prop_name,
+	       SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number
+	FROM analytics.fact_lease fl
+	LEFT JOIN (
+		SELECT DISTINCT ON (property_number) property_number, property_name
+		FROM analytics.dim_info_property
+		WHERE property_number IS NOT NULL
+		ORDER BY property_number, modified_date DESC NULLS LAST
+	) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+	WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
+	  AND {_prop_list_where_sql}
+	GROUP BY prop_name, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	ORDER BY prop_name
 	"""
 	_prop_list = []
 	_prop_num_set = set()
 	with connection.cursor() as _plc:
-		_plc.execute(_prop_list_sql, params)
+		_plc.execute(_prop_list_sql, _prop_list_params)
 		for r in _plc.fetchall():
 			_prop_list.append({'name': r[0] or f'Property {r[1]}', 'property_number': r[1], 'units': 0})
 			_prop_num_set.add(r[1])
@@ -17743,7 +18007,14 @@ def renewal_tracking_drillthrough(request):
 			EXTRACT(YEAR FROM fl.lease_end_date)::int AS r_year,
 			EXTRACT(MONTH FROM fl.lease_end_date)::int AS r_month,
 			CASE
-				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
 				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
@@ -17849,6 +18120,15 @@ def renewal_tracking_drillthrough(request):
 			'rent_pct': round(_cur_pct - _py_pct, 1),
 		}
 
+	# ── AJAX table response: return JSON for lazy-loaded data table ──
+	if _load_table and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+		return JsonResponse({
+			'table_rows': table_rows,
+			'pagination': pagination,
+			'total_count': total_count,
+			'overrides': overrides_map,
+		})
+
 	context = {
 		'page_title': 'Renewal Tracker',
 		'drillthrough_page_title': 'Renewal Tracker',
@@ -17857,6 +18137,7 @@ def renewal_tracking_drillthrough(request):
 		'floor_plan_chart_json': json.dumps(floor_plan_chart),
 		'table_rows': table_rows,
 		'table_columns': table_columns,
+		'table_loaded': _load_table,
 		'pagination': pagination,
 		'export_url': export_url,
 		'filters': filters,
@@ -17886,43 +18167,107 @@ def renewal_tracking_drillthrough(request):
 
 @login_required
 def renewal_tracking_property_breakdown(request):
-	"""API: per-property expiration breakdown for the Renewal Tracker modal."""
+	"""API: per-property expiration breakdown for the Renewal Tracker modal.
+	Uses the unified fact_lease + LER approach (same as monthly boxes).
+	"""
 	from django.db import connection
-	import json as _json
 
 	flt = _build_renewal_tracking_filters(request)
-	where_sql = flt['where_sql']
-	params = flt['params']
+	prop_nums = flt.get('prop_nums', [])
 
-	sql = ROAR_CTE + f"""
+	# Build WHERE for fact_lease
+	_fl_where = []
+	_fl_params = []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_fl_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_fl_params.extend(list(set(prop_nums)))
+
+	# Date range from filter
+	date_from = flt['filters'].get('expiry_start')
+	date_to = flt['filters'].get('expiry_end')
+	if date_from:
+		_fl_where.append("fl.lease_end_date >= %s")
+		_fl_params.append(date_from)
+	if date_to:
+		_fl_where.append("fl.lease_end_date <= %s")
+		_fl_params.append(date_to)
+
+	_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
+
+	sql = f"""
+	WITH categorized AS (
+		SELECT
+			dip.property_name AS prop_name,
+			SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number,
+			EXTRACT(YEAR FROM fl.lease_end_date)::int AS r_year,
+			EXTRACT(MONTH FROM fl.lease_end_date)::int AS r_month,
+			fl.site_id_property_unit_number,
+			CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				     THEN 'Early Termination'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END AS category
+		FROM analytics.fact_lease fl
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = fl.lease_end_date
+		LEFT JOIN (
+			SELECT DISTINCT ON (property_number) property_number, property_name
+			FROM analytics.dim_info_property
+			WHERE property_number IS NOT NULL
+			ORDER BY property_number, modified_date DESC NULLS LAST
+		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+		WHERE {_fl_where_sql}
+		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+	)
 	SELECT
-		COALESCE(d.property_name, rp."Property_Name") AS prop_name,
-		rp.property_number,
-		EXTRACT(YEAR FROM rp."Current_Lease_Expiration")::int AS r_year,
-		EXTRACT(MONTH FROM rp."Current_Lease_Expiration")::int AS r_month,
-		COUNT(*) AS expirations,
-		COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
-		COUNT(*) FILTER (WHERE ler.decision = 'Vacating') AS notice_given,
-		COUNT(*) FILTER (WHERE ler.decision = 'MTM') AS mtm,
-		COUNT(*) FILTER (WHERE ler.decision IN ('Transferring','Transfer')) AS transferring,
-		COUNT(*) FILTER (WHERE ler.decision IS NULL) AS unknown,
-		COUNT(*) FILTER (WHERE ler.decision NOT IN ('Renewed','Vacating','MTM','Transferring','Transfer') AND ler.decision IS NOT NULL) AS other
-	FROM roar_pivoted rp
-	LEFT JOIN prop d ON d.property_number = rp.property_number
-	LEFT JOIN analytics.fact_lease_expiration_renewal ler
-		ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
-		AND ler.import_type = 'Current'
-		AND ler.lease_end_date = rp."Current_Lease_Expiration"
-	WHERE {where_sql}
-	GROUP BY prop_name, rp.property_number, r_year, r_month
+		prop_name, property_number, r_year, r_month,
+		COUNT(DISTINCT site_id_property_unit_number) AS expirations,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Renewed') AS renewed,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Notice Given') AS notice_given,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'MTM') AS mtm,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Transferring') AS transferring,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Early Termination') AS early_termination,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Skip') AS skip,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Eviction') AS eviction,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category = 'Unknown') AS unknown,
+		COUNT(DISTINCT site_id_property_unit_number) FILTER (WHERE category NOT IN ('Renewed','Notice Given','MTM','Transferring','Early Termination','Skip','Eviction','Unknown')) AS other
+	FROM categorized
+	GROUP BY prop_name, property_number, r_year, r_month
 	ORDER BY r_year, r_month, expirations DESC
 	"""
 	with connection.cursor() as cur:
-		cur.execute(sql, params)
+		cur.execute(sql, _fl_params)
 		rows = cur.fetchall()
 
 	import calendar as _cal
-	months = {}  # {(yr, mo): [rows]}
+	months = {}
 	for r in rows:
 		ym = (r[2], r[3])
 		if ym not in months:
@@ -17935,8 +18280,11 @@ def renewal_tracking_property_breakdown(request):
 			'notice_given': r[6],
 			'mtm': r[7],
 			'transferring': r[8],
-			'unknown': r[9],
-			'other': r[10],
+			'early_termination': r[9],
+			'skip': r[10],
+			'eviction': r[11],
+			'unknown': r[12],
+			'other': r[13],
 		})
 
 	result = []
@@ -17995,8 +18343,28 @@ def renewal_tracking_unit_breakdown(request):
 			fl.moved_out_date,
 			fl.move_out_reason,
 			fl.notice_given_date,
+			ler.decision AS ler_decision,
+			ler.name AS ler_name,
+			ler.actual_rent AS ler_actual_rent,
+			ler.other_billings AS ler_other_billings,
+			ler.last_increase AS ler_last_increase,
+			ler.last_increase_amount AS ler_last_increase_amount,
+			ler.move_in_date AS ler_move_in_date,
+			ler.new_lease_start_date AS ler_new_lease_start,
+			ler.new_lease_end_date AS ler_new_lease_end,
+			ler.new_lease_term AS ler_new_lease_term,
+			ler.new_rent AS ler_new_rent,
+			ler.new_other_billings AS ler_new_other_billings,
+			ler.leasing_consultant AS ler_leasing_consultant,
 			CASE
-				WHEN fl.move_out_reason ILIKE '%%transfer%%' THEN 'Transferring'
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
 				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
@@ -18034,12 +18402,20 @@ def renewal_tracking_unit_breakdown(request):
 	)
 	SELECT prop_name, site_id_property_unit_number, floor_plan, lease_rent,
 	       lease_start_date, lease_end_date, moved_out_date, move_out_reason,
-	       notice_given_date, category
+	       notice_given_date, category,
+	       ler_decision, ler_name, ler_actual_rent, ler_other_billings,
+	       ler_last_increase, ler_last_increase_amount, ler_move_in_date,
+	       ler_new_lease_start, ler_new_lease_end, ler_new_lease_term,
+	       ler_new_rent, ler_new_other_billings, ler_leasing_consultant
 	FROM categorized
 	WHERE category = %s
 	ORDER BY prop_name, site_id_property_unit_number
 	"""
 	_ub_params.append(decision)
+
+	def _money(v):
+		if v is None: return None
+		return float(str(v).replace('$','').replace(',',''))
 
 	units = []
 	with connection.cursor() as cur:
@@ -18051,13 +18427,26 @@ def renewal_tracking_unit_breakdown(request):
 				'property': r[0] or '',
 				'unit': unit_num,
 				'floor_plan': r[2] or '',
-				'rent': float(r[3].replace('$','').replace(',','')) if r[3] else None,
+				'rent': _money(r[3]),
 				'lease_start': r[4].strftime('%m/%d/%Y') if r[4] else '',
 				'expiration': r[5].strftime('%m/%d/%Y') if r[5] else '',
 				'move_out_date': r[6].strftime('%m/%d/%Y') if r[6] else '',
 				'reason': r[7] or '',
 				'notice_date': r[8].strftime('%m/%d/%Y') if r[8] else '',
 				'decision': decision,
+				'ler_decision': r[10] or '',
+				'ler_name': r[11] or '',
+				'ler_actual_rent': _money(r[12]),
+				'ler_other_billings': _money(r[13]),
+				'ler_last_increase': r[14].strftime('%m/%d/%Y') if r[14] else '',
+				'ler_last_increase_amt': _money(r[15]),
+				'ler_move_in_date': r[16].strftime('%m/%d/%Y') if r[16] else '',
+				'ler_new_lease_start': r[17].strftime('%m/%d/%Y') if r[17] else '',
+				'ler_new_lease_end': r[18].strftime('%m/%d/%Y') if r[18] else '',
+				'ler_new_lease_term': r[19] if r[19] else '',
+				'ler_new_rent': _money(r[20]),
+				'ler_new_other_billings': _money(r[21]),
+				'ler_leasing_consultant': r[22] or '',
 			})
 
 	return JsonResponse({'units': units, 'count': len(units), 'is_lease_flag': True})
@@ -18076,20 +18465,48 @@ def renewal_tracking_drillthrough_export(request):
 	_apply_sso_context({}, request)
 	flt = _build_renewal_tracking_filters(request)
 	export_format = request.GET.get('format', 'csv').lower()
+	filters = flt['filters']
+	prop_nums = flt.get('prop_nums', [])
 
-	data_sql = ROAR_CTE + f"""
-	SELECT
+	# Build fact_lease-based WHERE (same filters but fl.* columns)
+	_ex_where = []
+	_ex_params = []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_ex_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_ex_params.extend(list(set(prop_nums)))
+	if filters.get('expiry_start'):
+		_ex_where.append("fl.lease_end_date >= %s")
+		_ex_params.append(filters['expiry_start'])
+	if filters.get('expiry_end'):
+		_ex_where.append("fl.lease_end_date <= %s")
+		_ex_params.append(filters['expiry_end'])
+	if request.GET.getlist('floor_plan') and request.GET.getlist('floor_plan')[0]:
+		_fp = request.GET.getlist('floor_plan')
+		_ph = ','.join(['%s'] * len(_fp))
+		_ex_where.append(f"COALESCE(rp.\"Floor_Plan\", fl.floor_plan) IN ({_ph})")
+		_ex_params.extend(_fp)
+	if request.GET.getlist('decision') and request.GET.getlist('decision')[0]:
+		_dec = request.GET.getlist('decision')
+		_ph = ','.join(['%s'] * len(_dec))
+		_ex_where.append(f"ler.decision IN ({_ph})")
+		_ex_params.extend(_dec)
+	_ex_where_sql = ' AND '.join(_ex_where) if _ex_where else '1=1'
+
+	_inner_sql = ROAR_CTE + f"""
+	SELECT DISTINCT ON (fl.site_id_property_unit_number)
 		COALESCE(d.property_name, rp."Property_Name") AS property_name,
-		SPLIT_PART(rp.site_id_property_unit_number, '-', 3) AS unit,
-		rp."Floor_Plan",
+		SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+		COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
 		rp."Unit_Type",
 		ler.name AS resident_name,
 		ler.move_in_date,
+		fl.moved_out_date,
 		CASE WHEN ler.move_in_date IS NOT NULL
 			THEN EXTRACT(YEAR FROM AGE(CURRENT_DATE, ler.move_in_date)) * 12
 				+ EXTRACT(MONTH FROM AGE(CURRENT_DATE, ler.move_in_date))
 			ELSE NULL END AS tenure_months,
-		rp."Current_Lease_Expiration",
+		fl.lease_end_date AS "Current_Lease_Expiration",
 		rp.current_effective_rent,
 		ler.actual_rent::numeric AS actual_rent,
 		rp.current_lease_term,
@@ -18111,7 +18528,7 @@ def renewal_tracking_drillthrough_export(request):
 		rp.best_rate,
 		(SELECT r2."Term"
 		 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
-		 WHERE r2.site_id_property_unit_number = rp.site_id_property_unit_number
+		 WHERE r2.site_id_property_unit_number = fl.site_id_property_unit_number
 		   AND r2.insert_date::date = ls2.max_date
 		   AND r2."Renewal_Offers_Rent" = rp.best_rate
 		 LIMIT 1) AS best_rate_term,
@@ -18119,20 +18536,28 @@ def renewal_tracking_drillthrough_export(request):
 		ler.last_increase,
 		ler.last_increase_amount::numeric,
 		ler.decision,
-		rp.site_id_property_unit_number
-	FROM roar_pivoted rp
-	LEFT JOIN prop d ON d.property_number = rp.property_number
+		fl.site_id_property_unit_number
+	FROM analytics.fact_lease fl
+	LEFT JOIN prop d ON d.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	LEFT JOIN analytics.fact_lease_expiration_renewal ler
-		ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
+		ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 		AND ler.import_type = 'Current'
-		AND ler.lease_end_date = rp."Current_Lease_Expiration"
-	WHERE {flt['where_sql']}
-	ORDER BY COALESCE(d.property_name, rp."Property_Name"), rp."Current_Lease_Expiration"
+		AND ler.lease_end_date = fl.lease_end_date
+	LEFT JOIN roar_pivoted rp
+		ON rp.site_id_property_unit_number = fl.site_id_property_unit_number
+		AND rp."Current_Lease_Expiration" = fl.lease_end_date
+	WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
+	  AND {_ex_where_sql}
+	ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+	"""
+	data_sql = f"""
+	SELECT * FROM ({_inner_sql}) sub
+	ORDER BY property_name, "Current_Lease_Expiration"
 	"""
 
 	try:
 		with connection.cursor() as cur:
-			cur.execute(data_sql, flt['params'])
+			cur.execute(data_sql, _ex_params)
 			rows = cur.fetchall()
 	except Exception as exc:
 		print(f'[RENEWAL_TRACKING_EXPORT] failed: {exc}')
@@ -18142,8 +18567,8 @@ def renewal_tracking_drillthrough_export(request):
 	from dashboard.models import RenewalTrackingOverride
 	site_units_export = set()
 	for row in rows:
-		if len(row) > 22 and row[22]:
-			site_units_export.add(row[22])
+		if len(row) > 23 and row[23]:
+			site_units_export.add(row[23])
 	overrides_export = {}
 	if site_units_export:
 		for ov in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=list(site_units_export)):
@@ -18152,16 +18577,16 @@ def renewal_tracking_drillthrough_export(request):
 
 	headers = [
 		'Property Name', 'Unit', 'Floor Plan', 'Unit Type', 'Resident',
-		'Move-In', 'Tenure', 'Lease End', 'Current Eff. Rent', 'Actual Rent', 'Current Term', '12-Mo Offer', 'New Rent', 'New Lease Term',
+		'Move-In', 'Move-Out Date', 'Tenure', 'Lease End', 'Current Eff. Rent', 'Actual Rent', 'Current Term', '12-Mo Offer', 'New Rent', 'New Lease Term',
 		'$ Increase', '% Increase', 'Best Rate', 'Best Rate Term', 'MTM Offer', 'Last Inc/Dec Date', 'Last Inc/Dec Amt', 'Decision',
 		'Override Offer', 'Override % Increase', '1st Contact', '2nd Contact', '3rd Contact', '4th Contact',
 		'Actual Offer', 'Term Chosen', 'Concession', 'Notes', 'Renewal Decision', 'Agent Assigned',
 	]
 
 	def _build_row(row):
-		display_vals = [v if v is not None else '' for v in row[:22]]
-		site_unit = row[22] if len(row) > 22 else ''
-		lease_exp = row[7]
+		display_vals = [v if v is not None else '' for v in row[:23]]
+		site_unit = row[23] if len(row) > 23 else ''
+		lease_exp = row[8]
 		lease_exp_str = lease_exp.isoformat() if hasattr(lease_exp, 'isoformat') else str(lease_exp) if lease_exp else ''
 		ov_key = f"{site_unit}|{lease_exp_str}"
 		ov = overrides_export.get(ov_key)
@@ -18481,7 +18906,8 @@ def _get_disposed_property_codes():
 	import openpyxl as _openpyxl
 	disposed = set()
 	try:
-		with _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True) as wb:
+		wb = _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True)
+		try:
 			ws = wb['Portfolio']
 			for row in ws.iter_rows(min_row=2, values_only=True):
 				if row[1] and row[26]:  # Asset Name and Disposition Date both present
@@ -18492,6 +18918,8 @@ def _get_disposed_property_codes():
 						pass
 					if code:
 						disposed.add(code)
+		finally:
+			wb.close()
 	except Exception:
 		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
 	return disposed
@@ -20784,13 +21212,20 @@ def ai_report_pdf(request):
 
 @login_required
 def investor_dashboard(request):
-    """Investor Financial Dashboard - Portfolio and Property level financials."""
+    """Investor Financial Dashboard — canonical view at /investor/.
+
+    Uses financial_dashboard.html (the active template).
+    The /financial-reporting/ route uses financial_reporting.html (legacy duplicate).
+    All new features should go in financial_dashboard.html.
+    """
     import json as _json
     from django.core.serializers.json import DjangoJSONEncoder
     from dashboard.financial_data_builder import build_financial_data
 
     # Use cached dynamic data from database tables (30-min cache)
     cache_key = 'financial_reporting_d_object'
+    if request.GET.get('rebuild') == '1':
+        cache.delete(cache_key)
     financial_data_json = cache.get(cache_key)
     if financial_data_json is None:
         try:
@@ -21925,6 +22360,33 @@ def data_verification_delinquency_months_api(request):
 
 
 
+@login_required
+def data_verification_renewal_tracking_api(request):
+    """API: Renewal Tracking verification — LER report files vs Olympus AI website.
+
+    Compares Lease Expiration Renewal Detail files (Z drive) against the
+    unified fact_lease CASE logic that powers the Renewal Tracking page.
+    Checks: Total Expirations, Renewed, Transfers per property per month.
+    """
+    import traceback
+    try:
+        from dashboard.renewal_tracking_verifier import verify_renewal_tracking
+        result = verify_renewal_tracking()
+        return JsonResponse({
+            'status': 'ok',
+            'report_name': result.get('report_name', 'LER Report File vs Olympus AI Website'),
+            'as_of_date': result.get('ler_as_of'),
+            'rows': result['rows'],
+            'summary': result['summary'],
+        })
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Critical Incident Reporting
 # ──────────────────────────────────────────────────────────────────────
@@ -21940,10 +22402,7 @@ def critical_incidents(request):
 
     context = {}
 
-    # ── Handle file upload ──
     upload_message = ''
-    if request.method == 'POST' and request.FILES.get('incident_file'):
-        upload_message = _handle_incident_upload(request)
 
     # ── View toggle: all (default), pending, completed, new ──
     view_mode = request.GET.get('view', 'all')
@@ -22037,12 +22496,60 @@ def critical_incidents(request):
     # ── Filter options ──
     all_incidents = CriticalIncident.objects.all()
     states = sorted(set(all_incidents.exclude(state='').values_list('state', flat=True)))
-    properties = sorted(set(all_incidents.exclude(property_name='').values_list('property_name', flat=True)))
     rms = sorted(set(all_incidents.exclude(portfolio='').values_list('portfolio', flat=True)))
     issue_types = sorted(set(all_incidents.exclude(critical_issue_type='').values_list('critical_issue_type', flat=True)))
 
-    # ── Last import info ──
-    last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
+    # Property dropdown: only active Olympus properties (exclude LivCor/Blackstone & test)
+    # Match incident property names against dim_info_property
+    from django.db import connections
+    _active_props = set()
+    try:
+        with connections['analytics'].cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (property_number) property_name
+                FROM analytics.dim_info_property
+                WHERE property_number IS NOT NULL
+                  AND property_name IS NOT NULL
+                  AND COALESCE(partner, '') NOT ILIKE '%%BLACKSTONE%%'
+                  AND COALESCE(partner, '') NOT ILIKE '%%LIVCOR%%'
+                  AND COALESCE(investor, '') NOT ILIKE '%%BLACKSTONE%%'
+                  AND COALESCE(investor, '') NOT ILIKE '%%LIVCOR%%'
+                  AND property_name NOT ILIKE '%%test%%'
+                ORDER BY property_number, modified_date DESC NULLS LAST
+            """)
+            _active_props = {row[0].strip() for row in cur.fetchall() if row[0]}
+    except Exception:
+        pass
+    # Intersect with incident property names that actually have data
+    _incident_props = set(all_incidents.exclude(property_name='').values_list('property_name', flat=True))
+    if _active_props:
+        properties = sorted(_incident_props & _active_props)
+    else:
+        # Fallback: exclude test properties from incident data
+        properties = sorted(p for p in _incident_props if 'test' not in p.lower())
+
+    # ── Last import info (use Z: drive file mod time if available) ──
+    last_import = None
+    report_date_range = ''
+    _incident_file = _find_incident_file()
+    if _incident_file:
+        import os
+        from datetime import datetime as _dt
+        _mtime = os.path.getmtime(_incident_file)
+        last_import = timezone.make_aware(_dt.fromtimestamp(_mtime), timezone=__import__('zoneinfo').ZoneInfo('America/Chicago'))
+        # Read date range from row 5 of the Excel file
+        try:
+            import openpyxl as _opx
+            _wb = _opx.load_workbook(_incident_file, read_only=True, data_only=True)
+            _ws = _wb.worksheets[0]
+            _row5_val = _ws.cell(5, 1).value
+            _wb.close()
+            if _row5_val:
+                report_date_range = str(_row5_val).strip()
+        except Exception:
+            pass
+    if not last_import:
+        last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
 
     # ── Status breakdown for pending ──
     status_breakdown = []
@@ -22052,27 +22559,6 @@ def critical_incidents(request):
             .annotate(count=Count('id'))
             .order_by('-count')
         )
-
-    # ── Map data: incidents grouped by property with address ──
-    import json as _json
-    map_props = list(
-        qs.exclude(property_address='').values('property_name', 'property_address', 'state')
-        .annotate(
-            total=Count('id'),
-            critical=Count('id', filter=Q(is_critical_final=True)),
-        )
-        .order_by('-total')
-    )
-    map_data_json = _json.dumps([
-        {
-            'name': p['property_name'],
-            'address': p['property_address'],
-            'state': p['state'],
-            'total': p['total'],
-            'critical': p['critical'],
-        }
-        for p in map_props
-    ])
 
     context.update({
         'view_mode': view_mode,
@@ -22093,44 +22579,38 @@ def critical_incidents(request):
         'critical_only': critical_only,
         'search_q': search_q,
         'last_import': last_import,
+        'report_date_range': report_date_range,
         'upload_message': upload_message,
         'status_breakdown': status_breakdown,
         'total_all': CriticalIncident.objects.count(),
         'pending_all': CriticalIncident.objects.filter(is_resolved=False).count(),
         'completed_all': CriticalIncident.objects.filter(is_resolved=True).count(),
-        'new_count': CriticalIncident.objects.filter(import_batch=latest_batch).count() if latest_batch else 0,
+        'new_count': CriticalIncident.objects.filter(is_new=True).count(),
         'latest_batch': latest_batch or '',
-        'map_data_json': map_data_json,
     })
 
     context = _apply_sso_context(context, request)
     return render(request, 'dashboard/critical_incidents.html', context)
 
 
-def _handle_incident_upload(request):
-    """Process uploaded Leonardo Excel file and import incidents."""
-    import tempfile
+INCIDENT_REPORT_DIR = r'Z:\Critical Incident Reporting'
+
+
+def _import_incident_file(file_path):
+    """Import incidents from an Excel file on disk. Returns status string."""
     import os
     from dashboard.management.commands.import_incidents import (
         COLUMN_MAP, parse_datetime_str, parse_date_str, clean_text, parse_state,
     )
     from .models import CriticalIncident
-    from datetime import date as _date
+    from datetime import date as _date, timedelta
     import openpyxl
 
-    uploaded = request.FILES['incident_file']
-    if not uploaded.name.endswith(('.xlsx', '.xls')):
-        return 'error:Please upload an Excel file (.xlsx)'
-
-    # Save to temp file
-    suffix = os.path.splitext(uploaded.name)[1]
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        for chunk in uploaded.chunks():
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    if not os.path.isfile(file_path):
+        return f'error:File not found: {file_path}'
 
     try:
-        wb = openpyxl.load_workbook(tmp_path, read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
         ws = wb.worksheets[0]
 
         # Auto-detect header row: find row with "Portfolio" in column A
@@ -22146,6 +22626,10 @@ def _handle_incident_upload(request):
         created = 0
         updated = 0
         skipped = 0
+
+        # NEW = incident_datetime within 7 days before upload day (Tuesday)
+        today = _date.today()
+        cutoff = today - timedelta(days=7)
 
         for row in ws.iter_rows(min_row=data_start, max_col=25, values_only=True):
             if not row or not any(row):
@@ -22176,29 +22660,281 @@ def _handle_incident_upload(request):
             fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'
             fields['import_batch'] = batch_id
 
+            # Duplicate check: match on property + datetime + description
             lookup = {
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
                 'description': fields['description'],
             }
-            update_fields = {k: v for k, v in fields.items()
-                             if k not in ('property_address', 'incident_datetime', 'description')}
+            # Mark as NEW if incident occurred within the last 7 days
+            inc_dt = fields.get('incident_datetime')
+            fields['is_new'] = bool(inc_dt and inc_dt.date() >= cutoff)
 
-            obj, was_created = CriticalIncident.objects.update_or_create(
-                defaults=update_fields, **lookup,
-            )
-            if was_created:
-                created += 1
-            else:
+            existing = CriticalIncident.objects.filter(**lookup).first()
+            if existing:
+                for k, v in fields.items():
+                    if k not in ('property_address', 'incident_datetime', 'description'):
+                        setattr(existing, k, v)
+                existing.save()
                 updated += 1
+            else:
+                CriticalIncident.objects.create(**fields)
+                created += 1
 
         wb.close()
         return f'success:Import complete: {created} new, {updated} updated, {skipped} skipped'
 
     except Exception as e:
         return f'error:Import failed: {str(e)}'
-    finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+
+
+def _find_incident_file():
+    """Find the most recent .xlsx file in the incident report folder."""
+    import os
+    if not os.path.isdir(INCIDENT_REPORT_DIR):
+        return None
+    xlsx_files = [
+        os.path.join(INCIDENT_REPORT_DIR, f)
+        for f in os.listdir(INCIDENT_REPORT_DIR)
+        if f.endswith(('.xlsx', '.xls'))
+    ]
+    if not xlsx_files:
+        return None
+    return max(xlsx_files, key=os.path.getmtime)
+
+
+@login_required
+def critical_incidents_refresh(request):
+    """AJAX endpoint: re-import the incident file from Z: drive."""
+    from django.http import JsonResponse
+
+    file_path = _find_incident_file()
+    if not file_path:
+        return JsonResponse({
+            'status': 'error',
+            'message': 'No incident report file found in Z:\\Critical Incident Reporting',
+        })
+
+    result = _import_incident_file(file_path)
+    if result.startswith('success:'):
+        return JsonResponse({'status': 'ok', 'message': result.replace('success:', '')})
+    else:
+        return JsonResponse({'status': 'error', 'message': result.replace('error:', '')})
+
+
+@login_required
+def critical_incident_email_report(request):
+    """Generate HTML email report for pending critical incidents.
+
+    Criteria: incident_status starts with 'Pending' AND is_resolved=False.
+    Critical flag: is_critical_final=True (column G = 'Yes' in Leonardo file).
+    """
+    from .models import CriticalIncident
+    from django.db.models import Q
+    from datetime import date
+
+    # All pending incidents (status starts with 'Pending', not resolved)
+    incidents = CriticalIncident.objects.filter(
+        is_resolved=False,
+        incident_status__istartswith='Pending',
+    ).order_by('property_name', '-incident_datetime')
+
+    # Group by property
+    properties = {}
+    for inc in incidents:
+        name = inc.property_name
+        if name not in properties:
+            properties[name] = {
+                'name': name,
+                'state': inc.state,
+                'count': 0,
+                'incidents': [],
+            }
+        properties[name]['count'] += 1
+
+        # Description: use description field, fallback to issue type
+        desc = (inc.description or '').strip()
+        if not desc:
+            desc = (inc.critical_issue_type + ' - No Property Description of Incident') if inc.critical_issue_type else 'No Property Description of Incident'
+
+        # Next steps: use next_steps_raw, fallback messages
+        next_steps = (inc.next_steps_raw or '').strip()
+        if not next_steps or next_steps.upper() == 'NA':
+            next_steps = ''
+
+        # Resolution details
+        resolution = (inc.resolution_details or '').strip()
+
+        # Build "still needed" text
+        if next_steps and resolution:
+            still_needed = next_steps
+        elif next_steps:
+            still_needed = next_steps
+        elif resolution:
+            still_needed = resolution
+        else:
+            still_needed = 'No Next Steps / No Resolution Details'
+
+        properties[name]['incidents'].append({
+            'days': inc.days_since_incident or 0,
+            'issue_type': inc.critical_issue_type or '',
+            'status': inc.incident_status or '',
+            'description': desc,
+            'still_needed': still_needed,
+            'date': inc.incident_datetime.strftime('%m/%d/%Y') if inc.incident_datetime else '',
+            'regional_manager': inc.portfolio or '',
+            'is_critical': inc.is_critical_final,
+        })
+
+    prop_list = sorted(properties.values(), key=lambda p: p['name'])
+    total_incidents = sum(p['count'] for p in prop_list)
+
+    return JsonResponse({
+        'properties': prop_list,
+        'total_properties': len(prop_list),
+        'total_incidents': total_incidents,
+        'report_date': date.today().strftime('%m/%d/%Y'),
+    })
+
+
+# ─────────────────────────────────────────────────────────────
+# Access Management UI  (spdeveloper only)
+# ─────────────────────────────────────────────────────────────
+
+def _require_developer(request):
+    """Return HttpResponseForbidden if user is not spdeveloper, else None."""
+    group_slugs = getattr(request, 'user_group_slugs', None)
+    if group_slugs is None:
+        group_slugs = _get_user_group_slugs(request)
+    if 'spdeveloper' not in group_slugs:
+        from django.http import HttpResponseForbidden
+        return render(request, 'dashboard/403.html', status=403)
+    return None
+
+
+@login_required
+def access_management(request):
+    """Access management UI — read/write for spdeveloper group only."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+
+    from .models import GroupAccessPolicy, UserAccessOverride, AccessChangeLog
+
+    # ── Page list — read from spdeveloper rows (always has every page) ──────────
+    # spdeveloper is FULL_ACCESS_GROUPS so its rows are never toggled via UI,
+    # making them the canonical ordered source for the full page list.
+    ALL_PAGES = list(
+        GroupAccessPolicy.objects
+        .filter(group_name='spdeveloper')
+        .order_by('id')
+        .values_list('page_slug', 'page_label', 'page_url_prefix')
+    )
+    # spdeveloper is excluded from display: it always has full access (not configurable).
+    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanager']
+    from .page_registry import FULL_ACCESS_GROUPS as _FULL_ACCESS_GROUPS
+
+    actor_email = (
+        getattr(request.sso_profile, 'get', lambda k, d=None: d)('email')
+        if hasattr(request, 'sso_profile') and isinstance(request.sso_profile, dict)
+        else getattr(request.user, 'email', '')
+    ) or ''
+
+    # ── Handle POST (policy toggle or override CRUD) ──
+    if request.method == 'POST':
+        action = request.POST.get('action', '')
+
+        if action == 'toggle_policy':
+            group_name = request.POST.get('group_name', '').strip()
+            page_slug = request.POST.get('page_slug', '').strip()
+            new_val = request.POST.get('is_allowed', 'true').lower() == 'true'
+            # spdeveloper is always-full-access — never allow toggling via UI or API
+            if (group_name in DISPLAY_GROUPS
+                    and group_name not in _FULL_ACCESS_GROUPS
+                    and page_slug in {s for s, _, _ in ALL_PAGES}):
+                page_label = next((lbl for s, lbl, _ in ALL_PAGES if s == page_slug), page_slug)
+                obj, _ = GroupAccessPolicy.objects.get_or_create(
+                    group_name=group_name, page_slug=page_slug,
+                    defaults={'page_label': page_label, 'page_url_prefix': ''},
+                )
+                old_val = obj.is_allowed
+                obj.is_allowed = new_val
+                obj.save()
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email, action='toggle_policy',
+                    target_type='group', target=group_name,
+                    page_slug=page_slug, page_label=page_label,
+                    details={'old': old_val, 'new': new_val},
+                )
+                # Invalidate middleware policy cache so change takes effect immediately
+                from .middleware import invalidate_policy_cache
+                invalidate_policy_cache()
+            return JsonResponse({'ok': True})
+
+        elif action == 'add_override':
+            email = request.POST.get('email', '').strip().lower()
+            page_slug = request.POST.get('page_slug', '').strip()
+            override_type = request.POST.get('override_type', '').strip()
+            notes = request.POST.get('notes', '').strip()
+            page_label = next((lbl for s, lbl, _ in ALL_PAGES if s == page_slug), page_slug)
+            if email and page_slug and override_type in ('grant', 'deny'):
+                obj, created = UserAccessOverride.objects.update_or_create(
+                    email=email, page_slug=page_slug,
+                    defaults={
+                        'override_type': override_type,
+                        'page_label': page_label,
+                        'added_by': actor_email,
+                        'notes': notes,
+                    },
+                )
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email,
+                    action='add_override' if created else 'update_override',
+                    target_type='email', target=email,
+                    page_slug=page_slug, page_label=page_label,
+                    details={'override_type': override_type, 'notes': notes},
+                )
+                return JsonResponse({'ok': True})
+            return JsonResponse({'ok': False, 'error': 'Invalid input'}, status=400)
+
+        elif action == 'remove_override':
+            override_id = request.POST.get('override_id', '')
+            try:
+                obj = UserAccessOverride.objects.get(pk=int(override_id))
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email, action='remove_override',
+                    target_type='email', target=obj.email,
+                    page_slug=obj.page_slug, page_label=obj.page_label,
+                    details={'override_type': obj.override_type},
+                )
+                obj.delete()
+                return JsonResponse({'ok': True})
+            except (UserAccessOverride.DoesNotExist, ValueError):
+                return JsonResponse({'ok': False, 'error': 'Not found'}, status=404)
+
+    # ── GET: build context ──
+    # Policy matrix for DISPLAY_GROUPS only (spdeveloper excluded — always full)
+    policies_qs = GroupAccessPolicy.objects.filter(group_name__in=DISPLAY_GROUPS)
+    policy_matrix = {}
+    for g in DISPLAY_GROUPS:
+        policy_matrix[g] = {s: False for s, _, _ in ALL_PAGES}
+    for p in policies_qs:
+        if p.group_name in policy_matrix and p.page_slug in policy_matrix[p.group_name]:
+            policy_matrix[p.group_name][p.page_slug] = p.is_allowed
+
+    overrides = list(UserAccessOverride.objects.order_by('email', 'page_slug').values(
+        'id', 'email', 'page_slug', 'page_label', 'override_type', 'added_by', 'added_at', 'notes'
+    ))
+    audit_log = list(AccessChangeLog.objects.order_by('-timestamp')[:200].values(
+        'timestamp', 'changed_by', 'action', 'target_type', 'target',
+        'page_slug', 'page_label', 'details'
+    ))
+
+    return render(request, 'dashboard/access_management.html', {
+        'all_pages': ALL_PAGES,
+        'all_groups': DISPLAY_GROUPS,
+        'policy_matrix_json': json.dumps(policy_matrix),
+        'overrides_json': json.dumps(overrides, default=str),
+        'audit_log_json': json.dumps(audit_log, default=str),
+        'all_pages_json': json.dumps([{'slug': s, 'label': l} for s, l, _ in ALL_PAGES]),
+    })

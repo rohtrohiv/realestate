@@ -378,7 +378,7 @@
             <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1">
                 <a href="/overview/" class="topbar-link">Portfolio Overview</a>
                 <a href="/dashboard" class="topbar-link">Property Dashboard</a>
-                <a href="/investor/" class="topbar-link">Financial Reporting</a>
+                <a href="/financial/" class="topbar-link">Financial Reporting</a>
                 <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
                 <a href="/market-rent/" class="topbar-link">Market Rent</a>
                 <a href="/verification/" class="topbar-link">Verification</a>
@@ -389,6 +389,9 @@
                 <!-- <a href="#" class="topbar-link">Reports</a> -->
                 <!-- <a href="#" class="topbar-link">Settings</a> -->
                 <!-- Sign Out link removed: logout button already present in topbar -->
+                {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
+                <a href="/access-management/" class="topbar-link" style="opacity:.75;border:1px solid rgba(89,230,246,.35);padding:4px 8px;border-radius:4px" title="Access Management (admin only)">&#9881; Access</a>
+                {% endif %}
             </nav>
 
             <!-- Period Indicator Badge -->
@@ -445,7 +448,7 @@
     <nav class="drawer" id="drawer" aria-label="Main Menu">
   <a href="/overview/" class="big-item">Portfolio Overview</a>
   <a href="/dashboard" class="big-item">Property Dashboard</a>
-  <a href="/investor/" class="big-item">Financial Reporting</a>
+  <a href="/financial/" class="big-item">Financial Reporting</a>
   <a href="/acquisitions/" class="big-item">Acquisitions</a>
   <a href="/market-rent/" class="big-item">Market Rent</a>
   <a href="/verification/" class="big-item">Verification</a>
@@ -455,6 +458,10 @@
   <!-- <a href="#" class="big-item">Shout Outs</a> -->
   <!-- <a href="#" class="big-item">Reports</a> -->
   <!-- <a href="#" class="big-item">Settings</a> -->
+  {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
+  <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:10px 6px 6px">
+  <a href="/access-management/" class="big-item" style="opacity:.8;font-size:14px">&#9881; Access Management</a>
+  {% endif %}
       <!--<hr style="border:none;border-top:1px solid rgba(255,255,255,.15);margin:14px 8px;" />
       <a href="#" class="big-item">Help & Support</a>
       <a href="#" class="big-item">Sign Out</a> -->
