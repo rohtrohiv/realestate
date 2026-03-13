@@ -1018,6 +1018,7 @@ class CriticalIncident(models.Model):
 	# --- Metadata ---
 	imported_at = models.DateTimeField(auto_now_add=True)
 	import_batch = models.CharField(max_length=50, blank=True, default='')
+	is_new = models.BooleanField(default=False, help_text='True for incidents added in the latest upload that were not in the prior upload')
 
 	class Meta:
 		db_table = 'critical_incident'

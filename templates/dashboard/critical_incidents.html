@@ -204,12 +204,16 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
     {% endwith %}
   {% endif %}
 
-  <div class="upload-bar">
+  <div class="upload-bar" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
     <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
       {% csrf_token %}
       <input type="file" name="incident_file" accept=".xlsx,.xls" class="upload-file" id="incidentFile">
       <button type="submit" class="upload-btn">Import Report</button>
     </form>
+    <button type="button" onclick="generateCriticalEmail()" style="background:#1D4477;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 4L12 13 2 4"/></svg>
+      Generate Pending Critical Email
+    </button>
   </div>
 
   <!-- Metrics -->
@@ -399,7 +403,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
             </td>
             <td>{{ inc.date_resolved|date:"m/d/Y"|default:"-" }}</td>
             <td style="white-space:normal;max-width:400px;overflow:hidden;text-overflow:ellipsis">
-              {% if inc.import_batch == latest_batch %}<span class="badge badge-new">NEW</span> {% endif %}{{ inc.description|truncatewords:25 }}
+              {% if inc.is_new %}<span class="badge badge-new">NEW</span> {% endif %}{{ inc.description|truncatewords:25 }}
             </td>
           </tr>
 
@@ -742,5 +746,105 @@ document.querySelectorAll('#incidentTable th').forEach(function(th, idx) {
     });
   });
 });
+
+/* ── Generate Pending Critical Email ── */
+function generateCriticalEmail(){
+  fetch('/critical-incidents/email-report/', {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(data){
+      if(!data.properties || !data.properties.length){
+        alert('No pending incidents found.');
+        return;
+      }
+      var d = data;
+      /* Flatten all incidents for the table, sorted by days ascending */
+      var allInc = [];
+      for(var i=0;i<d.properties.length;i++){
+        var prop = d.properties[i];
+        for(var j=0;j<prop.incidents.length;j++){
+          var inc = prop.incidents[j];
+          allInc.push({prop:prop, inc:inc});
+        }
+      }
+      allInc.sort(function(a,b){ return a.inc.days - b.inc.days; });
+
+      var h = '';
+      h += '<div style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#1D1B18;">';
+      h += '<p>Please see the attached critical infrastructure report for pending critical incidents as of today.</p>';
+
+      /* Bullet list grouped by property */
+      h += '<ul style="list-style-type:disc;padding-left:20px;">';
+      for(var i=0;i<d.properties.length;i++){
+        var prop = d.properties[i];
+        h += '<li style="margin-bottom:14px;">';
+        h += '<strong style="font-style:italic;">' + prop.name + '</strong>';
+        for(var j=0;j<prop.incidents.length;j++){
+          var inc = prop.incidents[j];
+          h += '<ul style="list-style-type:circle;margin:4px 0 0 20px;">';
+          var desc = inc.description || '';
+          if(desc.length > 300) desc = desc.substring(0, 300) + '...';
+          h += '<li>' + desc + '</li>';
+          var still = inc.still_needed || '';
+          if(still.length > 250) still = still.substring(0, 250) + '...';
+          h += '<li>Still needed: ' + still + '</li>';
+          h += '</ul>';
+        }
+        h += '</li>';
+      }
+      h += '</ul>';
+
+      /* Summary table — left-aligned, matching screenshot */
+      h += '<table style="border-collapse:collapse;font-size:13px;margin-top:20px;">';
+      h += '<tr style="background:#1D4477;color:#fff;">';
+      h += '<th style="padding:6px 14px;text-align:left;white-space:nowrap;">Since Incident</th>';
+      h += '<th style="padding:6px 14px;text-align:left;">Property</th>';
+      h += '<th style="padding:6px 14px;text-align:left;">State</th>';
+      h += '<th style="padding:6px 14px;text-align:left;">Critical Issue Type</th>';
+      h += '<th style="padding:6px 14px;text-align:left;">Incident Status</th>';
+      h += '<th style="padding:6px 14px;text-align:left;">Portfolio</th>';
+      h += '</tr>';
+      for(var i=0;i<allInc.length;i++){
+        var row = allInc[i];
+        var bg = (i % 2 === 0) ? '#fff' : '#F5F5F5';
+        h += '<tr style="background:'+bg+';">';
+        h += '<td style="padding:4px 14px;text-align:right;font-weight:700;">'+row.inc.days+'</td>';
+        h += '<td style="padding:4px 14px;font-weight:600;">'+row.prop.name+'</td>';
+        h += '<td style="padding:4px 14px;">'+row.prop.state+'</td>';
+        h += '<td style="padding:4px 14px;">'+(row.inc.issue_type || '(blank)')+'</td>';
+        h += '<td style="padding:4px 14px;">'+row.inc.status+'</td>';
+        h += '<td style="padding:4px 14px;">'+row.inc.regional_manager+'</td>';
+        h += '</tr>';
+      }
+      h += '</table>';
+      h += '</div>';
+
+      /* Build .eml file for Outlook */
+      var to = 'Theresa.Morgan@olympusproperty.com';
+      var subject = 'Pending Critical Incidents Report - ' + d.report_date;
+      var boundary = '----=_Part_' + Date.now();
+      var eml = 'To: ' + to + '\r\n';
+      eml += 'Subject: ' + subject + '\r\n';
+      eml += 'MIME-Version: 1.0\r\n';
+      eml += 'Content-Type: multipart/alternative; boundary="' + boundary + '"\r\n\r\n';
+      eml += '--' + boundary + '\r\n';
+      eml += 'Content-Type: text/html; charset=UTF-8\r\n';
+      eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n';
+      eml += '<html><body>' + h + '</body></html>\r\n';
+      eml += '--' + boundary + '--\r\n';
+
+      var blob = new Blob([eml], {type: 'message/rfc822'});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'Pending_Critical_Incidents_' + d.report_date.replace(/\//g,'-') + '.eml';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    })
+    .catch(function(err){
+      alert('Error generating report: ' + err.message);
+    });
+}
 </script>
 {% endblock %}

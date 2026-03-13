@@ -22468,6 +22468,11 @@ def _handle_incident_upload(request):
         updated = 0
         skipped = 0
 
+        # NEW = incident_datetime within 7 days before upload day (Tuesday)
+        from datetime import timedelta
+        today = _date.today()
+        cutoff = today - timedelta(days=7)
+
         for row in ws.iter_rows(min_row=data_start, max_col=25, values_only=True):
             if not row or not any(row):
                 skipped += 1
@@ -22497,21 +22502,27 @@ def _handle_incident_upload(request):
             fields['is_critical_final'] = fields.get('is_critical_user', '').strip().lower() == 'yes'
             fields['import_batch'] = batch_id
 
+            # Duplicate check: match on property + datetime + description
+            # If exists, update the existing row (no duplicate created)
             lookup = {
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
                 'description': fields['description'],
             }
-            update_fields = {k: v for k, v in fields.items()
-                             if k not in ('property_address', 'incident_datetime', 'description')}
+            # Mark as NEW if incident occurred within the last 7 days
+            inc_dt = fields.get('incident_datetime')
+            fields['is_new'] = bool(inc_dt and inc_dt.date() >= cutoff)
 
-            obj, was_created = CriticalIncident.objects.update_or_create(
-                defaults=update_fields, **lookup,
-            )
-            if was_created:
-                created += 1
-            else:
+            existing = CriticalIncident.objects.filter(**lookup).first()
+            if existing:
+                for k, v in fields.items():
+                    if k not in ('property_address', 'incident_datetime', 'description'):
+                        setattr(existing, k, v)
+                existing.save()
                 updated += 1
+            else:
+                CriticalIncident.objects.create(**fields)
+                created += 1
 
         wb.close()
         return f'success:Import complete: {created} new, {updated} updated, {skipped} skipped'
@@ -22523,3 +22534,78 @@ def _handle_incident_upload(request):
             os.unlink(tmp_path)
         except OSError:
             pass
+
+
+@login_required
+def critical_incident_email_report(request):
+    """Generate HTML email report for pending critical incidents.
+
+    Criteria: incident_status starts with 'Pending' AND is_resolved=False.
+    Critical flag: is_critical_final=True (column G = 'Yes' in Leonardo file).
+    """
+    from .models import CriticalIncident
+    from django.db.models import Q
+    from datetime import date
+
+    # All pending incidents (status starts with 'Pending', not resolved)
+    incidents = CriticalIncident.objects.filter(
+        is_resolved=False,
+        incident_status__istartswith='Pending',
+    ).order_by('property_name', '-incident_datetime')
+
+    # Group by property
+    properties = {}
+    for inc in incidents:
+        name = inc.property_name
+        if name not in properties:
+            properties[name] = {
+                'name': name,
+                'state': inc.state,
+                'count': 0,
+                'incidents': [],
+            }
+        properties[name]['count'] += 1
+
+        # Description: use description field, fallback to issue type
+        desc = (inc.description or '').strip()
+        if not desc:
+            desc = (inc.critical_issue_type + ' - No Property Description of Incident') if inc.critical_issue_type else 'No Property Description of Incident'
+
+        # Next steps: use next_steps_raw, fallback messages
+        next_steps = (inc.next_steps_raw or '').strip()
+        if not next_steps or next_steps.upper() == 'NA':
+            next_steps = ''
+
+        # Resolution details
+        resolution = (inc.resolution_details or '').strip()
+
+        # Build "still needed" text
+        if next_steps and resolution:
+            still_needed = next_steps
+        elif next_steps:
+            still_needed = next_steps
+        elif resolution:
+            still_needed = resolution
+        else:
+            still_needed = 'No Next Steps / No Resolution Details'
+
+        properties[name]['incidents'].append({
+            'days': inc.days_since_incident or 0,
+            'issue_type': inc.critical_issue_type or '',
+            'status': inc.incident_status or '',
+            'description': desc,
+            'still_needed': still_needed,
+            'date': inc.incident_datetime.strftime('%m/%d/%Y') if inc.incident_datetime else '',
+            'regional_manager': inc.portfolio or '',
+            'is_critical': inc.is_critical_final,
+        })
+
+    prop_list = sorted(properties.values(), key=lambda p: p['name'])
+    total_incidents = sum(p['count'] for p in prop_list)
+
+    return JsonResponse({
+        'properties': prop_list,
+        'total_properties': len(prop_list),
+        'total_incidents': total_incidents,
+        'report_date': date.today().strftime('%m/%d/%Y'),
+    })
