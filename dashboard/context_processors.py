@@ -89,3 +89,49 @@ def auth_settings(request):
 		'AZURE_LOGIN_URL_NAME': 'django_auth_adfs:login' if azure_enabled else 'login',
 		'AZURE_LOGOUT_URL_NAME': 'django_auth_adfs:logout' if azure_enabled else 'logout',
 	}
+
+
+def sso_profile_context(request):
+	"""
+	Make SSO group names and profile available on every page.
+	Uses the same sources as _resolve_sso_context:
+	  - sso_claims: from request.sso_claims (set by ADFS middleware) or session['sso_claims']
+	  - group display names: from session['sso_group_names'] (cached after first dashboard load)
+	"""
+	if not getattr(request, 'user', None) or not request.user.is_authenticated:
+		return {}
+
+	session = getattr(request, 'session', None)
+
+	# Read claims — prefer request attribute (set by ADFS middleware on every request)
+	sso_claims = (
+		getattr(request, 'sso_claims', None)
+		or (session.get('sso_claims') if session else None)
+		or {}
+	)
+
+	group_uuids = sso_claims.get('groups', [])
+	if isinstance(group_uuids, str):
+		group_uuids = [group_uuids]
+
+	# Resolve display names from session cache (populated after first visit to dashboard)
+	session_group_names = (session.get('sso_group_names') if session else None) or {}
+
+	sso_group_names = {
+		uuid: session_group_names.get(uuid, uuid)
+		for uuid in group_uuids
+	}
+
+	sso_profile = {
+		'object_id': sso_claims.get('oid'),
+		'email': sso_claims.get('email') or sso_claims.get('upn') or sso_claims.get('unique_name'),
+		'name': sso_claims.get('name'),
+		'given_name': sso_claims.get('given_name'),
+		'family_name': sso_claims.get('family_name'),
+		'groups': group_uuids,
+	}
+
+	return {
+		'sso_group_names': sso_group_names,
+		'sso_profile': sso_profile,
+	}
