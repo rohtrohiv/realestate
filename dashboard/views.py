@@ -97,12 +97,25 @@ def _get_user_group_slugs(request) -> set:
             resolved.add('spdeveloper')
             resolved.add('spcorporate')
 
-    # Layer 2: Graph-resolved display names (supplements Layer 1 if Graph API succeeded)
+    # Layer 2: request.sso_group_names (set by _resolve_sso_context inside views)
     sso_group_names = getattr(request, 'sso_group_names', {}) or {}
     for display_name in sso_group_names.values():
         if display_name:
             slug = uuid_map.get(display_name.lower(), display_name.lower())
             resolved.add(slug)
+
+    # Layer 3: Session-cached SSO groups (available on ALL requests, not just after view processing)
+    # This is the reliable path for the AccessControlMiddleware which runs before any view.
+    if hasattr(request, 'session'):
+        session = request.session
+        sso_claims = session.get('sso_claims', {}) or {}
+        group_uuids = sso_claims.get('groups', [])
+        session_group_names = session.get('sso_group_names', {}) or {}
+        for uuid in group_uuids:
+            display_name = session_group_names.get(uuid, '') or uuid
+            slug = uuid_map.get(display_name.lower(), display_name.lower())
+            if slug:
+                resolved.add(slug)
 
     return resolved
 
@@ -19381,8 +19394,6 @@ def overview_page(request):
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'portfolio_unit_count': portfolio_unit_count,
-		'sso_profile':          getattr(request, 'sso_profile', {}),
-		'sso_group_names':      getattr(request, 'sso_group_names', {}),
 	}
 	return render(request, 'dashboard/overview.html', context)
 
@@ -21250,8 +21261,6 @@ def investor_dashboard(request):
 
     context = {
         'page_title': 'Financial Reporting',
-        'sso_profile': getattr(request, 'sso_profile', {}),
-        'sso_group_names': getattr(request, 'sso_group_names', {}),
         'financial_data_json': financial_data_json,
     }
     return render(request, 'dashboard/financial_dashboard.html', context)
@@ -21324,8 +21333,6 @@ def market_rent_page(request):
 		'page_title': 'Market Rent Comparison',
 		'locations_json': _json.dumps(sorted(locations.keys())),
 		'properties_by_location_json': _json.dumps(locations),
-		'sso_profile': getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
 	}
 	return render(request, 'dashboard/market_rent.html', context)
 
