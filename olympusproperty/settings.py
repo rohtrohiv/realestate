@@ -63,6 +63,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'dashboard.middleware.AccessControlMiddleware',
 ]
 
 ROOT_URLCONF = 'olympusproperty.urls'
@@ -173,6 +174,26 @@ AUTH_ADFS = {
     # 'USERNAME_CLAIM': 'upn',
     'TENANT_ID': tenant_id,
     'RELYING_PARTY_ID': client_id,
+}
+
+# ======================
+# AZURE AD GROUP UUID MAP
+# ======================
+# Maps Azure AD group Object IDs (UUIDs) to internal slug names used for
+# access control. Required when MIRROR_GROUPS=True because django-auth-adfs
+# stores Django group names as the raw UUIDs from the JWT 'groups' claim.
+#
+# How to find UUIDs:
+#   Azure Portal → Azure Active Directory → Groups → [select group] → Overview → Object ID
+#
+# Leave empty: access control falls back to Graph-resolved display names.
+# Populate: access decisions work instantly on first login, even if Graph API is down.
+AZURE_GROUP_UUID_MAP = {
+    # Example (replace with real UUIDs from Azure AD):
+    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spcorporate',
+    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spregionalmanager',
+    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spbusinessmanager',
+    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spdeveloper',
 }
 
 LOGGING = {

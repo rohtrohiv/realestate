@@ -66,4 +66,5 @@ urlpatterns = [
     path('critical-incidents/', views.critical_incidents, name='critical_incidents'),
     path('critical-incidents/email-report/', views.critical_incident_email_report, name='critical_incident_email_report'),
     path('critical-incidents/refresh/', views.critical_incidents_refresh, name='critical_incidents_refresh'),
+    path('access-management/', views.access_management, name='access_management'),
 ]

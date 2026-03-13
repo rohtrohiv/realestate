@@ -1,0 +1,130 @@
+"""
+AccessControlMiddleware
+-----------------------
+Enforces page-level access based on GroupAccessPolicy DB records.
+
+Access rules:
+  spdeveloper  — always full access; policy DB rows exist but are never checked.
+  superuser    — always full access (admin fallback).
+  spcorporate  — default full access; enforceable via Access Management UI.
+  spregionalmanager — same as spcorporate.
+  spbusinessmanager — restricted by default; configurable via Access Management UI.
+
+Policy DB is cached in memory (60 s TTL) so there is no DB hit per request
+after the first load.  Call invalidate_policy_cache() after DB changes to
+ensure they take effect on the next request.
+"""
+import logging
+import time
+import threading
+
+logger = logging.getLogger(__name__)
+
+# ── In-memory policy cache ────────────────────────────────────────────────────
+# {group_name: frozenset_of_allowed_url_prefixes}  (only is_allowed=True rows)
+_cache_lock = threading.Lock()
+_policy_cache: dict = {}
+_policy_cache_ts: float = 0.0
+_CACHE_TTL = 60  # seconds
+
+
+def _load_policy_cache():
+    """Reload GroupAccessPolicy from DB and rebuild cache."""
+    global _policy_cache, _policy_cache_ts
+    try:
+        from .models import GroupAccessPolicy
+        rows = GroupAccessPolicy.objects.filter(is_allowed=True).values_list(
+            'group_name', 'page_url_prefix'
+        )
+        tmp: dict = {}
+        for group_name, url_prefix in rows:
+            if url_prefix:
+                tmp.setdefault(group_name, set()).add(url_prefix)
+        with _cache_lock:
+            _policy_cache = {g: frozenset(prefixes) for g, prefixes in tmp.items()}
+            _policy_cache_ts = time.monotonic()
+    except Exception:
+        pass  # DB unavailable — keep stale cache
+
+
+def _get_cache() -> dict:
+    if time.monotonic() - _policy_cache_ts > _CACHE_TTL:
+        _load_policy_cache()
+    return _policy_cache
+
+
+def invalidate_policy_cache():
+    """Force a cache reload on the next request (call after policy DB changes)."""
+    global _policy_cache_ts
+    _policy_cache_ts = 0.0
+
+
+# ── Always-allowed paths (independent of DB policy) ──────────────────────────
+# These cover auth flows, static files, and API endpoints used by all pages.
+_SYSTEM_PREFIXES = (
+    '/static/',
+    '/staticfiles/',
+    '/login/',
+    '/logout/',
+    '/oauth2/',
+    '/sso/',
+    '/api/property-snapshots/',
+    '/api/activity-feed/',
+)
+# Root path is always accessible (login_required on the view handles auth).
+_SYSTEM_EXACT = ('/',)
+
+
+def _is_path_allowed(path: str, group_slugs: set) -> bool:
+    """Return True if path is accessible for at least one of the group_slugs."""
+    # System paths always pass through
+    if path in _SYSTEM_EXACT:
+        return True
+    for p in _SYSTEM_PREFIXES:
+        if path.startswith(p):
+            return True
+
+    # Check per-group DB policy
+    cache = _get_cache()
+    for group in group_slugs:
+        for prefix in cache.get(group, frozenset()):
+            if prefix == '/dashboard/':
+                # '/dashboard/' covers both /dashboard/ and /  (handled via _SYSTEM_EXACT)
+                if path.startswith(prefix):
+                    return True
+            elif prefix and path.startswith(prefix):
+                return True
+    return False
+
+
+class AccessControlMiddleware:
+    """Enforce DB-based page policies; set request.user_group_slugs."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated:
+            # Lazy import avoids circular dependency at module load time
+            from .views import _get_user_group_slugs
+            group_slugs = _get_user_group_slugs(request)
+            request.user_group_slugs = group_slugs
+
+            # spdeveloper and superusers always have full access — skip DB check
+            is_full_access = 'spdeveloper' in group_slugs or request.user.is_superuser
+
+            if not is_full_access:
+                path = request.path_info
+                if not _is_path_allowed(path, group_slugs):
+                    from django.shortcuts import render
+                    logger.info(
+                        "AccessControlMiddleware: blocked %s %s from %s",
+                        getattr(request.user, 'email', request.user.username),
+                        group_slugs,
+                        path,
+                    )
+                    return render(request, 'dashboard/403.html', status=403)
+        else:
+            request.user_group_slugs = set()
+
+        return self.get_response(request)

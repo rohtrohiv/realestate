@@ -69,6 +69,44 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 
 logger = logging.getLogger(__name__)
 
+
+def _get_user_group_slugs(request) -> set:
+    """
+    UUID-safe group slug resolution for access decisions.
+
+    Resolution order:
+    1. Django mirrored groups (request.user.groups) — may be UUIDs when MIRROR_GROUPS=True
+    2. AZURE_GROUP_UUID_MAP in settings.py — maps UUID → slug (e.g. 'spcorporate')
+    3. Graph-resolved display names cached in session (fallback supplement)
+
+    Access decisions are always made from this function, never directly from Graph API.
+    """
+    from django.conf import settings
+    uuid_map = {k.lower(): v.lower() for k, v in getattr(settings, 'AZURE_GROUP_UUID_MAP', {}).items()}
+    resolved = set()
+
+    # Layer 1: Django mirrored groups (reliable even without Graph API)
+    user = getattr(request, 'user', None)
+    if user and user.is_authenticated:
+        for name in user.groups.values_list('name', flat=True):
+            slug = uuid_map.get(str(name).lower(), str(name).lower())
+            resolved.add(slug)
+
+        # Superusers always get full developer-level access as a fallback admin override
+        if user.is_superuser:
+            resolved.add('spdeveloper')
+            resolved.add('spcorporate')
+
+    # Layer 2: Graph-resolved display names (supplements Layer 1 if Graph API succeeded)
+    sso_group_names = getattr(request, 'sso_group_names', {}) or {}
+    for display_name in sso_group_names.values():
+        if display_name:
+            slug = uuid_map.get(display_name.lower(), display_name.lower())
+            resolved.add(slug)
+
+    return resolved
+
+
 def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, object]:
     """
     Populate SSO profile and group display names.
@@ -212,11 +250,11 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	context['sso_context'] = resolved
 	context['sso_group_display_names'] = resolved.get('group_names', {})
 
-	group_values = request.sso_groups or []
-	group_set = {str(value).lower() for value in group_values if value}
-	full_access_groups = {'spcorporate', 'spregionalmanager'}
+	group_set = _get_user_group_slugs(request)
+	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	context['has_full_access'] = bool(group_set & full_access_groups)
 	context['dashboard_only_access'] = 'spbusinessmanager' in group_set and not context['has_full_access']
+	context['user_group_slugs'] = list(group_set)
 	return context
 
 
@@ -232,12 +270,21 @@ def _split_community_label(label: str) -> Tuple[str, str]:
 
 
 def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[List[str]]]:
-	"""Resolve allowed property numbers and names for the requesting user."""
+	"""Resolve allowed property numbers and names for the requesting user.
+
+	Returns (None, None) for groups with unrestricted access (corporate, regional, developer).
+	Returns ([], []) when no properties can be resolved (unauthenticated or no mapping).
+	"""
 	if request is None:
 		return [], []
 
 	if not getattr(request, 'sso_profile', None):
 		_resolve_sso_context(request)
+
+	# Full-access groups bypass property filtering entirely
+	_full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
+	if _get_user_group_slugs(request) & _full_access_groups:
+		return None, None
 
 	profile = getattr(request, 'sso_profile', {}) or {}
 	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
@@ -23056,4 +23103,147 @@ def critical_incident_email_report(request):
         'total_incidents': total_incidents,
         'report_date': report_date,
         'view_label': view_label,
+    })
+
+
+# ─────────────────────────────────────────────────────────────
+# Access Management UI  (spdeveloper only)
+# ─────────────────────────────────────────────────────────────
+
+def _require_developer(request):
+    """Return HttpResponseForbidden if user is not spdeveloper, else None."""
+    group_slugs = getattr(request, 'user_group_slugs', None)
+    if group_slugs is None:
+        group_slugs = _get_user_group_slugs(request)
+    if 'spdeveloper' not in group_slugs:
+        from django.http import HttpResponseForbidden
+        return render(request, 'dashboard/403.html', status=403)
+    return None
+
+
+@login_required
+def access_management(request):
+    """Access management UI — read/write for spdeveloper group only."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+
+    from .models import GroupAccessPolicy, UserAccessOverride, AccessChangeLog
+
+    # ── Page list — read from spdeveloper rows (always has every page) ──────────
+    # spdeveloper is FULL_ACCESS_GROUPS so its rows are never toggled via UI,
+    # making them the canonical ordered source for the full page list.
+    ALL_PAGES = list(
+        GroupAccessPolicy.objects
+        .filter(group_name='spdeveloper')
+        .order_by('id')
+        .values_list('page_slug', 'page_label', 'page_url_prefix')
+    )
+    # spdeveloper is excluded from display: it always has full access (not configurable).
+    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanager']
+    from .page_registry import FULL_ACCESS_GROUPS as _FULL_ACCESS_GROUPS
+
+    actor_email = (
+        getattr(request.sso_profile, 'get', lambda k, d=None: d)('email')
+        if hasattr(request, 'sso_profile') and isinstance(request.sso_profile, dict)
+        else getattr(request.user, 'email', '')
+    ) or ''
+
+    # ── Handle POST (policy toggle or override CRUD) ──
+    if request.method == 'POST':
+        action = request.POST.get('action', '')
+
+        if action == 'toggle_policy':
+            group_name = request.POST.get('group_name', '').strip()
+            page_slug = request.POST.get('page_slug', '').strip()
+            new_val = request.POST.get('is_allowed', 'true').lower() == 'true'
+            # spdeveloper is always-full-access — never allow toggling via UI or API
+            if (group_name in DISPLAY_GROUPS
+                    and group_name not in _FULL_ACCESS_GROUPS
+                    and page_slug in {s for s, _, _ in ALL_PAGES}):
+                page_label = next((lbl for s, lbl, _ in ALL_PAGES if s == page_slug), page_slug)
+                obj, _ = GroupAccessPolicy.objects.get_or_create(
+                    group_name=group_name, page_slug=page_slug,
+                    defaults={'page_label': page_label, 'page_url_prefix': ''},
+                )
+                old_val = obj.is_allowed
+                obj.is_allowed = new_val
+                obj.save()
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email, action='toggle_policy',
+                    target_type='group', target=group_name,
+                    page_slug=page_slug, page_label=page_label,
+                    details={'old': old_val, 'new': new_val},
+                )
+                # Invalidate middleware policy cache so change takes effect immediately
+                from .middleware import invalidate_policy_cache
+                invalidate_policy_cache()
+            return JsonResponse({'ok': True})
+
+        elif action == 'add_override':
+            email = request.POST.get('email', '').strip().lower()
+            page_slug = request.POST.get('page_slug', '').strip()
+            override_type = request.POST.get('override_type', '').strip()
+            notes = request.POST.get('notes', '').strip()
+            page_label = next((lbl for s, lbl, _ in ALL_PAGES if s == page_slug), page_slug)
+            if email and page_slug and override_type in ('grant', 'deny'):
+                obj, created = UserAccessOverride.objects.update_or_create(
+                    email=email, page_slug=page_slug,
+                    defaults={
+                        'override_type': override_type,
+                        'page_label': page_label,
+                        'added_by': actor_email,
+                        'notes': notes,
+                    },
+                )
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email,
+                    action='add_override' if created else 'update_override',
+                    target_type='email', target=email,
+                    page_slug=page_slug, page_label=page_label,
+                    details={'override_type': override_type, 'notes': notes},
+                )
+                return JsonResponse({'ok': True})
+            return JsonResponse({'ok': False, 'error': 'Invalid input'}, status=400)
+
+        elif action == 'remove_override':
+            override_id = request.POST.get('override_id', '')
+            try:
+                obj = UserAccessOverride.objects.get(pk=int(override_id))
+                AccessChangeLog.objects.create(
+                    changed_by=actor_email, action='remove_override',
+                    target_type='email', target=obj.email,
+                    page_slug=obj.page_slug, page_label=obj.page_label,
+                    details={'override_type': obj.override_type},
+                )
+                obj.delete()
+                return JsonResponse({'ok': True})
+            except (UserAccessOverride.DoesNotExist, ValueError):
+                return JsonResponse({'ok': False, 'error': 'Not found'}, status=404)
+
+    # ── GET: build context ──
+    # Policy matrix for DISPLAY_GROUPS only (spdeveloper excluded — always full)
+    policies_qs = GroupAccessPolicy.objects.filter(group_name__in=DISPLAY_GROUPS)
+    policy_matrix = {}
+    for g in DISPLAY_GROUPS:
+        policy_matrix[g] = {s: False for s, _, _ in ALL_PAGES}
+    for p in policies_qs:
+        if p.group_name in policy_matrix and p.page_slug in policy_matrix[p.group_name]:
+            policy_matrix[p.group_name][p.page_slug] = p.is_allowed
+
+    overrides = list(UserAccessOverride.objects.order_by('email', 'page_slug').values(
+        'id', 'email', 'page_slug', 'page_label', 'override_type', 'added_by', 'added_at', 'notes'
+    ))
+    audit_log = list(AccessChangeLog.objects.order_by('-timestamp')[:200].values(
+        'timestamp', 'changed_by', 'action', 'target_type', 'target',
+        'page_slug', 'page_label', 'details'
+    ))
+
+    return render(request, 'dashboard/access_management.html', {
+        'all_pages': ALL_PAGES,
+        'all_groups': DISPLAY_GROUPS,
+        'policy_matrix_json': json.dumps(policy_matrix),
+        'overrides_json': json.dumps(overrides, default=str),
+        'audit_log_json': json.dumps(audit_log, default=str),
+        'all_pages_json': json.dumps([{'slug': s, 'label': l} for s, l, _ in ALL_PAGES]),
     })
