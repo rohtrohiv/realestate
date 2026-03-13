@@ -4,9 +4,6 @@
 {% block title %}Critical Incident Reporting — Olympus{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
 <style>
 *,*::before,*::after{box-sizing:border-box}
 body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
@@ -36,6 +33,8 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .upload-msg{font-size:12px;padding:8px 14px;border-radius:8px;font-weight:500}
 .upload-msg.success{background:rgba(34,145,90,.08);color:var(--green);border:1px solid rgba(34,145,90,.15)}
 .upload-msg.error{background:rgba(212,64,64,.06);color:var(--red);border:1px solid rgba(212,64,64,.15)}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.spin-icon{animation:spin 1s linear infinite}
 
 /* Metrics */
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
@@ -74,19 +73,6 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .sec-collapsible{overflow:hidden;transition:max-height .3s ease,opacity .2s ease;max-height:1200px;opacity:1}
 .sec-collapsible.collapsed{max-height:0;opacity:0}
 
-/* Interactive Map */
-.map-container{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:0;margin-bottom:20px;overflow:hidden}
-.map-header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--bdr)}
-.map-title{font-size:13px;font-weight:650;color:#1a3a4a}
-.map-legend{display:flex;align-items:center;gap:12px;font-size:10px;color:var(--t3)}
-.map-legend-item{display:flex;align-items:center;gap:4px}
-.map-legend-swatch{width:14px;height:10px;border-radius:2px}
-#incidentMap{height:480px;width:100%;z-index:1}
-.map-loading{display:flex;align-items:center;justify-content:center;height:480px;color:var(--t3);font-size:13px;gap:8px}
-.leaflet-popup-content{font-family:'DM Sans',system-ui,sans-serif;font-size:12px;line-height:1.5}
-.leaflet-popup-content strong{color:#1a3a4a}
-.popup-street-view{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 10px;background:#1a3a4a;color:#fff;border-radius:6px;font-size:11px;font-weight:600;text-decoration:none;transition:background .15s}
-.popup-street-view:hover{background:#2d5f6e;color:#fff}
 
 /* State summary (below map) */
 .summary-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:20px}
@@ -169,7 +155,10 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
     </div>
     <div class="page-hdr-right">
       {% if last_import %}
-        <span class="last-import">Last import: {{ last_import|date:"M j, Y g:i A" }}</span>
+        {% load tz %}
+        {% timezone "America/Chicago" %}
+        <span class="last-import">Last Data Refresh: {{ last_import|date:"M j, Y g:i A" }} CT{% if report_date_range %} - {{ report_date_range }}{% endif %}</span>
+        {% endtimezone %}
       {% endif %}
     </div>
   </div>
@@ -193,23 +182,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
     </div>
   </div>
 
-  <!-- Upload bar -->
-  {% if upload_message %}
-    {% with msg_parts=upload_message %}
-      {% if "success:" in upload_message %}
-        <div class="upload-msg success">{{ upload_message|cut:"success:" }}</div>
-      {% elif "error:" in upload_message %}
-        <div class="upload-msg error">{{ upload_message|cut:"error:" }}</div>
-      {% endif %}
-    {% endwith %}
-  {% endif %}
-
-  <div class="upload-bar" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-    <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
-      {% csrf_token %}
-      <input type="file" name="incident_file" accept=".xlsx,.xls" class="upload-file" id="incidentFile">
-      <button type="submit" class="upload-btn">Import Report</button>
-    </form>
+  <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px;">
     <button type="button" onclick="generateCriticalEmail()" style="background:#1D4477;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 4L12 13 2 4"/></svg>
       Generate Pending Critical Email
@@ -302,44 +275,6 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
     </div>
   {% endif %}
 
-  <!-- Incident Map (collapsible) -->
-  <div class="sec">
-    <span class="sec-label">Incident Map</span>
-    <div class="sec-line"></div>
-    <button class="sec-toggle collapsed" id="stateToggle" onclick="toggleStateSection()">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-      <span id="stateToggleLabel">Show</span>
-    </button>
-  </div>
-  <div class="sec-collapsible collapsed" id="stateCollapsible">
-    <div class="map-container">
-      <div class="map-header">
-        <div class="map-title">Property Incident Locations</div>
-        <div class="map-legend">
-          <div class="map-legend-item"><div class="map-legend-swatch" style="background:#D44040"></div>Critical</div>
-          <div class="map-legend-item"><div class="map-legend-swatch" style="background:#E67E22"></div>Incidents</div>
-          <div class="map-legend-item" style="font-size:9px;color:var(--t3);margin-left:8px">Click marker for details &middot; Zoom with scroll</div>
-        </div>
-      </div>
-      <div id="incidentMap"></div>
-    </div>
-    {% if state_summary %}
-    <div class="summary-grid">
-      {% for ss in state_summary %}
-        {% if ss.state %}
-          <a href="?view={{ view_mode }}&state={{ ss.state }}{% if critical_only %}&critical=1{% endif %}"
-             class="state-card {% if state_filter == ss.state %}active{% endif %}">
-            <div class="state-name">{{ ss.state }}</div>
-            <div class="state-counts">
-              <span>Total: <strong>{{ ss.total }}</strong></span>
-              <span>Critical: <strong>{{ ss.critical }}</strong></span>
-            </div>
-          </a>
-        {% endif %}
-      {% endfor %}
-    </div>
-    {% endif %}
-  </div>
 
   <!-- Incident detail table -->
   <div class="sec">
@@ -538,140 +473,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script>
-// ── Collapsible state section ──
-var mapInitialized = false;
-function toggleStateSection() {
-  var toggle = document.getElementById('stateToggle');
-  var content = document.getElementById('stateCollapsible');
-  var label = document.getElementById('stateToggleLabel');
-  var isCollapsed = toggle.classList.contains('collapsed');
-  toggle.classList.toggle('collapsed', !isCollapsed);
-  content.classList.toggle('collapsed', !isCollapsed);
-  label.textContent = isCollapsed ? 'Hide' : 'Show';
-  // Initialize map on first open (Leaflet needs visible container)
-  if (isCollapsed && !mapInitialized) {
-    mapInitialized = true;
-    setTimeout(initIncidentMap, 150);
-  }
-}
-
-// ── Leaflet Map ──
-var mapProperties = {{ map_data_json|safe }};
-var viewMode = '{{ view_mode }}';
-var criticalOnly = {{ critical_only|yesno:"true,false" }};
-
-function initIncidentMap() {
-  var usBounds = L.latLngBounds([24.396308, -125.0], [49.384358, -66.93457]);
-  var map = L.map('incidentMap', {
-    scrollWheelZoom: true,
-    maxBounds: usBounds.pad(0.1),
-    maxBoundsViscosity: 1.0,
-    minZoom: 3
-  }).setView([37.5, -96], 4);
-
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap contributors',
-    maxZoom: 19
-  }).addTo(map);
-
-  var markers = L.markerClusterGroup({
-    maxClusterRadius: 45,
-    iconCreateFunction: function(cluster) {
-      var children = cluster.getAllChildMarkers();
-      var total = 0, crit = 0;
-      children.forEach(function(m) { total += m.options._incTotal || 0; crit += m.options._incCritical || 0; });
-      var color = crit > 0 ? '#D44040' : '#E67E22';
-      var size = total > 50 ? 48 : total > 20 ? 40 : 32;
-      return L.divIcon({
-        html: '<div style="background:' + color + ';color:#fff;width:' + size + 'px;height:' + size + 'px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;font-family:DM Sans,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25);border:2px solid #fff">' + total + '</div>',
-        className: '', iconSize: [size, size]
-      });
-    }
-  });
-
-  // Geocode cache in localStorage
-  var GEO_CACHE_KEY = 'oly_incident_geocache';
-  var geoCache = {};
-  try { geoCache = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}'); } catch(e) {}
-  function saveGeoCache() { try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(geoCache)); } catch(e) {} }
-
-  var queue = mapProperties.slice();
-  var delay = 0;
-
-  function processNext() {
-    if (queue.length === 0) {
-      map.addLayer(markers);
-      if (markers.getLayers().length > 0) {
-        var bounds = markers.getBounds().pad(0.1);
-        // Clamp to US bounds
-        if (usBounds.contains(bounds)) {
-          map.fitBounds(bounds);
-        } else {
-          map.fitBounds(usBounds);
-        }
-      }
-      return;
-    }
-    var prop = queue.shift();
-    var addr = prop.address;
-    var cacheKey = addr.replace(/\s+/g, ' ').trim().toLowerCase();
-
-    if (geoCache[cacheKey]) {
-      addMarker(prop, geoCache[cacheKey]);
-      processNext();
-      return;
-    }
-
-    // Geocode via Nominatim (free, 1 req/sec)
-    setTimeout(function() {
-      var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(addr);
-      fetch(url, { headers: { 'Accept': 'application/json' } })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (data && data.length > 0) {
-            var coords = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-            geoCache[cacheKey] = coords;
-            saveGeoCache();
-            addMarker(prop, coords);
-          }
-          processNext();
-        })
-        .catch(function() { processNext(); });
-    }, delay);
-    delay = 1100; // 1 req/sec after first
-  }
-
-  function addMarker(prop, coords) {
-    var hasCritical = prop.critical > 0;
-    var color = hasCritical ? '#D44040' : '#E67E22';
-    var icon = L.divIcon({
-      html: '<div style="background:' + color + ';color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;font-family:DM Sans,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">' + prop.total + '</div>',
-      className: '', iconSize: [28, 28], iconAnchor: [14, 14]
-    });
-
-    var streetViewUrl = 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + coords[0] + ',' + coords[1];
-    var googleMapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(prop.address);
-
-    var popup = '<strong>' + prop.name + '</strong><br>'
-      + '<span style="color:#6D6A63;font-size:11px">' + prop.address.split(',').slice(0,2).join(',') + '</span><br>'
-      + '<span style="font-size:11px">' + prop.state + ' &middot; ' + prop.total + ' incident' + (prop.total !== 1 ? 's' : '')
-      + (prop.critical > 0 ? ' &middot; <span style="color:#D44040;font-weight:600">' + prop.critical + ' critical</span>' : '')
-      + '</span><br>'
-      + '<a href="' + googleMapsUrl + '" target="_blank" class="popup-street-view" style="margin-right:4px">'
-      + '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg> Google Maps</a>'
-      + '<a href="' + streetViewUrl + '" target="_blank" class="popup-street-view">'
-      + '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/><line x1="2" y1="12" x2="22" y2="12"/></svg> Street View</a>';
-
-    var marker = L.marker(coords, { icon: icon, _incTotal: prop.total, _incCritical: prop.critical });
-    marker.bindPopup(popup, { maxWidth: 280 });
-    markers.addLayer(marker);
-  }
-
-  processNext();
-}
 
 function openDetail(row) {
   var id = row.getAttribute('data-id');
@@ -776,7 +578,7 @@ function generateCriticalEmail(){
       h += '<ul style="list-style-type:disc;padding-left:20px;">';
       for(var i=0;i<d.properties.length;i++){
         var prop = d.properties[i];
-        h += '<li style="margin-bottom:14px;">';
+        h += '<li style="margin-bottom:24px;">';
         h += '<strong style="font-style:italic;">' + prop.name + '</strong>';
         for(var j=0;j<prop.incidents.length;j++){
           var inc = prop.incidents[j];
@@ -810,7 +612,7 @@ function generateCriticalEmail(){
         h += '<td style="padding:4px 14px;text-align:right;font-weight:700;">'+row.inc.days+'</td>';
         h += '<td style="padding:4px 14px;font-weight:600;">'+row.prop.name+'</td>';
         h += '<td style="padding:4px 14px;">'+row.prop.state+'</td>';
-        h += '<td style="padding:4px 14px;">'+(row.inc.issue_type || '(blank)')+'</td>';
+        h += '<td style="padding:4px 14px;">'+(row.inc.issue_type || '')+'</td>';
         h += '<td style="padding:4px 14px;">'+row.inc.status+'</td>';
         h += '<td style="padding:4px 14px;">'+row.inc.regional_manager+'</td>';
         h += '</tr>';

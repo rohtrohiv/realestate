@@ -22355,10 +22355,7 @@ def critical_incidents(request):
 
     context = {}
 
-    # ── Handle file upload ──
     upload_message = ''
-    if request.method == 'POST' and request.FILES.get('incident_file'):
-        upload_message = _handle_incident_upload(request)
 
     # ── View toggle: all (default), pending, completed, new ──
     view_mode = request.GET.get('view', 'all')
@@ -22452,12 +22449,60 @@ def critical_incidents(request):
     # ── Filter options ──
     all_incidents = CriticalIncident.objects.all()
     states = sorted(set(all_incidents.exclude(state='').values_list('state', flat=True)))
-    properties = sorted(set(all_incidents.exclude(property_name='').values_list('property_name', flat=True)))
     rms = sorted(set(all_incidents.exclude(portfolio='').values_list('portfolio', flat=True)))
     issue_types = sorted(set(all_incidents.exclude(critical_issue_type='').values_list('critical_issue_type', flat=True)))
 
-    # ── Last import info ──
-    last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
+    # Property dropdown: only active Olympus properties (exclude LivCor/Blackstone & test)
+    # Match incident property names against dim_info_property
+    from django.db import connections
+    _active_props = set()
+    try:
+        with connections['analytics'].cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (property_number) property_name
+                FROM analytics.dim_info_property
+                WHERE property_number IS NOT NULL
+                  AND property_name IS NOT NULL
+                  AND COALESCE(partner, '') NOT ILIKE '%%BLACKSTONE%%'
+                  AND COALESCE(partner, '') NOT ILIKE '%%LIVCOR%%'
+                  AND COALESCE(investor, '') NOT ILIKE '%%BLACKSTONE%%'
+                  AND COALESCE(investor, '') NOT ILIKE '%%LIVCOR%%'
+                  AND property_name NOT ILIKE '%%test%%'
+                ORDER BY property_number, modified_date DESC NULLS LAST
+            """)
+            _active_props = {row[0].strip() for row in cur.fetchall() if row[0]}
+    except Exception:
+        pass
+    # Intersect with incident property names that actually have data
+    _incident_props = set(all_incidents.exclude(property_name='').values_list('property_name', flat=True))
+    if _active_props:
+        properties = sorted(_incident_props & _active_props)
+    else:
+        # Fallback: exclude test properties from incident data
+        properties = sorted(p for p in _incident_props if 'test' not in p.lower())
+
+    # ── Last import info (use Z: drive file mod time if available) ──
+    last_import = None
+    report_date_range = ''
+    _incident_file = _find_incident_file()
+    if _incident_file:
+        import os
+        from datetime import datetime as _dt
+        _mtime = os.path.getmtime(_incident_file)
+        last_import = timezone.make_aware(_dt.fromtimestamp(_mtime), timezone=__import__('zoneinfo').ZoneInfo('America/Chicago'))
+        # Read date range from row 5 of the Excel file
+        try:
+            import openpyxl as _opx
+            _wb = _opx.load_workbook(_incident_file, read_only=True, data_only=True)
+            _ws = _wb.worksheets[0]
+            _row5_val = _ws.cell(5, 1).value
+            _wb.close()
+            if _row5_val:
+                report_date_range = str(_row5_val).strip()
+        except Exception:
+            pass
+    if not last_import:
+        last_import = CriticalIncident.objects.order_by('-imported_at').values_list('imported_at', flat=True).first()
 
     # ── Status breakdown for pending ──
     status_breakdown = []
@@ -22467,27 +22512,6 @@ def critical_incidents(request):
             .annotate(count=Count('id'))
             .order_by('-count')
         )
-
-    # ── Map data: incidents grouped by property with address ──
-    import json as _json
-    map_props = list(
-        qs.exclude(property_address='').values('property_name', 'property_address', 'state')
-        .annotate(
-            total=Count('id'),
-            critical=Count('id', filter=Q(is_critical_final=True)),
-        )
-        .order_by('-total')
-    )
-    map_data_json = _json.dumps([
-        {
-            'name': p['property_name'],
-            'address': p['property_address'],
-            'state': p['state'],
-            'total': p['total'],
-            'critical': p['critical'],
-        }
-        for p in map_props
-    ])
 
     context.update({
         'view_mode': view_mode,
@@ -22508,44 +22532,38 @@ def critical_incidents(request):
         'critical_only': critical_only,
         'search_q': search_q,
         'last_import': last_import,
+        'report_date_range': report_date_range,
         'upload_message': upload_message,
         'status_breakdown': status_breakdown,
         'total_all': CriticalIncident.objects.count(),
         'pending_all': CriticalIncident.objects.filter(is_resolved=False).count(),
         'completed_all': CriticalIncident.objects.filter(is_resolved=True).count(),
-        'new_count': CriticalIncident.objects.filter(import_batch=latest_batch).count() if latest_batch else 0,
+        'new_count': CriticalIncident.objects.filter(is_new=True).count(),
         'latest_batch': latest_batch or '',
-        'map_data_json': map_data_json,
     })
 
     context = _apply_sso_context(context, request)
     return render(request, 'dashboard/critical_incidents.html', context)
 
 
-def _handle_incident_upload(request):
-    """Process uploaded Leonardo Excel file and import incidents."""
-    import tempfile
+INCIDENT_REPORT_DIR = r'Z:\Critical Incident Reporting'
+
+
+def _import_incident_file(file_path):
+    """Import incidents from an Excel file on disk. Returns status string."""
     import os
     from dashboard.management.commands.import_incidents import (
         COLUMN_MAP, parse_datetime_str, parse_date_str, clean_text, parse_state,
     )
     from .models import CriticalIncident
-    from datetime import date as _date
+    from datetime import date as _date, timedelta
     import openpyxl
 
-    uploaded = request.FILES['incident_file']
-    if not uploaded.name.endswith(('.xlsx', '.xls')):
-        return 'error:Please upload an Excel file (.xlsx)'
-
-    # Save to temp file
-    suffix = os.path.splitext(uploaded.name)[1]
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        for chunk in uploaded.chunks():
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    if not os.path.isfile(file_path):
+        return f'error:File not found: {file_path}'
 
     try:
-        wb = openpyxl.load_workbook(tmp_path, read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
         ws = wb.worksheets[0]
 
         # Auto-detect header row: find row with "Portfolio" in column A
@@ -22563,7 +22581,6 @@ def _handle_incident_upload(request):
         skipped = 0
 
         # NEW = incident_datetime within 7 days before upload day (Tuesday)
-        from datetime import timedelta
         today = _date.today()
         cutoff = today - timedelta(days=7)
 
@@ -22597,7 +22614,6 @@ def _handle_incident_upload(request):
             fields['import_batch'] = batch_id
 
             # Duplicate check: match on property + datetime + description
-            # If exists, update the existing row (no duplicate created)
             lookup = {
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
@@ -22623,11 +22639,40 @@ def _handle_incident_upload(request):
 
     except Exception as e:
         return f'error:Import failed: {str(e)}'
-    finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+
+
+def _find_incident_file():
+    """Find the most recent .xlsx file in the incident report folder."""
+    import os
+    if not os.path.isdir(INCIDENT_REPORT_DIR):
+        return None
+    xlsx_files = [
+        os.path.join(INCIDENT_REPORT_DIR, f)
+        for f in os.listdir(INCIDENT_REPORT_DIR)
+        if f.endswith(('.xlsx', '.xls'))
+    ]
+    if not xlsx_files:
+        return None
+    return max(xlsx_files, key=os.path.getmtime)
+
+
+@login_required
+def critical_incidents_refresh(request):
+    """AJAX endpoint: re-import the incident file from Z: drive."""
+    from django.http import JsonResponse
+
+    file_path = _find_incident_file()
+    if not file_path:
+        return JsonResponse({
+            'status': 'error',
+            'message': 'No incident report file found in Z:\\Critical Incident Reporting',
+        })
+
+    result = _import_incident_file(file_path)
+    if result.startswith('success:'):
+        return JsonResponse({'status': 'ok', 'message': result.replace('success:', '')})
+    else:
+        return JsonResponse({'status': 'error', 'message': result.replace('error:', '')})
 
 
 @login_required
