@@ -978,14 +978,16 @@ def financial_reporting(request):
 	# ── Build dynamic financial data (D object) from database tables ──────
 	# Cache for 30 minutes to avoid 5s DB build on every page load
 	from dashboard.financial_data_builder import build_financial_data
-	cache_key = 'financial_reporting_d_object'
+	_req_year = request.GET.get('year')
+	_sel_year = int(_req_year) if _req_year and _req_year.isdigit() else None
+	cache_key = f'financial_reporting_d_object_{_sel_year or "default"}'
 	# Force rebuild if ?rebuild=1 in URL
 	if request.GET.get('rebuild') == '1':
 		cache.delete(cache_key)
 	financial_data_json = cache.get(cache_key)
 	if financial_data_json is None:
 		try:
-			financial_data = build_financial_data(investor_exclude='LivCor')
+			financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year)
 			financial_data_json = json.dumps(financial_data, cls=DjangoJSONEncoder)
 			cache.set(cache_key, financial_data_json, 1800)  # 30 min
 			print(f"financial_reporting: built D object with {len(financial_data.get('props', []))} properties ({len(financial_data_json)//1024} KB)")
@@ -15327,6 +15329,43 @@ def property_snapshots_api(request):
 	except Exception:
 		pass
 
+	# ── Override avg_turn_time with AVG(turn_time_measure_second) from drill-through ──
+	try:
+		_att_where = ['turn_time_measure_second IS NOT NULL']
+		_att_params = []
+		if allowed_property_names is not None:
+			if allowed_property_names:
+				_att_where.append('property_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_att_params.extend(allowed_property_names)
+			else:
+				_att_where.append('1=0')
+		_att_where.append("LOWER(COALESCE(investor, '')) NOT LIKE %s")
+		_att_params.append('%livcor%')
+		if inv_list:
+			_att_where.append('investor IN (' + ','.join(['%s'] * len(inv_list)) + ')')
+			_att_params.extend(inv_list)
+		if comm_list:
+			_att_where.append('property_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
+			_att_params.extend(comm_list)
+		_att_w = ' WHERE ' + ' AND '.join(_att_where)
+		with connection.cursor() as _cur:
+			_cur.execute(
+				'SELECT property_name, AVG(turn_time_measure_second) '
+				'FROM web_ai.avg_turn_time_drill_through'
+				+ _att_w +
+				' GROUP BY property_name ORDER BY property_name',
+				_att_params,
+			)
+			_att_rows = []
+			for _pn, _avg in _cur.fetchall():
+				_pn = (_pn or '').strip()
+				if _pn and _avg is not None:
+					_att_rows.append({'name': _pn, 'value': round(float(_avg), 1)})
+		if _att_rows:
+			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
+	except Exception as _att_exc:
+		print(f'[SNAPSHOT] avg_turn_time drill-through fallback failed: {_att_exc}')
+
 	# ── Override service_requests with avg days_open from drill-through ──
 	try:
 		with connection.cursor() as cur:
@@ -18915,27 +18954,38 @@ _PORTFOLIO_EXCEL_PATH = os.path.join(
 )
 
 def _get_disposed_property_codes():
-	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel."""
+	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel.
+
+	A code is only treated as disposed if ALL rows with that code have a Disposition Date.
+	If a code appears again with no Disposition Date (recapitalized / reused), it is active.
+	"""
 	import openpyxl as _openpyxl
 	disposed = set()
+	active = set()
 	try:
 		wb = _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True)
 		try:
 			ws = wb['Portfolio']
 			for row in ws.iter_rows(min_row=2, values_only=True):
-				if row[1] and row[26]:  # Asset Name and Disposition Date both present
-					code = str(row[0]).strip() if row[0] is not None else ''
-					try:
-						code = str(int(float(code)))
-					except (ValueError, TypeError):
-						pass
-					if code:
-						disposed.add(code)
+				if not row[1]:  # No Asset Name — skip blank rows
+					continue
+				code = str(row[0]).strip() if row[0] is not None else ''
+				try:
+					code = str(int(float(code)))
+				except (ValueError, TypeError):
+					pass
+				if not code:
+					continue
+				if row[26]:  # Disposition Date present — disposed entry
+					disposed.add(code)
+				else:  # No Disposition Date — active entry
+					active.add(code)
 		finally:
 			wb.close()
 	except Exception:
 		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
-	return disposed
+	# A code with any active row is not disposed (handles recapitalized properties)
+	return disposed - active
 
 
 def _load_property_excel_data():
@@ -21234,13 +21284,15 @@ def investor_dashboard(request):
     from dashboard.financial_data_builder import build_financial_data
 
     # Use cached dynamic data from database tables (30-min cache)
-    cache_key = 'financial_reporting_d_object'
+    _req_year = request.GET.get('year')
+    _sel_year = int(_req_year) if _req_year and _req_year.isdigit() else None
+    cache_key = f'financial_reporting_d_object_{_sel_year or "default"}'
     if request.GET.get('rebuild') == '1':
         cache.delete(cache_key)
     financial_data_json = cache.get(cache_key)
     if financial_data_json is None:
         try:
-            financial_data = build_financial_data(investor_exclude='LivCor')
+            financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year)
             financial_data_json = _json.dumps(financial_data, cls=DjangoJSONEncoder)
             cache.set(cache_key, financial_data_json, 1800)  # 30 min
             print(f"investor_dashboard: built D object with {len(financial_data.get('props', []))} properties")
@@ -22007,7 +22059,7 @@ def acquisitions_dashboard(request):
 	from django.core.cache import cache
 	D, TP, TL, TS = _load_acquisitions_excel()
 
-	# Build FL regional comps from financial data (cached)
+	# Build all-portfolio comps from financial data (cached) — filtered client-side by state/city
 	fl_comps = []
 	try:
 		fin_json = cache.get('financial_reporting_d_object')
@@ -22016,26 +22068,26 @@ def acquisitions_dashboard(request):
 		else:
 			from dashboard.financial_data_builder import build_financial_data
 			fin = build_financial_data(investor_exclude='LivCor')
-		fl_props = [p for p in fin.get('props', []) if p.get('state') == 'FL']
-		# Gulf Coast / Panhandle properties flagged as closest comps to Pensacola
+		# Gulf Coast / Panhandle — closest geographic comps to Palmilla (Pensacola, FL)
 		gulf_coast = {'Olympus Emerald Coast', 'Primrose at Santa Rosa Beach'}
-		for p in fl_props:
+		for p in fin.get('props', []):
 			k = p.get('kpis', {})
 			fl_comps.append({
 				'name': p['name'],
 				'city': p.get('city', ''),
+				'state': p.get('state', ''),
 				'units': p['units'],
 				'rev_pu': k.get('rev_pu', 0),
 				'opex_pu': k.get('opex_pu', 0),
 				'noi_pu': k.get('noi_pu', 0),
 				'noi_margin': round(k.get('noi_margin', 0), 1),
 				'vac_pct': round(k.get('vac_pct', 0), 1),
-				'is_gulf_coast': p['name'] in gulf_coast,
+				'is_closest_comp': p['name'] in gulf_coast,
 			})
-		# Sort: gulf coast first, then by rev_pu desc
-		fl_comps.sort(key=lambda x: (not x['is_gulf_coast'], -x['rev_pu']))
+		# Closest comps float to top within each state, then sorted by rev_pu desc
+		fl_comps.sort(key=lambda x: (x['state'], not x['is_closest_comp'], -x['rev_pu']))
 	except Exception:
-		logger.warning('acquisitions_dashboard: failed to build FL comps', exc_info=True)
+		logger.warning('acquisitions_dashboard: failed to build comps', exc_info=True)
 
 	return render(request, 'dashboard/acquisitions.html', {
 		'D_json': json.dumps(D),

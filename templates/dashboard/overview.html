@@ -204,19 +204,18 @@
 .perf-cards { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--bdr2) transparent; }
 .perf-cards::-webkit-scrollbar { height: 6px; }
 .perf-cards::-webkit-scrollbar-thumb { background: var(--bdr2); border-radius: 3px; }
-.perf-card { flex: 0 0 auto; width: 220px; background: #fff; border: 1px solid var(--bdr); border-left: 4px solid var(--gold); border-radius: 10px; padding: 14px 16px; transition: transform .15s, box-shadow .15s; }
-.perf-card:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
-#perfTopRow .perf-card { border-left-color: var(--gold); }
-#perfBottomRow .perf-card { border-left-color: var(--amber); }
-.perf-card-name { font-size: 12px; font-weight: 700; color: var(--t1); line-height: 1.3; }
-.perf-card-sub { font-size: 10px; color: var(--t3); margin-top: 3px; }
-.perf-metric-val { font-size: 18px; font-weight: 700; color: var(--t1); font-family: 'DM Sans', system-ui, sans-serif; margin-top: 8px; }
-.perf-metric-val.primary { color: var(--gold); }
-.perf-yoy { font-size: 11px; font-weight: 600; margin-top: 4px; }
-.perf-bar { height: 3px; border-radius: 2px; margin-top: 10px; }
-.perf-bar.top { background: var(--gold); }
-.perf-bar.bottom { background: var(--amber); }
-.perf-card-metrics { margin-top: 4px; }
+.perf-card { flex: 1 1 0; min-width: 160px; background: #fff; border: 1px solid #ECEAE5; border-top: 3px solid var(--pac, var(--gold)); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.05); transition: background .25s, box-shadow .25s, transform .25s; }
+.perf-card:hover { background: color-mix(in srgb, var(--pac, var(--gold)) 8%, #fff); box-shadow: 0 6px 20px color-mix(in srgb, var(--pac, var(--gold)) 18%, transparent); transform: translateY(-2px); }
+#perfTopRow .perf-card { --pac: #22915A; }
+#perfBottomRow .perf-card { --pac: #D47820; }
+.perf-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+.perf-card-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; }
+.perf-card-icon { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--pac, var(--gold)) 12%, #fff); display: flex; align-items: center; justify-content: center; color: var(--pac, var(--gold)); flex-shrink: 0; }
+.perf-card-name { font-size: 13px; font-weight: 700; color: #1D1B18; line-height: 1.3; }
+.perf-card-sub { font-size: 10px; color: #94A3B8; margin-top: 2px; }
+.perf-metric-val { font-size: 24px; font-weight: 700; color: var(--pac, var(--gold)); font-family: 'DM Sans', system-ui, sans-serif; line-height: 1; margin: 8px 0 0; }
+.perf-yoy { font-size: 11px; font-weight: 600; display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.perf-card-metrics { margin-top: 0; }
 
 /* ── Responsive ── */
 @media (max-width: 900px) {
@@ -1025,7 +1024,7 @@ var PERF_CFG = {
     renewal_conversion:    { label:'Renewal Conversion',   better:'high', unit:'%',     prefix:'' },
     trade_out:             { label:'Trade Out Analysis',   better:'high', unit:'',      prefix:'$' },
     service_requests:      { label:'Service Requests',     better:'low',  unit:' days', prefix:'' },
-    avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'' },
+    avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'', decimals:0 },
     delinquency:           { label:'Delinquency',          better:'low',  unit:'%',     prefix:'' },
     executed_rent_yoy:     { label:'Executed Rent YoY',    better:'high', unit:'%',     prefix:'' },
     in_place_rent_per_sqft:{ label:'In-Place Rent/SqFt',  better:'high', unit:'',      prefix:'$' },
@@ -1059,7 +1058,7 @@ function _fmtVal(v, key) {
     } else if (Math.abs(num) >= 1000 && !cfg.unit) {
         s += num.toLocaleString(undefined, {maximumFractionDigits:0});
     } else {
-        s += num.toFixed(Math.abs(num) < 10 ? 2 : 1);
+        s += num.toFixed(cfg.decimals !== undefined ? cfg.decimals : (Math.abs(num) < 10 ? 2 : 1));
     }
     if (cfg.unit) s += cfg.unit;
     return s;
@@ -1164,20 +1163,22 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         var yoyColor = yoyVal === 0 ? '#6D6A63' : (yoyGood ? 'var(--green)' : 'var(--red)');
         var yoyArrow = yoyVal > 0 ? '&#9650;' : (yoyVal < 0 ? '&#9660;' : '&#9644;');
         var yoyAbs   = Math.abs(yoyVal);
-        var yoyStr   = (mcfg.unit === '%' || IS_YOY_METRIC[primaryKey]) ? yoyAbs.toFixed(2) + 'pp' : yoyAbs.toFixed(1);
+        var yoyStr   = (mcfg.unit === '%' || IS_YOY_METRIC[primaryKey]) ? yoyAbs.toFixed(2) + '%' : yoyAbs.toFixed(1);
         if (primaryKey === 'in_place_rent_per_sqft') yoyStr = yoyAbs.toFixed(1) + '%';
         yoyHtml = '<div class="perf-yoy" style="color:' + yoyColor + ';">' + yoyArrow + ' ' + yoyStr + ' YoY</div>';
     }
 
-    var metricsHtml = '<div><div class="perf-metric-val primary">' + _fmtVal(val, primaryKey) + '</div></div>';
+    var iconSvg = isTop
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>';
 
     return '<div class="perf-card">' +
-        '<div class="perf-card-hdr">' +
-            '<div><div class="perf-card-name">' + name + '</div>' + subHtml + '</div>' +
+        '<div class="perf-card-top">' +
+            '<div class="perf-card-name">' + name + '</div>' +
+            '<div class="perf-card-icon">' + iconSvg + '</div>' +
         '</div>' +
-        '<div class="perf-card-metrics">' + metricsHtml + '</div>' +
+        '<div class="perf-metric-val">' + _fmtVal(val, primaryKey) + '</div>' +
         yoyHtml +
-        '<div class="perf-bar ' + (isTop ? 'top' : 'bottom') + '"></div>' +
     '</div>';
 }
 

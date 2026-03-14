@@ -394,8 +394,20 @@ tr:hover td{background:var(--bg2)}
     <div>
       <div class="tbl-card">
         <div class="card-head" style="margin-bottom:14px">
-          <div><div class="card-title">FL Portfolio Comps</div><div class="card-sub">Actual T-12 performance · managed Florida properties · vs. Palmilla model</div></div>
-          <div class="card-badge">Gulf Coast highlighted</div>
+          <div>
+            <div class="card-title" id="compsTitle">Portfolio Comps</div>
+            <div class="card-sub" id="compsSub">Actual T-12 performance · vs. Palmilla model</div>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center">
+            <div style="display:flex;align-items:center;gap:5px">
+              <label for="compsState" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">State</label>
+              <input id="compsState" type="text" value="FL" maxlength="2" placeholder="e.g. FL" style="width:44px;padding:5px 8px;font-size:12px;font-weight:600;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);text-transform:uppercase;text-align:center;outline:none"/>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px">
+              <label for="compsCity" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">City</label>
+              <input id="compsCity" type="text" placeholder="All cities" style="width:110px;padding:5px 8px;font-size:12px;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);outline:none"/>
+            </div>
+          </div>
         </div>
         <div id="modelComps"></div>
       </div>
@@ -536,7 +548,7 @@ const THIRD_PARTY_NAMES=new Set((D.third_party_names||[]).map(function(n){return
 const TP={{ TP_json|safe }};
 const TL={{ TL_json|safe }};
 const TS={{ TS_json|safe }};
-const FL_COMPS={{ fl_comps_json|default:'[]'|safe }};
+const ALL_COMPS={{ fl_comps_json|default:'[]'|safe }};
 
 // ============================================================
 // HELPERS
@@ -1420,35 +1432,55 @@ function recalcModel(){
     }
   });
 
-  // ── FL Portfolio Comps card ──────────────────────────────────
+  // ── Portfolio Comps card (dynamic state/city filter) ─────────
   var compsEl=document.getElementById('modelComps');
-  if(compsEl&&FL_COMPS&&FL_COMPS.length){
-    // Model (Palmilla) computed row
-    var m_revPu=Math.round((egi)/units), m_opexPu=Math.round(opex/units), m_noiPu=Math.round(noi/units);
-    var m_noiM=noi>0&&egi>0?(noi/egi*100).toFixed(1):0, m_vac=vacPct*100;
+  var m_revPu=Math.round(egi/units), m_opexPu=Math.round(opex/units), m_noiPu=Math.round(noi/units);
+  var m_noiM=noi>0&&egi>0?(noi/egi*100).toFixed(1):0, m_vac=vacPct*100;
 
-    // Weighted avg across all FL comps
-    var tot_u=FL_COMPS.reduce(function(a,p){return a+p.units;},0);
-    var wa=FL_COMPS.reduce(function(a,p){
-      return {rev:a.rev+p.rev_pu*p.units,opex:a.opex+p.opex_pu*p.units,
-              noi:a.noi+p.noi_pu*p.units,nm:a.nm+p.noi_margin*p.units,vac:a.vac+p.vac_pct*p.units};
-    },{rev:0,opex:0,noi:0,nm:0,vac:0});
-    var avg={rev_pu:Math.round(wa.rev/tot_u),opex_pu:Math.round(wa.opex/tot_u),
-             noi_pu:Math.round(wa.noi/tot_u),noi_margin:(wa.nm/tot_u).toFixed(1),vac_pct:(wa.vac/tot_u).toFixed(1)};
+  function deltaSpan(model,comp,pct,higherBetter){
+    var diff=model-comp, good=higherBetter?(diff>=0):(diff<=0);
+    var sign=diff>=0?'+':'';
+    var col=good?'var(--green)':'var(--rose)';
+    var fmt=pct?(sign+diff.toFixed(1)+'%'):(sign+'$'+Math.abs(Math.round(diff)).toLocaleString());
+    if(pct&&diff<0)fmt=diff.toFixed(1)+'%';
+    return '<span style="font-size:10px;color:'+col+';margin-left:4px">('+fmt+')</span>';
+  }
 
-    function deltaSpan(model,comp,pct,higherBetter){
-      var diff=model-comp, good=higherBetter?(diff>=0):(diff<=0);
-      var sign=diff>=0?'+':'';
-      var col=good?'var(--green)':'var(--rose)';
-      var fmt=pct?(sign+diff.toFixed(1)+'%'):(sign+'$'+Math.abs(Math.round(diff)).toLocaleString()+(diff<0?'':''));
-      if(pct&&diff<0)fmt=diff.toFixed(1)+'%';
-      return '<span style="font-size:10px;color:'+col+';margin-left:4px">('+fmt+')</span>';
+  function renderComps(stateVal, cityVal){
+    if(!compsEl||!ALL_COMPS) return;
+    var st=(stateVal||'').trim().toUpperCase();
+    var ct=(cityVal||'').trim().toLowerCase();
+    var filtered=ALL_COMPS.filter(function(p){
+      if(st&&p.state.toUpperCase()!==st) return false;
+      if(ct&&p.city.toLowerCase().indexOf(ct)===-1) return false;
+      return true;
+    });
+
+    // Update card title + sub
+    var titleEl=document.getElementById('compsTitle');
+    var subEl=document.getElementById('compsSub');
+    var label=ct?(ct.charAt(0).toUpperCase()+ct.slice(1)+', '+st):(st||'All');
+    if(titleEl) titleEl.textContent=label+' Portfolio Comps';
+    if(subEl) subEl.textContent='Actual T-12 performance · '+filtered.length+' propert'+(filtered.length===1?'y':'ies')+' · vs. Palmilla model';
+
+    if(!filtered.length){
+      compsEl.innerHTML='<div style="padding:24px;text-align:center;color:var(--t3);font-size:12px">No properties found for the selected filter.</div>';
+      return;
     }
 
     var TH='padding:8px 10px;font-size:9px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:var(--t3);background:var(--bg2);border-bottom:2px solid var(--bdr);white-space:nowrap;text-align:right';
     var THl=TH+';text-align:left';
     var TD='padding:8px 10px;font-size:11.5px;text-align:right;border-bottom:1px solid #F3F2EE;white-space:nowrap';
     var TDl=TD+';text-align:left;font-weight:500;color:var(--t1)';
+
+    // Weighted avg across filtered comps
+    var tot_u=filtered.reduce(function(a,p){return a+p.units;},0);
+    var wa=filtered.reduce(function(a,p){
+      return {rev:a.rev+p.rev_pu*p.units,opex:a.opex+p.opex_pu*p.units,
+              noi:a.noi+p.noi_pu*p.units,nm:a.nm+p.noi_margin*p.units,vac:a.vac+p.vac_pct*p.units};
+    },{rev:0,opex:0,noi:0,nm:0,vac:0});
+    var avg={rev_pu:Math.round(wa.rev/tot_u),opex_pu:Math.round(wa.opex/tot_u),
+             noi_pu:Math.round(wa.noi/tot_u),noi_margin:(wa.nm/tot_u).toFixed(1),vac_pct:(wa.vac/tot_u).toFixed(1)};
 
     var rows='';
     // Palmilla model row first
@@ -1463,12 +1495,12 @@ function recalcModel(){
       +'<td style="'+TD+'">'+m_vac.toFixed(1)+'%</td>'
       +'</tr>';
 
-    FL_COMPS.forEach(function(p){
-      var gc=p.is_gulf_coast;
-      var rowBg=gc?'background:rgba(26,154,136,.04)':'';
-      rows+='<tr style="'+rowBg+'">'
-        +'<td style="'+TDl+(gc?';color:var(--teal)':'')+'">'+(gc?'★ ':'')+p.name+'</td>'
-        +'<td style="'+TD+';color:var(--t3)">'+p.city+'</td>'
+    var hasClosest=filtered.some(function(p){return p.is_closest_comp;});
+    filtered.forEach(function(p){
+      var cc=p.is_closest_comp;
+      rows+='<tr style="'+(cc?'background:rgba(26,154,136,.04)':'')+'">'
+        +'<td style="'+TDl+(cc?';color:var(--teal)':'')+'">'+(cc?'★ ':'')+p.name+'</td>'
+        +'<td style="'+TD+';color:var(--t3)">'+p.city+', '+p.state+'</td>'
         +'<td style="'+TD+'">'+p.units.toLocaleString()+'</td>'
         +'<td style="'+TD+'">$'+p.rev_pu.toLocaleString()+deltaSpan(m_revPu,p.rev_pu,false,true)+'</td>'
         +'<td style="'+TD+'">$'+p.opex_pu.toLocaleString()+deltaSpan(m_opexPu,p.opex_pu,false,false)+'</td>'
@@ -1477,10 +1509,11 @@ function recalcModel(){
         +'<td style="'+TD+'">'+p.vac_pct+'%</td>'
         +'</tr>';
     });
-    // FL avg footer
+
+    // Portfolio avg footer
     rows+='<tr style="border-top:2px solid var(--bdr);background:var(--bg2)">'
-      +'<td style="'+TDl+';font-weight:700;color:var(--t1)">FL Portfolio Avg</td>'
-      +'<td style="'+TD+';color:var(--t3)">'+FL_COMPS.length+' properties</td>'
+      +'<td style="'+TDl+';font-weight:700">'+label+' Portfolio Avg</td>'
+      +'<td style="'+TD+';color:var(--t3)">'+filtered.length+' propert'+(filtered.length===1?'y':'ies')+'</td>'
       +'<td style="'+TD+';font-weight:600">'+tot_u.toLocaleString()+'</td>'
       +'<td style="'+TD+';font-weight:600">$'+avg.rev_pu.toLocaleString()+deltaSpan(m_revPu,avg.rev_pu,false,true)+'</td>'
       +'<td style="'+TD+';font-weight:600">$'+avg.opex_pu.toLocaleString()+deltaSpan(m_opexPu,avg.opex_pu,false,false)+'</td>'
@@ -1492,7 +1525,7 @@ function recalcModel(){
     compsEl.innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
       +'<thead><tr>'
       +'<th style="'+THl+';min-width:200px">Property</th>'
-      +'<th style="'+TH+'">City</th>'
+      +'<th style="'+TH+'">City / State</th>'
       +'<th style="'+TH+'">Units</th>'
       +'<th style="'+TH+'">Rev / Unit</th>'
       +'<th style="'+TH+'">OpEx / Unit</th>'
@@ -1500,8 +1533,15 @@ function recalcModel(){
       +'<th style="'+TH+'">NOI Margin</th>'
       +'<th style="'+TH+'">Vacancy</th>'
       +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
-      +'<div style="font-size:10px;color:var(--t4);margin-top:10px;padding-top:8px;border-top:1px solid var(--bdr)">★ Gulf Coast / Panhandle — closest geographic comps to Pensacola · Deltas vs. Palmilla model · T-12 actuals</div>';
+      +(hasClosest?'<div style="font-size:10px;color:var(--t4);margin-top:10px;padding-top:8px;border-top:1px solid var(--bdr)">★ Gulf Coast / Panhandle — closest geographic comps to Pensacola · Deltas vs. Palmilla model · T-12 actuals</div>':'<div style="font-size:10px;color:var(--t4);margin-top:10px;padding-top:8px;border-top:1px solid var(--bdr)">Deltas vs. Palmilla model · T-12 actuals from financial reporting</div>');
   }
+
+  // Initial render + live filter on input
+  var stateInput=document.getElementById('compsState');
+  var cityInput=document.getElementById('compsCity');
+  renderComps(stateInput?stateInput.value:'FL', '');
+  if(stateInput) stateInput.addEventListener('input',function(){renderComps(stateInput.value,cityInput?cityInput.value:'');});
+  if(cityInput)  cityInput.addEventListener('input',function(){renderComps(stateInput?stateInput.value:'FL',cityInput.value);});
 }
 
 
