@@ -1210,6 +1210,25 @@ class UserAccessOverride(models.Model):
         return f"{self.email} → {self.page_slug} ({self.override_type})"
 
 
+class BudgetBuilderEntry(models.Model):
+    """User-entered budget values for the Budget Builder tab (next-year planning)."""
+    property_code = models.CharField(max_length=20)
+    year = models.IntegerField()
+    account_name = models.CharField(max_length=255)
+    month = models.IntegerField()       # 1–12
+    value = models.IntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.EmailField(blank=True, default='')
+
+    class Meta:
+        db_table = 'budget_builder_entry'
+        unique_together = ('property_code', 'year', 'account_name', 'month')
+        ordering = ['property_code', 'year', 'account_name', 'month']
+
+    def __str__(self):
+        return f"{self.property_code} {self.year} {self.account_name} M{self.month}: {self.value}"
+
+
 class AccessChangeLog(models.Model):
     """Audit trail for all access management changes."""
     changed_by = models.EmailField()

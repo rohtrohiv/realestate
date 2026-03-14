@@ -655,7 +655,7 @@ function Property({prop,onBack}){
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
   const pc=PAL[pi%PAL.length];
-  const tabs=[{id:"summary",l:"Summary"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"statement",l:"Income Statement"},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"}];
+  const tabs=[{id:"summary",l:"Summary"},{id:"revenue",l:"Revenue"},{id:"expenses",l:"Expenses"},{id:"statement",l:"Income Statement"},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"},{id:"budgetbuilder",l:"Budget Builder"}];
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
@@ -679,6 +679,7 @@ function Property({prop,onBack}){
     {tab==="annual"&&prop.yoy&&<PropAnnual prop={prop} pc={pc}/>}
     {tab==="budget"&&prop.budget&&<PropBudget prop={prop} pc={pc}/>}
     {tab==="balancesheet"&&prop.bs&&<PropBalanceSheet prop={prop} pc={pc}/>}
+    {tab==="budgetbuilder"&&<PropBudgetBuilder prop={prop} pc={pc}/>}
   </div>);
 }
 
@@ -1120,34 +1121,43 @@ function PropStatement({prop,pc}){
   const[expanded,setExpanded]=useState(false);
   const[openSections,setOpenSections]=useState({});
   const toggleSec=name=>setOpenSections(prev=>({...prev,[name]:!prev[name]}));
+  const[openSubSections,setOpenSubSections]=useState({});
+  const toggleSubSec=name=>setOpenSubSections(prev=>({...prev,[name]:!prev[name]}));
 
-  // Group stmt lines into sections by 'hdr' type; standalone 'grand' lines become their own rows
+  // Group stmt lines into sections by 'hdr' type; within each section group by sub-total rows (t='sub', name starts with 'Total') into subsections
+  // Note: in prop.stmt, t='total' means grand lines (NOI, Net Income) — NOT subsection boundaries
   const sections=useMemo(()=>{
     const out=[];let cur=null;
     prop.stmt.forEach(line=>{
       if(line.t==='hdr'){
-        if(cur)out.push(cur);
-        cur={name:line.n,lines:[],grandLine:null};
-      } else if(line.t==='grand'){
-        // Grand line: attach to current section if it has content, otherwise standalone
-        if(cur&&cur.lines.length>0&&!cur.grandLine){
-          cur.grandLine=line;
-        } else {
-          // Standalone grand line — emit as its own entry
-          if(cur)out.push(cur);
-          out.push({name:null,lines:[],grandLine:line});
-          cur=null;
+        if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
+        cur={name:line.n,subsections:[],curSub:[],grandLine:null};
+      } else if(line.t==='sub'){
+        if(cur){
+          if(line.n.startsWith('Total ')){
+            // Collapsible subsection (Total Rental Income, Total Payroll & Benefits, etc.)
+            cur.subsections.push({totalLine:line,items:cur.curSub});cur.curSub=[];
+          } else {
+            // Non-total sub row (e.g. "Gross Income") — flush preceding items as always-visible group
+            cur.subsections.push({totalLine:null,items:[...cur.curSub,line]});cur.curSub=[];
+          }
         }
+      } else if(line.t==='grand'){
+        if(cur){
+          if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}
+          if(cur.subsections.length>0&&!cur.grandLine){cur.grandLine=line;}
+          else{out.push(cur);out.push({name:null,subsections:[],curSub:[],grandLine:line});cur=null;}
+        } else {out.push({name:null,subsections:[],curSub:[],grandLine:line});}
       } else if(cur){
-        cur.lines.push(line);
+        cur.curSub.push(line);
       }
     });
-    if(cur)out.push(cur);
+    if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
     return out;
   },[prop.stmt]);
 
-  const allOpen=sections.length>0&&sections.every(s=>openSections[s.name]);
-  const toggleAll=()=>{const next={};sections.forEach(s=>{next[s.name]=!allOpen;});setOpenSections(next);};
+  const allOpen=sections.length>0&&sections.every(sec=>sec.subsections.every(sub=>!sub.totalLine||openSubSections[sec.name+'|'+sub.totalLine.n]===true));
+  const toggleAll=()=>{const next={};sections.forEach(sec=>sec.subsections.forEach(sub=>{if(sub.totalLine)next[sec.name+'|'+sub.totalLine.n]=!allOpen;}));setOpenSubSections(next);};
 
   // Accent colors per section
   const secAccent={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
@@ -1181,8 +1191,8 @@ function PropStatement({prop,pc}){
           <tbody>
             {sections.map((sec,si)=>{
               const accent=secAccent[sec.name]||C.navy;
-              const isOpen=openSections[sec.name]===true;
-              const hasLines=sec.lines.length>0;
+              const isOpen=openSections[sec.name]!==false;
+              const hasLines=sec.subsections.some(s=>s.items.length>0);
               return(<React.Fragment key={si}>
                 {/* Section header row (skip for standalone grand lines) */}
                 {sec.name&&<tr onClick={()=>hasLines&&toggleSec(sec.name)} style={{cursor:hasLines?"pointer":"default",transition:"background .1s"}} onMouseEnter={e=>{if(hasLines)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
@@ -1191,21 +1201,41 @@ function PropStatement({prop,pc}){
                     {sec.name}
                   </td>
                 </tr>}
-                {/* Expanded line items */}
-                {isOpen&&sec.lines.map((line,li)=>{
-                  const isTotal=line.t==='total',isSub=line.t==='sub';
-                  const fw=isTotal?650:isSub?600:400;
-                  const fs=isSub?11:10.5;
-                  const clr=isTotal?C.navy:C.txM;
-                  const bb=isTotal?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
-                  const pl=line.l*14+12;
-                  const bg=isTotal?C.alt:"transparent";
-                  return(<tr key={li} style={{background:bg}} onMouseEnter={e=>{if(!isTotal)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>{if(!isTotal)e.currentTarget.style.background="transparent"}}>
-                    <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:bg||C.card,zIndex:expanded?1:0}}>{line.n}</td>
-                    {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"4px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:fw,color:v<0?C.red:clr,borderBottom:bb}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
-                    {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"4px 8px",borderBottom:bb}}>{"\u2013"}</td>))}
-                    <td style={{padding:"4px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isTotal?650:500,color:line.a!=null?(line.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:bb}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
-                  </tr>);
+                {/* Expanded line items grouped by subsection */}
+                {isOpen&&sec.subsections.map((sub,subIdx)=>{
+                  const subKey=sec.name+'|'+(sub.totalLine?sub.totalLine.n:subIdx);
+                  const hasSubItems=sub.items.length>0;
+                  const isSubOpen=!sub.totalLine||openSubSections[subKey]===true;
+                  const canToggle=hasSubItems&&!!sub.totalLine;
+                  return(<React.Fragment key={subIdx}>
+                    {isSubOpen&&sub.items.map((line,li)=>{
+                      const isGrand=line.t==='total';
+                      const isSub=line.t==='sub';
+                      const fw=isGrand?700:isSub?600:400;
+                      const fs=isGrand?11.5:isSub?11:10.5;
+                      const clr=isGrand?C.navy:C.txM;
+                      const bb=isGrand?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
+                      const bg=isGrand?C.card:"transparent";
+                      const pl=line.l*14+12;
+                      return(<tr key={li} style={{background:bg}} onMouseEnter={e=>{if(!isGrand)e.currentTarget.style.background=C.alt;}} onMouseLeave={e=>e.currentTarget.style.background=bg}>
+                        <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:bg||C.card,zIndex:expanded?1:0}}>{line.n}</td>
+                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"4px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:fw,color:v<0?C.red:clr,borderBottom:bb}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
+                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"4px 8px",borderBottom:bb}}>{"\u2013"}</td>))}
+                        <td style={{padding:"4px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:500,color:line.a!=null?(line.a<0?C.red:clr):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:bb}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
+                      </tr>);
+                    })}
+                    {sub.totalLine&&(()=>{const line=sub.totalLine;
+                      return(<tr onClick={()=>canToggle&&toggleSubSec(subKey)} style={{cursor:canToggle?"pointer":"default",background:C.alt}}>
+                        <td style={{padding:"4px 12px",fontSize:11,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:C.alt,zIndex:expanded?1:0}}>
+                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
+                          {line.n}
+                        </td>
+                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"4px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:650,color:v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
+                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"4px 8px",borderBottom:`2px solid ${C.border}`}}>{"\u2013"}</td>))}
+                        <td style={{padding:"4px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:650,color:line.a!=null?(line.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:`2px solid ${C.border}`}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
+                      </tr>);
+                    })()}
+                  </React.Fragment>);
                 })}
                 {/* Grand total row for section */}
                 {sec.grandLine&&(()=>{const g=sec.grandLine;return(<tr>
@@ -1233,31 +1263,32 @@ function PropAnnual({prop,pc}){
 
   const[openSections,setOpenSections]=useState({});
   const toggleSec=name=>setOpenSections(prev=>({...prev,[name]:!prev[name]}));
+  const[openSubSections,setOpenSubSections]=useState({});
+  const toggleSubSec=name=>setOpenSubSections(prev=>({...prev,[name]:!prev[name]}));
 
   const annualSections=useMemo(()=>{
     const out=[];let cur=null;
     (yoy.yoy_stmt||[]).forEach(line=>{
       if(line.t==='hdr'){
-        if(cur)out.push(cur);
-        cur={name:line.n,lines:[],grandLine:null};
+        if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
+        cur={name:line.n,subsections:[],curSub:[],grandLine:null};
+      } else if(line.t==='total'){
+        if(cur){cur.subsections.push({totalLine:line,items:cur.curSub});cur.curSub=[];}
       } else if(line.t==='grand'){
-        if(cur&&cur.lines.length>0&&!cur.grandLine){
-          cur.grandLine=line;
-        } else {
-          if(cur)out.push(cur);
-          out.push({name:null,lines:[],grandLine:line});
-          cur=null;
-        }
+        if(cur){
+          if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}
+          if(cur.subsections.length>0&&!cur.grandLine){cur.grandLine=line;}
+          else{out.push(cur);out.push({name:null,subsections:[],curSub:[],grandLine:line});cur=null;}
+        } else {out.push({name:null,subsections:[],curSub:[],grandLine:line});}
       } else if(cur){
-        cur.lines.push(line);
+        cur.curSub.push(line);
       }
     });
-    if(cur)out.push(cur);
+    if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
     return out;
   },[yoy.yoy_stmt]);
 
-  const allOpen=annualSections.length>0&&annualSections.filter(s=>s.name).every(s=>openSections[s.name]!==false);
-  const toggleAll=()=>{const next={};annualSections.forEach(s=>{if(s.name)next[s.name]=!allOpen;});setOpenSections(next);};
+  const alwaysOpenSec=name=>name==='INTEREST EXPENSE'||name==='PARTNERSHIP & OTHER EXPENSES'||name==='CAPITAL EXPENDITURES';
   const secAccent={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
   const revChg=prev&&prev.rev?((latest.rev-prev.rev)/prev.rev*100).toFixed(1):null;
   const noiChg=prev&&prev.noi>0?((latest.noi-prev.noi)/prev.noi*100).toFixed(1):null;
@@ -1317,10 +1348,6 @@ function PropAnnual({prop,pc}){
     </Card>}
 
     {/* Annual Income Statement */}
-    <div style={{display:"flex",justifyContent:"flex-end",marginBottom:-10}}>
-      <button onClick={toggleAll} style={{padding:"6px 12px",fontSize:11,background:allOpen?C.navy:C.card,border:`1px solid ${allOpen?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:allOpen?"#fff":C.txM,fontWeight:500,transition:"all .15s"}}>
-        {allOpen?"Collapse All":"Expand All"}</button>
-    </div>
     <Card title="Annual Income Statement" sub={`${activeYears[0]}–${activeYears[activeYears.length-1]} year-over-year`} noPad>
       <div style={{overflowX:"auto"}}>
         <table style={{width:"auto",borderCollapse:"collapse"}}>
@@ -1333,7 +1360,7 @@ function PropAnnual({prop,pc}){
               const accent=secAccent[sec.name]||C.navy;
               const alwaysOpen=sec.name==='INTEREST EXPENSE'||sec.name==='PARTNERSHIP & OTHER EXPENSES'||sec.name==='CAPITAL EXPENDITURES';
               const isOpen=alwaysOpen||openSections[sec.name]!==false;
-              const hasLines=sec.lines.length>0&&!alwaysOpen;
+              const hasLines=sec.subsections.some(s=>s.items.length>0)&&!alwaysOpen;
               return(<React.Fragment key={si}>
                 {sec.name&&!alwaysOpen&&<tr onClick={()=>hasLines&&toggleSec(sec.name)} style={{cursor:hasLines?"pointer":"default",transition:"background .1s"}} onMouseEnter={e=>{if(hasLines)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
                   <td colSpan={activeYears.length+1} style={{padding:"7px 12px 4px",fontSize:11.5,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase",background:C.card}}>
@@ -1341,22 +1368,32 @@ function PropAnnual({prop,pc}){
                     {sec.name}
                   </td>
                 </tr>}
-                {isOpen&&sec.lines.filter(line=>activeYears.some(y=>line.y?.[y]&&line.y[y]!==0)).map((line,li)=>{
-                  const isTotal=line.t==='total',isSub=line.t==='sub';
-                  const fw=isTotal?650:isSub?600:400;
-                  const fs=isSub?11.5:11;
-                  const clr=isTotal?C.navy:C.txM;
-                  const bb=isTotal?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
-                  const pl=line.l*14+12;
-                  const bg=isTotal?C.alt:"transparent";
-                  return(<tr key={li} style={{background:bg}} onMouseEnter={e=>{if(!isTotal)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>{if(!isTotal)e.currentTarget.style.background="transparent"}}>
-                    <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
-                    {activeYears.map(y=>{
-                      const v=line.y?.[y];
-                      const isLatest=y===activeYears[activeYears.length-1];
-                      return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isLatest?fw+50:fw,color:v!=null&&v<0?C.red:clr,borderBottom:bb,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);
+                {isOpen&&sec.subsections.map((sub,subIdx)=>{
+                  const subKey=sec.name+'|'+(sub.totalLine?sub.totalLine.n:subIdx);
+                  const filteredItems=sub.items.filter(line=>activeYears.some(y=>line.y?.[y]&&line.y[y]!==0));
+                  const hasSubItems=filteredItems.length>0;
+                  const isSubOpen=alwaysOpen||!sub.totalLine||openSubSections[subKey]===true;
+                  return(<React.Fragment key={subIdx}>
+                    {isSubOpen&&filteredItems.map((line,li)=>{
+                      const isSub=line.t==='sub';
+                      const fw=isSub?600:400;
+                      const fs=isSub?11.5:11;
+                      const pl=line.l*14+12;
+                      return(<tr key={li} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                        <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>{line.n}</td>
+                        {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isLatest?fw+50:fw,color:v!=null&&v<0?C.red:C.txM,borderBottom:`1px solid ${C.borderL}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
+                      </tr>);
                     })}
-                  </tr>);
+                    {sub.totalLine&&(()=>{const line=sub.totalLine;const v_any=activeYears.some(y=>line.y?.[y]&&line.y[y]!==0);if(!v_any)return null;const canToggle=hasSubItems&&!alwaysOpen;
+                      return(<tr onClick={()=>canToggle&&toggleSubSec(subKey)} style={{cursor:canToggle?"pointer":"default",background:C.alt}}>
+                        <td style={{padding:"4px 12px",fontSize:11,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap"}}>
+                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
+                          {line.n}
+                        </td>
+                        {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isLatest?700:650,color:v!=null&&v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
+                      </tr>);
+                    })()}
+                  </React.Fragment>);
                 })}
                 {sec.grandLine&&(()=>{const g=sec.grandLine;return(<tr>
                   <td style={{padding:"5px 10px",fontSize:11.5,fontWeight:700,color:accent,borderBottom:`2px solid ${C.border}`,background:C.card}}>{g.n}</td>
@@ -1470,6 +1507,230 @@ function PropBudget({prop,pc}){
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
+              </tr>);
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  </div>);
+}
+
+function PropBudgetBuilder({prop,pc}){
+  const b=prop.budget;
+  if(!b) return(<div style={{padding:40,textAlign:"center",color:C.txL,fontSize:13}}>No budget data available for this property.</div>);
+
+  const bMonths=b.months;           // ["Jan 26",...,"Dec 26"]
+  const aMonths=prop.months||[];    // ["Jan 26","Feb 26","Mar 26"]
+  const aSet=new Set(aMonths);
+  const actCount=aMonths.length;
+  const budCount=12-actCount;
+
+  // Next year months ["Jan 27",...,"Dec 27"]
+  const nextYr=(parseInt((bMonths[0]||'Jan 26').slice(-2))+1).toString().padStart(2,'0');
+  const nextYrInt=2000+parseInt(nextYr);
+  const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const nyMonths=MON.map(m=>`${m} ${nextYr}`);
+
+  // Budget lookup by normalized name (for CY non-actual months)
+  const bMap={};
+  (b.stmt||[]).forEach(r=>{ bMap[r.n.trim().toLowerCase()]=r; });
+
+  const[cyExpanded,setCyExpanded]=useState(false);
+  const[nyExpanded,setNyExpanded]=useState(true);
+  const[growth,setGrowth]=useState(3);
+  const[budget27,setBudget27]=useState({});
+  const[saveState,setSaveState]=useState('idle'); // idle | saving | saved | error
+
+  // Load saved entries on mount
+  useEffect(()=>{
+    if(!prop.id) return;
+    fetch(`/api/budget-builder/load/?property_code=${encodeURIComponent(prop.id)}&year=${nextYrInt}`)
+      .then(r=>r.ok?r.json():null)
+      .then(d=>{if(d&&d.entries&&Object.keys(d.entries).length>0)setBudget27(d.entries);})
+      .catch(()=>{});
+  },[prop.id, nextYrInt]);
+
+  // Blend CY: prop.stmt (full IS detail) as base; actuals for actual months, budget for rest
+  const blended=prop.stmt.map(row=>{
+    const bRow=bMap[row.n.trim().toLowerCase()];
+    const vals=bMonths.map((m,i)=>{
+      if(aSet.has(m)){const ai=aMonths.indexOf(m);return ai>=0&&row.m?(row.m[ai]??0):0;}
+      return bRow&&bRow.m?bRow.m[i]??0:0;
+    });
+    return{...row,bv:vals,cy:vals.reduce((s,v)=>s+(v||0),0)};
+  });
+  const blendedByName={};blended.forEach(r=>{blendedByName[r.n]=r;});
+
+  // Leaf rows = editable; Total sub / grand / total rows = computed
+  const isLeaf=row=>row.t!=='hdr'&&row.t!=='grand'&&row.t!=='total'&&!(row.t==='sub'&&row.n.startsWith('Total '));
+
+  // Map each computed row to the leaf rows that sum into it
+  const contributors={};
+  let pendingLeaves=[],secLeaves=[];
+  blended.forEach(row=>{
+    if(row.t==='hdr'){pendingLeaves=[];secLeaves=[];}
+    else if(row.t==='sub'&&row.n.startsWith('Total ')){contributors[row.n]=[...pendingLeaves];secLeaves.push(...pendingLeaves);pendingLeaves=[];}
+    else if(row.t==='grand'||row.t==='total'){contributors[row.n]=[...secLeaves,...pendingLeaves];secLeaves=[];pendingLeaves=[];}
+    else if(isLeaf(row)){pendingLeaves.push(row.n);}
+  });
+
+  // Get 2027 value for a leaf row at month mi (manual override → growth-scaled CY)
+  const get27=(rowName,mi)=>{
+    const key=`${rowName}__${mi}`;
+    if(budget27[key]!==undefined)return budget27[key];
+    const row=blendedByName[rowName];
+    return Math.round(((row?row.cy:0)/12)*(1+growth/100));
+  };
+  // Get 2027 monthly value for any row
+  const get27Any=(row,mi)=>contributors[row.n]?(contributors[row.n]||[]).reduce((s,n)=>s+get27(n,mi),0):get27(row.n,mi);
+  // Get 2027 annual total for any row
+  const getTotal27=row=>Array.from({length:12},(_,i)=>get27Any(row,i)).reduce((s,v)=>s+v,0);
+
+  const updateCell=(rowName,mi,raw)=>setBudget27(prev=>({...prev,[`${rowName}__${mi}`]:parseInt(raw.replace(/[^-\d]/g,''))||0}));
+  const resetEdits=newGrowth=>{setGrowth(newGrowth);setBudget27({});};
+
+  const saveEntries=()=>{
+    const allEntries={};
+    blended.forEach(row=>{
+      if(!isLeaf(row)||row.t==='hdr') return;
+      Array.from({length:12},(_,mi)=>{
+        const v=get27(row.n,mi);
+        if(v!==0) allEntries[`${row.n}__${mi}`]=v;
+      });
+    });
+    setSaveState('saving');
+    fetch('/api/budget-builder/save/',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},
+      body:JSON.stringify({property_code:prop.id,year:nextYrInt,entries:allEntries}),
+    }).then(r=>r.ok?r.json():Promise.reject(r))
+      .then(()=>setSaveState('saved'))
+      .catch(()=>setSaveState('error'))
+      .finally(()=>setTimeout(()=>setSaveState('idle'),3000));
+  };
+
+  const exportCSV=()=>{
+    const rows=[['GL Account','Account','Type',...MON.map(m=>`CY ${m} ${nextYr-1}`),'CY Total',...nyMonths,'20'+nextYr+' Total']];
+    blended.forEach(line=>{
+      if(line.t==='hdr') return;
+      const cyMos=(line.bv||[]).map(v=>v!==0?v:'');
+      const nyMos=Array.from({length:12},(_,mi)=>get27Any(line,mi)||'');
+      rows.push([line.g||'',line.n,line.t||'item',...cyMos,line.cy||'',...nyMos,getTotal27(line)||'']);
+    });
+    const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+    const a=document.createElement('a');
+    a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
+    a.download=`${prop.name||prop.id}_budget_20${nextYr}.csv`;
+    a.click();
+  };
+
+  // KPI helpers
+  const findCY=(...names)=>{const ns=names.map(n=>n.toLowerCase());const r=blended.find(x=>ns.includes(x.n.trim().toLowerCase()));return r?r.cy:null;};
+  const findNY=(...names)=>{const ns=names.map(n=>n.toLowerCase());const r=blended.find(x=>ns.includes(x.n.trim().toLowerCase()));return r?getTotal27(r):null;};
+  const cyRev=findCY('total operating revenue','gross income','operating revenue');
+  const cyNoi=findCY('net operating income','noi');
+  const cyOpex=findCY('total operating expenses','total expenses');
+  const cyNi=findCY('net income');
+  const nyRev=findNY('total operating revenue','gross income','operating revenue');
+  const nyNoi=findNY('net operating income','noi');
+  const nyOpex=findNY('total operating expenses','total expenses');
+  const nyNi=findNY('net income');
+  const nyMargin=nyRev&&nyNoi?Math.round(nyNoi/nyRev*1000)/10:null;
+
+  const thB={padding:"10px 8px",textAlign:"right",fontSize:9,fontWeight:600,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:72,whiteSpace:"nowrap"};
+  const tdM={fontFamily:"'JetBrains Mono',monospace"};
+  const editCount=Object.keys(budget27).length;
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
+    {/* KPI cards: CY + next year side by side */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:14}}>
+      <Metric label="CY Revenue" value={cyRev!=null?f$(cyRev):"–"} sub={`${actCount}mo actual · ${budCount}mo budget`} accent small/>
+      <Metric label="CY NOI" value={cyNoi!=null?f$(cyNoi):"–"} sub={cyRev&&cyNoi?`${Math.round(cyNoi/cyRev*100)}% margin`:"–"} small/>
+      <Metric label="CY OpEx" value={cyOpex!=null?f$(cyOpex):"–"} sub={cyRev&&cyOpex?`${Math.round(cyOpex/cyRev*100)}% of rev`:"–"} small/>
+      <Metric label="CY Net Income" value={cyNi!=null?f$(cyNi):"–"} sub="blended full year" small/>
+      <Metric label={`20${nextYr} Budget Rev`} value={nyRev!=null?f$(nyRev):"–"} sub={cyRev&&nyRev?`${((nyRev/cyRev-1)*100).toFixed(1)}% vs CY`:"–"} accent small/>
+      <Metric label={`20${nextYr} NOI`} value={nyNoi!=null?f$(nyNoi):"–"} sub={nyMargin!=null?`${fP(nyMargin)} margin`:"–"} small/>
+      <Metric label={`20${nextYr} OpEx`} value={nyOpex!=null?f$(nyOpex):"–"} sub={nyRev&&nyOpex?`${Math.round(nyOpex/nyRev*100)}% of rev`:"–"} small/>
+      <Metric label={`20${nextYr} Net Income`} value={nyNi!=null?f$(nyNi):"–"} sub="projected" small/>
+    </div>
+
+    {/* Controls */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",fontSize:11,color:C.txL}}>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <span style={{fontWeight:500,color:C.txM}}>Growth %</span>
+          <input type="number" value={growth} step="0.5"
+            onChange={e=>setGrowth(parseFloat(e.target.value)||0)}
+            style={{width:58,padding:"4px 7px",fontSize:11.5,border:`1px solid ${C.border}`,borderRadius:6,fontFamily:"inherit",textAlign:"right",color:C.navy,fontWeight:600}}/>
+          <button onClick={()=>resetEdits(growth)} style={{padding:"4px 10px",fontSize:10.5,background:C.navy,border:"none",borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:"#fff",fontWeight:500}}>Apply to All</button>
+        </div>
+        {editCount>0&&<button onClick={()=>setBudget27({})} style={{padding:"4px 10px",fontSize:10.5,background:"transparent",border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>{editCount} manual edit{editCount>1?"s":""} · Reset</button>}
+        <div style={{display:"flex",gap:10}}>
+          <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.navy,display:"inline-block"}}/> Actual</span>
+          <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.gold,opacity:.7,display:"inline-block"}}/> Budget</span>
+          <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:"rgba(198,146,20,0.35)",display:"inline-block"}}/> 20{nextYr} editable</span>
+        </div>
+      </div>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={()=>setCyExpanded(!cyExpanded)} style={{padding:"6px 12px",fontSize:11,background:cyExpanded?C.navy:C.card,border:`1px solid ${cyExpanded?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:cyExpanded?"#fff":C.txM,fontWeight:500,transition:"all .15s"}}>
+          {cyExpanded?"Hide CY":"CY Monthly"}</button>
+        <button onClick={()=>setNyExpanded(!nyExpanded)} style={{padding:"6px 12px",fontSize:11,background:nyExpanded?"rgba(198,146,20,0.85)":C.card,border:`1px solid ${nyExpanded?C.gold:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:nyExpanded?"#fff":C.txM,fontWeight:500,transition:"all .15s"}}>
+          {nyExpanded?"Hide 20"+nextYr:" 20"+nextYr+" Monthly"}</button>
+        <button onClick={exportCSV} style={{padding:"6px 12px",fontSize:11,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:C.txM,fontWeight:500,display:"flex",alignItems:"center",gap:5}}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export CSV</button>
+        <button onClick={saveEntries} disabled={saveState==='saving'} style={{padding:"6px 14px",fontSize:11,background:saveState==='saved'?C.green:saveState==='error'?C.red:C.navy,border:"none",borderRadius:7,cursor:saveState==='saving'?"default":"pointer",fontFamily:"inherit",color:"#fff",fontWeight:600,transition:"background .2s"}}>
+          {saveState==='saving'?"Saving…":saveState==='saved'?"Saved ✓":saveState==='error'?"Error":"Save Budget"}</button>
+      </div>
+    </div>
+
+    {/* P&L table */}
+    <Card style={{padding:0}} noPad>
+      <div style={{overflowX:"auto"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+          <thead><tr style={{background:C.alt}}>
+            <th style={{padding:"10px 12px",textAlign:"left",fontSize:9.5,fontWeight:600,color:C.txL,textTransform:"uppercase",letterSpacing:"1.2px",position:"sticky",left:0,background:C.alt,zIndex:2,minWidth:200,borderBottom:`2px solid ${C.border}`}}>Account</th>
+            {cyExpanded&&bMonths.map((m,i)=>{const isAct=aSet.has(m);return(<th key={`ch${i}`} style={{...thB,background:isAct?C.navy:"rgba(198,146,20,0.09)",color:isAct?"#fff":C.gold}}>{m}</th>);})}
+            <th style={{...thB,color:C.navy,background:"rgba(26,45,93,0.07)",borderLeft:`1px solid ${C.border}`,minWidth:112,fontSize:9.5,fontWeight:700,padding:"10px 12px"}}>CY Total</th>
+            {nyExpanded&&nyMonths.map((m,i)=>(<th key={`nh${i}`} style={{...thB,background:"rgba(198,146,20,0.13)",color:C.gold,borderLeft:i===0?`2px solid ${C.gold}44`:"none"}}>{m}</th>))}
+            <th style={{...thB,color:"#fff",background:C.gold,borderLeft:`2px solid ${C.gold}`,minWidth:112,fontSize:9.5,fontWeight:700,padding:"10px 12px"}}>20{nextYr} Total</th>
+          </tr></thead>
+          <tbody>
+            {blended.map((line,idx)=>{
+              const isHdr=line.t==='hdr',isGrand=line.t==='grand',isTotal=line.t==='total',isSub=line.t==='sub';
+              const isComp=!isLeaf(line)&&!isHdr;
+              const bg=isHdr?C.alt:isGrand?"rgba(198,146,20,0.03)":"transparent";
+              const fw=isGrand?700:isTotal?650:isSub?600:400;
+              const fs=isGrand?12:isSub?11.5:11;
+              const clr=isGrand||isTotal?C.navy:C.txM;
+              const bt=isGrand?`2px solid ${C.gold}33`:"none";
+              const bb=isGrand?`2px solid ${C.gold}33`:`1px solid ${C.borderL}`;
+              const alwaysOpenHdr=line.n==='INTEREST EXPENSE'||line.n==='PARTNERSHIP & OTHER EXPENSES'||line.n==='CAPITAL EXPENDITURES';
+              if(isHdr&&alwaysOpenHdr)return null;
+              if(isHdr)return(<tr key={idx}><td colSpan={999} style={{padding:"12px 12px 5px",fontWeight:700,fontSize:12,color:C.navy,background:C.alt}}>{line.n}</td></tr>);
+              const pl=line.l*16+8;
+              const nyTot=getTotal27(line);
+              return(<tr key={idx} style={{background:bg}}>
+                <td style={{padding:"6px 12px",paddingLeft:pl,position:"sticky",left:0,zIndex:1,background:bg||C.card,fontWeight:fw,fontSize:fs,color:clr,borderTop:bt,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
+                {cyExpanded&&(line.bv||[]).map((v,i)=>{const isAct=aSet.has(bMonths[i]);return(<td key={`cv${i}`} style={{padding:"6px 8px",textAlign:"right",...tdM,fontSize:fs,fontWeight:fw,color:v<0&&!isGrand?C.red:isAct?C.navy:C.txM,borderTop:bt,borderBottom:bb,background:isAct?"rgba(26,45,93,0.02)":"transparent"}}>{v!==0?v.toLocaleString():"–"}</td>);})}
+                {cyExpanded&&!line.bv&&bMonths.map((_,i)=>(<td key={`ce${i}`} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
+                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:500,color:line.cy!=null?(line.cy<0&&!isGrand?C.red:C.navy):C.txL,background:"rgba(26,45,93,0.04)",borderTop:bt,borderBottom:bb,borderLeft:`1px solid ${C.border}`}}>{line.cy!=null&&line.cy!==0?line.cy.toLocaleString():"–"}</td>
+                {nyExpanded&&nyMonths.map((_,mi)=>{
+                  const v=get27Any(line,mi);
+                  if(isComp)return(<td key={`nv${mi}`} style={{padding:"6px 8px",textAlign:"right",...tdM,fontSize:fs,fontWeight:fw,color:v<0&&!isGrand?C.red:C.gold,borderTop:bt,borderBottom:bb,background:"rgba(198,146,20,0.05)",borderLeft:mi===0?`2px solid ${C.gold}44`:"none"}}>{v!==0?v.toLocaleString():"–"}</td>);
+                  const edited=budget27[`${line.n}__${mi}`]!==undefined;
+                  return(<td key={`nv${mi}`} style={{padding:"2px 3px",borderTop:bt,borderBottom:bb,background:edited?"rgba(198,146,20,0.12)":"rgba(198,146,20,0.05)",borderLeft:mi===0?`2px solid ${C.gold}44`:"none"}}>
+                    <input type="text" defaultValue={v!==0?v.toLocaleString():''}
+                      key={`${line.n}__${mi}__${growth}__${!edited}`}
+                      onBlur={e=>updateCell(line.n,mi,e.target.value.replace(/,/g,''))}
+                      style={{width:"100%",minWidth:68,padding:"4px 5px",textAlign:"right",border:"none",background:"transparent",...tdM,fontSize:fs,color:edited?C.gold:C.txM,outline:"none",boxSizing:"border-box"}}
+                      onFocus={e=>{e.target.style.background="rgba(255,255,255,0.9)";e.target.style.outline=`1px solid ${C.gold}`;e.target.select();}}
+                      onBlurCapture={e=>{e.target.style.background="transparent";e.target.style.outline="none";}}
+                    />
+                  </td>);
+                })}
+                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:600,color:nyTot<0&&!isGrand?C.red:"#fff",background:isGrand?C.gold:"rgba(198,146,20,0.75)",borderTop:bt,borderBottom:bb,borderLeft:`2px solid ${C.gold}`}}>{nyTot!==0?nyTot.toLocaleString():"–"}</td>
               </tr>);
             })}
           </tbody>

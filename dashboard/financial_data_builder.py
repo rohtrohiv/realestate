@@ -1078,6 +1078,7 @@ def _build_statement(actual_rows, months):
                 stmt.append({
                     'n': acct_name, 'l': 2, 't': 'item',
                     'm': monthly_int, 'a': _to_int(total),
+                    'g': acct_code,
                 })
             else:
                 if acct_name in _GRAND_LINES:
@@ -1089,6 +1090,7 @@ def _build_statement(actual_rows, months):
                 stmt.append({
                     'n': acct_name, 'l': l, 't': t,
                     'm': monthly_int, 'a': _to_int(total),
+                    'g': acct_code,
                 })
 
     # Reorder grand lines to their correct P&L positions

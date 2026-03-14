@@ -22,7 +22,7 @@
     <div class="value">{{ kpi.occupancy }}</div>
     <div class="kpi-status">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Portfolio average
+      {% if kpi.total_units %}{{ kpi.occupied_units }} occupied · {{ kpi.vacant_units }} vacant of {{ kpi.total_units }} units{% else %}Portfolio average{% endif %}
     </div>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'occupancy');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
@@ -41,10 +41,7 @@
       </div>
     </div>
     <div class="value">{{ kpi.exposure|floatformat:2 }}%</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      {% if kpi.exposure > 10 %}Above threshold{% elif kpi.exposure > 7 %}Watch{% else %}Healthy{% endif %}
-    </div>
+    {% if kpi.exposure_unit_count %}<div class="kpi-status" style="color:#6b7280;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg> {{ kpi.exposure_unit_count }} exposed units</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'exposure');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -66,8 +63,9 @@
     <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.renewal_yoy_up %}#22915A{% else %}#D44040{% endif %};">
       {% if kpi.renewal_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy_pct }}% vs prior year
     </div>
-    <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'renewal_conversion');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
     {% endif %}
+    {% if kpi.renewal_expirations_count %}<div class="kpi-status" style="color:#6b7280;">{{ kpi.renewal_renewed_count }} of {{ kpi.renewal_expirations_count }} leases renewed</div>{% endif %}
+    <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'renewal_conversion');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
   <!-- ── Trade Out Analysis ── -->
@@ -78,10 +76,10 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
       </div>
     </div>
-    <div class="value" style="font-size:20px !important;">New vs. Renewal</div>
+    {% if kpi.avg_trade_out %}<div class="value">${{ kpi.avg_trade_out|floatformat:0 }}</div>{% else %}<div class="value" style="font-size:20px !important;">New vs. Renewal</div>{% endif %}
     <div class="kpi-status">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Rent trade analysis
+      {% if kpi.avg_trade_out %}Avg trade out · {{ kpi.trade_out_positive }}/{{ kpi.trade_out_count }} positive{% else %}Rent trade analysis{% endif %}
     </div>
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'trade_out');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
@@ -104,6 +102,7 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
       Open work orders
     </div>
+    {% if kpi.service_avg_days %}<div class="kpi-status" style="color:#6b7280;">avg {{ kpi.service_avg_days }} days open</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'service_requests');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -125,6 +124,7 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.avg_turn_time > 10 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
       {% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %} days
     </div>
+    {% if kpi.turn_unit_count %}<div class="kpi-status" style="color:#6b7280;">{{ kpi.turn_unit_count }} units in progress</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'avg_turn_time');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -152,10 +152,7 @@
       {% if kpi.delinquency_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.delinquency_yoy_pct }}% vs prior year
     </div>
     {% endif %}
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{% if kpi.delinquency > 2 %}<polyline points="18 15 12 9 6 15"/>{% else %}<polyline points="6 9 12 15 18 9"/>{% endif %}</svg>
-      {% if kpi.delinquency > 5 %}Above threshold{% elif kpi.delinquency > 2 %}Watch{% else %}Healthy{% endif %}
-    </div>
+    {% if kpi.delinquency_total_dollars %}<div class="kpi-status" style="font-size:11px;font-weight:600;color:#D44040;">{{ kpi.delinquency_total_dollars }} total past due{% if kpi.delinquency_unit_count %} · {{ kpi.delinquency_unit_count }} units{% endif %}</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'delinquency');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -173,10 +170,7 @@
       </div>
     </div>
     <div class="value">{{ finance_kpi.executed_rent_yoy }}</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Year over year
-    </div>
+    {% if finance_kpi.executed_rent_curr %}<div class="kpi-status" style="color:#6b7280;">{{ finance_kpi.executed_rent_curr }} avg rent{% if finance_kpi.executed_rent_delta %} · {{ finance_kpi.executed_rent_delta }} vs PY{% endif %}</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'executed_rent_yoy');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </div>
 
@@ -194,10 +188,6 @@
       </div>
     </div>
     <div class="value">{{ finance_kpi.in_place_rent_per_sqft }}</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Per sq.ft. monthly
-    </div>
     <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'in_place_rent_per_sqft');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </div>
 
@@ -215,10 +205,7 @@
       </div>
     </div>
     <div class="value">{{ finance_kpi.yoy_change_operating_revenue }}</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Year over year
-    </div>
+    {% if finance_kpi.fin_revenue %}<div class="kpi-status" style="color:#6b7280;">{{ finance_kpi.fin_revenue }} current{% if finance_kpi.fin_py_revenue %} · {{ finance_kpi.fin_py_revenue }} prior year{% endif %}</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'yoy_operating_revenue');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -236,10 +223,7 @@
       </div>
     </div>
     <div class="value">{{ finance_kpi.yoy_change_expense }}</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-      Year over year
-    </div>
+    {% if finance_kpi.fin_expense %}<div class="kpi-status" style="color:#6b7280;">{{ finance_kpi.fin_expense }} current{% if finance_kpi.fin_py_expense %} · {{ finance_kpi.fin_py_expense }} prior year{% endif %}</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.preventDefault();event.stopPropagation();toggleKpiInsight(event,'yoy_expense');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </a>
 
@@ -257,10 +241,7 @@
       </div>
     </div>
     <div class="value">{{ finance_kpi.noi_percent_revenue }}</div>
-    <div class="kpi-status">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-      Net operating income
-    </div>
+    {% if finance_kpi.fin_revenue %}<div class="kpi-status" style="color:#6b7280;">{{ finance_kpi.fin_revenue }} revenue{% if finance_kpi.fin_noi %} · {{ finance_kpi.fin_noi }} NOI{% endif %}</div>{% endif %}
     <button class="kpi-insight-btn" onclick="event.stopPropagation();toggleKpiInsight(event,'noi_percent_revenue');" title="Performance insight"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></button>
   </div>
 

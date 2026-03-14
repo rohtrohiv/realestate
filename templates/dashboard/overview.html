@@ -247,6 +247,8 @@
     <p class="portfolio-summary-text">
       Portfolio performance remains stable with
       {% if avg_occupancy >= 95 %}<span class="ps-strong">strong occupancy ({{ avg_occupancy }}%)</span>{% elif avg_occupancy >= 93 %}<span class="ps-watch">moderate occupancy ({{ avg_occupancy }}%)</span>{% else %}<span class="ps-weak">low occupancy ({{ avg_occupancy }}%)</span>{% endif %}.
+      Renewal conversion is {% if avg_renewal_conversion >= 65 %}<span class="ps-strong">strong</span>{% elif avg_renewal_conversion >= 50 %}<span class="ps-watch">moderate</span>{% else %}<span class="ps-weak">low</span>{% endif %} at {{ avg_renewal_conversion }}%{% if rc_expirations %} ({{ rc_renewed }} of {{ rc_expirations }} leases){% endif %}.
+      Trade out is {% if avg_trade_out is not None %}{% if avg_trade_out >= 0 %}<span class="ps-strong">positive</span> at +${{ avg_trade_out|floatformat:0 }}{% else %}<span class="ps-weak">negative</span> at -${{ avg_trade_out|floatformat:0|slice:"1:" }}{% endif %}{% if trade_out_count %} avg ({{ trade_out_positive }} of {{ trade_out_count }} leases){% endif %}{% else %}<span class="ps-watch">unavailable</span>{% endif %}.
       Exposure is {% if avg_exposure > 10 %}<span class="ps-weak">elevated</span>{% elif avg_exposure > 7 %}<span class="ps-watch">worth monitoring</span>{% else %}<span class="ps-strong">healthy</span>{% endif %} at {{ avg_exposure|floatformat:1 }}%.
       Delinquency is {% if avg_delinquency > 5 %}<span class="ps-weak">above threshold</span>{% elif avg_delinquency > 2 %}<span class="ps-watch">requires monitoring</span>{% else %}<span class="ps-strong">well-controlled</span>{% endif %} at {{ avg_delinquency }}%.
       Avg turn time is {% if avg_turn > 14 %}<span class="ps-weak">slow</span>{% elif avg_turn > 10 %}<span class="ps-watch">average</span>{% else %}<span class="ps-strong">fast</span>{% endif %} at {{ avg_turn }} days.
@@ -263,7 +265,7 @@
           <span class="kpi-tip">Total number of apartment units across all properties in the active portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{% if portfolio_unit_count %}{{ portfolio_unit_count|intcomma }}{% else %}{{ total_units|intcomma }}{% endif %}</div>
+      <div class="kpi-value">{{ total_units|intcomma }}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Active Portfolio
@@ -319,7 +321,44 @@
 
   <!-- ── Portfolio Health ── -->
   <div style="margin-bottom:24px;">
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;">
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:12px;">
+
+      <!-- Renewal Conversion -->
+      <div class="health-card" style="--card-accent:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Renewal Conv.</div>
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+            <span class="kpi-tip">The percentage of expiring leases that were renewed. Higher is better.</span>
+          </div>
+        </div>
+        <div style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
+        {% if health_yoy.renewal_conversion %}
+        <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.renewal_conversion.up %}#22915A{% else %}#D44040{% endif %};">{% if health_yoy.renewal_conversion.up %}▲{% else %}▼{% endif %} {{ health_yoy.renewal_conversion.pct }}% YoY</div>
+          {% if health_yoy.renewal_conversion.curr and health_yoy.renewal_conversion.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.renewal_conversion.curr }} · Prior: {{ health_yoy.renewal_conversion.prior }}</div>{% endif %}
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
+        {% endif %}
+        {% if rc_expirations %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ rc_renewed|intcomma }} of {{ rc_expirations|intcomma }} leases renewed</div>{% endif %}
+      </div>
+
+      <!-- Trade Out -->
+      <div class="health-card" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Trade Out</div>
+          <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_trade_out and avg_trade_out >= 0 %}#F0FDF4{% elif avg_trade_out %}#FEF2F2{% else %}#F8FAFC{% endif %};display:flex;align-items:center;justify-content:center;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %}" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+            <span class="kpi-tip">Average effective rent difference between a new lease and the prior lease for the same unit. Positive means rents are growing. Higher is better.</span>
+          </div>
+        </div>
+        {% if avg_trade_out is not None %}
+        <div style="font-size:24px;font-weight:700;color:{% if avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if avg_trade_out >= 0 %}+{% endif %}${{ avg_trade_out|floatformat:0 }}</div>
+        {% else %}
+        <div style="font-size:24px;font-weight:700;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">--</div>
+        {% endif %}
+        {% if trade_out_count %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive</div>{% endif %}
+      </div>
 
       <!-- Exposure (8 Wks) -->
       <div class="health-card" style="--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
@@ -333,16 +372,12 @@
         <div style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}pp YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}% YoY</div>
           {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
-          {% if avg_exposure > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
-          {% elif avg_exposure > 7 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
-          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
-        </div>
+        {% if exposure_unit_count %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed units</div>{% endif %}
       </div>
 
       <!-- Delinquency -->
@@ -357,16 +392,12 @@
         <div style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
         {% if health_yoy.delinquency %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}pp YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}% YoY</div>
           {% if health_yoy.delinquency.curr and health_yoy.delinquency.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.delinquency.curr }} · Prior: {{ health_yoy.delinquency.prior }}</div>{% endif %}
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
-          {% if avg_delinquency > 5 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above threshold
-          {% elif avg_delinquency > 2 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch
-          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% endif %}
-        </div>
+        {% if delinquency_total_dollars %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ delinquency_total_dollars }} total past due</div>{% endif %}
       </div>
 
       <!-- Service Requests -->
@@ -386,10 +417,7 @@
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:#2E86C1;">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-          Current period
-        </div>
+        {% if service_avg_days is not None %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">avg {{ service_avg_days }} days open</div>{% endif %}
       </div>
 
       <!-- Avg Turn Time -->
@@ -409,11 +437,7 @@
         </div>
         <div style="font-size:10px;color:#94a3b8;margin-top:3px;">vs. {{ health_yoy.py_label }}</div>
         {% endif %}
-        <div style="margin-top:8px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
-          {% if avg_turn > 14 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Slow
-          {% elif avg_turn > 10 %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Average
-          {% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Fast{% endif %}
-        </div>
+        {% if turn_unit_count %}<div style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
       </div>
 
     </div>
@@ -421,10 +445,10 @@
 
   <!-- ── Rankings ── -->
   <div class="performers-section" id="performersSection" style="display:none;">
-    <div class="performers-title collapsed" id="perfToggle" onclick="togglePerformers()">
+    <div class="performers-title" id="perfToggle" onclick="togglePerformers()">
       <span class="perf-chevron"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span> Rankings
     </div>
-    <div class="perf-body collapsed" id="perfBody" style="max-height:0;">
+    <div class="perf-body" id="perfBody" style="max-height:none;">
       <div class="rank-by-bar">
         <span class="rank-by-label">Rank by:</span>
         <button class="rank-pill active" data-perf="occupancy" onclick="selectPerfMetric('occupancy',this)">Occupancy</button>
@@ -543,6 +567,7 @@
           <option value="revenue">Revenue ($M)</option>
           <option value="delinquency">Avg Delinquency %</option>
           <option value="exposure">Avg Exposure %</option>
+          <option value="concessions">Avg Concessions ($)</option>
           <option value="properties">Property Count</option>
         </select>
       </div>
@@ -863,11 +888,12 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
 // ── US Heatmap (D3 + TopoJSON) ──
 (function() {
   const metricCfg = {
-    occupancy:   { label: 'Avg Occupancy',   fmt: v => v.toFixed(1)+'%',        colors: ['#bbf7d0','#15803d'] },
-    revenue:     { label: 'Revenue',         fmt: v => '$'+v.toFixed(2)+'M',    colors: ['#bfdbfe','#1d4ed8'] },
-    delinquency: { label: 'Avg Delinquency', fmt: v => v.toFixed(1)+'%',        colors: ['#fef9c3','#dc2626'] },
-    exposure:    { label: 'Avg Exposure',    fmt: v => v.toFixed(1)+'%',        colors: ['#ffedd5','#d97706'] },
-    properties:  { label: 'Properties',     fmt: v => v+(v!==1?' props':' prop'), colors: ['#ccfbf1','#273B56'] },
+    occupancy:    { label: 'Avg Occupancy',    fmt: v => v.toFixed(1)+'%',             colors: ['#bbf7d0','#15803d'] },
+    revenue:      { label: 'Revenue',          fmt: v => '$'+v.toFixed(2)+'M',         colors: ['#bfdbfe','#1d4ed8'] },
+    delinquency:  { label: 'Avg Delinquency',  fmt: v => v.toFixed(1)+'%',             colors: ['#fef9c3','#dc2626'] },
+    exposure:     { label: 'Avg Exposure',     fmt: v => v.toFixed(1)+'%',             colors: ['#ffedd5','#d97706'] },
+    concessions:  { label: 'Avg Concessions',  fmt: v => '$'+v.toFixed(0),             colors: ['#fce7f3','#9d174d'] },
+    properties:   { label: 'Properties',       fmt: v => v+(v!==1?' props':' prop'),   colors: ['#ccfbf1','#273B56'] },
   };
 
   // Build state abbrev → full name lookup (FIPS postal codes used by us-atlas)
@@ -894,6 +920,7 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
          : metric === 'revenue'     ? d.revenue
          : metric === 'delinquency' ? d.delinquency
          : metric === 'exposure'    ? d.exposure
+         : metric === 'concessions' ? d.concessions
          : d.properties;
   }
 
@@ -1012,7 +1039,8 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
 
 <!-- ══ Rankings logic ══ -->
 <script>
-var _snapshotData = null;
+var _snapshotData = {{ snapshot_data_json|safe }};
+var _propInfoMap  = _snapshotData._prop_info || {};
 var _snapFetching = false;
 var _perfRendered = false;
 var _perfCurrentKey = 'occupancy';
@@ -1025,7 +1053,7 @@ var PERF_CFG = {
     trade_out:             { label:'Trade Out Analysis',   better:'high', unit:'',      prefix:'$' },
     service_requests:      { label:'Service Requests',     better:'low',  unit:' days', prefix:'' },
     avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'', decimals:0 },
-    delinquency:           { label:'Delinquency',          better:'low',  unit:'%',     prefix:'' },
+    delinquency:           { label:'Delinquency',          better:'low',  unit:'',      prefix:'$', decimals:0 },
     executed_rent_yoy:     { label:'Executed Rent YoY',    better:'high', unit:'%',     prefix:'' },
     in_place_rent_per_sqft:{ label:'In-Place Rent/SqFt',  better:'high', unit:'',      prefix:'$' },
     yoy_operating_revenue: { label:'YoY Revenue',          better:'high', unit:'%',     prefix:'' },
@@ -1103,10 +1131,26 @@ function renderPerformers(key) {
             if (!propMap[r.name]) propMap[r.name] = {};
             propMap[r.name][mk] = r.value;
             if (r.yoy !== undefined && r.yoy !== null) propMap[r.name][mk + '_yoy'] = r.yoy;
+            if (r.pct !== undefined && r.pct !== null) propMap[r.name][mk + '_pct'] = r.pct;
+            if (r.count !== undefined) propMap[r.name][mk + '_count'] = r.count;
+            if (r.positive !== undefined) propMap[r.name][mk + '_positive'] = r.positive;
+            if (r.expirations !== undefined) propMap[r.name][mk + '_expirations'] = r.expirations;
+            if (r.renewed !== undefined) propMap[r.name][mk + '_renewed'] = r.renewed;
+            if (r.vacant !== undefined) propMap[r.name][mk + '_vacant'] = r.vacant;
+            if (r.ntv !== undefined) propMap[r.name][mk + '_ntv'] = r.ntv;
+            if (r.total !== undefined) propMap[r.name][mk + '_total'] = r.total;
+            if (r.occupied !== undefined) propMap[r.name][mk + '_occupied'] = r.occupied;
+            if (r.curr_rent !== undefined) propMap[r.name][mk + '_curr_rent'] = r.curr_rent;
+            if (r.prior_rent !== undefined) propMap[r.name][mk + '_prior_rent'] = r.prior_rent;
+            if (r.dollar_change !== undefined) propMap[r.name][mk + '_dollar_change'] = r.dollar_change;
+            if (r.revenue !== undefined) propMap[r.name][mk + '_revenue'] = r.revenue;
+            if (r.implied_noi !== undefined) propMap[r.name][mk + '_implied_noi'] = r.implied_noi;
         });
     });
 
     var kpiData = _snapshotData[key];
+    document.getElementById('perfTopHdr').innerHTML    = '&#9650; <strong>Top Performers</strong> <span>by ' + cfg.label + '</span>';
+    document.getElementById('perfBottomHdr').innerHTML = '&#9660; <strong>Bottom Performers</strong> <span>by ' + cfg.label + '</span>';
     if (!kpiData || !kpiData.rows || !kpiData.rows.length) {
         document.getElementById('perfTopCards').innerHTML = '<div style="color:#6D6A63;font-size:13px;padding:16px;">No data available for this metric.</div>';
         document.getElementById('perfBottomCards').innerHTML = '';
@@ -1132,8 +1176,6 @@ function renderPerformers(key) {
     }
 
     var companions = _pickCompanions(key);
-    document.getElementById('perfTopHdr').innerHTML    = '&#9650; <strong>Top Performers</strong> <span>by ' + cfg.label + '</span>';
-    document.getElementById('perfBottomHdr').innerHTML = '&#9660; <strong>Bottom Performers</strong> <span>by ' + cfg.label + '</span>';
 
     document.getElementById('perfTopCards').innerHTML    = top5.map(function(r, i){ return _buildPerfCard(r.name, propMap[r.name] || {}, key, companions, i + 1, true); }).join('');
     document.getElementById('perfBottomCards').innerHTML = bottom5.map(function(r, i){ return _buildPerfCard(r.name, propMap[r.name] || {}, key, companions, i + 1, false); }).join('');
@@ -1155,15 +1197,14 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
 
     var yoyHtml = '';
     var IS_YOY_METRIC = {executed_rent_yoy:1, yoy_operating_revenue:1, yoy_expense:1};
-    var yoyVal = data[primaryKey + '_yoy'];
-    if (IS_YOY_METRIC[primaryKey]) yoyVal = val;
+    var yoyVal = IS_YOY_METRIC[primaryKey] ? null : data[primaryKey + '_yoy'];
     if (yoyVal !== undefined && yoyVal !== null && !isNaN(yoyVal)) {
         var yoyUp   = yoyVal > 0;
         var yoyGood = highBetter ? yoyUp : !yoyUp;
         var yoyColor = yoyVal === 0 ? '#6D6A63' : (yoyGood ? 'var(--green)' : 'var(--red)');
         var yoyArrow = yoyVal > 0 ? '&#9650;' : (yoyVal < 0 ? '&#9660;' : '&#9644;');
         var yoyAbs   = Math.abs(yoyVal);
-        var yoyStr   = (mcfg.unit === '%' || IS_YOY_METRIC[primaryKey]) ? yoyAbs.toFixed(2) + '%' : yoyAbs.toFixed(1);
+        var yoyStr   = mcfg.unit === '%' ? yoyAbs.toFixed(2) + '%' : yoyAbs.toFixed(1);
         if (primaryKey === 'in_place_rent_per_sqft') yoyStr = yoyAbs.toFixed(1) + '%';
         yoyHtml = '<div class="perf-yoy" style="color:' + yoyColor + ';">' + yoyArrow + ' ' + yoyStr + ' YoY</div>';
     }
@@ -1172,6 +1213,98 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>'
         : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>';
 
+    var extraHtml = '';
+    if (primaryKey === 'occupancy') {
+        var occOccupied = data['occupancy_occupied'];
+        var occTotal    = data['occupancy_total'];
+        var occVacant   = data['occupancy_vacant'];
+        if (occTotal !== undefined && occTotal > 0) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">'
+                + (occOccupied !== undefined ? occOccupied.toLocaleString() + ' occupied' : '')
+                + (occVacant !== undefined && occVacant > 0 ? ' &middot; ' + occVacant.toLocaleString() + ' vacant' : '')
+                + ' of ' + occTotal.toLocaleString() + ' units'
+                + '</div>';
+        }
+    }
+    if (primaryKey === 'exposure') {
+        var expVacant = data['exposure_vacant'];
+        var expNtv    = data['exposure_ntv'];
+        var expTotal  = data['exposure_total'];
+        if (expVacant !== undefined && expNtv !== undefined) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + expVacant + ' vacant &middot; ' + expNtv + ' NTV';
+            if (expTotal) extraHtml += ' &middot; ' + expTotal + ' units';
+            extraHtml += '</div>';
+        }
+    }
+    if (primaryKey === 'renewal_conversion') {
+        var rcRenewed = data['renewal_conversion_renewed'];
+        var rcExpir   = data['renewal_conversion_expirations'];
+        if (rcRenewed !== undefined && rcExpir !== undefined && rcExpir > 0) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + rcRenewed + ' of ' + rcExpir + ' leases renewed</div>';
+        }
+    }
+    if (primaryKey === 'executed_rent_yoy') {
+        var erCurr    = data['executed_rent_yoy_curr_rent'];
+        var erPrior   = data['executed_rent_yoy_prior_rent'];
+        var erDollar  = data['executed_rent_yoy_dollar_change'];
+        if (erCurr !== undefined) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">$' + erCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + ' avg rent';
+            if (erDollar !== undefined) {
+                var dolColor = erDollar >= 0 ? 'var(--green)' : 'var(--red)';
+                var dolSign  = erDollar >= 0 ? '+' : '';
+                extraHtml += ' <span style="color:' + dolColor + ';">(' + dolSign + '$' + Math.abs(erDollar).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + ' vs PY)</span>';
+            }
+            extraHtml += '</div>';
+        }
+        if (erPrior !== undefined) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:2px;">prior year $' + erPrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</div>';
+        }
+    }
+    if (primaryKey === 'noi_percent_revenue') {
+        var noiRev = data['noi_percent_revenue_revenue'];
+        var noiNoi = data['noi_percent_revenue_implied_noi'];
+        function _fmtM(v) {
+            if (v === undefined || v === null) return null;
+            var abs = Math.abs(v);
+            var sign = v < 0 ? '-' : '';
+            if (abs >= 1000000) return sign + '$' + (abs/1000000).toFixed(1) + 'M';
+            if (abs >= 1000)    return sign + '$' + (abs/1000).toFixed(0) + 'K';
+            return sign + '$' + abs.toFixed(0);
+        }
+        var revStr = _fmtM(noiRev);
+        var noiStr = _fmtM(noiNoi);
+        if (revStr) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + revStr + ' revenue';
+            if (noiStr) extraHtml += ' &middot; ' + noiStr + ' NOI';
+            extraHtml += '</div>';
+        }
+    }
+    if (primaryKey === 'delinquency') {
+        var delUnits = data['delinquency_count'];
+        if (delUnits !== undefined && delUnits > 0) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + delUnits.toLocaleString() + ' delinquent unit' + (delUnits !== 1 ? 's' : '') + '</div>';
+        }
+    }
+    if (primaryKey === 'service_requests') {
+        var srCount = data['service_requests_count'];
+        if (srCount !== undefined && srCount > 0) {
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + srCount.toLocaleString() + ' open requests</div>';
+        }
+    }
+    if (primaryKey === 'trade_out') {
+        var toPct   = data['trade_out_pct'];
+        var toCount = data['trade_out_count'];
+        var toPos   = data['trade_out_positive'];
+        if (toPct !== undefined && toPct !== null) {
+            var pctColor = toPct >= 0 ? 'var(--green)' : 'var(--red)';
+            var pctArrow = toPct > 0 ? '&#9650;' : (toPct < 0 ? '&#9660;' : '');
+            extraHtml += '<div class="perf-yoy" style="color:' + pctColor + ';">' + pctArrow + ' ' + Math.abs(toPct).toFixed(1) + '% avg trade out</div>';
+        }
+        if (toCount) {
+            var posStr = toPos !== undefined ? toPos + '/' + toCount + ' positive' : toCount + ' leases';
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + posStr + '</div>';
+        }
+    }
     return '<div class="perf-card">' +
         '<div class="perf-card-top">' +
             '<div class="perf-card-name">' + name + '</div>' +
@@ -1179,33 +1312,15 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         '</div>' +
         '<div class="perf-metric-val">' + _fmtVal(val, primaryKey) + '</div>' +
         yoyHtml +
+        extraHtml +
     '</div>';
 }
 
-function _getSnapshotUrl() {
-    var params = new URLSearchParams(window.location.search);
-    return '/api/property-snapshots/?' + params.toString();
-}
-
-function _fetchSnapshots() {
-    if (_snapFetching) return;
-    _snapFetching = true;
-    fetch(_getSnapshotUrl(), { headers: { 'Accept': 'application/json' } })
-        .then(function(r){ return r.json(); })
-        .then(function(data){
-            _snapshotData = data;
-            _propInfoMap  = data._prop_info || {};
-            _snapFetching = false;
-            if (!_perfRendered) {
-                _perfRendered = true;
-                renderPerformers(_perfCurrentKey || 'occupancy');
-            }
-        })
-        .catch(function(){ _snapFetching = false; });
-}
-
 document.addEventListener('DOMContentLoaded', function() {
-    _fetchSnapshots();
+    if (_snapshotData && !_perfRendered) {
+        _perfRendered = true;
+        renderPerformers(_perfCurrentKey || 'occupancy');
+    }
 });
 </script>
 {% endblock %}
