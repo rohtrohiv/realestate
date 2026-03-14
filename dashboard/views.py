@@ -6269,6 +6269,39 @@ def move_out_reasons_drillthrough(request):
 		except Exception as exc:
 			logger.warning('Move-out category communities query failed: %s', exc)
 
+		# State-level move-out counts (for map) — join with property state mapping
+		metrics['state_breakdown'] = {}
+		metrics['category_state_breakdown'] = {}
+		try:
+			from collections import defaultdict as _ddict
+			cursor.execute(f'''
+				SELECT property_name, "Move-Out Category", COUNT(*) as cnt
+				FROM "web_ai"."move_out_reasons_drill_through"
+				{where_sql}
+				GROUP BY property_name, "Move-Out Category"
+				ORDER BY property_name, cnt DESC
+			''', params)
+			_prop_cat_rows = cursor.fetchall()
+
+			# Map property names to states using _PROPERTY_STATE_MAP
+			_state_totals = _ddict(int)
+			_cat_state = _ddict(lambda: _ddict(int))
+			for _pname, _cat, _cnt in _prop_cat_rows:
+				_st = _PROPERTY_STATE_MAP.get((_pname or '').strip(), '')
+				if not _st:
+					# Try partial match
+					for _k, _v in _PROPERTY_STATE_MAP.items():
+						if _k and _pname and (_k.lower() in (_pname or '').lower() or (_pname or '').lower() in _k.lower()):
+							_st = _v
+							break
+				if _st:
+					_state_totals[_st] += _cnt
+					_cat_state[_cat or 'Unknown'][_st] += _cnt
+			metrics['state_breakdown'] = dict(_state_totals)
+			metrics['category_state_breakdown'] = {k: dict(v) for k, v in _cat_state.items()}
+		except Exception as exc:
+			logger.warning('Move-out state breakdown query failed: %s', exc)
+
 		page_size = 100
 		try:
 			page = int(request.GET.get('page', 1))
@@ -6433,6 +6466,8 @@ def move_out_reasons_drillthrough(request):
 		'allowed_property_numbers': allowed_numbers,
 		'allowed_property_names': allowed_names,
 		'no_property_access': no_property_access,
+		'state_breakdown_json': json.dumps(metrics.get('state_breakdown', {})),
+		'category_state_breakdown_json': json.dumps(metrics.get('category_state_breakdown', {})),
 	}
 
 	context = _apply_sso_context(context, request)
@@ -20169,7 +20204,17 @@ def ai_chat(request):
 			f"- Format numbers clearly (percentages with %, revenue with $ and commas).\n"
 			f"- BUDGET DATA: You have annual budget data by property and account category. You can answer questions about budgeted revenue, expenses, NOI, CapEx, and compare across years/properties. Budget amounts are monthly breakdowns aggregated to annual totals.\n"
 			f"- ACTUAL INCOME STATEMENT: You have trailing 12-month actual P&L data (portfolio-wide). You can compare actual vs. budget, show monthly revenue/expense/NOI trends, and identify variances. MTD = month-to-date (partial month).\n"
-			f"- YoY INCOME STATEMENT SUMMARY: You have annual income statement totals from 2019-2025 plus current and prior YTD comparisons. Use this to answer year-over-year trend questions, growth rates, and YTD variance analysis."
+			f"- YoY INCOME STATEMENT SUMMARY: You have annual income statement totals from 2019-2025 plus current and prior YTD comparisons. Use this to answer year-over-year trend questions, growth rates, and YTD variance analysis.\n\n"
+			f"FORMATTING (your output renders as styled markdown):\n"
+			f"- Use ## headers for major sections and ### for subsections.\n"
+			f"- Use **bold** for key metrics, property names, and important values.\n"
+			f"- Present comparisons and multi-property data in markdown tables:\n"
+			f"  | Property | Occupancy | Revenue | Status |\n"
+			f"  |----------|-----------|---------|--------|\n"
+			f"  | Name     | 94.5%     | $150K   | Good   |\n"
+			f"- Use > blockquotes for critical findings or executive summaries.\n"
+			f"- Use bullet lists for action items and recommendations.\n"
+			f"- Use --- horizontal rules to separate major sections."
 		)
 	except Exception as _ctx_exc:
 		import traceback as _tb
@@ -20185,7 +20230,7 @@ def ai_chat(request):
 		client = _anthropic.Anthropic(api_key=api_key)
 		response = client.messages.create(
 			model='claude-sonnet-4-20250514',
-			max_tokens=1024,
+			max_tokens=2048,
 			system=portfolio_context,
 			messages=[{'role': 'user', 'content': user_message}],
 		)
@@ -21029,7 +21074,17 @@ def ai_agent(request):
 		"- Always state the data period (snapshot date / KPI month) with every metric.\n"
 		"- Format numbers clearly: $ with commas for revenue, % for rates.\n"
 		"- Be concise but thorough. Lead with the answer, support with data.\n"
-		f"- Active page: {page} | Active filters: {filters_dict}\n"
+		f"- Active page: {page} | Active filters: {filters_dict}\n\n"
+		"FORMATTING (your output renders as markdown with styled tables):\n"
+		"- Use ## headers for major sections and ### for subsections.\n"
+		"- Use **bold** for key metrics, property names, and important values.\n"
+		"- Present comparisons and multi-property data in markdown tables:\n"
+		"  | Property | Occupancy | Revenue | Risk |\n"
+		"  |----------|-----------|---------|------|\n"
+		"  | Name     | 94.5%     | $150K   | Low  |\n"
+		"- Use > blockquotes for critical findings or executive summaries.\n"
+		"- Use bullet lists for action items and recommendations.\n"
+		"- Use --- horizontal rules to separate major sections.\n"
 	)
 
 	# ── Agentic loop ──────────────────────────────────────────────────────────

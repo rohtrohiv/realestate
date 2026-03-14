@@ -340,6 +340,18 @@ function renderQuickBtns(){
 }
 renderQuickBtns();
 
+function renderMarkdown(text) {
+  if (typeof marked !== 'undefined' && marked.parse) {
+    try {
+      // Check if text has markdown indicators (headers, tables, lists, bold, etc.)
+      if (/[#|*\-]/.test(text) || /\|.*\|/.test(text)) {
+        return { html: marked.parse(text), isMarkdown: true };
+      }
+    } catch(e) {}
+  }
+  return { html: text, isMarkdown: false };
+}
+
 function appendMsg(role, text){
   const empty = document.getElementById('aiEmpty');
   if(empty) empty.style.display = 'none';
@@ -347,6 +359,8 @@ function appendMsg(role, text){
   const div  = document.createElement('div');
   div.className = role === 'user' ? 'msg-user' : 'msg-asst';
   if(role === 'assistant'){
+    const rendered = renderMarkdown(text);
+    const mdClass = rendered.isMarkdown ? ' md-rendered' : '';
     const pdfBtn = (activeMode === 'report')
       ? `<button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${text.replace(/"/g,'&quot;')}">
            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
@@ -357,7 +371,7 @@ function appendMsg(role, text){
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
       ${getModeConfig(activeMode).label}
     </div>
-    <div class="bubble bubble-asst">${text}</div>
+    <div class="bubble bubble-asst${mdClass}">${rendered.html}</div>
     ${pdfBtn}`;
   } else {
     div.innerHTML = `<div class="bubble bubble-user">${text}</div>`;

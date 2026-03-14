@@ -59,9 +59,13 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 .reason-pct { font-size: 11px; color: #94a3b8; min-width: 36px; text-align: right; }
 .reason-count { font-size: 13px; font-weight: 600; color: #475569; min-width: 40px; text-align: right; }
 
+/* Breakdown: table + map side-by-side */
+.mo-breakdown-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+
 @media (max-width: 900px) {
   .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
   .mo-charts-grid { grid-template-columns: 1fr; }
+  .mo-breakdown-grid { grid-template-columns: 1fr; }
 }
 {% endblock %}
 
@@ -155,54 +159,71 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
     </article>
   </div>
 
-  <!-- Expandable Category / Reason Table -->
-  <div class="reason-summary-card">
-    <div class="reason-summary-hdr">
-      <div>
-        <div class="reason-summary-title">Move-Out Reason Breakdown</div>
-        <div class="reason-summary-sub">Click a category to expand individual reasons</div>
+  <!-- Expandable Category / Reason Table + Pie Chart -->
+  <div class="mo-breakdown-grid">
+
+    <!-- LEFT: Expandable Table (half width) -->
+    <div class="reason-summary-card">
+      <div class="reason-summary-hdr">
+        <div>
+          <div class="reason-summary-title">Move-Out Reason Breakdown</div>
+          <div class="reason-summary-sub">Click a category to expand individual reasons</div>
+        </div>
+        <span style="font-size:12px;color:#6D6A63;font-weight:500;">{{ metrics.total_move_outs|default:0|intcomma }} total</span>
       </div>
-      <span style="font-size:12px;color:#6D6A63;font-weight:500;">{{ metrics.total_move_outs|default:0|intcomma }} total</span>
-    </div>
-    <div id="categoryList">
-      {% for category in metrics.category_breakdown %}
-      {% with cat_pct=category.count|default:0 %}
-      <div class="cat-row" data-category="{{ forloop.counter }}" onclick="toggleCategory({{ forloop.counter }}, this)">
-        <div class="cat-name">
-          <div class="cat-expand-icon">
-            <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="9 18 15 12 9 6"/></svg>
+      <div id="categoryList">
+        {% for category in metrics.category_breakdown %}
+        {% with cat_pct=category.count|default:0 %}
+        <div class="cat-row" data-category="{{ forloop.counter }}" onclick="toggleCategory({{ forloop.counter }}, this)">
+          <div class="cat-name">
+            <div class="cat-expand-icon">
+              <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
+            {{ category.name }}
           </div>
-          {{ category.name }}
-        </div>
-        <div class="cat-bar-wrap">
-          <div class="cat-bar-bg">
-            <div class="cat-bar-fill" style="width:{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}{% else %}0{% endif %}%"></div>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <span class="cat-pct">{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}%{% else %}—{% endif %}</span>
-          <span class="cat-count">{{ category.count|intcomma }}</span>
-        </div>
-      </div>
-      <div class="reason-rows" id="reasons-{{ forloop.counter }}">
-        {% for reason in category.reasons %}
-        <div class="reason-row">
-          <span class="reason-name">{{ reason.name }}</span>
-          <div class="reason-bar-wrap">
+          <div class="cat-bar-wrap">
             <div class="cat-bar-bg">
-              <div class="reason-bar-fill" style="width:{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}{% else %}0{% endif %}%"></div>
+              <div class="cat-bar-fill" style="width:{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}{% else %}0{% endif %}%"></div>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:12px;">
-            <span class="reason-pct">{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}%{% else %}—{% endif %}</span>
-            <span class="reason-count">{{ reason.count|intcomma }}</span>
+            <span class="cat-pct">{% if metrics.total_move_outs and metrics.total_move_outs > 0 %}{% widthratio category.count metrics.total_move_outs 100 %}%{% else %}—{% endif %}</span>
+            <span class="cat-count">{{ category.count|intcomma }}</span>
           </div>
         </div>
+        <div class="reason-rows" id="reasons-{{ forloop.counter }}">
+          {% for reason in category.reasons %}
+          <div class="reason-row">
+            <span class="reason-name">{{ reason.name }}</span>
+            <div class="reason-bar-wrap">
+              <div class="cat-bar-bg">
+                <div class="reason-bar-fill" style="width:{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}{% else %}0{% endif %}%"></div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;">
+              <span class="reason-pct">{% if category.count and category.count > 0 %}{% widthratio reason.count category.count 100 %}%{% else %}—{% endif %}</span>
+              <span class="reason-count">{{ reason.count|intcomma }}</span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endwith %}
         {% endfor %}
       </div>
-      {% endwith %}
-      {% endfor %}
     </div>
+
+    <!-- RIGHT: Interactive US Choropleth Map -->
+    <div class="mo-chart-card" style="display:flex;flex-direction:column;">
+      <div class="mo-chart-hdr">
+        <div>
+          <div class="mo-chart-title" id="mapTitle">Move-Out Geography</div>
+          <div class="mo-chart-sub" id="mapSub">{{ metrics.total_move_outs|default:0|intcomma }} total move-outs by state · {{ metrics.date_range }}</div>
+        </div>
+      </div>
+      <div id="usMapWrap" style="flex:1;padding:4px 8px 0;position:relative;min-height:300px;"></div>
+      <div id="mapLegend" style="padding:6px 20px 10px;"></div>
+    </div>
+
   </div>
 
 </div>
@@ -213,16 +234,24 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 
 {% block extra_drillthrough_scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://d3js.org/topojson.v3.min.js"></script>
 <script>
-(function(){
-  /* ── Build data from Django template ── */
-  var cats = [
-    {% for cat in metrics.category_breakdown %}
-    { label: "{{ cat.name|escapejs }}", count: {{ cat.count }} }{% if not forloop.last %},{% endif %}
-    {% endfor %}
-  ];
-  var total = {{ metrics.total_move_outs|default:0 }};
+/* ── Shared data (accessible to both Chart.js and D3 map) ── */
+var cats = [
+  {% for cat in metrics.category_breakdown %}
+  { label: "{{ cat.name|escapejs }}", count: {{ cat.count }} }{% if not forloop.last %},{% endif %}
+  {% endfor %}
+];
+var total = {{ metrics.total_move_outs|default:0 }};
+var palette = [
+  'rgba(39,59,86,.8)', 'rgba(46,134,193,.8)', 'rgba(34,145,90,.8)',
+  'rgba(109,40,217,.8)', 'rgba(212,120,32,.8)', 'rgba(212,64,64,.8)',
+  'rgba(72,201,176,.8)', 'rgba(125,206,160,.8)', 'rgba(149,117,205,.8)',
+  'rgba(247,186,77,.8)'
+];
 
+(function(){
   /* Per-category community data for interactive filtering */
   var catCommunities = {
     {% for cat_name, comms in metrics.category_communities.items %}
@@ -235,14 +264,6 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   };
 
   if (!cats.length) return;
-
-  /* Colour palette */
-  var palette = [
-    'rgba(39,59,86,.8)', 'rgba(46,134,193,.8)', 'rgba(34,145,90,.8)',
-    'rgba(109,40,217,.8)', 'rgba(212,120,32,.8)', 'rgba(212,64,64,.8)',
-    'rgba(72,201,176,.8)', 'rgba(125,206,160,.8)', 'rgba(149,117,205,.8)',
-    'rgba(247,186,77,.8)'
-  ];
 
   /* ── Horizontal Bar: Categories by count ── */
   var barCtx = document.getElementById('moCategoryBar');
@@ -268,9 +289,10 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
         maintainAspectRatio: false,
         onClick: function(evt, elements) {
           if (!elements.length) {
-            // Click on empty area — reset to all communities
+            // Click on empty area — reset
             updateCommunityChart(comms, 'All Categories');
             selectedCatIdx = -1;
+            if (window._highlightMapFromTable) window._highlightMapFromTable(-1);
             return;
           }
           var idx = elements[0].index;
@@ -279,10 +301,12 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
             // Click same category again — deselect
             updateCommunityChart(comms, 'All Categories');
             selectedCatIdx = -1;
+            if (window._highlightMapFromTable) window._highlightMapFromTable(-1);
           } else {
             selectedCatIdx = idx;
             var filtered = catCommunities[catName] || [];
             updateCommunityChart(filtered, catName);
+            if (window._highlightMapFromTable) window._highlightMapFromTable(idx);
           }
         },
         plugins: {
@@ -391,13 +415,231 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   }
 })();
 
+/* ── D3 US Choropleth Map ── */
+(function(){
+  var wrap = document.getElementById('usMapWrap');
+  if (!wrap) return;
+
+  var stateData = JSON.parse('{{ state_breakdown_json|escapejs }}');
+  var catStateData = JSON.parse('{{ category_state_breakdown_json|escapejs }}');
+
+  // FIPS code -> state abbreviation
+  var fipsToAbbr = {
+    '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT',
+    '10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL',
+    '18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD',
+    '25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE',
+    '32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND',
+    '39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD',
+    '47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV',
+    '55':'WI','56':'WY'
+  };
+  var abbrToName = {
+    'AL':'Alabama','AK':'Alaska','AZ':'Arizona','AR':'Arkansas','CA':'California',
+    'CO':'Colorado','CT':'Connecticut','DE':'Delaware','DC':'District of Columbia',
+    'FL':'Florida','GA':'Georgia','HI':'Hawaii','ID':'Idaho','IL':'Illinois',
+    'IN':'Indiana','IA':'Iowa','KS':'Kansas','KY':'Kentucky','LA':'Louisiana',
+    'ME':'Maine','MD':'Maryland','MA':'Massachusetts','MI':'Michigan','MN':'Minnesota',
+    'MS':'Mississippi','MO':'Missouri','MT':'Montana','NE':'Nebraska','NV':'Nevada',
+    'NH':'New Hampshire','NJ':'New Jersey','NM':'New Mexico','NY':'New York',
+    'NC':'North Carolina','ND':'North Dakota','OH':'Ohio','OK':'Oklahoma',
+    'OR':'Oregon','PA':'Pennsylvania','RI':'Rhode Island','SC':'South Carolina',
+    'SD':'South Dakota','TN':'Tennessee','TX':'Texas','UT':'Utah','VT':'Vermont',
+    'VA':'Virginia','WA':'Washington','WV':'West Virginia','WI':'Wisconsin','WY':'Wyoming'
+  };
+
+  var activeCategory = null;
+  var svg, statesG, tooltip, projection, path, stateFeatures;
+
+  // Tooltip
+  tooltip = d3.select(wrap).append('div')
+    .style('position','absolute').style('pointer-events','none')
+    .style('background','#1D1B18').style('color','#F1F5F9')
+    .style('padding','8px 12px').style('border-radius','8px')
+    .style('font-size','12px').style('font-family','DM Sans, sans-serif')
+    .style('box-shadow','0 4px 16px rgba(0,0,0,.25)')
+    .style('opacity',0).style('z-index','10')
+    .style('white-space','nowrap');
+
+  function buildMap(us) {
+    var rect = wrap.getBoundingClientRect();
+    var W = rect.width, H = Math.min(320, W * 0.58);
+
+    svg = d3.select(wrap).append('svg')
+      .attr('width', W).attr('height', H)
+      .style('display','block');
+
+    projection = d3.geoAlbersUsa().fitSize([W, H], topojson.feature(us, us.objects.states));
+    path = d3.geoPath().projection(projection);
+
+    stateFeatures = topojson.feature(us, us.objects.states).features;
+
+    // State borders (mesh)
+    svg.append('path')
+      .datum(topojson.mesh(us, us.objects.states, function(a,b){ return a !== b; }))
+      .attr('fill','none').attr('stroke','#fff').attr('stroke-width',1)
+      .attr('d', path).style('pointer-events','none').attr('class','state-borders');
+
+    statesG = svg.selectAll('path.state')
+      .data(stateFeatures)
+      .enter().append('path')
+      .attr('class','state')
+      .attr('d', path)
+      .attr('stroke','#fff').attr('stroke-width', 0.8)
+      .style('cursor','default')
+      .on('mouseover', function(evt, d) {
+        var abbr = fipsToAbbr[d.id] || '';
+        var count = (activeCategory ? (catStateData[activeCategory] || {}) : stateData)[abbr] || 0;
+        var name = abbrToName[abbr] || abbr;
+        if (count > 0) {
+          var totalInView = Object.values(activeCategory ? (catStateData[activeCategory] || {}) : stateData).reduce(function(s,v){return s+v;},0);
+          var pct = totalInView > 0 ? (count / totalInView * 100).toFixed(1) : 0;
+          tooltip.html(
+            '<strong>' + name + ' (' + abbr + ')</strong><br>' +
+            '<span style="font-size:18px;font-weight:700;">' + count.toLocaleString() + '</span>' +
+            '<span style="color:#94A3B8;margin-left:6px;">' + pct + '%</span>'
+          ).style('opacity', 1);
+          d3.select(this).attr('stroke','#1D1B18').attr('stroke-width', 2).raise();
+          // Re-raise borders
+          svg.select('.state-borders').raise();
+        }
+      })
+      .on('mousemove', function(evt) {
+        var bounds = wrap.getBoundingClientRect();
+        tooltip
+          .style('left', (evt.clientX - bounds.left + 12) + 'px')
+          .style('top', (evt.clientY - bounds.top - 10) + 'px');
+      })
+      .on('mouseout', function() {
+        tooltip.style('opacity', 0);
+        d3.select(this).attr('stroke','#fff').attr('stroke-width', 0.8);
+      });
+
+    colorMap(stateData, null);
+  }
+
+  function colorMap(data, categoryName) {
+    var entries = Object.entries(data);
+    var maxCount = entries.length ? Math.max.apply(null, entries.map(function(e){return e[1];})) : 0;
+    var totalInView = entries.reduce(function(s,e){return s+e[1];}, 0);
+
+    // Determine color scale
+    var catIdx = categoryName ? cats.findIndex(function(c){ return c.label === categoryName; }) : -1;
+
+    // Build color interpolator
+    var colorScale;
+    if (catIdx >= 0) {
+      // Category-specific: use that category's palette color
+      var baseRgb = palette[catIdx % palette.length];
+      // Parse rgba values
+      var m = baseRgb.match(/[\d.]+/g);
+      var cr = +m[0], cg = +m[1], cb = +m[2];
+      colorScale = function(ratio) {
+        // From very light tint to full color
+        var r = Math.round(245 + (cr - 245) * ratio);
+        var g = Math.round(245 + (cg - 245) * ratio);
+        var b = Math.round(245 + (cb - 245) * ratio);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      };
+    } else {
+      // Default: navy gradient
+      colorScale = function(ratio) {
+        var r = Math.round(235 + (25 - 235) * ratio);
+        var g = Math.round(240 + (50 - 240) * ratio);
+        var b = Math.round(245 + (90 - 245) * ratio);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      };
+    }
+
+    statesG.transition().duration(400)
+      .attr('fill', function(d) {
+        var abbr = fipsToAbbr[d.id] || '';
+        var count = data[abbr] || 0;
+        if (count === 0) return '#F1F5F9';
+        var ratio = maxCount > 0 ? Math.pow(count / maxCount, 0.6) : 0; // pow for better spread
+        return colorScale(Math.max(0.15, ratio));
+      });
+
+    // Update header
+    var titleEl = document.getElementById('mapTitle');
+    var subEl = document.getElementById('mapSub');
+    if (categoryName) {
+      if (titleEl) titleEl.textContent = categoryName + ' — by State';
+      if (subEl) subEl.textContent = totalInView.toLocaleString() + ' move-outs across ' + entries.length + ' states';
+    } else {
+      if (titleEl) titleEl.textContent = 'Move-Out Geography';
+      if (subEl) subEl.textContent = totalInView.toLocaleString() + ' total move-outs across ' + entries.length + ' states';
+    }
+
+    // Legend — top states
+    var el = document.getElementById('mapLegend');
+    if (el) {
+      var sorted = entries.slice().sort(function(a,b){ return b[1]-a[1]; });
+      var top = sorted.slice(0, 8);
+      var html = '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;">';
+      top.forEach(function(e) {
+        var ratio2 = maxCount > 0 ? Math.pow(e[1] / maxCount, 0.6) : 0;
+        var color = colorScale(Math.max(0.15, ratio2));
+        html += '<div style="display:flex;align-items:center;gap:5px;font-size:11px;color:#475569;">'
+          + '<span style="width:10px;height:10px;border-radius:3px;background:' + color + ';flex-shrink:0;border:1px solid rgba(0,0,0,.1);"></span>'
+          + '<strong>' + e[0] + '</strong> ' + e[1].toLocaleString()
+          + '</div>';
+      });
+      if (sorted.length > 8) html += '<span style="font-size:10px;color:#94a3b8;">+' + (sorted.length - 8) + ' more</span>';
+      html += '</div>';
+      el.innerHTML = html;
+    }
+  }
+
+  // Load US topology and build map
+  d3.json('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json').then(buildMap);
+
+  // Resize handler
+  var resizeTimer;
+  window.addEventListener('resize', function() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function() {
+      d3.select(wrap).select('svg').remove();
+      d3.json('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json').then(function(us) {
+        buildMap(us);
+        if (activeCategory) colorMap(catStateData[activeCategory] || {}, activeCategory);
+      });
+    }, 250);
+  });
+
+  // Connect table/chart clicks to map
+  window._highlightMapFromTable = function(catIndex) {
+    if (catIndex < 0 || !cats[catIndex]) {
+      activeCategory = null;
+      colorMap(stateData, null);
+      return;
+    }
+    var catName = cats[catIndex].label;
+    if (activeCategory === catName) {
+      activeCategory = null;
+      colorMap(stateData, null);
+    } else {
+      activeCategory = catName;
+      colorMap(catStateData[catName] || {}, catName);
+    }
+  };
+})();
+
 /* ── Expand / collapse category rows ── */
 function toggleCategory(id, rowEl) {
   var reasons = document.getElementById('reasons-' + id);
   if (!reasons) return;
   var open = reasons.classList.contains('open');
+  // Collapse all others
+  document.querySelectorAll('.reason-rows.open').forEach(function(r){ if(r.id !== 'reasons-' + id) r.classList.remove('open'); });
+  document.querySelectorAll('.cat-row.expanded').forEach(function(r){ if(r !== rowEl) r.classList.remove('expanded'); });
   reasons.classList.toggle('open', !open);
   rowEl.classList.toggle('expanded', !open);
+  // Highlight corresponding map region
+  var catIdx = parseInt(rowEl.getAttribute('data-category')) - 1;
+  if (window._highlightMapFromTable) {
+    window._highlightMapFromTable(catIdx);
+  }
 }
 </script>
 {% endblock %}
