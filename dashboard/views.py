@@ -21866,6 +21866,23 @@ def ai_report_pdf(request):
 
 
 
+
+
+@login_required
+def expense_properties_api(request):
+    """Return active property list for expense portal."""
+    from .models import PropertyMaster
+    props = PropertyMaster.objects.all().order_by('property_number')
+    result = [{'code': p.property_number, 'name': p.property_name or ''} for p in props]
+    return JsonResponse({'properties': result})
+
+@login_required
+def expense_portal(request):
+    """Expense Portal page."""
+    context = {}
+    _apply_sso_context(context, request)
+    return render(request, 'dashboard/expenses.html', context)
+
 @login_required
 def investor_dashboard(request):
     """Investor Financial Dashboard — canonical view at /investor/.
