@@ -100,9 +100,12 @@ div[style*="width:100%"].drawer-open {
     background:#1C2E47;
 }
 .filter-btn-label{ white-space:nowrap; }
+#pageHealthLink{z-index:89;transition:left .28s ease, transform .18s, box-shadow .2s;}
+#pageHealthLink:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(89,230,246,.2);color:#fff;}
 
 /* When filter pane is open, move the floating toggle to sit at the edge of the pane */
 .filter-open .filter-toggle-floating{left:calc(260px + 16px);transform:translateY(0)}
+.filter-open #pageHealthLink{left:calc(260px + 130px)}
 @media (max-width:1200px){
     .filter-open .filter-toggle-floating{left:calc(260px + 16px)}
 }
@@ -113,6 +116,7 @@ div[style*="width:100%"].drawer-open {
 
 /* When drawer opens, move the floating toggle to the drawer edge */
 .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
+.drawer-open #pageHealthLink{left:calc(280px + 130px)}
 @media (max-width:1200px){
     .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
 }
@@ -903,6 +907,12 @@ a.card.kpi:hover, div.card.kpi:hover {
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="filter-btn-label">Filters</span>
     </button>
+    {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs or 'spcorporate' in request.user_group_slugs %}
+    <a id="pageHealthLink" href="/overview-verification/" class="filter-toggle-floating" style="left:140px;padding:11px 14px;gap:6px;background:rgba(20,30,50,.92);border-color:rgba(89,230,246,.3);text-decoration:none;font-size:12px;color:#59E6F6;" title="Verify dashboard KPIs against source files">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        Page Health
+    </a>
+    {% endif %}
 
         <!-- FILTER PANE (inserted) -->
         <aside class="filter-pane" id="filterPane" aria-hidden="true">
@@ -2247,6 +2257,62 @@ a.card.kpi:hover, div.card.kpi:hover {
             }
         }
     });
+})();
+</script>
+<script>
+// ── Pass dashboard filters to drill-through links ──────────────────────────
+// When a user clicks a KPI card or chart drill-through link, carry the
+// current dashboard filters (investor, regional_manager, community, period)
+// so the drill-through page shows the same filtered data.
+(function(){
+    var FILTER_KEYS = [
+        'investor', 'regional_manager', 'community',
+        'period_mode', 'period_year', 'period_quarter', 'period_month', 'period'
+    ];
+
+    function getDashboardFilterParams(){
+        var cur = new URLSearchParams(window.location.search);
+        var out = new URLSearchParams();
+        FILTER_KEYS.forEach(function(key){
+            cur.getAll(key).forEach(function(v){ if(v) out.append(key, v); });
+        });
+        return out;
+    }
+
+    function updateDrillLinks(){
+        var filterParams = getDashboardFilterParams();
+        if(!filterParams.toString()) return;  // no active filters — leave links as-is
+
+        // Build return_url so the drill-through "Back" button restores the filtered dashboard
+        var returnUrl = window.location.pathname + window.location.search;
+
+        document.querySelectorAll('a.card.kpi, a.chart-details-btn').forEach(function(link){
+            var href = link.getAttribute('href');
+            if(!href || href === '#' || href.startsWith('javascript:')) return;
+
+            // Parse existing href and merge dashboard filters
+            var parts = href.split('?');
+            var base = parts[0];
+            var existing = new URLSearchParams(parts[1] || '');
+
+            // Add dashboard filters (don't overwrite if the link already has them)
+            filterParams.forEach(function(val, key){
+                if(!existing.has(key)) existing.append(key, val);
+            });
+
+            // Always set return_url so "Back to Dashboard" preserves filters
+            if(!existing.has('return_url')) existing.set('return_url', returnUrl);
+
+            link.setAttribute('href', base + '?' + existing.toString());
+        });
+    }
+
+    // Run after DOM is ready
+    if(document.readyState === 'loading'){
+        document.addEventListener('DOMContentLoaded', updateDrillLinks);
+    } else {
+        updateDrillLinks();
+    }
 })();
 </script>
 

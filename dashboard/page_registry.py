@@ -80,6 +80,7 @@ ALL_PAGES = [
     ('verification',        'Data Verification',            '/verification/',       False),
     ('critical_incidents',  'Critical Incidents',           '/critical-incidents/', False),
     ('access_management',   'Access Management',            '/access-management/',  False),
+    ('overview_verification', 'Overview Verification',      '/overview-verification/', False),
 ]
 
 

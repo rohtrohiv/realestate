@@ -75,6 +75,29 @@ _SYSTEM_PREFIXES = (
 _SYSTEM_EXACT = ('/',)
 
 
+# ── Shared child prefixes ─────────────────────────────────────────────────────
+# These paths serve drill-throughs, AJAX filters, and API calls that are used
+# *within* pages the user already has access to.  Rather than tying them to a
+# specific parent page, we allow them for any authenticated user who has access
+# to at least one page.  This keeps the rule general: "if you can see a page,
+# all sub-requests fired by that page work."
+_SHARED_CHILD_PREFIXES = (
+    '/drillthrough/',
+    '/api/',
+    '/renewal-conversion/',
+    '/verification/',
+)
+
+
+def _user_has_any_page(group_slugs: set) -> bool:
+    """Return True if the user's groups grant access to at least one page."""
+    cache = _get_cache()
+    for group in group_slugs:
+        if cache.get(group):
+            return True
+    return False
+
+
 def _is_path_allowed(path: str, group_slugs: set) -> bool:
     """Return True if path is accessible for at least one of the group_slugs."""
     # System paths always pass through
@@ -84,16 +107,24 @@ def _is_path_allowed(path: str, group_slugs: set) -> bool:
         if path.startswith(p):
             return True
 
-    # Check per-group DB policy
+    # Normalize: ensure trailing slash so "/dashboard" matches prefix "/dashboard/"
+    norm = path if path.endswith('/') else path + '/'
+
+    # Check per-group DB policy for direct page access
     cache = _get_cache()
     for group in group_slugs:
-        for prefix in cache.get(group, frozenset()):
-            if prefix == '/dashboard/':
-                # '/dashboard/' covers both /dashboard/ and /  (handled via _SYSTEM_EXACT)
-                if path.startswith(prefix):
-                    return True
-            elif prefix and path.startswith(prefix):
+        allowed_prefixes = cache.get(group, frozenset())
+        for prefix in allowed_prefixes:
+            if prefix and norm.startswith(prefix):
                 return True
+
+    # Shared child paths (drill-throughs, filters, API calls) are allowed
+    # for any user who has access to at least one page
+    for child in _SHARED_CHILD_PREFIXES:
+        if norm.startswith(child):
+            if _user_has_any_page(group_slugs):
+                return True
+
     return False
 
 

@@ -190,11 +190,8 @@ AUTH_ADFS = {
 # Leave empty: access control falls back to Graph-resolved display names.
 # Populate: access decisions work instantly on first login, even if Graph API is down.
 AZURE_GROUP_UUID_MAP = {
-    # Example (replace with real UUIDs from Azure AD):
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spcorporate',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spregionalmanager',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spbusinessmanager',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spdeveloper',
+    '254c88e9-f5b9-4d2e-beb8-bd3287be42b1': 'spcorporate',
+    '56824eaa-7dea-4d96-a7fa-c53dacdf7399': 'spdeveloper',
 }
 
 LOGGING = {

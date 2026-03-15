@@ -70,4 +70,6 @@ urlpatterns = [
     path('critical-incidents/toggle-critical/', views.toggle_incident_critical, name='toggle_incident_critical'),
     path('critical-incidents/refresh/', views.critical_incidents_refresh, name='critical_incidents_refresh'),
     path('access-management/', views.access_management, name='access_management'),
+    path('overview-verification/', views.overview_verification_page, name='overview_verification'),
+    path('overview-verification/api/', views.overview_verification_api, name='overview_verification_api'),
 ]

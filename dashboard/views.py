@@ -117,6 +117,17 @@ def _get_user_group_slugs(request) -> set:
             if slug:
                 resolved.add(slug)
 
+        # Also resolve directly from sso_group_names dict (uuid→display_name)
+        # which is populated by the SSO callback even when sso_claims is empty.
+        for uuid, display_name in session_group_names.items():
+            if uuid:
+                slug = uuid_map.get(uuid.lower())
+                if slug:
+                    resolved.add(slug)
+            if display_name:
+                slug = uuid_map.get(display_name.lower(), display_name.lower())
+                resolved.add(slug)
+
     return resolved
 
 
@@ -14274,6 +14285,12 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
+			from django.db.models import Case, When, Value, DecimalField as _DF
+		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
+		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
+		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
+		_del_cnt = Count(Case(When(_del_valid, then='property_number'), default=None))
+
 		if show_by_year:
 			grouped = (monthly_qs
 					 .annotate(year=ExtractYear('enddateofmonth'))
@@ -14285,7 +14302,8 @@ def dashboard(request):
 					           non_controllable_sum=Sum('non_controllable_expense'),
 					           service_requests_sum=Sum('service_request'),
 					           exposure_sum=Sum('exposure'),
-					           delinquency_sum=Sum('delinquency'),
+					           delinquency_sum=_del_sum,
+					           delinquency_cnt=_del_cnt,
 					           renewal_conv_avg=Avg('renewel_conversion'),
 					           avg_turn=Avg('average_turn_time'))
 					 .order_by('year'))
@@ -14302,7 +14320,8 @@ def dashboard(request):
 				           non_controllable_sum=Sum('non_controllable_expense'),
 				           service_requests_sum=Sum('service_request'),
 				           exposure_sum=Sum('exposure'),
-				           delinquency_sum=Sum('delinquency'),
+				           delinquency_sum=_del_sum,
+				           delinquency_cnt=_del_cnt,
 				           renewal_conv_avg=Avg('renewel_conversion'),
 				           avg_turn=Avg('average_turn_time'))
 				 .order_by('year', 'month'))
@@ -14326,21 +14345,8 @@ def dashboard(request):
 		del_num = 0.0
 		del_den = 0
 		
-		# Debug logging
-		print(f"\n{'='*80}")
-		print("DASHBOARD KPI AGGREGATION")
-		print(f"{'='*80}")
-		print(f"Total rows after aggregation: {len(rows)}")
-		print(f"Community filter: {community_list}")
-		print(f"Selected months: {selected_months}")
-		print(f"Period mode: {sel_mode}")
-		print(f"{'='*80}\n")
-		
 		from datetime import datetime as _dt
 		for r in rows:
-			# Debug: log raw row data
-			print(f"Row data: year={r.get('year')}, month={r.get('month')}, cnt={r.get('cnt')}, delinquency_sum={r.get('delinquency_sum')}, exposure_sum={r.get('exposure_sum')}")
-			
 			if show_by_year:
 				y = int(r.get('year') or 0)
 				labels.append(str(y) if y else '')
@@ -14374,14 +14380,12 @@ def dashboard(request):
 				exp_num += float(exp)
 				exp_den += cnt
 			
-			# Average delinquency (convert to percentage by dividing by 100)
-			# Delinquency is stored as raw number in DB, need to convert to percentage
+			# Average delinquency (outliers already excluded by conditional Sum)
 			del_val = r.get('delinquency_sum')
-			if del_val is not None and cnt:
+			del_cnt = int(r.get('delinquency_cnt') or 0)
+			if del_val is not None and del_cnt:
 				del_num += float(del_val)
-				del_den += cnt
-				# Debug logging
-				print(f"  -> Delinquency accumulation: del_sum={del_val}, cnt={cnt}, cumulative del_num={del_num}, del_den={del_den}")
+				del_den += del_cnt
 			
 			avg_turn = r.get('avg_turn')
 			if avg_turn is not None and cnt:
@@ -14542,17 +14546,54 @@ def dashboard(request):
 			print('Dashboard exposure live calc failed:', _exc)
 			if exp_den:
 				kpi_overrides['exposure'] = round((exp_num / exp_den) * 100, 3)
-		if del_den:
-			# Delinquency is stored as decimal in DB (0.122), convert to percentage (12.2%)
-			kpi_overrides['delinquency'] = round((del_num / del_den) * 100, 3)
-			# Debug logging
-			print(f"\n{'*'*60}")
-			print("FINAL DELINQUENCY KPI CALCULATION")
-			print(f"{'*'*60}")
-			print(f"del_num (sum): {del_num}")
-			print(f"del_den (count): {del_den}")
-			print(f"Result (del_num/del_den) * 100: {kpi_overrides['delinquency']}")
-			print(f"{'*'*60}\n")
+		# Check whether the selected period has complete data (income > 0).
+		# Months with no income data are incomplete (e.g. current month) and
+		# delinquency values are unreliable — fall back to the last complete month.
+		_period_has_income = False
+		if rows:
+			_income_check_qs = monthly_qs.filter(
+				total_rental_income__isnull=False, total_rental_income__gt=0
+			)
+			_period_has_income = _income_check_qs.exists()
+
+		if del_den and _period_has_income:
+			_del_pct = round((del_num / del_den) * 100, 3)
+			if _del_pct < 0 or _del_pct > 100:
+				_del_pct = None
+			if _del_pct is not None:
+				kpi_overrides['delinquency'] = _del_pct
+
+		if 'delinquency' not in kpi_overrides:
+			# Fallback: query the most recent month that has income data
+			try:
+				_fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
+					total_rental_income__isnull=False,
+					total_rental_income__gt=0,
+					delinquency__gte=0,
+					delinquency__lte=1,
+				).exclude(investor__iexact='BLACKSTONE/LIVCOR').exclude(investor__iexact='Livcor')
+				if allowed_property_numbers is not None:
+					_fb_qs = _fb_qs.filter(property_number__in=(allowed_property_numbers or []))
+				elif allowed_property_names is not None:
+					_fb_qs = _fb_qs.filter(property_name__in=(allowed_property_names or []))
+				if community_list and community_list[0]:
+					_fb_qs = _fb_qs.filter(property_name__in=community_list)
+				if inv_list and inv_list[0]:
+					_fb_qs = _fb_qs.filter(investor__in=inv_list)
+				if regional_list and regional_list[0]:
+					_fb_qs = _fb_qs.filter(regional_area_manager__in=regional_list)
+				_fb_month = _fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
+				if _fb_month:
+					_fb_agg = _fb_qs.filter(enddateofmonth=_fb_month).aggregate(
+						_dsum=Sum('delinquency'), _dcnt=Count('property_number')
+					)
+					_fb_sum = _fb_agg.get('_dsum')
+					_fb_cnt = _fb_agg.get('_dcnt') or 0
+					if _fb_sum is not None and _fb_cnt:
+						kpi_overrides['delinquency'] = round(float(_fb_sum) / _fb_cnt * 100, 3)
+						kpi_overrides['delinquency_fallback_month'] = _fb_month.strftime('%b %Y')
+			except Exception as _fb_exc:
+				print(f'Delinquency fallback failed: {_fb_exc}')
 
 		# ── Delinquency YoY (prior year comparison) ──
 		if del_den and 'delinquency' in kpi_overrides:
@@ -14583,7 +14624,9 @@ def dashboard(request):
 						if _yr and _yr != 'all' and str(_yr).isdigit():
 							_del_py_q |= _DelQ(enddateofmonth__year=int(_yr) - 1)
 				if _del_py_q:
-					_del_py_agg = renewals_chart_qs.filter(_del_py_q).aggregate(
+					_del_py_agg = renewals_chart_qs.filter(_del_py_q).filter(
+						delinquency__gte=0, delinquency__lte=1
+					).aggregate(
 						_dsum=Sum('delinquency'), _dcnt=Count('property_number')
 					)
 					_py_dsum = _del_py_agg.get('_dsum')
@@ -14951,15 +14994,8 @@ def dashboard(request):
 		# chart_avg_turn_time, chart_service_requests, chart_renewal_conversion, kpi_overrides).
 
 	except Exception as e:
-		# On any failure, provide empty chart payloads and no KPI overrides
-		print(f"\n{'!'*80}")
-		print("EXCEPTION IN DASHBOARD KPI AGGREGATION")
-		print(f"{'!'*80}")
-		print(f"Exception: {str(e)}")
 		import traceback
 		traceback.print_exc()
-		print(f"{'!'*80}\n")
-		
 		chart_renewals = {'labels': [], 'datasets': []}
 		chart_expense = {'labels': [], 'datasets': []}
 		chart_delinquency = {'labels': [], 'data': []}
@@ -15310,27 +15346,13 @@ def dashboard(request):
 
 	# Apply KPI overrides computed by the consolidated monthly aggregation (if any)
 	try:
-		print(f"\n{'='*80}")
-		print("APPLYING KPI OVERRIDES")
-		print(f"{'='*80}")
-		print(f"KPI Overrides: {kpi_overrides}")
-		
 		kpi = context.get('kpi') or {}
-		print(f"Original KPI delinquency: {kpi.get('delinquency', 'NOT SET')}")
-		
 		for k, v in (kpi_overrides or {}).items():
 			kpi[k] = v
 		context['kpi'] = kpi
 		# Compute vacant_units for occupancy card sub-line
 		kpi['vacant_units'] = int(kpi.get('total_units') or 0) - int(kpi.get('occupied_units') or 0)
-		
-		print(f"Final KPI delinquency: {kpi.get('delinquency', 'NOT SET')}")
-		print(f"{'='*80}\n")
-	except Exception as ex:
-		# keep existing KPIs on unexpected failures
-		print(f"EXCEPTION applying KPI overrides: {str(ex)}")
-		import traceback
-		traceback.print_exc()
+	except Exception:
 		pass
 
 	chart_props = dict(svc_ctx.get('chart_properties', {}) or {})
@@ -23982,3 +24004,385 @@ def access_management(request):
         'audit_log_json': json.dumps(audit_log, default=str),
         'all_pages_json': json.dumps([{'slug': s, 'label': l} for s, l, _ in ALL_PAGES]),
     })
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# PORTFOLIO OVERVIEW VERIFICATION
+# ═══════════════════════════════════════════════════════════════════════════
+
+@login_required
+def overview_verification_page(request):
+    """Portfolio Overview Verification – compare overview KPIs against source files."""
+    return render(request, 'dashboard/overview_verification.html')
+
+
+@login_required
+def overview_verification_api(request):
+    """API: compute all 6 Operational KPI cards from both DB and source files."""
+    import traceback
+    from concurrent.futures import ThreadPoolExecutor
+    from dashboard.report_verifier import (
+        verify_occupancy, verify_exposure, get_trade_out_from_db,
+        _list_report_files, _get_report_dir,
+        _extract_as_of_date_occupancy,
+    )
+
+    results = {}
+
+    try:
+        # ── 1. DB values (same logic as overview_page view) ──
+        from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+
+        snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+        kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+
+        latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
+        latest_kpi_date = (
+            kpi_qs.filter(total_rental_income__isnull=False)
+            .aggregate(latest=Max('enddateofmonth'))['latest']
+        )
+
+        current_snap = snap_qs.filter(snapshotdate=latest_snap_date) if latest_snap_date else snap_qs.none()
+        current_kpi = kpi_qs.filter(enddateofmonth=latest_kpi_date) if latest_kpi_date else kpi_qs.none()
+
+        # Occupancy from DB
+        occ_agg = current_snap.filter(percentage_occupacy__gt=0).aggregate(
+            avg_occ=Avg('percentage_occupacy'),
+            total_occ=Sum('occupied_units'),
+            total_units=Sum('total_units'),
+        )
+        db_avg_occ = round(occ_agg.get('avg_occ') or 0, 1)
+        db_total_occ = int(occ_agg.get('total_occ') or 0)
+        db_total_units_occ = int(occ_agg.get('total_units') or 0)
+        db_occ_props = current_snap.filter(percentage_occupacy__gt=0).values('property_number').distinct().count()
+
+        # Exposure from DB
+        health_agg = current_kpi.aggregate(
+            avg_exposure=Avg('exposure'),
+            total_service_req=Sum('service_request'),
+            avg_turn_time=Avg('average_turn_time'),
+        )
+        db_avg_exposure = round((health_agg.get('avg_exposure') or 0) * 100, 2)
+        db_total_service = int(health_agg.get('total_service_req') or 0)
+        db_avg_turn = round(health_agg.get('avg_turn_time') or 0, 1)
+
+        # Renewal Conversion from DB
+        rc_agg = current_kpi.aggregate(
+            avg_rc=Avg('renewel_conversion'),
+            total_expirations=Sum('expirations'),
+            total_renewed=Sum('renewed'),
+        )
+        db_avg_rc = round((rc_agg.get('avg_rc') or 0) * 100, 1)
+        db_rc_expirations = int(rc_agg.get('total_expirations') or 0)
+        db_rc_renewed = int(rc_agg.get('total_renewed') or 0)
+
+        # Exposure unit count from drill-through
+        db_exposure_units = 0
+        try:
+            with connection.cursor() as cur:
+                _cutoff = (date.today() + timedelta(days=56)).strftime('%Y-%m-%d')
+                cur.execute(
+                    "SELECT COUNT(*) FILTER (WHERE type IN (%s,%s) AND move_out_date::date <= %s)"
+                    " + COUNT(*) FILTER (WHERE type = %s AND move_out_date::date <= %s)"
+                    " FROM web_ai.total_unit_occupancy_drill_through"
+                    " WHERE LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'",
+                    ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _cutoff,
+                     'NTV Not Leased', _cutoff],
+                )
+                row = cur.fetchone()
+                if row and row[0]:
+                    db_exposure_units = int(row[0])
+        except Exception:
+            pass
+
+        # Trade Out from DB
+        db_avg_trade_out = None
+        db_trade_out_count = 0
+        db_trade_out_positive = 0
+        try:
+            with connection.cursor() as cur:
+                cur.execute(
+                    'SELECT AVG(("Trade Out $")::numeric), COUNT(*),'
+                    ' SUM(CASE WHEN ("Trade Out $")::numeric > 0 THEN 1 ELSE 0 END)'
+                    ' FROM web_ai.trade_out_drill_through'
+                    " WHERE LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'"
+                )
+                row = cur.fetchone()
+                if row and row[0] is not None:
+                    db_avg_trade_out = round(float(row[0]), 2)
+                    db_trade_out_count = int(row[1] or 0)
+                    db_trade_out_positive = int(row[2] or 0)
+        except Exception:
+            pass
+
+        # Service request avg days from drill-through
+        db_service_avg_days = None
+        try:
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT ROUND(AVG(days_open::numeric), 1) FROM web_ai.service_request_drill_through"
+                    " WHERE LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'"
+                    " AND days_open IS NOT NULL AND status NOT IN ('Complete', 'Canceled')"
+                )
+                row = cur.fetchone()
+                if row and row[0] is not None:
+                    db_service_avg_days = float(row[0])
+        except Exception:
+            pass
+
+        # Turn time unit count from drill-through
+        db_turn_units = None
+        try:
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(DISTINCT unit) FROM web_ai.avg_turn_time_drill_through"
+                    " WHERE turn_time_measure_second IS NOT NULL"
+                    " AND LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'"
+                )
+                row = cur.fetchone()
+                if row and row[0] is not None:
+                    db_turn_units = int(row[0])
+        except Exception:
+            pass
+
+        results['db'] = {
+            'snapshot_date': str(latest_snap_date) if latest_snap_date else None,
+            'kpi_date': str(latest_kpi_date) if latest_kpi_date else None,
+            'occupancy': {
+                'avg_pct': db_avg_occ,
+                'occupied': db_total_occ,
+                'total_units': db_total_units_occ,
+                'vacant': db_total_units_occ - db_total_occ,
+                'property_count': db_occ_props,
+                'formula': 'AVG(percentage_occupacy) WHERE percentage_occupacy > 0, latest snapshot, excl Livcor',
+                'source': 'OlympusLeaseTrendAnalysis',
+            },
+            'exposure': {
+                'avg_pct': db_avg_exposure,
+                'exposed_units': db_exposure_units,
+                'formula': 'AVG(exposure) * 100, latest KPI month, excl Livcor',
+                'source': 'OlympusLeaseKpisTrendMonthly + total_unit_occupancy_drill_through',
+            },
+            'renewal_conversion': {
+                'avg_pct': db_avg_rc,
+                'renewed': db_rc_renewed,
+                'expirations': db_rc_expirations,
+                'formula': 'AVG(renewel_conversion) * 100, latest KPI month, excl Livcor',
+                'source': 'OlympusLeaseKpisTrendMonthly',
+            },
+            'trade_out': {
+                'avg_dollar': db_avg_trade_out,
+                'count': db_trade_out_count,
+                'positive': db_trade_out_positive,
+                'formula': 'AVG("Trade Out $") from trade_out_drill_through, excl Livcor',
+                'source': 'web_ai.trade_out_drill_through',
+            },
+            'service_requests': {
+                'total': db_total_service,
+                'avg_days_open': db_service_avg_days,
+                'formula': 'SUM(service_request), latest KPI month, excl Livcor',
+                'source': 'OlympusLeaseKpisTrendMonthly + service_request_drill_through',
+            },
+            'avg_turn_time': {
+                'avg_days': db_avg_turn,
+                'units_in_progress': db_turn_units,
+                'formula': 'AVG(average_turn_time), latest KPI month, excl Livcor',
+                'source': 'OlympusLeaseKpisTrendMonthly + avg_turn_time_drill_through',
+            },
+        }
+
+        # ── 2. Source-file values ──
+        file_results = {'as_of_date': None}
+
+        # Occupancy from All Units files
+        try:
+            occ_rows, occ_snap = verify_occupancy()
+            file_total_occ = sum(r['file_occupied'] or 0 for r in occ_rows if r['file_occupied'] is not None)
+            file_total_vacant = sum(r['file_vacant'] or 0 for r in occ_rows if r['file_vacant'] is not None)
+            file_total_units = sum(r['file_total'] or 0 for r in occ_rows if r['file_total'] is not None)
+            file_avg_occ = round(
+                sum(r['file_percent'] for r in occ_rows if r['file_percent'] is not None)
+                / max(sum(1 for r in occ_rows if r['file_percent'] is not None), 1),
+                1
+            )
+            file_occ_props = sum(1 for r in occ_rows if r['file_percent'] is not None)
+            # Get as-of date
+            try:
+                rf = _list_report_files(report_dir=_get_report_dir())
+                for key, rpts in rf.items():
+                    if 'All Units - Excel' in rpts:
+                        aod = _extract_as_of_date_occupancy(rpts['All Units - Excel'])
+                        if aod:
+                            file_results['as_of_date'] = aod
+                            break
+            except Exception:
+                pass
+
+            file_results['occupancy'] = {
+                'avg_pct': file_avg_occ,
+                'occupied': file_total_occ,
+                'total_units': file_total_units,
+                'vacant': file_total_vacant,
+                'property_count': file_occ_props,
+                'report': 'All Units - Excel.xls (Sheet3)',
+                'formula': 'AVG of per-property occupancy % from Unit Count row',
+            }
+
+            # Occupancy match detail
+            occ_matched = sum(1 for r in occ_rows if r['match'] is True)
+            occ_mismatched = sum(1 for r in occ_rows if r['match'] is False)
+            file_results['occupancy']['matched'] = occ_matched
+            file_results['occupancy']['mismatched'] = occ_mismatched
+            file_results['occupancy']['property_rows'] = occ_rows
+        except Exception as e:
+            file_results['occupancy'] = {'error': str(e)}
+
+        # Exposure from Availability files
+        try:
+            exp_rows = verify_exposure()
+            file_total_exposed = sum(r['file_exposed'] or 0 for r in exp_rows if r['file_exposed'] is not None)
+            file_total_units_exp = sum(r['file_total_units'] or 0 for r in exp_rows if r['file_total_units'] is not None)
+            file_avg_exp = round(file_total_exposed / max(file_total_units_exp, 1) * 100, 2)
+            file_exp_props = sum(1 for r in exp_rows if r['file_exposed'] is not None)
+
+            file_results['exposure'] = {
+                'avg_pct': file_avg_exp,
+                'exposed_units': file_total_exposed,
+                'total_units': file_total_units_exp,
+                'property_count': file_exp_props,
+                'report': 'Availability.xls (Summary table)',
+                'formula': 'SUM(Vacant Not Leased + NTV Not Leased) / SUM(Total Units) * 100',
+            }
+            exp_matched = sum(1 for r in exp_rows if r['match'] is True)
+            exp_mismatched = sum(1 for r in exp_rows if r['match'] is False)
+            file_results['exposure']['matched'] = exp_matched
+            file_results['exposure']['mismatched'] = exp_mismatched
+            file_results['exposure']['property_rows'] = exp_rows
+        except Exception as e:
+            file_results['exposure'] = {'error': str(e)}
+
+        # Renewal Conversion from Lease Expiration Renewal Detail files
+        try:
+            from dashboard.renewal_monthly import verify_renewal_monthly
+            ren_rows = verify_renewal_monthly()
+            file_total_renewed = 0
+            file_total_expirations = 0
+            file_rc_rates = []
+            for r in ren_rows:
+                if r.get('current_file_rate') is not None:
+                    file_rc_rates.append(r['current_file_rate'])
+                if r.get('current_file_renewed') is not None:
+                    file_total_renewed += r['current_file_renewed']
+                if r.get('current_file_expirations') is not None:
+                    file_total_expirations += r['current_file_expirations']
+            file_avg_rc = round(sum(file_rc_rates) / max(len(file_rc_rates), 1), 1) if file_rc_rates else None
+            file_results['renewal_conversion'] = {
+                'avg_pct': file_avg_rc,
+                'renewed': file_total_renewed,
+                'expirations': file_total_expirations,
+                'property_count': len(file_rc_rates),
+                'report': 'Lease Expiration Renewal Detail.xls',
+                'formula': 'AVG of per-property renewal conversion rate',
+            }
+            rc_matched = sum(1 for r in ren_rows if r.get('current_file_rate') is not None and r.get('current_db_rate') is not None and abs(r['current_file_rate'] - r['current_db_rate']) < 5.0)
+            rc_mismatched = sum(1 for r in ren_rows if r.get('current_file_rate') is not None and r.get('current_db_rate') is not None and abs(r['current_file_rate'] - r['current_db_rate']) >= 5.0)
+            file_results['renewal_conversion']['matched'] = rc_matched
+            file_results['renewal_conversion']['mismatched'] = rc_mismatched
+            file_results['renewal_conversion']['property_rows'] = ren_rows
+        except Exception as e:
+            file_results['renewal_conversion'] = {'error': str(e)}
+
+        # Avg Turn Time from Unit turnover files
+        try:
+            from dashboard.turn_time_monthly import verify_turn_time_monthly
+            tt_rows = verify_turn_time_monthly()
+            file_tt_vals = []
+            for r in tt_rows:
+                if r.get('current_file_days') is not None:
+                    file_tt_vals.append(r['current_file_days'])
+            file_avg_tt = round(sum(file_tt_vals) / max(len(file_tt_vals), 1), 1) if file_tt_vals else None
+            file_results['avg_turn_time'] = {
+                'avg_days': file_avg_tt,
+                'property_count': len(file_tt_vals),
+                'report': 'Unit turnover.xls',
+                'formula': 'AVG of per-property average turn time (days)',
+            }
+            tt_matched = sum(1 for r in tt_rows if r.get('current_match') is True)
+            tt_mismatched = sum(1 for r in tt_rows if r.get('current_match') is False)
+            file_results['avg_turn_time']['matched'] = tt_matched
+            file_results['avg_turn_time']['mismatched'] = tt_mismatched
+            file_results['avg_turn_time']['property_rows'] = tt_rows
+        except Exception as e:
+            file_results['avg_turn_time'] = {'error': str(e)}
+
+        # Service Requests from BI_Service_Request_List
+        try:
+            import sys
+            sr_csv = (
+                r'Z:\BI_Reports\BI_Service_Request_List\final_combined_report.csv'
+                if sys.platform == 'win32'
+                else '/media/azure-report-storage/BI_Reports/BI_Service_Request_List/final_combined_report.csv'
+            )
+            sr_open = 0
+            sr_total = 0
+            sr_days = []
+            sr_by_prop = {}
+            with open(sr_csv, 'r', encoding='utf-8-sig') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    sr_total += 1
+                    status = row.get('Status', '').strip()
+                    prop = row.get('Name', '').strip()
+                    if status not in ('Complete', 'Canceled'):
+                        sr_open += 1
+                        if prop not in sr_by_prop:
+                            sr_by_prop[prop] = 0
+                        sr_by_prop[prop] += 1
+                        d = row.get('Days open', '').strip()
+                        if d:
+                            try:
+                                sr_days.append(float(d))
+                            except (ValueError, TypeError):
+                                pass
+            sr_avg_days = round(sum(sr_days) / max(len(sr_days), 1), 1) if sr_days else None
+            file_mtime = None
+            try:
+                file_mtime = datetime.fromtimestamp(os.path.getmtime(sr_csv)).strftime('%m/%d/%Y %I:%M%p')
+            except Exception:
+                pass
+            file_results['service_requests'] = {
+                'total': sr_open,
+                'avg_days_open': sr_avg_days,
+                'total_all_statuses': sr_total,
+                'property_count': len(sr_by_prop),
+                'report': 'final_combined_report.csv',
+                'file_date': file_mtime,
+                'formula': 'COUNT where Status NOT IN (Complete, Canceled)',
+            }
+        except Exception as e:
+            file_results['service_requests'] = {'error': str(e)}
+
+        # Trade Out from DB (same source, different aggregation check)
+        try:
+            to_rows = get_trade_out_from_db()
+            file_results['trade_out'] = {
+                'avg_dollar': round(sum(r['avg_trade_out_dollar'] for r in to_rows if r['avg_trade_out_dollar']) / max(len([r for r in to_rows if r['avg_trade_out_dollar']]), 1), 2) if to_rows else None,
+                'count': sum(r['count'] for r in to_rows),
+                'positive': sum(1 for r in to_rows if r['avg_trade_out_dollar'] and r['avg_trade_out_dollar'] > 0),
+                'property_count': len(to_rows),
+                'report': 'trade_out_drill_through (DB view, last 90 days)',
+                'formula': 'AVG of per-property avg Trade Out $',
+            }
+        except Exception as e:
+            file_results['trade_out'] = {'error': str(e)}
+
+        results['file'] = file_results
+
+        return JsonResponse({'status': 'ok', 'data': results})
+
+    except Exception as e:
+        return JsonResponse({
+            'status': 'error',
+            'message': str(e),
+            'trace': traceback.format_exc(),
+        }, status=500)

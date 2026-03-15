@@ -916,16 +916,46 @@ class DashboardService:
                 kpi_qs = kpi_qs.order_by('-enddateofmonth')
 
                 # Aggregate delinquency and exposure per property
-                kpi_agg = kpi_qs.values('property_number', 'delinquency', 'exposure')
+                # Only use delinquency from rows with income data (incomplete months
+                # like the current month have NULL/0 income and garbage delinquency).
+                kpi_agg = kpi_qs.values('property_number', 'delinquency', 'exposure', 'total_rental_income')
+                _period_has_income = False
                 for r in kpi_agg:
                     prop_num = r['property_number']
+                    if r.get('total_rental_income') and float(r['total_rental_income']) > 0:
+                        _period_has_income = True
                     # Convert decimal values to percentages (multiply by 100)
                     # Filter out extreme outliers: valid range is 0–1 (0%–100%)
                     if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                         delinq_map[prop_num] = r['delinquency'] * 100
                     if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
                         exposure_map[prop_num] = r['exposure'] * 100
-                
+
+                # If the period has no income data, the month is incomplete —
+                # fall back to the most recent complete month for delinquency.
+                if not _period_has_income and delinq_map:
+                    delinq_map = {}
+                    fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
+                        total_rental_income__isnull=False,
+                        total_rental_income__gt=0,
+                        delinquency__gte=0,
+                        delinquency__lte=1,
+                    )
+                    fb_qs = self._filter_queryset(fb_qs)
+                    if selected_investor:
+                        fb_qs = fb_qs.filter(investor__in=selected_investor)
+                    if selected_regional_manager:
+                        fb_qs = fb_qs.filter(regional_area_manager__in=selected_regional_manager)
+                    if selected_community:
+                        fb_qs = fb_qs.filter(property_name__in=selected_community)
+                    from django.db.models import Max
+                    fb_month = fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
+                    if fb_month:
+                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency'):
+                            if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
+                                delinq_map[r['property_number']] = r['delinquency'] * 100
+                        kpi['delinquency_fallback_month'] = fb_month.strftime('%b %Y')
+
                 # Calculate average delinquency and exposure for KPI cards
                 if delinq_map:
                     kpi_delinquency = sum(delinq_map.values()) / len(delinq_map)

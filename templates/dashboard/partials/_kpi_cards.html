@@ -147,6 +147,12 @@
       </div>
     </div>
     <div class="value">{{ kpi.delinquency|floatformat:2 }}%</div>
+    {% if kpi.delinquency_fallback_month %}
+    <div class="kpi-status" style="font-size:10px;font-weight:600;color:#D47820;margin-bottom:4px;">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      Showing {{ kpi.delinquency_fallback_month }} (current month incomplete)
+    </div>
+    {% endif %}
     {% if kpi.delinquency_yoy_show %}
     <div class="kpi-status" style="font-size:11px;font-weight:600;margin-bottom:4px;color:{% if kpi.delinquency_yoy_up %}#D44040{% else %}#22915A{% endif %};">
       {% if kpi.delinquency_yoy_up %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.delinquency_yoy_pct }}% vs prior year
