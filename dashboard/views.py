@@ -22781,7 +22781,12 @@ def _scan_shoutouts_extracts():
     from datetime import datetime, timedelta, date as _date
     import re
     # EXTRACTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts\Extracts"
-    EXTRACTS_DIR = r"Z:\ShoutOuts\Extracts"
+    import sys as _sys
+    EXTRACTS_DIR = (
+        r"Z:\ShoutOuts\Extracts"
+        if _sys.platform == 'win32'
+        else '/media/azure-report-storage/ShoutOuts/Extracts'
+    )
     OLD_THRESHOLD_DAYS = 7
     SUFFIXES = {
         '_Boxscore.xls':                    'boxscore',
@@ -22938,7 +22943,12 @@ def _scan_source_files():
     """Scan Boxscore.csv and PropertyStatus.xlsx in the ShoutOuts folder."""
     from datetime import datetime, timedelta, date as _date
     # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
-    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    import sys as _sys
+    SHOUTOUTS_DIR = (
+        r"Z:\ShoutOuts"
+        if _sys.platform == 'win32'
+        else '/media/azure-report-storage/ShoutOuts'
+    )
     SOURCE_FILES = ['Boxscore.csv', 'PropertyStatus.xlsx']
     today = _date.today()
     last_friday = today - timedelta(days=(today.weekday() - 4) % 7)
@@ -23016,7 +23026,12 @@ def _scan_boxscore_summary():
     import re, tempfile
 
     # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
-    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    import sys as _sys
+    SHOUTOUTS_DIR = (
+        r"Z:\ShoutOuts"
+        if _sys.platform == 'win32'
+        else '/media/azure-report-storage/ShoutOuts'
+    )
     FNAME = 'Box Score Summary.xlsx'
     fpath = os.path.join(SHOUTOUTS_DIR, FNAME)
 
@@ -23136,7 +23151,12 @@ def processes_boxscore_scan_api(request):
 def _scan_cleaned_reports():
     from datetime import datetime, timedelta, date as _date
     # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
-    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    import sys as _sys
+    SHOUTOUTS_DIR = (
+        r"Z:\ShoutOuts"
+        if _sys.platform == 'win32'
+        else '/media/azure-report-storage/ShoutOuts'
+    )
     EXPECTED_FILES = [
         'Leasing_Activity_Summary.csv',
         'Service Request Mobile Usage.csv',
@@ -23188,7 +23208,12 @@ def processes_cleaned_scan_api(request):
 def _scan_renewal_trend():
     from datetime import datetime, timedelta
 	# RENEWAL_DIR = r"C:\Users\Kbisht1\Documents\ScreenConnect\Files\RenewalTrend"
-    RENEWAL_DIR = r"Z:\Reports\PowerBIReportsFile\Reports\RenewalTrend"
+    import sys as _sys
+    RENEWAL_DIR = (
+        r"Z:\Reports\PowerBIReportsFile\Reports\RenewalTrend"
+        if _sys.platform == 'win32'
+        else '/media/azure-report-storage/Reports/PowerBIReportsFile/Reports/RenewalTrend'
+    )
     OLD_THRESHOLD_DAYS = 7
     MARKER = '_Lease Renewal Trend Report_'
 
