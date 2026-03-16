@@ -210,6 +210,11 @@ LOGGING = {
             "handlers": ["console"],
             "level": "DEBUG",
         },
+        "dashboard.renewal_tracking": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
 }
 
