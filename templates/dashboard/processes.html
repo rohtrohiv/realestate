@@ -1,0 +1,849 @@
+{% extends "base.html" %}
+{% block title %}Processes{% endblock %}
+{% block extra_head %}
+<style>
+  /* ── Page shell ── */
+  .proc-wrap { padding:20px 28px 64px; margin:-8px -16px; width:calc(100% + 32px); }
+  .page-hdr {
+    background:#fff; border-bottom:1px solid var(--bdr); padding:10px 32px;
+    display:flex; justify-content:space-between; align-items:center;
+    margin:-20px -32px 28px; position:sticky; top:var(--topbar-h,56px); z-index:50;
+  }
+  .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
+  .page-crumb a { color:var(--t2); text-decoration:none; }
+  .page-crumb a:hover { color:var(--gold); }
+  .page-crumb-sep { color:var(--bdr2); margin:0 4px; }
+  .page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+
+
+  /* ── Accordion ── */
+  .proc-section { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); margin-bottom:14px; overflow:hidden; }
+  .proc-header { display:flex; align-items:center; justify-content:space-between; padding:14px 20px; cursor:pointer; user-select:none; border-bottom:1px solid transparent; transition:background .15s; }
+  .proc-header:hover { background:var(--bg2); }
+  .proc-section.open .proc-header { border-bottom-color:var(--bdr); }
+  .proc-title { font-size:13.5px; font-weight:650; color:var(--gold); }
+  .proc-badge { font-size:9px; padding:3px 10px; border-radius:20px; font-weight:700; margin-left:12px; letter-spacing:.5px; text-transform:uppercase; }
+  .badge-ok   { background:rgba(34,145,90,.1);  color:var(--green); }
+  .badge-warn { background:rgba(212,120,32,.1); color:var(--amber); }
+  .badge-err  { background:rgba(212,64,64,.12); color:var(--red); }
+  .badge-idle { background:var(--bg2); color:var(--t3); border:1px solid var(--bdr); }
+  .proc-ts { font-size:10px; color:var(--t3); margin-left:10px; }
+  .proc-actions { display:flex; gap:10px; align-items:center; }
+  .proc-run-btn { background:var(--gold); color:#fff; border:none; padding:7px 18px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer; font-family:inherit; transition:background .15s; }
+  .proc-run-btn:hover { background:var(--gold3); }
+  .proc-run-btn:disabled { opacity:.5; cursor:not-allowed; }
+  .proc-chevron { color:var(--t3); font-size:1rem; transition:transform .2s; margin-left:8px; }
+  .proc-section.open .proc-chevron { transform:rotate(180deg); }
+  .proc-body { display:none; padding:0 20px 18px; }
+  .proc-section.open .proc-body { display:block; }
+
+  /* ── Loading spinner (same as verification) ── */
+  .proc-loading { text-align:center; padding:30px; color:var(--t3); }
+  .proc-loading .spin { display:inline-block; width:22px; height:22px; border:3px solid var(--bdr); border-top-color:var(--gold); border-radius:50%; animation:spin .8s linear infinite; margin-right:8px; vertical-align:middle; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* ── Legend ── */
+  .proc-legend { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:14px; }
+  .legend-item { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--t3); }
+
+  /* ── Status dot ── */
+  .sdot { display:inline-block; width:11px; height:11px; border-radius:50%; flex-shrink:0; }
+  .sdot-green { background:var(--green); box-shadow:0 0 5px rgba(34,145,90,.45); }
+  .sdot-amber { background:var(--amber); box-shadow:0 0 5px rgba(212,120,32,.45); }
+  .sdot-red   { background:var(--red);   box-shadow:0 0 5px rgba(212,64,64,.45); }
+  .sdot-grey  { background:#CBD5E1; }
+
+  /* ── Property status table ── */
+  .prop-table-wrap { max-height:500px; overflow-y:auto; overflow-x:hidden; border-radius:8px; border:1px solid var(--bdr); }
+  .prop-table { width:100%; border-collapse:collapse; font-size:12px; table-layout:fixed; }
+  .prop-table col.col-prop    { width:auto; }
+  .prop-table col.col-status  { width:100px; }
+  .prop-table th { background:var(--bg2); color:var(--t3); padding:8px 10px; text-align:left; font-weight:600; white-space:nowrap; border-bottom:2px solid var(--bdr); font-size:9.5px; text-transform:uppercase; letter-spacing:1px; position:sticky; top:0; z-index:2; }
+  .prop-table th.col-status { text-align:center; }
+  .prop-table td { padding:8px 10px; border-bottom:1px solid var(--bdr); color:var(--t2); vertical-align:middle; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prop-table tbody tr:last-child td { border-bottom:none; }
+  .prop-table tbody tr:hover td { background:var(--bg2); }
+  .prop-table td.col-status { text-align:center; white-space:nowrap; }
+  .prop-num { font-size:10px; color:var(--t3); margin-left:6px; font-family:monospace; }
+  .prop-name { font-weight:600; color:var(--t1); }
+
+  /* ── Tooltip (for table dots) ── */
+  /* Tooltip content is rendered by JS into #path-tooltip (position:fixed) to
+     bypass overflow:hidden / overflow:auto clipping on .prop-table-wrap. */
+  .has-tip { position:relative; cursor:default; }
+  .has-tip .tip { display:none; }
+
+  /* ── Search bar ── */
+  .proc-search-wrap { position:relative; margin-bottom:12px; display:flex; gap:8px; align-items:center; }
+  .proc-search { border:1px solid var(--bdr); border-radius:6px; padding:7px 12px 7px 32px; font-size:12px; width:240px; font-family:inherit; color:var(--t1); background:#fff; transition:border .15s; }
+  .proc-search:focus { outline:none; border-color:var(--gold); }
+  .proc-search-icon { position:absolute; left:10px; top:50%; transform:translateY(-50%); color:var(--t3); pointer-events:none; }
+  .proc-count-label { font-size:11px; color:var(--t3); margin-left:auto; }
+
+  /* ── Sub-accordion (Extracts) ── */
+  .sub-section { border:1px solid var(--bdr); border-radius:var(--radius-sm); margin-top:16px; overflow:hidden; background:var(--bg2); }
+  .sub-header { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; cursor:pointer; user-select:none; background:var(--bg2); border-bottom:1px solid transparent; transition:background .15s; }
+  .sub-header:hover { background:var(--bg3); }
+  .sub-section.open .sub-header { border-bottom-color:var(--bdr); background:var(--bg3); }
+  .sub-title { font-size:12px; font-weight:700; color:var(--t2); text-transform:uppercase; letter-spacing:.07em; display:flex; align-items:center; gap:8px; }
+  .sub-chevron { color:var(--t3); font-size:.85rem; transition:transform .2s; }
+  .sub-section.open .sub-chevron { transform:rotate(180deg); }
+  .sub-body { display:none; padding:16px; }
+  .sub-section.open .sub-body { display:block; }
+
+  /* ── Info (i) button ── */
+  .info-btn { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:50%; background:rgba(39,59,86,.1); border:1px solid var(--bdr2); color:var(--t3); font-size:10px; font-weight:800; font-style:normal; cursor:default; line-height:1; font-family:serif; flex-shrink:0; }
+
+  /* ── Floating path tooltip (fixed, avoids overflow:hidden clipping) ── */
+  #path-tooltip { display:none; position:fixed; z-index:9999; background:#1e293b; color:#e2e8f0; font-size:10.5px; padding:6px 11px; border-radius:6px; white-space:nowrap; font-family:monospace; font-weight:400; letter-spacing:0; box-shadow:0 4px 16px rgba(0,0,0,.3); pointer-events:none; transform:translateX(-50%); line-height:1.7; text-align:center; }
+
+  /* ── Cleaned Reports notice banner ── */
+  .cr-notice {
+    display:flex; align-items:flex-start; gap:8px;
+    background:rgba(39,59,86,.06); border:1px solid var(--bdr2);
+    border-left:3px solid var(--gold); border-radius:6px;
+    padding:10px 14px; font-size:12px; color:var(--t2);
+    margin-bottom:14px; line-height:1.5;
+  }
+  .cr-notice svg { flex-shrink:0; margin-top:1px; color:var(--gold); }
+  .cr-notice strong { color:var(--t1); }
+  .cr-notice span { color:var(--gold); font-weight:600; }
+
+  /* ── KPI summary cards (identical to verification Occupancy) ── */
+  .kpi-summary { display:flex; gap:12px; margin:16px 0 14px; flex-wrap:wrap; }
+  .kpi-stat { background:#fff; border:1px solid var(--bdr); border-radius:10px; padding:10px 16px; min-width:110px; }
+  .kpi-stat-label { font-size:9px; color:var(--t3); text-transform:uppercase; letter-spacing:1px; font-weight:600; }
+  .kpi-stat-val { font-size:22px; font-weight:750; color:var(--gold); margin-top:2px; line-height:1.1; letter-spacing:-.02em; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="proc-wrap">
+
+  <!-- Page header -->
+  <div class="page-hdr">
+    <div>
+      <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Processes</div>
+      <div class="page-title-text">Processes</div>
+    </div>
+    <div style="font-size:11px;color:var(--t3);">Extract file health for operational processes</div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════
+       SHOUT OUTS
+  ══════════════════════════════════════ -->
+  <div class="proc-section open" id="sec-shoutouts">
+    <div class="proc-header" onclick="toggleSection('shoutouts')">
+      <div style="display:flex;align-items:center;">
+        <span class="proc-title">Shout Outs</span>
+        <span id="shoutouts-due" style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:8px;letter-spacing:.03em;"></span>
+        <span class="proc-badge {% if missing_files > 0 %}badge-err{% elif outdated_files > 0 %}badge-warn{% else %}badge-ok{% endif %}" id="badge-shoutouts">{% if missing_files > 0 %}{{ missing_files }} Missing{% elif outdated_files > 0 %}{{ outdated_files }} Outdated{% else %}All Good{% endif %}</span>
+        <span class="proc-ts" id="ts-shoutouts"></span>
+      </div>
+      <div class="proc-actions">
+        <button class="proc-run-btn" onclick="event.stopPropagation();runProc('shoutouts')" id="btn-shoutouts">Run</button>
+        <span class="proc-chevron">&#9660;</span>
+      </div>
+    </div>
+
+    <div class="proc-body" id="body-shoutouts">
+
+      <!-- Extracts sub-accordion -->
+      <div class="sub-section open" id="sub-extracts">
+        <div class="sub-header" onclick="toggleSub('extracts')">
+          <span class="sub-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            Extracts
+            <span class="info-btn"
+                  onclick="event.stopPropagation()"
+                  onmouseenter="showPathTip(event,'{{ extracts_dir }}')"
+                  onmouseleave="hidePathTip()">i</span>
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- KPI summary cards — same style as Verification > Occupancy -->
+          <div class="kpi-summary" id="summary-shoutouts">
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Properties</div>
+              <div class="kpi-stat-val" id="stat-props">{{ total_props }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Files Present</div>
+              <div class="kpi-stat-val" id="stat-files" style="color:#6ee7b7">{{ total_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Missing Files</div>
+              <div class="kpi-stat-val" id="stat-missing" style="{% if missing_files > 0 %}color:#fca5a5{% endif %}">{{ missing_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Outdated Files</div>
+              <div class="kpi-stat-val" id="stat-outdated" style="{% if outdated_files > 0 %}color:#fbbf24{% endif %}">{{ outdated_files }}</div>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="proc-legend">
+            <div class="legend-item"><span class="sdot sdot-green"></span> Present &amp; Updated</div>
+            <div class="legend-item"><span class="sdot sdot-amber"></span> Present but Old</div>
+            <div class="legend-item"><span class="sdot sdot-red"></span>   Missing</div>
+          </div>
+
+          <!-- Search -->
+          <div class="proc-search-wrap">
+            <svg class="proc-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input class="proc-search" id="propSearch" type="text" placeholder="Filter properties…" oninput="filterProps(this.value)">
+            <span class="proc-count-label" id="propCount">{{ total_props }} properties</span>
+          </div>
+
+          <!-- Property status table -->
+          <div class="prop-table-wrap" id="table-wrap-shoutouts">
+            <table class="prop-table" id="propTable">
+              <colgroup>
+                <col class="col-prop">
+                <col class="col-status">
+                <col class="col-status">
+                <col class="col-status">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Property</th>
+                  <th class="col-status">Files</th>
+                  <th class="col-status">Leasing</th>
+                  <th class="col-status">Service</th>
+                </tr>
+              </thead>
+              <tbody id="propTbody">
+                {% for p in prop_list %}
+                <tr data-propname="{{ p.prop_name|lower }}">
+                  <td>
+                    <span class="prop-name">{{ p.prop_name }}</span>
+                    <span class="prop-num">{{ p.prop_number }}</span>
+                  </td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if p.boxscore.status == 'updated' %}<span class="sdot sdot-green"></span><span class="tip">{{ p.boxscore.fname }}<br>Period: {{ p.boxscore.date_range }}<br>Updated {{ p.boxscore.mtime_str }}</span>
+                      {% elif p.boxscore.status == 'old' %}<span class="sdot sdot-amber"></span><span class="tip">{{ p.boxscore.fname }}<br>Period: {{ p.boxscore.date_range }}<br>Last modified {{ p.boxscore.mtime_str }}</span>
+                      {% else %}<span class="sdot sdot-red"></span><span class="tip">File not found</span>{% endif %}
+                    </div>
+                  </td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if p.leasing.status == 'updated' %}<span class="sdot sdot-green"></span><span class="tip">{{ p.leasing.fname }}<br>Period: {{ p.leasing.date_range }}<br>Updated {{ p.leasing.mtime_str }}</span>
+                      {% elif p.leasing.status == 'old' %}<span class="sdot sdot-amber"></span><span class="tip">{{ p.leasing.fname }}<br>Period: {{ p.leasing.date_range }}<br>Last modified {{ p.leasing.mtime_str }}</span>
+                      {% else %}<span class="sdot sdot-red"></span><span class="tip">File not found</span>{% endif %}
+                    </div>
+                  </td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if p.service.status == 'updated' %}<span class="sdot sdot-green"></span><span class="tip">{{ p.service.fname }}<br>Period: {{ p.service.date_range }}<br>Updated {{ p.service.mtime_str }}</span>
+                      {% elif p.service.status == 'old' %}<span class="sdot sdot-amber"></span><span class="tip">{{ p.service.fname }}<br>Period: {{ p.service.date_range }}<br>Last modified {{ p.service.mtime_str }}</span>
+                      {% else %}<span class="sdot sdot-red"></span><span class="tip">File not found</span>{% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" style="text-align:center;padding:32px;color:var(--t3);font-size:13px;">No extract files found.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-extracts -->
+
+      <!-- ── RenewalTrend sub-accordion ── -->
+      <div class="sub-section open" id="sub-renewaltrend">
+        <div class="sub-header" onclick="toggleSub('renewaltrend')">
+          <span class="sub-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            RenewalTrend
+            <span class="info-btn"
+                  onclick="event.stopPropagation()"
+                  onmouseenter="showPathTip(event,'{{ renewal_dir }}')"
+                  onmouseleave="hidePathTip()">i</span>
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- KPI summary cards -->
+          <div class="kpi-summary" id="summary-renewaltrend">
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Properties</div>
+              <div class="kpi-stat-val" id="rt-stat-props">{{ rt_total_props }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Files Present</div>
+              <div class="kpi-stat-val" id="rt-stat-files" style="color:#6ee7b7">{{ rt_total_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Missing Files</div>
+              <div class="kpi-stat-val" id="rt-stat-missing" style="{% if rt_missing_files > 0 %}color:#fca5a5{% endif %}">{{ rt_missing_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Outdated Files</div>
+              <div class="kpi-stat-val" id="rt-stat-outdated" style="{% if rt_outdated_files > 0 %}color:#fbbf24{% endif %}">{{ rt_outdated_files }}</div>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="proc-legend">
+            <div class="legend-item"><span class="sdot sdot-green"></span> Present &amp; Updated</div>
+            <div class="legend-item"><span class="sdot sdot-amber"></span> Present but Old</div>
+            <div class="legend-item"><span class="sdot sdot-red"></span>   Missing</div>
+          </div>
+
+          <!-- Search -->
+          <div class="proc-search-wrap">
+            <svg class="proc-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input class="proc-search" id="rtSearch" type="text" placeholder="Filter properties…" oninput="filterRt(this.value)">
+            <span class="proc-count-label" id="rtCount">{{ rt_total_props }} properties</span>
+          </div>
+
+          <!-- Property status table -->
+          <div class="prop-table-wrap" id="table-wrap-renewaltrend">
+            <table class="prop-table" id="rtTable">
+              <colgroup>
+                <col class="col-prop">
+                <col class="col-status">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Property</th>
+                  <th class="col-status">Renewal Trend</th>
+                </tr>
+              </thead>
+              <tbody id="rtTbody">
+                {% for p in rt_prop_list %}
+                <tr data-propname="{{ p.prop_name|lower }}">
+                  <td>
+                    <span class="prop-name">{{ p.prop_name }}</span>
+                    <span class="prop-num">{{ p.prop_number }}</span>
+                  </td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if p.renewal.status == 'updated' %}<span class="sdot sdot-green"></span><span class="tip">{{ p.renewal.fname }}<br>Updated {{ p.renewal.mtime_str }}</span>
+                      {% elif p.renewal.status == 'old' %}<span class="sdot sdot-amber"></span><span class="tip">{{ p.renewal.fname }}<br>Last modified {{ p.renewal.mtime_str }}</span>
+                      {% else %}<span class="sdot sdot-red"></span><span class="tip">File not found</span>{% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="2" style="text-align:center;padding:32px;color:var(--t3);font-size:13px;">No renewal trend files found.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-renewaltrend -->
+
+      <!-- ── Cleaned Reports sub-section ── -->
+      <div class="sub-section open" id="sub-cleaned">
+        <div class="sub-header" onclick="toggleSub('cleaned')">
+          <span class="sub-title">
+            <!-- document stack icon (not a folder — no folder icon) -->
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            Cleaned Reports
+            <span class="info-btn"
+                  onclick="event.stopPropagation()"
+                  onmouseenter="showPathTip(event,'{{ cr_cleaned_dir }}')"
+                  onmouseleave="hidePathTip()">i</span>
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- Context message -->
+          <div class="cr-notice">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            To get the below updated Cleaned Reports, <strong>clean scripts should be run</strong> so that the below reports are updated.
+            Files are considered <strong>up to date</strong> when last modified on or after <span id="cr-friday-label">{{ cr_last_friday }}</span> (current / previous Friday).
+          </div>
+
+          <!-- KPI summary cards -->
+          <div class="kpi-summary" id="summary-cleaned">
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Expected</div>
+              <div class="kpi-stat-val" id="cr-stat-total">{{ cr_total_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Present</div>
+              <div class="kpi-stat-val" id="cr-stat-present" style="color:#6ee7b7">{{ cr_present_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Missing</div>
+              <div class="kpi-stat-val" id="cr-stat-missing" style="{% if cr_missing_files > 0 %}color:#fca5a5{% endif %}">{{ cr_missing_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Outdated</div>
+              <div class="kpi-stat-val" id="cr-stat-outdated" style="{% if cr_outdated_files > 0 %}color:#fbbf24{% endif %}">{{ cr_outdated_files }}</div>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="proc-legend">
+            <div class="legend-item"><span class="sdot sdot-green"></span> Updated (on or after last Friday)</div>
+            <div class="legend-item"><span class="sdot sdot-amber"></span> Present but Outdated</div>
+            <div class="legend-item"><span class="sdot sdot-red"></span>   Missing</div>
+          </div>
+
+          <!-- File status table -->
+          <div class="prop-table-wrap" id="table-wrap-cleaned">
+            <table class="prop-table" id="crTable">
+              <colgroup>
+                <col class="col-prop">
+                <col style="width:130px;">
+                <col style="width:100px;">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Last Modified</th>
+                  <th class="col-status">Status</th>
+                </tr>
+              </thead>
+              <tbody id="crTbody">
+                {% for f in cr_files %}
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">{{ f.fname }}</td>
+                  <td style="font-size:11.5px;color:var(--t3);">{{ f.mtime_str }}</td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if f.status == 'updated' %}
+                        <span class="sdot sdot-green"></span><span class="tip">Updated on or after {{ cr_last_friday }}</span>
+                      {% elif f.status == 'old' %}
+                        <span class="sdot sdot-amber"></span><span class="tip">Present but last modified {{ f.mtime_str }}</span>
+                      {% else %}
+                        <span class="sdot sdot-red"></span><span class="tip">File not found</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-cleaned -->
+
+      <!-- ── Box Score sub-section ── -->
+      <div class="sub-section open" id="sub-boxscore">
+        <div class="sub-header" onclick="toggleSub('boxscore')">
+          <span class="sub-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+            Files
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- Files table -->
+          <div class="prop-table-wrap" id="table-wrap-boxscore" style="max-height:none;">
+            <table class="prop-table" id="bsTable">
+              <colgroup>
+                <col style="width:auto;">
+                <col style="width:175px;">
+                <col style="width:175px;">
+                <col style="width:120px;">
+                <col style="width:90px;">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Date in File</th>
+                  <th>Expected Range</th>
+                  <th>Last Modified</th>
+                  <th class="col-status">Status</th>
+                </tr>
+              </thead>
+              <tbody id="bsTbody">
+                <!-- Box Score Summary.xlsx — date-range aware -->
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);" id="bs-td-fname">{{ bs_fname }}</td>
+                  <td style="font-size:11.5px;color:var(--t2);font-family:monospace;" id="bs-td-range">{{ bs_date_in_file }}</td>
+                  <td style="font-size:11px;color:var(--t3);font-family:monospace;" id="bs-td-expected">{{ bs_expected_range }}</td>
+                  <td style="font-size:11.5px;color:var(--t3);" id="bs-td-mtime">{{ bs_mtime_str }}</td>
+                  <td class="col-status">
+                    <div class="has-tip" id="bs-td-dot">
+                      {% if bs_status == 'updated' %}
+                        <span class="sdot sdot-green"></span>
+                        <span class="tip">Date range matches — file is current</span>
+                      {% elif bs_status == 'old' %}
+                        <span class="sdot sdot-amber"></span>
+                        <span class="tip">Date range does not match expected week</span>
+                      {% else %}
+                        <span class="sdot sdot-red"></span>
+                        <span class="tip">File not found</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                <!-- Boxscore.csv and PropertyStatus.xlsx — modification-date aware -->
+                {% for f in source_files %}
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">{{ f.fname }}</td>
+                  <td style="font-size:11.5px;color:var(--t3);">—</td>
+                  <td style="font-size:11px;color:var(--t3);">—</td>
+                  <td style="font-size:11.5px;color:var(--t3);">{{ f.mtime_str }}</td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if f.status == 'updated' %}
+                        <span class="sdot sdot-green"></span><span class="tip">{{ f.fname }}<br>Updated {{ f.mtime_str }}</span>
+                      {% elif f.status == 'old' %}
+                        <span class="sdot sdot-amber"></span><span class="tip">{{ f.fname }}<br>Last modified {{ f.mtime_str }}</span>
+                      {% else %}
+                        <span class="sdot sdot-red"></span><span class="tip">File not found</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Legend -->
+          <div class="proc-legend" style="margin-top:12px;">
+            <div class="legend-item"><span class="sdot sdot-green"></span> Up to date</div>
+            <div class="legend-item"><span class="sdot sdot-amber"></span> Outdated</div>
+            <div class="legend-item"><span class="sdot sdot-red"></span>   File missing</div>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-boxscore -->
+
+    </div><!-- /proc-body -->
+  </div><!-- /sec-shoutouts -->
+
+  <!-- Additional process sections go here -->
+
+</div><!-- /proc-wrap -->
+
+<!-- Floating path tooltip (outside all overflow:hidden containers) -->
+<div id="path-tooltip"></div>
+
+<script>
+var PROC_CONFIG = {
+  'shoutouts': { url: '{% url "processes_shoutouts_scan" %}' }
+};
+var RT_SCAN_URL = '{% url "processes_renewal_scan" %}';
+var CR_SCAN_URL = '{% url "processes_cleaned_scan" %}';
+var BS_SCAN_URL = '{% url "processes_boxscore_scan" %}';
+
+/* ── Accordion toggles ── */
+function toggleSection(id) {
+  document.getElementById('sec-' + id).classList.toggle('open');
+}
+function toggleSub(id) {
+  document.getElementById('sub-' + id).classList.toggle('open');
+}
+
+/* ── Path tooltip (fixed position, bypasses overflow:hidden) ── */
+function showPathTip(e, path) {
+  var t = document.getElementById('path-tooltip');
+  t.textContent = path;
+  t.style.display = 'block';
+  var r = e.target.getBoundingClientRect();
+  t.style.left = (r.left + r.width / 2) + 'px';
+  t.style.top  = (r.top - t.offsetHeight - 8 + window.scrollY) + 'px';
+}
+function hidePathTip() {
+  document.getElementById('path-tooltip').style.display = 'none';
+}
+
+/* ── Status-dot tooltip (position:fixed to escape overflow:hidden clipping) ── */
+document.addEventListener('mouseover', function(e) {
+  var el = e.target.closest('.has-tip');
+  if (!el) return;
+  var tipEl = el.querySelector('.tip');
+  if (!tipEl) return;
+  var content = tipEl.innerHTML.trim();
+  if (!content) return;
+  var t = document.getElementById('path-tooltip');
+  t.innerHTML = content;
+  t.style.display = 'block';
+  var r = el.getBoundingClientRect();
+  /* Horizontal: centre on dot, clamped inside viewport */
+  var cx = r.left + r.width / 2;
+  cx = Math.max(t.offsetWidth / 2 + 8, Math.min(cx, window.innerWidth - t.offsetWidth / 2 - 8));
+  t.style.left = cx + 'px';
+  /* Vertical: above the dot; flip below when not enough room */
+  if (r.top >= t.offsetHeight + 8) {
+    t.style.top = (r.top - t.offsetHeight - 8) + 'px';
+  } else {
+    t.style.top = (r.bottom + 8) + 'px';
+  }
+  t.style.fontFamily = 'inherit';
+  t.style.letterSpacing = '0';
+});
+document.addEventListener('mouseout', function(e) {
+  if (!e.target.closest('.has-tip')) return;
+  document.getElementById('path-tooltip').style.display = 'none';
+});
+
+/* ── RenewalTrend render ── */
+function renderRenewalResult(data) {
+  var DOTS = {
+    updated: '<span class="sdot sdot-green"></span>',
+    old:     '<span class="sdot sdot-amber"></span>',
+    missing: '<span class="sdot sdot-red"></span>'
+  };
+  document.getElementById('rt-stat-props').textContent    = data.total_props;
+  document.getElementById('rt-stat-files').textContent    = data.total_files;
+  var mEl = document.getElementById('rt-stat-missing');
+  mEl.textContent = data.missing_files;
+  mEl.style.color = data.missing_files  > 0 ? '#fca5a5' : '';
+  var oEl = document.getElementById('rt-stat-outdated');
+  oEl.textContent = data.outdated_files;
+  oEl.style.color = data.outdated_files > 0 ? '#fbbf24' : '';
+  document.getElementById('rtCount').textContent = data.total_props + ' properties';
+
+  var html = '';
+  data.props.forEach(function(p) {
+    var info = p.renewal;
+    var dot  = DOTS[info.status] || DOTS.missing;
+    var tip  = info.fname
+      ? (info.fname + (info.status === 'updated' ? '<br>Updated ' : '<br>Last modified ') + info.mtime_str)
+      : 'File not found';
+    html += '<tr data-propname="' + p.prop_name.toLowerCase() + '">'
+          + '<td><span class="prop-name">' + p.prop_name + '</span>'
+          + '<span class="prop-num">' + p.prop_number + '</span></td>'
+          + '<td class="col-status"><div class="has-tip">' + dot + '<span class="tip">' + tip + '</span></div></td>'
+          + '</tr>';
+  });
+  if (!html) html = '<tr><td colspan="2" style="text-align:center;padding:32px;color:var(--t3)">No renewal trend files found.</td></tr>';
+  document.getElementById('rtTbody').innerHTML = html;
+  var q = document.getElementById('rtSearch').value;
+  if (q) filterRt(q);
+}
+
+/* ── RenewalTrend search / filter ── */
+function filterRt(query) {
+  var q = query.toLowerCase().trim();
+  var rows = document.querySelectorAll('#rtTbody tr[data-propname]');
+  var visible = 0;
+  rows.forEach(function(row) {
+    var name = row.getAttribute('data-propname');
+    var num  = row.querySelector('.prop-num') ? row.querySelector('.prop-num').textContent.toLowerCase() : '';
+    var show = !q || name.includes(q) || num.includes(q);
+    row.style.display = show ? '' : 'none';
+    if (show) visible++;
+  });
+  var label = document.getElementById('rtCount');
+  if (label) label.textContent = visible + ' propert' + (visible === 1 ? 'y' : 'ies');
+}
+
+/* ── Cleaned Reports render ── */
+function renderCleanedResult(data) {
+  var DOTS = {
+    updated: '<span class="sdot sdot-green"></span>',
+    old:     '<span class="sdot sdot-amber"></span>',
+    missing: '<span class="sdot sdot-red"></span>'
+  };
+  document.getElementById('cr-stat-total').textContent    = data.total_files;
+  document.getElementById('cr-stat-present').textContent  = data.present_files;
+  var mEl = document.getElementById('cr-stat-missing');
+  mEl.textContent = data.missing_files;
+  mEl.style.color = data.missing_files  > 0 ? '#fca5a5' : '';
+  var oEl = document.getElementById('cr-stat-outdated');
+  oEl.textContent = data.outdated_files;
+  oEl.style.color = data.outdated_files > 0 ? '#fbbf24' : '';
+  if (data.last_friday) {
+    var lbl = document.getElementById('cr-friday-label');
+    if (lbl) lbl.textContent = data.last_friday;
+  }
+
+  var html = '';
+  data.files.forEach(function(f) {
+    var dot = DOTS[f.status] || DOTS.missing;
+    var tip = f.status === 'updated'
+      ? 'Updated on or after ' + (data.last_friday || '')
+      : (f.status === 'old' ? 'Present but last modified ' + f.mtime_str : 'File not found');
+    html += '<tr>'
+          + '<td style="font-family:monospace;font-size:11.5px;color:var(--t1);">' + f.fname + '</td>'
+          + '<td style="font-size:11.5px;color:var(--t3);">' + f.mtime_str + '</td>'
+          + '<td class="col-status"><div class="has-tip">' + dot + '<span class="tip">' + tip + '</span></div></td>'
+          + '</tr>';
+  });
+  document.getElementById('crTbody').innerHTML = html || '<tr><td colspan="3" style="text-align:center;padding:24px;color:var(--t3)">No files found.</td></tr>';
+}
+
+/* ── Box Score render ── */
+function renderBoxscoreResult(data) {
+  var DOTS = {
+    updated: '<span class="sdot sdot-green"></span><span class="tip">Date range matches — file is current</span>',
+    old:     '<span class="sdot sdot-amber"></span><span class="tip">Date range does not match expected week</span>',
+    missing: '<span class="sdot sdot-red"></span><span class="tip">File not found</span>'
+  };
+  var set = function(id, val) { var el = document.getElementById(id); if (el) el.textContent = val; };
+  set('bs-td-fname',    data.fname);
+  set('bs-td-range',    data.date_in_file);
+  set('bs-td-expected', data.expected_range);
+  set('bs-td-mtime',    data.mtime_str);
+  set('bs-expected-label', data.expected_range);
+  var dot = document.getElementById('bs-td-dot');
+  if (dot) dot.innerHTML = DOTS[data.status] || DOTS.missing;
+}
+
+/* ── Run a single process ── */
+function runProc(id) {
+  var cfg    = PROC_CONFIG[id];
+  var btn    = document.getElementById('btn-' + id);
+  var badge  = document.getElementById('badge-' + id);
+  var tsEl   = document.getElementById('ts-' + id);
+  var sec    = document.getElementById('sec-' + id);
+
+  btn.disabled   = true;
+  btn.textContent = 'Running…';
+  badge.className = 'proc-badge badge-idle';
+  badge.textContent = 'Running…';
+  tsEl.textContent  = '';
+  sec.classList.add('open');
+
+  // scan extracts
+  fetch(cfg.url)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      renderProcResult(id, data);
+      var now = new Date();
+      tsEl.textContent = 'Last run ' + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    })
+    .catch(function(e) {
+      badge.className   = 'proc-badge badge-err';
+      badge.textContent = 'Error';
+      tsEl.textContent  = e.message;
+    })
+    .finally(function() {
+      btn.disabled    = false;
+      btn.textContent = 'Run';
+    });
+
+  // also refresh renewal trend + cleaned reports sub-accordions
+  fetch(RT_SCAN_URL)
+    .then(function(r) { return r.json(); })
+    .then(function(data) { renderRenewalResult(data); })
+    .catch(function() {});
+
+  fetch(CR_SCAN_URL)
+    .then(function(r) { return r.json(); })
+    .then(function(data) { renderCleanedResult(data); })
+    .catch(function() {});
+
+  fetch(BS_SCAN_URL)
+    .then(function(r) { return r.json(); })
+    .then(function(data) { renderBoxscoreResult(data); })
+    .catch(function() {});
+}
+
+/* ── Render results after a scan ── */
+function renderProcResult(id, data) {
+  if (id !== 'shoutouts') return;
+
+  /* Update badge */
+  var badge = document.getElementById('badge-' + id);
+  if (data.missing_files > 0) {
+    badge.className   = 'proc-badge badge-err';
+    badge.textContent = data.missing_files + ' Missing';
+  } else if (data.outdated_files > 0) {
+    badge.className   = 'proc-badge badge-warn';
+    badge.textContent = data.outdated_files + ' Outdated';
+  } else {
+    badge.className   = 'proc-badge badge-ok';
+    badge.textContent = 'All Good';
+  }
+
+  /* Update kpi-stat cards */
+  document.getElementById('stat-props').textContent    = data.total_props;
+  document.getElementById('stat-files').textContent    = data.total_files;
+  var mEl = document.getElementById('stat-missing');
+  mEl.textContent  = data.missing_files;
+  mEl.style.color  = data.missing_files  > 0 ? '#fca5a5' : '';
+  var oEl = document.getElementById('stat-outdated');
+  oEl.textContent  = data.outdated_files;
+  oEl.style.color  = data.outdated_files > 0 ? '#fbbf24' : '';
+  document.getElementById('propCount').textContent = data.total_props + ' properties';
+
+  /* Rebuild table rows */
+  var DOTS = {
+    updated: '<span class="sdot sdot-green"></span>',
+    old:     '<span class="sdot sdot-amber"></span>',
+    missing: '<span class="sdot sdot-red"></span>'
+  };
+  function dotCell(info) {
+    var dot  = DOTS[info.status] || DOTS.missing;
+    var tip;
+    if (!info.fname) {
+      tip = 'File not found';
+    } else {
+      var dateLabel = info.date_range && info.date_range !== '—' ? '<br>Period: ' + info.date_range : '';
+      var modLabel  = (info.status === 'updated' ? '<br>Updated ' : '<br>Last modified ') + info.mtime_str;
+      tip = info.fname + dateLabel + modLabel;
+    }
+    return '<td class="col-status"><div class="has-tip">' + dot + '<span class="tip">' + tip + '</span></div></td>';
+  }
+
+  var html = '';
+  data.props.forEach(function(p) {
+    html += '<tr data-propname="' + p.prop_name.toLowerCase() + '">'
+          + '<td><span class="prop-name">' + p.prop_name + '</span>'
+          + '<span class="prop-num">' + p.prop_number + '</span></td>'
+          + dotCell(p.boxscore) + dotCell(p.leasing) + dotCell(p.service)
+          + '</tr>';
+  });
+  if (!html) html = '<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--t3)">No extract files found.</td></tr>';
+  document.getElementById('propTbody').innerHTML = html;
+
+  /* Re-apply any active search filter */
+  var q = document.getElementById('propSearch').value;
+  if (q) filterProps(q);
+}
+
+
+/* ── Search / filter ── */
+function filterProps(query) {
+  var q = query.toLowerCase().trim();
+  var rows = document.querySelectorAll('#propTbody tr[data-propname]');
+  var visible = 0;
+  rows.forEach(function(row) {
+    var name = row.getAttribute('data-propname');
+    var num  = row.querySelector('.prop-num') ? row.querySelector('.prop-num').textContent.toLowerCase() : '';
+    var show = !q || name.includes(q) || num.includes(q);
+    row.style.display = show ? '' : 'none';
+    if (show) visible++;
+  });
+  var label = document.getElementById('propCount');
+  if (label) label.textContent = visible + ' propert' + (visible === 1 ? 'y' : 'ies');
+}
+
+/* ── Shout Outs due-date pill ── */
+(function() {
+  var el = document.getElementById('shoutouts-due');
+  if (!el) return;
+  var now  = new Date();
+  var day  = now.getDay(); // 0=Sun … 5=Fri … 6=Sat
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  if (day === 5) {
+    el.textContent = 'Due Today';
+    el.style.background = '#e53e3e';
+    el.style.color = '#fff';
+  } else {
+    var daysUntilFri = (5 - day + 7) % 7 || 7;
+    var next = new Date(now);
+    next.setDate(now.getDate() + daysUntilFri);
+    var label = 'Fri ' + MONTHS[next.getMonth()] + ' ' + next.getDate();
+    el.textContent = 'Next run: ' + label;
+    el.style.background = 'var(--card2, #2a2a2a)';
+    el.style.color = 'var(--t3, #888)';
+  }
+})();
+</script>
+{% endblock %}

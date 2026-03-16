@@ -5,6 +5,7 @@ import json
 from typing import Dict, List, Optional, Set, Tuple
 import requests
 import re
+import os
 import calendar
 from datetime import datetime, date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -22773,6 +22774,483 @@ def acquisitions_dashboard(request):
 def data_verification_page(request):
     """DB / Report File Verification page."""
     return render(request, 'dashboard/data_verification.html')
+
+
+# ── ShoutOuts extract scanner (shared by page view + AJAX API) ────────────
+def _scan_shoutouts_extracts():
+    from datetime import datetime, timedelta, date as _date
+    import re
+    # EXTRACTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts\Extracts"
+    EXTRACTS_DIR = r"Z:\ShoutOuts\Extracts"
+    OLD_THRESHOLD_DAYS = 7
+    SUFFIXES = {
+        '_Boxscore.xls':                    'boxscore',
+        '_Leasing Activity Summary.xls':    'leasing',
+        '_Service Request Mobile Usage.xls':'service',
+    }
+    now = datetime.now()
+
+    # Most recent Friday (today if today is Friday).
+    # Files for the current cycle contain data up to the Thursday *before* that Friday.
+    today = _date.today()
+    days_since_fri = (today.weekday() - 4) % 7
+    last_friday = today - timedelta(days=days_since_fri)
+    prev_thursday = last_friday - timedelta(days=1)   # Thu immediately before last_friday
+
+    def _open_xls(fpath):
+        import xlrd
+        return xlrd.open_workbook(fpath)
+
+    def _scan_rows(fpath, start=2, end=10):
+        """Yield all non-empty string cell values from rows start..end (0-indexed).
+        Supports both Excel (.xls/.xlsx via xlrd) and CSV files."""
+        if fpath.lower().endswith('.csv'):
+            try:
+                import csv as _csv
+                with open(fpath, newline='', encoding='utf-8-sig', errors='replace') as _f:
+                    for row_idx, row in enumerate(_csv.reader(_f)):
+                        if row_idx < start:
+                            continue
+                        if row_idx >= end:
+                            break
+                        for cell in row:
+                            if isinstance(cell, str) and cell.strip():
+                                yield cell
+            except Exception:
+                return
+        else:
+            try:
+                wb = _open_xls(fpath)
+                ws = wb.sheet_by_index(0)
+                for row_idx in range(start, min(end, ws.nrows)):
+                    for cell in ws.row_values(row_idx):
+                        if isinstance(cell, str) and cell.strip():
+                            yield cell
+            except Exception:
+                return
+
+    def _fmt(d):
+        return d.strftime('%d %b %Y')
+
+    def _read_boxscore_friday(fpath):
+        """Look for 'As of MM/DD/YYYY' in early rows → (date, label)."""
+        for cell in _scan_rows(fpath, 2, 8):
+            m = re.search(r'As\s+of\s+(\d{1,2}/\d{1,2}/\d{4})', cell, re.IGNORECASE)
+            if m:
+                try:
+                    d = datetime.strptime(m.group(1), '%m/%d/%Y').date()
+                    return d, _fmt(d)
+                except ValueError:
+                    pass
+        return None, None
+
+    def _read_leasing_end(fpath):
+        """'MM/DD/YYYY through MM/DD/YYYY' → (end_date, range_label)."""
+        for cell in _scan_rows(fpath, 2, 10):
+            m = re.search(r'(\d{1,2}/\d{1,2}/\d{4})\s+through\s+(\d{1,2}/\d{1,2}/\d{4})', cell, re.IGNORECASE)
+            if m:
+                start = datetime.strptime(m.group(1), '%m/%d/%Y').date()
+                end   = datetime.strptime(m.group(2), '%m/%d/%Y').date()
+                return end, f'{_fmt(start)} – {_fmt(end)}'
+        return None, None
+
+    def _read_service_end(fpath):
+        """'From MM/DD/YYYY to MM/DD/YYYY' → (end_date, range_label)."""
+        for cell in _scan_rows(fpath, 2, 10):
+            m = re.search(r'From\s+(\d{1,2}/\d{1,2}/\d{4})\s+to\s+(\d{1,2}/\d{1,2}/\d{4})', cell, re.IGNORECASE)
+            if m:
+                start = datetime.strptime(m.group(1), '%m/%d/%Y').date()
+                end   = datetime.strptime(m.group(2), '%m/%d/%Y').date()
+                return end, f'{_fmt(start)} – {_fmt(end)}'
+        return None, None
+
+    properties = {}
+    try:
+        fnames = os.listdir(EXTRACTS_DIR)
+    except OSError:
+        fnames = []
+
+    for fname in fnames:
+        if not fname.endswith('.xls'):
+            continue
+        report_type = prefix = None
+        for suffix, rtype in SUFFIXES.items():
+            if fname.endswith(suffix):
+                report_type = rtype
+                prefix = fname[: -len(suffix)]
+                break
+        if not report_type:
+            continue
+        parts = prefix.split('_', 1)
+        if len(parts) != 2:
+            continue
+        prop_number, prop_name = parts[0], parts[1]
+        if prop_number not in properties:
+            properties[prop_number] = {'prop_number': prop_number, 'prop_name': prop_name,
+                                        'boxscore': None, 'leasing': None, 'service': None}
+        fpath = os.path.join(EXTRACTS_DIR, fname)
+        try:
+            mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+            mtime_str = mtime.strftime('%d %b %Y')
+        except OSError:
+            properties[prop_number][report_type] = {'status': 'missing', 'mtime_str': '—', 'fname': fname}
+            continue
+
+        readers = {
+            'boxscore': (_read_boxscore_friday, last_friday),
+            'leasing':  (_read_leasing_end,     prev_thursday),
+            'service':  (_read_service_end,     prev_thursday),
+        }
+        reader_fn, expected_date = readers[report_type]
+        file_date, date_range = reader_fn(fpath)
+        if file_date is not None:
+            status = 'updated' if file_date == expected_date else 'old'
+            display_date = file_date.strftime('%d %b %Y')
+        else:
+            # Can't read date — treat as old so it doesn't silently pass
+            status = 'old'
+            display_date = mtime_str
+            date_range = None
+
+        properties[prop_number][report_type] = {
+            'status': status, 'mtime_str': display_date,
+            'fname': fname, 'date_range': date_range or '—',
+        }
+
+    for key in properties:
+        for rt in ('boxscore', 'leasing', 'service'):
+            if properties[key][rt] is None:
+                properties[key][rt] = {'status': 'missing', 'mtime_str': '—', 'fname': None, 'date_range': '—'}
+
+    prop_list = sorted(properties.values(), key=lambda x: x['prop_number'])
+    all_statuses = [p[rt]['status'] for p in prop_list for rt in ('boxscore', 'leasing', 'service')]
+    return {
+        'prop_list':      prop_list,
+        'total_props':    len(prop_list),
+        'total_files':    sum(1 for s in all_statuses if s != 'missing'),
+        'missing_files':  sum(1 for s in all_statuses if s == 'missing'),
+        'outdated_files': sum(1 for s in all_statuses if s == 'old'),
+        'extracts_dir':   EXTRACTS_DIR,
+    }
+
+
+def _scan_source_files():
+    """Scan Boxscore.csv and PropertyStatus.xlsx in the ShoutOuts folder."""
+    from datetime import datetime, timedelta, date as _date
+    # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
+    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    SOURCE_FILES = ['Boxscore.csv', 'PropertyStatus.xlsx']
+    today = _date.today()
+    last_friday = today - timedelta(days=(today.weekday() - 4) % 7)
+    files = []
+    for fname in SOURCE_FILES:
+        fpath = os.path.join(SHOUTOUTS_DIR, fname)
+        if not os.path.exists(fpath):
+            files.append({'fname': fname, 'status': 'missing', 'mtime_str': '—'})
+        else:
+            try:
+                mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+                status    = 'updated' if mtime.date() >= last_friday else 'old'
+                mtime_str = mtime.strftime('%d %b %Y')
+            except OSError:
+                status, mtime_str = 'missing', '—'
+            files.append({'fname': fname, 'status': status, 'mtime_str': mtime_str})
+    return files
+
+
+@login_required
+def processes_page(request):
+    """Processes page — ShoutOuts extract file status dashboard."""
+    ctx = _scan_shoutouts_extracts()
+    rt  = _scan_renewal_trend()
+    cr  = _scan_cleaned_reports()
+    ctx['rt_prop_list']      = rt['prop_list']
+    ctx['rt_total_props']    = rt['total_props']
+    ctx['rt_total_files']    = rt['total_files']
+    ctx['rt_missing_files']  = rt['missing_files']
+    ctx['rt_outdated_files'] = rt['outdated_files']
+    ctx['renewal_dir']       = rt['renewal_dir']
+    ctx['cr_files']          = cr['files']
+    ctx['cr_total_files']    = cr['total_files']
+    ctx['cr_present_files']  = cr['present_files']
+    ctx['cr_missing_files']  = cr['missing_files']
+    ctx['cr_outdated_files'] = cr['outdated_files']
+    ctx['cr_last_friday']    = cr['last_friday']
+    ctx['cr_cleaned_dir']    = cr['cleaned_dir']
+    bs  = _scan_boxscore_summary()
+    ctx['bs_fname']          = bs['fname']
+    ctx['bs_status']         = bs['status']
+    ctx['bs_mtime_str']      = bs['mtime_str']
+    ctx['bs_date_in_file']   = bs['date_in_file']
+    ctx['bs_expected_range'] = bs['expected_range']
+    ctx['source_files']      = _scan_source_files()
+    return render(request, 'dashboard/processes.html', ctx)
+
+
+@login_required
+def processes_shoutouts_scan_api(request):
+    """AJAX: re-scan the ShoutOuts Extracts folder and return JSON results."""
+    data = _scan_shoutouts_extracts()
+    # Convert prop_list to JSON-serialisable form
+    props_json = []
+    for p in data['prop_list']:
+        props_json.append({
+            'prop_number': p['prop_number'],
+            'prop_name':   p['prop_name'],
+            'boxscore':    p['boxscore'],
+            'leasing':     p['leasing'],
+            'service':     p['service'],
+        })
+    return JsonResponse({
+        'total_props':    data['total_props'],
+        'total_files':    data['total_files'],
+        'missing_files':  data['missing_files'],
+        'outdated_files': data['outdated_files'],
+        'props':          props_json,
+    })
+
+
+# ── ShoutOuts Box Score Summary scanner ──────────────────────────────────
+def _scan_boxscore_summary():
+    from datetime import datetime, timedelta, date as _date
+    import re, tempfile
+
+    # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
+    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    FNAME = 'Box Score Summary.xlsx'
+    fpath = os.path.join(SHOUTOUTS_DIR, FNAME)
+
+    # Expected week: the Fri-to-Thu cycle that ended BEFORE the most recent Friday.
+    # i.e. previous Friday → previous Thursday.  Stays fixed until the next Friday rolls over.
+    today = _date.today()
+    days_since_fri = (today.weekday() - 4) % 7
+    this_fri = today - timedelta(days=days_since_fri)
+    exp_fri  = this_fri - timedelta(days=7)
+    exp_thu  = exp_fri + timedelta(days=6)
+
+    def _fmt(d):
+        return f"{d.strftime('%b')} {d.day}, {d.strftime('%Y')}"
+
+    expected_range = f"{_fmt(exp_fri)}-{_fmt(exp_thu)}"
+
+    result = {
+        'fname':          FNAME,
+        'status':         'missing',
+        'mtime_str':      '—',
+        'date_in_file':   '—',
+        'expected_range': expected_range,
+    }
+
+    if not os.path.exists(fpath):
+        return result
+
+    try:
+        mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+        result['mtime_str'] = mtime.strftime('%d %b %Y')
+    except OSError:
+        pass
+
+    # Copy to temp using Windows shared-read access (works even when Excel has the file open)
+    tmp = None
+    try:
+        tmp = tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False)
+        tmp.close()
+
+        # Use CreateFileW with FILE_SHARE_READ|WRITE|DELETE so we can read
+        # even when Excel/OneDrive holds the file open with an exclusive lock.
+        import ctypes, ctypes.wintypes as _wt
+        _k32 = ctypes.windll.kernel32
+        _GENERIC_READ        = 0x80000000
+        _FILE_SHARE_RWD      = 0x00000001 | 0x00000002 | 0x00000004
+        _OPEN_EXISTING       = 3
+        _FILE_ATTR_NORMAL    = 0x00000080
+        _INVALID_HANDLE      = ctypes.c_void_p(-1).value
+
+        _k32.CreateFileW.restype = ctypes.c_void_p
+        h = _k32.CreateFileW(
+            fpath, _GENERIC_READ, _FILE_SHARE_RWD,
+            None, _OPEN_EXISTING, _FILE_ATTR_NORMAL, None
+        )
+        if h is None or h == _INVALID_HANDLE:
+            raise OSError(f"Cannot open locked file: {fpath}")
+        try:
+            fsize = os.path.getsize(fpath)
+            buf   = ctypes.create_string_buffer(fsize)
+            read  = ctypes.c_ulong(0)
+            _k32.ReadFile(h, buf, fsize, ctypes.byref(read), None)
+            raw_bytes = buf.raw[:read.value]
+        finally:
+            _k32.CloseHandle(h)
+
+        with open(tmp.name, 'wb') as _f:
+            _f.write(raw_bytes)
+
+        import openpyxl
+        wb = openpyxl.load_workbook(tmp.name, read_only=True, data_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(max_row=5, values_only=True))
+        wb.close()
+
+        date_cell = str(rows[2][0]) if len(rows) >= 3 and rows[2] else ''
+        raw = date_cell.replace('Date:', '').strip()
+        result['date_in_file'] = raw if raw else '—'
+
+        # Parse "Feb 20, 2026-Feb 26, 2026"
+        parts = re.split(r'\s*[-\u2013]\s*', raw, maxsplit=1)
+        if len(parts) == 2:
+            def _parse(s):
+                m = re.match(r'(\w+)\s+(\d+),\s+(\d{4})', s.strip())
+                if m:
+                    return datetime.strptime(
+                        f"{m.group(1)} {int(m.group(2)):02d}, {m.group(3)}", '%b %d, %Y'
+                    ).date()
+                return None
+            start = _parse(parts[0])
+            end   = _parse(parts[1])
+            if start and end:
+                result['status'] = 'updated' if (start == exp_fri and end == exp_thu) else 'old'
+            else:
+                result['status'] = 'old'
+        else:
+            result['status'] = 'old'
+    except Exception:
+        result['status'] = 'old'
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
+
+    return result
+
+
+@login_required
+def processes_boxscore_scan_api(request):
+    """AJAX: re-scan Box Score Summary.xlsx and return JSON."""
+    data = _scan_boxscore_summary()
+    return JsonResponse(data)
+
+
+# ── ShoutOuts Cleaned Reports scanner ────────────────────────────────────
+def _scan_cleaned_reports():
+    from datetime import datetime, timedelta, date as _date
+    # SHOUTOUTS_DIR = r"C:\Users\Kbisht1\OneDrive - EXO Edge Advantage India Pvt Ltd\Python Projects\Olympus\ShoutOuts"
+    SHOUTOUTS_DIR = r"Z:\ShoutOuts"
+    EXPECTED_FILES = [
+        'Leasing_Activity_Summary.csv',
+        'Service Request Mobile Usage.csv',
+        'PropertyStatus_CLEANED.csv',
+        'PropertyStatus_CLEANED.xlsx',
+        'Renewal Retentions.xlsx',
+        'RenewalTrend - BICleaned.xlsx',
+    ]
+
+    # Most recent Friday (today if today is Friday)
+    today = _date.today()
+    days_since_friday = (today.weekday() - 4) % 7
+    last_friday = today - timedelta(days=days_since_friday)
+
+    now = datetime.now()
+    files = []
+    for fname in EXPECTED_FILES:
+        fpath = os.path.join(SHOUTOUTS_DIR, fname)
+        if not os.path.exists(fpath):
+            files.append({'fname': fname, 'status': 'missing', 'mtime_str': '—'})
+        else:
+            try:
+                mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+                status    = 'updated' if mtime.date() >= last_friday else 'old'
+                mtime_str = mtime.strftime('%d %b %Y')
+            except OSError:
+                status, mtime_str = 'missing', '—'
+            files.append({'fname': fname, 'status': status, 'mtime_str': mtime_str})
+
+    return {
+        'files':          files,
+        'total_files':    len(EXPECTED_FILES),
+        'present_files':  sum(1 for f in files if f['status'] != 'missing'),
+        'missing_files':  sum(1 for f in files if f['status'] == 'missing'),
+        'outdated_files': sum(1 for f in files if f['status'] == 'old'),
+        'last_friday':    last_friday.strftime('%d %b %Y'),
+        'cleaned_dir':    SHOUTOUTS_DIR,
+    }
+
+
+@login_required
+def processes_cleaned_scan_api(request):
+    """AJAX: re-scan ShoutOuts cleaned report files and return JSON."""
+    data = _scan_cleaned_reports()
+    return JsonResponse(data)
+
+
+# ── ShoutOuts RenewalTrend scanner ────────────────────────────────────────
+def _scan_renewal_trend():
+    from datetime import datetime, timedelta
+	# RENEWAL_DIR = r"C:\Users\Kbisht1\Documents\ScreenConnect\Files\RenewalTrend"
+    RENEWAL_DIR = r"Z:\Reports\PowerBIReportsFile\Reports\RenewalTrend"
+    OLD_THRESHOLD_DAYS = 7
+    MARKER = '_Lease Renewal Trend Report_'
+
+    now = datetime.now()
+    properties = {}
+    try:
+        fnames = os.listdir(RENEWAL_DIR)
+    except OSError:
+        fnames = []
+
+    for fname in fnames:
+        if not fname.endswith('.csv') or MARKER not in fname:
+            continue
+        prefix = fname.split(MARKER)[0]
+        parts = prefix.split('_', 1)
+        if len(parts) != 2:
+            continue
+        prop_number, prop_name = parts[0], parts[1]
+
+        fpath = os.path.join(RENEWAL_DIR, fname)
+        try:
+            mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+            status    = 'updated' if (now - mtime) <= timedelta(days=OLD_THRESHOLD_DAYS) else 'old'
+            mtime_str = mtime.strftime('%d %b %Y')
+        except OSError:
+            status, mtime_str = 'missing', '—'
+
+        # keep only latest file if duplicate prop_number
+        if prop_number not in properties or status == 'updated':
+            properties[prop_number] = {
+                'prop_number': prop_number,
+                'prop_name':   prop_name,
+                'renewal':     {'status': status, 'mtime_str': mtime_str, 'fname': fname},
+            }
+
+    prop_list = sorted(properties.values(), key=lambda x: x['prop_number'])
+    all_statuses = [p['renewal']['status'] for p in prop_list]
+    return {
+        'prop_list':      prop_list,
+        'total_props':    len(prop_list),
+        'total_files':    sum(1 for s in all_statuses if s != 'missing'),
+        'missing_files':  sum(1 for s in all_statuses if s == 'missing'),
+        'outdated_files': sum(1 for s in all_statuses if s == 'old'),
+        'renewal_dir':    RENEWAL_DIR,
+    }
+
+
+@login_required
+def processes_renewal_scan_api(request):
+    """AJAX: re-scan the ShoutOuts RenewalTrend folder and return JSON results."""
+    data = _scan_renewal_trend()
+    props_json = [
+        {'prop_number': p['prop_number'], 'prop_name': p['prop_name'], 'renewal': p['renewal']}
+        for p in data['prop_list']
+    ]
+    return JsonResponse({
+        'total_props':    data['total_props'],
+        'total_files':    data['total_files'],
+        'missing_files':  data['missing_files'],
+        'outdated_files': data['outdated_files'],
+        'props':          props_json,
+    })
 
 
 @login_required
