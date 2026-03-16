@@ -14285,7 +14285,7 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
-			from django.db.models import Case, When, Value, DecimalField as _DF
+		from django.db.models import Case, When, Value, DecimalField as _DF
 		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
 		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
 		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
