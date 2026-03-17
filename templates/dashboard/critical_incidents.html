@@ -172,16 +172,16 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
   <!-- Toggle bar (below header, clear of AI button) -->
   <div class="toggle-bar">
     <div class="view-toggle">
-      <a href="?view=all{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'all' %}active{% endif %}">
+      <a href="?view=all{% if owner_filter %}&owner={{ owner_filter }}{% endif %}{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'all' %}active{% endif %}">
         All ({{ total_all }})
       </a>
-      <a href="?view=pending{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'pending' %}active{% endif %}">
+      <a href="?view=pending{% if owner_filter %}&owner={{ owner_filter }}{% endif %}{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'pending' %}active{% endif %}">
         Pending ({{ pending_all }})
       </a>
-      <a href="?view=completed{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'completed' %}active{% endif %}">
+      <a href="?view=completed{% if owner_filter %}&owner={{ owner_filter }}{% endif %}{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'completed' %}active{% endif %}">
         Completed ({{ completed_all }})
       </a>
-      <a href="?view=new{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'new' %}active{% endif %}" style="position:relative">
+      <a href="?view=new{% if owner_filter %}&owner={{ owner_filter }}{% endif %}{% if state_filter %}&state={{ state_filter }}{% endif %}{% if critical_only %}&critical=1{% endif %}" class="{% if view_mode == 'new' %}active{% endif %}" style="position:relative">
         New{% if new_count %} ({{ new_count }}){% endif %}
         {% if new_count %}<span style="position:absolute;top:2px;right:4px;width:7px;height:7px;background:var(--red);border-radius:50%"></span>{% endif %}
       </a>
@@ -223,6 +223,14 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
   <!-- Filter bar -->
   <form method="get" class="filter-bar" id="filterForm">
     <input type="hidden" name="view" value="{{ view_mode }}">
+    <div>
+      <label>Portfolio</label>
+      <select name="owner" onchange="document.getElementById('filterForm').submit()">
+        <option value="">All</option>
+        <option value="olympus" {% if owner_filter == 'olympus' %}selected{% endif %}>Olympus Only</option>
+        <option value="livcor" {% if owner_filter == 'livcor' %}selected{% endif %}>LivCor Only</option>
+      </select>
+    </div>
     <div>
       <label>State</label>
       <select name="state" onchange="document.getElementById('filterForm').submit()">

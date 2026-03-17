@@ -23180,6 +23180,17 @@ def critical_incidents(request):
     else:  # 'all'
         qs = CriticalIncident.objects.all()
 
+    # Always exclude test properties
+    qs = qs.exclude(property_name__icontains='test')
+
+    # ── Build LivCor property name set (cached on module) ──
+    from .models import OlympusLeaseTrendAnalysis
+    _livcor_names = set(
+        OlympusLeaseTrendAnalysis.objects
+        .filter(investor__icontains='livcor')
+        .values_list('property_name', flat=True).distinct()
+    )
+
     # ── Filters ──
     state_filter = request.GET.get('state', '')
     property_filter = request.GET.get('property', '')
@@ -23188,6 +23199,12 @@ def critical_incidents(request):
     critical_only = request.GET.get('critical', '') == '1'
     ai_flagged = request.GET.get('ai_flagged', '') == '1'
     search_q = request.GET.get('q', '').strip()
+    owner_filter = request.GET.get('owner', '')  # '' = all, 'olympus', 'livcor'
+
+    if owner_filter == 'olympus':
+        qs = qs.exclude(property_name__in=_livcor_names)
+    elif owner_filter == 'livcor':
+        qs = qs.filter(property_name__in=_livcor_names)
 
     if state_filter:
         qs = qs.filter(state=state_filter)
@@ -23352,14 +23369,15 @@ def critical_incidents(request):
         'issue_filter': issue_filter,
         'critical_only': critical_only,
         'ai_flagged': ai_flagged,
+        'owner_filter': owner_filter,
         'search_q': search_q,
         'last_import': last_import,
         'report_date_range': report_date_range,
         'upload_message': upload_message,
         'status_breakdown': status_breakdown,
-        'total_all': CriticalIncident.objects.count(),
-        'pending_all': CriticalIncident.objects.filter(is_resolved=False).count(),
-        'completed_all': CriticalIncident.objects.filter(is_resolved=True).count(),
+        'total_all': CriticalIncident.objects.exclude(property_name__icontains='test').count(),
+        'pending_all': CriticalIncident.objects.exclude(property_name__icontains='test').filter(is_resolved=False).count(),
+        'completed_all': CriticalIncident.objects.exclude(property_name__icontains='test').filter(is_resolved=True).count(),
         'new_count': CriticalIncident.objects.filter(is_new=True).count(),
         'latest_batch': latest_batch or '',
     })
@@ -24386,3 +24404,51 @@ def overview_verification_api(request):
             'message': str(e),
             'trace': traceback.format_exc(),
         }, status=500)
+
+
+# ---------------------------------------------------------------------------
+# Process Detail page — documents BIReports.py / BIReports2.py workflows
+# ---------------------------------------------------------------------------
+
+def process_detail(request):
+    return render(request, 'dashboard/process_detail.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail page — documents BIDelinquent / BIDelinquentEOM workflows
+# ---------------------------------------------------------------------------
+
+def process_detail_delinquency(request):
+    return render(request, 'dashboard/process_detail_delinquency.html')
+
+
+# ---------------------------------------------------------------------------
+# Processes index page — lists all automated processes with links
+# ---------------------------------------------------------------------------
+
+def processes_page(request):
+    return render(request, 'dashboard/processes.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail — Report Grabber (Trade Out & Leasing Trend)
+# ---------------------------------------------------------------------------
+
+def process_detail_report_grabber(request):
+    return render(request, 'dashboard/process_detail_report_grabber.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail — Service Request List
+# ---------------------------------------------------------------------------
+
+def process_detail_service_request(request):
+    return render(request, 'dashboard/process_detail_service_request.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail — Spend Management (CapEx, Rehab, Turns)
+# ---------------------------------------------------------------------------
+
+def process_detail_spend_management(request):
+    return render(request, 'dashboard/process_detail_spend_management.html')
