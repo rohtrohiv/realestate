@@ -14285,7 +14285,7 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
-			from django.db.models import Case, When, Value, DecimalField as _DF
+		from django.db.models import Case, When, Value, DecimalField as _DF
 		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
 		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
 		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
@@ -14853,7 +14853,7 @@ def dashboard(request):
 					_enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
-				_amt = float(_dr[0])
+				_amt = float(str(_dr[0]).replace('$', '').replace(',', ''))
 				kpi_overrides['delinquency_total_dollars'] = f'${_amt/1_000_000:.1f}M' if _amt >= 1_000_000 else f'${_amt/1_000:.1f}K'
 				kpi_overrides['delinquency_unit_count'] = int(_dr[1] or 0)
 			# 2. Service requests avg days open
@@ -17378,7 +17378,8 @@ roar_pivoted AS (
         MAX(r."Current_Lease_Term") AS current_lease_term,
         MAX(CASE WHEN r."Term" = '12' THEN r."Renewal_Offers_Rent" END) AS offer_12_month,
         MAX(CASE WHEN r."Term" = 'MTM' THEN r."Renewal_Offers_Rent" END) AS offer_mtm,
-        MIN(r."Renewal_Offers_Rent") AS best_rate
+        MIN(r."Renewal_Offers_Rent") AS best_rate,
+        (array_agg(r."Term" ORDER BY r."Renewal_Offers_Rent" ASC))[1] AS best_rate_term
     FROM analytics.fact_unit_renewel_offer_analysis_snapshot r, latest_snapshot ls
     WHERE r.insert_date::date = ls.max_date
     GROUP BY r."Property_Name", r.site_id_property_unit_number,
@@ -17719,6 +17720,11 @@ def renewal_tracking_drillthrough(request):
 				_dt_params.extend(_dec)
 			_dt_where_sql = ' AND '.join(_dt_where) if _dt_where else '1=1'
 
+			import logging
+			_rt_logger = logging.getLogger('dashboard.renewal_tracking')
+			_rt_logger.warning('[RenewalTracking] load_table=True | expiry_start=%s | expiry_end=%s | prop_nums=%s | _dt_where_sql=%s | _dt_params=%s',
+				filters.get('expiry_start'), filters.get('expiry_end'), prop_nums, _dt_where_sql, _dt_params)
+
 			count_sql = ROAR_CTE + f"""
 			SELECT COUNT(DISTINCT fl.site_id_property_unit_number)
 			FROM analytics.fact_lease fl
@@ -17734,6 +17740,26 @@ def renewal_tracking_drillthrough(request):
 			"""
 			cur.execute(count_sql, _dt_params)
 			total_count = cur.fetchone()[0]
+			_rt_logger.warning('[RenewalTracking] count_sql result: total_count=%s', total_count)
+
+			# Debug: check raw fact_lease count ignoring occupancy_status filter
+			_debug_raw_sql = f"""
+			SELECT COUNT(*), array_agg(DISTINCT fl.occupancy_status) AS statuses
+			FROM analytics.fact_lease fl
+			WHERE fl.lease_end_date >= %s AND fl.lease_end_date <= %s
+			"""
+			_debug_params = [filters.get('expiry_start', '2000-01-01'), filters.get('expiry_end', '2099-12-31')]
+			cur.execute(_debug_raw_sql, _debug_params)
+			_debug_row = cur.fetchone()
+			_rt_logger.warning('[RenewalTracking] fact_lease raw (no occupancy filter): count=%s | distinct occupancy_statuses=%s', _debug_row[0], _debug_row[1])
+
+			# Debug: check fact_lease_expiration_renewal count
+			_debug_ler_sql = """
+			SELECT COUNT(*) FROM analytics.fact_lease_expiration_renewal
+			WHERE import_type = 'Current' AND lease_end_date >= %s AND lease_end_date <= %s
+			"""
+			cur.execute(_debug_ler_sql, _debug_params)
+			_rt_logger.warning('[RenewalTracking] fact_lease_expiration_renewal count (import_type=Current): %s', cur.fetchone()[0])
 			total_pages = max(1, (total_count + RENEWAL_TRACKING_PAGE_SIZE - 1) // RENEWAL_TRACKING_PAGE_SIZE)
 			page = min(page, total_pages)
 
@@ -17770,12 +17796,7 @@ def renewal_tracking_drillthrough(request):
 					THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
 					ELSE NULL END AS pct_increase,
 				rp.best_rate,
-				(SELECT r2."Term"
-				 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
-				 WHERE r2.site_id_property_unit_number = fl.site_id_property_unit_number
-				   AND r2.insert_date::date = ls2.max_date
-				   AND r2."Renewal_Offers_Rent" = rp.best_rate
-				 LIMIT 1) AS best_rate_term,
+				rp.best_rate_term,
 				rp.offer_mtm,
 				ler.last_increase,
 				ler.last_increase_amount::numeric,
@@ -17801,8 +17822,13 @@ def renewal_tracking_drillthrough(request):
 			ORDER BY property_name, "Current_Lease_Expiration"
 			LIMIT %s OFFSET %s
 			"""
+			import time as _time
+			_t0 = _time.time()
+			_rt_logger.warning('[RenewalTracking] data_sql starting (page=%s offset=%s)...', page, offset)
 			cur.execute(data_sql, _dt_params + [RENEWAL_TRACKING_PAGE_SIZE, offset])
+			_rt_logger.warning('[RenewalTracking] data_sql execute() done in %.2fs', _time.time() - _t0)
 			data_rows = cur.fetchall()
+			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
 		cur.execute("SELECT DISTINCT property_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE property_name IS NOT NULL AND property_name <> '' ORDER BY property_name")
@@ -18939,12 +18965,7 @@ def renewal_tracking_drillthrough_export(request):
 			THEN ROUND((ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100, 1)
 			ELSE NULL END AS pct_increase,
 		rp.best_rate,
-		(SELECT r2."Term"
-		 FROM analytics.fact_unit_renewel_offer_analysis_snapshot r2, latest_snapshot ls2
-		 WHERE r2.site_id_property_unit_number = fl.site_id_property_unit_number
-		   AND r2.insert_date::date = ls2.max_date
-		   AND r2."Renewal_Offers_Rent" = rp.best_rate
-		 LIMIT 1) AS best_rate_term,
+		rp.best_rate_term,
 		rp.offer_mtm,
 		ler.last_increase,
 		ler.last_increase_amount::numeric,
@@ -21865,6 +21886,23 @@ def ai_report_pdf(request):
 # ---------- Market Rent Comparison page ----------
 
 
+
+
+
+@login_required
+def expense_properties_api(request):
+    """Return active property list for expense portal."""
+    from .models import PropertyMaster
+    props = PropertyMaster.objects.all().order_by('property_number')
+    result = [{'code': p.property_number, 'name': p.property_name or ''} for p in props]
+    return JsonResponse({'properties': result})
+
+@login_required
+def expense_portal(request):
+    """Expense Portal page."""
+    context = {}
+    _apply_sso_context(context, request)
+    return render(request, 'dashboard/expenses.html', context)
 
 @login_required
 def investor_dashboard(request):

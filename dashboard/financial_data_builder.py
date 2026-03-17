@@ -147,9 +147,11 @@ def _month_label(year, month):
     return f"{calendar.month_abbr[month]} {str(year)[-2:]}"
 
 
-_BALANCE_SHEET_CSV = os.path.join(
-    'Z:', os.sep, 'BI_Reports', 'Financial Data',
-    '1 - Comparative Balance Sheet (w  CY Depr).csv',
+import sys as _sys
+_BALANCE_SHEET_CSV = (
+    r'Z:\BI_Reports\Financial Data\1 - Comparative Balance Sheet (w  CY Depr).csv'
+    if _sys.platform == 'win32'
+    else '/media/azure-report-storage/BI_Reports/Financial Data/1 - Comparative Balance Sheet (w  CY Depr).csv'
 )
 
 # Section labels that act as group headers (no numeric values)
