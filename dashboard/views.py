@@ -22449,7 +22449,7 @@ def _load_acquisitions_excel():
 			_f(r[P_PURCHASE_PRICE]),
 			_f(r[P_PPU]),
 			_f(r[P_LTV]) if r[P_LTV] is not None else None,
-			_f(r[P_CURRENT_LOAN]),
+			sum(_f(l[10]) for l in loans) if loans else _f(r[P_CURRENT_LOAN]),
 			str(r[P_EQUITY_PARTNER]).strip() if r[P_EQUITY_PARTNER] else '',
 			lender,
 			loan_mat,

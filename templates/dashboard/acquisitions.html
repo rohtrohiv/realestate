@@ -207,7 +207,7 @@ tr:hover td{background:var(--bg2)}
 .pill-green{background:rgba(5,150,105,.08);color:var(--green)}
 .pill-red{background:rgba(220,38,38,.08);color:var(--red)}
 .pill-muted{background:rgba(0,0,0,.04);color:var(--t2)}
-.r{text-align:right}
+.r{text-align:right}.c{text-align:center}
 .tbl-count{font-size:10px;color:var(--t3)}
 
 /* === DEV PIPELINE === */
@@ -978,8 +978,8 @@ function renderTable(){
   sq=searchEl.value.toLowerCase();
   var el=document.getElementById('tblScroll'),cnt=document.getElementById('tblCount');
   var PORTFOLIO_COLS=['Asset Name','City','State','Units','Yr Built','Purchase Price','PPU','LTV','Current Loan','Partner','Lender','Loan Maturity','Acq Date'];
-  var portfolioRow=function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="r">'+fN(r[3])+'</td><td class="r">'+(r[4]||'\u2014')+'</td><td class="r">'+f$(r[5])+'</td><td class="r">'+fK(r[6])+'</td><td class="r">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="r">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>';};
-  var portfolioHead=function(){return '<table><thead><tr>'+PORTFOLIO_COLS.map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>';};
+  var portfolioRow=function(r){return '<tr><td class="td-name">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="pill pill-gold">'+r[2]+'</span></td><td class="c">'+fN(r[3])+'</td><td class="c">'+(r[4]||'\u2014')+'</td><td class="c">'+f$(r[5])+'</td><td class="c">'+fK(r[6])+'</td><td class="c">'+(r[7]?fP(r[7]):'\u2014')+'</td><td class="c">'+(r[8]?f$(r[8]):'\u2014')+'</td><td>'+r[9]+'</td><td>'+(r[10]||'\u2014')+'</td><td>'+fDate(r[11])+'</td><td>'+fDate(r[12])+'</td></tr>';};
+  var portfolioHead=function(){return '<table><thead><tr>'+PORTFOLIO_COLS.map(function(h,i){var center=i>=3&&i<=8;return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')"'+(center?' style="text-align:center"':'')+'>'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>';};
   if(tblTab==='portfolio'){
     var data=TP.filter(function(r){return !THIRD_PARTY_NAMES.has(r[0].toLowerCase())&&(!sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
@@ -994,7 +994,7 @@ function renderTable(){
     var data=TL.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||(r[1]&&r[1].toLowerCase().includes(sq))});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
     cnt.textContent=data.length+' loans';
-    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')">'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td style="text-align:center">'+f$(r[2])+'</td><td style="text-align:center">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+fDate(r[6])+'</td><td class="r">'+(r[7]||'\u2014')+'</td><td class="r">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
+    el.innerHTML='<table><thead><tr>'+['Asset Name','Agency','Orig Amount','Current Bal','Rate','Type','Maturity','Term','IO','Prepayment'].map(function(h,i){var center=[2,3,7,8].indexOf(i)>=0;return '<th'+(sC===i?' class="on"':'')+' onclick="doSort('+i+')"'+(center?' style="text-align:center"':'')+'>'+h+(sC===i?(sD>0?' \u25B2':' \u25BC'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+data.map(function(r){return '<tr><td class="td-name">'+r[0]+'</td><td><span class="pill '+(r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'pill-gold')+'">'+(r[1]||'N/A')+'</span></td><td style="text-align:center">'+f$(r[2])+'</td><td style="text-align:center">'+f$(r[3])+'</td><td>'+(r[5]?'<span style="color:var(--amber)">'+r[4]+'</span>':r[4])+'</td><td>'+(r[5]?'<span class="pill pill-red">Float</span>':'<span class="pill pill-green">Fixed</span>')+'</td><td>'+fDate(r[6])+'</td><td style="text-align:center">'+(r[7]||'\u2014')+'</td><td style="text-align:center">'+(r[8]||'\u2014')+'</td><td>'+(r[9]||'\u2014')+'</td></tr>'}).join('')+'</tbody></table>';
   }else{
     var data=TS.filter(function(r){return !sq||r[0].toLowerCase().includes(sq)||r[1].toLowerCase().includes(sq)||r[2].toLowerCase().includes(sq)});
     if(sC>=0)data.sort(function(a,b){var va=a[sC],vb=b[sC];if(va==null)va=-1e18;if(vb==null)vb=-1e18;return(va>vb?1:va<vb?-1:0)*sD});
