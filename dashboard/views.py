@@ -22803,8 +22803,8 @@ def _scan_shoutouts_extracts():
     prev_thursday = last_friday - timedelta(days=1)   # Thu immediately before last_friday
 
     def _open_xls(fpath):
-        import xlrd
-        return xlrd.open_workbook(fpath)
+        import xlrd, io
+        return xlrd.open_workbook(fpath, logfile=io.StringIO())
 
     def _scan_rows(fpath, start=2, end=10):
         """Yield all non-empty string cell values from rows start..end (0-indexed).
