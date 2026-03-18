@@ -22277,49 +22277,99 @@ def market_rent_page(request):
 	from django.db.models import Max
 	import json as _json
 
-
-	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+	# Get latest snapshot for filter options
+	snap_latest = OlympusLeaseTrendAnalysis.objects.exclude(
+		investor__iexact='Livcor'
+	).aggregate(latest=Max('snapshotdate'))['latest']
 	snap_qs = OlympusLeaseTrendAnalysis.objects.filter(
-		snapshotdate=snap_latest, percentage_occupacy__gt=0
-	).values('property_name', 'total_units', 'occupied_units', 'percentage_occupacy', 'effective_rent')
-	snap_map = {r['property_name']: r for r in snap_qs}
+		snapshotdate=snap_latest
+	).exclude(investor__iexact='Livcor')
 
+	# Build filter option lists
+	investors = sorted(set(
+		v for v in snap_qs.values_list('investor', flat=True).distinct() if v
+	))
+	regional_managers = sorted(set(
+		v for v in snap_qs.values_list('regional_area_manager', flat=True).distinct() if v
+	))
+	# Build property→investor/RAM lookup for JS filtering
+	prop_meta = {}
+	for row in snap_qs.values('property_number', 'property_name', 'investor', 'regional_area_manager'):
+		prop_meta[row['property_number']] = {
+			'investor': row.get('investor') or '',
+			'ram': row.get('regional_area_manager') or '',
+		}
 
-	excel_data = _load_property_excel_data()
-	locations = {}
-	for pname, info in excel_data.items():
-		city = (info.get('city') or '').strip()
-		state = (info.get('state') or '').strip()
-		if not state:
-			state = _PROPERTY_STATE_MAP.get(pname, '')
-		loc_key = f"{city}, {state}" if city else state
-		if not loc_key.strip(', '):
-			continue
-		snap = snap_map.get(pname, {})
-		locations.setdefault(loc_key, []).append({
-			'name': pname,
-			'units': snap.get('total_units') or 0,
-			'occupancy': round(float(snap.get('percentage_occupacy') or 0), 1),
-			'eff_rent': round(float(snap.get('effective_rent') or 0), 0),
+	# Load cached weekly research (latest per property, still valid)
+	from dashboard.models import MarketRentResearch
+	from django.utils import timezone as _tz
+	cached_research = (
+		MarketRentResearch.objects
+		.filter(valid_until__gt=_tz.now())
+		.order_by('property_name', '-researched_at')
+		.distinct('property_name')
+	)
+	research_list = []
+	for r in cached_research:
+		meta = prop_meta.get(r.property_number, {})
+		research_list.append({
+			'property_number': r.property_number,
+			'property_name': r.property_name,
+			'city': r.city,
+			'state': r.state,
+			'our_units': r.our_units,
+			'our_occupancy': r.our_occupancy,
+			'our_eff_rent': r.our_eff_rent,
+			'our_mkt_rent': r.our_mkt_rent,
+			'markdown': r.research_markdown,
+			'competitors': r.competitors,
+			'researched_at': r.researched_at.strftime('%Y-%m-%d %H:%M'),
+			'valid_until': r.valid_until.strftime('%Y-%m-%d %H:%M'),
+			'investor': meta.get('investor', ''),
+			'ram': meta.get('ram', ''),
 		})
-	for pname, st in _PROPERTY_STATE_MAP.items():
-		if pname in excel_data or not st:
-			continue
-		snap = snap_map.get(pname, {})
-		if not snap:
-			continue
-		locations.setdefault(st, []).append({
-			'name': pname,
-			'units': snap.get('total_units') or 0,
-			'occupancy': round(float(snap.get('percentage_occupacy') or 0), 1),
-			'eff_rent': round(float(snap.get('effective_rent') or 0), 0),
-		})
 
+	# Get last updated timestamp (most recent research across all properties)
+	last_updated = None
+	if cached_research.exists():
+		latest_record = MarketRentResearch.objects.order_by('-researched_at').first()
+		if latest_record:
+			last_updated = latest_record.researched_at.strftime('%b %d, %Y at %I:%M %p')
+
+	# Community list from research data
+	communities = sorted(set(r['property_name'] for r in research_list))
+
+	# Build map data: all non-LivCor properties with addresses
+	from django.db import connection as _conn
+	map_properties = []
+	with _conn.cursor() as cur:
+		cur.execute("""
+			SELECT property_number, property_name, city, state, street_address
+			FROM analytics.dim_info_property
+			WHERE sold_date IS NULL
+			AND property_name NOT ILIKE '%%livcor%%'
+			AND city IS NOT NULL AND state IS NOT NULL
+			ORDER BY property_name
+		""")
+		for row in cur.fetchall():
+			map_properties.append({
+				'pn': row[0],
+				'name': row[1],
+				'city': (row[2] or '').strip(),
+				'state': (row[3] or '').strip(),
+				'address': (row[4] or '').strip(),
+				'has_research': any(r['property_number'] == row[0] for r in research_list),
+			})
 
 	context = {
 		'page_title': 'Market Rent Comparison',
-		'locations_json': _json.dumps(sorted(locations.keys())),
-		'properties_by_location_json': _json.dumps(locations),
+		'cached_research_json': _json.dumps(research_list),
+		'research_count': len(research_list),
+		'investors': investors,
+		'regional_managers': regional_managers,
+		'communities': communities,
+		'last_updated': last_updated,
+		'map_properties_json': _json.dumps(map_properties),
 	}
 	return render(request, 'dashboard/market_rent.html', context)
 
@@ -22391,7 +22441,41 @@ def _fix_markdown_tables(md):
             i += 1
     return chr(10).join(out)
 
-@csrf_exempt
+_geocode_cache = {}  # in-memory server-side geocode cache
+
+def market_rent_geocode(request):
+	"""Proxy geocode requests to Nominatim to avoid CORS issues from localhost."""
+	import urllib.request, urllib.parse, time as _time
+	q = request.GET.get('q', '').strip()
+	if not q:
+		return JsonResponse({'error': 'Missing q parameter'}, status=400)
+	# Check server-side cache first
+	if q.lower() in _geocode_cache:
+		return JsonResponse(_geocode_cache[q.lower()], safe=False)
+	url = 'https://nominatim.openstreetmap.org/search?' + urllib.parse.urlencode({
+		'format': 'json', 'limit': '1', 'q': q,
+	})
+	req = urllib.request.Request(url, headers={
+		'User-Agent': 'OlympusPropertyDashboard/1.0 (theresa.morgan@olympusproperty.com)',
+		'Referer': 'https://olympusproperty.com',
+	})
+	for attempt in range(3):
+		try:
+			with urllib.request.urlopen(req, timeout=10) as resp:
+				import json as _j
+				data = _j.loads(resp.read())
+			_geocode_cache[q.lower()] = data
+			return JsonResponse(data, safe=False)
+		except urllib.error.HTTPError as e:
+			if e.code == 429:
+				_time.sleep(2 * (attempt + 1))
+				continue
+			return JsonResponse({'error': str(e)}, status=500)
+		except Exception as e:
+			return JsonResponse({'error': str(e)}, status=500)
+	return JsonResponse([], safe=False)
+
+
 def market_rent_search(request):
     """POST API: Use Claude with web search to find competing rents for a location."""
     if request.method != 'POST':
