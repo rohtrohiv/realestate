@@ -23065,40 +23065,43 @@ def _scan_boxscore_summary():
     except OSError:
         pass
 
-    # Copy to temp using Windows shared-read access (works even when Excel has the file open)
+    # Copy to temp — on Windows use CreateFileW (works even when Excel/OneDrive holds
+    # an exclusive lock); on Linux just read the file directly.
     tmp = None
     try:
         tmp = tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False)
         tmp.close()
 
-        # Use CreateFileW with FILE_SHARE_READ|WRITE|DELETE so we can read
-        # even when Excel/OneDrive holds the file open with an exclusive lock.
-        import ctypes, ctypes.wintypes as _wt
-        _k32 = ctypes.windll.kernel32
-        _GENERIC_READ        = 0x80000000
-        _FILE_SHARE_RWD      = 0x00000001 | 0x00000002 | 0x00000004
-        _OPEN_EXISTING       = 3
-        _FILE_ATTR_NORMAL    = 0x00000080
-        _INVALID_HANDLE      = ctypes.c_void_p(-1).value
+        import sys as _sys2
+        if _sys2.platform == 'win32':
+            import ctypes, ctypes.wintypes as _wt
+            _k32 = ctypes.windll.kernel32
+            _GENERIC_READ        = 0x80000000
+            _FILE_SHARE_RWD      = 0x00000001 | 0x00000002 | 0x00000004
+            _OPEN_EXISTING       = 3
+            _FILE_ATTR_NORMAL    = 0x00000080
+            _INVALID_HANDLE      = ctypes.c_void_p(-1).value
 
-        _k32.CreateFileW.restype = ctypes.c_void_p
-        h = _k32.CreateFileW(
-            fpath, _GENERIC_READ, _FILE_SHARE_RWD,
-            None, _OPEN_EXISTING, _FILE_ATTR_NORMAL, None
-        )
-        if h is None or h == _INVALID_HANDLE:
-            raise OSError(f"Cannot open locked file: {fpath}")
-        try:
-            fsize = os.path.getsize(fpath)
-            buf   = ctypes.create_string_buffer(fsize)
-            read  = ctypes.c_ulong(0)
-            _k32.ReadFile(h, buf, fsize, ctypes.byref(read), None)
-            raw_bytes = buf.raw[:read.value]
-        finally:
-            _k32.CloseHandle(h)
-
-        with open(tmp.name, 'wb') as _f:
-            _f.write(raw_bytes)
+            _k32.CreateFileW.restype = ctypes.c_void_p
+            h = _k32.CreateFileW(
+                fpath, _GENERIC_READ, _FILE_SHARE_RWD,
+                None, _OPEN_EXISTING, _FILE_ATTR_NORMAL, None
+            )
+            if h is None or h == _INVALID_HANDLE:
+                raise OSError(f"Cannot open locked file: {fpath}")
+            try:
+                fsize = os.path.getsize(fpath)
+                buf   = ctypes.create_string_buffer(fsize)
+                read  = ctypes.c_ulong(0)
+                _k32.ReadFile(h, buf, fsize, ctypes.byref(read), None)
+                raw_bytes = buf.raw[:read.value]
+            finally:
+                _k32.CloseHandle(h)
+            with open(tmp.name, 'wb') as _f:
+                _f.write(raw_bytes)
+        else:
+            import shutil
+            shutil.copy2(fpath, tmp.name)
 
         import openpyxl
         wb = openpyxl.load_workbook(tmp.name, read_only=True, data_only=True)
