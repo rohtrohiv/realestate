@@ -75,10 +75,4 @@ urlpatterns = [
     path('access-management/', views.access_management, name='access_management'),
     path('overview-verification/', views.overview_verification_page, name='overview_verification'),
     path('overview-verification/api/', views.overview_verification_api, name='overview_verification_api'),
-    path('processes/', views.processes_page, name='processes'),
-    path('process-detail/', views.process_detail, name='process_detail'),
-    path('process-detail/delinquency/', views.process_detail_delinquency, name='process_detail_delinquency'),
-    path('process-detail/report-grabber/', views.process_detail_report_grabber, name='process_detail_report_grabber'),
-    path('process-detail/service-request/', views.process_detail_service_request, name='process_detail_service_request'),
-    path('process-detail/spend-management/', views.process_detail_spend_management, name='process_detail_spend_management'),
 ]
