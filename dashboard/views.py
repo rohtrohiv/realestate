@@ -22949,7 +22949,7 @@ def _scan_source_files():
         if _sys.platform == 'win32'
         else '/media/azure-report-storage/ShoutOuts'
     )
-    SOURCE_FILES = ['Boxscore.csv', 'PropertyStatus.xlsx']
+    SOURCE_FILES = ['PropertyStatus.xlsx']
     today = _date.today()
     last_friday = today - timedelta(days=(today.weekday() - 4) % 7)
     files = []
@@ -23161,6 +23161,7 @@ def _scan_cleaned_reports():
         else '/media/azure-report-storage/ShoutOuts'
     )
     EXPECTED_FILES = [
+        'Boxscore.csv',
         'Leasing_Activity_Summary.csv',
         'Service Request Mobile Usage.csv',
         'PropertyStatus_CLEANED.csv',
