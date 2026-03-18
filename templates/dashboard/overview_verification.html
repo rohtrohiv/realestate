@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static humanize %}
 
-{% block title %}Overview Verification | Olympus{% endblock %}
+{% block title %}Dashboard Verification | Olympus{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -73,7 +73,7 @@
 {% block content %}
 <div class="ov-wrap" id="ov-app">
   <div class="ov-header">
-    <h1>Portfolio Overview Verification</h1>
+    <h1>Property Dashboard Verification</h1>
     <p>Cross-checks the 6 Operational KPI cards against source data files and drill-through tables.</p>
   </div>
 
@@ -217,10 +217,12 @@
     // ── 1. Occupancy ──
     const dO = db.occupancy, fO = file.occupancy || {};
     const oErr = fO.error;
+    const lO = dO.lease_based || {};
+    const snapUsed = dO.snapshot_used;
     html += '<div class="ov-card"><div class="ov-card-title">Occupancy ' +
       (oErr ? '<span class="ov-badge error">Error</span>' : badge(dO.avg_pct, fO.avg_pct, 0.5)) +
       '</div><div class="ov-compare">' +
-      '<div class="ov-col"><div class="ov-col-label">Database</div>' +
+      '<div class="ov-col"><div class="ov-col-label">Database' + (snapUsed ? ' (Snapshot)' : ' (Lease-Based)') + '</div>' +
         '<div class="ov-col-value">' + pct(dO.avg_pct) + '</div>' +
         '<div class="ov-col-sub">' + num(dO.occupied) + ' / ' + num(dO.total_units) + ' units<br>' +
         dO.property_count + ' properties</div></div>' +
@@ -228,8 +230,20 @@
         '<div class="ov-col-value">' + (oErr ? '—' : pct(fO.avg_pct)) + '</div>' +
         (oErr ? '<div class="ov-col-sub" style="color:var(--red)">' + oErr + '</div>' :
         '<div class="ov-col-sub">' + num(fO.occupied) + ' / ' + num(fO.total_units) + ' units<br>' +
-        (fO.property_count||0) + ' properties</div>') + '</div></div>' +
-      '<div class="ov-detail"><strong>DB:</strong> ' + (dO.formula||'') + '<br><strong>File:</strong> ' + (fO.report||'') + ' — ' + (fO.formula||'') + '</div>' +
+        (fO.property_count||0) + ' properties</div>') + '</div></div>';
+    // Lease-based cross-check row
+    if (lO.total_units) {
+      const lMatch = lO.match;
+      const lBadge = lMatch === true ? '<span class="ov-badge match">Match</span>'
+                   : lMatch === false ? '<span class="ov-badge mismatch">Mismatch</span>' : '';
+      html += '<div style="margin-top:10px;padding:10px 12px;background:var(--bg2);border-radius:var(--radius-sm);font-size:.78rem">' +
+        '<strong>Lease-Based Cross-Check:</strong> ' + pct(lO.avg_pct) +
+        ' (' + num(lO.occupied) + ' / ' + num(lO.total_units) + ' units, ' + lO.property_count + ' properties) ' +
+        (snapUsed ? lBadge : '<span class="ov-badge partial">Used as primary</span>') +
+        '<div style="color:var(--t3);font-size:.68rem;margin-top:3px">Occupied = units with active lease or NTV (notice to vacate) from unit_occupancy_drill_through</div>' +
+        '</div>';
+    }
+    html += '<div class="ov-detail"><strong>DB:</strong> ' + (dO.formula||'') + '<br><strong>File:</strong> ' + (fO.report||'') + ' — ' + (fO.formula||'') + '</div>' +
       (!oErr ? propToggle(fO.matched, fO.mismatched, 'ov-occ-tbl') : '') + '</div>';
 
     // ── 2. Exposure ──
@@ -326,8 +340,11 @@
     if (fTT.property_rows) buildTurnTimeTable(fTT.property_rows, 'ov-tt-tbl');
   }
 
-  // Fetch data
-  fetch('{% url "overview_verification_api" %}')
+  // Fetch data — pass through period_month from dashboard if present
+  var _apiUrl = '{% url "overview_verification_api" %}';
+  var _qs = new URLSearchParams(window.location.search);
+  if (_qs.get('period_month')) _apiUrl += '?period_month=' + encodeURIComponent(_qs.get('period_month'));
+  fetch(_apiUrl)
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(json => {
       if (json.status !== 'ok') throw new Error(json.message || 'Unknown error');

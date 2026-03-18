@@ -908,7 +908,7 @@ a.card.kpi:hover, div.card.kpi:hover {
       <span class="filter-btn-label">Filters</span>
     </button>
     {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs or 'spcorporate' in request.user_group_slugs %}
-    <a id="pageHealthLink" href="/overview-verification/" class="filter-toggle-floating" style="left:140px;padding:11px 14px;gap:6px;background:rgba(20,30,50,.92);border-color:rgba(89,230,246,.3);text-decoration:none;font-size:12px;color:#59E6F6;" title="Verify dashboard KPIs against source files">
+    <a id="pageHealthLink" href="/overview-verification/?period_month={{ selected_month|urlencode }}" target="_blank" class="filter-toggle-floating" style="left:140px;padding:11px 14px;gap:6px;background:rgba(20,30,50,.92);border-color:rgba(89,230,246,.3);text-decoration:none;font-size:12px;color:#59E6F6;" title="Verify dashboard KPIs against source files">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
         Page Health
     </a>

@@ -15246,28 +15246,60 @@ def dashboard(request):
 		else:
 			selected_months_json = json.dumps([])
 
-	# Build renewal tracking URL with dashboard's selected period
+	# Build renewal tracking URL with dashboard's selected period AND filters
 	_rt_url = reverse('renewal_tracking_drillthrough')
+	_rt_params = []
 	try:
 		from dateutil.relativedelta import relativedelta as _rtrd
-		_rt_period = svc_ctx.get('period_month') or svc_ctx.get('selected_period')
-		if _rt_period and sel_mode == 'month':
-			# Parse "Mar-2026" or "Mar 2026" format
-			import calendar as _rt_cal
-			_rt_match = re.match(r'([A-Za-z]{3})[- ](\d{4})', _rt_period)
-			if _rt_match:
-				_rt_mon_abbr, _rt_yr = _rt_match.groups()
-				_rt_mon_num = list(_rt_cal.month_abbr).index(_rt_mon_abbr)
-				_rt_start = date(int(_rt_yr), _rt_mon_num, 1)
-				_rt_end = _rt_start + _rtrd(months=1) - timedelta(days=1)
-				_rt_url += f'?expiry_start={_rt_start.isoformat()}&expiry_end={_rt_end.isoformat()}'
-		elif not _rt_period:
+		import calendar as _rt_cal
+
+		# --- Date range from selected period(s) ---
+		_rt_periods = []
+		if sel_mode == 'month':
+			if hasattr(params, 'getlist'):
+				_rt_periods = params.getlist('period_month')
+			if not _rt_periods:
+				_rt_p = svc_ctx.get('period_month') or svc_ctx.get('selected_period')
+				if _rt_p:
+					_rt_periods = [_rt_p]
+
+		if _rt_periods:
+			# Parse all selected months to find min start / max end
+			_rt_starts, _rt_ends = [], []
+			for _rt_p in _rt_periods:
+				_rt_match = re.match(r'([A-Za-z]{3})[- ](\d{4})', _rt_p)
+				if _rt_match:
+					_rt_mon_abbr, _rt_yr = _rt_match.groups()
+					_rt_mon_num = list(_rt_cal.month_abbr).index(_rt_mon_abbr)
+					_rt_s = date(int(_rt_yr), _rt_mon_num, 1)
+					_rt_e = _rt_s + _rtrd(months=1) - timedelta(days=1)
+					_rt_starts.append(_rt_s)
+					_rt_ends.append(_rt_e)
+			if _rt_starts:
+				_rt_params.append(f'expiry_start={min(_rt_starts).isoformat()}')
+				_rt_params.append(f'expiry_end={max(_rt_ends).isoformat()}')
+		else:
 			# Default: current month
 			_rt_start = date.today().replace(day=1)
 			_rt_end = _rt_start + _rtrd(months=1) - timedelta(days=1)
-			_rt_url += f'?expiry_start={_rt_start.isoformat()}&expiry_end={_rt_end.isoformat()}'
+			_rt_params.append(f'expiry_start={_rt_start.isoformat()}')
+			_rt_params.append(f'expiry_end={_rt_end.isoformat()}')
 	except Exception:
 		pass
+
+	# --- Carry over dashboard filters (community, investor, regional_manager) ---
+	try:
+		from urllib.parse import quote
+		for _fkey in ('community', 'investor', 'regional_manager'):
+			_fvals = request.GET.getlist(_fkey)
+			for _fv in _fvals:
+				if _fv:
+					_rt_params.append(f'{_fkey}={quote(_fv)}')
+	except Exception:
+		pass
+
+	if _rt_params:
+		_rt_url += '?' + '&'.join(_rt_params)
 
 	context = {
 		'user': user,
@@ -19519,6 +19551,22 @@ def overview_page(request):
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
 
+	# ── Same-store property set from analytics.dim_info_property ──
+	# A property is "same store" for a given month if it was acquired BEFORE that
+	# month started AND was NOT sold during or before that month.
+	_ss_acq_map = {}  # property_number → (acquisition_date, sold_date)
+	try:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT property_number, acquisition_date, sold_date "
+				"FROM analytics.dim_info_property "
+				"WHERE property_number IS NOT NULL"
+			)
+			for _pn, _acq, _sold in _cur.fetchall():
+				_ss_acq_map[int(_pn)] = (_acq, _sold)
+	except Exception as _ss_exc:
+		print(f'[OVERVIEW] same-store acquisition data failed: {_ss_exc}')
+
 	# ── Latest dates ──
 	latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
 	# Use last complete KPI month (where revenue data exists)
@@ -19541,8 +19589,7 @@ def overview_page(request):
 	# Remove each entry once the property lease data feed is active.
 	_OVERVIEW_MANUAL_UNITS = {
 		139: 384,  # Coronado on Briarwood (acquired Nov 2025, no trend data yet)
-		810: 291,  # Terra Apartments (total_units null in actuals)
-		804: 216,  # WCW Olympus Bozeman (name mismatch in Excel import)
+		# 810 and 804 removed — now have real data in snapshot + drill-through
 	}
 	_snap_prop_numbers = set(current_snap.values_list('property_number', flat=True))
 	for _mn, _mu in _OVERVIEW_MANUAL_UNITS.items():
@@ -19863,11 +19910,12 @@ def overview_page(request):
 
 	# ── Property list & unit count from dashboard source ──
 	property_list = []
+	property_list_with_units = []  # [{name, units}, ...]
 	portfolio_unit_count = 0
 	try:
 		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 		_plist_sql = (
-			"SELECT DISTINCT property_name FROM " + _occ_view
+			"SELECT property_name, COUNT(*) as unit_count FROM " + _occ_view
 			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
 		)
 		_plist_params = []
@@ -19877,28 +19925,27 @@ def overview_page(request):
 				_plist_params.extend(allowed_property_names)
 			else:
 				_plist_sql += ' AND 1=0'
-		_plist_sql += ' ORDER BY property_name'
+		_plist_sql += ' GROUP BY property_name ORDER BY property_name'
 		with connection.cursor() as cur:
 			cur.execute(_plist_sql, _plist_params)
-			property_list = [r[0] for r in cur.fetchall()]
-		# Unit count
-		_ucount_sql = (
-			"SELECT COUNT(*) FROM " + _occ_view
-			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
-		)
-		_ucount_params = []
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_ucount_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_property_names))})"
-				_ucount_params.extend(allowed_property_names)
-			else:
-				_ucount_sql += ' AND 1=0'
-		with connection.cursor() as cur:
-			cur.execute(_ucount_sql, _ucount_params)
-			portfolio_unit_count = cur.fetchone()[0] or 0
+			for r in cur.fetchall():
+				property_list.append(r[0])
+				property_list_with_units.append({'name': r[0], 'units': int(r[1])})
+				portfolio_unit_count += int(r[1])
+		# Add manual properties not in drill-through
+		_plist_names = set(property_list)
+		_MANUAL_PROP_NAMES = {139: 'Coronado on Briarwood'}
+		for _mn, _mu in _OVERVIEW_MANUAL_UNITS.items():
+			_mname = _MANUAL_PROP_NAMES.get(_mn, f'Property {_mn}')
+			if _mname not in _plist_names and _mn not in _snap_prop_numbers:
+				property_list.append(_mname)
+				property_list_with_units.append({'name': _mname, 'units': _mu, 'manual': True})
+		property_list_with_units.sort(key=lambda x: x['name'].lower())
+		property_list.sort(key=str.lower)
 	except Exception as _ov_exc:
 		print('Overview property list/unit count failed:', _ov_exc)
 		property_list = []
+		property_list_with_units = []
 		portfolio_unit_count = 0
 
 	# ── Override exposure with live 8-week calculation (same as Property Dashboard) ──
@@ -20007,6 +20054,200 @@ def overview_page(request):
 		print('Overview health YoY failed:', _yoy_exc)
 		health_yoy = {}
 
+	# ── Same-store KPI computation ──
+	# For the snapshot month, exclude properties acquired or sold during that month.
+	# EXCEPTION: Recapped properties (same name, old sold_date == new acquisition_date)
+	# are NOT excluded — they are the same asset with a new property code.
+	def _build_recap_set(acq_map):
+		"""Detect recap pairs: same property name, old sold == new acquired on same date."""
+		# Group by property name to find old→new transitions
+		_by_name = {}
+		for _pn, (_acq, _sold) in acq_map.items():
+			# Get property name from dim_info_property
+			_by_name.setdefault(_pn, (_acq, _sold))
+		# We need names — query once
+		_recap_nums = set()
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"SELECT property_number, property_name, acquisition_date, sold_date "
+					"FROM analytics.dim_info_property WHERE property_number IS NOT NULL"
+				)
+				_rows = _cur.fetchall()
+			_name_groups = {}
+			for _pn, _pname, _acq, _sold in _rows:
+				_name_groups.setdefault((_pname or '').strip().lower(), []).append(
+					(int(_pn), _acq, _sold)
+				)
+			for _name, _entries in _name_groups.items():
+				if len(_entries) < 2:
+					continue
+				# Check if any pair has old.sold_date == new.acquisition_date
+				for i, (pn_a, acq_a, sold_a) in enumerate(_entries):
+					for j, (pn_b, acq_b, sold_b) in enumerate(_entries):
+						if i == j:
+							continue
+						if sold_a and acq_b and sold_a == acq_b:
+							_recap_nums.add(pn_b)  # new code is a recap
+							_recap_nums.add(pn_a)  # old code is a recap (already sold)
+		except Exception:
+			pass
+		return _recap_nums
+
+	_recap_prop_nums = _build_recap_set(_ss_acq_map)
+
+	def _is_same_store(prop_num, ref_date, acq_map, recap_set):
+		"""Return True if property was owned for the entire month of ref_date."""
+		if prop_num in recap_set:
+			# Recap = same asset with a new code, NOT a real sale.
+			# Always treat as same-store (both old and new codes).
+			return True
+		info = acq_map.get(prop_num)
+		if not info:
+			return True  # no acquisition data → assume always owned
+		acq_d, sold_d = info
+		month_start = ref_date.replace(day=1)
+		if acq_d and acq_d >= month_start:
+			return False  # acquired during or after this month
+		if sold_d:
+			return False  # truly sold — not same store
+		return True
+
+	ss_data = {}
+	try:
+		# Use last closed physical month (last complete KPI month) as reference,
+		# not today's snapshot date — same-store should align with the period
+		# the financial KPIs actually cover.
+		_ss_ref = latest_kpi_date or latest_snap_date or date.today()
+		# Build set of same-store property numbers
+		_ss_prop_nums = set()
+		for _pn, (_acq, _sold) in _ss_acq_map.items():
+			if _is_same_store(_pn, _ss_ref, _ss_acq_map, _recap_prop_nums):
+				_ss_prop_nums.add(_pn)
+
+		# Same-store snapshot queryset
+		ss_snap = current_snap.filter(property_number__in=_ss_prop_nums) if latest_snap_date else current_snap.none()
+		ss_snap_agg = ss_snap.aggregate(
+			total_units=Sum('total_units'),
+			total_properties=Count('property_number', distinct=True),
+		)
+		ss_total_units = ss_snap_agg.get('total_units') or 0
+		ss_total_properties = ss_snap_agg.get('total_properties') or 0
+		# Include manual properties that are same-store but not yet in snapshot
+		for _mn, _mu in _OVERVIEW_MANUAL_UNITS.items():
+			if _mn not in _snap_prop_numbers and _is_same_store(_mn, _ss_ref, _ss_acq_map, _recap_prop_nums):
+				ss_total_units += _mu
+				ss_total_properties += 1
+		ss_occ_agg = ss_snap.filter(percentage_occupacy__gt=0).aggregate(avg_occ=Avg('percentage_occupacy'))
+		ss_avg_occ = round(ss_occ_agg.get('avg_occ') or 0, 1)
+
+		# Same-store KPI queryset
+		ss_kpi = current_kpi.filter(property_number__in=_ss_prop_nums) if latest_kpi_date else current_kpi.none()
+		ss_rev_agg = ss_kpi.aggregate(total=Sum('total_rental_income'))
+		ss_total_revenue = ss_rev_agg.get('total') or 0
+		ss_total_revenue_m = round(ss_total_revenue / 1_000_000, 2) if ss_total_revenue else 0
+
+		ss_health = ss_kpi.aggregate(
+			avg_exposure=Avg('exposure'),
+			total_service_req=Sum('service_request'),
+			avg_turn_time=Avg('average_turn_time'),
+		)
+		ss_del = ss_kpi.filter(delinquency__gte=0, delinquency__lte=1).aggregate(avg_del=Avg('delinquency'))
+		ss_rc = ss_kpi.aggregate(
+			avg_rc=Avg('renewel_conversion'),
+			total_exp=Sum('expirations'),
+			total_ren=Sum('renewed'),
+		)
+
+		ss_avg_exposure = round((ss_health.get('avg_exposure') or 0) * 100, 2)
+		ss_avg_delinquency = round((ss_del.get('avg_del') or 0) * 100, 2)
+		ss_total_service = int(ss_health.get('total_service_req') or 0)
+		ss_avg_turn = round(ss_health.get('avg_turn_time') or 0, 1)
+		ss_avg_rc = round((ss_rc.get('avg_rc') or 0) * 100, 1)
+		ss_rc_exp = int(ss_rc.get('total_exp') or 0)
+		ss_rc_ren = int(ss_rc.get('total_ren') or 0)
+
+		# Same-store 12-month occupancy trend
+		ss_occ_rows = (snap_qs
+			.filter(snapshotdate__gte=twelve_ago_snap, snapshotdate__lte=ref_snap,
+					percentage_occupacy__gt=0, property_number__in=_ss_prop_nums)
+			.annotate(yr=ExtractYear('snapshotdate'), mo=ExtractMonth('snapshotdate'))
+			.values('yr', 'mo')
+			.annotate(avg_occ_val=Avg('percentage_occupacy'))
+			.order_by('yr', 'mo'))
+		ss_occ_labels, ss_occ_data = [], []
+		for r in ss_occ_rows:
+			try:
+				ss_occ_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+			except Exception:
+				ss_occ_labels.append(f"{r['mo']}-{r['yr']}")
+			ss_occ_data.append(round(r['avg_occ_val'] or 0, 1))
+
+		# Same-store 12-month revenue trend
+		ss_rev_rows = (kpi_qs
+			.filter(enddateofmonth__gte=twelve_ago_kpi, enddateofmonth__lte=ref_kpi,
+					total_rental_income__isnull=False, property_number__in=_ss_prop_nums)
+			.annotate(yr=ExtractYear('enddateofmonth'), mo=ExtractMonth('enddateofmonth'))
+			.values('yr', 'mo')
+			.annotate(revenue=Sum('total_rental_income'))
+			.order_by('yr', 'mo'))
+		ss_rev_labels, ss_rev_data = [], []
+		for r in ss_rev_rows:
+			try:
+				ss_rev_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+			except Exception:
+				ss_rev_labels.append(f"{r['mo']}-{r['yr']}")
+			ss_rev_data.append(round((r['revenue'] or 0) / 1_000_000, 2))
+
+		# Count of excluded properties for tooltip
+		_all_snap_props = set(current_snap.values_list('property_number', flat=True))
+		_ss_excluded = _all_snap_props - _ss_prop_nums
+		# Build prop_number→name map using aggregate (no .first() — model has no id)
+		_snap_name_map = {}
+		for _row in current_snap.values('property_number', 'property_name').distinct():
+			_snap_name_map[_row['property_number']] = _row['property_name']
+		# Also pull names from dim_info_property
+		_dim_name_map = {}
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute("SELECT property_number, property_name FROM analytics.dim_info_property")
+				for _pn, _pname in _cur.fetchall():
+					_dim_name_map[int(_pn)] = _pname
+		except Exception:
+			pass
+		_excluded_names = []
+		for _ep in sorted(_ss_excluded):
+			_info = _ss_acq_map.get(_ep)
+			_ename = _snap_name_map.get(_ep) or _dim_name_map.get(_ep) or f'Property #{_ep}'
+			_reason = ''
+			if _info:
+				if _info[0] and _info[0] >= _ss_ref.replace(day=1):
+					_reason = f'acquired {_info[0].strftime("%m/%d/%Y")}'
+				elif _info[1]:
+					_reason = f'sold {_info[1].strftime("%m/%d/%Y")}'
+			_excluded_names.append({'name': _ename, 'number': _ep, 'reason': _reason})
+
+		ss_data = {
+			'total_units': ss_total_units,
+			'total_properties': ss_total_properties,
+			'avg_occupancy': ss_avg_occ,
+			'total_revenue_m': ss_total_revenue_m,
+			'avg_exposure': ss_avg_exposure,
+			'avg_delinquency': ss_avg_delinquency,
+			'total_service': ss_total_service,
+			'avg_turn': ss_avg_turn,
+			'avg_renewal_conversion': ss_avg_rc,
+			'rc_expirations': ss_rc_exp,
+			'rc_renewed': ss_rc_ren,
+			'occupancy_trend': {'labels': ss_occ_labels, 'data': ss_occ_data},
+			'revenue_trend': {'labels': ss_rev_labels, 'data': ss_rev_data},
+			'excluded': _excluded_names,
+			'as_of_date': _ss_ref.strftime('%m/%d/%Y'),
+		}
+	except Exception as _ss_kpi_exc:
+		print(f'[OVERVIEW] same-store KPI computation failed: {_ss_kpi_exc}')
+		ss_data = {}
+
 	context = {
 		'total_units':       total_units,
 		'total_properties':  total_properties,
@@ -20030,9 +20271,12 @@ def overview_page(request):
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
 		'regional_json':        json.dumps(regional_data),
+		'same_store_json':      json.dumps(ss_data),
 		'period_display':       latest_snap_date.strftime('%b-%Y') if latest_snap_date else '',
+		'snapshot_date_display': (latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else '',
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
+		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
 	}
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed)
@@ -24088,20 +24332,48 @@ def overview_verification_api(request):
     try:
         # ── 1. DB values (same logic as overview_page view) ──
         from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+        import calendar as _ov_cal
 
         snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
         kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 
-        latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
-        latest_kpi_date = (
-            kpi_qs.filter(total_rental_income__isnull=False)
-            .aggregate(latest=Max('enddateofmonth'))['latest']
-        )
+        # If period_month is passed (e.g. "Feb-2026"), use that month for KPI data
+        _pm = request.GET.get('period_month', '').strip()
+        target_kpi_date = None
+        if _pm:
+            _pm_match = re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm)
+            if _pm_match:
+                _pm_abbr, _pm_yr = _pm_match.groups()
+                _pm_num = list(_ov_cal.month_abbr).index(_pm_abbr)
+                _pm_last_day = _ov_cal.monthrange(int(_pm_yr), _pm_num)[1]
+                target_kpi_date = date(int(_pm_yr), _pm_num, _pm_last_day)
+
+        if target_kpi_date:
+            latest_kpi_date = target_kpi_date
+            # Find the snapshot closest to the end of that month (last snapshot <= end of month + 1 day)
+            _snap_cutoff = target_kpi_date + timedelta(days=1)
+            latest_snap_date = (
+                snap_qs.filter(snapshotdate__lte=_snap_cutoff)
+                .aggregate(latest=Max('snapshotdate'))['latest']
+            )
+        else:
+            latest_kpi_date = (
+                kpi_qs.filter(total_rental_income__isnull=False)
+                .aggregate(latest=Max('enddateofmonth'))['latest']
+            )
+            # Align snapshot to the KPI month end (not today's latest)
+            if latest_kpi_date:
+                latest_snap_date = (
+                    snap_qs.filter(snapshotdate__lte=latest_kpi_date)
+                    .aggregate(latest=Max('snapshotdate'))['latest']
+                )
+            else:
+                latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
 
         current_snap = snap_qs.filter(snapshotdate=latest_snap_date) if latest_snap_date else snap_qs.none()
         current_kpi = kpi_qs.filter(enddateofmonth=latest_kpi_date) if latest_kpi_date else kpi_qs.none()
 
-        # Occupancy from DB
+        # Occupancy from DB snapshot
         occ_agg = current_snap.filter(percentage_occupacy__gt=0).aggregate(
             avg_occ=Avg('percentage_occupacy'),
             total_occ=Sum('occupied_units'),
@@ -24111,6 +24383,48 @@ def overview_verification_api(request):
         db_total_occ = int(occ_agg.get('total_occ') or 0)
         db_total_units_occ = int(occ_agg.get('total_units') or 0)
         db_occ_props = current_snap.filter(percentage_occupacy__gt=0).values('property_number').distinct().count()
+        snapshot_has_data = db_total_units_occ > 0
+
+        # Lease-based occupancy from total_unit_occupancy_drill_through
+        # Occupied = type IS NULL (current resident) or NTV (notice to vacate, still living there)
+        lease_occ_total = 0
+        lease_occ_occupied = 0
+        lease_occ_props = 0
+        lease_occ_pct = 0.0
+        lease_occ_by_prop = []
+        try:
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT property_name,"
+                    " COUNT(*) as total_units,"
+                    " SUM(CASE WHEN type IS NULL OR type LIKE 'NTV%%' THEN 1 ELSE 0 END) as occupied"
+                    " FROM web_ai.total_unit_occupancy_drill_through"
+                    " WHERE LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'"
+                    " GROUP BY property_name ORDER BY property_name"
+                )
+                for row in cur.fetchall():
+                    t = int(row[1])
+                    o = int(row[2])
+                    lease_occ_total += t
+                    lease_occ_occupied += o
+                    lease_occ_props += 1
+                    lease_occ_by_prop.append({
+                        'property_name': row[0],
+                        'total_units': t,
+                        'occupied': o,
+                        'percent': round(o / t * 100, 2) if t > 0 else 0,
+                    })
+                if lease_occ_total > 0:
+                    lease_occ_pct = round(lease_occ_occupied / lease_occ_total * 100, 1)
+        except Exception:
+            pass
+
+        # If no snapshot for the target month, use lease-based as primary
+        if not snapshot_has_data and lease_occ_total > 0:
+            db_avg_occ = lease_occ_pct
+            db_total_occ = lease_occ_occupied
+            db_total_units_occ = lease_occ_total
+            db_occ_props = lease_occ_props
 
         # Exposure from DB
         health_agg = current_kpi.aggregate(
@@ -24210,8 +24524,20 @@ def overview_verification_api(request):
                 'total_units': db_total_units_occ,
                 'vacant': db_total_units_occ - db_total_occ,
                 'property_count': db_occ_props,
-                'formula': 'AVG(percentage_occupacy) WHERE percentage_occupacy > 0, latest snapshot, excl Livcor',
-                'source': 'OlympusLeaseTrendAnalysis',
+                'formula': 'AVG(percentage_occupacy) WHERE percentage_occupacy > 0, latest snapshot, excl Livcor'
+                           if snapshot_has_data else 'Lease-based: occupied (type IS NULL or NTV) / total from unit_occupancy_drill_through',
+                'source': 'OlympusLeaseTrendAnalysis' if snapshot_has_data else 'total_unit_occupancy_drill_through (lease-based fallback)',
+                'snapshot_used': snapshot_has_data,
+                'lease_based': {
+                    'avg_pct': lease_occ_pct,
+                    'occupied': lease_occ_occupied,
+                    'total_units': lease_occ_total,
+                    'vacant': lease_occ_total - lease_occ_occupied,
+                    'property_count': lease_occ_props,
+                    'formula': 'SUM(type IS NULL or NTV) / COUNT(*) from total_unit_occupancy_drill_through, excl Livcor',
+                    'source': 'total_unit_occupancy_drill_through',
+                    'match': snapshot_has_data and abs(db_avg_occ - lease_occ_pct) < 2.0 if lease_occ_total > 0 else None,
+                },
             },
             'exposure': {
                 'avg_pct': db_avg_exposure,

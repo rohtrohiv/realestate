@@ -28,7 +28,7 @@
   </a>
 
   <!-- ── Exposure ── -->
-  <a href="{% url 'exposure_drillthrough' %}" class="card kpi" id="exposure-card" style="--kpi-accent:{% if kpi.exposure > 10 %}#D44040{% elif kpi.exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
+  <a href="{{ exposure_url|default:'/drillthrough/exposure/' }}" class="card kpi" id="exposure-card" style="--kpi-accent:{% if kpi.exposure > 10 %}#D44040{% elif kpi.exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Exposure (8 wks)</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -69,7 +69,7 @@
   </a>
 
   <!-- ── Trade Out Analysis ── -->
-  <a href="{% url 'trade_out_drillthrough' %}" class="card kpi" id="trade-out-card" style="--kpi-accent:#6D28D9;">
+  <a href="{{ trade_out_url|default:'/drillthrough/trade-out/' }}" class="card kpi" id="trade-out-card" style="--kpi-accent:#6D28D9;">
     <div class="kpi-card-top">
       <div class="label">Trade Out Analysis</div>
       <div class="kpi-icon-plain" data-tip="Compares the effective rent of renewal leases versus new leases. A positive trade-out means new leases are signed at a higher rate than renewals.">
@@ -85,7 +85,7 @@
   </a>
 
   <!-- ── Service Requests ── -->
-  <a href="{% url 'service_request_drillthrough' %}" class="card kpi" id="service-requests-card" style="--kpi-accent:#2E86C1;">
+  <a href="{{ service_request_url|default:'/drillthrough/service-request/' }}" class="card kpi" id="service-requests-card" style="--kpi-accent:#2E86C1;">
     <div class="kpi-card-top">
       <div class="label">Service Requests</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -107,7 +107,7 @@
   </a>
 
   <!-- ── Avg Turn Time ── -->
-  <a href="{% url 'avg_turn_time_drillthrough' %}" class="card kpi" id="avg-turn-time-card" style="--kpi-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
+  <a href="{{ avg_turn_url|default:'/drillthrough/avg-turn-time/' }}" class="card kpi" id="avg-turn-time-card" style="--kpi-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Avg Turn Time</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -134,7 +134,7 @@
   </div>
 
   <!-- ── Delinquency ── -->
-  <a href="{% url 'delinquency_drillthrough' %}" class="card kpi kpi-financial" id="delinquency-card" style="--kpi-accent:{% if kpi.delinquency > 5 %}#D44040{% elif kpi.delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
+  <a href="{{ delinquency_url|default:'/drillthrough/delinquency/' }}" class="card kpi kpi-financial" id="delinquency-card" style="--kpi-accent:{% if kpi.delinquency > 5 %}#D44040{% elif kpi.delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
     <div class="kpi-card-top">
       <div class="label">Delinquency</div>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">

@@ -230,6 +230,64 @@
   0%, 100% { opacity: .3; transform: scale(.8); }
   50%       { opacity: .8; transform: scale(1.1); }
 }
+
+/* ── Same/All Toggle ── */
+.ss-toggle-wrap {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-left: 16px; position: relative;
+}
+.ss-toggle {
+  display: inline-flex; background: #F1F0ED; border-radius: 8px;
+  padding: 2px; border: 1px solid #ECEAE5; cursor: pointer;
+}
+.ss-toggle-btn {
+  padding: 5px 14px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  letter-spacing: .04em; color: #6D6A63; background: transparent;
+  border: none; cursor: pointer; transition: all .18s; font-family: 'DM Sans', system-ui, sans-serif;
+}
+.ss-toggle-btn.active {
+  background: #273B56; color: #fff; box-shadow: 0 1px 4px rgba(39,59,86,.2);
+}
+.ss-toggle-btn:not(.active):hover { color: #273B56; }
+.ss-info-icon {
+  width: 18px; height: 18px; border-radius: 50%; background: #ECEAE5;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: help; color: #6D6A63; font-size: 11px; font-weight: 700;
+  position: relative;
+}
+.ss-tooltip {
+  display: none; position: absolute; left: 50%; transform: translateX(-50%);
+  top: calc(100% + 8px); background: #1E293B; color: #E2E8F0;
+  font-size: 12px; line-height: 1.55; padding: 12px 16px; border-radius: 10px;
+  width: 320px; box-shadow: 0 8px 24px rgba(0,0,0,.3); z-index: 200;
+  font-weight: 400; letter-spacing: 0; text-transform: none;
+}
+.ss-tooltip::before {
+  content:''; position:absolute; top:-6px; left:50%; transform:translateX(-50%);
+  border-left:6px solid transparent; border-right:6px solid transparent;
+  border-bottom:6px solid #1E293B;
+}
+.ss-info-icon:hover .ss-tooltip { display: block; }
+.ss-excluded-list { margin: 6px 0 0; padding: 0; list-style: none; font-size: 11px; }
+.ss-excluded-list li { padding: 2px 0; color: #94A3B8; }
+.ss-excluded-list li .ss-reason { color: #D47820; }
+
+/* ── Same-store notification banner ── */
+.ss-banner {
+  display: none; margin: -12px -24px 16px; padding: 10px 24px;
+  background: #FFF7ED; border-bottom: 1px solid #FDBA74;
+  font-size: 12.5px; color: #92400E; line-height: 1.5;
+  animation: ssBannerIn .25s ease;
+}
+.ss-banner strong { color: #78350F; font-weight: 700; }
+.ss-banner .ss-banner-close {
+  float: right; background: none; border: none; color: #92400E;
+  font-size: 18px; cursor: pointer; padding: 0 4px; line-height: 1;
+}
+@keyframes ssBannerIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 </style>
 {% endblock %}
 
@@ -238,8 +296,46 @@
 
   <!-- ── Page header ── -->
   <div class="ov-header">
-    <div class="page-title-text">Portfolio Overview</div>
+    <div style="display:flex;align-items:center;gap:0;">
+      <div>
+        <div class="page-title-text">Portfolio Overview</div>
+        <div style="font-size:12px;color:var(--t2);margin-top:2px;">
+          {{ period_display }}
+          {% if property_list|length > 1 %}
+            &nbsp;&middot;&nbsp;
+            <span onclick="document.getElementById('ov-prop-units-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:var(--sky);font-weight:600;">
+              <span id="ssPropertyCount">{{ property_list|length }}</span> Propert{{ property_list|length|pluralize:"y,ies" }}
+            </span>
+          {% elif property_list|length == 1 %}
+            &nbsp;&middot;&nbsp; {{ property_list.0 }}
+          {% endif %}
+          &nbsp;&middot;&nbsp; <span id="ssUnitCount">{{ total_units|intcomma }}</span> Units
+          {% if snapshot_date_display %}
+            &nbsp;&middot;&nbsp; <span id="ssAsOfDate" style="color:var(--t3);">As of {{ snapshot_date_display }}</span>
+          {% endif %}
+        </div>
+      </div>
+      <!-- Same / All toggle -->
+      <div class="ss-toggle-wrap">
+        <div class="ss-toggle" id="ssToggle">
+          <button class="ss-toggle-btn active" data-mode="all" onclick="setSsMode('all')">All</button>
+          <button class="ss-toggle-btn" data-mode="same" onclick="setSsMode('same')">Same</button>
+        </div>
+        <div class="ss-info-icon">
+          ?
+          <div class="ss-tooltip">
+            <strong>Same Store vs All Properties</strong><br>
+            <strong>All</strong> — shows every property in the active portfolio.<br>
+            <strong>Same Store</strong> — excludes properties that were acquired or sold during the snapshot month, giving a consistent apples-to-apples comparison. Recapped properties (same asset, new code) are always included.
+            <div id="ssExcludedInfo"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
+
+  <!-- ── Same-store notification banner ── -->
+  <div class="ss-banner" id="ssBanner"></div>
 
   <!-- ── Portfolio Summary ── -->
   <div class="portfolio-summary" style="margin-top:16px;margin-bottom:16px;">
@@ -265,10 +361,10 @@
           <span class="kpi-tip">Total number of apartment units across all properties in the active portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{{ total_units|intcomma }}</div>
+      <div class="kpi-value" id="kpiTotalUnits">{{ total_units|intcomma }}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-        Active Portfolio
+        <span id="kpiTotalUnitsLabel">Active Portfolio</span>
       </div>
     </div>
 
@@ -280,7 +376,7 @@
           <span class="kpi-tip">Number of distinct apartment communities (properties) in the portfolio.</span>
         </div>
       </div>
-      <div class="kpi-value">{% if property_list %}{{ property_list|length|intcomma }}{% else %}{{ total_properties|intcomma }}{% endif %}</div>
+      <div class="kpi-value" id="kpiCommunities">{% if property_list %}{{ property_list|length|intcomma }}{% else %}{{ total_properties|intcomma }}{% endif %}</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Properties
@@ -295,7 +391,7 @@
           <span class="kpi-tip">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
         </div>
       </div>
-      <div class="kpi-value">{{ avg_occupancy }}%</div>
+      <div class="kpi-value" id="kpiOccupancy">{{ avg_occupancy }}%</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Portfolio average
@@ -310,7 +406,7 @@
           <span class="kpi-tip">Total gross rental income for the most recent complete month across all properties.</span>
         </div>
       </div>
-      <div class="kpi-value">${{ total_revenue_m }}M</div>
+      <div class="kpi-value" id="kpiRevenue">${{ total_revenue_m }}M</div>
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Rental income
@@ -332,7 +428,7 @@
             <span class="kpi-tip">The percentage of expiring leases that were renewed. Higher is better.</span>
           </div>
         </div>
-        <div style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
+        <div id="hcRenewal" style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
         {% if health_yoy.renewal_conversion %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.renewal_conversion.up %}#22915A{% else %}#D44040{% endif %};">{% if health_yoy.renewal_conversion.up %}▲{% else %}▼{% endif %} {{ health_yoy.renewal_conversion.pct }}% YoY</div>
@@ -369,7 +465,7 @@
             <span class="kpi-tip">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
+        <div id="hcExposure" style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}% YoY</div>
@@ -389,7 +485,7 @@
             <span class="kpi-tip">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
+        <div id="hcDelinquency" style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
         {% if health_yoy.delinquency %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}% YoY</div>
@@ -409,7 +505,7 @@
             <span class="kpi-tip">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
           </div>
         </div>
-        <div style="font-size:24px;font-weight:700;color:#1E3A5F;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ total_service|intcomma }}</div>
+        <div id="hcService" style="font-size:24px;font-weight:700;color:#1E3A5F;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ total_service|intcomma }}</div>
         {% if health_yoy.service_requests %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.service_requests.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.service_requests.up %}▲{% else %}▼{% endif %} {{ health_yoy.service_requests.pct }}% YoY</div>
@@ -429,7 +525,7 @@
             <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
           </div>
         </div>
-        <div style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
+        <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
         {% if health_yoy.avg_turn_time %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
@@ -703,6 +799,60 @@
 
 {% block extra_scripts %}
 {% include "dashboard/partials/_property_list_modal.html" %}
+
+<!-- Property list with unit counts modal -->
+<div id="ov-prop-units-modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;" onclick="if(event.target===this)this.style.display='none'">
+  <div style="background:#fff;border-radius:16px;max-width:560px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
+    <button onclick="document.getElementById('ov-prop-units-modal').style.display='none'" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
+    <h2 style="margin-bottom:18px;color:#273B56;font-size:22px;font-weight:700;">Properties <span id="ovPropModalCount" style="font-size:15px;color:#273B56;font-weight:500;">({{ property_list_with_units|length }})</span></h2>
+    <div style="margin-bottom:14px;">
+      <input id="ov-prop-units-search" type="text" placeholder="Search properties..." style="width:100%;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:15px;outline:none;box-sizing:border-box;" />
+    </div>
+    <div style="max-height:380px;overflow-y:auto;">
+      <table style="width:100%;border-collapse:collapse;">
+        <thead>
+          <tr style="background:#e8f0f0;">
+            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">#</th>
+            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">Property Name</th>
+            <th style="padding:8px 14px;text-align:right;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">Units</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in property_list_with_units %}
+          <tr class="ov-pu-row" data-prop-name="{{ p.name }}" style="border-bottom:1px solid #f0f0f0;">
+            <td class="ov-pu-num" style="padding:8px 14px;color:#666;font-size:14px;">{{ forloop.counter }}</td>
+            <td style="padding:8px 14px;font-size:14px;">{{ p.name }}{% if p.manual %} <span style="font-size:10px;background:#FFF4E0;color:#B8860B;padding:1px 6px;border-radius:8px;font-weight:600;">Manual</span>{% endif %}</td>
+            <td class="ov-pu-units" style="padding:8px 14px;font-size:14px;text-align:right;">{{ p.units|intcomma }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="3" style="padding:16px;text-align:center;color:#999;">No properties found</td></tr>
+          {% endfor %}
+          {% if property_list_with_units %}
+          <tr id="ovPropModalTotal" style="background:#e8f0f0;font-weight:700;">
+            <td style="padding:8px 14px;"></td>
+            <td style="padding:8px 14px;font-size:14px;">Total</td>
+            <td id="ovPropModalTotalUnits" style="padding:8px 14px;font-size:14px;text-align:right;">{{ total_units|intcomma }}</td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  var inp = document.getElementById('ov-prop-units-search');
+  if(inp){
+    inp.addEventListener('input', function(){
+      var q = this.value.toLowerCase();
+      document.querySelectorAll('.ov-pu-row').forEach(function(row){
+        row.style.display = row.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+      });
+    });
+  }
+});
+</script>
+
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
@@ -712,13 +862,181 @@ const revTrend  = JSON.parse('{{ revenue_trend_json|escapejs }}');
 const occTrend  = JSON.parse('{{ occupancy_trend_json|escapejs }}');
 const regData   = JSON.parse('{{ regional_json|escapejs }}');
 const avgOcc    = {{ avg_occupancy }};
+const _ssData   = JSON.parse('{{ same_store_json|escapejs }}');
+
+// ── "All" baseline values (stored for toggle restore) ──
+const _allKpis = {
+  total_units: '{{ total_units|intcomma }}',
+  total_properties: '{% if property_list %}{{ property_list|length|intcomma }}{% else %}{{ total_properties|intcomma }}{% endif %}',
+  avg_occupancy: '{{ avg_occupancy }}%',
+  total_revenue_m: '${{ total_revenue_m }}M',
+  avg_exposure: '{{ avg_exposure|floatformat:2 }}%',
+  avg_delinquency: '{{ avg_delinquency }}%',
+  total_service: '{{ total_service|intcomma }}',
+  avg_turn: '{{ avg_turn }}',
+  avg_renewal_conversion: '{{ avg_renewal_conversion }}%',
+};
+
+// ── Same/All toggle logic ──
+var _ssMode = 'all';
+var _chartRev = null;
+var _chartOcc = null;
+
+function _numFmt(n) { return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+function _showSsBanner(excluded) {
+  var banner = document.getElementById('ssBanner');
+  if (!banner) return;
+  if (!excluded || !excluded.length) {
+    banner.style.display = 'block';
+    banner.innerHTML = '<button class="ss-banner-close" onclick="this.parentElement.style.display=\'none\'">&times;</button>' +
+      '<strong>Same Store</strong> &mdash; No properties excluded. All properties were owned for the full period.';
+    return;
+  }
+  var parts = excluded.map(function(p) {
+    return '#' + p.number + ' ' + p.name + (p.reason ? ' (' + p.reason + ')' : '');
+  });
+  var text;
+  if (parts.length === 1) {
+    text = parts[0];
+  } else if (parts.length === 2) {
+    text = parts[0] + ' and ' + parts[1];
+  } else {
+    text = parts.slice(0, -1).join(', ') + ', and ' + parts[parts.length - 1];
+  }
+  banner.style.display = 'block';
+  banner.innerHTML = '<button class="ss-banner-close" onclick="this.parentElement.style.display=\'none\'">&times;</button>' +
+    '<strong>Excluded:</strong> ' + text;
+}
+
+function _hideSsBanner() {
+  var banner = document.getElementById('ssBanner');
+  if (banner) banner.style.display = 'none';
+}
+
+function _filterPropModal(excluded) {
+  var excludedNames = {};
+  (excluded || []).forEach(function(p) { excludedNames[p.name] = true; });
+  var rows = document.querySelectorAll('.ov-pu-row');
+  var visCount = 0, visUnits = 0;
+  rows.forEach(function(row) {
+    var name = row.getAttribute('data-prop-name');
+    if (excluded.length && excludedNames[name]) {
+      row.style.display = 'none';
+    } else {
+      row.style.display = '';
+      visCount++;
+      var unitCell = row.querySelector('.ov-pu-units');
+      if (unitCell) visUnits += parseInt(unitCell.textContent.replace(/,/g, '')) || 0;
+    }
+  });
+  // Renumber visible rows
+  var idx = 0;
+  rows.forEach(function(row) {
+    if (row.style.display !== 'none') {
+      idx++;
+      var numCell = row.querySelector('.ov-pu-num');
+      if (numCell) numCell.textContent = idx;
+    }
+  });
+  var countEl = document.getElementById('ovPropModalCount');
+  if (countEl) countEl.textContent = '(' + visCount + ')';
+  var totalEl = document.getElementById('ovPropModalTotalUnits');
+  if (totalEl) totalEl.textContent = _numFmt(visUnits);
+}
+
+function setSsMode(mode) {
+  _ssMode = mode;
+  // Toggle button active state
+  document.querySelectorAll('#ssToggle .ss-toggle-btn').forEach(function(btn) {
+    btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+  });
+
+  if (mode === 'same' && _ssData && _ssData.total_properties !== undefined) {
+    var ss = _ssData;
+    // KPI cards
+    var el;
+    el = document.getElementById('kpiTotalUnits');     if (el) el.textContent = _numFmt(ss.total_units);
+    el = document.getElementById('kpiCommunities');    if (el) el.textContent = _numFmt(ss.total_properties);
+    el = document.getElementById('kpiOccupancy');      if (el) el.textContent = ss.avg_occupancy + '%';
+    el = document.getElementById('kpiRevenue');         if (el) el.textContent = '$' + ss.total_revenue_m + 'M';
+    el = document.getElementById('kpiTotalUnitsLabel'); if (el) el.textContent = 'Same Store';
+    el = document.getElementById('ssUnitCount');        if (el) el.textContent = _numFmt(ss.total_units);
+    el = document.getElementById('ssPropertyCount');    if (el) el.textContent = _numFmt(ss.total_properties);
+    el = document.getElementById('ssAsOfDate');         if (el && ss.as_of_date) el.textContent = 'As of ' + ss.as_of_date;
+    // Health cards
+    el = document.getElementById('hcRenewal');     if (el) el.textContent = ss.avg_renewal_conversion + '%';
+    el = document.getElementById('hcExposure');    if (el) el.textContent = ss.avg_exposure.toFixed(2) + '%';
+    el = document.getElementById('hcDelinquency'); if (el) el.textContent = ss.avg_delinquency + '%';
+    el = document.getElementById('hcService');     if (el) el.textContent = _numFmt(ss.total_service);
+    el = document.getElementById('hcTurnTime');    if (el) el.innerHTML = ss.avg_turn + '<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:\'DM Sans\',sans-serif;"> days</span>';
+    // Charts
+    if (_chartRev && ss.revenue_trend) {
+      _chartRev.data.labels = ss.revenue_trend.labels;
+      _chartRev.data.datasets[0].data = ss.revenue_trend.data;
+      _chartRev.update();
+    }
+    if (_chartOcc && ss.occupancy_trend) {
+      _chartOcc.data.labels = ss.occupancy_trend.labels;
+      _chartOcc.data.datasets[0].data = ss.occupancy_trend.data;
+      _chartOcc.update();
+    }
+    // Excluded list in tooltip
+    var infoEl = document.getElementById('ssExcludedInfo');
+    if (infoEl && ss.excluded && ss.excluded.length) {
+      var html = '<div style="margin-top:8px;font-size:11px;color:#94A3B8;">' +
+        '<strong style="color:#E2E8F0;">' + ss.excluded.length + ' excluded:</strong><ul class="ss-excluded-list">';
+      ss.excluded.forEach(function(p) {
+        html += '<li>' + p.name + ' (#' + p.number + ')' + (p.reason ? ' — <span class="ss-reason">' + p.reason + '</span>' : '') + '</li>';
+      });
+      html += '</ul></div>';
+      infoEl.innerHTML = html;
+    } else if (infoEl) {
+      infoEl.innerHTML = '<div style="margin-top:8px;font-size:11px;color:#94A3B8;">No properties excluded — all are same store.</div>';
+    }
+    // Filter property list modal
+    _filterPropModal(ss.excluded || []);
+    // Show notification banner
+    _showSsBanner(ss.excluded || []);
+  } else {
+    // Restore "All" values
+    var el;
+    el = document.getElementById('kpiTotalUnits');     if (el) el.textContent = _allKpis.total_units;
+    el = document.getElementById('kpiCommunities');    if (el) el.textContent = _allKpis.total_properties;
+    el = document.getElementById('kpiOccupancy');      if (el) el.textContent = _allKpis.avg_occupancy;
+    el = document.getElementById('kpiRevenue');         if (el) el.textContent = _allKpis.total_revenue_m;
+    el = document.getElementById('kpiTotalUnitsLabel'); if (el) el.textContent = 'Active Portfolio';
+    el = document.getElementById('ssUnitCount');        if (el) el.textContent = _allKpis.total_units;
+    el = document.getElementById('ssPropertyCount');    if (el) el.textContent = _allKpis.total_properties;
+    el = document.getElementById('ssAsOfDate');         if (el) el.textContent = 'As of {{ snapshot_date_display }}';
+    el = document.getElementById('hcRenewal');     if (el) el.textContent = _allKpis.avg_renewal_conversion;
+    el = document.getElementById('hcExposure');    if (el) el.textContent = _allKpis.avg_exposure;
+    el = document.getElementById('hcDelinquency'); if (el) el.textContent = _allKpis.avg_delinquency;
+    el = document.getElementById('hcService');     if (el) el.textContent = _allKpis.total_service;
+    el = document.getElementById('hcTurnTime');    if (el) el.innerHTML = _allKpis.avg_turn + '<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:\'DM Sans\',sans-serif;"> days</span>';
+    // Restore property list modal & hide banner
+    _filterPropModal([]);
+    _hideSsBanner();
+    // Restore charts
+    if (_chartRev) {
+      _chartRev.data.labels = revTrend.labels;
+      _chartRev.data.datasets[0].data = revTrend.data;
+      _chartRev.update();
+    }
+    if (_chartOcc) {
+      _chartOcc.data.labels = occTrend.labels;
+      _chartOcc.data.datasets[0].data = occTrend.data;
+      _chartOcc.update();
+    }
+  }
+}
 
 // ── Chart defaults ──
 Chart.defaults.color = '#6D6A63';
 Chart.defaults.font.family = "'DM Sans', sans-serif";
 
 // ── Revenue chart ──
-new Chart(document.getElementById('chartRevenue'), {
+_chartRev = new Chart(document.getElementById('chartRevenue'), {
   type: 'line',
   data: {
     labels: revTrend.labels,
@@ -752,7 +1070,7 @@ new Chart(document.getElementById('chartRevenue'), {
 });
 
 // ── Occupancy trend chart ──
-new Chart(document.getElementById('chartOccupancy'), {
+_chartOcc = new Chart(document.getElementById('chartOccupancy'), {
   type: 'line',
   data: {
     labels: occTrend.labels,
