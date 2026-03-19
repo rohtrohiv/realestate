@@ -23342,16 +23342,16 @@ def _scan_monday_reports():
 
     # ── RealPage Monday Reports (mtime >= last Monday) ──
     rp_dir = BASE + ('/Yardi/RealPage_Monday_Reports' if _sys.platform != 'win32' else r'\Yardi\RealPage_Monday_Reports')
-    for fname in ['T00000026.csv', 'T00000031.csv',
-                  'T00000035.csv', 'T00000036.csv', 'T00000074.csv']:
+    for fname in ['T000000026.csv', 'T000000031.csv',
+                  'T000000035.csv', 'T000000036.csv', 'T000000074.csv']:
         st, mt = _check_mtime(os.path.join(rp_dir, fname), last_monday)
         files.append({'fname': fname, 'directory': rp_dir,
                       'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
                       'status': st, 'mtime_str': mt})
 
-    rp_sub = rp_dir + ('/T00000061' if _sys.platform != 'win32' else r'\T00000061')
-    st, mt = _check_mtime(os.path.join(rp_sub, 'T00000061.xls'), last_monday)
-    files.append({'fname': 'T00000061.xls', 'directory': rp_sub,
+    rp_sub = rp_dir + ('/T000000061' if _sys.platform != 'win32' else r'\T000000061')
+    st, mt = _check_mtime(os.path.join(rp_sub, 'T000000061.xls'), last_monday)
+    files.append({'fname': 'T000000061.xls', 'directory': rp_sub,
                   'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
                   'status': st, 'mtime_str': mt})
 
@@ -23402,7 +23402,7 @@ def _scan_monday_reports():
                   'status': st, 'mtime_str': mt})
 
     # ── Monday files ──
-    knock_dir = BASE + '/PowerBIReportFile/RawReports'
+    knock_dir = BASE + '/Reports/PowerBIReportsFile/RawReports'
     st, mt = _check_mtime(os.path.join(knock_dir, 'KnockEngagementReport.csv'), last_monday)
     files.append({'fname': 'KnockEngagementReport.csv', 'directory': knock_dir,
                   'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
