@@ -2,7 +2,8 @@
 {% load humanize %}
 {% block drillthrough_title %}Unit Availability{% endblock %}
 {% block drill_page_title %}Unit Availability{% endblock %}
-{% block drill_subtitle %}{% if metrics.available_as_of %}As of {{ metrics.available_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_subtitle_row %}{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.available_as_of_month %}{{ metrics.available_as_of_month }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
 {% block extra_drillthrough_styles %}
 /* 3-column layout for this page */

@@ -5221,11 +5221,14 @@ def _fetch_occupancy_summary(filter_clauses, filter_params, columns):
 			else:
 				date_obj = latest_date
 			summary['available_as_of'] = date_obj.strftime('%m/%d/%Y')
+			summary['available_as_of_month'] = date_obj.strftime('%b-%Y')
 		except Exception:
 			summary['available_as_of'] = str(latest_date)
+			summary['available_as_of_month'] = str(latest_date)
 	else:
 		# Default to today's date
 		summary['available_as_of'] = datetime.now().strftime('%m/%d/%Y')
+		summary['available_as_of_month'] = datetime.now().strftime('%b-%Y')
 	
 	return summary
 
@@ -13941,13 +13944,12 @@ def dashboard(request):
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
 	# If the user didn't supply any period-related parameters, default to the
-	# PREVIOUS month (server-side) to ensure complete data is shown.
-	# Current month data may be incomplete since it's still being collected.
+	# CURRENT month (server-side) so users always see the latest data.
 	period_params = ['period_mode', 'period_year', 'period_quarter', 'period_month', 'period']
 	has_period_param = any([p in request.GET and request.GET.get(p) for p in period_params])
 	if not has_period_param:
 		# Inspect available periods via the DashboardPageService so the server picks
-		# the PREVIOUS month relative to current date.
+		# the CURRENT month relative to current date.
 		svc_probe = DashboardPageService(
 			{},
 			allowed_property_numbers=allowed_property_numbers,
@@ -13956,31 +13958,23 @@ def dashboard(request):
 		svc_periods = svc_probe.get_context().get('periods') or {}
 		# periods structure: { '2025': { 'months': [...], 'quarters': {...} }, ... }
 		if svc_periods:
-			# Calculate previous month (not latest month)
+			# Default to current month
 			try:
 				today = datetime.now()
 				current_month = today.month
 				current_year = today.year
-				
-				# Calculate previous month
-				if current_month == 1:
-					prev_month = 12
-					prev_year = current_year - 1
-				else:
-					prev_month = current_month - 1
-					prev_year = current_year
-				
-				prev_month_name = datetime.strptime(f"{prev_month:02d}", "%m").strftime("%b")
-				prev_year_str = str(prev_year)
-				
-				# Check if previous month exists in our data
-				if prev_year_str in svc_periods:
-					year_data = svc_periods[prev_year_str]
-					if prev_month_name in year_data.get('months', []):
-						# Previous month found in data
-						params = {'period_mode': 'month', 'period_month': f"{prev_month_name}-{prev_year_str}"}
+
+				cur_month_name = datetime.strptime(f"{current_month:02d}", "%m").strftime("%b")
+				cur_year_str = str(current_year)
+
+				# Check if current month exists in our data
+				if cur_year_str in svc_periods:
+					year_data = svc_periods[cur_year_str]
+					if cur_month_name in year_data.get('months', []):
+						# Current month found in data
+						params = {'period_mode': 'month', 'period_month': f"{cur_month_name}-{cur_year_str}"}
 					else:
-						# Previous month not in data, fall back to latest available
+						# Current month not in data, fall back to latest available
 						latest_year = next(iter(sorted(svc_periods.keys(), reverse=True)))
 						quarters = svc_periods.get(latest_year, {}).get('quarters', {})
 						if quarters:
@@ -14000,7 +13994,7 @@ def dashboard(request):
 							else:
 								params = {'period_mode': 'year', 'period_year': 'all'}
 				else:
-					# Previous year not in data, fall back to latest available
+					# Current year not in data, fall back to latest available
 					latest_year = next(iter(sorted(svc_periods.keys(), reverse=True)))
 					quarters = svc_periods.get(latest_year, {}).get('quarters', {})
 					if quarters:
@@ -14126,6 +14120,10 @@ def dashboard(request):
 					finance_kpi_display['executed_rent_prior'] = f'${float(_er_prior_avg):,.0f}'
 					_er_delta = float(_er_curr_avg) - float(_er_prior_avg)
 					finance_kpi_display['executed_rent_delta'] = (f'+${_er_delta:,.0f}' if _er_delta >= 0 else f'-${abs(_er_delta):,.0f}')
+					# Fallback: compute YoY % from snapshot effective_rent when scorecard has no data
+					if finance_kpi_display.get('executed_rent_yoy') in (None, '--', ''):
+						_er_yoy_pct = ((_er_delta) / float(_er_prior_avg)) * 100
+						finance_kpi_display['executed_rent_yoy'] = f'{_er_yoy_pct:+.2f}%'
 	except Exception as _fkpi_exc:
 		print(f'[FIN_KPI_ENRICH] failed: {_fkpi_exc}')
 
@@ -15368,6 +15366,13 @@ def dashboard(request):
 		'properties': svc_ctx.get('properties_page'),
 		'kpi': svc_ctx.get('kpi'),
 		'finance_kpi': finance_kpi_display,
+		'is_developer': bool(_get_user_group_slugs(request) & {'spdeveloper', 'spcorporate'}),
+		'excluded_livcor_json': json.dumps(sorted(
+			OlympusLeaseTrendAnalysis.objects.filter(
+				investor__iexact='Livcor',
+				snapshotdate=OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+			).values_list('property_name', flat=True).distinct()
+		)),
 		'sso_claims': sso_claims,
 		'sso_profile': sso_profile,
 		'sso_groups': sso_groups,
@@ -15415,13 +15420,27 @@ def dashboard(request):
 
 	# Build drill-through URL that preserves compatible filters from the main dashboard.
 	drill_filter_keys = {field['key'] for field in TOTAL_UNIT_FILTER_FIELDS}
+	# Also pass period params so drill-through pages maintain the same time context
+	drill_filter_keys.update({'period_mode', 'period_year', 'period_quarter', 'period_month', 'period'})
 	drill_pairs = []
+	drill_keys_seen = set()
 	if hasattr(request.GET, 'lists'):
 		for key, values in request.GET.lists():
 			if key in drill_filter_keys:
 				for val in values:
 					if val:
 						drill_pairs.append((key, val))
+						drill_keys_seen.add(key)
+	# If period was defaulted (not in URL), add the resolved period params
+	period_keys = {'period_mode', 'period_year', 'period_quarter', 'period_month'}
+	_drill_period = {}
+	if not drill_keys_seen.intersection(period_keys) and isinstance(params, dict):
+		for pk in period_keys:
+			pv = params.get(pk)
+			if pv:
+				drill_pairs.append((pk, pv))
+				_drill_period[pk] = pv
+	context['drill_period_json'] = json.dumps(_drill_period)
 	return_target = request.get_full_path()
 	if return_target:
 		drill_pairs.append(('return_url', return_target))

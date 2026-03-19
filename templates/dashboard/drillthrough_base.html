@@ -5,7 +5,7 @@
 <style>
 /* ── Root ── */
 .drill-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; }
-.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:8px; }
+.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:12px; }
 
 /* ── Floating Filter Toggle ── */
 .filter-toggle-floating {
@@ -171,7 +171,7 @@
 /* ── Page Header ── */
 .drill-header {
   background:#fff; border-bottom:1px solid var(--bdr);
-  padding:10px 16px; margin:-8px -16px 24px;
+  padding:10px 16px; margin:0 -16px 24px;
   display:flex; align-items:center; justify-content:space-between;
   position:sticky; top:0; z-index:50;
 }
@@ -522,8 +522,9 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
         <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
         {% block drill_subtitle_row %}{% endblock %}
       </div>
-      <div class="drill-nav">
-        <a href="{{ dashboard_return_url }}" class="drill-nav-link back">
+      <div class="drill-nav" style="display:flex;align-items:center;gap:16px;">
+        {% block drill_header_right %}{% endblock %}
+        <a href="{{ dashboard_return_url }}" class="drill-nav-link back" style="background:#fff;border:1px solid #D1D5DB;border-radius:8px;padding:6px 12px;font-size:13px;color:#273B56;text-decoration:none;display:flex;align-items:center;gap:6px;white-space:nowrap;">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
           Back to Dashboard
         </a>

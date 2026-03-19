@@ -907,7 +907,7 @@ a.card.kpi:hover, div.card.kpi:hover {
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="filter-btn-label">Filters</span>
     </button>
-    {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs or 'spcorporate' in request.user_group_slugs %}
+    {% if user.username == 'theresa.morgan@olympusproperty.com' or user.is_superuser %}
     <a id="pageHealthLink" href="/overview-verification/?period_month={{ selected_month|urlencode }}" target="_blank" class="filter-toggle-floating" style="left:140px;padding:11px 14px;gap:6px;background:rgba(20,30,50,.92);border-color:rgba(89,230,246,.3);text-decoration:none;font-size:12px;color:#59E6F6;" title="Verify dashboard KPIs against source files">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
         Page Health
@@ -1260,6 +1260,172 @@ a.card.kpi:hover, div.card.kpi:hover {
           {% include 'dashboard/partials/_kpi_cards.html' %}
         </div>
         <div style="height:24px;"></div>
+
+        {% if is_developer %}
+        <!-- ══ Service Card Modal (developer only) ══ -->
+        <div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+          <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+              <div>
+                <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
+                <h3 id="scTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+              </div>
+              <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+            </div>
+            <div id="scBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+          </div>
+        </div>
+        <script>
+        var KPI_SERVICE_CARDS = {
+          occupancy: {
+            title: 'Occupancy',
+            formula: '(Occupied Units / Total Units) × 100',
+            tables: ['web_ai.olympus_lease_trend_analysis'],
+            fields: ['snapshotdate', 'total_units', 'occupied_units', 'percentage_occupacy'],
+            filters: ['Excludes LivCor (investor)', 'Filters: percentage_occupacy > 0 for avg', 'Manual overrides: #139 Coronado (384 units)'],
+            yoy: 'Compares selected period snapshot vs same date prior year from olympus_lease_trend_analysis',
+            exclusion_notes: ['Properties with 0% occupancy excluded from average calculation', 'Manual override: #139 Coronado on Briarwood (384 units) added when not in snapshot'],
+            notes: '<strong>Current month:</strong> Uses latest available snapshot_date (today or most recent).<br><strong>Prior month:</strong> Uses the last snapshot_date within that month (e.g. Apr-2025 → snapshot from 2025-04-30).<br>Snapshot data is daily from RealPage. Employee units count as occupied.'
+          },
+          exposure: {
+            title: 'Exposure (8 Weeks)',
+            formula: 'AVG(exposure) × 100  — exposure is stored as decimal fraction (0.089 = 8.9%)',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['exposure', 'enddateofmonth', 'property_number'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month end-date'],
+            yoy: 'Compares selected month vs same month prior year (e.g. Apr-2025 vs Apr-2024)',
+            notes: 'Represents % of units projected vacant and unleased within 8 weeks. Lower is better.<br><strong>Prior month:</strong> Uses enddateofmonth matching the selected period (e.g. 2025-04-30).'
+          },
+          renewal_conversion: {
+            title: 'Renewal Conversion',
+            formula: '(renewed / expirations) × 100  OR  renewel_conversion × 100',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
+            yoy: 'Compares selected month vs same month prior year',
+            notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          trade_out: {
+            title: 'Trade Out Analysis',
+            formula: 'AVG(new_lease_rent - prior_lease_rent) across all new leases',
+            tables: ['web_ai.olympus_lease_trend_analysis'],
+            fields: ['effective_rent (current)', 'effective_rent (prior year)'],
+            filters: ['Excludes LivCor', 'Only properties with positive trade-out data'],
+            yoy: 'N/A — shows current period trade-out amount',
+            notes: 'Shows average dollar difference between new lease rent and prior lease rent. Positive = rent increase on turnover.'
+          },
+          service_requests: {
+            title: 'Service Requests',
+            formula: 'SUM(service_request) across all properties',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['service_request', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
+            yoy: 'Compares selected month total vs same month prior year',
+            notes: 'Total open work orders (maintenance requests) across portfolio.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          avg_turn_time: {
+            title: 'Avg Turn Time',
+            formula: 'AVG(average_turn_time) across all properties',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['average_turn_time', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
+            yoy: 'Compares selected month vs same month prior year',
+            notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          delinquency: {
+            title: 'Delinquency',
+            formula: 'AVG(delinquency) × 100  — stored as decimal (0.032 = 3.2%)',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['delinquency', 'd0_30', 'd30_60', 'd60_90', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'delinquency >= 0 AND delinquency <= 1 (outlier filter)', 'Falls back to prior month if current month data is incomplete'],
+            yoy: 'Compares selected month vs same month prior year',
+            exclusion_notes: ['Properties with delinquency &lt; 0 or &gt; 1 (100%) are excluded as outliers'],
+            notes: 'Percentage of rent past due. Extreme negative outliers filtered. Dollar amounts from d0_30 + d30_60 + d60_90.<br><strong>Current month:</strong> If data incomplete, falls back to last complete month and shows warning.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          executed_rent_yoy: {
+            title: 'Executed Rent YoY',
+            formula: '((Current Avg Effective Rent − Prior Year Avg Effective Rent) / Prior Year Avg Effective Rent) × 100',
+            tables: ['web_ai.finance_scorecard (primary)', 'web_ai.olympus_lease_trend_analysis (fallback)'],
+            fields: ['executed_rent_yoy (scorecard)', 'effective_rent (trend analysis)', 'snapshotdate', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Primary: finance scorecard filtered by period month_end_date', 'Fallback: snapshot effective_rent when scorecard returns NULL'],
+            yoy: 'Primary: scorecard executed_rent_yoy column filtered by month_end_date.<br>Fallback: AVG(effective_rent) on selected period snapshot vs AVG(effective_rent) on same date prior year.',
+            notes: '<strong>Current month:</strong> Scorecard usually has no data (month not closed). Fallback computes from latest daily snapshot effective_rent vs same date last year.<br><strong>Prior month:</strong> Scorecard should have data if month is closed. If not, same fallback applies using the last snapshot of that month.<br>Sub-line ($X,XXX avg rent · ±$XX vs PY) always uses snapshot effective_rent data.'
+          },
+          in_place_rent_per_sqft: {
+            title: 'In-Place Rent / Sq.Ft.',
+            formula: 'AVG(in_place_rent_per_sqft) OR AVG(avg_amount_per_sqft) from property portfolio',
+            tables: ['web_ai.finance_scorecard', 'DashboardPageService properties_list'],
+            fields: ['in_place_rent_per_sqft', 'avg_amount_per_sqft'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date'],
+            yoy: 'N/A',
+            notes: 'Average monthly rent per square foot across all occupied units.<br><strong>Prior month:</strong> Uses finance scorecard data for that month if available, otherwise portfolio avg from properties_list.'
+          },
+          yoy_change_operating_revenue: {
+            title: 'YoY Operating Revenue',
+            formula: 'AVG(yoy_operating_revenue) from finance scorecard',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['yoy_operating_revenue', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date matches selected month'],
+            yoy: 'Value IS the YoY comparison — scorecard pre-computes it',
+            notes: 'Year-over-year change in total operating revenue.<br><strong>Current month:</strong> Shows "—" if month not yet closed in finance scorecard.<br><strong>Prior month:</strong> Should have data if that month has been closed financially.'
+          },
+          yoy_change_expense: {
+            title: 'YoY Expense',
+            formula: 'AVG(yoy_operating_expense) from finance scorecard',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['yoy_operating_expense', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date matches selected month'],
+            yoy: 'Value IS the YoY comparison — scorecard pre-computes it',
+            notes: 'Year-over-year change in total operating expenses.<br><strong>Current month:</strong> Shows "—" if month not yet closed in finance scorecard.<br><strong>Prior month:</strong> Should have data if that month has been closed financially.'
+          },
+          noi_percent_revenue: {
+            title: 'NOI as % of Revenue',
+            formula: '(Net Operating Income / Total Revenue) × 100',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['noi_percent_revenue', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Shows N/A for current month (incomplete data)'],
+            yoy: 'N/A',
+            notes: 'Net Operating Income as a percentage of total revenue.<br><strong>Current month:</strong> Shows N/A since financial data is incomplete until month-end close.<br><strong>Prior month:</strong> Shows calculated value from finance scorecard if month is closed.'
+          }
+        };
+
+        // Exclusions data from server
+        var SC_EXCLUSIONS = {
+          livcor: {{ excluded_livcor_json|default:"[]"|safe }},
+          period: '{{ selected_period|default:""|escapejs }}',
+          total_props_before_filter: {{ total_props_before_filter|default:"0" }},
+          total_props_after_filter: {{ kpi.total_properties|default:"0" }},
+        };
+
+        function openServiceCard(kpiKey) {
+          var sc = KPI_SERVICE_CARDS[kpiKey];
+          if (!sc) return;
+          document.getElementById('scTitle').textContent = sc.title;
+          var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + sc.filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+          // Exclusions section
+          var exHtml = '<div style="margin-bottom:8px;"><strong style="color:#D44040;">LivCor properties excluded:</strong> ' + (SC_EXCLUSIONS.livcor.length || 0) + ' properties</div>';
+          if (SC_EXCLUSIONS.livcor.length > 0) {
+            exHtml += '<details style="margin-bottom:8px;"><summary style="cursor:pointer;color:#6B7280;font-size:12px;">Show excluded LivCor properties (' + SC_EXCLUSIONS.livcor.length + ')</summary>';
+            exHtml += '<div style="max-height:150px;overflow-y:auto;margin-top:6px;font-size:11px;color:#6B7280;columns:2;column-gap:16px;">';
+            SC_EXCLUSIONS.livcor.forEach(function(p){ exHtml += '<div style="break-inside:avoid;padding:1px 0;">' + p + '</div>'; });
+            exHtml += '</div></details>';
+          }
+          if (sc.exclusion_notes) {
+            sc.exclusion_notes.forEach(function(n){ exHtml += '<div style="margin-top:4px;">' + n + '</div>'; });
+          }
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Exclusions</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + exHtml + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + sc.notes + '</td></tr>';
+          html += '</table>';
+          document.getElementById('scBody').innerHTML = html;
+          document.getElementById('serviceCardModal').style.display = 'flex';
+        }
+        </script>
+        {% endif %}
 
         <!-- Modal for Total Units List -->
     <div id="units-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
@@ -2270,18 +2436,28 @@ a.card.kpi:hover, div.card.kpi:hover {
         'period_mode', 'period_year', 'period_quarter', 'period_month', 'period'
     ];
 
+    // Server-resolved period params (handles defaulted period not in URL)
+    var SERVER_PERIOD = {{ drill_period_json|default:"{}"|safe }};
+
     function getDashboardFilterParams(){
         var cur = new URLSearchParams(window.location.search);
         var out = new URLSearchParams();
         FILTER_KEYS.forEach(function(key){
             cur.getAll(key).forEach(function(v){ if(v) out.append(key, v); });
         });
+        // If no period params from URL, use server-resolved defaults
+        var hasPeriod = out.has('period_mode') || out.has('period_month') || out.has('period_year');
+        if(!hasPeriod && SERVER_PERIOD){
+            Object.keys(SERVER_PERIOD).forEach(function(k){
+                if(SERVER_PERIOD[k]) out.append(k, SERVER_PERIOD[k]);
+            });
+        }
         return out;
     }
 
     function updateDrillLinks(){
         var filterParams = getDashboardFilterParams();
-        if(!filterParams.toString()) return;  // no active filters — leave links as-is
+        if(!filterParams.toString()) return;  // no active filters or period — leave links as-is
 
         // Build return_url so the drill-through "Back" button restores the filtered dashboard
         var returnUrl = window.location.pathname + window.location.search;

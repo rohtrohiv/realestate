@@ -1,4 +1,16 @@
 {% load humanize %}
+{% if is_developer %}
+<style>
+.kpi-gear-btn {
+  position:absolute; bottom:28px; right:6px;
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s; z-index:10;
+}
+.card.kpi:hover .kpi-gear-btn, .card.kpi-financial:hover .kpi-gear-btn,
+div.card:hover .kpi-gear-btn { opacity:1; }
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+</style>
+{% endif %}
 <div class="sidebar">
 
   <!-- ══ OPERATIONAL KPIs ══ -->
@@ -252,3 +264,38 @@
   </div>
 
 </div>
+
+{% if is_developer %}
+<script>
+// Inject gear (service card) buttons into all KPI cards for developers
+document.addEventListener('DOMContentLoaded', function(){
+  console.log('[ServiceCard] DOM ready, injecting gear buttons...');
+  var cardMap = {
+    'occupancy-card': 'occupancy',
+    'exposure-card': 'exposure',
+    'renewal-conversion-card': 'renewal_conversion',
+    'trade-out-card': 'trade_out',
+    'service-requests-card': 'service_requests',
+    'avg-turn-time-card': 'avg_turn_time',
+    'delinquency-card': 'delinquency',
+    'executed-rent-yoy-card': 'executed_rent_yoy',
+    'in-place-rent-card': 'in_place_rent_per_sqft',
+    'operating-revenue-yoy-card': 'yoy_change_operating_revenue',
+    'yoy-expense-card': 'yoy_change_expense',
+    'noi-card': 'noi_percent_revenue'
+  };
+  var gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+  Object.keys(cardMap).forEach(function(cardId){
+    var card = document.getElementById(cardId);
+    if (!card) { console.log('[ServiceCard] Card not found:', cardId); return; }
+    card.style.position = 'relative';
+    var btn = document.createElement('button');
+    btn.className = 'kpi-gear-btn';
+    btn.title = 'Service Card';
+    btn.innerHTML = gearSvg;
+    btn.onclick = function(e){ e.preventDefault(); e.stopPropagation(); openServiceCard(cardMap[cardId]); };
+    card.appendChild(btn);
+  });
+})();
+</script>
+{% endif %}
