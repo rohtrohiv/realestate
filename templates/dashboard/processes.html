@@ -524,6 +524,113 @@
     </div><!-- /proc-body -->
   </div><!-- /sec-shoutouts -->
 
+  <!-- ══════════════════════════════════════
+       MONDAY REPORTS
+  ══════════════════════════════════════ -->
+  <div class="proc-section open" id="sec-monday-reports">
+    <div class="proc-header" onclick="toggleSection('monday-reports')">
+      <div style="display:flex;align-items:center;">
+        <span class="proc-title">Monday Reports</span>
+        <span id="monday-reports-due" style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:8px;letter-spacing:.03em;"></span>
+        <span class="proc-badge {% if mr_missing_files > 0 %}badge-err{% elif mr_outdated_files > 0 %}badge-warn{% else %}badge-ok{% endif %}" id="badge-monday-reports">{% if mr_missing_files > 0 %}{{ mr_missing_files }} Missing{% elif mr_outdated_files > 0 %}{{ mr_outdated_files }} Outdated{% else %}All Good{% endif %}</span>
+        <span class="proc-ts" id="ts-monday-reports"></span>
+      </div>
+      <div class="proc-actions">
+        <button class="proc-run-btn" onclick="event.stopPropagation();runMondayProc()" id="btn-monday-reports">Run</button>
+        <span class="proc-chevron">&#9660;</span>
+      </div>
+    </div>
+
+    <div class="proc-body" id="body-monday-reports">
+
+      <!-- Files sub-accordion -->
+      <div class="sub-section open" id="sub-mr-files">
+        <div class="sub-header" onclick="toggleSub('mr-files')">
+          <span class="sub-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            Files
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- KPI summary cards -->
+          <div class="kpi-summary" id="summary-monday-reports">
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Expected</div>
+              <div class="kpi-stat-val" id="mr-stat-total">{{ mr_total_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Present</div>
+              <div class="kpi-stat-val" id="mr-stat-present" style="color:#6ee7b7">{{ mr_present_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Missing</div>
+              <div class="kpi-stat-val" id="mr-stat-missing" style="{% if mr_missing_files > 0 %}color:#fca5a5{% endif %}">{{ mr_missing_files }}</div>
+            </div>
+            <div class="kpi-stat">
+              <div class="kpi-stat-label">Outdated</div>
+              <div class="kpi-stat-val" id="mr-stat-outdated" style="{% if mr_outdated_files > 0 %}color:#fbbf24{% endif %}">{{ mr_outdated_files }}</div>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="proc-legend">
+            <div class="legend-item"><span class="sdot sdot-green"></span> Present &amp; Up to date</div>
+            <div class="legend-item"><span class="sdot sdot-amber"></span> Present but Outdated</div>
+            <div class="legend-item"><span class="sdot sdot-red"></span>   File Missing</div>
+          </div>
+
+          <!-- File status table -->
+          <div class="prop-table-wrap" id="table-wrap-mr">
+            <table class="prop-table" id="mrTable">
+              <colgroup>
+                <col style="min-width:220px;">
+                <col style="min-width:240px;">
+                <col style="min-width:180px;">
+                <col style="width:120px;">
+                <col style="width:80px;">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Directory</th>
+                  <th>Expected</th>
+                  <th>Last Modified</th>
+                  <th class="col-status">Status</th>
+                </tr>
+              </thead>
+              <tbody id="mrTbody">
+                {% for f in mr_files %}
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">{{ f.fname }}</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">{{ f.directory }}</td>
+                  <td style="font-size:11.5px;color:var(--t2);">{{ f.expected }}</td>
+                  <td style="font-size:11.5px;color:var(--t3);">{{ f.mtime_str }}</td>
+                  <td class="col-status">
+                    <div class="has-tip">
+                      {% if f.status == 'updated' %}
+                        <span class="sdot sdot-green"></span><span class="tip">Present — matches expected date</span>
+                      {% elif f.status == 'old' %}
+                        <span class="sdot sdot-amber"></span><span class="tip">Present but outdated — last modified {{ f.mtime_str }}</span>
+                      {% else %}
+                        <span class="sdot sdot-red"></span><span class="tip">File not found</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-mr-files -->
+
+    </div><!-- /proc-body -->
+  </div><!-- /sec-monday-reports -->
+
   <!-- Additional process sections go here -->
 
 </div><!-- /proc-wrap -->
@@ -535,6 +642,7 @@
 var PROC_CONFIG = {
   'shoutouts': { url: '{% url "processes_shoutouts_scan" %}' }
 };
+var MR_SCAN_URL = '{% url "processes_monday_scan" %}';
 var RT_SCAN_URL = '{% url "processes_renewal_scan" %}';
 var CR_SCAN_URL = '{% url "processes_cleaned_scan" %}';
 var BS_SCAN_URL = '{% url "processes_boxscore_scan" %}';
@@ -823,6 +931,101 @@ function filterProps(query) {
   var label = document.getElementById('propCount');
   if (label) label.textContent = visible + ' propert' + (visible === 1 ? 'y' : 'ies');
 }
+
+/* ── Monday Reports: run + render ── */
+function runMondayProc() {
+  var btn   = document.getElementById('btn-monday-reports');
+  var badge = document.getElementById('badge-monday-reports');
+  var tsEl  = document.getElementById('ts-monday-reports');
+  btn.disabled    = true;
+  btn.textContent = 'Running…';
+  badge.className   = 'proc-badge badge-idle';
+  badge.textContent = 'Running…';
+  tsEl.textContent  = '';
+  document.getElementById('sec-monday-reports').classList.add('open');
+
+  fetch(MR_SCAN_URL)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      renderMondayResult(data);
+      var now = new Date();
+      tsEl.textContent = 'Last run ' + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    })
+    .catch(function(e) {
+      badge.className   = 'proc-badge badge-err';
+      badge.textContent = 'Error';
+      tsEl.textContent  = e.message;
+    })
+    .finally(function() {
+      btn.disabled    = false;
+      btn.textContent = 'Run';
+    });
+}
+
+function renderMondayResult(data) {
+  var DOTS = {
+    updated: '<span class="sdot sdot-green"></span>',
+    old:     '<span class="sdot sdot-amber"></span>',
+    missing: '<span class="sdot sdot-red"></span>'
+  };
+  var badge = document.getElementById('badge-monday-reports');
+  if (data.missing_files > 0) {
+    badge.className   = 'proc-badge badge-err';
+    badge.textContent = data.missing_files + ' Missing';
+  } else if (data.outdated_files > 0) {
+    badge.className   = 'proc-badge badge-warn';
+    badge.textContent = data.outdated_files + ' Outdated';
+  } else {
+    badge.className   = 'proc-badge badge-ok';
+    badge.textContent = 'All Good';
+  }
+  document.getElementById('mr-stat-total').textContent   = data.total_files;
+  document.getElementById('mr-stat-present').textContent = data.present_files;
+  var mEl = document.getElementById('mr-stat-missing');
+  mEl.textContent = data.missing_files;
+  mEl.style.color = data.missing_files  > 0 ? '#fca5a5' : '';
+  var oEl = document.getElementById('mr-stat-outdated');
+  oEl.textContent = data.outdated_files;
+  oEl.style.color = data.outdated_files > 0 ? '#fbbf24' : '';
+
+  var html = '';
+  data.files.forEach(function(f) {
+    var dot = DOTS[f.status] || DOTS.missing;
+    var tip = f.status === 'updated' ? 'Present — matches expected date'
+            : f.status === 'old'    ? 'Present but outdated — last modified ' + f.mtime_str
+            :                         'File not found';
+    html += '<tr>'
+          + '<td style="font-family:monospace;font-size:11.5px;color:var(--t1);">' + f.fname + '</td>'
+          + '<td style="font-size:11px;color:var(--t3);word-break:break-all;">' + f.directory + '</td>'
+          + '<td style="font-size:11.5px;color:var(--t2);">' + f.expected + '</td>'
+          + '<td style="font-size:11.5px;color:var(--t3);">' + f.mtime_str + '</td>'
+          + '<td class="col-status"><div class="has-tip">' + dot + '<span class="tip">' + tip + '</span></div></td>'
+          + '</tr>';
+  });
+  document.getElementById('mrTbody').innerHTML = html ||
+    '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--t3)">No files found.</td></tr>';
+}
+
+/* ── Monday Reports due-date pill ── */
+(function() {
+  var el = document.getElementById('monday-reports-due');
+  if (!el) return;
+  var now  = new Date();
+  var day  = now.getDay(); // 0=Sun, 1=Mon
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  if (day === 1) {
+    el.textContent = 'Due Today';
+    el.style.background = '#e53e3e';
+    el.style.color = '#fff';
+  } else {
+    var daysUntilMon = (1 - day + 7) % 7 || 7;
+    var next = new Date(now);
+    next.setDate(now.getDate() + daysUntilMon);
+    el.textContent = 'Next run: Mon ' + MONTHS[next.getMonth()] + ' ' + next.getDate();
+    el.style.background = 'var(--card2, #2a2a2a)';
+    el.style.color = 'var(--t3, #888)';
+  }
+})();
 
 /* ── Shout Outs due-date pill ── */
 (function() {

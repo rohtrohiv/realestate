@@ -22994,6 +22994,8 @@ def processes_page(request):
     ctx['bs_date_in_file']   = bs['date_in_file']
     ctx['bs_expected_range'] = bs['expected_range']
     ctx['source_files']      = _scan_source_files()
+    mr  = _scan_monday_reports()
+    ctx.update(mr)
     return render(request, 'dashboard/processes.html', ctx)
 
 
@@ -23279,6 +23281,149 @@ def processes_renewal_scan_api(request):
         'missing_files':  data['missing_files'],
         'outdated_files': data['outdated_files'],
         'props':          props_json,
+    })
+
+
+# ── Monday Reports scanner ────────────────────────────────────────────────
+def _scan_monday_reports():
+    from datetime import datetime, timedelta, date as _date
+    import re as _re, sys as _sys
+
+    BASE = r'Z:' if _sys.platform == 'win32' else '/media/azure-report-storage'
+
+    today = _date.today()
+    last_monday   = today - timedelta(days=today.weekday())           # Monday=0
+    days_fri      = (today.weekday() - 4) % 7
+    last_friday   = today - timedelta(days=days_fri)
+    days_sat      = (today.weekday() - 5) % 7
+    last_saturday = today - timedelta(days=days_sat)
+
+    def _check_mtime(fpath, ref_date):
+        if not os.path.exists(fpath):
+            return 'missing', '—'
+        try:
+            mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
+            return ('updated' if mtime.date() >= ref_date else 'old'), mtime.strftime('%d %b %Y')
+        except OSError:
+            return 'missing', '—'
+
+    def _check_friday_pattern(directory, exact_fname, pattern_re):
+        exact = os.path.join(directory, exact_fname)
+        if os.path.exists(exact):
+            try:
+                mtime = datetime.fromtimestamp(os.path.getmtime(exact))
+                return 'updated', mtime.strftime('%d %b %Y')
+            except OSError:
+                pass
+        if os.path.isdir(directory):
+            try:
+                if any(pattern_re.search(f) for f in os.listdir(directory)):
+                    return 'old', '—'
+            except OSError:
+                pass
+        return 'missing', '—'
+
+    fri_mddyyyy  = last_friday.strftime('%m.%d.%Y')
+    fri_mmdd     = last_friday.strftime('%m%d')
+    fri_mmddyyyy = last_friday.strftime('%m%d%Y')
+
+    files = []
+
+    # ── RealPage Monday Reports (mtime >= last Monday) ──
+    rp_dir = BASE + ('/Yardi/RealPage_Monday_Reports' if _sys.platform != 'win32' else r'\Yardi\RealPage_Monday_Reports')
+    for fname in ['T00000061.csv', 'T00000026.csv', 'T00000031.csv',
+                  'T00000035.csv', 'T00000036.csv', 'T00000074.csv']:
+        st, mt = _check_mtime(os.path.join(rp_dir, fname), last_monday)
+        files.append({'fname': fname, 'directory': rp_dir,
+                      'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
+                      'status': st, 'mtime_str': mt})
+
+    rp_sub = rp_dir + ('/T00000061' if _sys.platform != 'win32' else r'\T00000061')
+    st, mt = _check_mtime(os.path.join(rp_sub, 'T00000061.xls'), last_monday)
+    files.append({'fname': 'T00000061.xls', 'directory': rp_sub,
+                  'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
+                  'status': st, 'mtime_str': mt})
+
+    # ── Friday-pattern files ──
+    eff_dir = BASE + '/Yardi/Effective Rent Unit/Emails'
+    st, mt = _check_friday_pattern(eff_dir,
+                f'Effective Rent {fri_mddyyyy}.xlsx',
+                _re.compile(r'Effective Rent \d{2}\.\d{2}\.\d{4}\.xlsx', _re.I))
+    files.append({'fname': 'Effective Rent MM.DD.YYYY.xlsx', 'directory': eff_dir,
+                  'expected': f'Effective Rent {fri_mddyyyy}.xlsx',
+                  'status': st, 'mtime_str': mt})
+
+    gpr_email_dir = BASE + '/Yardi/Gross Potential Rent/Emails'
+    st, mt = _check_friday_pattern(gpr_email_dir,
+                f'Gross Potential Rent Report Unit {fri_mddyyyy}.xlsx',
+                _re.compile(r'Gross Potential Rent Report Unit \d{2}\.\d{2}\.\d{4}\.xlsx', _re.I))
+    files.append({'fname': 'Gross Potential Rent Report Unit MM.DD.YYYY.xlsx', 'directory': gpr_email_dir,
+                  'expected': f'Gross Potential Rent Report Unit {fri_mddyyyy}.xlsx',
+                  'status': st, 'mtime_str': mt})
+
+    ws_dir = BASE + '/Yardi/Weekly Status Report'
+    st, mt = _check_friday_pattern(ws_dir,
+                f'weeklystatus {fri_mmdd}.xlsx',
+                _re.compile(r'weeklystatus \d{4}\.xlsx', _re.I))
+    files.append({'fname': 'weeklystatus MMDD.xlsx', 'directory': ws_dir,
+                  'expected': f'weeklystatus {fri_mmdd}.xlsx',
+                  'status': st, 'mtime_str': mt})
+
+    dq_dir = BASE + '/Yardi/delinquency'
+    st, mt = _check_friday_pattern(dq_dir,
+                f'delinquency_{fri_mmddyyyy}.xlsx',
+                _re.compile(r'delinquency_\d{8}\.xlsx', _re.I))
+    files.append({'fname': 'delinquency_MMDDYYYY.xlsx', 'directory': dq_dir,
+                  'expected': f'delinquency_{fri_mmddyyyy}.xlsx',
+                  'status': st, 'mtime_str': mt})
+
+    # ── Saturday files ──
+    ud_dir = BASE + '/Yardi/Unit Directory'
+    st, mt = _check_mtime(os.path.join(ud_dir, 'UnitDirectory_CLEANED.xlsx'), last_saturday)
+    files.append({'fname': 'UnitDirectory_CLEANED.xlsx', 'directory': ud_dir,
+                  'expected': 'Sat ' + last_saturday.strftime('%d %b %Y'),
+                  'status': st, 'mtime_str': mt})
+
+    gpr_dir = BASE + '/Yardi/Gross Potential Rent'
+    st, mt = _check_mtime(os.path.join(gpr_dir, 'Gross Potential Rent Report.xlsx'), last_saturday)
+    files.append({'fname': 'Gross Potential Rent Report.xlsx', 'directory': gpr_dir,
+                  'expected': 'Sat ' + last_saturday.strftime('%d %b %Y'),
+                  'status': st, 'mtime_str': mt})
+
+    # ── Monday files ──
+    knock_dir = BASE + '/PowerBIReportFile/RawReports'
+    st, mt = _check_mtime(os.path.join(knock_dir, 'KnockEngagementReport.csv'), last_monday)
+    files.append({'fname': 'KnockEngagementReport.csv', 'directory': knock_dir,
+                  'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
+                  'status': st, 'mtime_str': mt})
+
+    knock_rpts_dir = BASE + '/Monday Reports/Knock Reports'
+    st, mt = _check_mtime(os.path.join(knock_rpts_dir, 'response-time.csv'), last_monday)
+    files.append({'fname': 'response-time.csv', 'directory': knock_rpts_dir,
+                  'expected': 'Mon ' + last_monday.strftime('%d %b %Y'),
+                  'status': st, 'mtime_str': mt})
+
+    return {
+        'mr_files':          files,
+        'mr_total_files':    len(files),
+        'mr_present_files':  sum(1 for f in files if f['status'] == 'updated'),
+        'mr_missing_files':  sum(1 for f in files if f['status'] == 'missing'),
+        'mr_outdated_files': sum(1 for f in files if f['status'] == 'old'),
+        'mr_last_monday':    last_monday.strftime('%d %b %Y'),
+    }
+
+
+@login_required
+def processes_monday_scan_api(request):
+    """AJAX: re-scan Monday Reports files and return JSON."""
+    data = _scan_monday_reports()
+    return JsonResponse({
+        'files':          data['mr_files'],
+        'total_files':    data['mr_total_files'],
+        'present_files':  data['mr_present_files'],
+        'missing_files':  data['mr_missing_files'],
+        'outdated_files': data['mr_outdated_files'],
+        'last_monday':    data['mr_last_monday'],
     })
 
 

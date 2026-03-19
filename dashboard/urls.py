@@ -73,6 +73,7 @@ urlpatterns = [
     path('processes/shoutouts/renewal-scan/', views.processes_renewal_scan_api, name='processes_renewal_scan'),
     path('processes/shoutouts/cleaned-scan/', views.processes_cleaned_scan_api, name='processes_cleaned_scan'),
     path('processes/shoutouts/boxscore-scan/', views.processes_boxscore_scan_api, name='processes_boxscore_scan'),
+    path('processes/monday-reports/scan/', views.processes_monday_scan_api, name='processes_monday_scan'),
     path('critical-incidents/email-report/', views.critical_incident_email_report, name='critical_incident_email_report'),
     path('critical-incidents/toggle-critical/', views.toggle_incident_critical, name='toggle_incident_critical'),
     path('critical-incidents/refresh/', views.critical_incidents_refresh, name='critical_incidents_refresh'),
