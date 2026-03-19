@@ -628,6 +628,98 @@
         </div><!-- /sub-body -->
       </div><!-- /sub-mr-files -->
 
+      <!-- Manual Files sub-accordion -->
+      <div class="sub-section open" id="sub-mr-manual">
+        <div class="sub-header" onclick="toggleSub('mr-manual')">
+          <span class="sub-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Manual Files
+          </span>
+          <span class="sub-chevron">&#9660;</span>
+        </div>
+
+        <div class="sub-body">
+
+          <!-- Notice -->
+          <div class="cr-notice" style="border-left-color:#f59e0b;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            These files <strong>do not have an automated script</strong> yet and need to be <strong>handled manually</strong> until scripts are created for them.
+            Some of these files also need to be <strong>moved to the Z drive</strong> before they can be automated.
+          </div>
+
+          <!-- Manual files table -->
+          <div class="prop-table-wrap">
+            <table class="prop-table">
+              <colgroup>
+                <col style="min-width:260px;">
+                <col style="min-width:260px;">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Directory</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">UnitAvailability_CLEANED.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Yardi/Unit Availability</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">Renewal Retensions.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Yardi/Renewal Rententions</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">Box Score Summary.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Yardi/Box Score Summary</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">propertycomp_Actual_cleaned.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Yardi/Financial</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">ResidentActivity Scheduled.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Yardi/Resident Activity - Scheduled Lease Renewals</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">Pending Knowledge Count API*.xlsx <span style="font-size:10px;color:var(--t3);font-family:sans-serif;">(wildcard)</span></td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Monday Reports/EliseAI Reports</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">open_tasks.csv</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Monday Reports/EliseAI Reports</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">RenewalsFridayReports_CurrentRenewalStatus.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Reports/PowerBIReportFile/BICleaned</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">RenewalsFridayReports_LeaseExpirationBarGraph.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Reports/PowerBIReportFile/BICleaned</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">RenewalsFridayReports_LeaseExpirationRenewalDetail.xlsx</td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">/media/azure-report-storage/Reports/PowerBIReportFile/BICleaned</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">activityMonday.csv
+                    <span style="display:inline-block;font-size:9.5px;font-family:sans-serif;background:#3b2f10;color:#fbbf24;border-radius:4px;padding:1px 5px;margin-left:4px;">Needs Z drive move</span>
+                  </td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">C:\Users\revenuemanagement\OneDrive - Olympus Property\Reports\PowerBIReportsFile\RawReports</td>
+                </tr>
+                <tr>
+                  <td style="font-family:monospace;font-size:11.5px;color:var(--t1);">WeeklyReport - CurrentWeek - BICleaned.xlsm
+                    <span style="display:inline-block;font-size:9.5px;font-family:sans-serif;background:#3b2f10;color:#fbbf24;border-radius:4px;padding:1px 5px;margin-left:4px;">Needs Z drive move</span>
+                  </td>
+                  <td style="font-size:11px;color:var(--t3);word-break:break-all;">C:\Users\revenuemanagement\OneDrive - Olympus Property\Reports\PowerBIReportsFile\BICleaned</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sub-body -->
+      </div><!-- /sub-mr-manual -->
+
     </div><!-- /proc-body -->
   </div><!-- /sec-monday-reports -->
 
