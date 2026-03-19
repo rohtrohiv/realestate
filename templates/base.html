@@ -171,65 +171,97 @@
   }
   .chart-details-btn svg{display:block; width:18px; height:18px; color:currentColor}
   
-  /* Dropdown menu for topbar links */
+  /* ===== GROUPED DROPDOWN NAV ===== */
   .nav-dropdown {
     position: relative;
     display: inline-block;
   }
-  
   .nav-dropdown .topbar-link {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    cursor: pointer;
+    user-select: none;
   }
-  
   .nav-dropdown-content {
     display: none;
     position: absolute;
     top: 100%;
     left: 0;
-    margin-top: 8px;
-    background: white;
-    min-width: 220px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-    border-radius: 8px;
+    /* padding-top bridges the gap so hover doesn't drop out */
+    padding-top: 8px;
+    background: transparent;
+    min-width: 210px;
     z-index: 1001;
-    overflow: hidden;
-    border: 1px solid rgba(0,0,0,0.06);
   }
-  
+  /* The visible card is inside a pseudo-wrapper so padding area stays transparent */
+  .nav-dropdown-content-inner {
+    background: #fff;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.16);
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(0,0,0,0.07);
+  }
   .nav-dropdown:hover .nav-dropdown-content {
     display: block;
   }
-  
-  .nav-dropdown-content a {
+  .nav-dropdown-content-inner a {
     display: block;
-    padding: 12px 16px;
-    color: var(--nav-bg);
+    padding: 11px 16px;
+    color: #1F3639;
     text-decoration: none;
     font-size: 13px;
     font-weight: 600;
-    transition: background 0.15s;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    transition: background 0.13s;
     border-bottom: 1px solid rgba(0,0,0,0.04);
   }
-  
-  .nav-dropdown-content a:last-child {
-    border-bottom: none;
+  .nav-dropdown-content-inner a:last-child { border-bottom: none; }
+  .nav-dropdown-content-inner a:hover { background: rgba(89,230,246,0.12); }
+  .nav-dropdown-content-inner a.nav-child-active {
+    background: rgba(89,230,246,0.18);
+    border-left: 3px solid #59E6F6;
+    padding-left: 13px;
   }
-  
-  .nav-dropdown-content a:hover {
-    background: rgba(89, 230, 246, 0.1);
-    color: var(--nav-bg);
+  /* Active group label gets aqua underline */
+  .nav-dropdown.nav-dropdown-active > .topbar-link {
+    color: #59E6F6;
+    border-bottom: 2px solid #59E6F6;
+    padding-bottom: 4px;
   }
-  
   .dropdown-arrow {
     display: inline-block;
-    width: 0;
-    height: 0;
-    margin-left: 4px;
+    width: 0; height: 0;
+    margin-left: 3px;
     border-left: 4px solid transparent;
     border-right: 4px solid transparent;
     border-top: 4px solid currentColor;
+    transition: transform 0.15s;
+  }
+  .nav-dropdown:hover .dropdown-arrow { transform: rotate(180deg); }
+
+  /* ===== DRAWER GROUPED SECTIONS ===== */
+  .drawer-group-label {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: rgba(89,230,246,0.7);
+    padding: 14px 6px 4px 6px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+  }
+  .drawer-group-label:first-child { padding-top: 4px; }
+  .drawer .big-item.drawer-child {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 8px 6px 8px 14px;
+    opacity: 0.9;
+  }
+  .drawer .big-item.drawer-child:hover { opacity: 1; }
+  .drawer .big-item.drawer-child.nav-child-active {
+    border-left: 3px solid #59E6F6;
+    padding-left: 11px;
+    opacity: 1;
   }
   </style>
   {% block extra_head %}{% endblock %}
@@ -396,27 +428,76 @@
             <!-- "Menu" text next to brand as requested -->
       
 
-            <!-- topbar nav: mirror of drawer items for quick access (keeps hamburger intact) -->
-            <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1">
-                <a href="/overview/" class="topbar-link">Portfolio Overview</a>
-                <a href="/dashboard" class="topbar-link">Property Dashboard</a>
-                <a href="/financial/" class="topbar-link">Financial Reporting</a>
-                <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
-                <a href="/market-rent/" class="topbar-link">Market Rent</a>
-                <a href="/verification/" class="topbar-link">Verification</a>
-                <a href="/overview-verification/" class="topbar-link">Overview Verification</a>
-                <a href="/card-transactions/" class="topbar-link">Corporate Card</a>
-                <a href="/demographics/" class="topbar-link">Demographics</a>
-                <a href="/critical-incidents/" class="topbar-link">Critical Incidents</a>
-                <a href="/expenses/" class="topbar-link">Expenses</a>
-                <a href="/processes/" class="topbar-link">Processes</a>
-                <!-- <a href="#" class="topbar-link">Shout Outs</a> -->
-                <!-- <a href="#" class="topbar-link">Reports</a> -->
-                <!-- <a href="#" class="topbar-link">Settings</a> -->
-                <!-- Sign Out link removed: logout button already present in topbar -->
-                {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-                <a href="/access-management/" class="topbar-link" style="opacity:.75;border:1px solid rgba(89,230,246,.35);padding:4px 8px;border-radius:4px" title="Access Management (admin only)">&#9881; Access</a>
-                {% endif %}
+            <!-- topbar nav: grouped dropdowns -->
+            <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1;flex-wrap:nowrap">
+
+              <!-- 1. Dashboard -->
+              <div class="nav-dropdown" id="g-dashboard">
+                <span class="topbar-link">Dashboard <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/overview/">Portfolio Overview</a>
+                    <a href="/dashboard">Property Dashboard</a>
+                    <a href="/critical-incidents/">Critical Incidents</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. Financials -->
+              <div class="nav-dropdown" id="g-finance">
+                <span class="topbar-link">Financials <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/financial/">Financial Reporting</a>
+                    <a href="/card-transactions/">Corporate Card</a>
+                    <a href="/expenses/">Expenses</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. Leasing & Market -->
+              <div class="nav-dropdown" id="g-leasing">
+                <span class="topbar-link">Leasing &amp; Market <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/market-rent/">Market Rent</a>
+                    <a href="/acquisitions/">Acquisitions</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. Data & Validation -->
+              <div class="nav-dropdown" id="g-data">
+                <span class="topbar-link">Data &amp; Validation <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/verification/">Verification</a>
+                    <a href="/overview-verification/">Dashboard Verification</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 5. Insights -->
+              <div class="nav-dropdown" id="g-insights">
+                <span class="topbar-link">Insights <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/demographics/">Demographics</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6. Admin (superuser / spdeveloper only) -->
+              {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
+              <div class="nav-dropdown" id="g-admin">
+                <span class="topbar-link">&#9881; Admin <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/access-management/">Access Management</a>
+                  </div>
+                </div>
+              </div>
+              {% endif %}
             </nav>
 
             <!-- Period Indicator Badge -->
@@ -471,28 +552,33 @@
   <!-- Overlay drawer (minimal) -->
   <div class="overlay" id="overlay" aria-hidden="true">
     <nav class="drawer" id="drawer" aria-label="Main Menu">
-  <a href="/overview/" class="big-item">Portfolio Overview</a>
-  <a href="/dashboard" class="big-item">Property Dashboard</a>
-  <a href="/financial/" class="big-item">Financial Reporting</a>
-  <a href="/acquisitions/" class="big-item">Acquisitions</a>
-  <a href="/market-rent/" class="big-item">Market Rent</a>
-  <a href="/verification/" class="big-item">Verification</a>
-  <a href="/overview-verification/" class="big-item">Overview Verification</a>
-  <a href="/processes/" class="big-item">Processes</a>
-  <a href="/card-transactions/" class="big-item">Corporate Card Spend</a>
-  <a href="/demographics/" class="big-item">Demographics</a>
-  <a href="/critical-incidents/" class="big-item">Critical Incidents</a>
-  <a href="/expenses/" class="big-item">Expenses</a>
-  <!-- <a href="#" class="big-item">Shout Outs</a> -->
-  <!-- <a href="#" class="big-item">Reports</a> -->
-  <!-- <a href="#" class="big-item">Settings</a> -->
-  {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-  <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:10px 6px 6px">
-  <a href="/access-management/" class="big-item" style="opacity:.8;font-size:14px">&#9881; Access Management</a>
-  {% endif %}
-      <!--<hr style="border:none;border-top:1px solid rgba(255,255,255,.15);margin:14px 8px;" />
-      <a href="#" class="big-item">Help & Support</a>
-      <a href="#" class="big-item">Sign Out</a> -->
+
+      <div class="drawer-group-label">Dashboard</div>
+      <a href="/overview/" class="big-item drawer-child">Portfolio Overview</a>
+      <a href="/dashboard" class="big-item drawer-child">Property Dashboard</a>
+      <a href="/critical-incidents/" class="big-item drawer-child">Critical Incidents</a>
+
+      <div class="drawer-group-label">Financials</div>
+      <a href="/financial/" class="big-item drawer-child">Financial Reporting</a>
+      <a href="/card-transactions/" class="big-item drawer-child">Corporate Card</a>
+      <a href="/expenses/" class="big-item drawer-child">Expenses</a>
+
+      <div class="drawer-group-label">Leasing &amp; Market</div>
+      <a href="/market-rent/" class="big-item drawer-child">Market Rent</a>
+      <a href="/acquisitions/" class="big-item drawer-child">Acquisitions</a>
+
+      <div class="drawer-group-label">Data &amp; Validation</div>
+      <a href="/verification/" class="big-item drawer-child">Verification</a>
+      <a href="/overview-verification/" class="big-item drawer-child">Dashboard Verification</a>
+
+      <div class="drawer-group-label">Insights</div>
+      <a href="/demographics/" class="big-item drawer-child">Demographics</a>
+
+      {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
+      <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:14px 6px 6px">
+      <div class="drawer-group-label">Admin</div>
+      <a href="/access-management/" class="big-item drawer-child">&#9881; Access Management</a>
+      {% endif %}
     </nav>
   </div>
 
@@ -514,6 +600,38 @@
       window.addEventListener('load', applyTopbarPadding);
       window.addEventListener('resize', applyTopbarPadding);
       applyTopbarPadding();
+    })();
+
+    // ── Active nav group highlight ──
+    (function(){
+      const path = window.location.pathname;
+      const groupMap = [
+        [['/overview/', '/dashboard', '/critical-incidents/'], 'g-dashboard'],
+        [['/financial/', '/card-transactions/', '/expenses/'], 'g-finance'],
+        [['/market-rent/', '/acquisitions/'], 'g-leasing'],
+        [['/verification/', '/overview-verification/'], 'g-data'],
+        [['/demographics/'], 'g-insights'],
+        [['/access-management/'], 'g-admin'],
+      ];
+      for (const [paths, groupId] of groupMap) {
+        if (paths.some(p => path.startsWith(p) || path === p.replace(/\/$/, ''))) {
+          const grp = document.getElementById(groupId);
+          if (grp) grp.classList.add('nav-dropdown-active');
+          // Highlight matching child link inside the inner wrapper
+          const children = grp ? grp.querySelectorAll('.nav-dropdown-content-inner a') : [];
+          children.forEach(a => {
+            if (path.startsWith(a.getAttribute('href')) || path === a.getAttribute('href').replace(/\/$/, ''))
+              a.classList.add('nav-child-active');
+          });
+          break;
+        }
+      }
+      // Highlight active child in drawer
+      document.querySelectorAll('.drawer .drawer-child').forEach(a => {
+        const href = a.getAttribute('href');
+        if (href && (path.startsWith(href) || path === href.replace(/\/$/, '')))
+          a.classList.add('nav-child-active');
+      });
     })();
 
     // Hamburger / overlay drawer (adapted from dashboard)
