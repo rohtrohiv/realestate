@@ -8217,6 +8217,7 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 		'days_0_30': 0,
 		'days_30_60': 0,
 		'days_60_90': 0,
+		'days_90_plus': 0,
 	}
 
 	# Find relevant columns
@@ -8225,6 +8226,7 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 	days_0_30_col = _find_exact_column(columns, '0-30_days')
 	days_30_60_col = _find_exact_column(columns, '30-60_days')
 	days_60_90_col = _find_exact_column(columns, '60-90_days')
+	days_90_plus_col = _find_exact_column(columns, '90 plus days') or _find_column_by_keywords(columns, ['90', 'plus'])
 	# Attempt to locate the "as of" date column. The materialized view
 	# may use different names like 'delinquent_as_of_date', 'delinquent_as_of',
 	# or variants using the words 'delinquency'/'delinquent'. Try several
@@ -8253,6 +8255,8 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 		sql_parts.append(f"{cleaned_sum_expr(days_30_60_col)} AS days_30_60")
 	if days_60_90_col:
 		sql_parts.append(f"{cleaned_sum_expr(days_60_90_col)} AS days_60_90")
+	if days_90_plus_col:
+		sql_parts.append(f"{cleaned_sum_expr(days_90_plus_col)} AS days_90_plus")
 	if delinquency_as_of_col:
 		sql_parts.append(f"MAX({_quote_ident(delinquency_as_of_col)}) AS latest_date")
 
@@ -8286,6 +8290,7 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 		summary['days_0_30'] = data.get('days_0_30') or 0
 		summary['days_30_60'] = data.get('days_30_60') or 0
 		summary['days_60_90'] = data.get('days_60_90') or 0
+		summary['days_90_plus'] = data.get('days_90_plus') or 0
 	except Exception:
 		# Defensive: ensure numeric defaults
 		summary['total_delinquent'] = summary.get('total_delinquent', 0)
@@ -9613,6 +9618,37 @@ def _build_delinquency_drill_context(request):
 	# --- Subtitle: unit count from total_unit_occupancy_drill_through (matches dashboard) ---
 	del_unit_count = fut_unit_count.result()
 	summary['unit_count'] = del_unit_count
+	try:
+		summary['net_delinquency'] = float(summary.get('total_delinquent', 0) or 0) + float(summary.get('total_prepaid', 0) or 0)
+	except Exception:
+		summary['net_delinquency'] = 0
+	try:
+		_total_d = float(summary.get('total_delinquent', 0) or 0)
+		_d0  = float(summary.get('days_0_30', 0) or 0)
+		_d30 = float(summary.get('days_30_60', 0) or 0)
+		_d60 = float(summary.get('days_60_90', 0) or 0)
+		_d90 = float(summary.get('days_90_plus', 0) or 0)
+		_aging_total = _d0 + _d30 + _d60 + _d90 or 1
+		summary['days_0_30_pct']   = round(_d0  / _aging_total * 100, 1)
+		summary['days_30_60_pct']  = round(_d30 / _aging_total * 100, 1)
+		summary['days_60_90_pct']  = round(_d60 / _aging_total * 100, 1)
+		summary['days_90_plus_pct'] = round(_d90 / _aging_total * 100, 1)
+		summary['avg_delinquent_per_resident'] = round(_total_d / group_count) if group_count > 0 else 0
+		summary['pct_units_delinquent'] = round(group_count / del_unit_count * 100, 1) if del_unit_count else 0
+		_risk_amt = _d60 + _d90
+		summary['collection_risk_pct'] = round(_risk_amt / _total_d * 100, 1) if _total_d > 0 else 0
+		summary['collection_risk_label'] = 'High' if summary['collection_risk_pct'] >= 40 else ('Medium' if summary['collection_risk_pct'] >= 20 else 'Low')
+		summary['collection_risk_color'] = '#D44040' if summary['collection_risk_pct'] >= 40 else ('#D47820' if summary['collection_risk_pct'] >= 20 else '#22915A')
+	except Exception:
+		summary.setdefault('days_0_30_pct', 0)
+		summary.setdefault('days_30_60_pct', 0)
+		summary.setdefault('days_60_90_pct', 0)
+		summary.setdefault('days_90_plus_pct', 0)
+		summary.setdefault('avg_delinquent_per_resident', 0)
+		summary.setdefault('pct_units_delinquent', 0)
+		summary.setdefault('collection_risk_pct', 0)
+		summary.setdefault('collection_risk_label', '--')
+		summary.setdefault('collection_risk_color', '#94a3b8')
 	_timings['total'] = _t.time() - _t0
 	print(f"\n=== DELINQUENCY DRILLTHROUGH TIMINGS ===")
 	for k, v in _timings.items():
@@ -13015,6 +13051,25 @@ def trade_out_drillthrough_view(request):
 		total_leases = renewal_count + new_lease_count
 		renewal_percentage = (renewal_count / total_leases * 100) if total_leases > 0 else 0
 
+		# ── % Positive trade out per type ─────────────────────────────────
+		new_pct_positive = 0
+		renewal_pct_positive = 0
+		try:
+			cursor.execute(
+				f'''SELECT
+					COUNT(*) FILTER (WHERE ("Trade Out $")::numeric > 0 AND "Renewal/New Lease" = 'New') * 100.0
+						/ NULLIF(COUNT(*) FILTER (WHERE "Renewal/New Lease" = 'New'), 0),
+					COUNT(*) FILTER (WHERE ("Trade Out $")::numeric > 0 AND "Renewal/New Lease" = 'Renewal') * 100.0
+						/ NULLIF(COUNT(*) FILTER (WHERE "Renewal/New Lease" = 'Renewal'), 0)
+				FROM web_ai.trade_out_drill_through{where_sql}''',
+				params
+			)
+			_pp = cursor.fetchone()
+			new_pct_positive = round(float(_pp[0] or 0), 1)
+			renewal_pct_positive = round(float(_pp[1] or 0), 1)
+		except Exception:
+			pass
+
 		# ── Prior-Year (YoY) metrics ────────────────────────────────────────
 		yoy_metrics = {}
 		try:
@@ -13533,6 +13588,13 @@ def trade_out_drillthrough_view(request):
 			'leasing_conversion': leasing_conversion_pct,
 			'leasing_total_apps': leasing_total_apps,
 			'leasing_total_visits': leasing_total_visits,
+			'total_leases': total_leases,
+			'new_pct_of_total': round(new_lease_count / total_leases * 100, 1) if total_leases > 0 else 0,
+			'renewal_pct_of_total': round(renewal_count / total_leases * 100, 1) if total_leases > 0 else 0,
+			'new_pct_positive': new_pct_positive,
+			'renewal_pct_positive': renewal_pct_positive,
+			'new_avg_concession': round(float(new_total_concession) / new_lease_count) if new_lease_count > 0 else 0,
+			'renewal_avg_concession': round(float(renewal_total_concession) / renewal_count) if renewal_count > 0 else 0,
 			'yoy': yoy_metrics,
 		},
 		'trade_out_chart': json.dumps(trade_out_chart),
@@ -19362,10 +19424,7 @@ _EXCEL_FILE_PATH = (
     r'\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm'
 )
 
-_PORTFOLIO_EXCEL_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    'Olympus Portfolio of Real Estate Owned and Managed.xlsx'
-)
+_PORTFOLIO_EXCEL_PATH = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
 
 def _get_disposed_property_codes():
 	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel.
@@ -19512,6 +19571,67 @@ def _build_activity_feed():
 				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
 	except Exception:
 		pass
+
+	# 4) Renewals — from KPI model, latest month, top properties by renewed count
+	try:
+		from .models import OlympusLeaseKpisTrendMonthly
+		_latest_kpi = (
+			OlympusLeaseKpisTrendMonthly.objects
+			.exclude(investor__iexact='Livcor')
+			.filter(renewed__isnull=False, renewed__gt=0)
+			.aggregate(latest=Max('enddateofmonth'))
+		)['latest']
+		if _latest_kpi:
+			_renew_rows = (
+				OlympusLeaseKpisTrendMonthly.objects
+				.exclude(investor__iexact='Livcor')
+				.filter(enddateofmonth=_latest_kpi, renewed__gt=0)
+				.values('property_name')
+				.annotate(cnt=Sum('renewed'))
+				.order_by('-cnt')[:5]
+			)
+			for row in _renew_rows:
+				pn = row['property_name'] or 'Unknown Property'
+				cnt = int(row['cnt'] or 0)
+				if cnt > 0:
+					feed.append({
+						'type': 'renewal',
+						'text': f"{cnt} lease{'s' if cnt != 1 else ''} renewed at {pn}",
+						'time': _latest_kpi.strftime('%b %Y'),
+						'icon_color': '#10B981',
+						'icon_bg': 'rgba(16,185,129,.15)',
+					})
+	except Exception:
+		pass
+
+	# 5) Delinquency alerts — properties with notable outstanding balances
+	try:
+		_del_sql = '''
+			SELECT property_name, SUM(total_delinquent::numeric) AS total
+			FROM web_ai.delinquency_drill_through
+			WHERE total_delinquent IS NOT NULL
+			  AND LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'
+			GROUP BY property_name
+			HAVING SUM(total_delinquent::numeric) > 10000
+			ORDER BY total DESC
+			LIMIT 4
+		'''
+		with connection.cursor() as _ac:
+			_ac.execute(_del_sql)
+			for pn, total in _ac.fetchall():
+				if not pn: continue
+				amt = float(total or 0)
+				amt_str = f'${amt/1_000:.1f}K' if amt < 1_000_000 else f'${amt/1_000_000:.1f}M'
+				feed.append({
+					'type': 'delinquency',
+					'text': f"{amt_str} past due at {pn}",
+					'time': 'Current',
+					'icon_color': '#F59E0B',
+					'icon_bg': 'rgba(245,158,11,.15)',
+				})
+	except Exception:
+		pass
+
 	return feed
 
 
@@ -19736,26 +19856,35 @@ def overview_page(request):
 	except Exception:
 		pass
 
-	# Trade out enrichment: avg dollar, count, positive count
+	# Trade out enrichment: avg dollar, count, positive count + breakdown + YoY
 	avg_trade_out        = None
 	trade_out_count      = 0
 	trade_out_positive   = 0
+	trade_out_new_avg    = None
+	trade_out_renewal_avg = None
+	trade_out_new_count  = 0
+	trade_out_renewal_count = 0
+	trade_out_py_avg     = None
+	trade_out_yoy_diff   = None
+	trade_out_pct_positive = None
 	try:
-		_to_clauses = ["LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'"]
+		_to_clauses = ["LOWER(COALESCE(investor,'')) NOT LIKE '%%livcor%%'", '("Trade Out $") IS NOT NULL']
 		_to_params = []
 		if allowed_property_names is not None:
 			if allowed_property_names:
-				_to_clauses.append('property_name IN (' + ','.join(['%%s'] * len(allowed_property_names)) + ')')
+				_to_clauses.append('property_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
 				_to_params.extend(allowed_property_names)
 			else:
 				_to_clauses.append('1=0')
 		elif allowed_property_numbers is not None:
 			if allowed_property_numbers:
-				_to_clauses.append('property_name IN (' + ','.join(['%%s'] * len(allowed_property_numbers)) + ')')
+				_to_clauses.append('property_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
 				_to_params.extend(str(n) for n in allowed_property_numbers)
 			else:
 				_to_clauses.append('1=0')
 		_to_w = ' WHERE ' + ' AND '.join(_to_clauses)
+
+		# Overall avg, count, positive count
 		with connection.cursor() as _cur:
 			_cur.execute(
 				f'SELECT AVG(("Trade Out $")::numeric), COUNT(*),'
@@ -19768,6 +19897,56 @@ def overview_page(request):
 				avg_trade_out      = round(float(_row[0]), 2)
 				trade_out_count    = int(_row[1] or 0)
 				trade_out_positive = int(_row[2] or 0)
+				if trade_out_count:
+					trade_out_pct_positive = round(trade_out_positive / trade_out_count * 100, 1)
+
+		# New vs Renewal breakdown
+		_nv_w = _to_w + ' AND "Renewal/New Lease" IS NOT NULL'
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f'SELECT "Renewal/New Lease", AVG(("Trade Out $")::numeric), COUNT(*)'
+				f' FROM web_ai.trade_out_drill_through{_nv_w}'
+				f' GROUP BY "Renewal/New Lease"',
+				_to_params
+			)
+			for _ltype, _avg, _cnt in (_cur.fetchall() or []):
+				if not _ltype:
+					continue
+				if 'renew' in str(_ltype).lower():
+					trade_out_renewal_avg   = round(float(_avg), 2) if _avg is not None else None
+					trade_out_renewal_count = int(_cnt or 0)
+				else:
+					trade_out_new_avg   = round(float(_avg), 2) if _avg is not None else None
+					trade_out_new_count = int(_cnt or 0)
+
+		# YoY: rolling 12-month window vs prior 12-month window using Current Lease Start Date
+		_ref_to = latest_kpi_date or date.today()
+		try:
+			_12m_start = _ref_to.replace(year=_ref_to.year - 1)
+			_24m_start = _ref_to.replace(year=_ref_to.year - 2)
+		except ValueError:
+			from datetime import timedelta as _tdd
+			_12m_start = _ref_to - _tdd(days=365)
+			_24m_start = _ref_to - _tdd(days=730)
+		_yoy_w_cur = _to_w + ' AND "Current Lease Start Date"::date >= %s AND "Current Lease Start Date"::date <= %s'
+		_yoy_w_py  = _to_w + ' AND "Current Lease Start Date"::date >= %s AND "Current Lease Start Date"::date < %s'
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f'SELECT AVG(("Trade Out $")::numeric) FROM web_ai.trade_out_drill_through{_yoy_w_cur}',
+				_to_params + [_12m_start, _ref_to]
+			)
+			_r = _cur.fetchone()
+			_curr_to = float(_r[0]) if _r and _r[0] is not None else None
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f'SELECT AVG(("Trade Out $")::numeric) FROM web_ai.trade_out_drill_through{_yoy_w_py}',
+				_to_params + [_24m_start, _12m_start]
+			)
+			_r = _cur.fetchone()
+			_py_to = float(_r[0]) if _r and _r[0] is not None else None
+		if _curr_to is not None and _py_to is not None:
+			trade_out_py_avg   = round(_py_to, 2)
+			trade_out_yoy_diff = round(_curr_to - _py_to, 2)
 	except Exception:
 		pass
 
@@ -20167,6 +20346,48 @@ def overview_page(request):
 		ss_rc_exp = int(ss_rc.get('total_exp') or 0)
 		ss_rc_ren = int(ss_rc.get('total_ren') or 0)
 
+		# Same-store trade out (overall + new vs renewal breakdown)
+		ss_avg_trade_out = None
+		ss_trade_out_count = 0
+		ss_trade_out_positive = 0
+		ss_trade_out_pct_positive = None
+		ss_trade_out_new_avg = None
+		ss_trade_out_renewal_avg = None
+		try:
+			_ss_names = [_snap_name_map.get(pn) for pn in _ss_prop_nums if _snap_name_map.get(pn)]
+			if _ss_names:
+				_ss_to_ph = ','.join(['%s'] * len(_ss_names))
+				_ss_to_w  = f'WHERE property_name IN ({_ss_to_ph}) AND ("Trade Out $") IS NOT NULL'
+				with connection.cursor() as _cur:
+					_cur.execute(
+						f'SELECT AVG(("Trade Out $")::numeric), COUNT(*),'
+						f' SUM(CASE WHEN ("Trade Out $")::numeric > 0 THEN 1 ELSE 0 END)'
+						f' FROM web_ai.trade_out_drill_through {_ss_to_w}',
+						_ss_names,
+					)
+					_row = _cur.fetchone()
+					if _row and _row[0] is not None:
+						ss_avg_trade_out = round(float(_row[0]), 2)
+						ss_trade_out_count = int(_row[1] or 0)
+						ss_trade_out_positive = int(_row[2] or 0)
+						if ss_trade_out_count:
+							ss_trade_out_pct_positive = round(ss_trade_out_positive / ss_trade_out_count * 100, 1)
+				with connection.cursor() as _cur:
+					_cur.execute(
+						f'SELECT "Renewal/New Lease", AVG(("Trade Out $")::numeric)'
+						f' FROM web_ai.trade_out_drill_through {_ss_to_w}'
+						f' AND "Renewal/New Lease" IS NOT NULL GROUP BY "Renewal/New Lease"',
+						_ss_names,
+					)
+					for _ltype, _avg in (_cur.fetchall() or []):
+						if not _ltype or _avg is None: continue
+						if 'renew' in str(_ltype).lower():
+							ss_trade_out_renewal_avg = round(float(_avg), 2)
+						else:
+							ss_trade_out_new_avg = round(float(_avg), 2)
+		except Exception:
+			pass
+
 		# Same-store 12-month occupancy trend
 		ss_occ_rows = (snap_qs
 			.filter(snapshotdate__gte=twelve_ago_snap, snapshotdate__lte=ref_snap,
@@ -20239,6 +20460,12 @@ def overview_page(request):
 			'avg_renewal_conversion': ss_avg_rc,
 			'rc_expirations': ss_rc_exp,
 			'rc_renewed': ss_rc_ren,
+			'avg_trade_out':           ss_avg_trade_out,
+			'trade_out_count':         ss_trade_out_count,
+			'trade_out_positive':      ss_trade_out_positive,
+			'trade_out_pct_positive':  ss_trade_out_pct_positive,
+			'trade_out_new_avg':       ss_trade_out_new_avg,
+			'trade_out_renewal_avg':   ss_trade_out_renewal_avg,
 			'occupancy_trend': {'labels': ss_occ_labels, 'data': ss_occ_data},
 			'revenue_trend': {'labels': ss_rev_labels, 'data': ss_rev_data},
 			'excluded': _excluded_names,
@@ -20261,9 +20488,16 @@ def overview_page(request):
 		'avg_renewal_conversion': avg_renewal_conversion,
 		'rc_expirations':         rc_expirations,
 		'rc_renewed':             rc_renewed,
-		'avg_trade_out':          avg_trade_out,
-		'trade_out_count':        trade_out_count,
-		'trade_out_positive':     trade_out_positive,
+		'avg_trade_out':            avg_trade_out,
+		'trade_out_count':          trade_out_count,
+		'trade_out_positive':       trade_out_positive,
+		'trade_out_pct_positive':   trade_out_pct_positive,
+		'trade_out_new_avg':        trade_out_new_avg,
+		'trade_out_renewal_avg':    trade_out_renewal_avg,
+		'trade_out_new_count':      trade_out_new_count,
+		'trade_out_renewal_count':  trade_out_renewal_count,
+		'trade_out_py_avg':         trade_out_py_avg,
+		'trade_out_yoy_diff':       trade_out_yoy_diff,
 		'exposure_unit_count':       exposure_unit_count,
 		'delinquency_total_dollars': delinquency_total_dollars,
 		'service_avg_days':          service_avg_days,
@@ -22144,8 +22378,29 @@ def expense_properties_api(request):
 @login_required
 def expense_portal(request):
     """Expense Portal page."""
+    from .models import ExpenseUserRole
     context = {}
     _apply_sso_context(context, request)
+    try:
+        role_obj = ExpenseUserRole.objects.get(user=request.user)
+        expense_role = role_obj.role
+    except ExpenseUserRole.DoesNotExist:
+        expense_role = 'employee'
+    user = request.user
+    initials = ''
+    if user.first_name and user.last_name:
+        initials = (user.first_name[0] + user.last_name[0]).upper()
+    elif user.email:
+        initials = user.email[0].upper()
+    context['expense_role'] = expense_role
+    context['expense_user_json'] = json.dumps({
+        'name': user.get_full_name() or user.email,
+        'initials': initials,
+        'email': user.email,
+        'role': expense_role,
+    })
+    from django.conf import settings as _settings
+    context['google_maps_key'] = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '')
     return render(request, 'dashboard/expenses.html', context)
 
 @login_required
@@ -22814,10 +23069,6 @@ def _load_acquisitions_excel():
 	# [name, city, state, units, cost, sale_price, sale_ppu, hold_years, irr, acq_date, sale_date]
 	TS = []
 	for r in disposed_rows:
-		acq_dt, sale_dt = r[P_ACQ_DATE], r[P_DISPOSITION_DATE]
-		hold_years = 0.0
-		if acq_dt and sale_dt and hasattr(acq_dt, 'year') and hasattr(sale_dt, 'year'):
-			hold_years = round((sale_dt - acq_dt).days / 365.25, 2)
 		TS.append([
 			str(r[P_ASSET_NAME]).strip(),
 			str(r[P_CITY]).strip() if r[P_CITY] else '',
@@ -22826,10 +23077,10 @@ def _load_acquisitions_excel():
 			_f(r[P_PURCHASE_PRICE]),
 			_f(r[P_SALE_PRICE]),
 			_f(r[P_SALE_PPU]),
-			hold_years,
-			_f(r[P_IRR]),
-			_ds(r[P_ACQ_DATE]),
-			_ds(r[P_DISPOSITION_DATE]),
+			_f(r[P_EM]),   # index 7: equity multiple (EM)
+			_f(r[P_IRR]),  # index 8: IRR
+			_ds(r[P_ACQ_DATE]),           # index 9
+			_ds(r[P_DISPOSITION_DATE]),   # index 10
 			bool(r[P_RECAP] and str(r[P_RECAP]).strip().upper() == 'X'),  # index 11: is_recap
 		])
 
@@ -24858,3 +25109,1218 @@ def overview_verification_api(request):
 # Process Detail page — documents BIReports.py / BIReports2.py workflows
 # ---------------------------------------------------------------------------
 
+
+def process_detail(request):
+    return render(request, 'dashboard/process_detail.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail page - documents BIDelinquent / BIDelinquentEOM workflows
+# ---------------------------------------------------------------------------
+
+def process_detail_delinquency(request):
+    return render(request, 'dashboard/process_detail_delinquency.html')
+
+
+# ---------------------------------------------------------------------------
+# Processes index page - lists all automated processes with links
+# ---------------------------------------------------------------------------
+
+def processes_page(request):
+    return render(request, 'dashboard/processes.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail - Report Grabber (Trade Out & Leasing Trend)
+# ---------------------------------------------------------------------------
+
+def process_detail_report_grabber(request):
+    return render(request, 'dashboard/process_detail_report_grabber.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail - Service Request List
+# ---------------------------------------------------------------------------
+
+def process_detail_service_request(request):
+    return render(request, 'dashboard/process_detail_service_request.html')
+
+
+# ---------------------------------------------------------------------------
+# Process Detail - Spend Management (CapEx, Rehab, Turns)
+# ---------------------------------------------------------------------------
+
+def process_detail_spend_management(request):
+    return render(request, 'dashboard/process_detail_spend_management.html')
+
+
+# ===========================================================================
+# EXPENSE MANAGEMENT API VIEWS
+# ===========================================================================
+import json
+import csv
+import io
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_http_methods
+from django.http import JsonResponse, HttpResponse, FileResponse
+from django.utils import timezone
+from django.db import transaction
+from django.db.models import Sum, Count, Q
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _get_expense_role(user):
+    """Return the ExpenseUserRole for this user, or None."""
+    from .models import ExpenseUserRole
+    try:
+        return ExpenseUserRole.objects.get(user=user)
+    except ExpenseUserRole.DoesNotExist:
+        return None
+
+
+def _expense_role_name(user):
+    r = _get_expense_role(user)
+    return r.role if r else 'employee'
+
+
+def _scoped_expense_qs(user, role_obj=None):
+    """Return Expense queryset scoped to what this user can see."""
+    from .models import Expense
+    if role_obj is None:
+        role_obj = _get_expense_role(user)
+    role = role_obj.role if role_obj else 'employee'
+    if role == 'finance_admin':
+        return Expense.objects.all()
+    if role == 'manager':
+        if role_obj.all_properties:
+            return Expense.objects.all()
+        scoped = role_obj.scoped_property_numbers or []
+        return Expense.objects.filter(
+            Q(submitted_by=user) | Q(property_number__in=scoped)
+        )
+    return Expense.objects.filter(submitted_by=user)
+
+
+def _scoped_report_qs(user, role_obj=None):
+    """Return ExpenseReport queryset scoped to what this user can see."""
+    from .models import ExpenseReport
+    if role_obj is None:
+        role_obj = _get_expense_role(user)
+    role = role_obj.role if role_obj else 'employee'
+    if role in ('finance_admin', 'manager'):
+        return ExpenseReport.objects.all()
+    return ExpenseReport.objects.filter(submitted_by=user)
+
+
+def _next_expense_number():
+    from .models import Expense
+    from django.db.models import Max
+    last = Expense.objects.aggregate(m=Max('id'))['m'] or 0
+    return f'EXP-{last + 1:05d}'
+
+
+def _next_report_number():
+    from .models import ExpenseReport
+    from django.db.models import Max
+    last = ExpenseReport.objects.aggregate(m=Max('id'))['m'] or 0
+    return f'RPT-{last + 1:05d}'
+
+
+def _serialize_expense(exp, user=None):
+    attachments = [
+        {
+            'id': a.id,
+            'filename': a.original_filename,
+            'url': a.file.url if a.file else None,
+            'uploaded_at': a.uploaded_at.isoformat(),
+        }
+        for a in exp.attachments.all()
+    ]
+    comments = [
+        {
+            'id': c.id,
+            'author': c.author.get_full_name() or c.author.email,
+            'text': c.text,
+            'created_at': c.created_at.isoformat(),
+        }
+        for c in exp.db_comments.order_by('created_at')
+    ]
+    return {
+        'id': exp.id,
+        'expense_number': exp.expense_number,
+        'status': exp.status,
+        'submitted_by': exp.submitted_by.get_full_name() or exp.submitted_by.email,
+        'submitted_by_id': exp.submitted_by_id,
+        'property_number': exp.property_number,
+        'property_name': exp.property_name,
+        'expense_date': exp.expense_date.isoformat() if exp.expense_date else None,
+        'category': exp.category,
+        'vendor': exp.vendor,
+        'description': exp.description,
+        'amount': float(exp.amount) if exp.amount is not None else None,
+        'expense_type': exp.expense_type,
+        'mileage_miles': float(exp.mileage_miles) if exp.mileage_miles is not None else None,
+        'mileage_rate': float(exp.mileage_rate) if exp.mileage_rate is not None else None,
+        'perdiem_days': exp.perdiem_days,
+        'perdiem_rate': float(exp.perdiem_rate) if exp.perdiem_rate is not None else None,
+        'report_id': exp.report_id,
+        'split_group_key': exp.split_group_key,
+        'approver_note': exp.approver_note,
+        'reviewed_by': (exp.reviewed_by.get_full_name() or exp.reviewed_by.email) if exp.reviewed_by else None,
+        'reviewed_at': exp.reviewed_at.isoformat() if exp.reviewed_at else None,
+        'submitted_at': exp.submitted_at.isoformat() if exp.submitted_at else None,
+        'gl_code': exp.gl_code or '',
+        'paid_date': exp.paid_date.isoformat() if exp.paid_date else None,
+        'paid_reference': exp.paid_reference or '',
+        'mileage_origin': exp.mileage_origin or '',
+        'mileage_destination': exp.mileage_destination or '',
+        'created_at': exp.created_at.isoformat(),
+        'attachments': attachments,
+        'comments': comments,
+    }
+
+
+def _serialize_report(rpt, user=None):
+    expenses = [_serialize_expense(e) for e in rpt.expenses.all()]
+    comments = [
+        {
+            'id': c.id,
+            'author': c.author.get_full_name() or c.author.email,
+            'text': c.text,
+            'created_at': c.created_at.isoformat(),
+        }
+        for c in rpt.db_comments.order_by('created_at')
+    ]
+    return {
+        'id': rpt.id,
+        'report_number': rpt.report_number,
+        'title': rpt.title,
+        'status': rpt.status,
+        'submitted_by': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
+        'submitted_by_id': rpt.submitted_by_id,
+        'total_amount': float(rpt.total_amount) if rpt.total_amount is not None else None,
+        'approver_note': rpt.approver_note,
+        'reviewed_by': (rpt.reviewed_by.get_full_name() or rpt.reviewed_by.email) if rpt.reviewed_by else None,
+        'reviewed_at': rpt.reviewed_at.isoformat() if rpt.reviewed_at else None,
+        'submitted_at': rpt.submitted_at.isoformat() if rpt.submitted_at else None,
+        'paid_date': rpt.paid_date.isoformat() if rpt.paid_date else None,
+        'paid_reference': rpt.paid_reference or '',
+        'created_at': rpt.created_at.isoformat(),
+        'expenses': expenses,
+        'comments': comments,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Expense CRUD + state transitions
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_list_api(request):
+    from .models import Expense, ExpenseAuditLog
+    role_obj = _get_expense_role(request.user)
+    role = role_obj.role if role_obj else 'employee'
+
+    if request.method == 'GET':
+        qs = _scoped_expense_qs(request.user, role_obj).select_related(
+            'submitted_by', 'reviewed_by'
+        ).prefetch_related('attachments', 'db_comments__author').order_by('-created_at')
+        return JsonResponse({'expenses': [_serialize_expense(e) for e in qs]})
+
+    # POST — create new expense
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    with transaction.atomic():
+        exp = Expense.objects.create(
+            expense_number=_next_expense_number(),
+            submitted_by=request.user,
+            property_number=data.get('property_number'),
+            property_name=data.get('property_name'),
+            expense_date=data.get('expense_date'),
+            category=data.get('category', ''),
+            vendor=data.get('vendor', ''),
+            description=data.get('description', ''),
+            amount=data.get('amount'),
+            expense_type=data.get('expense_type', 'standard'),
+            mileage_miles=data.get('mileage_miles'),
+            mileage_rate=data.get('mileage_rate'),
+            perdiem_days=data.get('perdiem_days'),
+            perdiem_rate=data.get('perdiem_rate'),
+            report_id=data.get('report_id'),
+            split_group_key=data.get('split_group_key'),
+            gl_code=data.get('gl_code', ''),
+            mileage_origin=data.get('mileage_origin', ''),
+            mileage_destination=data.get('mileage_destination', ''),
+        )
+        ExpenseAuditLog.objects.create(
+            expense=exp,
+            actor=request.user,
+            action='created',
+            note='Expense created',
+        )
+    return JsonResponse({'expense': _serialize_expense(exp)}, status=201)
+
+
+@login_required
+@require_http_methods(['GET', 'PUT', 'PATCH', 'DELETE'])
+def expense_detail_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    role_obj = _get_expense_role(request.user)
+    qs = _scoped_expense_qs(request.user, role_obj)
+    try:
+        exp = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
+            'attachments', 'db_comments__author'
+        ).get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'GET':
+        return JsonResponse({'expense': _serialize_expense(exp)})
+
+    if request.method == 'DELETE':
+        if exp.submitted_by != request.user or exp.status not in ('draft', 'rejected'):
+            return JsonResponse({'error': 'Cannot delete'}, status=403)
+        exp.delete()
+        return JsonResponse({'status': 'deleted'})
+
+    # PUT / PATCH
+    if exp.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': 'Cannot edit a submitted expense'}, status=400)
+    if exp.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    editable = [
+        'property_number', 'property_name', 'expense_date', 'category',
+        'vendor', 'description', 'amount', 'expense_type',
+        'mileage_miles', 'mileage_rate', 'mileage_origin', 'mileage_destination',
+        'perdiem_days', 'perdiem_rate', 'report_id', 'split_group_key', 'gl_code',
+    ]
+    for field in editable:
+        if field in data:
+            setattr(exp, field, data[field])
+    exp.save()
+    ExpenseAuditLog.objects.create(
+        expense=exp, actor=request.user, action='updated', note='Expense updated',
+    )
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_submit_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    from .expense_email import notify_submission
+    try:
+        exp = Expense.objects.get(pk=pk, submitted_by=request.user)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': f'Cannot submit from {exp.status}'}, status=400)
+    exp.status = 'pending'
+    exp.submitted_at = timezone.now()
+    exp.save()
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='submitted')
+    notify_submission(exp)
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_withdraw_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    try:
+        exp = Expense.objects.get(pk=pk, submitted_by=request.user)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status != 'pending':
+        return JsonResponse({'error': 'Can only withdraw pending expenses'}, status=400)
+    exp.status = 'draft'
+    exp.submitted_at = None
+    exp.save()
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='withdrawn')
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_approve_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    from .expense_email import notify_approved
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        exp = _scoped_expense_qs(request.user).get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status != 'pending':
+        return JsonResponse({'error': 'Expense is not pending'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    exp.status = 'approved'
+    exp.reviewed_by = request.user
+    exp.reviewed_at = timezone.now()
+    exp.approver_note = data.get('note', '')
+    exp.save()
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='approved', note=exp.approver_note)
+    notify_approved(exp)
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_reject_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    from .expense_email import notify_rejected
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        exp = _scoped_expense_qs(request.user).get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status != 'pending':
+        return JsonResponse({'error': 'Expense is not pending'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    exp.status = 'rejected'
+    exp.reviewed_by = request.user
+    exp.reviewed_at = timezone.now()
+    exp.approver_note = data.get('note', '')
+    exp.save()
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='rejected', note=exp.approver_note)
+    notify_rejected(exp)
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+# ---------------------------------------------------------------------------
+# Attachments
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['POST'])
+def expense_upload_api(request, pk):
+    from .models import Expense, ExpenseAttachment, ExpenseAuditLog
+    role = _expense_role_name(request.user)
+    try:
+        if role in ('manager', 'finance_admin'):
+            exp = _scoped_expense_qs(request.user).get(pk=pk)
+        else:
+            exp = Expense.objects.get(pk=pk, submitted_by=request.user)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    f = request.FILES.get('file')
+    if not f:
+        return JsonResponse({'error': 'No file'}, status=400)
+    att = ExpenseAttachment.objects.create(
+        expense=exp,
+        file=f,
+        original_filename=f.name,
+        uploaded_by=request.user,
+    )
+    ExpenseAuditLog.objects.create(
+        expense=exp, actor=request.user, action='attachment_added', note=f.name,
+    )
+    return JsonResponse({
+        'id': att.id,
+        'filename': att.original_filename,
+        'url': att.file.url,
+        'uploaded_at': att.uploaded_at.isoformat(),
+    }, status=201)
+
+
+@login_required
+@require_http_methods(['GET'])
+def attachment_download_api(request, att_pk):
+    from .models import ExpenseAttachment
+    try:
+        att = ExpenseAttachment.objects.select_related('expense__submitted_by').get(pk=att_pk)
+    except ExpenseAttachment.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    # Check access
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin') and att.expense.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    return FileResponse(att.file.open('rb'), as_attachment=True, filename=att.original_filename)
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def attachment_delete_api(request, att_pk):
+    from .models import ExpenseAttachment, ExpenseAuditLog
+    try:
+        att = ExpenseAttachment.objects.select_related('expense').get(pk=att_pk)
+    except ExpenseAttachment.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if att.expense.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    if att.expense.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': 'Cannot delete attachment on submitted expense'}, status=400)
+    fname = att.original_filename
+    att.file.delete(save=False)
+    att.delete()
+    ExpenseAuditLog.objects.create(
+        expense=att.expense, actor=request.user, action='attachment_removed', note=fname,
+    )
+    return JsonResponse({'status': 'deleted'})
+
+
+# ---------------------------------------------------------------------------
+# Comments
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['POST'])
+def expense_comment_api(request, pk):
+    from .models import Expense, ExpenseComment, ExpenseAuditLog
+    from .expense_email import notify_comment
+    qs = _scoped_expense_qs(request.user)
+    try:
+        exp = qs.get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    text = (data.get('text') or '').strip()
+    if not text:
+        return JsonResponse({'error': 'Comment text required'}, status=400)
+    comment = ExpenseComment.objects.create(expense=exp, author=request.user, text=text)
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='commented', note=text[:200])
+    notify_comment(exp, comment)
+    return JsonResponse({
+        'id': comment.id,
+        'author': comment.author.get_full_name() or comment.author.email,
+        'text': comment.text,
+        'created_at': comment.created_at.isoformat(),
+    }, status=201)
+
+
+# ---------------------------------------------------------------------------
+# Reports
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def report_list_api(request):
+    from .models import ExpenseReport, ExpenseAuditLog
+    role_obj = _get_expense_role(request.user)
+
+    if request.method == 'GET':
+        qs = _scoped_report_qs(request.user, role_obj).select_related(
+            'submitted_by', 'reviewed_by'
+        ).prefetch_related('expenses__attachments', 'expenses__db_comments__author', 'db_comments__author').order_by('-created_at')
+        return JsonResponse({'reports': [_serialize_report(r) for r in qs]})
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    with transaction.atomic():
+        rpt = ExpenseReport.objects.create(
+            report_number=_next_report_number(),
+            submitted_by=request.user,
+            title=data.get('title', ''),
+        )
+        # Attach any existing draft expenses
+        expense_ids = data.get('expense_ids', [])
+        if expense_ids:
+            from .models import Expense
+            Expense.objects.filter(
+                pk__in=expense_ids, submitted_by=request.user, status='draft'
+            ).update(report=rpt)
+        ExpenseAuditLog.objects.create(
+            expense=None, report=rpt, actor=request.user, action='created', note='Report created',
+        )
+    return JsonResponse({'report': _serialize_report(rpt)}, status=201)
+
+
+@login_required
+@require_http_methods(['GET', 'PUT', 'PATCH', 'DELETE'])
+def report_detail_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    role_obj = _get_expense_role(request.user)
+    qs = _scoped_report_qs(request.user, role_obj)
+    try:
+        rpt = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
+            'expenses__attachments', 'expenses__db_comments__author', 'db_comments__author'
+        ).get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'GET':
+        return JsonResponse({'report': _serialize_report(rpt)})
+
+    if request.method == 'DELETE':
+        if rpt.submitted_by != request.user or rpt.status not in ('draft', 'rejected'):
+            return JsonResponse({'error': 'Cannot delete'}, status=403)
+        rpt.delete()
+        return JsonResponse({'status': 'deleted'})
+
+    if rpt.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': 'Cannot edit a submitted report'}, status=400)
+    if rpt.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    if 'title' in data:
+        rpt.title = data['title']
+    rpt.save()
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_submit_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    from .expense_email import notify_submission
+    try:
+        rpt = ExpenseReport.objects.get(pk=pk, submitted_by=request.user)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': f'Cannot submit from {rpt.status}'}, status=400)
+    rpt.status = 'pending'
+    rpt.submitted_at = timezone.now()
+    rpt.save()
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='submitted')
+    notify_submission(rpt)
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_withdraw_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    try:
+        rpt = ExpenseReport.objects.get(pk=pk, submitted_by=request.user)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status != 'pending':
+        return JsonResponse({'error': 'Can only withdraw pending reports'}, status=400)
+    rpt.status = 'draft'
+    rpt.submitted_at = None
+    rpt.save()
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='withdrawn')
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_approve_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    from .expense_email import notify_approved
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        rpt = _scoped_report_qs(request.user).get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status != 'pending':
+        return JsonResponse({'error': 'Report is not pending'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    rpt.status = 'approved'
+    rpt.reviewed_by = request.user
+    rpt.reviewed_at = timezone.now()
+    rpt.approver_note = data.get('note', '')
+    rpt.save()
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='approved', note=rpt.approver_note)
+    notify_approved(rpt)
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_reject_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    from .expense_email import notify_rejected
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        rpt = _scoped_report_qs(request.user).get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status != 'pending':
+        return JsonResponse({'error': 'Report is not pending'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    rpt.status = 'rejected'
+    rpt.reviewed_by = request.user
+    rpt.reviewed_at = timezone.now()
+    rpt.approver_note = data.get('note', '')
+    rpt.save()
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='rejected', note=rpt.approver_note)
+    notify_rejected(rpt)
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_comment_api(request, pk):
+    from .models import ExpenseReport, ExpenseComment, ExpenseAuditLog
+    from .expense_email import notify_comment
+    qs = _scoped_report_qs(request.user)
+    try:
+        rpt = qs.get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    text = (data.get('text') or '').strip()
+    if not text:
+        return JsonResponse({'error': 'Comment text required'}, status=400)
+    comment = ExpenseComment.objects.create(report=rpt, author=request.user, text=text)
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='commented', note=text[:200])
+    notify_comment(rpt, comment)
+    return JsonResponse({
+        'id': comment.id,
+        'author': comment.author.get_full_name() or comment.author.email,
+        'text': comment.text,
+        'created_at': comment.created_at.isoformat(),
+    }, status=201)
+
+
+# ---------------------------------------------------------------------------
+# User list (for role management UI picker)
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET'])
+def expense_users_api(request):
+    """Return all auth users for the role-management picker. Finance Admin only."""
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    q = request.GET.get('q', '').strip()
+    qs = User.objects.filter(is_active=True).order_by('last_name', 'first_name', 'email')
+    if q:
+        qs = qs.filter(
+            Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(email__icontains=q)
+        )
+    users = [
+        {
+            'id': u.id,
+            'full_name': u.get_full_name() or u.username,
+            'email': u.email,
+            'username': u.username,
+        }
+        for u in qs[:50]
+    ]
+    return JsonResponse({'users': users})
+
+
+# ---------------------------------------------------------------------------
+# Role management
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_roles_list_api(request):
+    from .models import ExpenseUserRole
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    if request.method == 'GET':
+        roles = ExpenseUserRole.objects.select_related('user').all()
+        data = [
+            {
+                'id': r.id,
+                'user_id': r.user_id,
+                'username': r.user.username,
+                'full_name': r.user.get_full_name(),
+                'email': r.user.email,
+                'role': r.role,
+                'all_properties': r.all_properties,
+                'scoped_property_numbers': r.scoped_property_numbers,
+            }
+            for r in roles
+        ]
+        return JsonResponse({'roles': data})
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    try:
+        target_user = User.objects.get(pk=data['user_id'])
+    except (User.DoesNotExist, KeyError):
+        return JsonResponse({'error': 'User not found'}, status=404)
+
+    r, created = ExpenseUserRole.objects.update_or_create(
+        user=target_user,
+        defaults={
+            'role': data.get('role', 'employee'),
+            'all_properties': data.get('all_properties', False),
+            'scoped_property_numbers': data.get('scoped_property_numbers', []),
+        }
+    )
+    return JsonResponse({
+        'id': r.id,
+        'user_id': r.user_id,
+        'role': r.role,
+        'created': created,
+    }, status=201 if created else 200)
+
+
+@login_required
+@require_http_methods(['PUT', 'PATCH', 'DELETE'])
+def expense_role_detail_api(request, pk):
+    from .models import ExpenseUserRole
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        r = ExpenseUserRole.objects.get(pk=pk)
+    except ExpenseUserRole.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'DELETE':
+        r.delete()
+        return JsonResponse({'status': 'deleted'})
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    if 'role' in data:
+        r.role = data['role']
+    if 'all_properties' in data:
+        r.all_properties = data['all_properties']
+    if 'scoped_property_numbers' in data:
+        r.scoped_property_numbers = data['scoped_property_numbers']
+    r.save()
+    return JsonResponse({'id': r.id, 'role': r.role, 'all_properties': r.all_properties})
+
+
+# ---------------------------------------------------------------------------
+# Stats
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET'])
+def expense_stats_api(request):
+    from .models import Expense, ExpenseReport
+    role_obj = _get_expense_role(request.user)
+    role = role_obj.role if role_obj else 'employee'
+
+    exp_qs = _scoped_expense_qs(request.user, role_obj)
+    rpt_qs = _scoped_report_qs(request.user, role_obj)
+
+    stats = {
+        'expenses': {
+            'total': exp_qs.count(),
+            'draft': exp_qs.filter(status='draft').count(),
+            'pending': exp_qs.filter(status='pending').count(),
+            'approved': exp_qs.filter(status='approved').count(),
+            'rejected': exp_qs.filter(status='rejected').count(),
+            'total_amount': float(exp_qs.aggregate(s=Sum('amount'))['s'] or 0),
+            'approved_amount': float(exp_qs.filter(status='approved').aggregate(s=Sum('amount'))['s'] or 0),
+        },
+        'reports': {
+            'total': rpt_qs.count(),
+            'draft': rpt_qs.filter(status='draft').count(),
+            'pending': rpt_qs.filter(status='pending').count(),
+            'approved': rpt_qs.filter(status='approved').count(),
+            'rejected': rpt_qs.filter(status='rejected').count(),
+        },
+        'role': role,
+    }
+    return JsonResponse(stats)
+
+
+# ---------------------------------------------------------------------------
+# CSV Export
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET'])
+def expense_export_csv_api(request):
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    qs = _scoped_expense_qs(request.user).select_related('submitted_by', 'reviewed_by').order_by('-expense_date')
+
+    # Optional filters
+    status_filter = request.GET.get('status')
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    prop_filter = request.GET.get('property_number')
+    if prop_filter:
+        qs = qs.filter(property_number=prop_filter)
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        'Expense #', 'Status', 'Submitted By', 'Property', 'Date',
+        'Category', 'Vendor', 'Description', 'Amount', 'Type',
+        'GL Code', 'Paid Date', 'Paid Reference',
+        'Approved By', 'Approved At', 'Approver Note',
+    ])
+    for exp in qs:
+        writer.writerow([
+            exp.expense_number,
+            exp.status,
+            exp.submitted_by.get_full_name() or exp.submitted_by.email,
+            f'{exp.property_name or ""} ({exp.property_number or ""})',
+            exp.expense_date.isoformat() if exp.expense_date else '',
+            exp.category,
+            exp.vendor,
+            exp.description,
+            float(exp.amount) if exp.amount is not None else '',
+            exp.expense_type,
+            exp.gl_code or '',
+            exp.paid_date.isoformat() if exp.paid_date else '',
+            exp.paid_reference or '',
+            (exp.reviewed_by.get_full_name() or exp.reviewed_by.email) if exp.reviewed_by else '',
+            exp.reviewed_at.isoformat() if exp.reviewed_at else '',
+            exp.approver_note or '',
+        ])
+
+    response = HttpResponse(output.getvalue(), content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="expenses_export.csv"'
+    return response
+
+
+@login_required
+@require_http_methods(['GET'])
+def maps_distance_api(request):
+    """Proxy Google Distance Matrix API — keeps API key server-side."""
+    import urllib.request as _urlreq
+    import urllib.parse as _urlparse
+    from django.conf import settings as _s
+    origin = request.GET.get('origin', '').strip()
+    destination = request.GET.get('destination', '').strip()
+    if not origin or not destination:
+        return JsonResponse({'error': 'origin and destination required'}, status=400)
+    api_key = getattr(_s, 'GOOGLE_MAPS_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'Maps API not configured'}, status=503)
+    params = _urlparse.urlencode({
+        'origins': origin,
+        'destinations': destination,
+        'units': 'imperial',
+        'key': api_key,
+    })
+    url = 'https://maps.googleapis.com/maps/api/distancematrix/json?' + params
+    try:
+        with _urlreq.urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode())
+        row = data['rows'][0]['elements'][0]
+        if row['status'] != 'OK':
+            return JsonResponse({'error': 'No route found between those locations'}, status=404)
+        miles = row['distance']['value'] / 1609.344
+        return JsonResponse({'miles': round(miles, 1), 'text': row['distance']['text']})
+    except Exception as e:
+        return JsonResponse({'error': str(e)}, status=500)
+
+
+# ---------------------------------------------------------------------------
+# Mark Paid
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['POST'])
+def expense_mark_paid_api(request, pk):
+    from .models import Expense, ExpenseAuditLog
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        exp = Expense.objects.get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status != 'approved':
+        return JsonResponse({'error': 'Only approved expenses can be marked paid'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    paid_date = data.get('paid_date')
+    if not paid_date:
+        return JsonResponse({'error': 'paid_date is required'}, status=400)
+    exp.status = 'paid'
+    exp.paid_date = paid_date
+    exp.paid_reference = data.get('paid_reference', '')
+    exp.save()
+    ExpenseAuditLog.objects.create(
+        expense=exp, actor=request.user, action='paid',
+        note=f'Paid on {paid_date}; ref: {exp.paid_reference or "none"}',
+    )
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_mark_paid_api(request, pk):
+    from .models import ExpenseReport, ExpenseAuditLog
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        rpt = ExpenseReport.objects.get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status != 'approved':
+        return JsonResponse({'error': 'Only approved reports can be marked paid'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    paid_date = data.get('paid_date')
+    if not paid_date:
+        return JsonResponse({'error': 'paid_date is required'}, status=400)
+    rpt.status = 'paid'
+    rpt.paid_date = paid_date
+    rpt.paid_reference = data.get('paid_reference', '')
+    rpt.save()
+    ExpenseAuditLog.objects.create(
+        report=rpt, actor=request.user, action='paid',
+        note=f'Paid on {paid_date}; ref: {rpt.paid_reference or "none"}',
+    )
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+# ---------------------------------------------------------------------------
+# Mileage Log Export
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET'])
+def expense_mileage_export_api(request):
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    qs = (
+        _scoped_expense_qs(request.user)
+        .filter(category='mileage')
+        .select_related('submitted_by')
+        .order_by('-expense_date')
+    )
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        'Expense #', 'Date', 'Submitted By', 'Origin', 'Destination',
+        'Miles', 'Rate', 'Amount', 'Status', 'Property', 'GL Code',
+    ])
+    for exp in qs:
+        writer.writerow([
+            exp.expense_number,
+            exp.expense_date.isoformat() if exp.expense_date else '',
+            exp.submitted_by.get_full_name() or exp.submitted_by.email,
+            exp.mileage_origin or '',
+            exp.mileage_destination or '',
+            float(exp.mileage_miles) if exp.mileage_miles is not None else '',
+            float(exp.mileage_rate) if exp.mileage_rate is not None else '',
+            float(exp.amount) if exp.amount is not None else '',
+            exp.status,
+            exp.property_name or '',
+            exp.gl_code or '',
+        ])
+    response = HttpResponse(output.getvalue(), content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="mileage_log.csv"'
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Expense Templates
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_templates_api(request):
+    from .models import ExpenseTemplate
+    if request.method == 'GET':
+        qs = ExpenseTemplate.objects.filter(created_by=request.user).order_by('name')
+        return JsonResponse({'templates': [
+            {'id': t.id, 'name': t.name, 'category': t.category, 'description': t.description,
+             'property_name': t.property_name, 'property_number': t.property_number, 'gl_code': t.gl_code}
+            for t in qs
+        ]})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    name = (data.get('name') or '').strip()
+    category = (data.get('category') or '').strip()
+    if not name or not category:
+        return JsonResponse({'error': 'name and category are required'}, status=400)
+    t = ExpenseTemplate.objects.create(
+        created_by=request.user, name=name, category=category,
+        description=data.get('description', ''),
+        property_name=data.get('property_name', ''),
+        property_number=data.get('property_number') or None,
+        gl_code=data.get('gl_code', ''),
+    )
+    return JsonResponse({'template': {
+        'id': t.id, 'name': t.name, 'category': t.category, 'description': t.description,
+        'property_name': t.property_name, 'property_number': t.property_number, 'gl_code': t.gl_code,
+    }}, status=201)
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def expense_template_detail_api(request, pk):
+    from .models import ExpenseTemplate
+    try:
+        t = ExpenseTemplate.objects.get(pk=pk)
+    except ExpenseTemplate.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if t.created_by != request.user and _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    t.delete()
+    return JsonResponse({'status': 'deleted'})
+
+
+# ---------------------------------------------------------------------------
+# Pending Approval Reminder Emails
+# ---------------------------------------------------------------------------
+
+@login_required
+@require_http_methods(['POST'])
+def expense_send_reminders_api(request):
+    from .models import Expense, ExpenseUserRole
+    from .expense_email import _send, SITE_URL
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    cutoff = timezone.now() - timezone.timedelta(days=3)
+    old_pending = (
+        Expense.objects.filter(status='pending', submitted_at__lte=cutoff)
+        .select_related('submitted_by')
+        .order_by('submitted_by_id', '-submitted_at')
+    )
+    managers = ExpenseUserRole.objects.filter(
+        role__in=['manager', 'finance_admin']
+    ).select_related('user')
+    mgr_exps = {}
+    for exp in old_pending:
+        for mgr_role in managers:
+            if (mgr_role.all_properties or mgr_role.role == 'finance_admin' or
+                    (exp.property_number and exp.property_number in (mgr_role.scoped_property_numbers or []))):
+                mgr_exps.setdefault(mgr_role.user, []).append(exp)
+    sent = 0
+    for mgr_user, exps in mgr_exps.items():
+        lines = '\n'.join(
+            f'  - {e.expense_number} | {e.submitted_by.get_full_name() or e.submitted_by.email}'
+            f' | ${float(e.amount):,.2f} | submitted {e.submitted_at.date() if e.submitted_at else "unknown"}'
+            for e in exps
+        )
+        subject = f'[Olympus Expenses] {len(exps)} expense(s) awaiting your approval'
+        body = (
+            f'The following expenses have been pending for more than 3 days:\n\n'
+            f'{lines}\n\n'
+            f'Review at: {SITE_URL}/expenses/\n'
+        )
+        _send(subject, body, [mgr_user.email])
+        sent += 1
+    return JsonResponse({'emails_sent': sent})
+
+
+@login_required
+def overview_trends_api(request):
+	"""Return revenue + occupancy trend data for a requested number of trailing months."""
+	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+	months = max(1, min(60, int(request.GET.get('months', 12))))
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+	if allowed_property_numbers is not None:
+		if allowed_property_numbers:
+			snap_qs = snap_qs.filter(property_number__in=allowed_property_numbers)
+			kpi_qs  = kpi_qs.filter(property_number__in=allowed_property_numbers)
+		else:
+			snap_qs = snap_qs.none()
+			kpi_qs  = kpi_qs.none()
+	elif allowed_property_names is not None:
+		if allowed_property_names:
+			snap_qs = snap_qs.filter(property_name__in=allowed_property_names)
+			kpi_qs  = kpi_qs.filter(property_name__in=allowed_property_names)
+		else:
+			snap_qs = snap_qs.none()
+			kpi_qs  = kpi_qs.none()
+
+	latest_kpi_date = (
+		kpi_qs.filter(total_rental_income__isnull=False)
+		.aggregate(latest=Max('enddateofmonth'))['latest']
+	)
+	latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
+
+	rev_labels, rev_data = [], []
+	occ_labels, occ_data = [], []
+
+	if latest_kpi_date:
+		ref = latest_kpi_date
+		mo_back = (ref.month - 1 - (months - 1)) % 12
+		yr_back = ref.year + ((ref.month - 1 - (months - 1)) // 12)
+		start_date = date(yr_back, mo_back + 1, 1)
+		rev_rows = (
+			kpi_qs.filter(enddateofmonth__gte=start_date, enddateofmonth__lte=ref, total_rental_income__isnull=False)
+			.annotate(yr=ExtractYear('enddateofmonth'), mo=ExtractMonth('enddateofmonth'))
+			.values('yr', 'mo').annotate(revenue=Sum('total_rental_income')).order_by('yr', 'mo')
+		)
+		for r in rev_rows:
+			try:
+				rev_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+			except Exception:
+				rev_labels.append(f"{r['mo']}-{r['yr']}")
+			rev_data.append(round((r['revenue'] or 0) / 1_000_000, 2))
+
+	if latest_snap_date:
+		ref2 = latest_snap_date
+		mo_back2 = (ref2.month - 1 - (months - 1)) % 12
+		yr_back2 = ref2.year + ((ref2.month - 1 - (months - 1)) // 12)
+		start_date2 = date(yr_back2, mo_back2 + 1, 1)
+		occ_rows = (
+			snap_qs.filter(snapshotdate__gte=start_date2, snapshotdate__lte=ref2, percentage_occupacy__gt=0)
+			.annotate(yr=ExtractYear('snapshotdate'), mo=ExtractMonth('snapshotdate'))
+			.values('yr', 'mo').annotate(avg_occ_val=Avg('percentage_occupacy')).order_by('yr', 'mo')
+		)
+		for r in occ_rows:
+			try:
+				occ_labels.append(datetime(int(r['yr']), int(r['mo']), 1).strftime('%b-%y'))
+			except Exception:
+				occ_labels.append(f"{r['mo']}-{r['yr']}")
+			occ_data.append(round(r['avg_occ_val'] or 0, 1))
+
+	return JsonResponse({
+		'revenue_trend':   {'labels': rev_labels,  'data': rev_data},
+		'occupancy_trend': {'labels': occ_labels,  'data': occ_data},
+		'months': months,
+	})

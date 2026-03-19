@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Report Grabber — Olympus{% endblock %}
+{% block extra_head %}
+<style>
+.pd-wrap{padding:24px 32px 64px;max-width:860px;margin:0 auto}
+.pd-hdr{display:flex;align-items:center;gap:12px;margin-bottom:24px}
+.pd-back{font-size:13px;color:#2D5A9E;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+.pd-back:hover{text-decoration:underline}
+.pd-title{font-size:22px;font-weight:700;color:#1A1A2E;margin:0 0 4px}
+.pd-sub{font-size:14px;color:#6B7280}
+.pd-card{background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:24px;margin-bottom:16px}
+.pd-card h3{font-size:14px;font-weight:600;color:#1A1A2E;margin:0 0 10px}
+.pd-placeholder{font-size:13px;color:#9CA3AF;font-style:italic}
+</style>
+{% endblock %}
+{% block content %}
+<div class="pd-wrap">
+  <a href="/processes/" class="pd-back">← Back to Processes</a>
+  <div style="margin-top:16px;margin-bottom:24px">
+    <div class="pd-title">Report Grabber</div>
+    <div class="pd-sub">Trade Out and Leasing Trend report extraction workflow</div>
+  </div>
+  <div class="pd-card">
+    <h3>Documentation</h3>
+    <p class="pd-placeholder">Process documentation coming soon. This page will contain step-by-step workflow details, schedule information, and troubleshooting guides.</p>
+  </div>
+</div>
+{% endblock %}

@@ -33,6 +33,7 @@ urlpatterns = [
     #path('dashboard/sample/', dashboard_views.sample_page, name='dashboard_sample'),
 ]
 
-# Serve static files in development
+# Serve static and media files in development
 if settings.DEBUG:
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT or settings.BASE_DIR / 'static')
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

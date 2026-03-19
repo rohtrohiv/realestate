@@ -1276,3 +1276,254 @@ class MarketRentResearch(models.Model):
 
     def __str__(self):
         return f"{self.property_name} ({self.researched_at:%Y-%m-%d})"
+
+
+# ─────────────────────────────────────────────────────────────
+# Expense Management Models
+# ─────────────────────────────────────────────────────────────
+
+class ExpenseUserRole(models.Model):
+    """Maps a Django auth User to an expense-system role, optionally scoped to properties."""
+    ROLE_CHOICES = [
+        ('employee', 'Employee'),
+        ('manager', 'Manager'),
+        ('finance_admin', 'Finance Admin'),
+    ]
+    user = models.OneToOneField(
+        'auth.User',
+        on_delete=models.CASCADE,
+        related_name='expense_role',
+    )
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='employee')
+    # JSON list of property_number integers this manager is scoped to
+    scoped_property_numbers = models.JSONField(default=list, blank=True)
+    # If True, manager/admin sees ALL properties (always True for finance_admin)
+    all_properties = models.BooleanField(default=False)
+    added_by = models.EmailField(blank=True, default='')
+    added_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'expense_user_role'
+
+    def __str__(self):
+        return f"{self.user.email} → {self.role}"
+
+    def can_see_property(self, property_number):
+        if self.all_properties or self.role == 'finance_admin':
+            return True
+        return int(property_number) in (self.scoped_property_numbers or [])
+
+
+class ExpenseReport(models.Model):
+    """Groups multiple expense line items into a single submission."""
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('pending', 'Pending Approval'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('withdrawn', 'Withdrawn'),
+        ('paid', 'Paid'),
+    ]
+    report_number = models.CharField(max_length=20, unique=True, db_index=True)
+    submitted_by = models.ForeignKey(
+        'auth.User', on_delete=models.PROTECT, related_name='expense_reports'
+    )
+    title = models.CharField(max_length=255)
+    purpose = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    approver_note = models.TextField(blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='reviewed_expense_reports',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    paid_date = models.DateField(null=True, blank=True)
+    paid_reference = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'expense_report'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.report_number}: {self.title}"
+
+    @property
+    def total_amount(self):
+        return self.expenses.aggregate(t=models.Sum('amount'))['t'] or 0
+
+
+class Expense(models.Model):
+    """A single expense line item. Can be standalone or attached to an ExpenseReport."""
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('pending', 'Pending Approval'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('withdrawn', 'Withdrawn'),
+        ('paid', 'Paid'),
+    ]
+    CATEGORY_CHOICES = [
+        ('travel', 'Travel & Transportation'),
+        ('meals', 'Meals & Entertainment'),
+        ('office', 'Office Supplies'),
+        ('marketing', 'Marketing & Advertising'),
+        ('maintenance', 'Maintenance & Repairs'),
+        ('professional', 'Professional Services'),
+        ('technology', 'Technology & Software'),
+        ('perdiem', 'Per Diem'),
+        ('mileage', 'Mileage'),
+        ('other', 'Other'),
+    ]
+
+    expense_number = models.CharField(max_length=20, unique=True, db_index=True)
+    report = models.ForeignKey(
+        ExpenseReport, on_delete=models.CASCADE,
+        null=True, blank=True, related_name='expenses',
+    )
+    submitted_by = models.ForeignKey(
+        'auth.User', on_delete=models.PROTECT, related_name='submitted_expenses'
+    )
+    property_number = models.IntegerField(null=True, blank=True)
+    property_name = models.CharField(max_length=255, blank=True, default='')
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    expense_date = models.DateField()
+    description = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    approver_note = models.TextField(blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='reviewed_expenses',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    # Split expense fields
+    is_split = models.BooleanField(default=False)
+    split_group_key = models.CharField(max_length=50, blank=True, default='', db_index=True)
+    split_total_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    split_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+
+    # Mileage fields
+    mileage_miles = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    mileage_rate = models.DecimalField(max_digits=5, decimal_places=3, null=True, blank=True)
+    mileage_origin = models.CharField(max_length=255, blank=True, default='')
+    mileage_destination = models.CharField(max_length=255, blank=True, default='')
+
+    # Per diem fields
+    perdiem_city = models.CharField(max_length=255, blank=True, default='')
+    perdiem_state = models.CharField(max_length=2, blank=True, default='')
+    perdiem_days = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    perdiem_daily_rate = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    gl_code = models.CharField(max_length=50, blank=True, default='')
+    paid_date = models.DateField(null=True, blank=True)
+    paid_reference = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'expense'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['submitted_by', 'status']),
+            models.Index(fields=['property_number', 'status']),
+            models.Index(fields=['expense_date']),
+        ]
+
+    def __str__(self):
+        return f"{self.expense_number}: {self.get_category_display()} ${self.amount}"
+
+
+class ExpenseAttachment(models.Model):
+    """Receipt or supporting file attached to an expense."""
+    expense = models.ForeignKey(
+        Expense, on_delete=models.CASCADE, related_name='attachments'
+    )
+    file = models.FileField(upload_to='expense_receipts/%Y/%m/')
+    original_filename = models.CharField(max_length=255)
+    file_size = models.IntegerField(default=0)
+    content_type = models.CharField(max_length=100, blank=True, default='')
+    uploaded_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'expense_attachment'
+
+    def __str__(self):
+        return f"{self.original_filename} → {self.expense.expense_number}"
+
+
+class ExpenseComment(models.Model):
+    """Threaded comment on an expense or report."""
+    expense = models.ForeignKey(
+        Expense, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='db_comments',
+    )
+    report = models.ForeignKey(
+        ExpenseReport, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='db_comments',
+    )
+    author = models.ForeignKey('auth.User', on_delete=models.PROTECT)
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'expense_comment'
+        ordering = ['created_at']
+
+    def __str__(self):
+        target = self.expense or self.report
+        return f"{self.author.email} on {target}"
+
+
+class ExpenseAuditLog(models.Model):
+    """Immutable audit trail for all expense actions."""
+    expense = models.ForeignKey(
+        Expense, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='audit_entries',
+    )
+    report = models.ForeignKey(
+        ExpenseReport, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='audit_entries',
+    )
+    # submitted, approved, rejected, withdrawn, resubmitted, comment_added, role_assigned
+    action = models.CharField(max_length=50)
+    actor = models.ForeignKey('auth.User', on_delete=models.PROTECT)
+    note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'expense_audit_log'
+        ordering = ['created_at']
+
+    def __str__(self):
+        target = self.expense or self.report
+        return f"[{self.created_at:%Y-%m-%d %H:%M}] {self.actor.email} {self.action} on {target}"
+
+
+class ExpenseTemplate(models.Model):
+    """Saved expense template for quick form pre-fill."""
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='expense_templates'
+    )
+    name = models.CharField(max_length=100)
+    category = models.CharField(max_length=20)
+    description = models.TextField(blank=True, default='')
+    property_name = models.CharField(max_length=255, blank=True, default='')
+    property_number = models.IntegerField(null=True, blank=True)
+    gl_code = models.CharField(max_length=50, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'expense_template'
+        ordering = ['name']
+
+    def __str__(self):
+        return f"{self.name} ({self.category}) by {self.created_by.email}"

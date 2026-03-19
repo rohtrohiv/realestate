@@ -5,7 +5,33 @@
 
 {% block extra_head %}
 {{ block.super }}
-<style>.metrics-grid { grid-template-columns:repeat(7,1fr) !important; }</style>
+<style>
+/* ── 7-column grid ── */
+.metrics-grid { grid-template-columns:repeat(7,1fr) !important; gap:12px !important; margin:16px 0 !important; }
+
+/* ── Match overview health-card style ── */
+.metric-card {
+  border-left: none !important;
+  border-top: 3px solid #ECEAE5;              /* overridden per-card by JS */
+  padding: 14px 16px !important;
+  transition: box-shadow .15s, transform .15s !important;
+}
+.metric-card.accent-teal  { border-left: none !important; }
+.metric-card.accent-blue  { border-left: none !important; }
+.metric-card strong {
+  font-size: 24px !important;
+  color: #1D1B18;                              /* overridden per-card by JS */
+  margin-top: 2px !important;
+  line-height: 1 !important;
+}
+.metric-card span { margin-bottom: 4px !important; letter-spacing: .07em !important; }
+.metric-card .mc-icon { width:28px; height:28px; border-radius:7px; background:#EEF3FB; display:flex; align-items:center; justify-content:center; }
+.metric-card .mc-icon svg { width:14px; height:14px; stroke:#2D5A9E; }
+.yoy-badge  { margin-top:6px; }
+.yoy-label  { display:none !important; }     /* redundant — date range shown in subtitle */
+.metric-card:hover { transform:translateY(-2px) !important; box-shadow:0 6px 20px rgba(0,0,0,.10) !important; }
+.mc-sub { font-size:11px; color:#94a3b8; margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
 {% endblock %}
 
 {% block metric_cards %}
@@ -33,6 +59,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.new_pct_of_total }}% of total leases</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -56,6 +83,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  {% if metrics.leasing_total_apps or metrics.leasing_total_visits %}<div class="mc-sub">{{ metrics.leasing_total_apps }} apps · {{ metrics.leasing_total_visits }} visits</div>{% endif %}
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -79,6 +107,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.new_leases }} new leases</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -102,6 +131,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.new_pct_positive }}% positive</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -125,6 +155,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">vs ${{ metrics.new_lease_trade_out_avg_dollar|floatformat:0 }} w/ conc</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -148,6 +179,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">vs {{ metrics.new_lease_trade_out_avg_percent|floatformat:2 }}% w/ conc</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -171,6 +203,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  {% if metrics.new_avg_concession %}<div class="mc-sub">avg ${{ metrics.new_avg_concession }}/lease</div>{% endif %}
 </article>
 
 <!-- Renewals Group -->
@@ -197,6 +230,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.renewal_pct_of_total }}% of total leases</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -220,6 +254,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.renewals }} of {{ metrics.total_leases }} leases</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -243,6 +278,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.renewals }} renewals</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -266,6 +302,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ metrics.renewal_pct_positive }}% positive</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -289,6 +326,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">vs ${{ metrics.renewal_trade_out_avg_dollar|floatformat:0 }} w/ conc</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -312,6 +350,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">vs {{ metrics.renewal_trade_out_avg_percent|floatformat:2 }}% w/ conc</div>
 </article>
 <article class="metric-card accent-teal">
   <div class="mc-top">
@@ -335,6 +374,7 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  {% if metrics.renewal_avg_concession %}<div class="mc-sub">avg ${{ metrics.renewal_avg_concession }}/lease</div>{% endif %}
 </article>
 {% endblock %}
 
@@ -346,6 +386,39 @@
 {% else %}
 {{ block.super }}
 {% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+{{ block.super }}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('.metric-card').forEach(function(card) {
+    var strong = card.querySelector('strong');
+    if (!strong) return;
+    var text = strong.textContent.trim().replace(/,/g, '');
+    // Detect negative: "-9.94%" or "$-180"
+    var isNeg = /^-/.test(text) || /^\$-/.test(text);
+    // Detect monetary or percentage value (has $ or %)
+    var isValued = text.indexOf('$') !== -1 || text.indexOf('%') !== -1;
+    var isZero = /^[\$]?0+(%)?$/.test(text);
+
+    var valueColor, borderColor;
+    if (isNeg) {
+      valueColor  = '#D44040';
+      borderColor = '#D44040';
+    } else if (isValued && !isZero) {
+      valueColor  = '#22915A';
+      borderColor = '#22915A';
+    } else {
+      // Counts and zeros — neutral
+      valueColor  = '#1D1B18';
+      borderColor = '#273B56';
+    }
+    strong.style.color = valueColor;
+    card.style.borderTopColor = borderColor;
+  });
+});
+</script>
 {% endblock %}
 
 {% block charts_section %}

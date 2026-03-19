@@ -5,7 +5,7 @@
 {% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card" style="position:relative;">
+<article class="metric-card" style="position:relative;border-top-color:#273B56;">
   <div class="kpi-card-top">
     <span>Delinquent As Of</span>
     <div class="kpi-icon-plain snapshot-date-trigger" id="snapshotDateTrigger" data-tip="Click to open calendar and select a daily snapshot date." style="cursor:pointer;">
@@ -13,6 +13,7 @@
     </div>
   </div>
   <strong id="snapshotDateDisplay">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
+  <div class="mc-sub">{{ metrics.total_record_count|intcomma }} records · {{ total_properties }} propert{{ total_properties|pluralize:"y,ies" }}</div>
   <!-- Snapshot calendar picker -->
   <div id="snapshotCalendar" class="snap-cal" style="display:none;">
     <div class="snap-cal-nav">
@@ -29,7 +30,7 @@
     </div>
   </div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:#D44040;">
   <div class="kpi-card-top">
     <span>Total Delinquent</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -53,8 +54,9 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">{{ delinquency_group_count|intcomma }} residents · avg ${{ metrics.avg_delinquent_per_resident|floatformat:0|intcomma }}/resident</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:#22915A;">
   <div class="kpi-card-top">
     <span>Total Prepaid</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
@@ -78,6 +80,32 @@
   </div>
   {% endif %}{% endwith %}
   {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  {% if metrics.unit_count %}<div class="mc-sub">{{ metrics.unit_count|intcomma }} total units · Net: ${{ metrics.net_delinquency|floatformat:2|intcomma }}</div>{% endif %}
+</article>
+<article class="metric-card" style="border-top-color:#D47820;">
+  <div class="kpi-card-top">
+    <span>% Units Delinquent</span>
+    <div class="kpi-icon-plain" data-tip="Percentage of total units with a delinquent balance. Calculated as unique delinquent residents divided by total units.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+    </div>
+  </div>
+  <strong>{{ metrics.pct_units_delinquent|floatformat:1 }}%</strong>
+  <div class="mc-sub">{{ delinquency_group_count|intcomma }} of {{ metrics.unit_count|intcomma }} units</div>
+</article>
+<article class="metric-card" style="border-top-color:#B91C1C;">
+  <div class="kpi-card-top">
+    <span>90+ Days</span>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      <div class="kpi-icon-plain" data-tip="Total delinquent balance aged 90 or more days. This is the highest-risk, least-collectible portion of the delinquency portfolio.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      </div>
+      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('days_90_plus')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+    </div>
+  </div>
+  <strong>${{ metrics.days_90_plus|default_if_none:0|floatformat:0|intcomma }}</strong>
+  <div class="mc-sub">{{ metrics.days_90_plus_pct|floatformat:1 }}% of total delinquent</div>
 </article>
 {% endblock %}
 
@@ -90,11 +118,13 @@
 body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
 .container { padding: 0 24px 48px !important; }
 
-/* Metric cards — teal left accent to match dashboard KPI financial cards */
+/* Metric cards — top border accent matching Portfolio Overview health cards */
 .metric-card {
-  border-left: 3px solid #273B56 !important;
+  border-left: none !important;
+  border-top: 3px solid #ECEAE5;   /* overridden per-card by inline style */
+  transition: box-shadow .15s, transform .15s !important;
 }
-.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
+.metric-card:hover { transform: translateY(-2px) !important; box-shadow: 0 6px 20px rgba(0,0,0,.10) !important; }
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
@@ -104,10 +134,13 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
 }
 .metric-card strong {
-  font-size: 32px; font-weight: 700; color: #1D1B18;
-  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
+  font-size: 24px !important; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1 !important;
+  margin-top: 2px !important;
 }
 .metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+.yoy-label { display: none !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
 .kpi-icon-plain {
@@ -449,8 +482,92 @@ section.charts-grid .chart-card {
 .delinquency-table thead th[draggable="true"] { cursor:grab; }
 .delinquency-table thead th.col-dragging { opacity:0.4; cursor:grabbing; }
 .delinquency-table thead th.col-drag-over { box-shadow:inset 3px 0 0 #273B56; }
+/* ── Aging breakdown strip ── */
+.aging-strip-card {
+  background:#fff; border:1px solid #ECEAE5; border-radius:12px;
+  padding:20px 24px; margin-bottom:20px;
+}
+.aging-strip-hdr {
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:16px;
+}
+.aging-strip-title { font-size:14px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; }
+.aging-risk-badge {
+  display:inline-flex; align-items:center; gap:5px;
+  font-size:12px; font-weight:700; padding:4px 10px;
+  border-radius:20px; background:#FEF2F2; color:#D44040;
+}
+.aging-risk-badge.medium { background:#FFF7ED; color:#D47820; }
+.aging-risk-badge.low { background:#F0FDF4; color:#22915A; }
+.aging-bar-track {
+  display:flex; width:100%; height:28px; border-radius:6px; overflow:hidden; gap:2px;
+}
+.aging-segment {
+  display:flex; align-items:center; justify-content:center;
+  min-width:0; height:100%; transition:flex .4s ease;
+  font-size:11px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden;
+}
+.aging-labels { display:flex; margin-top:10px; gap:2px; }
+.aging-label-item {
+  display:flex; flex-direction:column; align-items:center;
+  min-width:0; transition:flex .4s ease;
+}
+.aging-label-bucket { font-size:11px; font-weight:600; color:#6D6A63; }
+.aging-label-amount { font-size:12px; font-weight:700; color:#1D1B18; white-space:nowrap; }
+.aging-label-pct { font-size:10px; color:#94a3b8; }
+/* ── Status pill row ── */
+.status-pill-row {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  padding:14px 24px; border-bottom:1px solid #F1F5F9;
+  background:#FDFCFA;
+}
+.status-pill-label { font-size:11px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.07em; margin-right:4px; }
+.status-pill {
+  display:inline-flex; align-items:center; gap:5px;
+  padding:4px 10px; border-radius:20px; font-size:12px; font-weight:600;
+  border:1px solid #ECEAE5; background:#fff; color:#334155; cursor:default;
+}
+.status-pill-count { font-size:13px; font-weight:700; color:#273B56; }
 {% endblock %}
 {% block charts_section %}
+<!-- ── Aging Breakdown Strip ── -->
+<div class="aging-strip-card">
+  <div class="aging-strip-hdr">
+    <span class="aging-strip-title">Aging Breakdown &nbsp;·&nbsp; ${{ metrics.total_delinquent|default_if_none:0|floatformat:0|intcomma }} total</span>
+    <span class="aging-risk-badge {% if metrics.collection_risk_label == 'Medium' %}medium{% elif metrics.collection_risk_label == 'Low' %}low{% endif %}">
+      ● {{ metrics.collection_risk_pct|floatformat:1 }}% is 60+ days &nbsp;·&nbsp; {{ metrics.collection_risk_label }} Collection Risk
+    </span>
+  </div>
+  <div class="aging-bar-track">
+    <div class="aging-segment" style="flex:{{ metrics.days_0_30_pct }};background:#F59E0B;">{% if metrics.days_0_30_pct >= 8 %}{{ metrics.days_0_30_pct }}%{% endif %}</div>
+    <div class="aging-segment" style="flex:{{ metrics.days_30_60_pct }};background:#F97316;">{% if metrics.days_30_60_pct >= 8 %}{{ metrics.days_30_60_pct }}%{% endif %}</div>
+    <div class="aging-segment" style="flex:{{ metrics.days_60_90_pct }};background:#EF4444;">{% if metrics.days_60_90_pct >= 8 %}{{ metrics.days_60_90_pct }}%{% endif %}</div>
+    <div class="aging-segment" style="flex:{{ metrics.days_90_plus_pct }};background:#B91C1C;">{% if metrics.days_90_plus_pct >= 8 %}{{ metrics.days_90_plus_pct }}%{% endif %}</div>
+  </div>
+  <div class="aging-labels">
+    <div class="aging-label-item" style="flex:{{ metrics.days_0_30_pct }};">
+      <span class="aging-label-bucket">0–30 days</span>
+      <span class="aging-label-amount">${{ metrics.days_0_30|default_if_none:0|floatformat:0|intcomma }}</span>
+      <span class="aging-label-pct">{{ metrics.days_0_30_pct }}%</span>
+    </div>
+    <div class="aging-label-item" style="flex:{{ metrics.days_30_60_pct }};">
+      <span class="aging-label-bucket">30–60 days</span>
+      <span class="aging-label-amount">${{ metrics.days_30_60|default_if_none:0|floatformat:0|intcomma }}</span>
+      <span class="aging-label-pct">{{ metrics.days_30_60_pct }}%</span>
+    </div>
+    <div class="aging-label-item" style="flex:{{ metrics.days_60_90_pct }};">
+      <span class="aging-label-bucket">60–90 days</span>
+      <span class="aging-label-amount">${{ metrics.days_60_90|default_if_none:0|floatformat:0|intcomma }}</span>
+      <span class="aging-label-pct">{{ metrics.days_60_90_pct }}%</span>
+    </div>
+    <div class="aging-label-item" style="flex:{{ metrics.days_90_plus_pct }};">
+      <span class="aging-label-bucket">90+ days</span>
+      <span class="aging-label-amount">${{ metrics.days_90_plus|default_if_none:0|floatformat:0|intcomma }}</span>
+      <span class="aging-label-pct">{{ metrics.days_90_plus_pct }}%</span>
+    </div>
+  </div>
+</div>
+
 {% if leaderboard_data or prepaid_leaderboard_data %}
 <div style="margin-bottom:24px;">
   <div class="lb-collapse-hdr" id="lbCollapseToggle" onclick="toggleLeaderboards()">
@@ -562,9 +679,9 @@ section.charts-grid .chart-card {
       </span>
     </div>
     <div class="table-tools">
-      <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="false">
-        <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;"><polyline points="6 9 12 15 18 9"/></svg>
-        <span class="js-collapse-label">Show table</span>
+      <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="true">
+        <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="js-collapse-label">Hide table</span>
       </button>
       {% if export_url %}
       <div class="export-dropdown-wrap" style="position:relative;display:inline-block;">
@@ -597,7 +714,11 @@ section.charts-grid .chart-card {
       </div>
     </div>
   </header>
-  <div class="js-table-collapsible" style="display:none;">
+  <div class="js-table-collapsible">
+  <div class="status-pill-row" id="statusPillRow">
+    <span class="status-pill-label">Status</span>
+    <span id="statusPillsContainer" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></span>
+  </div>
   <div class="table-hint">Click a resident to expand and review the full delinquency breakdown.</div>
   <footer id="delinquencyPagerTop" style="display:none;border-bottom:1px solid #e5e9f0;border-top:none;">
     <span id="delinquencyPagerTopSummary">Showing 0 to 0 of 0 residents</span>
@@ -1040,6 +1161,24 @@ document.addEventListener('DOMContentLoaded', function(){
   const groupColumns = JSON.parse('{{ delinquency_group_columns_json|default:"[]"|escapejs }}');
   const detailColumns = JSON.parse('{{ delinquency_detail_columns_json|default:"[]"|escapejs }}');
 
+  // ── Status distribution pills ──
+  (function(){
+    var container = document.getElementById('statusPillsContainer');
+    if(!container || !Array.isArray(groupData)) return;
+    var counts = {};
+    groupData.forEach(function(g){
+      var s = (g.status || '--').trim();
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    var sorted = Object.entries(counts).sort(function(a,b){ return b[1]-a[1]; });
+    var html = '';
+    sorted.forEach(function(entry){
+      var label = entry[0], cnt = entry[1];
+      html += '<span class="status-pill"><span class="status-pill-count">' + cnt + '</span>&nbsp;' + label + '</span>';
+    });
+    container.innerHTML = html || '<span style="font-size:12px;color:#94a3b8;">No status data</span>';
+  })();
+
   const table = document.getElementById('delinquencyTable');
   if(!table || !Array.isArray(groupData) || !groupData.length){
     const emptyEl = document.getElementById('delinquencyTableEmpty');
@@ -1343,17 +1482,20 @@ document.addEventListener('DOMContentLoaded', function(){
   var propertyMap = {};
   groupData.forEach(function(g){
     var pname = g.property || 'Unknown';
-    if(!propertyMap[pname]) propertyMap[pname] = {total_delinquent:0, total_prepaid:0};
+    if(!propertyMap[pname]) propertyMap[pname] = {total_delinquent:0, total_prepaid:0, days_90_plus:0};
     propertyMap[pname].total_delinquent += parseFloat(g.total_delinquent) || 0;
     propertyMap[pname].total_prepaid += parseFloat(g.total_prepaid) || 0;
+    propertyMap[pname].days_90_plus += parseFloat(g.days_90_plus) || 0;
   });
   var snapData = {
-    total_delinquent: {label:'Total Delinquent', prefix:'$', unit:'', rows:[]},
-    total_prepaid:    {label:'Total Prepaid',    prefix:'$', unit:'', rows:[]}
+    total_delinquent: {label:'Total Delinquent by Property', prefix:'$', unit:'', rows:[]},
+    total_prepaid:    {label:'Total Prepaid by Property',    prefix:'$', unit:'', rows:[]},
+    days_90_plus:     {label:'90+ Days by Property',         prefix:'$', unit:'', rows:[]}
   };
   Object.keys(propertyMap).forEach(function(name){
     snapData.total_delinquent.rows.push({name:name, value: Math.round(propertyMap[name].total_delinquent*100)/100});
     snapData.total_prepaid.rows.push({name:name, value: Math.round(propertyMap[name].total_prepaid*100)/100});
+    snapData.days_90_plus.rows.push({name:name, value: Math.round(propertyMap[name].days_90_plus*100)/100});
   });
 
   var _dSnapKey = '', _dSnapSortKey = 'value', _dSnapSortAsc = false, _dSnapOpen = false;

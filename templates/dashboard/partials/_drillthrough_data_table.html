@@ -13,9 +13,9 @@
         </span>
       </div>
       <div class="table-tools">
-        <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="false">
-          <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;"><polyline points="6 9 12 15 18 9"/></svg>
-          <span class="js-collapse-label">Show table</span>
+        <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="true">
+          <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+          <span class="js-collapse-label">Hide table</span>
         </button>
         {% if export_url %}
           {% if pagination and pagination.total_count or metrics.unit_count %}
@@ -63,7 +63,7 @@
         </div>
       </div>
     </header>
-    <div class="js-table-collapsible" style="display:none;">
+    <div class="js-table-collapsible">
     {% if pagination and pagination.total_pages and pagination.total_pages|default:0 > 1 and pagination.total_count %}
       <footer style="border-bottom:1px solid #e5e9f0;border-top:none;">
         <span>

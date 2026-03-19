@@ -416,6 +416,25 @@ def build_financial_data(investor_exclude='LivCor', year=None):
     except Exception:
         pass
 
+    # Fallback: fill any missing city/state from analytics.dim_info_property (keyed by property_number)
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT property_number, city, state "
+                "FROM analytics.dim_info_property "
+                "WHERE property_number IS NOT NULL AND city IS NOT NULL"
+            )
+            for _pnum, _city, _state in _cur.fetchall():
+                _code = str(int(_pnum))
+                if _code not in prop_location or not prop_location[_code].get('city'):
+                    prop_location[_code] = {
+                        'city': (_city or '').strip(),
+                        'state': (_state or '').strip(),
+                    }
+    except Exception:
+        pass
+
     # ── 2. Determine which properties have financial data ─────────────────
     actual_props = set(
         IncomeStatementActual.objects.filter(is_mtd=False)

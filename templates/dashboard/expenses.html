@@ -5,6 +5,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.22.5/babel.min.js"></script>
+{% if google_maps_key %}<script src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_key }}&libraries=places" async defer></script>{% endif %}
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 .container{padding:0!important;margin:0!important;max-width:none!important}
@@ -61,6 +62,14 @@
 .badge-draft{background:#F8F7F3;color:#5A5A6E;border:1px solid #DCDAD0}
 .badge-split{background:#EEF3FB;color:#2D5A9E;border:1px solid #C5D9F5}
 .badge-report{background:#F2EEFB;color:#5B2D9E;border:1px solid #C9B8F0}
+.badge-paid{background:#E8EEF7;color:#1C2C4A;border:1px solid #9EB3D0}
+.paid-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:500;display:flex;align-items:center;justify-content:center}
+.paid-modal{background:#fff;border-radius:10px;padding:24px;width:380px;box-shadow:0 8px 32px rgba(0,0,0,0.18)}
+.paid-modal-title{font-size:15px;font-weight:600;color:#1A1A2E;margin-bottom:16px}
+.tpl-chip-exp{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:16px;background:#F8F7F3;border:1px solid #DCDAD0;font-size:12px;color:#4A4A5E;cursor:pointer;transition:all 0.12s;user-select:none}
+.tpl-chip-exp:hover{border-color:#C9A96E;background:#FDFBF5;color:#1A1A2E}
+.note-err{border-color:#E24B4A !important}
+.note-err-msg{font-size:11.5px;color:#A32020;margin-top:3px}
 .badge-dot{width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0}
 .policy-warn{background:#FDF5E8;border:1px solid #E8C97A;border-radius:6px;padding:8px 12px;font-size:12px;color:#92600A;display:flex;align-items:flex-start;gap:7px;margin-top:6px}
 .policy-warn-icon{flex-shrink:0;margin-top:1px}
@@ -246,8 +255,11 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 window.EXPENSE_USER = {
   name: "{{ user.get_full_name|default:user.username|escapejs }}",
   email: "{{ user.email|default:''|escapejs }}",
-  initials: "{{ user.first_name|default:user.username|slice:':1'|upper }}{{ user.last_name|default:''|slice:':1'|upper }}"
+  initials: "{{ user.first_name|default:user.username|slice:':1'|upper }}{{ user.last_name|default:''|slice:':1'|upper }}",
+  role: "{{ expense_role|default:'employee' }}"
 };
+window.CSRF_TOKEN = "{{ csrf_token }}";
+window.GOOGLE_MAPS_KEY = "{{ google_maps_key|default:'' }}";
 </script>
 {% verbatim %}
 <script type="text/babel">
@@ -264,26 +276,56 @@ const POLICY={meals:75,hotel:350,noReceiptMax:25};
 const US_STATES=[['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','DC/Washington'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']];
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-const SEED_EXPENSES=[
-  {id:'EXP-001',submittedBy:'Sarah Chen',property:'Olympus Hudson Oaks',category:'Travel & Transportation',amount:284.50,date:'2026-03-10',description:'Flight to Weatherford for property inspection',receiptName:'receipt_flight.pdf',status:'approved',approverNote:'',submittedAt:'2026-03-10',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Sarah Chen',at:'2026-03-10T09:14'},{action:'approved',by:'Derek Williams',at:'2026-03-11T10:22',note:''}]},
-  {id:'EXP-002',submittedBy:'Marcus Johnson',property:'Olympus Rodeo',category:'Maintenance & Repairs',amount:1250.00,date:'2026-03-08',description:'Emergency HVAC repair unit 204',receiptName:'HVAC_invoice.pdf',status:'approved',approverNote:'',submittedAt:'2026-03-08',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Marcus Johnson',at:'2026-03-08T08:30'},{action:'approved',by:'Derek Williams',at:'2026-03-09T09:00'}]},
-  {id:'EXP-003',submittedBy:'Amanda Torres',property:'Olympus Summit',category:'Office Supplies',amount:87.40,date:'2026-03-11',description:'Office supplies for leasing office',receiptName:null,status:'rejected',approverNote:'Missing receipt. Please resubmit.',submittedAt:'2026-03-11',splitGroup:null,comments:[{author:'Derek Williams',initials:'DW',text:'Receipts required for all expenses over $25.',at:'2026-03-12T10:15'}],auditLog:[{action:'submitted',by:'Amanda Torres',at:'2026-03-11T14:00'},{action:'rejected',by:'Derek Williams',at:'2026-03-12T10:12',note:'Missing receipt. Please resubmit.'}]},
-  {id:'EXP-004',submittedBy:'Sarah Chen',property:'Olympus Park Place',category:'Professional Services',amount:2100.00,date:'2026-03-07',description:'Legal review of lease addendum',receiptName:'legal_invoice.pdf',status:'approved',approverNote:'',submittedAt:'2026-03-07',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Sarah Chen',at:'2026-03-07T11:00'},{action:'approved',by:'Priya Patel',at:'2026-03-08T09:45'}]},
-  {id:'EXP-005',submittedBy:'Marcus Johnson',property:'Olympus Landing',category:'Technology & Software',amount:299.00,date:'2026-03-09',description:'Annual Buildium subscription renewal',receiptName:'buildium.pdf',status:'pending',approverNote:'',submittedAt:'2026-03-09',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Marcus Johnson',at:'2026-03-09T10:00'}]},
-  {id:'EXP-006',submittedBy:'Derek Williams',property:'Olympus Arbors',category:'Meals & Entertainment',amount:198.50,date:'2026-03-06',description:'Resident appreciation event catering',receiptName:'catering.pdf',status:'approved',approverNote:'',submittedAt:'2026-03-06',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Derek Williams',at:'2026-03-06T13:00'},{action:'approved',by:'Priya Patel',at:'2026-03-07T08:30'}]},
-  {id:'EXP-007',submittedBy:'Amanda Torres',property:'Olympus Park Place',category:'Travel & Transportation',amount:320.00,date:'2026-03-12',description:'Mileage reimbursement Q1 2026',receiptName:'mileage_log.pdf',status:'pending',approverNote:'',submittedAt:'2026-03-12',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Amanda Torres',at:'2026-03-12T09:00'}]},
-  {id:'EXP-008',submittedBy:'Marcus Johnson',property:'Olympus Summit',category:'Professional Services',amount:1800.00,date:'2026-03-03',description:'Pest control quarterly contract',receiptName:'pest_control.pdf',status:'approved',approverNote:'',submittedAt:'2026-03-03',splitGroup:null,comments:[],auditLog:[{action:'submitted',by:'Marcus Johnson',at:'2026-03-03T14:00'},{action:'approved',by:'Priya Patel',at:'2026-03-04T09:00'}]},
-];
-const SEED_REPORTS=[
-  {id:'RPT-001',submittedBy:'Priya Patel',title:'Q1 Corporate Travel',purpose:'Site visits and investor meetings',status:'pending',approverNote:'',submittedAt:'2026-03-13',comments:[],auditLog:[{action:'submitted',by:'Priya Patel',at:'2026-03-13T15:00'}],
-    items:[{key:'a',date:'2026-03-03',category:'Travel & Transportation',property:'HQ / Corporate',amount:312.40,description:'Flight DFW-ABQ for Rodeo walkthrough',receiptName:'flight_dfw_abq.pdf',allocations:null},{key:'b',date:'2026-03-07',category:'Travel & Transportation',property:'HQ / Corporate',amount:156.20,description:'Uber rides to site visits',receiptName:'uber_march.pdf',allocations:null},{key:'c',date:'2026-03-11',category:'Meals & Entertainment',property:'HQ / Corporate',amount:342.80,description:'Investor team lunch - Nobu Dallas',receiptName:'receipt_nobu.pdf',allocations:null}]},
-  {id:'RPT-002',submittedBy:'Derek Williams',title:'March TX Property Visits',purpose:'Regional manager travel and meals',status:'approved',approverNote:'Approved. Well documented.',submittedAt:'2026-03-05',comments:[{author:'Derek Williams',initials:'DW',text:'All receipts attached.',at:'2026-03-05T10:00'},{author:'Priya Patel',initials:'PP',text:'Confirmed. Approved.',at:'2026-03-06T09:00'}],auditLog:[{action:'submitted',by:'Derek Williams',at:'2026-03-05T10:00'},{action:'approved',by:'Priya Patel',at:'2026-03-06T09:00',note:'Approved. Well documented.'}],
-    items:[{key:'d',date:'2026-03-01',category:'Travel & Transportation',property:'Olympus Hudson Oaks',amount:180.00,description:'Drive + fuel to Hudson Oaks',receiptName:'fuel_receipt.pdf',allocations:null},{key:'e',date:'2026-03-02',category:'Meals & Entertainment',property:'Olympus Grandview',amount:74.50,description:'Team lunch at property',receiptName:'lunch_rec.pdf',allocations:null}]},
-];
-const SEED_TEMPLATES=[
-  {id:'t1',name:'TX Portfolio (3-way)',allocations:[{property:'Olympus Hudson Oaks',pct:34},{property:'Olympus Rodeo',pct:33},{property:'Olympus Summit',pct:33}]},
-  {id:'t2',name:'Corp + Grandview (50/50)',allocations:[{property:'HQ / Corporate',pct:50},{property:'Olympus Grandview',pct:50}]},
-];
+// API helpers
+const getCsrf=()=>window.CSRF_TOKEN||'';
+const apiPost=(url,body={})=>fetch(url,{method:'POST',headers:{'X-CSRFToken':getCsrf(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+const apiPut=(url,body={})=>fetch(url,{method:'PUT',headers:{'X-CSRFToken':getCsrf(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+const apiDelete=(url)=>fetch(url,{method:'DELETE',headers:{'X-CSRFToken':getCsrf()}});
+
+// Adapt API response to template format
+const initials2=(name)=>(name||' ').split(' ').filter(Boolean).map(w=>w[0].toUpperCase()).join('').slice(0,2);
+const adaptExp=e=>({
+  pk:e.id,id:e.expense_number,
+  submittedBy:e.submitted_by,
+  property:e.property_name||(e.property_number?`Prop ${e.property_number}`:''),
+  category:e.category,amount:parseFloat(e.amount)||0,
+  date:e.expense_date||'',description:e.description,vendor:e.vendor||'',
+  receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,
+  status:e.status,approverNote:e.approver_note||'',
+  submittedAt:e.submitted_at?e.submitted_at.slice(0,10):'',splitGroup:e.split_group_key||null,
+  glCode:e.gl_code||'',
+  paidDate:e.paid_date||null,
+  paidReference:e.paid_reference||'',
+  mileageOrigin:e.mileage_origin||'',
+  mileageDestination:e.mileage_destination||'',
+  comments:(e.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
+  auditLog:[],
+});
+const adaptRpt=r=>({
+  pk:r.id,id:r.report_number,submittedBy:r.submitted_by,title:r.title,purpose:'',
+  status:r.status,approverNote:r.approver_note||'',
+  submittedAt:r.submitted_at?r.submitted_at.slice(0,10):'',
+  paidDate:r.paid_date||null,
+  paidReference:r.paid_reference||'',
+  comments:(r.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
+  auditLog:[],
+  items:(r.expenses||[]).map(e=>({key:String(e.id),date:e.expense_date||'',category:e.category,
+    property:e.property_name||'',amount:parseFloat(e.amount)||0,description:e.description,
+    receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,allocations:null})),
+});
+
+// Upload a file to an already-created expense
+const uploadFile=async(pk,file)=>{
+  if(!file)return;
+  const fd=new FormData();fd.append('file',file);
+  await fetch(`/api/expenses/${pk}/upload/`,{method:'POST',headers:{'X-CSRFToken':getCsrf()},body:fd});
+};
+
+// Extract property_number + property_name from "101 - Olympus Hudson Oaks" strings
+const parseProperty=str=>{
+  const dash=(str||'').indexOf(' - ');
+  return dash>-1?{property_number:str.slice(0,dash),property_name:str.slice(dash+3)}:{property_number:null,property_name:str||''};
+};
 
 // helpers
 const fmt=n=>'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -295,7 +337,7 @@ const todayStr=()=>new Date().toISOString().split('T')[0];
 const nextExpNum=exps=>{const nums=exps.map(e=>{const m=e.id.match(/EXP-(\d+)/);return m?+m[1]:0});return Math.max(...nums,0)+1};
 const nextRptNum=rpts=>{const nums=rpts.map(r=>{const m=r.id.match(/RPT-(\d+)/);return m?+m[1]:0});return Math.max(...nums,0)+1};
 const newAllocRow=()=>({key:uid(),property:'',amount:'',pct:''});
-const newLineItem=()=>({key:uid(),date:todayStr(),category:'',property:'',amount:'',description:'',receiptName:null,splitMode:false,allocations:[newAllocRow(),newAllocRow()],_err:null});
+const newLineItem=()=>({key:uid(),date:todayStr(),category:'',property:'',amount:'',description:'',glCode:'',receiptName:null,receiptFile:null,splitMode:false,allocations:[newAllocRow(),newAllocRow()],_err:null});
 
 const policyWarnings=(category,amount,receiptName)=>{
   const warns=[];
@@ -331,6 +373,7 @@ const IcoAudit=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 const IcoWarn=()=><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>;
 const IcoEdit=()=><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
 const IcoPrint=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>;
+const IcoUsers=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
 
 // -- Property autocomplete input --
 const PropertyInput=({value,onChange,className})=>{
@@ -368,7 +411,8 @@ const PropertyInput=({value,onChange,className})=>{
   );
 };
 
-const StatusBadge=({s})=><span className={'badge badge-'+s}><span className="badge-dot"/>{s[0].toUpperCase()+s.slice(1)}</span>;
+const STATUS_COLORS={draft:'draft',pending:'pending',approved:'approved',rejected:'rejected',withdrawn:'draft',paid:'paid'};
+const StatusBadge=({s})=><span className={'badge badge-'+(STATUS_COLORS[s]||'draft')}><span className="badge-dot"/>{s[0].toUpperCase()+s.slice(1)}</span>;
 
 // -- Allocation editor --
 const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast})=>{
@@ -446,9 +490,10 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
         <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
         <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(item._err?.category?' err':'')} value={item.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
         <div className="form-group"><label className="form-label">Amount ($) *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
-        <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>e.target.files[0]&&upd('receiptName',e.target.files[0].name)}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{item.receiptName||'Attach'}</span></div></div>
+        <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{item.receiptName||'Attach'}</span></div></div>
       </div>
       <div className="form-group" style={{marginTop:10}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
+      <div className="form-group" style={{marginTop:8}}><label className="form-label">GL Code <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
       <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName}/>
       <div style={{marginTop:10}}>
         <div className={'split-toggle-row'+(item.splitMode?' active':'')} onClick={()=>upd('splitMode',!item.splitMode)} style={{padding:'7px 10px'}}>
@@ -465,11 +510,14 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
 // -- App root --
 const App=()=>{
   const ROLES={employee:{name:USER_INFO.name,role:'Property Associate',initials:USER_INFO.initials},manager:{name:USER_INFO.name,role:'Regional Manager',initials:USER_INFO.initials},admin:{name:USER_INFO.name,role:'Finance Admin',initials:USER_INFO.initials}};
-  const[role,setRole]=useState('admin');
+  // Map server role (finance_admin→admin internally for nav checks)
+  const serverRole=(USER_INFO.role==='finance_admin'?'admin':USER_INFO.role)||'employee';
+  const[role]=useState(serverRole);
   const[view,setView]=useState('submit');
-  const[expenses,setExpenses]=useState(SEED_EXPENSES);
-  const[reports,setReports]=useState(SEED_REPORTS);
-  const[templates,setTemplates]=useState(SEED_TEMPLATES);
+  const[expenses,setExpenses]=useState([]);
+  const[reports,setReports]=useState([]);
+  const[dataLoading,setDataLoading]=useState(true);
+  const[templates,setTemplates]=useState([]);
   const[filterStatus,setFilterStatus]=useState('all');
   const[searchQ,setSearchQ]=useState('');
   const[dateFrom,setDateFrom]=useState('');
@@ -477,7 +525,7 @@ const App=()=>{
   const[toast,setToast]=useState(null);
   const[appNotes,setAppNotes]=useState({});
   const[selected,setSelected]=useState(new Set());
-  const[sForm,setSForm]=useState({category:'',amount:'',date:todayStr(),description:'',receiptName:null,property:''});
+  const[sForm,setSForm]=useState({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:''});
   const[sSplitMode,setSSplitMode]=useState(false);
   const[sAllocRows,setSAllocRows]=useState([newAllocRow(),newAllocRow()]);
   const[sErrors,setSErrors]=useState({});
@@ -490,6 +538,11 @@ const App=()=>{
   const[dupWarn,setDupWarn]=useState(null);
   const[sDraftInfo,setSDraftInfo]=useState(null);
   const[rDraftInfo,setRDraftInfo]=useState(null);
+  const[expTemplates,setExpTemplates]=useState([]);
+  const[paidModal,setPaidModal]=useState(null);
+  const[paidDate,setPaidDate]=useState('');
+  const[paidRef,setPaidRef]=useState('');
+  const[rejectNoteErrs,setRejectNoteErrs]=useState({});
 
   const user=ROLES[role];
   const showToast=msg=>{setToast(msg);setTimeout(()=>setToast(null),3200)};
@@ -505,6 +558,20 @@ const App=()=>{
     if(rTitle||rItems.some(i=>i.amount||i.description))saveDraft('report',{rTitle,rPurpose,rItems});
   },[rTitle,rPurpose,rItems]);
 
+  // Load real data from API on mount
+  useEffect(()=>{
+    Promise.all([
+      fetch('/api/expenses/').then(r=>r.json()).catch(()=>({expenses:[]})),
+      fetch('/api/expense-reports/').then(r=>r.json()).catch(()=>({reports:[]})),
+      fetch('/api/expense-templates/').then(r=>r.json()).catch(()=>({templates:[]})),
+    ]).then(([ed,rd,td])=>{
+      setExpenses((ed.expenses||[]).map(adaptExp));
+      setReports((rd.reports||[]).map(adaptRpt));
+      setExpTemplates(td.templates||[]);
+      setDataLoading(false);
+    }).catch(()=>setDataLoading(false));
+  },[]);
+
   const loadSingleDraft=()=>{const d=loadDraft('single');if(!d)return;const{sForm:f,sSplitMode:sm,sAllocRows:ar}=d.data;setSForm(f);setSSplitMode(sm);setSAllocRows(ar);setSDraftInfo(null);showToast('Draft restored')};
   const loadReportDraft=()=>{const d=loadDraft('report');if(!d)return;const{rTitle:t,rPurpose:p,rItems:i}=d.data;setRTitle(t);setRPurpose(p);setRItems(i);setRDraftInfo(null);showToast('Draft restored')};
 
@@ -513,16 +580,12 @@ const App=()=>{
   const totalPending=pendingExps.length+pendingRpts.length;
 
 
-  const clearSingle=()=>{setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,property:''});setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(null);clearDraft('single');setSDraftInfo(null)};
+  const clearSingle=()=>{setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:''});setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(null);clearDraft('single');setSDraftInfo(null)};
   const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([newLineItem()]);setRErrors({});clearDraft('report');setRDraftInfo(null)};
 
-  const addAuditEntry=(isReport,id,action,note='')=>{
-    const entry={action,by:user.name,at:nowISO(),note};
-    if(isReport)setReports(p=>p.map(r=>r.id===id?{...r,auditLog:[...r.auditLog,entry]}:r));
-    else setExpenses(p=>p.map(e=>e.id===id?{...e,auditLog:[...e.auditLog,entry]}:e));
-  };
+  const addAuditEntry=(isReport,id,action,note='')=>{/* audit trail is server-side */};
 
-  const doSubmitSingle=(forceSubmit=false)=>{
+  const doSubmitSingle=async(forceSubmit=false)=>{
     const errs={};
     if(!sForm.category)errs.category=1;
     if(!sForm.amount||+sForm.amount<=0)errs.amount=1;
@@ -533,24 +596,43 @@ const App=()=>{
     if(sSplitMode){const alloc=sAllocRows.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);if(Math.abs(alloc-totalN)>0.01||sAllocRows.some(r=>!r.property))errs.split=1;}
     if(Object.keys(errs).length){setSErrors(errs);return;}
     if(!forceSubmit&&!resubmitId&&isDuplicate(expenses,reports,sForm.amount,sForm.date,sForm.category,null)){setDupWarn({type:'single'});return;}
-    const num=nextExpNum(expenses);
     const grp=sSplitMode?'GRP-'+uid().toUpperCase():null;
-    const today=todayStr();
-    const auditEntry={action:resubmitId?'resubmitted':'submitted',by:user.name,at:nowISO()};
-    if(resubmitId){
-      setExpenses(p=>p.map(e=>e.id===resubmitId?{...e,status:'pending',property:sSplitMode?'(split)':sForm.property,category:sForm.category,amount:parseFloat(sForm.amount),date:sForm.date,description:sForm.description,receiptName:sForm.receiptName,approverNote:'',splitGroup:grp,auditLog:[...e.auditLog,auditEntry]}:e));
-      showToast(resubmitId+' resubmitted');
-    }else{
-      const newExps=sSplitMode
-        ?sAllocRows.map((r,i)=>({id:'EXP-'+String(num+i).padStart(3,'0'),submittedBy:user.name,property:r.property,category:sForm.category,amount:parseFloat(r.amount),date:sForm.date,description:sForm.description,receiptName:sForm.receiptName,status:'pending',approverNote:'',submittedAt:today,splitGroup:grp,splitPct:parseFloat(r.pct)||0,splitTotal:parseFloat(sForm.amount),comments:[],auditLog:[auditEntry]}))
-        :[{id:'EXP-'+String(num).padStart(3,'0'),submittedBy:user.name,property:sForm.property,category:sForm.category,amount:parseFloat(sForm.amount),date:sForm.date,description:sForm.description,receiptName:sForm.receiptName,status:'pending',approverNote:'',submittedAt:today,splitGroup:null,comments:[],auditLog:[auditEntry]}];
-      setExpenses(p=>[...newExps,...p]);
-      showToast(sSplitMode?'Split submitted ('+newExps.length+' items)':newExps[0].id+' submitted');
-    }
-    clearSingle();setDupWarn(null);setTimeout(()=>setView('my-expenses'),600);
+    try{
+      const {property_number:pNum,property_name:pName}=parseProperty(sForm.property);
+      if(resubmitId){
+        const exp=expenses.find(e=>e.id===resubmitId);
+        if(!exp)return;
+        await apiPut(`/api/expenses/${exp.pk}/`,{category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum});
+        if(sForm.receiptFile)await uploadFile(exp.pk,sForm.receiptFile);
+        const sr=await apiPost(`/api/expenses/${exp.pk}/submit/`);
+        const sd=await sr.json();
+        setExpenses(p=>p.map(e=>e.id===resubmitId?adaptExp(sd.expense):e));
+        showToast(resubmitId+' resubmitted');
+      }else if(sSplitMode){
+        const createJobs=sAllocRows.map(r=>{
+          const {property_number:rNum,property_name:rName}=parseProperty(r.property);
+          return apiPost('/api/expenses/',{category:sForm.category,amount:parseFloat(r.amount),expense_date:sForm.date,description:sForm.description,property_name:rName,property_number:rNum,split_group_key:grp}).then(res=>res.json());
+        });
+        const created=await Promise.all(createJobs);
+        await Promise.all(created.map(d=>sForm.receiptFile?uploadFile(d.expense.id,sForm.receiptFile):Promise.resolve()));
+        const submitJobs=created.map(d=>apiPost(`/api/expenses/${d.expense.id}/submit/`).then(r=>r.json()));
+        const submitted=await Promise.all(submitJobs);
+        setExpenses(p=>[...submitted.map(d=>adaptExp(d.expense)),...p]);
+        showToast('Split submitted ('+created.length+' items)');
+      }else{
+        const cr=await apiPost('/api/expenses/',{category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum,gl_code:sForm.glCode||''});
+        const cd=await cr.json();
+        if(sForm.receiptFile)await uploadFile(cd.expense.id,sForm.receiptFile);
+        const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
+        const sd=await sr.json();
+        setExpenses(p=>[adaptExp(sd.expense),...p]);
+        showToast(sd.expense.expense_number+' submitted');
+      }
+      clearSingle();setDupWarn(null);setTimeout(()=>setView('my-expenses'),600);
+    }catch(err){showToast('Error submitting expense');}
   };
 
-  const doSubmitReport=(forceSubmit=false)=>{
+  const doSubmitReport=async(forceSubmit=false)=>{
     const errs={};
     if(!rTitle.trim())errs.title=1;
     const validatedItems=rItems.map(item=>{
@@ -562,29 +644,85 @@ const App=()=>{
       return Object.keys(ie).length?{...item,_err:ie}:item;
     });
     if(Object.keys(errs).length||validatedItems.some(i=>i._err)){setRErrors(errs);setRItems(validatedItems);return;}
-    const rptNum=nextRptNum(reports);
-    const today=todayStr();
-    const auditEntry={action:'submitted',by:user.name,at:nowISO()};
-    const newReport={id:'RPT-'+String(rptNum).padStart(3,'0'),submittedBy:user.name,title:rTitle.trim(),purpose:rPurpose.trim(),status:'pending',approverNote:'',submittedAt:today,comments:[],auditLog:[auditEntry],
-      items:rItems.map(i=>({key:i.key,date:i.date,category:i.category,property:i.splitMode?'(split)':i.property,amount:parseFloat(i.amount),description:i.description,receiptName:i.receiptName,allocations:i.splitMode?i.allocations:null,splitGroup:i.splitMode?'GRP-'+uid().toUpperCase():null}))};
-    setReports(p=>[newReport,...p]);clearReport();
-    showToast(newReport.id+' submitted - '+newReport.items.length+' line items');
-    setTimeout(()=>setView('my-expenses'),600);
+    try{
+      // Create report then create + submit each expense
+      const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim()});
+      const rd=await rr.json();
+      const reportPk=rd.report.id;
+      const expJobs=rItems.map(item=>{
+        const {property_number:pNum,property_name:pName}=item.splitMode?{property_number:null,property_name:'(split)'}:parseProperty(item.property);
+        return apiPost('/api/expenses/',{
+          category:item.category,amount:parseFloat(item.amount),expense_date:item.date,
+          description:item.description,property_name:pName,property_number:pNum,report_id:reportPk,gl_code:item.glCode||'',
+        }).then(r=>r.json()).then(async d=>{
+          if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
+          return apiPost(`/api/expenses/${d.expense.id}/submit/`).then(r=>r.json());
+        });
+      });
+      await Promise.all(expJobs);
+      const sr=await apiPost(`/api/expense-reports/${reportPk}/submit/`);
+      const sd=await sr.json();
+      setReports(p=>[adaptRpt(sd.report),...p]);
+      clearReport();
+      showToast(sd.report.report_number+' submitted - '+rItems.length+' line items');
+      setTimeout(()=>setView('my-expenses'),600);
+    }catch(err){showToast('Error submitting report');}
   };
 
-  const withdrawExp=id=>{setExpenses(p=>p.map(e=>e.id===id?{...e,status:'draft',auditLog:[...e.auditLog,{action:'withdrawn',by:user.name,at:nowISO()}]}:e));showToast(id+' withdrawn')};
-  const withdrawRpt=id=>{setReports(p=>p.map(r=>r.id===id?{...r,status:'draft',auditLog:[...r.auditLog,{action:'withdrawn',by:user.name,at:nowISO()}]}:r));showToast(id+' withdrawn')};
-  const approveExp=id=>{setExpenses(p=>p.map(e=>e.id===id?{...e,status:'approved',approverNote:appNotes[id]||'',auditLog:[...e.auditLog,{action:'approved',by:user.name,at:nowISO(),note:appNotes[id]||''}]}:e));showToast(id+' approved')};
-  const rejectExp=id=>{setExpenses(p=>p.map(e=>e.id===id?{...e,status:'rejected',approverNote:appNotes[id]||'',auditLog:[...e.auditLog,{action:'rejected',by:user.name,at:nowISO(),note:appNotes[id]||''}]}:e));showToast(id+' rejected')};
-  const approveRpt=id=>{setReports(p=>p.map(r=>r.id===id?{...r,status:'approved',approverNote:appNotes[id]||'',auditLog:[...r.auditLog,{action:'approved',by:user.name,at:nowISO(),note:appNotes[id]||''}]}:r));showToast(id+' approved')};
-  const rejectRpt=id=>{setReports(p=>p.map(r=>r.id===id?{...r,status:'rejected',approverNote:appNotes[id]||'',auditLog:[...r.auditLog,{action:'rejected',by:user.name,at:nowISO(),note:appNotes[id]||''}]}:r));showToast(id+' rejected')};
+  const withdrawExp=async id=>{const exp=expenses.find(e=>e.id===id);if(!exp)return;try{await apiPost(`/api/expenses/${exp.pk}/withdraw/`);setExpenses(p=>p.map(e=>e.id===id?{...e,status:'draft'}:e));showToast(id+' withdrawn');}catch{showToast('Withdraw failed');}};
+  const withdrawRpt=async id=>{const rpt=reports.find(r=>r.id===id);if(!rpt)return;try{await apiPost(`/api/expense-reports/${rpt.pk}/withdraw/`);setReports(p=>p.map(r=>r.id===id?{...r,status:'draft'}:r));showToast(id+' withdrawn');}catch{showToast('Withdraw failed');}};
+  const approveExp=async id=>{const exp=expenses.find(e=>e.id===id);if(!exp)return;try{const r=await apiPost(`/api/expenses/${exp.pk}/approve/`,{note:appNotes[id]||''});const d=await r.json();setExpenses(p=>p.map(e=>e.id===id?adaptExp(d.expense):e));showToast(id+' approved');}catch{showToast('Approve failed');}};
+  const rejectExp=async id=>{
+    if(!(appNotes[id]||'').trim()){setRejectNoteErrs(p=>({...p,[id]:true}));showToast('A rejection reason is required');return;}
+    setRejectNoteErrs(p=>({...p,[id]:false}));
+    const exp=expenses.find(e=>e.id===id);if(!exp)return;
+    try{const r=await apiPost(`/api/expenses/${exp.pk}/reject/`,{note:appNotes[id]});const d=await r.json();setExpenses(p=>p.map(e=>e.id===id?adaptExp(d.expense):e));showToast(id+' rejected');}catch{showToast('Reject failed');}
+  };
+  const approveRpt=async id=>{const rpt=reports.find(r=>r.id===id);if(!rpt)return;try{const r=await apiPost(`/api/expense-reports/${rpt.pk}/approve/`,{note:appNotes[id]||''});const d=await r.json();setReports(p=>p.map(r=>r.id===id?adaptRpt(d.report):r));showToast(id+' approved');}catch{showToast('Approve failed');}};
+  const rejectRpt=async id=>{
+    if(!(appNotes[id]||'').trim()){setRejectNoteErrs(p=>({...p,[id]:true}));showToast('A rejection reason is required');return;}
+    setRejectNoteErrs(p=>({...p,[id]:false}));
+    const rpt=reports.find(r=>r.id===id);if(!rpt)return;
+    try{const r=await apiPost(`/api/expense-reports/${rpt.pk}/reject/`,{note:appNotes[id]});const d=await r.json();setReports(p=>p.map(r=>r.id===id?adaptRpt(d.report):r));showToast(id+' rejected');}catch{showToast('Reject failed');}
+  };
+
+  const openMarkPaid=(type,id,pk)=>{setPaidModal({type,id,pk});setPaidDate(todayStr());setPaidRef('');};
+  const doMarkPaid=async()=>{
+    if(!paidDate||!paidModal)return;
+    const url=paidModal.type==='exp'?`/api/expenses/${paidModal.pk}/paid/`:`/api/expense-reports/${paidModal.pk}/paid/`;
+    try{
+      const r=await apiPost(url,{paid_date:paidDate,paid_reference:paidRef});
+      const d=await r.json();
+      if(paidModal.type==='exp')setExpenses(p=>p.map(e=>e.id===paidModal.id?adaptExp(d.expense):e));
+      else setReports(p=>p.map(r=>r.id===paidModal.id?adaptRpt(d.report):r));
+      showToast(paidModal.id+' marked as paid');setPaidModal(null);
+    }catch{showToast('Error marking paid');}
+  };
+  const saveExpTemplate=async(tpl)=>{
+    try{const r=await apiPost('/api/expense-templates/',tpl);const d=await r.json();setExpTemplates(p=>[...p,d.template]);showToast('"'+tpl.name+'" template saved');}catch{showToast('Save failed');}
+  };
+  const deleteExpTemplate=async(id)=>{
+    try{await apiDelete('/api/expense-templates/'+id+'/');setExpTemplates(p=>p.filter(t=>t.id!==id));showToast('Template deleted');}catch{showToast('Delete failed');}
+  };
+  const sendReminders=async()=>{
+    try{const r=await apiPost('/api/expense-send-reminders/');const d=await r.json();showToast('Sent reminders to '+d.emails_sent+' manager(s)');}catch{showToast('Error sending reminders');}
+  };
+  const exportMileage=()=>{window.location.href='/api/expense-mileage-export/';showToast('Downloading mileage log...')};
 
   const bulkApprove=()=>{if(!confirm('Approve '+selected.size+' selected item'+(selected.size!==1?'s':'')+'?'))return;let count=0;selected.forEach(id=>{if(id.startsWith('EXP-'))approveExp(id);else approveRpt(id);count++});setSelected(new Set());showToast(count+' items approved')};
   const bulkReject=()=>{if(!confirm('Reject '+selected.size+' selected item'+(selected.size!==1?'s':'')+'? This cannot be undone.'))return;let count=0;selected.forEach(id=>{if(id.startsWith('EXP-'))rejectExp(id);else rejectRpt(id);count++});setSelected(new Set());showToast(count+' items rejected')};
 
-  const addComment=(isReport,id,comment)=>{
-    if(isReport)setReports(p=>p.map(r=>r.id===id?{...r,comments:[...r.comments,comment]}:r));
-    else setExpenses(p=>p.map(e=>e.id===id?{...e,comments:[...e.comments,comment]}:e));
+  const addComment=async(isReport,id,comment)=>{
+    const item=isReport?reports.find(r=>r.id===id):expenses.find(e=>e.id===id);
+    if(!item)return;
+    const url=isReport?`/api/expense-reports/${item.pk}/comments/`:`/api/expenses/${item.pk}/comments/`;
+    try{
+      const r=await apiPost(url,{text:comment.text});
+      const d=await r.json();
+      const newComment={author:d.author,initials:initials2(d.author),text:d.text,at:d.created_at};
+      if(isReport)setReports(p=>p.map(r=>r.id===id?{...r,comments:[...r.comments,newComment]}:r));
+      else setExpenses(p=>p.map(e=>e.id===id?{...e,comments:[...e.comments,newComment]}:e));
+    }catch{/* silently fail */}
   };
 
   const openResubmit=(exp)=>{
@@ -593,13 +731,7 @@ const App=()=>{
     setSubmitMode('single');setView('submit');
   };
 
-  const exportCSV=()=>{
-    const rows=[['Type','ID','Report Title','Submitted By','Property','Category','Amount','Date','Description','Status']];
-    expenses.forEach(e=>rows.push(['Expense',e.id,'',e.submittedBy,e.property,e.category,e.amount.toFixed(2),e.date,'"'+e.description+'"',e.status]));
-    reports.forEach(r=>r.items.forEach(item=>rows.push(['Report',r.id,'"'+r.title+'"',r.submittedBy,item.property,item.category,item.amount.toFixed(2),item.date,'"'+item.description+'"',r.status])));
-    const csv=rows.map(r=>r.join(',')).join('\n');
-    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='olympus-expenses-'+todayStr()+'.csv';a.click();showToast('CSV exported');
-  };
+  const exportCSV=()=>{window.location.href='/api/expense-export/';showToast('Downloading CSV...')};
 
   const printReport=(rpt)=>{
     const total=rpt.items.reduce((s,i)=>s+i.amount,0);
@@ -619,7 +751,7 @@ const App=()=>{
   const manageNavs=[
     {id:'my-expenses',label:role==='admin'?'All expenses':'My expenses',icon:<IcoList/>},
     ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
-    ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>},{id:'audit',label:'Audit trail',icon:<IcoAudit/>}]:[]),
+    ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>},{id:'audit',label:'Audit trail',icon:<IcoAudit/>},{id:'roles',label:'Manage roles',icon:<IcoUsers/>}]:[]),
   ];
 
   return(
@@ -633,12 +765,6 @@ const App=()=>{
           {manageNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.id==='approvals'&&totalPending>0&&<span className="nav-badge">{totalPending}</span>}</div>)}
         </nav>
         <div className="sb-bottom">
-          <div className="sb-role-label">Viewing as</div>
-          <select className="role-select" value={role} onChange={e=>{setRole(e.target.value);setView('submit');setFilterStatus('all');setSelected(new Set())}}>
-            <option value="employee">Employee</option>
-            <option value="manager">Manager</option>
-            <option value="admin">Finance Admin</option>
-          </select>
           <div className="sb-user-card">
             <div className="sb-user-avatar">{user.initials}</div>
             <div><div className="sb-user-name">{user.name}</div><div className="sb-user-role">{user.role}</div></div>
@@ -646,7 +772,8 @@ const App=()=>{
         </div>
       </aside>
       <div className="expense-main">
-        {dupWarn&&(
+        {dataLoading&&<div style={{color:'#7A7A8E',fontSize:13.5,padding:'40px 0',textAlign:'center'}}>Loading expenses...</div>}
+        {!dataLoading&&dupWarn&&(
           <div className="dup-warn" style={{maxWidth:700,marginBottom:16}}>
             <strong><IcoWarn/> Possible duplicate detected</strong> - an expense with the same amount, date, and category already exists.
             <div style={{marginTop:8,display:'flex',gap:8}}>
@@ -655,13 +782,33 @@ const App=()=>{
             </div>
           </div>
         )}
-        {view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}}/>}
-        {view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV}/>}
-        {view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport}/>}
-        {view==='dashboard'&&<DashboardView expenses={expenses} reports={reports} onExport={exportCSV}/>}
-        {view==='audit'&&<AuditView log={globalAudit}/>}
-        {view==='perdiem'&&<PerDiemView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
-        {view==='mileage'&&<MileageView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} expTemplates={expTemplates} onSaveExpTemplate={saveExpTemplate} onDeleteExpTemplate={deleteExpTemplate} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid}/>}
+        {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null}/>}
+        {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports} onExport={exportCSV}/>}
+        {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
+        {!dataLoading&&view==='perdiem'&&<PerDiemView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
+        {!dataLoading&&view==='mileage'&&<MileageView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)} onExportMileage={exportMileage}/>}
+        {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
+        {paidModal&&(
+          <div className="paid-modal-overlay" onClick={()=>setPaidModal(null)}>
+            <div className="paid-modal" onClick={e=>e.stopPropagation()}>
+              <div className="paid-modal-title">Mark as Paid — {paidModal.id}</div>
+              <div className="form-group" style={{marginBottom:12}}>
+                <label className="form-label">Payment date *</label>
+                <input className="form-input" type="date" value={paidDate} onChange={e=>setPaidDate(e.target.value)}/>
+              </div>
+              <div className="form-group" style={{marginBottom:18}}>
+                <label className="form-label">Reference / check # <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label>
+                <input className="form-input" type="text" placeholder="e.g. CHK-1042" value={paidRef} onChange={e=>setPaidRef(e.target.value)}/>
+              </div>
+              <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+                <button className="btn btn-secondary btn-sm" onClick={()=>setPaidModal(null)}>Cancel</button>
+                <button className="btn btn-primary btn-sm" onClick={doMarkPaid} disabled={!paidDate}>Mark paid</button>
+              </div>
+            </div>
+          </div>
+        )}
         {toast&&<div className="toast">{toast}</div>}
       </div>
     </>
@@ -669,7 +816,7 @@ const App=()=>{
 };
 
 // -- Submit View --
-const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,sAllocRows,setSAllocRows,sDraftInfo,onLoadSingleDraft,rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,resubmitId,onSubmitSingle,onClearSingle,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected})=>{
+const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,sAllocRows,setSAllocRows,sDraftInfo,onLoadSingleDraft,rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,expTemplates,onSaveExpTemplate,onDeleteExpTemplate,resubmitId,onSubmitSingle,onClearSingle,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected})=>{
   const fileRef=useRef();
   const upd=(k,v)=>setSForm(p=>({...p,[k]:v}));
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
@@ -695,12 +842,30 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
         <>
           {sDraftInfo&&<div className="draft-banner"><span>Draft saved {fmtTime(sDraftInfo)}</span><div className="draft-banner-btns"><button className="btn btn-warn btn-sm" onClick={onLoadSingleDraft}>Restore draft</button><button className="btn btn-secondary btn-sm" onClick={()=>{clearDraft('single');setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,property:''});}}>Discard</button></div></div>}
           <div className="card" style={{maxWidth:700}}>
+            {expTemplates&&expTemplates.length>0&&(
+              <div style={{marginBottom:14}}>
+                <div style={{fontSize:10,color:'#7A7A8E',fontWeight:500,textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:6}}>Templates</div>
+                <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+                  {expTemplates.map(t=>(
+                    <span key={t.id} className="tpl-chip-exp" onClick={()=>{
+                      upd('category',t.category);upd('description',t.description||'');
+                      upd('property',t.property_name?(t.property_number?t.property_number+' - '+t.property_name:t.property_name):'');
+                      upd('glCode',t.gl_code||'');
+                    }}>
+                      {t.name}
+                      <button style={{background:'none',border:'none',color:'#A32020',cursor:'pointer',padding:'0 0 0 4px',lineHeight:1,fontSize:13}} onClick={e=>{e.stopPropagation();onDeleteExpTemplate(t.id)}}>&times;</button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="form-grid">
               <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(sErrors.category?' err':'')} value={sForm.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
               <div className="form-group"><label className="form-label">Total amount ($) *</label><input className={'form-input'+(sErrors.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={sForm.amount} onChange={e=>upd('amount',e.target.value)}/></div>
               <div className="form-group"><label className="form-label">Expense date *</label><input className={'form-input'+(sErrors.date?' err':'')} type="date" value={sForm.date} onChange={e=>upd('date',e.target.value)}/></div>
-              <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>e.target.files[0]&&upd('receiptName',e.target.files[0].name)}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E'}}>{sForm.receiptName||'Attach receipt'}</span></div></div>
+              <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E'}}>{sForm.receiptName||'Attach receipt'}</span></div></div>
               <div className="form-group full"><label className="form-label">Description *</label><textarea className={'form-textarea'+(sErrors.description?' err':'')} placeholder="Describe the expense..." value={sForm.description} onChange={e=>upd('description',e.target.value)}/></div>
+              <div className="form-group full"><label className="form-label">GL Code <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label><input className="form-input" type="text" placeholder="e.g. 6200-Marketing" value={sForm.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
               {warns.length>0&&<div className="form-group full">{warns.map((w,i)=><div key={i} className="policy-warn"><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}</div>}
               <div className="form-group full">
                 <div className={'split-toggle-row'+(sSplitMode?' active':'')} onClick={setSSplitMode}>
@@ -711,8 +876,15 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
               {!sSplitMode&&<div className="form-group full"><label className="form-label">Property *</label><PropertyInput value={sForm.property} onChange={v=>upd('property',v)} className={'form-input'+(sErrors.property?' err':'')}/></div>}
               {sSplitMode&&<div className="form-group full">{sErrors.split&&<div className="err-msg" style={{marginBottom:6}}>All properties required; total must equal expense amount.</div>}<AllocEditor total={sForm.amount} rows={sAllocRows} setRows={setSAllocRows} templates={templates} setTemplates={setTemplates} showToast={showToast}/></div>}
             </div>
-            <div style={{display:'flex',gap:10,marginTop:18,justifyContent:'flex-end'}}>
+            <div style={{display:'flex',gap:10,marginTop:18,justifyContent:'flex-end',flexWrap:'wrap'}}>
               <button className="btn btn-secondary" onClick={onClearSingle}>Clear</button>
+              {!resubmitId&&onSaveExpTemplate&&<button className="btn btn-secondary" onClick={()=>{
+                const nm=(prompt('Template name?')||'').trim();
+                if(!nm)return;
+                if(!sForm.category){showToast('Category required to save template');return;}
+                const pp=parseProperty(sForm.property||'');
+                onSaveExpTemplate({name:nm,category:sForm.category,description:sForm.description,property_name:pp.property_name||'',property_number:pp.property_number||null,gl_code:sForm.glCode||''});
+              }}><IcoSave/> Save as template</button>}
               <button className="btn btn-primary" onClick={()=>onSubmitSingle()}>{resubmitId?'Resubmit':'Submit expense'}</button>
             </div>
           </div>
@@ -748,12 +920,12 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
 };
 
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
   const allItems=[...exps,...rpts];
   const byStatus=s=>s==='all'?allItems:allItems.filter(i=>i.status===s);
-  const counts={all:allItems.length,pending:allItems.filter(i=>i.status==='pending').length,approved:allItems.filter(i=>i.status==='approved').length,rejected:allItems.filter(i=>i.status==='rejected').length,draft:allItems.filter(i=>i.status==='draft').length};
+  const counts={all:allItems.length,pending:allItems.filter(i=>i.status==='pending').length,approved:allItems.filter(i=>i.status==='approved').length,rejected:allItems.filter(i=>i.status==='rejected').length,draft:allItems.filter(i=>i.status==='draft').length,paid:allItems.filter(i=>i.status==='paid').length};
   const filtered=byStatus(filter).filter(item=>{
     const isRpt=!!item.items;
     const text=(isRpt?item.title+item.purpose+item.submittedBy:item.description+item.property+item.category+item.submittedBy).toLowerCase();
@@ -771,6 +943,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
       <div className="filter-bar">
         {['all','pending','approved','rejected'].map(s=><button key={s} className={'filter-tab'+(filter===s?' active':'')} onClick={()=>setFilter(s)}>{s[0].toUpperCase()+s.slice(1)} ({counts[s]})</button>)}
         {counts.draft>0&&<button className={'filter-tab'+(filter==='draft'?' active':'')} onClick={()=>setFilter('draft')}>Draft ({counts.draft})</button>}
+        {counts.paid>0&&<button className={'filter-tab'+(filter==='paid'?' active':'')} onClick={()=>setFilter('paid')}>Paid ({counts.paid})</button>}
         <input className="search-input" type="text" placeholder="Search..." value={searchQ} onChange={e=>setSearchQ(e.target.value)}/>
         {isAdmin&&<input className="search-input" style={{minWidth:140}} type="text" placeholder="Filter by submitter..." value={submitterQ} onChange={e=>setSubmitterQ(e.target.value)}/>}
         <input className="date-filter" type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} title="From date"/>
@@ -798,7 +971,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
                     <td style={{textAlign:'center'}}>{hasReceipt?<span style={{color:'#2D5A9E'}} title="Receipt attached"><IcoClip/></span>:<span style={{color:'#DCDAD0'}}>-</span>}</td>
                     <td className="amount-cell">{fmt(amt)}</td>
                     <td><StatusBadge s={item.status}/></td>
-                    <td style={{whiteSpace:'nowrap'}}>{!isRpt&&item.status==='rejected'&&<button className="btn btn-xs btn-warn" style={{display:'inline-flex',alignItems:'center',gap:4}} onClick={e=>{e.stopPropagation();onResubmit(item)}}><IcoEdit/> Resubmit</button>}{item.status==='pending'&&<button className="btn btn-xs btn-secondary" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4}} onClick={e=>{e.stopPropagation();isRpt?onWithdrawRpt(item.id):onWithdraw(item.id)}}>Withdraw</button>}</td>
+                    <td style={{whiteSpace:'nowrap'}}>{!isRpt&&item.status==='rejected'&&<button className="btn btn-xs btn-warn" style={{display:'inline-flex',alignItems:'center',gap:4}} onClick={e=>{e.stopPropagation();onResubmit(item)}}><IcoEdit/> Resubmit</button>}{item.status==='pending'&&<button className="btn btn-xs btn-secondary" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4}} onClick={e=>{e.stopPropagation();isRpt?onWithdrawRpt(item.id):onWithdraw(item.id)}}>Withdraw</button>}{role==='admin'&&item.status==='approved'&&<button className="btn btn-xs" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4,background:'#1C2C4A',color:'#fff',border:'none'}} onClick={e=>{e.stopPropagation();onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk)}}>Mark paid</button>}</td>
                   </tr>,
                   isExp&&<tr key={item.id+'-exp'}>
                     <td colSpan={colSpan+2} style={{padding:0,background:'#FAFAF8'}}>
@@ -820,7 +993,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
 };
 
 // -- Approvals View --
-const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport})=>{
+const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport,rejectNoteErrs,onSendReminders})=>{
   const allPending=[...pendingRpts.map(r=>({...r,_type:'report'})),...pendingExps.map(e=>({...e,_type:'exp'}))];
   const toggleSelect=id=>setSelected(s=>{const n=new Set(s);n.has(id)?n.delete(id):n.add(id);return n});
   const toggleAll=()=>setSelected(s=>s.size===allPending.length?new Set():new Set(allPending.map(i=>i.id)));
@@ -828,7 +1001,10 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
     <>
       <div className="page-header">
         <div><div className="page-title">Pending Approvals</div><div className="page-subtitle">{allPending.length} item{allPending.length!==1?'s':''} awaiting review</div></div>
-        {allPending.length>1&&<button className="btn btn-secondary btn-sm" onClick={toggleAll}>{selected.size===allPending.length?'Deselect all':'Select all'}</button>}
+        <div style={{display:'flex',gap:8,alignItems:'center'}}>
+          {allPending.length>1&&<button className="btn btn-secondary btn-sm" onClick={toggleAll}>{selected.size===allPending.length?'Deselect all':'Select all'}</button>}
+          {onSendReminders&&allPending.length>0&&<button className="btn btn-warn btn-sm" onClick={onSendReminders} title="Email managers about items pending > 3 days">Send reminders</button>}
+        </div>
       </div>
       {selected.size>0&&(
         <div className="bulk-bar">
@@ -863,7 +1039,10 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
                   <div className="report-lines-footer"><span style={{color:'#7A7A8E'}}>{r.items.length} items</span><span>Total: <strong>{fmt(rTotal)}</strong></span></div>
                 </div>
                 <div className="approval-actions">
-                  <input className="note-input" placeholder="Add a note (optional)..." value={notes[r.id]||''} onChange={ev=>setNotes(p=>({...p,[r.id]:ev.target.value}))}/>
+                  <div style={{flex:1}}>
+                    <input className={'note-input'+(rejectNoteErrs?.[r.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[r.id]||''} onChange={ev=>{setNotes(p=>({...p,[r.id]:ev.target.value}))}}/>
+                    {rejectNoteErrs?.[r.id]&&<div className="note-err-msg">A rejection reason is required</div>}
+                  </div>
                   <button className="btn btn-secondary btn-sm" onClick={()=>onPrintReport(r)}><IcoPrint/> PDF</button>
                   <button className="btn btn-approve btn-sm" onClick={()=>onApproveRpt(r.id)}>Approve report</button>
                   <button className="btn btn-reject btn-sm" onClick={()=>onRejectRpt(r.id)}>Reject</button>
@@ -894,7 +1073,10 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
                 <div className="approval-desc">{e.description}</div>
                 {e.receiptName&&<div className="receipt-pill"><IcoClip/> {e.receiptName}</div>}
                 <div className="approval-actions">
-                  <input className="note-input" placeholder="Add a note (optional)..." value={notes[e.id]||''} onChange={ev=>setNotes(p=>({...p,[e.id]:ev.target.value}))}/>
+                  <div style={{flex:1}}>
+                    <input className={'note-input'+(rejectNoteErrs?.[e.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[e.id]||''} onChange={ev=>{setNotes(p=>({...p,[e.id]:ev.target.value}))}}/>
+                    {rejectNoteErrs?.[e.id]&&<div className="note-err-msg">A rejection reason is required</div>}
+                  </div>
                   <button className="btn btn-approve btn-sm" onClick={()=>onApproveExp(e.id)}>Approve</button>
                   <button className="btn btn-reject btn-sm" onClick={()=>onRejectExp(e.id)}>Reject</button>
                 </div>
@@ -910,38 +1092,44 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
 
 // -- Dashboard View --
 const DashboardView=({expenses,reports,onExport})=>{
-  const allAmt=[...expenses.map(e=>({amount:e.amount,status:e.status,property:e.property,category:e.category})),...reports.flatMap(r=>r.items.map(i=>({amount:i.amount,status:r.status,property:i.property,category:i.category})))];
-  const approved=allAmt.filter(e=>e.status==='approved');
-  const pending=allAmt.filter(e=>e.status==='pending');
-  const decided=allAmt.filter(e=>e.status!=='pending');
-  const approvedTotal=approved.reduce((s,e)=>s+e.amount,0);
-  const pendingTotal=pending.reduce((s,e)=>s+e.amount,0);
-  const approvalRate=decided.length>0?Math.round((approved.length/decided.length)*100):0;
-  const byCat={};allAmt.forEach(e=>{byCat[e.category]=(byCat[e.category]||0)+e.amount});
+  const[stats,setStats]=useState(null);
+  useEffect(()=>{
+    fetch('/api/expense-stats/').then(r=>r.json()).then(d=>setStats(d)).catch(()=>{});
+  },[expenses.length,reports.length]);
+
+  // Bar chart data computed from full expense list (scoped to user's view)
+  const allAmt=[...expenses.map(e=>({amount:e.amount,property:e.property,category:e.category})),...reports.flatMap(r=>r.items.map(i=>({amount:i.amount,property:i.property,category:i.category})))];
+  const byCat={};allAmt.forEach(e=>{if(e.category)byCat[e.category]=(byCat[e.category]||0)+e.amount});
   const catRows=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
   const catMax=catRows[0]?.[1]||1;
   const byProp={};allAmt.forEach(e=>{if(e.property&&e.property!=='(split)')byProp[e.property]=(byProp[e.property]||0)+e.amount});
-  const propRows=Object.entries(byProp).sort((a,b)=>b[1]-a[1]);
+  const propRows=Object.entries(byProp).sort((a,b)=>b[1]-a[1]).slice(0,10);
   const propMax=propRows[0]?.[1]||1;
+
+  const es=stats?.expenses||{};
+  const rs=stats?.reports||{};
+  const approvalRate=((es.approved||0)+(es.rejected||0))>0?Math.round(((es.approved||0)/((es.approved||0)+(es.rejected||0)))*100):0;
+
   return(
     <>
       <div className="page-header"><div><div className="page-title">Dashboard</div><div className="page-subtitle">All expenses and reports</div></div><button className="btn btn-gold" onClick={onExport}><IcoDL/> Export CSV</button></div>
       <div className="stats-grid">
-        <div className="stat-card"><div className="stat-label">Total items</div><div className="stat-value">{expenses.length+reports.length}</div><div className="stat-sub">{expenses.length} expenses - {reports.length} reports</div></div>
-        <div className="stat-card"><div className="stat-label">Approved total</div><div className="stat-value" style={{fontSize:22}}>{fmt(approvedTotal)}</div><div className="stat-sub">{approved.length} line items approved</div></div>
-        <div className="stat-card"><div className="stat-label">Pending</div><div className="stat-value" style={{color:'#92600A'}}>{pending.length}</div><div className="stat-sub">{fmt(pendingTotal)} awaiting</div></div>
-        <div className="stat-card"><div className="stat-label">Approval rate</div><div className="stat-value" style={{color:'#1E6B3E'}}>{approvalRate}%</div><div className="stat-sub">Of decided items</div></div>
+        <div className="stat-card"><div className="stat-label">Total expenses</div><div className="stat-value">{es.total??'—'}</div><div className="stat-sub">{es.draft||0} draft · {es.pending||0} pending</div></div>
+        <div className="stat-card"><div className="stat-label">Approved $</div><div className="stat-value" style={{fontSize:22}}>{es.approved_amount!=null?fmt(es.approved_amount):'—'}</div><div className="stat-sub">{es.approved||0} expenses approved</div></div>
+        <div className="stat-card"><div className="stat-label">Pending review</div><div className="stat-value" style={{color:'#92600A'}}>{(es.pending||0)+(rs.pending||0)}</div><div className="stat-sub">{es.pending||0} expenses · {rs.pending||0} reports</div></div>
+        <div className="stat-card"><div className="stat-label">Approval rate</div><div className="stat-value" style={{color:'#1E6B3E'}}>{approvalRate}%</div><div className="stat-sub">{es.rejected||0} rejected of {(es.approved||0)+(es.rejected||0)} decided</div></div>
       </div>
       <div className="charts-grid">
-        <div className="card"><div className="chart-title">Spend by category</div><div className="bar-chart">{catRows.map(([cat,amt])=><div key={cat} className="bar-row"><div className="bar-label">{cat}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/catMax)*100+'%',background:'#1C2C4A'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div></div>
-        <div className="card"><div className="chart-title">Spend by property</div><div className="bar-chart">{propRows.map(([prop,amt])=><div key={prop} className="bar-row"><div className="bar-label">{prop}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/propMax)*100+'%',background:'#C9A96E'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div></div>
+        <div className="card"><div className="chart-title">Spend by category</div>{catRows.length===0?<div style={{color:'#9A9AAE',fontSize:13}}>No data yet</div>:<div className="bar-chart">{catRows.map(([cat,amt])=><div key={cat} className="bar-row"><div className="bar-label">{cat}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/catMax)*100+'%',background:'#1C2C4A'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div>}</div>
+        <div className="card"><div className="chart-title">Top properties by spend</div>{propRows.length===0?<div style={{color:'#9A9AAE',fontSize:13}}>No data yet</div>:<div className="bar-chart">{propRows.map(([prop,amt])=><div key={prop} className="bar-row"><div className="bar-label">{prop}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/propMax)*100+'%',background:'#C9A96E'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div>}</div>
       </div>
       <div className="card" style={{padding:0}}>
-        <div style={{padding:'14px 20px',display:'flex',justifyContent:'space-between',alignItems:'center'}}><div className="chart-title" style={{marginBottom:0}}>All reports</div><div style={{fontSize:12,color:'#9A9AAE'}}>{reports.length} reports</div></div>
+        <div style={{padding:'14px 20px',display:'flex',justifyContent:'space-between',alignItems:'center'}}><div className="chart-title" style={{marginBottom:0}}>All reports</div><div style={{fontSize:12,color:'#9A9AAE'}}>{rs.total||0} reports</div></div>
         <hr className="section-divider"/>
+        {reports.length===0?<div style={{padding:'28px 20px',color:'#9A9AAE',fontSize:13,textAlign:'center'}}>No reports yet</div>:
         <div className="table-wrap"><table className="exp-table"><thead><tr><th>ID</th><th>Submitted by</th><th>Date</th><th>Title</th><th>Items</th><th style={{textAlign:'right'}}>Total</th><th>Status</th></tr></thead>
         <tbody>{reports.map(r=><tr key={r.id}><td className="id-cell">{r.id}</td><td style={{fontWeight:500,fontSize:13}}>{r.submittedBy}</td><td className="muted">{fmtDate(r.submittedAt)}</td><td style={{fontSize:13}}>{r.title}</td><td className="muted">{r.items.length}</td><td className="amount-cell">{fmt(r.items.reduce((s,i)=>s+i.amount,0))}</td><td><StatusBadge s={r.status}/></td></tr>)}</tbody>
-        </table></div>
+        </table></div>}
       </div>
     </>
   );
@@ -1026,11 +1214,16 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
   const rateMonths=rate0?.rate?.[0]?.months||{};
   const curMonth=MONTHS[new Date().getMonth()];
 
-  const submitExp=()=>{
+  const submitExp=async()=>{
     if(!calc||!property)return;
-    const num=nextExpNum();
-    const exp={id:'EXP-'+String(num).padStart(3,'0'),submittedBy:user.name,property,category:'Per Diem',amount:calc.total,date:startDate,description:'Per diem - '+calc.destination+' ('+calc.nights+' nights, '+calc.days+' days) - '+fmtDate(startDate)+' to '+fmtDate(endDate),receiptName:null,status:'pending',approverNote:'',submittedAt:todayStr(),splitGroup:null,comments:[],auditLog:[{action:'submitted',by:user.name,at:nowISO()}]};
-    setExpenses(p=>[exp,...p]);setSubmitted(true);showToast('Per diem submitted as '+exp.id+' - '+fmt(calc.total));
+    try{
+      const {property_number:pNum,property_name:pName}=parseProperty(property);
+      const cr=await apiPost('/api/expenses/',{category:'Per Diem',amount:calc.total,expense_date:startDate,description:'Per diem - '+calc.destination+' ('+calc.nights+' nights, '+calc.days+' days) - '+fmtDate(startDate)+' to '+fmtDate(endDate),property_name:pName,property_number:pNum,expense_type:'perdiem',perdiem_days:calc.days,perdiem_rate:calc.mieRate});
+      const cd=await cr.json();
+      const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
+      const sd=await sr.json();
+      setExpenses(p=>[adaptExp(sd.expense),...p]);setSubmitted(true);showToast('Per diem submitted as '+sd.expense.expense_number+' - '+fmt(calc.total));
+    }catch{showToast('Error submitting per diem');}
   };
 
   return(
@@ -1091,7 +1284,7 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
 };
 
 // -- Mileage View --
-const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
+const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMileage})=>{
   const[miles,setMiles]=useState('');
   const[origin,setOrigin]=useState('');
   const[destination,setDestination]=useState('');
@@ -1101,29 +1294,65 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
   const[vehicle,setVehicle]=useState('personal');
   const[submitted,setSubmitted]=useState(false);
   const[errors,setErrors]=useState({});
+  const[calcLoading,setCalcLoading]=useState(false);
+  const originRef=useRef(null);
+  const destRef=useRef(null);
   const RATES={personal:IRS_RATE,company:0.00};
   const rate=RATES[vehicle];
   const milesN=parseFloat(miles)||0;
   const total=Math.round(milesN*rate*100)/100;
 
-  const submit=()=>{
+  // Attach Google Places Autocomplete once Maps JS is available
+  useEffect(()=>{
+    let attempts=0;
+    const tryAttach=()=>{
+      if(window.google?.maps?.places&&originRef.current&&destRef.current){
+        const acO=new window.google.maps.places.Autocomplete(originRef.current,{types:['geocode'],componentRestrictions:{country:'us'}});
+        acO.addListener('place_changed',()=>{const p=acO.getPlace();if(p.formatted_address)setOrigin(p.formatted_address);});
+        const acD=new window.google.maps.places.Autocomplete(destRef.current,{types:['geocode'],componentRestrictions:{country:'us'}});
+        acD.addListener('place_changed',()=>{const p=acD.getPlace();if(p.formatted_address)setDestination(p.formatted_address);});
+        return;
+      }
+      if(attempts++<25)setTimeout(tryAttach,200);
+    };
+    tryAttach();
+  },[]);
+
+  const calcMiles=async()=>{
+    if(!origin||!destination)return;
+    setCalcLoading(true);
+    try{
+      const r=await fetch(`/api/maps/distance/?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`);
+      const d=await r.json();
+      if(d.miles){setMiles(String(d.miles));showToast('Distance calculated: '+d.text);}
+      else showToast(d.error||'Could not calculate distance');
+    }catch{showToast('Error calculating distance');}
+    setCalcLoading(false);
+  };
+
+  const submit=async()=>{
     const errs={};
     if(!miles||milesN<=0)errs.miles=1;
     if(!date)errs.date=1;
     if(!purpose.trim())errs.purpose=1;
     if(!property)errs.property=1;
     if(Object.keys(errs).length){setErrors(errs);return;}
-    const num=nextExpNum();
     const route=origin&&destination?origin+' to '+destination:'';
     const desc='Mileage reimbursement'+(route?' - '+route:'')+': '+milesN.toFixed(1)+' mi @ $'+rate.toFixed(2)+'/mi - '+purpose;
-    const exp={id:'EXP-'+String(num).padStart(3,'0'),submittedBy:user.name,property,category:'Mileage',amount:total,date,description:desc,receiptName:null,status:'pending',approverNote:'',submittedAt:todayStr(),splitGroup:null,comments:[],auditLog:[{action:'submitted',by:user.name,at:nowISO()}]};
-    setExpenses(p=>[exp,...p]);setSubmitted(true);showToast('Mileage submitted as '+exp.id+' - '+fmt(total));
+    try{
+      const {property_number:pNum,property_name:pName}=parseProperty(property);
+      const cr=await apiPost('/api/expenses/',{category:'Mileage',amount:total,expense_date:date,description:desc,property_name:pName,property_number:pNum,expense_type:'mileage',mileage_miles:milesN,mileage_rate:rate,mileage_origin:origin,mileage_destination:destination});
+      const cd=await cr.json();
+      const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
+      const sd=await sr.json();
+      setExpenses(p=>[adaptExp(sd.expense),...p]);setSubmitted(true);showToast('Mileage submitted as '+sd.expense.expense_number+' - '+fmt(total));
+    }catch{showToast('Error submitting mileage');}
   };
-  const reset=()=>{setMiles('');setOrigin('');setDestination('');setPurpose('');setProperty('');setSubmitted(false);setErrors({})};
+  const reset=()=>{setMiles('');setOrigin('');setDestination('');setPurpose('');setProperty('');setSubmitted(false);setErrors({});setCalcLoading(false);};
 
   return(
     <>
-      <div className="page-header"><div><div className="page-title">Mileage Reimbursement</div><div className="page-subtitle">IRS standard mileage rate - ${IRS_RATE.toFixed(2)}/mile ({CUR_YEAR})</div></div></div>
+      <div className="page-header"><div><div className="page-title">Mileage Reimbursement</div><div className="page-subtitle">IRS standard mileage rate - ${IRS_RATE.toFixed(2)}/mile ({CUR_YEAR})</div></div>{onExportMileage&&<button className="btn btn-gold btn-sm" onClick={onExportMileage}><IcoDL/> Export mileage log</button>}</div>
       <div className="mileage-card">
         <div className="form-grid">
           <div className="form-group">
@@ -1139,11 +1368,14 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
           </div>
           <div className="form-group">
             <label className="form-label">From (optional)</label>
-            <input className="form-input" type="text" placeholder="e.g. Dallas, TX" value={origin} onChange={e=>setOrigin(e.target.value)}/>
+            <input ref={originRef} className="form-input" type="text" placeholder="e.g. Dallas, TX" value={origin} onChange={e=>setOrigin(e.target.value)}/>
           </div>
           <div className="form-group">
-            <label className="form-label">To (optional)</label>
-            <input className="form-input" type="text" placeholder="e.g. Weatherford, TX" value={destination} onChange={e=>setDestination(e.target.value)}/>
+            <label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <span>To (optional)</span>
+              {origin&&destination&&<button type="button" className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11,height:'auto',marginLeft:8}} onClick={calcMiles} disabled={calcLoading}>{calcLoading?'Calculating…':'Calculate miles'}</button>}
+            </label>
+            <input ref={destRef} className="form-input" type="text" placeholder="e.g. Weatherford, TX" value={destination} onChange={e=>setDestination(e.target.value)}/>
           </div>
           <div className="form-group">
             <label className="form-label">Date *</label>
@@ -1180,6 +1412,195 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
       <div className="pd-note" style={{maxWidth:700}}>
         The IRS standard mileage rate for {CUR_YEAR} is <strong>${IRS_RATE.toFixed(2)} per mile</strong> for business use. Keep a mileage log with date, destination, and business purpose for all trips.
       </div>
+    </>
+  );
+};
+
+// -- Role Management View --
+const ROLE_LABELS={employee:'Employee',manager:'Manager',finance_admin:'Finance Admin'};
+const ROLE_DESC={employee:'Can submit their own expenses and view their history.',manager:'Can approve/reject expenses for assigned properties.',finance_admin:'Full access: all expenses, approvals, CSV export, and role management.'};
+
+const RoleManageView=({showToast})=>{
+  const[roles,setRoles]=useState([]);
+  const[users,setUsers]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[search,setSearch]=useState('');
+  const[userSearch,setUserSearch]=useState('');
+  const[userResults,setUserResults]=useState([]);
+  const[searching,setSearching]=useState(false);
+  const[form,setForm]=useState({user_id:'',user_label:'',role:'employee',all_properties:true,scoped:'',});
+  const[editingPk,setEditingPk]=useState(null);
+  const[saving,setSaving]=useState(false);
+  const[showForm,setShowForm]=useState(false);
+
+  const load=()=>{
+    setLoading(true);
+    fetch('/api/expense-roles/').then(r=>r.json()).then(d=>{setRoles(d.roles||[]);setLoading(false);}).catch(()=>setLoading(false));
+  };
+  useEffect(()=>{load();},[]);
+
+  const searchUsers=async q=>{
+    setUserSearch(q);
+    if(!q.trim()){setUserResults([]);return;}
+    setSearching(true);
+    try{const r=await fetch('/api/expense-users/?q='+encodeURIComponent(q));const d=await r.json();setUserResults(d.users||[]);}
+    finally{setSearching(false);}
+  };
+
+  const selectUser=u=>{setForm(f=>({...f,user_id:u.id,user_label:u.full_name+' ('+u.email+')'}));setUserSearch(u.full_name+' ('+u.email+')');setUserResults([]);};
+
+  const openAdd=()=>{setForm({user_id:'',user_label:'',role:'employee',all_properties:true,scoped:''});setEditingPk(null);setUserSearch('');setUserResults([]);setShowForm(true);};
+
+  const openEdit=r=>{
+    setForm({user_id:r.user_id,user_label:r.full_name+' ('+r.email+')',role:r.role,all_properties:r.all_properties,scoped:(r.scoped_property_numbers||[]).join(', ')});
+    setUserSearch(r.full_name+' ('+r.email+')');setUserResults([]);setEditingPk(r.id);setShowForm(true);
+  };
+
+  const save=async()=>{
+    if(!form.user_id){showToast('Select a user first');return;}
+    setSaving(true);
+    const body={user_id:form.user_id,role:form.role,all_properties:form.all_properties,scoped_property_numbers:form.all_properties?[]:form.scoped.split(',').map(s=>s.trim()).filter(Boolean)};
+    try{
+      const r=await apiPost('/api/expense-roles/',body);
+      const d=await r.json();
+      showToast((d.created?'Role assigned':'Role updated')+' for '+form.user_label.split(' (')[0]);
+      load();setShowForm(false);
+    }catch{showToast('Save failed');}
+    finally{setSaving(false);}
+  };
+
+  const remove=async(pk,name)=>{
+    if(!confirm('Remove role for '+name+'? They will revert to Employee access.'))return;
+    try{
+      await apiDelete('/api/expense-roles/'+pk+'/');
+      showToast(name+' role removed');load();
+    }catch{showToast('Remove failed');}
+  };
+
+  const filtered=roles.filter(r=>{
+    if(!search)return true;
+    return(r.full_name+r.email+r.role).toLowerCase().includes(search.toLowerCase());
+  });
+
+  const roleBadgeStyle=role=>role==='finance_admin'?{background:'#F2EEFB',color:'#5B2D9E',border:'1px solid #C9B8F0'}:role==='manager'?{background:'#EEF3FB',color:'#2D5A9E',border:'1px solid #C5D9F5'}:{background:'#F8F7F3',color:'#5A5A6E',border:'1px solid #DCDAD0'};
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">Role Management</div><div className="page-subtitle">Control who can submit, approve, and administer expenses</div></div>
+        <button className="btn btn-primary" onClick={openAdd} style={{display:'flex',alignItems:'center',gap:6}}><IcoPlus/> Add user</button>
+      </div>
+
+      {/* Role reference cards */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:22}}>
+        {Object.entries(ROLE_LABELS).map(([key,label])=>(
+          <div key={key} style={{background:'#fff',border:'1px solid #E5E3DA',borderRadius:10,padding:'14px 16px'}}>
+            <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
+              <span style={{...roleBadgeStyle(key),display:'inline-flex',alignItems:'center',padding:'2px 9px',borderRadius:20,fontSize:12,fontWeight:500}}>{label}</span>
+            </div>
+            <div style={{fontSize:12.5,color:'#5A5A6E',lineHeight:1.5}}>{ROLE_DESC[key]}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Add/Edit form */}
+      {showForm&&(
+        <div style={{background:'#fff',border:'1px solid #C9A96E',borderRadius:10,padding:'20px 22px',marginBottom:20,maxWidth:640}}>
+          <div style={{fontSize:14,fontWeight:600,color:'#1A1A2E',marginBottom:16}}>{editingPk?'Edit role':'Assign role to user'}</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:14}}>
+            <div className="form-group" style={{gridColumn:'1/-1',position:'relative'}}>
+              <label className="form-label">User *</label>
+              <input className="form-input" placeholder="Search by name or email..." value={userSearch} onChange={e=>searchUsers(e.target.value)} disabled={!!editingPk}/>
+              {searching&&<div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #DCDAD0',borderRadius:6,padding:'8px 12px',fontSize:13,color:'#7A7A8E',zIndex:10}}>Searching...</div>}
+              {userResults.length>0&&(
+                <div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #DCDAD0',borderRadius:6,boxShadow:'0 4px 12px rgba(0,0,0,0.08)',zIndex:10,maxHeight:180,overflowY:'auto'}}>
+                  {userResults.map(u=>(
+                    <div key={u.id} onClick={()=>selectUser(u)} style={{padding:'8px 12px',cursor:'pointer',fontSize:13,borderBottom:'1px solid #F0EEE6'}} onMouseEnter={e=>e.currentTarget.style.background='#FAFAF8'} onMouseLeave={e=>e.currentTarget.style.background=''}>
+                      <span style={{fontWeight:500,color:'#1A1A2E'}}>{u.full_name}</span>
+                      <span style={{color:'#7A7A8E',marginLeft:6,fontSize:12}}>{u.email}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Role *</label>
+              <select className="form-select" value={form.role} onChange={e=>setForm(f=>({...f,role:e.target.value}))}>
+                <option value="employee">Employee</option>
+                <option value="manager">Manager</option>
+                <option value="finance_admin">Finance Admin</option>
+              </select>
+            </div>
+            {form.role==='manager'&&(
+              <div className="form-group">
+                <label className="form-label">Property scope</label>
+                <select className="form-select" value={form.all_properties?'all':'scoped'} onChange={e=>setForm(f=>({...f,all_properties:e.target.value==='all'}))}>
+                  <option value="all">All properties</option>
+                  <option value="scoped">Specific properties</option>
+                </select>
+              </div>
+            )}
+            {form.role==='manager'&&!form.all_properties&&(
+              <div className="form-group" style={{gridColumn:'1/-1'}}>
+                <label className="form-label">Property codes (comma-separated)</label>
+                <input className="form-input" placeholder="e.g. 101, 204, 315" value={form.scoped} onChange={e=>setForm(f=>({...f,scoped:e.target.value}))}/>
+                <div style={{fontSize:11.5,color:'#9A9AAE',marginTop:4}}>Enter property numbers from the database, separated by commas.</div>
+              </div>
+            )}
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:16,justifyContent:'flex-end'}}>
+            <button className="btn btn-secondary" onClick={()=>setShowForm(false)}>Cancel</button>
+            <button className="btn btn-primary" onClick={save} disabled={saving||!form.user_id}>{saving?'Saving...':editingPk?'Save changes':'Assign role'}</button>
+          </div>
+        </div>
+      )}
+
+      {/* Users table */}
+      <div className="card" style={{padding:0,overflow:'hidden'}}>
+        <div style={{padding:'14px 18px',borderBottom:'1px solid #E5E3DA',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+          <div style={{fontSize:13,fontWeight:600,color:'#1A1A2E'}}>{roles.length} user{roles.length!==1?'s':''} with assigned roles</div>
+          <input className="search-input" type="text" placeholder="Filter..." value={search} onChange={e=>setSearch(e.target.value)} style={{minWidth:180}}/>
+        </div>
+        {loading?<div style={{padding:'28px 18px',color:'#7A7A8E',fontSize:13.5,textAlign:'center'}}>Loading...</div>
+        :filtered.length===0?(
+          <div style={{padding:'40px 18px',textAlign:'center'}}>
+            <div style={{fontSize:32,marginBottom:8}}>👥</div>
+            <div style={{fontSize:14,fontWeight:500,color:'#4A4A5E',marginBottom:4}}>{roles.length===0?'No roles assigned yet':'No results'}</div>
+            <div style={{fontSize:13,color:'#7A7A8E'}}>{roles.length===0?'Click "Add user" to assign the first role.':'Try a different search term.'}</div>
+          </div>
+        ):(
+          <table className="exp-table" style={{tableLayout:'fixed'}}>
+            <thead><tr>
+              <th style={{width:'30%'}}>User</th>
+              <th style={{width:'22%'}}>Role</th>
+              <th style={{width:'28%'}}>Property scope</th>
+              <th style={{width:'20%',textAlign:'right'}}>Actions</th>
+            </tr></thead>
+            <tbody>
+              {filtered.map(r=>(
+                <tr key={r.id}>
+                  <td>
+                    <div style={{fontWeight:500,color:'#1A1A2E',fontSize:13}}>{r.full_name}</div>
+                    <div style={{fontSize:11.5,color:'#7A7A8E'}}>{r.email}</div>
+                  </td>
+                  <td><span className="badge" style={roleBadgeStyle(r.role)}>{ROLE_LABELS[r.role]||r.role}</span></td>
+                  <td style={{fontSize:12.5,color:'#5A5A6E'}}>
+                    {r.role==='employee'?'—'
+                    :r.all_properties?<span style={{color:'#1E6B3E',fontSize:12}}>All properties</span>
+                    :(r.scoped_property_numbers||[]).length>0?<span style={{fontFamily:'monospace',fontSize:11.5}}>{(r.scoped_property_numbers||[]).join(', ')}</span>
+                    :<span style={{color:'#A32020',fontSize:12}}>No properties set</span>}
+                  </td>
+                  <td style={{textAlign:'right'}}>
+                    <button className="btn btn-xs btn-secondary" style={{marginRight:5}} onClick={()=>openEdit(r)}><IcoEdit/></button>
+                    <button className="btn btn-xs btn-reject" onClick={()=>remove(r.id,r.full_name)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div style={{marginTop:12,fontSize:12,color:'#9A9AAE'}}>Users not listed here have Employee access by default.</div>
     </>
   );
 };
