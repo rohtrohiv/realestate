@@ -438,12 +438,22 @@
                   <div class="nav-dropdown-content-inner">
                     <a href="/overview/">Portfolio Overview</a>
                     <a href="/dashboard">Property Dashboard</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. Operations -->
+              <div class="nav-dropdown" id="g-operations">
+                <span class="topbar-link">Operations <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/processes/">Processes</a>
                     <a href="/critical-incidents/">Critical Incidents</a>
                   </div>
                 </div>
               </div>
 
-              <!-- 2. Financials -->
+              <!-- 3. Financials -->
               <div class="nav-dropdown" id="g-finance">
                 <span class="topbar-link">Financials <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
@@ -556,6 +566,9 @@
       <div class="drawer-group-label">Dashboard</div>
       <a href="/overview/" class="big-item drawer-child">Portfolio Overview</a>
       <a href="/dashboard" class="big-item drawer-child">Property Dashboard</a>
+
+      <div class="drawer-group-label">Operations</div>
+      <a href="/processes/" class="big-item drawer-child">Processes</a>
       <a href="/critical-incidents/" class="big-item drawer-child">Critical Incidents</a>
 
       <div class="drawer-group-label">Financials</div>
@@ -606,7 +619,8 @@
     (function(){
       const path = window.location.pathname;
       const groupMap = [
-        [['/overview/', '/dashboard', '/critical-incidents/'], 'g-dashboard'],
+        [['/overview/', '/dashboard'], 'g-dashboard'],
+        [['/processes/', '/process-detail/', '/critical-incidents/'], 'g-operations'],
         [['/financial/', '/card-transactions/', '/expenses/'], 'g-finance'],
         [['/market-rent/', '/acquisitions/'], 'g-leasing'],
         [['/verification/', '/overview-verification/'], 'g-data'],
