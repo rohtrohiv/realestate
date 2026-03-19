@@ -23299,12 +23299,23 @@ def _scan_monday_reports():
     last_saturday = today - timedelta(days=days_sat)
 
     def _check_mtime(fpath, ref_date):
-        if not os.path.exists(fpath):
-            return 'missing', '—'
         try:
+            if not os.path.isfile(fpath):
+                # Fallback: case-insensitive scan of the directory
+                directory = os.path.dirname(fpath)
+                target    = os.path.basename(fpath).lower()
+                found     = None
+                if os.path.isdir(directory):
+                    for entry in os.listdir(directory):
+                        if entry.lower() == target:
+                            found = os.path.join(directory, entry)
+                            break
+                if not found:
+                    return 'missing', '—'
+                fpath = found
             mtime = datetime.fromtimestamp(os.path.getmtime(fpath))
             return ('updated' if mtime.date() >= ref_date else 'old'), mtime.strftime('%d %b %Y')
-        except OSError:
+        except (OSError, ValueError):
             return 'missing', '—'
 
     def _check_friday_pattern(directory, exact_fname, pattern_re):
@@ -23331,7 +23342,7 @@ def _scan_monday_reports():
 
     # ── RealPage Monday Reports (mtime >= last Monday) ──
     rp_dir = BASE + ('/Yardi/RealPage_Monday_Reports' if _sys.platform != 'win32' else r'\Yardi\RealPage_Monday_Reports')
-    for fname in ['T00000061.csv', 'T00000026.csv', 'T00000031.csv',
+    for fname in ['T00000026.csv', 'T00000031.csv',
                   'T00000035.csv', 'T00000036.csv', 'T00000074.csv']:
         st, mt = _check_mtime(os.path.join(rp_dir, fname), last_monday)
         files.append({'fname': fname, 'directory': rp_dir,
