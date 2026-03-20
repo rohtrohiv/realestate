@@ -632,6 +632,8 @@ function toggleCritical(checkbox, incId){
             : '';
         }
       }
+      // Reload page to refresh counts and filters
+      setTimeout(function(){ window.location.reload(); }, 300);
     } else {
       alert('Error: ' + (data.error || 'Unknown'));
       checkbox.checked = !isCritical;

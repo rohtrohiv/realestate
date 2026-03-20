@@ -1347,7 +1347,7 @@ a.card.kpi:hover, div.card.kpi:hover {
             formula: '((Current Avg Effective Rent − Prior Year Avg Effective Rent) / Prior Year Avg Effective Rent) × 100',
             tables: ['web_ai.finance_scorecard (primary)', 'web_ai.olympus_lease_trend_analysis (fallback)'],
             fields: ['executed_rent_yoy (scorecard)', 'effective_rent (trend analysis)', 'snapshotdate', 'month_end_date'],
-            filters: ['Excludes LivCor', 'Primary: finance scorecard filtered by period month_end_date', 'Fallback: snapshot effective_rent when scorecard returns NULL'],
+            filters: ['Excludes LivCor (both current and prior year)', 'Primary: finance scorecard filtered by period month_end_date', 'Fallback: snapshot effective_rent when scorecard returns NULL — LivCor excluded from both current snapshot AND prior year snapshot'],
             yoy: 'Primary: scorecard executed_rent_yoy column filtered by month_end_date.<br>Fallback: AVG(effective_rent) on selected period snapshot vs AVG(effective_rent) on same date prior year.',
             notes: '<strong>Current month:</strong> Scorecard usually has no data (month not closed). Fallback computes from latest daily snapshot effective_rent vs same date last year.<br><strong>Prior month:</strong> Scorecard should have data if month is closed. If not, same fallback applies using the last snapshot of that month.<br>Sub-line ($X,XXX avg rent · ±$XX vs PY) always uses snapshot effective_rent data.'
           },

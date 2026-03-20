@@ -24325,7 +24325,7 @@ def critical_incident_email_report(request):
             Q(incident_status__icontains=search_q)
         )
 
-    incidents = qs.order_by('property_name', '-incident_datetime')
+    incidents = qs.order_by('-incident_datetime', 'property_name')
 
     # Group by property
     properties = {}
@@ -24455,6 +24455,37 @@ def critical_incident_email_report(request):
         # Build HTML body
         h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#1D1B18;">'
         h += f'<p>Please see the attached critical infrastructure report for {view_label} incidents as of today.</p>'
+
+        # Summary table FIRST (moved above bullet points)
+        all_inc = []
+        for prop in prop_list:
+            for inc in prop['incidents']:
+                all_inc.append({'prop': prop, 'inc': inc})
+        all_inc.sort(key=lambda x: x['inc']['days'])
+
+        _bdr = 'border:1px solid #C0C0C0;'
+        h += f'<table style="border-collapse:collapse;font-size:13px;margin:16px 0 24px;{_bdr}">'
+        h += '<tr style="background:#1D4477;color:#fff;">'
+        h += f'<th style="padding:8px 14px;text-align:left;white-space:nowrap;{_bdr}">Days Since Incident</th>'
+        h += f'<th style="padding:8px 14px;text-align:left;{_bdr}">Property</th>'
+        h += f'<th style="padding:8px 14px;text-align:left;{_bdr}">State</th>'
+        h += f'<th style="padding:8px 14px;text-align:left;{_bdr}">Critical Issue Type</th>'
+        h += f'<th style="padding:8px 14px;text-align:left;{_bdr}">Incident Status</th>'
+        h += f'<th style="padding:8px 14px;text-align:left;{_bdr}">Portfolio</th>'
+        h += '</tr>'
+        for i, row in enumerate(all_inc):
+            bg = '#fff' if i % 2 == 0 else '#F5F5F5'
+            h += f'<tr style="background:{bg};">'
+            h += f'<td style="padding:6px 14px;text-align:center;font-weight:700;{_bdr}">{row["inc"]["days"]}</td>'
+            h += f'<td style="padding:6px 14px;font-weight:600;{_bdr}">{row["prop"]["name"]}</td>'
+            h += f'<td style="padding:6px 14px;{_bdr}">{row["prop"]["state"]}</td>'
+            h += f'<td style="padding:6px 14px;{_bdr}">{row["inc"]["issue_type"]}</td>'
+            h += f'<td style="padding:6px 14px;{_bdr}">{row["inc"]["status"]}</td>'
+            h += f'<td style="padding:6px 14px;{_bdr}">{row["inc"]["regional_manager"]}</td>'
+            h += '</tr>'
+        h += '</table>'
+
+        # Detailed summaries below table
         h += '<ul style="list-style-type:disc;padding-left:20px;">'
         for prop in prop_list:
             h += f'<li style="margin-top:16px;margin-bottom:0;"><strong style="font-style:italic;">{prop["name"]}</strong>'
@@ -24475,52 +24506,147 @@ def critical_incident_email_report(request):
                 h += f'<li>Still needed: {still}</li>'
                 h += '</ul>'
             h += '</li>'
-        h += '</ul>'
+        h += '</ul></div>'
 
-        # Summary table
-        all_inc = []
+        # Build Excel attachment with all incidents
+        import openpyxl
+        from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+        from io import BytesIO
+        import base64
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Critical Incidents'
+
+        # Header row
+        headers = [
+            'Days Since Incident', 'Date of Incident', 'Date Reported', 'Property',
+            'State', 'Regional Manager', 'Critical Issue Type', 'Critical',
+            'Incident Status', 'Description', 'Actions Taken', 'Next Steps',
+            'Person Completing Report', 'Point of Contact', 'Other Services',
+            'Parts Arrival', 'Insurance Claim', 'Resolution Details', 'Date Resolved',
+        ]
+        hdr_font = Font(bold=True, color='FFFFFF', size=11)
+        hdr_fill = PatternFill(start_color='1D4477', end_color='1D4477', fill_type='solid')
+        thin_border = Border(
+            left=Side(style='thin'), right=Side(style='thin'),
+            top=Side(style='thin'), bottom=Side(style='thin'),
+        )
+        for col_idx, hdr in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col_idx, value=hdr)
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+            cell.alignment = Alignment(horizontal='center', wrap_text=True)
+            cell.border = thin_border
+
+        # Data rows
+        row_idx = 2
         for prop in prop_list:
             for inc in prop['incidents']:
-                all_inc.append({'prop': prop, 'inc': inc})
-        all_inc.sort(key=lambda x: x['inc']['days'])
+                # Format dates as mm/dd/yyyy only
+                def _fmt_date(dt_str):
+                    if not dt_str:
+                        return ''
+                    return dt_str.split(' ')[0] if ' ' in dt_str else dt_str
 
-        h += '<table style="border-collapse:collapse;font-size:13px;margin-top:20px;">'
-        h += '<tr style="background:#1D4477;color:#fff;">'
-        h += '<th style="padding:6px 14px;text-align:left;white-space:nowrap;">Since Incident</th>'
-        h += '<th style="padding:6px 14px;text-align:left;">Property</th>'
-        h += '<th style="padding:6px 14px;text-align:left;">State</th>'
-        h += '<th style="padding:6px 14px;text-align:left;">Critical Issue Type</th>'
-        h += '<th style="padding:6px 14px;text-align:left;">Incident Status</th>'
-        h += '<th style="padding:6px 14px;text-align:left;">Portfolio</th>'
-        h += '</tr>'
-        for i, row in enumerate(all_inc):
-            bg = '#fff' if i % 2 == 0 else '#F5F5F5'
-            h += f'<tr style="background:{bg};">'
-            h += f'<td style="padding:4px 14px;text-align:right;font-weight:700;">{row["inc"]["days"]}</td>'
-            h += f'<td style="padding:4px 14px;font-weight:600;">{row["prop"]["name"]}</td>'
-            h += f'<td style="padding:4px 14px;">{row["prop"]["state"]}</td>'
-            h += f'<td style="padding:4px 14px;">{row["inc"]["issue_type"]}</td>'
-            h += f'<td style="padding:4px 14px;">{row["inc"]["status"]}</td>'
-            h += f'<td style="padding:4px 14px;">{row["inc"]["regional_manager"]}</td>'
-            h += '</tr>'
-        h += '</table></div>'
+                # Get the original incident object dates
+                inc_obj = None
+                for _inc in incidents:
+                    if _inc.property_name == prop['name'] and (
+                        (_inc.incident_datetime and _inc.incident_datetime.strftime('%m/%d/%Y') == inc['date'])
+                        or inc['days'] == (_inc.days_since_incident or 0)
+                    ):
+                        inc_obj = _inc
+                        break
 
-        # Return .eml file — X-Unsent: 1 makes Outlook open it as a draft
+                date_incident = inc['date'] if inc['date'] else ''
+                date_reported = ''
+                date_resolved = ''
+                if inc_obj:
+                    date_reported = inc_obj.reported_datetime.strftime('%m/%d/%Y') if inc_obj.reported_datetime else ''
+                    date_resolved = inc_obj.date_resolved.strftime('%m/%d/%Y') if inc_obj.date_resolved else ''
+
+                values = [
+                    inc['days'],
+                    date_incident,
+                    date_reported,
+                    prop['name'],
+                    prop['state'],
+                    inc['regional_manager'],
+                    inc['issue_type'],
+                    'Yes' if inc['is_critical'] else 'No',
+                    inc['status'],
+                    inc['description'][:500] if inc['description'] else '',
+                    (inc_obj.actions_taken or '')[:500] if inc_obj else '',
+                    (inc_obj.next_steps_raw or '')[:500] if inc_obj else '',
+                    (inc_obj.person_completing or '') if inc_obj else '',
+                    (inc_obj.point_of_contact or '') if inc_obj else '',
+                    (inc_obj.other_services or '') if inc_obj else '',
+                    (inc_obj.parts_arrival or '') if inc_obj else '',
+                    (inc_obj.insurance_claim or '') if inc_obj else '',
+                    (inc_obj.resolution_details or '')[:500] if inc_obj else '',
+                    date_resolved,
+                ]
+                for col_idx, val in enumerate(values, 1):
+                    cell = ws.cell(row=row_idx, column=col_idx, value=val)
+                    cell.border = thin_border
+                    if col_idx == 1:
+                        cell.alignment = Alignment(horizontal='center')
+                    elif col_idx in (2, 3, 19):
+                        cell.alignment = Alignment(horizontal='center')
+                    elif col_idx >= 10:
+                        cell.alignment = Alignment(wrap_text=True)
+
+                # Alternating row colors
+                if row_idx % 2 == 0:
+                    alt_fill = PatternFill(start_color='F5F5F5', end_color='F5F5F5', fill_type='solid')
+                    for col_idx in range(1, len(values) + 1):
+                        ws.cell(row=row_idx, column=col_idx).fill = alt_fill
+
+                row_idx += 1
+
+        # Auto-fit column widths (approximate)
+        col_widths = [18, 14, 14, 30, 6, 22, 20, 8, 28, 50, 40, 40, 22, 22, 20, 14, 12, 40, 14]
+        for i, w in enumerate(col_widths, 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+        # Freeze header row
+        ws.freeze_panes = 'A2'
+
+        # Save to bytes
+        excel_buffer = BytesIO()
+        wb.save(excel_buffer)
+        excel_bytes = excel_buffer.getvalue()
+        excel_b64 = base64.b64encode(excel_bytes).decode('ascii')
+
+        # Return .eml file with HTML body + Excel attachment
         import uuid
         to_addr = 'Theresa.Morgan@olympusproperty.com'
         boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+        safe_date = report_date.replace('/', '-')
+        xlsx_filename = f'Critical_Incidents_{safe_date}.xlsx'
+
         eml = f'To: {to_addr}\r\n'
         eml += f'Subject: {subject}\r\n'
         eml += 'X-Unsent: 1\r\n'
         eml += 'MIME-Version: 1.0\r\n'
-        eml += f'Content-Type: multipart/alternative; boundary="{boundary}"\r\n\r\n'
+        eml += f'Content-Type: multipart/mixed; boundary="{boundary}"\r\n\r\n'
+        # Part 1: HTML body
         eml += f'--{boundary}\r\n'
         eml += 'Content-Type: text/html; charset=UTF-8\r\n'
         eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
         eml += f'<html><body>{h}</body></html>\r\n'
+        # Part 2: Excel attachment
+        eml += f'--{boundary}\r\n'
+        eml += f'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="{xlsx_filename}"\r\n'
+        eml += 'Content-Transfer-Encoding: base64\r\n'
+        eml += f'Content-Disposition: attachment; filename="{xlsx_filename}"\r\n\r\n'
+        # Split base64 into 76-char lines for email compliance
+        for i in range(0, len(excel_b64), 76):
+            eml += excel_b64[i:i+76] + '\r\n'
         eml += f'--{boundary}--\r\n'
+
         response = HttpResponse(eml, content_type='message/rfc822')
-        safe_date = report_date.replace('/', '-')
         response['Content-Disposition'] = f'attachment; filename="Critical_Incidents_{safe_date}.eml"'
         return response
 
