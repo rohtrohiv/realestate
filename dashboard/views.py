@@ -140,6 +140,15 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     if request is None:
         return {'profile': {}, 'groups': [], 'group_names': {}}
 
+    # ── Request-level memoization: skip Graph API if already resolved this request ──
+    if not refresh_graph and getattr(request, '_sso_context_resolved', False):
+        return {
+            'profile': getattr(request, 'sso_profile', {}),
+            'groups': getattr(request, 'sso_groups', []),
+            'group_names': getattr(request, 'sso_group_names', {}),
+            'claims': getattr(request, 'sso_claims', {}),
+        }
+
     # ==============================
     # RLS TESTING OVERRIDE
     # ==============================
@@ -248,6 +257,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
         session['sso_group_names'] = combined_group_names
 
     request.sso_group_names = {g: group_display_names.get(g) or g for g in sso_groups}
+    request._sso_context_resolved = True
 
     return {
         'profile': sso_profile,
