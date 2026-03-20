@@ -9,9 +9,9 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-# -- RealPage credentials --
-RP_USER = 'revenuemanagement@olympusproperty.com'
-RP_PASS = 'RevMgmt2026#'
+# -- RealPage credentials (set REALPAGE_USER and REALPAGE_PASSWORD in .env) --
+RP_USER = os.environ.get('REALPAGE_USER', 'revenuemanagement@olympusproperty.com')
+RP_PASS = os.environ.get('REALPAGE_PASSWORD', '')
 RP_LOGIN_URL = 'https://www.realpage.com/home/'
 RP_AI_RM_REDIRECT = 'https://www.realpage.com/home/product-redirect.html?prod=53&persona=362742'
 

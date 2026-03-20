@@ -140,6 +140,15 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     if request is None:
         return {'profile': {}, 'groups': [], 'group_names': {}}
 
+    # ── Request-level memoization: skip Graph API if already resolved this request ──
+    if not refresh_graph and getattr(request, '_sso_context_resolved', False):
+        return {
+            'profile': getattr(request, 'sso_profile', {}),
+            'groups': getattr(request, 'sso_groups', []),
+            'group_names': getattr(request, 'sso_group_names', {}),
+            'claims': getattr(request, 'sso_claims', {}),
+        }
+
     # ==============================
     # RLS TESTING OVERRIDE
     # ==============================
@@ -248,6 +257,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
         session['sso_group_names'] = combined_group_names
 
     request.sso_group_names = {g: group_display_names.get(g) or g for g in sso_groups}
+    request._sso_context_resolved = True
 
     return {
         'profile': sso_profile,
@@ -9260,7 +9270,7 @@ def _build_delinquency_drill_context(request):
 			parts = [
 				f"{_quote_ident(prop_col)} AS property_name",
 				f"COUNT(*) AS residents",
-				f"{_safe_numeric_expr(td_col)} AS total_delinquent",
+				f"SUM({_safe_numeric_expr(td_col)}) AS total_delinquent",
 			]
 			sum_expr = lambda c: f"SUM({_safe_numeric_expr(c)})" if c else "0"
 			parts.append(f"{sum_expr(d030_col)} AS d0_30")
