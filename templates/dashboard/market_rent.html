@@ -683,9 +683,10 @@ buildPropertyCards();
   try { geoCache = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}'); } catch(e) {}
 
   function geocode(address, city, state, callback) {
-    var key = (city + ', ' + state).toLowerCase().trim();
+    var fullAddr = address ? address + ', ' + city + ', ' + state : city + ', ' + state + ', USA';
+    var key = fullAddr.toLowerCase().trim();
     if (geoCache[key]) { callback(geoCache[key]); return; }
-    var q = encodeURIComponent(address ? address + ', ' + city + ', ' + state : city + ', ' + state + ', USA');
+    var q = encodeURIComponent(fullAddr);
     fetch('/market-rent/geocode/?q=' + q)
       .then(function(r) { return r.json(); })
       .then(function(data) {
