@@ -8226,10 +8226,10 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 	# Find relevant columns
 	total_delinquent_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
 	total_prepaid_col = _find_column_by_keywords(columns, ['total', 'prepaid'])
-	days_0_30_col = _find_exact_column(columns, '0-30_days')
-	days_30_60_col = _find_exact_column(columns, '30-60_days')
-	days_60_90_col = _find_exact_column(columns, '60-90_days')
-	days_90_plus_col = _find_exact_column(columns, '90 plus days') or _find_column_by_keywords(columns, ['90', 'plus'])
+	days_0_30_col = _find_exact_column(columns, '0-30_days') or _find_exact_column(columns, '0-30 Days') or _find_exact_column(columns, '0-30 days') or _find_column_by_keywords(columns, ['0', '30'])
+	days_30_60_col = _find_exact_column(columns, '30-60_days') or _find_exact_column(columns, '30-60 Days') or _find_exact_column(columns, '30-60 days') or _find_column_by_keywords(columns, ['30', '60'])
+	days_60_90_col = _find_exact_column(columns, '60-90_days') or _find_exact_column(columns, '60-90 Days') or _find_exact_column(columns, '60-90 days') or _find_column_by_keywords(columns, ['60', '90'])
+	days_90_plus_col = _find_exact_column(columns, '90 plus days') or _find_exact_column(columns, '90_plus_days') or _find_column_by_keywords(columns, ['90', 'plus'])
 	# Attempt to locate the "as of" date column. The materialized view
 	# may use different names like 'delinquent_as_of_date', 'delinquent_as_of',
 	# or variants using the words 'delinquency'/'delinquent'. Try several
@@ -9246,6 +9246,45 @@ def _build_delinquency_drill_context(request):
 			print('Snapshot dates query failed:', _sd_ex)
 			return '[]'
 
+	def _task_property_summary():
+		"""Aggregate delinquency by property (unpaginated) for the property detail table."""
+		try:
+			prop_col = _find_column_by_keywords(columns, ['property', 'name'])
+			td_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
+			if not prop_col or not td_col:
+				return '[]'
+			d030_col = _find_exact_column(columns, '0-30_days') or _find_exact_column(columns, '0-30 Days') or _find_exact_column(columns, '0-30 days') or _find_column_by_keywords(columns, ['0', '30'])
+			d3060_col = _find_exact_column(columns, '30-60_days') or _find_exact_column(columns, '30-60 Days') or _find_exact_column(columns, '30-60 days') or _find_column_by_keywords(columns, ['30', '60'])
+			d6090_col = _find_exact_column(columns, '60-90_days') or _find_exact_column(columns, '60-90 Days') or _find_exact_column(columns, '60-90 days') or _find_column_by_keywords(columns, ['60', '90'])
+			d90_col = _find_exact_column(columns, '90 plus days') or _find_exact_column(columns, '90_plus_days') or _find_column_by_keywords(columns, ['90', 'plus'])
+			parts = [
+				f"{_quote_ident(prop_col)} AS property_name",
+				f"COUNT(*) AS residents",
+				f"{_safe_numeric_expr(td_col)} AS total_delinquent",
+			]
+			sum_expr = lambda c: f"SUM({_safe_numeric_expr(c)})" if c else "0"
+			parts.append(f"{sum_expr(d030_col)} AS d0_30")
+			parts.append(f"{sum_expr(d3060_col)} AS d30_60")
+			parts.append(f"{sum_expr(d6090_col)} AS d60_90")
+			parts.append(f"{sum_expr(d90_col)} AS d90_plus")
+			where_sql = ' WHERE ' + ' AND '.join(filter_clauses) if filter_clauses else ''
+			sql = f"SELECT {', '.join(parts)} FROM {DELINQUENCY_DRILL_VIEW}{where_sql} GROUP BY {_quote_ident(prop_col)} ORDER BY total_delinquent DESC"
+			with connection.cursor() as cur:
+				cur.execute(sql, list(filter_params))
+				rows = cur.fetchall()
+				col_names = [desc[0] for desc in cur.description]
+			result = [dict(zip(col_names, r)) for r in rows]
+			# Convert Decimals to float
+			for row in result:
+				for k, v in row.items():
+					if isinstance(v, Decimal):
+						row[k] = float(v)
+			return json.dumps(result, default=str)
+		except Exception as exc:
+			print('Property summary query failed:', exc)
+			import traceback; traceback.print_exc()
+			return '[]'
+
 	def _task_portfolio_stats():
 		del_num_properties = 0
 		del_unit_count = 0
@@ -9286,7 +9325,7 @@ def _build_delinquency_drill_context(request):
 			traceback.print_exc()
 			return {'yoy': {}, 'health': {}}
 
-	with ThreadPoolExecutor(max_workers=9) as pool:
+	with ThreadPoolExecutor(max_workers=10) as pool:
 		fut_data = pool.submit(_run_in_thread, _task_data_query)
 		fut_portfolio = pool.submit(_run_in_thread, _task_portfolio_stats)
 		fut_yoy = pool.submit(_run_in_thread, _task_yoy)
@@ -9296,6 +9335,7 @@ def _build_delinquency_drill_context(request):
 		fut_unit_count = pool.submit(_run_in_thread, _task_unit_count)
 		fut_property_list = pool.submit(_run_in_thread, _task_property_list)
 		fut_snapshot_dates = pool.submit(_run_in_thread, _task_snapshot_dates)
+		fut_property_summary = pool.submit(_run_in_thread, _task_property_summary)
 
 	result = fut_data.result()
 	portfolio = fut_portfolio.result()
@@ -9642,6 +9682,11 @@ def _build_delinquency_drill_context(request):
 		summary['collection_risk_pct'] = round(_risk_amt / _total_d * 100, 1) if _total_d > 0 else 0
 		summary['collection_risk_label'] = 'High' if summary['collection_risk_pct'] >= 40 else ('Medium' if summary['collection_risk_pct'] >= 20 else 'Low')
 		summary['collection_risk_color'] = '#D44040' if summary['collection_risk_pct'] >= 40 else ('#D47820' if summary['collection_risk_pct'] >= 20 else '#22915A')
+		# Weighted average days-past-due estimate from aging buckets
+		if _aging_total > 1:
+			summary['avg_dpd_estimate'] = round((_d0 * 15 + _d30 * 45 + _d60 * 75 + _d90 * 120) / _aging_total)
+		else:
+			summary['avg_dpd_estimate'] = 0
 	except Exception:
 		summary.setdefault('days_0_30_pct', 0)
 		summary.setdefault('days_30_60_pct', 0)
@@ -9664,6 +9709,7 @@ def _build_delinquency_drill_context(request):
 
 	# Fetch available daily snapshot dates for the selected fiscal month
 	_snapshot_dates_json = fut_snapshot_dates.result()
+	_property_summary_json = fut_property_summary.result()
 
 	return {
 		'table_columns': display_columns,
@@ -9706,6 +9752,7 @@ def _build_delinquency_drill_context(request):
 		'total_properties': total_properties,
 		'snapshot_dates_json': _snapshot_dates_json,
 		'selected_snapshot_date': active_filters.get('snapshot_date', ''),
+		'property_summary_json': _property_summary_json,
 	}
 
 
