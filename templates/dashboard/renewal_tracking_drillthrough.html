@@ -364,6 +364,50 @@
 {% endblock %}
 
 {% block metrics_section %}
+<!-- ── KPI Cards (Portfolio Overview style) ── -->
+<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-bottom:20px;">
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #273B56;">
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Expirations</div>
+    <div style="font-size:28px;font-weight:700;color:#1D1B18;">{{ metrics.total_expirations|default:"0"|intcomma }}</div>
+    {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.expirations_pct > 0 %}#D44040{% else %}#22915A{% endif %};margin-top:4px;">{% if kpi_yoy.expirations_pct > 0 %}▲ +{{ kpi_yoy.expirations_pct }}%{% elif kpi_yoy.expirations_pct < 0 %}▼ {{ kpi_yoy.expirations_pct }}%{% else %}— 0%{% endif %} YoY</div>{% endif %}
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.exp_pct_of_year }}% of full year ({{ metrics.full_year_expirations|default:"0"|intcomma }} total)</div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Renewal Rate</div>
+    <div style="font-size:28px;font-weight:700;color:{% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">{{ metrics.renewal_rate|floatformat:1|default:"0" }}%</div>
+    {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.conversion >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.conversion > 0 %}▲ +{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion < 0 %}▼ {{ kpi_yoy.conversion }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.renewed_count|default:"0"|intcomma }} of {{ metrics.total_expirations|default:"0"|intcomma }} renewed</div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Avg Renewal Increase</div>
+    <div style="font-size:28px;font-weight:700;color:{% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">{% if metrics.avg_increase_pct > 0 %}+{% endif %}{{ metrics.avg_increase_pct|floatformat:1|default:"0" }}%</div>
+    {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.rent_pct >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.rent_pct > 0 %}▲ +{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct < 0 %}▼ {{ kpi_yoy.rent_pct }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{% if metrics.avg_increase_dollar > 0 %}+{% endif %}${{ metrics.avg_increase_dollar|floatformat:0|default:"0" }}/unit avg</div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #2E86C1;">
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Avg Effective Rent</div>
+    <div style="font-size:28px;font-weight:700;color:#1D1B18;">${{ metrics.avg_current_eff_rent|floatformat:0|intcomma|default:"0" }}</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:14px;">12-mo offer avg: ${{ metrics.avg_12_month_offer|floatformat:0|intcomma|default:"0" }}</div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #7640BF;">
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Notice Given</div>
+    <div style="font-size:28px;font-weight:700;color:#D44040;" id="renNoticeCount">--</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:14px;" id="renNoticePct">--</div>
+  </div>
+</div>
+<script>
+// Populate Notice Given card from decision breakdown
+(function(){
+  var breakdowns = [{% for d in decision_breakdown %}{% if d.label == 'Notice Given' %}{count:{{ d.count }}, pct:'{{ d.pct }}'}{% endif %}{% endfor %}];
+  if (breakdowns.length) {
+    var el = document.getElementById('renNoticeCount');
+    if (el) el.textContent = breakdowns[0].count.toLocaleString();
+    var pEl = document.getElementById('renNoticePct');
+    if (pEl) pEl.textContent = breakdowns[0].pct + '% of expirations · at risk of vacancy';
+  }
+})();
+</script>
+
 <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:4px;">
   <!-- Decision Summary Box -->
   <div class="ren-dec-box" style="flex:0 0 auto;border-top-color:#273B56;">
@@ -683,6 +727,119 @@ function switchChartMode(mode){
 // Initial render
 switchChartMode('trend');
 </script>
+{% endblock %}
+
+{% block pre_table %}
+<!-- ── Property Detail ── -->
+{% if prop_detail_json %}
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-bottom:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="font-size:12px;color:#94a3b8;">Renewal performance by property</div>
+    </div>
+    <div id="renPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="renPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('expirations')">Expirations ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('conversion_pct')">Conversion % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('avg_increase_pct')">Avg Increase % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('avg_increase_dollar')">Avg Increase $ ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortRenPropTable('notice_count')">Notices ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="renPropTableBody"></tbody>
+  </table>
+  <div id="renPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleRenPropExpand()" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;" id="renPropExpandBtn">See all</button>
+  </div>
+</div>
+<script>
+(function(){
+  var data = [];
+  try { data = JSON.parse('{{ prop_detail_json|escapejs }}'); } catch(e){}
+  if (!data || !data.length) return;
+
+  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+
+  data.forEach(function(p){
+    p.risk = (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
+           : (p.conversion_pct < 40 || p.avg_increase_pct < 0) ? 'watch' : 'ok';
+  });
+
+  var riskCounts = {high:0, watch:0, ok:0};
+  data.forEach(function(p){ riskCounts[p.risk]++; });
+
+  var pillsEl = document.getElementById('renPropRiskPills');
+  if (pillsEl) {
+    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterRenPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+    }).join('');
+  }
+
+  var sortCol = 'expirations', sortAsc = false, expanded = false, riskFilter = null;
+  var LIMIT = 10;
+
+  function render(){
+    var filtered = data.slice();
+    if (riskFilter) filtered = filtered.filter(function(p){ return p.risk === riskFilter; });
+    filtered.sort(function(a,b){
+      var va = a[sortCol] || 0, vb = b[sortCol] || 0;
+      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+      return sortAsc ? va - vb : vb - va;
+    });
+    var show = expanded ? filtered : filtered.slice(0, LIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dot = riskColors[p.risk];
+      var convClr = p.conversion_pct >= 40 ? '#22915A' : p.conversion_pct >= 20 ? '#D47820' : '#D44040';
+      var incClr = p.avg_increase_pct > 0 ? '#22915A' : p.avg_increase_pct === 0 ? '#6D6A63' : '#D44040';
+      var dolClr = p.avg_increase_dollar > 0 ? '#22915A' : p.avg_increase_dollar === 0 ? '#6D6A63' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p.expirations.toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+convClr+';">'+p.conversion_pct.toFixed(1)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+incClr+';">'+(p.avg_increase_pct > 0 ? '+' : '')+p.avg_increase_pct.toFixed(1)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+dolClr+';">'+(p.avg_increase_dollar > 0 ? '+' : '')+'$'+Math.round(Math.abs(p.avg_increase_dollar)).toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+(p.notice_count > 0 ? '#D44040' : '#6D6A63')+';">'+p.notice_count+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('renPropTableBody').innerHTML = html;
+    var seeAll = document.getElementById('renPropSeeAll');
+    if (seeAll) seeAll.style.display = filtered.length > LIMIT ? '' : 'none';
+    var btn = document.getElementById('renPropExpandBtn');
+    if (btn) btn.textContent = expanded ? 'Show less' : 'See all ' + filtered.length + ' properties';
+  }
+
+  window.sortRenPropTable = function(col){
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = false; }
+    render();
+  };
+  window.toggleRenPropExpand = function(){
+    expanded = !expanded;
+    render();
+  };
+  window.filterRenPropRisk = function(r){
+    riskFilter = riskFilter === r ? null : r;
+    document.querySelectorAll('#renPropRiskPills span').forEach(function(s){
+      var isActive = s.getAttribute('data-risk') === riskFilter;
+      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
+      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
+    });
+    render();
+  };
+
+  render();
+})();
+</script>
+{% endif %}
 {% endblock %}
 
 {% block data_table %}

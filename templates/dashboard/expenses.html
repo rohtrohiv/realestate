@@ -411,6 +411,53 @@ const PropertyInput=({value,onChange,className})=>{
   );
 };
 
+// -- Property Split Input (for Per Diem / Mileage multi-property allocation) --
+const PropertySplitInput=({splits,setSplits,total,errors})=>{
+  const addRow=()=>setSplits(s=>[...s,{key:Date.now(),property:'',pct:0}]);
+  const removeRow=k=>setSplits(s=>s.filter(r=>r.key!==k));
+  const update=(k,field,val)=>setSplits(s=>s.map(r=>r.key===k?{...r,[field]:val}:r));
+  const totalPct=splits.reduce((s,r)=>s+(parseFloat(r.pct)||0),0);
+  const balanced=Math.abs(totalPct-100)<0.1;
+  const t=parseFloat(total)||0;
+
+  if(splits.length<=1){
+    return(
+      <div>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <div style={{flex:1}}>
+            <PropertyInput value={splits[0]?.property||''} onChange={v=>update(splits[0]?.key,'property',v)} className={'form-input'+(errors?.property?' err':'')}/>
+          </div>
+          <button type="button" className="btn btn-ghost" style={{fontSize:11,padding:'4px 10px',whiteSpace:'nowrap'}} onClick={()=>{if(splits.length===1)addRow();}}>+ Split</button>
+        </div>
+      </div>
+    );
+  }
+
+  return(
+    <div style={{border:'1px solid #ECEAE5',borderRadius:10,padding:12,background:'#FDFCFA'}}>
+      <div style={{fontSize:11,fontWeight:600,color:'#4A4A5E',textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:8}}>Property Allocation</div>
+      {splits.map((r,i)=>(
+        <div key={r.key} style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
+          <div style={{flex:1}}><PropertyInput value={r.property} onChange={v=>update(r.key,'property',v)} className="form-input"/></div>
+          <div style={{width:70,position:'relative'}}>
+            <input className="form-input" type="number" min="0" max="100" step="1" placeholder="%" value={r.pct} onChange={e=>update(r.key,'pct',e.target.value)} style={{paddingRight:18,textAlign:'right'}}/>
+            <span style={{position:'absolute',right:8,top:'50%',transform:'translateY(-50%)',fontSize:12,color:'#94a3b8',pointerEvents:'none'}}>%</span>
+          </div>
+          {t>0&&<div style={{width:80,fontSize:12,color:'#6D6A63',textAlign:'right'}}>${(t*(parseFloat(r.pct)||0)/100).toFixed(2)}</div>}
+          <button type="button" style={{background:'none',border:'none',color:'#94a3b8',cursor:'pointer',fontSize:16,padding:'0 4px',lineHeight:1}} onClick={()=>{if(splits.length>1)removeRow(r.key);}} title="Remove">&times;</button>
+        </div>
+      ))}
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:6}}>
+        <button type="button" className="btn btn-ghost" style={{fontSize:11,padding:'3px 10px'}} onClick={addRow}>+ Add property</button>
+        <div style={{fontSize:12,fontWeight:600,color:balanced?'#22915A':totalPct>100?'#D44040':'#D47820'}}>
+          {totalPct.toFixed(0)}% allocated{balanced?' ✓':totalPct>100?' (over!)':' — '+(100-totalPct).toFixed(0)+'% remaining'}
+        </div>
+      </div>
+      {splits.length===2&&<button type="button" className="btn btn-ghost" style={{fontSize:11,padding:'3px 10px',marginTop:4,color:'#94a3b8'}} onClick={()=>setSplits(s=>[s[0]])}>Cancel split</button>}
+    </div>
+  );
+};
+
 const STATUS_COLORS={draft:'draft',pending:'pending',approved:'approved',rejected:'rejected',withdrawn:'draft',paid:'paid'};
 const StatusBadge=({s})=><span className={'badge badge-'+(STATUS_COLORS[s]||'draft')}><span className="badge-dot"/>{s[0].toUpperCase()+s.slice(1)}</span>;
 
@@ -1174,11 +1221,14 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
   const[state,setState]=useState('TX');
   const[startDate,setStartDate]=useState('');
   const[endDate,setEndDate]=useState('');
-  const[property,setProperty]=useState('');
+  const[splits,setSplits]=useState([{key:1,property:'',pct:100}]);
   const[loading,setLoading]=useState(false);
   const[gsaData,setGsaData]=useState(null);
   const[error,setError]=useState('');
   const[submitted,setSubmitted]=useState(false);
+  const[inclBreakfast,setInclBreakfast]=useState(true);
+  const[inclLunch,setInclLunch]=useState(true);
+  const[inclDinner,setInclDinner]=useState(true);
 
   const fetchRates=async()=>{
     if(!city.trim()){setError('Enter a city name');return;}
@@ -1194,6 +1244,9 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
     finally{setLoading(false);}
   };
 
+  // GSA M&IE meal proportions (federal standard breakdown)
+  const MEAL_PCT={breakfast:0.20, lunch:0.25, dinner:0.45, incidentals:0.10};
+
   const calcResults=()=>{
     if(!gsaData||!startDate||!endDate)return null;
     const s=new Date(startDate+'T00:00:00'),e=new Date(endDate+'T00:00:00');
@@ -1202,33 +1255,57 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
     const days=nights+1;
     const rate0=gsaData.rates[0];
     const months=rate0.rate?.[0]?.months||{};
-    let lodgingTotal=0;const lodgingBD=[];
-    for(let i=0;i<nights;i++){const d=new Date(s);d.setDate(d.getDate()+i);const mn=MONTHS[d.getMonth()];const md=months[mn];const lodging=md?parseInt(md.value)||0:0;const ex=lodgingBD.find(b=>b.month===mn);ex?(ex.nights++,ex.total+=lodging):lodgingBD.push({month:mn,rate:lodging,nights:1,total:lodging});lodgingTotal+=lodging;}
     const fm=MONTHS[s.getMonth()];const fmd=months[fm];const mieRate=fmd?.mie?parseInt(fmd.mie):68;
-    const mieFL=Math.round(mieRate*0.75*100)/100;
-    const mieTotal=days===1?mieFL:days===2?mieFL*2:Math.round((mieFL*2+(days-2)*mieRate)*100)/100;
-    return{nights,days,lodgingTotal,mieTotal,total:Math.round((lodgingTotal+mieTotal)*100)/100,mieRate,mieFL,lodgingBD,destination:(rate0.city||city)+', '+state};
+    // Calculate meal deductions
+    let deductPct=0;
+    if(!inclBreakfast) deductPct+=MEAL_PCT.breakfast;
+    if(!inclLunch) deductPct+=MEAL_PCT.lunch;
+    if(!inclDinner) deductPct+=MEAL_PCT.dinner;
+    const dailyDeduct=Math.round(mieRate*deductPct*100)/100;
+    const adjustedRate=Math.round((mieRate-dailyDeduct)*100)/100;
+    const mieFL=Math.round(adjustedRate*0.75*100)/100;
+    const mieTotal=days===1?mieFL:days===2?mieFL*2:Math.round((mieFL*2+(days-2)*adjustedRate)*100)/100;
+    // Meal breakdown for display
+    const bkfAmt=Math.round(mieRate*MEAL_PCT.breakfast*100)/100;
+    const lnchAmt=Math.round(mieRate*MEAL_PCT.lunch*100)/100;
+    const dinAmt=Math.round(mieRate*MEAL_PCT.dinner*100)/100;
+    const incAmt=Math.round(mieRate*MEAL_PCT.incidentals*100)/100;
+    return{nights,days,mieTotal,total:mieTotal,mieRate,adjustedRate,mieFL,destination:(rate0.city||city)+', '+state,dailyDeduct,meals:{breakfast:bkfAmt,lunch:lnchAmt,dinner:dinAmt,incidentals:incAmt}};
   };
   const calc=calcResults();
   const rate0=gsaData?.rates?.[0];
   const rateMonths=rate0?.rate?.[0]?.months||{};
   const curMonth=MONTHS[new Date().getMonth()];
 
+  const hasValidSplits=splits.length===1?!!splits[0].property:splits.every(s=>s.property)&&Math.abs(splits.reduce((s,r)=>s+(parseFloat(r.pct)||0),0)-100)<0.1;
+
   const submitExp=async()=>{
-    if(!calc||!property)return;
+    if(!calc||!hasValidSplits)return;
     try{
-      const {property_number:pNum,property_name:pName}=parseProperty(property);
-      const cr=await apiPost('/api/expenses/',{category:'Per Diem',amount:calc.total,expense_date:startDate,description:'Per diem - '+calc.destination+' ('+calc.nights+' nights, '+calc.days+' days) - '+fmtDate(startDate)+' to '+fmtDate(endDate),property_name:pName,property_number:pNum,expense_type:'perdiem',perdiem_days:calc.days,perdiem_rate:calc.mieRate});
-      const cd=await cr.json();
-      const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
-      const sd=await sr.json();
-      setExpenses(p=>[adaptExp(sd.expense),...p]);setSubmitted(true);showToast('Per diem submitted as '+sd.expense.expense_number+' - '+fmt(calc.total));
+      const excludedMeals=[];if(!inclBreakfast)excludedMeals.push('breakfast');if(!inclLunch)excludedMeals.push('lunch');if(!inclDinner)excludedMeals.push('dinner');
+      const mealNote=excludedMeals.length?' (excl. '+excludedMeals.join(', ')+')':'';
+      const baseDesc='Per diem M&IE - '+calc.destination+' ('+calc.days+' days) - '+fmtDate(startDate)+' to '+fmtDate(endDate)+mealNote;
+      const activeSplits=splits.filter(s=>s.property);
+      let lastExp=null;
+      for(const sp of activeSplits){
+        const {property_number:pNum,property_name:pName}=parseProperty(sp.property);
+        const pct=activeSplits.length===1?100:(parseFloat(sp.pct)||0);
+        const amt=activeSplits.length===1?calc.total:Math.round(calc.total*pct/100*100)/100;
+        const desc=activeSplits.length>1?baseDesc+' ['+pct+'% - '+pName+']':baseDesc;
+        const cr=await apiPost('/api/expenses/',{category:'Per Diem',amount:amt,expense_date:startDate,description:desc,property_name:pName,property_number:pNum,expense_type:'perdiem',perdiem_days:calc.days,perdiem_daily_rate:calc.adjustedRate,perdiem_city:city,perdiem_state:state,is_split:activeSplits.length>1,split_total_amount:calc.total,split_pct:pct});
+        const cd=await cr.json();
+        const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
+        lastExp=await sr.json();
+        setExpenses(p=>[adaptExp(lastExp.expense),...p]);
+      }
+      setSubmitted(true);
+      showToast(activeSplits.length>1?activeSplits.length+' per diem expenses submitted (split) - '+fmt(calc.total):'Per diem submitted as '+lastExp.expense.expense_number+' - '+fmt(calc.total));
     }catch{showToast('Error submitting per diem');}
   };
 
   return(
     <>
-      <div className="page-header"><div><div className="page-title">Per Diem Calculator</div><div className="page-subtitle">GSA federal per diem rates - lodging & M&IE</div></div></div>
+      <div className="page-header"><div><div className="page-title">Per Diem Calculator</div><div className="page-subtitle">GSA federal per diem rates - meals & incidental expenses (M&IE)</div></div></div>
       <div className="pd-note">Rates pulled live from the <strong>GSA Per Diem API</strong>. Uses a public demo key. Rates shown are for FY {new Date().getFullYear()}.</div>
       <div className="card" style={{maxWidth:780,marginBottom:16}}>
         <div className="pd-search-row">
@@ -1243,36 +1320,57 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
         <>
           <div className="pd-rate-card">
             <div style={{display:'flex',alignItems:'baseline',gap:8,marginBottom:14,flexWrap:'wrap'}}><span style={{fontSize:17,fontWeight:600,color:'#1A1A2E'}}>{rate0.city||city}</span><span style={{fontSize:13,color:'#7A7A8E'}}>{rate0.state||state}</span>{rate0.county&&<span style={{fontSize:12,color:'#9A9AAE'}}>{rate0.county} County</span>}<span style={{fontSize:11,color:'#9A9AAE',marginLeft:'auto'}}>Source: GSA.gov</span></div>
-            <div style={{fontSize:11.5,color:'#7A7A8E',marginBottom:10}}>Lodging by month - current month highlighted - M&IE shown below</div>
+            <div style={{fontSize:11.5,color:'#7A7A8E',marginBottom:10}}>M&IE rate by month - current month highlighted</div>
             <div className="pd-month-grid">
-              {MONTHS.map(m=>{const md=rateMonths[m];const lodging=md?parseInt(md.value):null;const mie=md?.mie?parseInt(md.mie):68;return(
-                <div key={m} className={'pd-month-cell'+(m===curMonth?' cur':'')} title={'M&IE: $'+mie+'/day'}>
+              {MONTHS.map(m=>{const md=rateMonths[m];const mie=md?.mie?parseInt(md.mie):68;return(
+                <div key={m} className={'pd-month-cell'+(m===curMonth?' cur':'')}>
                   <div className="pd-month-name">{m}</div>
-                  <div className="pd-month-lodging">{lodging!=null?'$'+lodging:'Std'}</div>
-                  <div className="pd-month-mie">+${mie} M&IE</div>
+                  <div className="pd-month-lodging">${mie}</div>
+                  <div className="pd-month-mie">per day</div>
                 </div>
               );})}
             </div>
-            <div style={{fontSize:11.5,color:'#9A9AAE'}}>Std = federal standard rate - First & last day M&IE = 75%</div>
+            <div style={{fontSize:11.5,color:'#9A9AAE'}}>First & last travel day = 75% of daily M&IE rate</div>
           </div>
           <div className="pd-calc-card">
             <div style={{fontSize:12,fontWeight:600,color:'#4A4A5E',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:14}}>Calculate reimbursement</div>
             <div className="form-grid" style={{maxWidth:500,marginBottom:14}}>
               <div className="form-group"><label className="form-label">Departure date</label><input className="form-input" type="date" value={startDate} onChange={e=>{setStartDate(e.target.value);setSubmitted(false)}}/></div>
               <div className="form-group"><label className="form-label">Return date</label><input className="form-input" type="date" value={endDate} onChange={e=>{setEndDate(e.target.value);setSubmitted(false)}}/></div>
-              <div className="form-group full"><label className="form-label">Assign to property</label><PropertyInput value={property} onChange={v=>setProperty(v)}/></div>
+              <div className="form-group full"><label className="form-label">Assign to property</label><PropertySplitInput splits={splits} setSplits={setSplits} total={calc?.total||0}/></div>
+            </div>
+            <div style={{marginBottom:14}}>
+              <div style={{fontSize:12,fontWeight:600,color:'#4A4A5E',marginBottom:8}}>Meals included <span style={{fontWeight:400,color:'#9A9AAE'}}>(deselect if company already paid)</span></div>
+              <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>
+                <label style={{display:'flex',alignItems:'center',gap:6,fontSize:13,cursor:'pointer',padding:'6px 12px',borderRadius:8,border:'1px solid '+(inclBreakfast?'#22915A':'#ECEAE5'),background:inclBreakfast?'#F0FDF4':'#fff',transition:'all .15s'}}>
+                  <input type="checkbox" checked={inclBreakfast} onChange={e=>{setInclBreakfast(e.target.checked);setSubmitted(false)}} style={{accentColor:'#22915A',width:15,height:15}}/>
+                  <span style={{fontWeight:500}}>Breakfast</span>
+                  {calc&&<span style={{color:'#94a3b8',fontSize:11}}>${calc.meals.breakfast}/day</span>}
+                </label>
+                <label style={{display:'flex',alignItems:'center',gap:6,fontSize:13,cursor:'pointer',padding:'6px 12px',borderRadius:8,border:'1px solid '+(inclLunch?'#22915A':'#ECEAE5'),background:inclLunch?'#F0FDF4':'#fff',transition:'all .15s'}}>
+                  <input type="checkbox" checked={inclLunch} onChange={e=>{setInclLunch(e.target.checked);setSubmitted(false)}} style={{accentColor:'#22915A',width:15,height:15}}/>
+                  <span style={{fontWeight:500}}>Lunch</span>
+                  {calc&&<span style={{color:'#94a3b8',fontSize:11}}>${calc.meals.lunch}/day</span>}
+                </label>
+                <label style={{display:'flex',alignItems:'center',gap:6,fontSize:13,cursor:'pointer',padding:'6px 12px',borderRadius:8,border:'1px solid '+(inclDinner?'#22915A':'#ECEAE5'),background:inclDinner?'#F0FDF4':'#fff',transition:'all .15s'}}>
+                  <input type="checkbox" checked={inclDinner} onChange={e=>{setInclDinner(e.target.checked);setSubmitted(false)}} style={{accentColor:'#22915A',width:15,height:15}}/>
+                  <span style={{fontWeight:500}}>Dinner</span>
+                  {calc&&<span style={{color:'#94a3b8',fontSize:11}}>${calc.meals.dinner}/day</span>}
+                </label>
+              </div>
+              {calc&&calc.dailyDeduct>0&&<div style={{fontSize:12,color:'#D47820',marginTop:6}}>Deducting ${calc.dailyDeduct}/day for company-provided meals</div>}
             </div>
             {calc&&(
               <>
                 <div className="pd-breakdown">
                   <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>Destination</span><span style={{fontWeight:500}}>{calc.destination}</span></div>
                   <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>Travel period</span><span style={{fontWeight:500}}>{fmtDate(startDate)} to {fmtDate(endDate)}</span></div>
-                  <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>Nights / travel days</span><span style={{fontWeight:500}}>{calc.nights} nights - {calc.days} days</span></div>
-                  {calc.lodgingBD.map(b=><div key={b.month} className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>Lodging - {b.month} ({b.nights} night{b.nights!==1?'s':''})</span><span style={{fontWeight:500}}>{fmt(b.total)}</span></div>)}
-                  <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>M&IE - {calc.days} days @ ${calc.mieRate}/day <span style={{fontSize:11,color:'#9A9AAE'}}>(first & last ${calc.mieFL})</span></span><span style={{fontWeight:500}}>{fmt(calc.mieTotal)}</span></div>
-                  <div className="pd-total-row"><span style={{fontSize:12.5,fontWeight:500}}>Total per diem reimbursement</span><span className="pd-total-val">{fmt(calc.total)}</span></div>
+                  <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>Travel days</span><span style={{fontWeight:500}}>{calc.days} days</span></div>
+                  <div className="pd-breakdown-row"><span style={{color:'#5A5A6E'}}>M&IE - {calc.days} days @ ${calc.adjustedRate}/day{calc.dailyDeduct>0&&<span style={{fontSize:11,color:'#D47820'}}> (${calc.mieRate} - ${calc.dailyDeduct} deducted)</span>} <span style={{fontSize:11,color:'#9A9AAE'}}>(first & last ${calc.mieFL})</span></span><span style={{fontWeight:500}}>{fmt(calc.mieTotal)}</span></div>
+                  {calc.dailyDeduct>0&&<div className="pd-breakdown-row" style={{borderLeft:'2px solid #D47820',paddingLeft:10,marginLeft:4}}><span style={{color:'#D47820',fontSize:12}}>Meal deductions: {!inclBreakfast&&'Breakfast'}{!inclBreakfast&&(!inclLunch||!inclDinner)?', ':''}{!inclLunch&&'Lunch'}{!inclLunch&&!inclDinner?', ':''}{!inclDinner&&'Dinner'} (provided by company)</span><span style={{color:'#D47820',fontWeight:500,fontSize:12}}>-{fmt(calc.dailyDeduct*calc.days)}</span></div>}
+                  <div className="pd-total-row"><span style={{fontSize:12.5,fontWeight:500}}>Total M&IE reimbursement</span><span className="pd-total-val">{fmt(calc.total)}</span></div>
                 </div>
-                {submitted?<span style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13,color:'#1E6B3E',background:'#EBF6EF',border:'1px solid #7CC99A',borderRadius:20,padding:'5px 14px',fontWeight:500}}><IcoCheck/> Submitted as expense</span>:<button className="btn btn-primary" onClick={submitExp} disabled={!property}>{property?'Submit as expense':'Select a property first'}</button>}
+                {submitted?<span style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13,color:'#1E6B3E',background:'#EBF6EF',border:'1px solid #7CC99A',borderRadius:20,padding:'5px 14px',fontWeight:500}}><IcoCheck/> Submitted as expense</span>:<button className="btn btn-primary" onClick={submitExp} disabled={!hasValidSplits}>{hasValidSplits?'Submit as expense':'Select a property first'}</button>}
               </>
             )}
             {startDate&&endDate&&new Date(endDate)<=new Date(startDate)&&<div className="err-msg">Return date must be after departure date.</div>}
@@ -1290,7 +1388,7 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
   const[destination,setDestination]=useState('');
   const[date,setDate]=useState(todayStr());
   const[purpose,setPurpose]=useState('');
-  const[property,setProperty]=useState('');
+  const[splits,setSplits]=useState([{key:1,property:'',pct:100}]);
   const[vehicle,setVehicle]=useState('personal');
   const[submitted,setSubmitted]=useState(false);
   const[errors,setErrors]=useState({});
@@ -1330,25 +1428,36 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
     setCalcLoading(false);
   };
 
+  const hasValidSplits=splits.length===1?!!splits[0].property:splits.every(s=>s.property)&&Math.abs(splits.reduce((s,r)=>s+(parseFloat(r.pct)||0),0)-100)<0.1;
+
   const submit=async()=>{
     const errs={};
     if(!miles||milesN<=0)errs.miles=1;
     if(!date)errs.date=1;
     if(!purpose.trim())errs.purpose=1;
-    if(!property)errs.property=1;
+    if(!hasValidSplits)errs.property=1;
     if(Object.keys(errs).length){setErrors(errs);return;}
     const route=origin&&destination?origin+' to '+destination:'';
-    const desc='Mileage reimbursement'+(route?' - '+route:'')+': '+milesN.toFixed(1)+' mi @ $'+rate.toFixed(2)+'/mi - '+purpose;
+    const baseDesc='Mileage reimbursement'+(route?' - '+route:'')+': '+milesN.toFixed(1)+' mi @ $'+rate.toFixed(2)+'/mi - '+purpose;
     try{
-      const {property_number:pNum,property_name:pName}=parseProperty(property);
-      const cr=await apiPost('/api/expenses/',{category:'Mileage',amount:total,expense_date:date,description:desc,property_name:pName,property_number:pNum,expense_type:'mileage',mileage_miles:milesN,mileage_rate:rate,mileage_origin:origin,mileage_destination:destination});
-      const cd=await cr.json();
-      const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
-      const sd=await sr.json();
-      setExpenses(p=>[adaptExp(sd.expense),...p]);setSubmitted(true);showToast('Mileage submitted as '+sd.expense.expense_number+' - '+fmt(total));
+      const activeSplits=splits.filter(s=>s.property);
+      let lastExp=null;
+      for(const sp of activeSplits){
+        const {property_number:pNum,property_name:pName}=parseProperty(sp.property);
+        const pct=activeSplits.length===1?100:(parseFloat(sp.pct)||0);
+        const amt=activeSplits.length===1?total:Math.round(total*pct/100*100)/100;
+        const desc=activeSplits.length>1?baseDesc+' ['+pct+'% - '+pName+']':baseDesc;
+        const cr=await apiPost('/api/expenses/',{category:'Mileage',amount:amt,expense_date:date,description:desc,property_name:pName,property_number:pNum,expense_type:'mileage',mileage_miles:activeSplits.length===1?milesN:Math.round(milesN*pct/100*10)/10,mileage_rate:rate,mileage_origin:origin,mileage_destination:destination,is_split:activeSplits.length>1,split_total_amount:total,split_pct:pct});
+        const cd=await cr.json();
+        const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
+        lastExp=await sr.json();
+        setExpenses(p=>[adaptExp(lastExp.expense),...p]);
+      }
+      setSubmitted(true);
+      showToast(activeSplits.length>1?activeSplits.length+' mileage expenses submitted (split) - '+fmt(total):'Mileage submitted as '+lastExp.expense.expense_number+' - '+fmt(total));
     }catch{showToast('Error submitting mileage');}
   };
-  const reset=()=>{setMiles('');setOrigin('');setDestination('');setPurpose('');setProperty('');setSubmitted(false);setErrors({});setCalcLoading(false);};
+  const reset=()=>{setMiles('');setOrigin('');setDestination('');setPurpose('');setSplits([{key:Date.now(),property:'',pct:100}]);setSubmitted(false);setErrors({});setCalcLoading(false);};
 
   return(
     <>
@@ -1363,7 +1472,6 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
             <label className="form-label">Vehicle type</label>
             <select className="form-select" value={vehicle} onChange={e=>setVehicle(e.target.value)}>
               <option value="personal">{'Personal vehicle - $'+IRS_RATE.toFixed(2)+'/mi ('+CUR_YEAR+' IRS rate)'}</option>
-              <option value="company">Company vehicle - $0.00 (no reimbursement)</option>
             </select>
           </div>
           <div className="form-group">
@@ -1383,7 +1491,7 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
           </div>
           <div className="form-group">
             <label className="form-label">Property *</label>
-            <PropertyInput value={property} onChange={v=>setProperty(v)} className={'form-input'+(errors.property?' err':'')}/>
+            <PropertySplitInput splits={splits} setSplits={setSplits} total={total} errors={errors}/>
           </div>
           <div className="form-group full">
             <label className="form-label">Business purpose *</label>
@@ -1402,11 +1510,10 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
             </div>
           </div>
         )}
-        {vehicle==='company'&&<div className="policy-warn" style={{marginTop:14}}><span className="policy-warn-icon"><IcoWarn/></span><span>Company vehicles are not eligible for mileage reimbursement.</span></div>}
 
         <div style={{display:'flex',gap:10,marginTop:18,justifyContent:'flex-end'}}>
           {submitted?<span style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13,color:'#1E6B3E',background:'#EBF6EF',border:'1px solid #7CC99A',borderRadius:20,padding:'5px 14px',fontWeight:500}}><IcoCheck/> Submitted! <button style={{background:'none',border:'none',color:'#2D7A4F',cursor:'pointer',fontSize:12,textDecoration:'underline',fontFamily:'inherit'}} onClick={reset}>New entry</button></span>
-            :<><button className="btn btn-secondary" onClick={reset}>Clear</button><button className="btn btn-primary" onClick={submit} disabled={vehicle==='company'||!milesN}>Submit mileage</button></>}
+            :<><button className="btn btn-secondary" onClick={reset}>Clear</button><button className="btn btn-primary" onClick={submit} disabled={!milesN||!hasValidSplits}>Submit mileage</button></>}
         </div>
       </div>
       <div className="pd-note" style={{maxWidth:700}}>

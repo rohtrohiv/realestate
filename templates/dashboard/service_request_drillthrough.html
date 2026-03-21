@@ -7,9 +7,12 @@
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
 {% block extra_drillthrough_styles %}
-/* Metric cards — teal left accent with pastel hover */
-.metric-card { border-left: 3px solid #273B56 !important; }
-.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
+/* Metric cards — top-border accent matching Portfolio Overview */
+.metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
+.metric-card { border-left: none !important; border-top: 3px solid #273B56; }
+.metric-card:hover { box-shadow: 0 6px 20px rgba(39,59,86,.12) !important; }
+.metric-card strong { font-size: 28px !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 4px; }
 
 /* Metric card icon layout */
 .metric-card .kpi-card-top {
@@ -62,8 +65,9 @@ section.charts-grid .chart-card {
   flex-direction: column !important;
   align-items: stretch !important;
   justify-content: flex-start !important;
-  height: 330px;
+  height: 380px;
   padding: 24px !important;
+  overflow: hidden;
 }
 
 /* Chart canvas wrapper — fills remaining card height */
@@ -190,7 +194,7 @@ section.charts-grid .chart-card {
 {% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:#273B56;">
   <div class="kpi-card-top">
     <span>Total # of Requests</span>
     <div class="sr-icon-col">
@@ -202,7 +206,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.total_requests|floatformat:0|default:'0' }}</strong>
+  <strong>{{ metrics.total_requests|floatformat:0|intcomma|default:'0' }}</strong>
   {% if metrics.yoy.total_requests %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge" style="color:#6D6A63;">
@@ -210,10 +214,10 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.total_requests.curr and metrics.yoy.total_requests.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_requests.curr }} · Prior: {{ metrics.yoy.total_requests.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <div class="mc-sub">{{ total_properties }} properties · {{ metrics.unit_count|intcomma }} units</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.completed == 'healthy' %}#22915A{% elif metrics.health.completed == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>Completed %</span>
     <div class="sr-icon-col">
@@ -225,7 +229,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
+  <strong style="color:{% if metrics.health.completed == 'healthy' %}#22915A{% elif metrics.health.completed == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_percentage %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.completed_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
@@ -233,13 +237,10 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.completed_percentage.curr and metrics.yoy.completed_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_percentage.curr }} · Prior: {{ metrics.yoy.completed_percentage.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.completed == 'healthy' %}kpi-healthy{% elif metrics.health.completed == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.completed == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.completed == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Needs Attention{% endif %}
-  </div>
+  <div class="mc-sub">{% if metrics.health.completed == 'healthy' %}Healthy{% elif metrics.health.completed == 'watch' %}Watch{% else %}Needs Attention{% endif %} · threshold ≥ 80%</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.avg_time == 'healthy' %}#22915A{% elif metrics.health.avg_time == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>Avg Time Spent (Days)</span>
     <div class="sr-icon-col">
@@ -251,7 +252,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
+  <strong style="color:{% if metrics.health.avg_time == 'healthy' %}#22915A{% elif metrics.health.avg_time == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
   {% if metrics.yoy.avg_time_spent %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.avg_time_spent.up %}yoy-down{% else %}yoy-up{% endif %}">
@@ -259,13 +260,10 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.avg_time_spent.curr and metrics.yoy.avg_time_spent.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_time_spent.curr }} days · Prior: {{ metrics.yoy.avg_time_spent.prior }} days</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.avg_time == 'healthy' %}kpi-healthy{% elif metrics.health.avg_time == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.avg_time == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.avg_time == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above Threshold{% endif %}
-  </div>
+  <div class="mc-sub">{% if metrics.health.avg_time == 'healthy' %}Healthy{% elif metrics.health.avg_time == 'watch' %}Watch{% else %}Above Threshold{% endif %} · target ≤ 3 days</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.mobile == 'healthy' %}#22915A{% elif metrics.health.mobile == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>% Completed Mobile</span>
     <div class="sr-icon-col">
@@ -277,7 +275,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
+  <strong style="color:{% if metrics.health.mobile == 'healthy' %}#22915A{% elif metrics.health.mobile == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_mobile_percentage %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.completed_mobile_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
@@ -285,11 +283,18 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.completed_mobile_percentage.curr and metrics.yoy.completed_mobile_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_mobile_percentage.curr }} · Prior: {{ metrics.yoy.completed_mobile_percentage.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.mobile == 'healthy' %}kpi-healthy{% elif metrics.health.mobile == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.mobile == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.mobile == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Low Adoption{% endif %}
+  <div class="mc-sub">{% if metrics.health.mobile == 'healthy' %}Healthy{% elif metrics.health.mobile == 'watch' %}Watch{% else %}Low Adoption{% endif %} · target ≥ 50%</div>
+</article>
+<article class="metric-card" id="srBacklogCard" style="border-top-color:#D44040;">
+  <div class="kpi-card-top">
+    <span>Open Backlog</span>
+    <div class="kpi-icon-plain" data-tip="Service requests that have not been completed yet. Aging breakdown shows how long open requests have been waiting.">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+    </div>
   </div>
+  <strong id="srOpenCount" style="color:#D44040;">--</strong>
+  <div class="mc-sub" id="srAgingSub">Loading...</div>
 </article>
 {% endblock %}
 
@@ -306,18 +311,12 @@ section.charts-grid .chart-card {
 {% block charts_section %}
 {% if chart_has_data and not no_property_access %}
 <div class="sr-charts-section">
-  <div class="sr-charts-hdr">
-    <div>
-      <div class="charts-section-title">Service Request Analysis</div>
-      <div class="charts-section-sub">{{ period_display }}{% if num_properties %} &nbsp;·&nbsp; {{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %} &nbsp;·&nbsp; Trend Charts</div>
-    </div>
-  </div>
-  <section class="charts-grid">
+  <section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
     <article class="chart-card">
       <div class="chart-card-hdr">
         <div>
-          <div class="chart-card-title">Top Request Types By Category</div>
-          <div class="chart-card-sub">Request volume by category</div>
+          <div class="chart-card-title">Top Request Types</div>
+          <div class="chart-card-sub">By category</div>
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -327,7 +326,7 @@ section.charts-grid .chart-card {
     <article class="chart-card">
       <div class="chart-card-hdr">
         <div>
-          <div class="chart-card-title">Top Service Requests Within 5 Days Of Move In</div>
+          <div class="chart-card-title">Move-In Requests (≤5 Days)</div>
           <div class="chart-card-sub">Move-in related service requests</div>
         </div>
       </div>
@@ -335,7 +334,85 @@ section.charts-grid .chart-card {
         <canvas id="serviceMoveInChart"></canvas>
       </div>
     </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">Highest Volume</div>
+          <div class="chart-card-sub">Top 5 properties by request count</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="serviceTop5Chart"></canvas>
+      </div>
+    </article>
   </section>
+</div>
+{% endif %}
+
+<!-- ── Aging Strip ── -->
+<div id="srAgingStrip" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 24px;margin-top:20px;display:none;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <span style="font-size:14px;font-weight:700;color:#1D1B18;">Open Request Aging</span>
+    <span id="srAgingBadge" style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;"></span>
+  </div>
+  <div id="srAgingBar" style="display:flex;width:100%;height:28px;border-radius:6px;overflow:hidden;gap:2px;"></div>
+  <div id="srAgingLabels" style="display:flex;margin-top:10px;gap:2px;"></div>
+</div>
+
+<!-- ── Volume Trend + Resolution Distribution (row of 2) ── -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Request Volume Trend</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Daily request creation</div>
+    <div style="height:180px;"><canvas id="srVolumeTrendChart"></canvas></div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Resolution Time Distribution</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">How fast are requests being resolved?</div>
+    <div style="height:180px;"><canvas id="srResDistChart"></canvas></div>
+  </div>
+</div>
+
+<!-- ── Repeat Units + Technician Leaderboard (row of 2) ── -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Repeat Units</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Units with 3+ requests — may indicate systemic issues</div>
+    <div id="srRepeatUnitsBody" style="max-height:260px;overflow-y:auto;"></div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Technician Leaderboard</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Top performers by volume resolved (min 5 requests)</div>
+    <div id="srTechLbBody" style="max-height:260px;overflow-y:auto;"></div>
+  </div>
+</div>
+
+<!-- ── Property Detail Table ── -->
+{% if property_snapshot_json and not no_property_access %}
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="font-size:12px;color:#94a3b8;">Click any row to view by property</div>
+    </div>
+    <div id="srPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="srPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('total_requests')">Requests ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('completed_pct')">Completed % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('avg_time')">Avg Days ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('mobile_pct')">Mobile % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="srPropTableBody"></tbody>
+  </table>
+  <div id="srPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleSrPropExpand()" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;" id="srPropExpandBtn">See all</button>
+  </div>
 </div>
 {% endif %}
 {% endblock %}
@@ -504,6 +581,243 @@ document.addEventListener('DOMContentLoaded', function(){
     _sortMode = mode;
     _render();
   };
+})();
+</script>
+
+<!-- ── Extended Analytics (Backlog, Aging, Trends, Repeat Units, Technician LB) ── -->
+<script>
+(function(){
+  var ext = {};
+  try { ext = JSON.parse('{{ sr_extended_json|default:"{}"|escapejs }}'); } catch(e){}
+
+  // Backlog card
+  var openEl = document.getElementById('srOpenCount');
+  var agingSub = document.getElementById('srAgingSub');
+  if (openEl) {
+    var oc = ext.open_count || 0;
+    openEl.textContent = oc.toLocaleString();
+    openEl.style.color = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
+    var card = document.getElementById('srBacklogCard');
+    if (card) card.style.borderTopColor = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
+  }
+  var ab = ext.aging_buckets || {};
+  if (agingSub) {
+    var d14 = ab['14_plus'] || 0;
+    agingSub.textContent = (ab['0_3']||0) + ' new · ' + (ab['3_7']||0) + ' (3-7d) · ' + (ab['7_14']||0) + ' (7-14d) · ' + d14 + ' (14d+)';
+  }
+
+  // Aging strip
+  var stripEl = document.getElementById('srAgingStrip');
+  var total = (ab['0_3']||0) + (ab['3_7']||0) + (ab['7_14']||0) + (ab['14_plus']||0);
+  if (stripEl && total > 0) {
+    stripEl.style.display = '';
+    var buckets = [
+      {key:'0_3', label:'0–3 days', color:'#F59E0B', val: ab['0_3']||0},
+      {key:'3_7', label:'3–7 days', color:'#F97316', val: ab['3_7']||0},
+      {key:'7_14', label:'7–14 days', color:'#EF4444', val: ab['7_14']||0},
+      {key:'14_plus', label:'14+ days', color:'#B91C1C', val: ab['14_plus']||0}
+    ];
+    var barHtml = '', labelHtml = '';
+    buckets.forEach(function(b){
+      var pct = (b.val / total * 100).toFixed(1);
+      barHtml += '<div style="flex:'+pct+';background:'+b.color+';display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;min-width:0;overflow:hidden;">'+(parseFloat(pct)>=8?pct+'%':'')+'</div>';
+      labelHtml += '<div style="flex:'+pct+';text-align:center;min-width:0;"><div style="font-size:11px;font-weight:600;color:#6D6A63;">'+b.label+'</div><div style="font-size:12px;font-weight:700;color:#1D1B18;">'+b.val+'</div></div>';
+    });
+    document.getElementById('srAgingBar').innerHTML = barHtml;
+    document.getElementById('srAgingLabels').innerHTML = labelHtml;
+    var d14pct = ((ab['14_plus']||0)/total*100).toFixed(1);
+    var badge = document.getElementById('srAgingBadge');
+    if (badge) {
+      var risk = d14pct >= 30 ? 'High' : d14pct >= 15 ? 'Medium' : 'Low';
+      var riskColor = d14pct >= 30 ? '#D44040' : d14pct >= 15 ? '#D47820' : '#22915A';
+      badge.textContent = d14pct + '% aged 14+ days · ' + risk + ' Risk';
+      badge.style.background = riskColor + '15';
+      badge.style.color = riskColor;
+    }
+  }
+
+  // Volume trend chart
+  var volEl = document.getElementById('srVolumeTrendChart');
+  if (volEl && typeof Chart !== 'undefined' && ext.volume_trend && ext.volume_trend.labels.length) {
+    new Chart(volEl, {
+      type: 'bar',
+      data: {
+        labels: ext.volume_trend.labels,
+        datasets: [{ data: ext.volume_trend.values, backgroundColor: 'rgba(39,59,86,.6)', borderRadius: 3, barPercentage: 0.7 }]
+      },
+      options: {
+        responsive:true, maintainAspectRatio:false,
+        plugins: { legend:{display:false}, tooltip:{callbacks:{label:function(c){return c.parsed.y+' requests';}}} },
+        scales: {
+          x: { grid:{display:false}, ticks:{maxRotation:45,autoSkip:true,maxTicksLimit:15,font:{size:10}} },
+          y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10}} }
+        }
+      }
+    });
+  }
+
+  // Resolution distribution chart
+  var resEl = document.getElementById('srResDistChart');
+  var rd = ext.resolution_dist || {};
+  if (resEl && typeof Chart !== 'undefined') {
+    var resLabels = ['Same Day', '1–3 Days', '3–7 Days', '7+ Days'];
+    var resValues = [rd.same_day||0, rd.d1_3||0, rd.d3_7||0, rd.d7_plus||0];
+    var resColors = ['#22915A', '#48C9B0', '#D47820', '#D44040'];
+    new Chart(resEl, {
+      type: 'doughnut',
+      data: { labels: resLabels, datasets: [{ data: resValues, backgroundColor: resColors, borderWidth: 0 }] },
+      options: {
+        responsive:true, maintainAspectRatio:false, cutout:'55%',
+        plugins: {
+          legend: { position:'right', labels:{boxWidth:12,padding:12,font:{size:11}} },
+          tooltip: { callbacks: { label:function(c){ var t=c.dataset.data.reduce(function(a,b){return a+b;},0); return c.label+': '+c.parsed+' ('+((c.parsed/t)*100).toFixed(1)+'%)'; } } }
+        }
+      }
+    });
+  }
+
+  // Repeat units table
+  var repEl = document.getElementById('srRepeatUnitsBody');
+  if (repEl && ext.repeat_units && ext.repeat_units.length) {
+    var html = '<table style="width:100%;font-size:12px;border-collapse:collapse;">';
+    html += '<tr style="border-bottom:2px solid #ECEAE5;"><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Property</th><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Unit</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Requests</th><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Categories</th></tr>';
+    ext.repeat_units.forEach(function(r){
+      var clr = r.count >= 5 ? '#D44040' : r.count >= 4 ? '#D47820' : '#273B56';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;"><td style="padding:6px 8px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+r.property+'</td><td style="padding:6px 8px;">'+r.unit+'</td><td style="text-align:center;padding:6px 8px;font-weight:700;color:'+clr+';">'+r.count+'</td><td style="padding:6px 8px;font-size:11px;color:#6D6A63;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+r.categories+'</td></tr>';
+    });
+    html += '</table>';
+    repEl.innerHTML = html;
+  } else if (repEl) {
+    repEl.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No units with 3+ requests in this period.</div>';
+  }
+
+  // Technician leaderboard
+  var techEl = document.getElementById('srTechLbBody');
+  if (techEl && ext.technician_lb && ext.technician_lb.length) {
+    var html = '<table style="width:100%;font-size:12px;border-collapse:collapse;">';
+    html += '<tr style="border-bottom:2px solid #ECEAE5;"><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Technician</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Completed</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Comp %</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Avg Days</th></tr>';
+    ext.technician_lb.forEach(function(t, i){
+      var pctClr = t.completion_pct >= 80 ? '#22915A' : t.completion_pct >= 60 ? '#D47820' : '#D44040';
+      var dayClr = t.avg_days <= 3 ? '#22915A' : t.avg_days <= 7 ? '#D47820' : '#D44040';
+      var medal = i < 3 ? ['🥇','🥈','🥉'][i] + ' ' : '';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;"><td style="padding:6px 8px;">'+medal+t.name+'</td><td style="text-align:center;padding:6px 8px;font-weight:600;">'+t.completed+'</td><td style="text-align:center;padding:6px 8px;font-weight:600;color:'+pctClr+';">'+t.completion_pct+'%</td><td style="text-align:center;padding:6px 8px;font-weight:600;color:'+dayClr+';">'+t.avg_days+'d</td></tr>';
+    });
+    html += '</table>';
+    techEl.innerHTML = html;
+  } else if (techEl) {
+    techEl.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No technician data available.</div>';
+  }
+})();
+</script>
+
+<!-- ── Property Detail Table + Top 5 Chart ── -->
+<script>
+(function(){
+  var snapData = [];
+  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  if (!snapData || !snapData.length) return;
+
+  // Compute risk for each property
+  snapData.forEach(function(p){
+    var risk = 'ok';
+    if ((p.completed_pct || 0) < 60 || (p.avg_time || 0) > 7) risk = 'high';
+    else if ((p.completed_pct || 0) < 80 || (p.avg_time || 0) > 3 || (p.mobile_pct || 0) < 25) risk = 'watch';
+    p.risk = risk;
+  });
+
+  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+  var riskCounts = {high:0, watch:0, ok:0};
+  snapData.forEach(function(p){ riskCounts[p.risk]++; });
+
+  // Risk pills
+  var pillsEl = document.getElementById('srPropRiskPills');
+  if (pillsEl) {
+    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterSrPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+    }).join('');
+  }
+
+  var sortCol = 'total_requests', sortAsc = false, expanded = false, riskFilter = null;
+  var LIMIT = 10;
+
+  function renderTable(){
+    var data = snapData.slice();
+    if (riskFilter) data = data.filter(function(p){ return p.risk === riskFilter; });
+    data.sort(function(a,b){
+      var va = a[sortCol] || 0, vb = b[sortCol] || 0;
+      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+      return sortAsc ? va - vb : vb - va;
+    });
+    var show = expanded ? data : data.slice(0, LIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dotColor = riskColors[p.risk];
+      var compColor = (p.completed_pct||0) >= 80 ? '#22915A' : (p.completed_pct||0) >= 60 ? '#D47820' : '#D44040';
+      var timeColor = (p.avg_time||0) <= 3 ? '#22915A' : (p.avg_time||0) <= 7 ? '#D47820' : '#D44040';
+      var mobColor = (p.mobile_pct||0) >= 50 ? '#22915A' : (p.mobile_pct||0) >= 25 ? '#D47820' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;cursor:pointer;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dotColor+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.total_requests||0).toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+compColor+';">'+(p.completed_pct||0).toFixed(1)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+timeColor+';">'+(p.avg_time||0).toFixed(1)+'d</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+mobColor+';">'+(p.mobile_pct||0).toFixed(0)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dotColor+';color:'+dotColor+';">'+riskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('srPropTableBody').innerHTML = html;
+    var seeAllEl = document.getElementById('srPropSeeAll');
+    if (seeAllEl) seeAllEl.style.display = data.length > LIMIT ? '' : 'none';
+    var btnEl = document.getElementById('srPropExpandBtn');
+    if (btnEl) btnEl.textContent = expanded ? 'Show less' : 'See all ' + data.length + ' properties';
+  }
+
+  window.sortSrPropTable = function(col){
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = false; }
+    renderTable();
+  };
+  window.toggleSrPropExpand = function(){
+    expanded = !expanded;
+    renderTable();
+  };
+  window.filterSrPropRisk = function(r){
+    riskFilter = riskFilter === r ? null : r;
+    // Highlight active pill
+    document.querySelectorAll('#srPropRiskPills span').forEach(function(s){
+      var isActive = s.getAttribute('data-risk') === riskFilter;
+      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
+      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
+    });
+    renderTable();
+  };
+
+  renderTable();
+
+  // ── Top 5 Properties by Volume Chart ──
+  var chartEl = document.getElementById('serviceTop5Chart');
+  if (chartEl && typeof Chart !== 'undefined') {
+    var top5 = snapData.slice().sort(function(a,b){ return (b.total_requests||0) - (a.total_requests||0); }).slice(0,5);
+    var labels = top5.map(function(p){ return p.name.length > 20 ? p.name.substring(0,18) + '…' : p.name; });
+    var values = top5.map(function(p){ return p.total_requests || 0; });
+    var colors = top5.map(function(p){ return riskColors[p.risk]; });
+    new Chart(chartEl, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ data: values, backgroundColor: colors, borderRadius: 4, barPercentage: 0.6 }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(ctx){ return ctx.parsed.x.toLocaleString() + ' requests'; } } } },
+        scales: {
+          x: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { font: { size: 11 } } },
+          y: { grid: { display: false }, ticks: { font: { size: 11 } } }
+        }
+      }
+    });
+  }
 })();
 </script>
 {% endblock %}

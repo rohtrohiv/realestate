@@ -317,8 +317,8 @@
 
   <!-- ── Page header ── -->
   <div class="ov-header">
-    <div style="display:flex;align-items:center;gap:0;">
-      <div>
+    <div style="display:flex;align-items:center;width:100%;justify-content:space-between;">
+      <div style="flex:1;">
         <div class="page-title-text">Portfolio Overview</div>
         <div style="font-size:12px;color:var(--t2);margin-top:2px;">
           {{ period_display }}
@@ -336,27 +336,29 @@
           {% endif %}
         </div>
       </div>
-      <!-- Export button -->
-      <button class="ov-export-btn" onclick="window.print()" style="margin-left:16px;">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-        Print / PDF
-      </button>
-      <!-- Same / All toggle -->
-      <div class="ss-toggle-wrap">
-        <div class="ss-toggle" id="ssToggle">
-          <button class="ss-toggle-btn active" data-mode="all" onclick="setSsMode('all')">All</button>
-          <button class="ss-toggle-btn" data-mode="same" onclick="setSsMode('same')">Same</button>
-        </div>
-        <div class="ss-info-icon">
-          ?
-          <div class="ss-tooltip">
-            <strong>Same Store vs All Properties</strong><br>
-            <strong>All</strong> — shows every property in the active portfolio.<br>
-            <strong>Same Store</strong> — excludes properties that were acquired or sold during the snapshot month, giving a consistent apples-to-apples comparison. Recapped properties (same asset, new code) are always included.
-            <div id="ssExcludedInfo"></div>
+      <!-- Center: Same/All toggle + Print -->
+      <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+        <div class="ss-toggle-wrap" style="margin-left:0;">
+          <div class="ss-toggle" id="ssToggle">
+            <button class="ss-toggle-btn active" data-mode="all" onclick="setSsMode('all')">All</button>
+            <button class="ss-toggle-btn" data-mode="same" onclick="setSsMode('same')">Same</button>
+          </div>
+          <div class="ss-info-icon">
+            ?
+            <div class="ss-tooltip">
+              <strong>Same Store vs All Properties</strong><br>
+              <strong>All</strong> — shows every property in the active portfolio.<br>
+              <strong>Same Store</strong> — excludes properties that were acquired or sold during the snapshot month, giving a consistent apples-to-apples comparison. Recapped properties (same asset, new code) are always included.
+              <div id="ssExcludedInfo"></div>
+            </div>
           </div>
         </div>
+        <button class="ov-export-btn" onclick="window.print()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / PDF
+        </button>
       </div>
+      <div style="flex:1;"></div>
     </div>
   </div>
 
@@ -369,8 +371,8 @@
     <p class="portfolio-summary-text">
       Portfolio performance remains stable with
       {% if avg_occupancy >= 95 %}<span class="ps-strong">strong occupancy ({{ avg_occupancy }}%)</span>{% elif avg_occupancy >= 93 %}<span class="ps-watch">moderate occupancy ({{ avg_occupancy }}%)</span>{% else %}<span class="ps-weak">low occupancy ({{ avg_occupancy }}%)</span>{% endif %}.
-      Renewal conversion is {% if avg_renewal_conversion >= 65 %}<span class="ps-strong">strong</span>{% elif avg_renewal_conversion >= 50 %}<span class="ps-watch">moderate</span>{% else %}<span class="ps-weak">low</span>{% endif %} at {{ avg_renewal_conversion }}%{% if rc_expirations %} ({{ rc_renewed }} of {{ rc_expirations }} leases){% endif %}.
-      Trade out is {% if avg_trade_out is not None %}{% if avg_trade_out >= 0 %}<span class="ps-strong">positive</span> at +${{ avg_trade_out|floatformat:0 }}{% else %}<span class="ps-weak">negative</span> at -${{ avg_trade_out|floatformat:0|slice:"1:" }}{% endif %}{% if trade_out_count %} avg ({{ trade_out_positive }} of {{ trade_out_count }} leases){% endif %}{% else %}<span class="ps-watch">unavailable</span>{% endif %}.
+      Renewal conversion is {% if avg_renewal_conversion >= 65 %}<span class="ps-strong">strong</span>{% elif avg_renewal_conversion >= 50 %}<span class="ps-watch">moderate</span>{% else %}<span class="ps-weak">low</span>{% endif %} at {{ avg_renewal_conversion }}%{% if rc_expirations %} ({{ rc_renewed|intcomma }} of {{ rc_expirations|intcomma }} leases){% endif %}.
+      Trade out is {% if avg_trade_out is not None %}{% if avg_trade_out >= 0 %}<span class="ps-strong">positive</span> at +${{ avg_trade_out|floatformat:0 }}{% else %}<span class="ps-weak">negative</span> at -${{ avg_trade_out|floatformat:0|slice:"1:" }}{% endif %}{% if trade_out_count %} avg ({{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases){% endif %}{% else %}<span class="ps-watch">unavailable</span>{% endif %}.
       Exposure is {% if avg_exposure > 10 %}<span class="ps-weak">elevated</span>{% elif avg_exposure > 7 %}<span class="ps-watch">worth monitoring</span>{% else %}<span class="ps-strong">healthy</span>{% endif %} at {{ avg_exposure|floatformat:1 }}%.
       Delinquency is {% if avg_delinquency > 5 %}<span class="ps-weak">above threshold</span>{% elif avg_delinquency > 2 %}<span class="ps-watch">requires monitoring</span>{% else %}<span class="ps-strong">well-controlled</span>{% endif %} at {{ avg_delinquency }}%.
       Avg turn time is {% if avg_turn > 14 %}<span class="ps-weak">slow</span>{% elif avg_turn > 10 %}<span class="ps-watch">average</span>{% else %}<span class="ps-strong">fast</span>{% endif %} at {{ avg_turn }} days.
@@ -491,8 +493,9 @@
           {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Prior yr avg: {% if trade_out_py_avg >= 0 %}+{% endif %}${{ trade_out_py_avg|floatformat:0 }}</div>{% endif %}
         </div>
         {% endif %}
+        {% if trade_out_count %}<div id="hcTradeOutSub" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive</div>{% endif %}
         {% if trade_out_new_avg is not None or trade_out_renewal_avg is not None %}
-        <div id="hcTradeOutBreakdown" style="display:flex;align-items:center;gap:8px;margin-top:7px;font-size:10px;">
+        <div id="hcTradeOutBreakdown" style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10px;">
           {% if trade_out_new_avg is not None %}
           <span style="color:#6D6A63;">New: <strong style="color:{% if trade_out_new_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_new_avg >= 0 %}+{% endif %}${{ trade_out_new_avg|floatformat:0 }}</strong></span>
           {% endif %}
@@ -502,7 +505,6 @@
           {% endif %}
         </div>
         {% endif %}
-        {% if trade_out_count %}<div id="hcTradeOutSub" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive</div>{% endif %}
       </div>
       </a>
 
@@ -646,7 +648,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div class="chart-title serif">Revenue Trend</div>
-          <div class="chart-sub">Monthly gross rental income ($M) – trailing 12 months</div>
+          <div class="chart-sub" id="revChartSub">Monthly gross rental income ($M) – trailing 12 months</div>
         </div>
         <!-- SVG gauge -->
         <div class="gauge-wrap" id="revGaugeWrap">
@@ -681,7 +683,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div class="chart-title serif">Occupancy Trend</div>
-          <div class="chart-sub">Portfolio-wide average (%) – trailing 12 months</div>
+          <div class="chart-sub" id="occChartSub">Portfolio-wide average (%) – trailing 12 months</div>
         </div>
         <!-- SVG gauge -->
         <div class="gauge-wrap" id="gaugeWrap">
@@ -930,7 +932,7 @@ document.addEventListener('DOMContentLoaded', function(){
 const revTrend  = JSON.parse('{{ revenue_trend_json|escapejs }}');
 const occTrend  = JSON.parse('{{ occupancy_trend_json|escapejs }}');
 const regData   = JSON.parse('{{ regional_json|escapejs }}');
-const avgOcc    = {{ avg_occupancy }};
+const avgOcc    = {{ avg_occupancy|default:"0" }};
 const _ssData   = JSON.parse('{{ same_store_json|escapejs }}');
 
 // ── "All" baseline values (stored for toggle restore) ──
@@ -1166,13 +1168,13 @@ _chartRev = new Chart(document.getElementById('chartRevenue'), {
       legend: { display: false },
       tooltip: {
         callbacks: {
-          label: ctx => ` $${ctx.parsed.y}M`
+          label: ctx => ' $' + parseFloat(ctx.parsed.y).toFixed(1) + 'M'
         }
       }
     },
     scales: {
       x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
-      y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: v => '$' + v + 'M', font: { size: 11 } } }
+      y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: function(v){ return '$' + parseFloat(v).toFixed(1) + 'M'; }, font: { size: 11 } } }
     }
   }
 });
@@ -1520,12 +1522,12 @@ function computeAtRisk() {
   showBadge('arTurnTime', ttAtRisk, ttAtRisk === 1 ? 'property above 14 days' : 'properties above 14 days');
 }
 
-// Run computeAtRisk once snapshot data is available
-if (_snapshotData && Object.keys(_snapshotData).length > 1) {
-  computeAtRisk();
-} else {
-  document.addEventListener('DOMContentLoaded', function() { setTimeout(computeAtRisk, 800); });
-}
+// Run computeAtRisk after snapshot data is loaded (defined in next script block)
+document.addEventListener('DOMContentLoaded', function() {
+  setTimeout(function() {
+    if (typeof _snapshotData !== 'undefined' && _snapshotData) computeAtRisk();
+  }, 800);
+});
 
 // ── Trend lookback fetch ──
 function fetchTrendData(months) {
@@ -1535,8 +1537,8 @@ function fetchTrendData(months) {
       if (_chartRev && data.revenue_trend) {
         _chartRev.data.labels = data.revenue_trend.labels;
         _chartRev.data.datasets[0].data = data.revenue_trend.data;
-        _chartRev.options.plugins.subtitle = { display: true, text: 'Monthly gross rental income ($M) – trailing ' + months + ' months' };
         _chartRev.update();
+        document.getElementById('revChartSub').textContent = 'Monthly gross rental income ($M) – trailing ' + months + ' months';
         // Update gauge with latest value
         var rd = data.revenue_trend.data;
         if (rd.length) {
@@ -1552,6 +1554,16 @@ function fetchTrendData(months) {
         _chartOcc.data.labels = data.occupancy_trend.labels;
         _chartOcc.data.datasets[0].data = data.occupancy_trend.data;
         _chartOcc.update();
+        document.getElementById('occChartSub').textContent = 'Portfolio-wide average (%) – trailing ' + months + ' months';
+        // Update occupancy gauge with average of the period
+        var od = data.occupancy_trend.data;
+        if (od.length) {
+          var avgO = od.reduce(function(s,v){return s+v;},0) / od.length;
+          document.getElementById('gaugeVal').textContent = avgO.toFixed(1) + '%';
+          var circ2 = 2 * Math.PI * 46;
+          var filled2 = (avgO / 100) * circ2 * 0.75;
+          document.getElementById('gaugeFill').setAttribute('stroke-dasharray', filled2 + ' ' + circ2);
+        }
       }
     })
     .catch(function() {});

@@ -3,7 +3,7 @@ from . import views
 
 urlpatterns = [
     path('', views.overview_page, name='home'),
-    path('dashboard/', views.dashboard, name='dashboard_explicit'),
+    path('dashboard/', views.dashboard, name='dashboard'),
     #path('analytics/', views.property_analytics, name='property_analytics'),
     path('analytics/', views.advanced_analytics, name='advanced_analytics'),
     path('analytics/query/', views.analytics_query, name='analytics_query'),

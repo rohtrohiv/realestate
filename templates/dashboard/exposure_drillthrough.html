@@ -1,4 +1,5 @@
 {% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
 
 {% block drillthrough_title %}Exposure{% endblock %}
 {% block drill_page_title %}Exposure | Olympus{% endblock %}
@@ -6,10 +7,13 @@
 
 {% block extra_drillthrough_styles %}
 <style>
-/* ── 4-column metric grid for Exposure page ── */
+/* ── 5-column metric grid for Exposure page ── */
 .metrics-grid {
-  grid-template-columns: repeat(4, 1fr) !important;
+  grid-template-columns: repeat(5, 1fr) !important;
 }
+.metric-card { border-left: none !important; }
+.metric-card strong { font-size: 28px !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 4px; }
 
 /* ── Metric card icon chip — anchored to top-right of card ── */
 .metrics-grid .metric-card {
@@ -227,164 +231,181 @@
 
 {% block metric_cards %}
 
-  {# ── 1. Current Occupancy — up is GOOD ── #}
-  <article class="metric-card a-green">
+  {# ── 1. Current Occupancy ── #}
+  <article class="metric-card" style="border-top:3px solid #22915A;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-green" data-tip="The percentage of total units currently occupied with an active lease. This reflects real-time physical occupancy across the selected portfolio.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
-          <polyline points="22 4 12 14.01 9 11.01"/>
-        </svg>
+      <div class="mc-icon mc-green" data-tip="The percentage of total units currently occupied with an active lease across the selected portfolio.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('current_occupancy')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
     <span>Current Occupancy</span>
-    <strong>{{ metrics.current_occupancy|default:'--' }}</strong>
+    <strong style="color:#22915A;">{{ metrics.current_occupancy|default:'--' }}</strong>
     {% if metrics.yoy.current_occupancy %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.current_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-          {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.current_occupancy.pct }}% YoY
+          {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.current_occupancy.pct }}% YoY
         </div>
         {% if metrics.yoy.current_occupancy.curr and metrics.yoy.current_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.current_occupancy.curr }} · Prior: {{ metrics.yoy.current_occupancy.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">{{ metrics.unit_count|intcomma }} total units · {{ total_properties }} properties</div>
   </article>
 
-  {# ── 2. Units Not Leased — up is BAD (more units unleased) ── #}
-  <article class="metric-card a-amber">
+  {# ── 2. Units Not Leased ── #}
+  <article class="metric-card" style="border-top:3px solid #D47820;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-amber" data-tip="Total units that are currently vacant, on notice, or down and not yet secured with a signed lease. A lower number indicates stronger leasing performance.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-          <line x1="12" y1="9"  x2="12"   y2="13"/>
-          <line x1="12" y1="17" x2="12.01" y2="17"/>
-        </svg>
+      <div class="mc-icon mc-amber" data-tip="Total units currently vacant, on notice, or down and not yet secured with a signed lease. Lower is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('units_not_leased')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
     <span>Units Not Leased</span>
-    <strong>{{ metrics.units_not_leased|default:'--' }}</strong>
+    <strong style="color:#D47820;">{{ metrics.units_not_leased|default:'--' }}</strong>
     {% if metrics.yoy.units_not_leased %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.units_not_leased.up %}yoy-down{% else %}yoy-up{% endif %}">
-          {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.units_not_leased.pct }}% YoY
+          {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.units_not_leased.pct }}% YoY
         </div>
         {% if metrics.yoy.units_not_leased.curr and metrics.yoy.units_not_leased.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.units_not_leased.curr }} · Prior: {{ metrics.yoy.units_not_leased.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">Vacant + on notice + down · not yet leased</div>
   </article>
 
-  {# ── 3. Exposure 8 Weeks — up is BAD (higher exposure = worse) ── #}
-  <article class="metric-card a-amber">
+  {# ── 3. Exposure 8 Weeks ── #}
+  <article class="metric-card" style="border-top:3px solid #D44040;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-amber" data-tip="The number of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-        </svg>
+      <div class="mc-icon mc-amber" data-tip="Projected vacancy rate within the next 8 weeks, combining current vacancies with upcoming move-outs. Lower is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('exposure_8wk')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
     <span>Exposure 8 Weeks</span>
-    <strong>{{ metrics.exposure_8_weeks|default:'--' }}</strong>
+    <strong style="color:#D44040;">{{ metrics.exposure_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.exposure_8_weeks %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.exposure_8_weeks.up %}yoy-down{% else %}yoy-up{% endif %}">
-          {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
+          {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
         </div>
         {% if metrics.yoy.exposure_8_weeks.curr and metrics.yoy.exposure_8_weeks.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.exposure_8_weeks.curr }} · Prior: {{ metrics.yoy.exposure_8_weeks.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">Vacant + upcoming move-outs · 8-week window</div>
   </article>
 
-  {# ── 4. Forecasted Occupancy — up is GOOD ── #}
-  <article class="metric-card a-green">
+  {# ── 4. Forecasted Occupancy ── #}
+  <article class="metric-card" style="border-top:3px solid #2E86C1;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-green" data-tip="Projected occupancy percentage 8 weeks from today, accounting for scheduled move-outs and anticipated lease-ups. A higher percentage indicates a stronger leasing outlook.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="20" x2="18" y2="10"/>
-          <line x1="12" y1="20" x2="12" y2="4"/>
-          <line x1="6"  y1="20" x2="6"  y2="14"/>
-        </svg>
+      <div class="mc-icon mc-green" data-tip="Projected occupancy 8 weeks from today, accounting for move-outs and lease-ups. Higher is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('current_occupancy')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
     <span>Forecasted Occ. 8 Wks</span>
-    <strong>{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
+    <strong style="color:#2E86C1;">{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.forecasted_occupancy %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.forecasted_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-          {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
+          {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
         </div>
         {% if metrics.yoy.forecasted_occupancy.curr and metrics.yoy.forecasted_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.forecasted_occupancy.curr }} · Prior: {{ metrics.yoy.forecasted_occupancy.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
+    <div class="mc-sub">100% minus 8-week exposure rate</div>
+  </article>
 
+  {# ── 5. Avg Days on Market ── #}
+  <article class="metric-card" style="border-top:3px solid #7640BF;" id="expDomCard">
+    <div class="exp-icon-col">
+      <div class="mc-icon" style="background:#F3E8FF;color:#7640BF;" data-tip="Average number of days vacant units have been listed on the market without being leased. Lower is better — indicates faster leasing velocity.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+    </div>
+    <span>Avg Days on Market</span>
+    <strong style="color:#7640BF;" id="expDomVal">--</strong>
+    <div class="mc-sub" id="expDomSub">Vacant unleased units</div>
   </article>
 
 {% endblock %}
 
 {% block charts_section %}
 {% if chart_data and not no_property_access %}
-<section class="charts-grid">
+<section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Availability by Unit Status</h3>
+      <div><div style="font-size:15px;font-weight:600;color:#1D1B18;">Availability by Status</div><div style="font-size:11px;color:#6D6A63;">Unit condition breakdown</div></div>
       <select class="chart-select" id="availChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
         <option value="horizontalBar">Horizontal Bar</option>
-        <option value="line">Line</option>
-        <option value="polarArea">Polar Area</option>
       </select>
     </div>
-    <div class="chart-container" style="height:320px;">
+    <div class="chart-container" style="height:280px;">
       <canvas id="availabilityChart"></canvas>
     </div>
   </article>
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Vacant Unit Make-Ready Status</h3>
+      <div><div style="font-size:15px;font-weight:600;color:#1D1B18;">Make-Ready Status</div><div style="font-size:11px;color:#6D6A63;">Vacant unit readiness</div></div>
       <select class="chart-select" id="vacantChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
         <option value="horizontalBar">Horizontal Bar</option>
-        <option value="line">Line</option>
-        <option value="polarArea">Polar Area</option>
       </select>
     </div>
-    <div class="chart-container" style="height:320px;">
+    <div class="chart-container" style="height:280px;">
       <canvas id="vacantStatusChart"></canvas>
     </div>
     <div id="vacantStatusEmpty" style="display:flex;align-items:center;justify-content:center;height:180px;color:#94a3b8;font-size:13px;">No vacant unit data for the selected filters.</div>
   </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:600;color:#1D1B18;">Highest Exposure</div>
+      <div style="font-size:11px;color:#6D6A63;">Top 5 properties by units not leased</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="expTop5Chart"></canvas>
+    </div>
+  </article>
 </section>
+{% endif %}
+
+<!-- ── Property Detail Table ── -->
+{% if property_snapshot_json and not no_property_access %}
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="font-size:12px;color:#94a3b8;">Exposure metrics by property</div>
+    </div>
+    <div id="expPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="expPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('occupancy')">Occupancy ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('not_leased')">Not Leased ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('exposure')">Exposure % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('avg_dom')">Avg DOM ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="expPropTableBody"></tbody>
+  </table>
+  <div id="expPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleExpPropExpand()" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;" id="expPropExpandBtn">See all</button>
+  </div>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -499,6 +520,35 @@ document.addEventListener('DOMContentLoaded', function(){
     document.getElementById('vacantChartType').addEventListener('change', function(){
       vacantStatusChartInstance = buildChart('vacantStatusChart', this.value, vacLabels, vacValues, vacColors);
     });
+  }
+
+  /* ── Top 5 Highest Exposure chart ── */
+  var top5El = document.getElementById('expTop5Chart');
+  if(top5El){
+    var snapForChart = [];
+    try { snapForChart = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+    if(snapForChart.length){
+      var riskClrs = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+      snapForChart.forEach(function(p){
+        p._nl = p.units_not_leased || 0;
+        p._occ = p.current_occupancy || 0;
+        p._exp = p.exposure_8wk || 0;
+        p.risk = (p._occ < 90 || p._exp > 10) ? 'high' : (p._occ < 94 || p._exp > 7) ? 'watch' : 'ok';
+      });
+      var top5 = snapForChart.slice().sort(function(a,b){ return b._nl - a._nl; }).slice(0,5);
+      new Chart(top5El, {
+        type: 'bar',
+        data: {
+          labels: top5.map(function(p){ return p.property_name.length > 20 ? p.property_name.substring(0,18)+'...' : p.property_name; }),
+          datasets: [{ data: top5.map(function(p){ return p._nl; }), backgroundColor: top5.map(function(p){ return riskClrs[p.risk]; }), borderRadius: 4, barPercentage: 0.6 }]
+        },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          plugins: { legend: {display:false}, tooltip: { callbacks: { label: function(c){ return c.parsed.x + ' units not leased'; } } } },
+          scales: { x: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}} }, y: { grid:{display:false}, ticks:{font:{size:11}} } }
+        }
+      });
+    }
   }
 });
 </script>
@@ -696,4 +746,115 @@ document.addEventListener('DOMContentLoaded', function(){
 </script>
 
 {% include "dashboard/partials/_property_list_modal.html" %}
+
+<!-- ── Property Detail + Top 5 Chart + Avg DOM ── -->
+<script>
+(function(){
+  var snapData = [];
+  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  if (!snapData || !snapData.length) return;
+
+  // Compute avg days on market from table rows
+  // Property snapshot has: name, occupancy/exposure/units data
+  // We'll compute DOM from the snapshot data structure
+
+  // Avg DOM card — compute from property snapshot if available
+  var totalDom = 0, domCount = 0;
+  snapData.forEach(function(p){
+    if (p.avg_dom !== undefined && p.avg_dom !== null) { totalDom += p.avg_dom; domCount++; }
+  });
+  var avgDom = domCount > 0 ? Math.round(totalDom / domCount) : null;
+  var domEl = document.getElementById('expDomVal');
+  if (domEl && avgDom !== null) {
+    domEl.textContent = avgDom + 'd';
+    domEl.style.color = avgDom <= 14 ? '#22915A' : avgDom <= 30 ? '#D47820' : '#D44040';
+    var domCard = document.getElementById('expDomCard');
+    if (domCard) domCard.style.borderTopColor = avgDom <= 14 ? '#22915A' : avgDom <= 30 ? '#D47820' : '#D44040';
+  }
+  var domSub = document.getElementById('expDomSub');
+  if (domSub && domCount > 0) domSub.textContent = domCount + ' properties with vacant units';
+
+  // Risk classification
+  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+  snapData.forEach(function(p){
+    p.name = p.property_name || p.name || '--';
+    p._occ = p.current_occupancy || 0;
+    p._exp = p.exposure_8wk || 0;
+    p._not_leased = p.units_not_leased || 0;
+    p._avg_dom = p.avg_dom || 0;
+    p.risk = (p._occ < 90 || p._exp > 10) ? 'high' : (p._occ < 94 || p._exp > 7) ? 'watch' : 'ok';
+  });
+
+  var riskCounts = {high:0, watch:0, ok:0};
+  snapData.forEach(function(p){ riskCounts[p.risk]++; });
+
+  // Risk pills
+  var pillsEl = document.getElementById('expPropRiskPills');
+  if (pillsEl) {
+    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterExpPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+    }).join('');
+  }
+
+  var sortCol = 'not_leased', sortAsc = false, expanded = false, riskFilter = null;
+  var LIMIT = 10;
+
+  function render(){
+    var data = snapData.slice();
+    if (riskFilter) data = data.filter(function(p){ return p.risk === riskFilter; });
+    data.sort(function(a,b){
+      var va, vb;
+      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+      if (sortCol === 'occupancy') { va = a._occ; vb = b._occ; }
+      else if (sortCol === 'not_leased') { va = a._not_leased; vb = b._not_leased; }
+      else if (sortCol === 'exposure') { va = a._exp; vb = b._exp; }
+      else if (sortCol === 'avg_dom') { va = a._avg_dom; vb = b._avg_dom; }
+      else { va = a[sortCol]||0; vb = b[sortCol]||0; }
+      return sortAsc ? (va||0) - (vb||0) : (vb||0) - (va||0);
+    });
+    var show = expanded ? data : data.slice(0, LIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dot = riskColors[p.risk];
+      var occClr = p._occ >= 95 ? '#22915A' : p._occ >= 93 ? '#D47820' : '#D44040';
+      var expClr = p._exp <= 5 ? '#22915A' : p._exp <= 8 ? '#D47820' : '#D44040';
+      var domClr = p._avg_dom <= 14 ? '#22915A' : p._avg_dom <= 30 ? '#D47820' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+occClr+';">'+(typeof p._occ==='number'?p._occ.toFixed(1)+'%':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p._not_leased+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+expClr+';">'+(typeof p._exp==='number'?p._exp.toFixed(1)+'%':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+domClr+';">'+(p._avg_dom?p._avg_dom.toFixed(0)+'d':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    var tbody = document.getElementById('expPropTableBody');
+    if (tbody) tbody.innerHTML = html;
+    var seeAll = document.getElementById('expPropSeeAll');
+    if (seeAll) seeAll.style.display = data.length > LIMIT ? '' : 'none';
+    var btn = document.getElementById('expPropExpandBtn');
+    if (btn) btn.textContent = expanded ? 'Show less' : 'See all ' + data.length + ' properties';
+  }
+
+  window.sortExpPropTable = function(col){
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = false; }
+    render();
+  };
+  window.toggleExpPropExpand = function(){ expanded = !expanded; render(); };
+  window.filterExpPropRisk = function(r){
+    riskFilter = riskFilter === r ? null : r;
+    document.querySelectorAll('#expPropRiskPills span').forEach(function(s){
+      var isActive = s.getAttribute('data-risk') === riskFilter;
+      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
+      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
+    });
+    render();
+  };
+  render();
+
+})();
+</script>
+
 {% endblock %}

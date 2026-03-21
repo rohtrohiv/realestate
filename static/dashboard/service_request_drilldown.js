@@ -84,7 +84,7 @@ class ServiceRequestDrillHandler {
           }
         },
         plugins: {
-          legend: { position: 'right' },
+          legend: { position: 'bottom', labels: { boxWidth: 10, padding: 8, font: { size: 10 } } },
           tooltip: {
             callbacks: {
               label: function(context) {

@@ -1179,7 +1179,6 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
             <label className="form-label">Vehicle type</label>
             <select className="form-select" value={vehicle} onChange={e=>setVehicle(e.target.value)}>
               <option value="personal">Personal vehicle — $0.70/mi (IRS rate)</option>
-              <option value="company">Company vehicle — $0.00 (no reimbursement)</option>
             </select>
           </div>
           <div className="form-group">
@@ -1215,11 +1214,10 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
             </div>
           </div>
         )}
-        {vehicle==='company'&&<div className="policy-warn" style={{marginTop:14}}><span className="policy-warn-icon"><IcoWarn/></span><span>Company vehicles are not eligible for mileage reimbursement.</span></div>}
 
         <div style={{display:'flex',gap:10,marginTop:18,justifyContent:'flex-end'}}>
           {submitted?<span style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13,color:'#1E6B3E',background:'#EBF6EF',border:'1px solid #7CC99A',borderRadius:20,padding:'5px 14px',fontWeight:500}}><IcoCheck/> Submitted! <button style={{background:'none',border:'none',color:'#2D7A4F',cursor:'pointer',fontSize:12,textDecoration:'underline',fontFamily:'inherit'}} onClick={reset}>New entry</button></span>
-            :<><button className="btn btn-secondary" onClick={reset}>Clear</button><button className="btn btn-primary" onClick={submit} disabled={vehicle==='company'||!milesN}>Submit mileage →</button></>}
+            :<><button className="btn btn-secondary" onClick={reset}>Clear</button><button className="btn btn-primary" onClick={submit} disabled={!milesN}>Submit mileage →</button></>}
         </div>
       </div>
       <div className="pd-note" style={{maxWidth:700}}>

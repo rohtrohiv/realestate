@@ -228,7 +228,8 @@ tr:hover td{background:var(--bg2)}
 .pipe-empty{font-size:10.5px;color:var(--t4);text-align:center;padding:18px 8px;background:var(--bg2);border-radius:8px;border:1px dashed var(--bdr2)}
 
 /* pipeline detail table */
-.pipe-tbl td{vertical-align:middle}
+.pipe-tbl td,.pipe-tbl th{vertical-align:middle;text-align:center}
+.pipe-tbl td:first-child,.pipe-tbl th:first-child{text-align:left}
 .stage-badge{display:inline-flex;align-items:center;gap:5px;font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:3px 10px;border-radius:5px;text-transform:uppercase;white-space:nowrap}
 .pipe-filter-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
 .pipe-filter-btn{background:var(--bg2);border:1px solid var(--bdr);color:var(--t3);font-size:10.5px;font-weight:600;padding:6px 14px;border-radius:20px;cursor:pointer;transition:all .2s;font-family:inherit;letter-spacing:.2px}
@@ -1016,10 +1017,7 @@ var PIPELINE_STAGES=[
   {id:'closing',     label:'Closing',          color:'#C69214', bg:'rgba(198,146,20,.08)',  border:'rgba(198,146,20,.3)'},
 ];
 
-var PIPELINE_DEALS=[
-  {name:'Palmilla Apartments',       city:'Pensacola',     state:'FL', units:240, price:73.2e6,stage:'contract',    target:'Q2 2026', type:'Class A', note:'PSA executed'},
-  {name:'Ascend by the Sea',         city:'Millville',     state:'DE', units:216, price:58.5e6,stage:'contract',    target:'Q2 2026', type:'Class B', note:'PSA executed'},
-];
+var PIPELINE_DEALS={{ pipeline_deals_json|default:'[]'|safe }};
 
 var pipeFilter='all';
 
