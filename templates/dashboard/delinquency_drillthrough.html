@@ -4,22 +4,39 @@
 {% block drill_page_title %}Delinquency Tracker &nbsp;<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF2F2;color:#D44040;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;vertical-align:middle;">&#9650; {{ delinquency_group_count|intcomma }} Residents</span>{% endblock %}
 {% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
+{% block metrics_section %}
+{% if filters.property_name %}
+<div id="propFilterBanner" style="display:flex;align-items:center;gap:10px;padding:10px 16px;margin-bottom:12px;background:#EEF3FB;border:1px solid #C7D7F0;border-radius:8px;font-size:13px;color:#273B56;">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#273B56" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+  <span>Filtered to: <strong>{{ filters.property_name|join:", " }}</strong></span>
+  <a href="?{{ request.GET.urlencode }}" id="clearPropFilter" style="margin-left:auto;color:#D44040;font-weight:600;text-decoration:none;cursor:pointer;">✕ Clear filter</a>
+</div>
+<script>
+document.getElementById('clearPropFilter').addEventListener('click', function(e){
+  e.preventDefault();
+  var url = new URL(window.location.href);
+  url.searchParams.delete('property_name');
+  window.location.href = url.toString();
+});
+</script>
+{% endif %}
+<section class="metrics-grid">
 {% block metric_cards %}
 <!-- Card 1: Delinquent Residents -->
 <article class="metric-card" style="position:relative;border-top-color:#D44040;">
   <div class="kpi-card-top">
     <span>Delinquent Residents</span>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-      <div class="kpi-icon-plain" data-tip="Total unique residents with a delinquent balance across all properties for the selected snapshot.">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      </div>
+    <div style="display:flex;align-items:center;gap:6px;">
       <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_delinquent')" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      <div class="kpi-icon-plain" data-tip="Total unique residents with a delinquent balance across all properties for the selected snapshot.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
     </div>
   </div>
   <strong>{{ delinquency_group_count|intcomma }}</strong>
-  <div class="mc-sub" style="color:#D44040;font-weight:600;">{{ metrics.pct_units_delinquent|floatformat:1 }}% of portfolio</div>
+  <div class="yoy-tip-wrap"><div class="yoy-badge" style="background:#FEF2F2;color:#D44040;">{{ metrics.pct_units_delinquent|floatformat:1 }}% of portfolio</div></div>
   <div class="mc-sub">{{ metrics.unit_count|intcomma }} total units · {{ total_properties }} propert{{ total_properties|pluralize:"y,ies" }}</div>
   <!-- Snapshot calendar picker (kept for date navigation) -->
   <div id="snapshotCalendar" class="snap-cal" style="display:none;">
@@ -81,7 +98,9 @@
   <div class="mc-sub" style="font-weight:700;color:{{ metrics.collection_risk_color }};">{{ metrics.collection_risk_label }} Risk</div>
   <div class="mc-sub">60+ days: ${{ metrics.days_60_90|default_if_none:0|floatformat:0|intcomma }} + ${{ metrics.days_90_plus|default_if_none:0|floatformat:0|intcomma }}</div>
 </article>
-{% endblock %}
+{% endblock metric_cards %}
+</section>
+{% endblock metrics_section %}
 
 {% block filter_panel_extra_fields %}
 {% if selected_snapshot_date %}<input type="hidden" name="snapshot_date" value="{{ selected_snapshot_date }}">{% endif %}
@@ -506,6 +525,11 @@ section.charts-grid .chart-card {
   border:1px solid #ECEAE5; background:#fff; color:#334155; cursor:default;
 }
 .status-pill-count { font-size:13px; font-weight:700; color:#273B56; }
+/* Property row click affordance */
+#propDetailBody tr[data-prop]:hover { background:#F8F7F4; }
+#propDetailBody tr[data-prop]:hover .prop-name { color:#273B56; text-decoration:underline; }
+#propDetailBody tr.active-prop { background:#EEF3FB; }
+#propDetailBody tr.active-prop .prop-name { color:#273B56; font-weight:700; }
 /* ── 3-chart row ── */
 .del-insight-row {
   display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-bottom:20px;
@@ -525,6 +549,7 @@ section.charts-grid .chart-card {
   font-family:'DM Sans',system-ui,sans-serif;
 }
 .del-insight-card canvas { max-height:200px; }
+.del-insight-card canvas#delStatusDonut { max-height:none; }
 /* ── Property Detail Table ── */
 .prop-detail-card {
   background:#fff; border:1px solid #ECEAE5; border-radius:12px;
@@ -590,13 +615,13 @@ section.charts-grid .chart-card {
     </div>
     <canvas id="delAgingBarChart" height="180"></canvas>
   </div>
-  <!-- Chart 3: Status Breakdown -->
+  <!-- Chart 3: Top 5 Properties by Balance -->
   <div class="del-insight-card">
     <div class="del-insight-card-hdr">
-      <div class="del-insight-card-title">Status Breakdown</div>
-      <div class="del-insight-card-sub">All delinquent residents</div>
+      <div class="del-insight-card-title">Highest Balance</div>
+      <div class="del-insight-card-sub">Top 5 properties by delinquent balance</div>
     </div>
-    <canvas id="delStatusDonut" height="180"></canvas>
+    <canvas id="delTop5Chart" height="180"></canvas>
   </div>
 </div>
 
@@ -673,7 +698,7 @@ section.charts-grid .chart-card {
 
     var html = '';
     visible.forEach(function(p){
-      html += '<tr data-risk="' + p.risk + '">'
+      html += '<tr data-risk="' + p.risk + '" data-prop="' + p.name.replace(/"/g, '&quot;') + '" style="cursor:pointer;" title="Click to filter residents for ' + p.name.replace(/"/g, '&quot;') + '">'
         + '<td><span class="risk-dot ' + p.risk + '"></span><span class="prop-name">' + p.name + '</span></td>'
         + '<td class="num" style="font-weight:700;color:#D44040;">' + p.residents + '</td>'
         + '<td class="num" style="font-weight:700;">' + fmt$(p.balance) + '</td>'
@@ -730,8 +755,25 @@ section.charts-grid .chart-card {
 
   renderPropTable();
 
+  // Click a property row → reload page filtered to that property
+  document.getElementById('propDetailBody').addEventListener('click', function(e){
+    var tr = e.target.closest('tr[data-prop]');
+    if(!tr) return;
+    var propName = tr.dataset.prop;
+
+    // Highlight selected row
+    document.querySelectorAll('#propDetailBody tr.active-prop').forEach(function(r){ r.classList.remove('active-prop'); });
+    tr.classList.add('active-prop');
+
+    // Build URL preserving existing filters but adding/replacing property_name
+    var url = new URL(window.location.href);
+    url.searchParams.set('property_name', propName);
+    url.searchParams.delete('page'); // reset to page 1
+    window.location.href = url.toString();
+  });
+
   /* ── Insight charts are initialized after Chart.js loads (see extra_scripts) ── */
-  window._delInsightGroupData = groupData;
+  window._delInsightGroupData = rawProps;
   window._delInsightTotalDelinquent = totalDelinquent;
 })();
 </script>
@@ -1034,33 +1076,33 @@ document.addEventListener('DOMContentLoaded', function(){
     });
   }
 
-  // Chart 3: Status Donut
-  var donutCtx = document.getElementById('delStatusDonut');
-  if(donutCtx && groupData.length){
-    var statusCounts = {};
-    groupData.forEach(function(g){
-      var s = (g.status || '--').trim();
-      statusCounts[s] = (statusCounts[s] || 0) + 1;
-    });
-    var sortedStatus = Object.entries(statusCounts).sort(function(a,b){ return b[1]-a[1]; });
-    var donutLabels = sortedStatus.map(function(e){ return e[0]; });
-    var donutValues = sortedStatus.map(function(e){ return e[1]; });
-    var donutPalette = ['#D44040','#F59E0B','#3B82F6','#22915A','#8B5CF6','#EC4899','#6366F1','#14B8A6'];
-    new Chart(donutCtx, {
-      type: 'doughnut',
+  // Chart 3: Top 5 Properties by Balance
+  var top5Ctx = document.getElementById('delTop5Chart');
+  if(top5Ctx){
+    var propSummary = JSON.parse('{{ property_summary_json|default:"[]"|escapejs }}');
+    var top5 = propSummary.slice(0, 5);
+    var top5Labels = top5.map(function(p){ var n = p.property_name || 'Unknown'; return n.length > 22 ? n.substring(0,20) + '\u2026' : n; });
+    var top5Values = top5.map(function(p){ return parseFloat(p.total_delinquent) || 0; });
+    var top5Colors = ['#D44040','#EF4444','#F97316','#F59E0B','#FBBF24'];
+    new Chart(top5Ctx, {
+      type: 'bar',
       data: {
-        labels: donutLabels,
+        labels: top5Labels,
         datasets: [{
-          data: donutValues,
-          backgroundColor: donutPalette.slice(0, donutLabels.length),
-          borderWidth: 2, borderColor: '#fff'
+          data: top5Values,
+          backgroundColor: top5Colors,
+          borderRadius: 4, barPercentage: 0.65
         }]
       },
       options: {
-        responsive: true, maintainAspectRatio: false, cutout: '55%',
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
         plugins: {
-          legend: { position: 'bottom', labels: { boxWidth: 10, padding: 8, font: { size: 10 } } },
-          tooltip: { callbacks: { label: function(c){ return c.label + ': ' + c.raw + ' residents'; } } }
+          legend: { display: false },
+          tooltip: { callbacks: { label: function(c){ return '$' + Math.round(c.raw).toLocaleString(); } } }
+        },
+        scales: {
+          x: { ticks: { callback: function(v){ return v >= 1000 ? '$' + Math.round(v/1000) + 'K' : '$' + v; }, font:{size:10} }, grid:{color:'#F1F5F9'} },
+          y: { ticks: { font:{size:11, weight:'600'} }, grid:{display:false} }
         }
       }
     });

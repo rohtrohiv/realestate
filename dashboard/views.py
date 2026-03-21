@@ -7925,6 +7925,7 @@ DELINQUENCY_DRILL_PAGE_SIZE = 200
 
 DELINQUENCY_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
+	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name'], 'multi': True, 'exact_match': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
@@ -8532,6 +8533,9 @@ def _prepare_delinquency_drill_query(request):
 			# For exact fiscal month-year match use equality, otherwise use ILIKE
 			if field.get('exact'):
 				clause_parts.append(f"{_quote_ident(col)} = %s")
+				filter_params.append(val)
+			elif field.get('exact_match'):
+				clause_parts.append(f"TRIM({_quote_ident(col)}::text) = %s")
 				filter_params.append(val)
 			else:
 				clause_parts.append(f"{_quote_ident(col)} ILIKE %s")
@@ -9335,7 +9339,7 @@ def _build_delinquency_drill_context(request):
 			traceback.print_exc()
 			return {'yoy': {}, 'health': {}}
 
-	with ThreadPoolExecutor(max_workers=10) as pool:
+	with ThreadPoolExecutor(max_workers=6) as pool:
 		fut_data = pool.submit(_run_in_thread, _task_data_query)
 		fut_portfolio = pool.submit(_run_in_thread, _task_portfolio_stats)
 		fut_yoy = pool.submit(_run_in_thread, _task_yoy)
