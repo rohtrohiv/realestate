@@ -382,62 +382,79 @@ tr:hover td{background:var(--bg2)}
 
 <!-- TAB: ACQ MODEL -->
 <div class="tab-panel" id="tab-model">
-  <div class="kpi-grid" id="modelKpis"></div>
-  <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;margin-top:14px;align-items:start">
-    <!-- LEFT: Assumptions sidebar -->
-    <div class="card" style="position:sticky;top:16px">
-      <div class="card-head"><div><div class="card-title">Assumptions</div><div class="card-sub">Adjust inputs to update model</div></div></div>
-      <div id="modelDealCard"></div>
-      <div id="modelIncomeCard"></div>
-      <div id="modelDebtCard"></div>
+  <!-- ── Sub-tabs: Inputs / Summary ── -->
+  <div style="display:flex;gap:0;margin-bottom:16px;border-bottom:2px solid #ECEAE5;">
+    <button class="model-subtab active" data-subtab="inputs" onclick="switchModelSubtab('inputs')" style="padding:10px 24px;font-size:13px;font-weight:600;color:#273B56;background:none;border:none;border-bottom:2px solid #273B56;margin-bottom:-2px;cursor:pointer;font-family:inherit;">Inputs</button>
+    <button class="model-subtab" data-subtab="summary" onclick="switchModelSubtab('summary')" style="padding:10px 24px;font-size:13px;font-weight:600;color:#94a3b8;background:none;border:none;border-bottom:2px solid transparent;margin-bottom:-2px;cursor:pointer;font-family:inherit;">Summary</button>
+  </div>
+
+  <!-- ── INPUTS SUB-TAB ── -->
+  <div id="model-subtab-inputs">
+    <div class="card" style="max-width:100%;">
+      <div class="card-head"><div><div class="card-title">Assumptions</div><div class="card-sub">Adjust inputs to update model · changes reflect in Summary tab</div></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;padding-top:8px;">
+        <div id="modelDealCard"></div>
+        <div id="modelIncomeCard"></div>
+        <div id="modelDebtCard"></div>
+      </div>
     </div>
-    <!-- RIGHT: Output cards -->
-    <div>
+    <!-- Hidden containers for JS that still writes to these IDs -->
+    <div style="display:none;">
+      <div id="modelProforma"></div>
+      <div id="modelSensitivity"></div>
+      <div id="modelSourcesCard"></div>
+      <div class="chart-box tall"><canvas id="cWaterfall"></canvas></div>
+    </div>
+  </div><!-- end model-subtab-inputs -->
+
+  <!-- ── SUMMARY SUB-TAB ── -->
+  <div id="model-subtab-summary" style="display:none;">
+    <div class="kpi-grid" id="modelKpis"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;">
       <div class="tbl-card">
         <div class="card-head" style="margin-bottom:14px">
-          <div>
-            <div class="card-title" id="compsTitle">Portfolio Comps</div>
-            <div class="card-sub" id="compsSub">Actual T-12 performance · vs. Palmilla model</div>
-          </div>
-          <div style="display:flex;gap:10px;align-items:center">
-            <div style="display:flex;align-items:center;gap:5px">
-              <label for="compsState" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">State</label>
-              <input id="compsState" type="text" value="FL" maxlength="2" placeholder="e.g. FL" style="width:44px;padding:5px 8px;font-size:12px;font-weight:600;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);text-transform:uppercase;text-align:center;outline:none"/>
-            </div>
-            <div style="display:flex;align-items:center;gap:5px">
-              <label for="compsCity" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">City</label>
-              <input id="compsCity" type="text" placeholder="All cities" style="width:110px;padding:5px 8px;font-size:12px;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);outline:none"/>
-            </div>
-          </div>
+          <div><div class="card-title">5-Year Cash Flow Pro Forma</div><div class="card-sub" id="summaryProformaSub">Projected cash flows based on current inputs</div></div>
         </div>
-        <div id="modelComps"></div>
+        <div id="summaryProforma" style="overflow-x:auto"></div>
       </div>
-      <div class="tbl-card" style="margin-top:14px">
-        <div class="card-head" style="margin-bottom:14px">
-          <div><div class="card-title">5-Year Cash Flow Pro Forma</div><div class="card-sub">Palmilla Apartments · 240 units · 7-year IO · 5.3% exit cap</div></div>
-          <div class="card-badge">Palmilla — Pensacola, FL</div>
-        </div>
-        <div id="modelProforma" style="overflow-x:auto"></div>
-      </div>
-      <div class="card" style="margin-top:14px">
-        <div class="card-head">
-          <div><div class="card-title">Debt Sensitivity Analysis</div><div class="card-sub">Year 1 CoC &amp; Leveraged IRR vs. interest rate &times; LTV &middot; base case outlined</div></div>
-          <div class="card-badge">Base: 5.10% &middot; 65% LTV</div>
-        </div>
-        <div id="modelSensitivity"></div>
-      </div>
-      <div class="g2" style="margin-top:14px">
-        <div class="card">
-          <div class="card-head"><div><div class="card-title">Sources &amp; Uses</div><div class="card-sub">Total capitalization · $77.2M</div></div></div>
-          <div id="modelSourcesCard"></div>
+      <div>
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-head"><div><div class="card-title">Return Analysis</div><div class="card-sub">Key metrics from current inputs</div></div></div>
+          <div id="summaryReturnCard" style="padding:8px 0;"></div>
         </div>
         <div class="card">
-          <div class="card-head"><div><div class="card-title">Distribution Waterfall</div><div class="card-sub">LP / GP allocation by return tier · 5-yr exit</div></div></div>
-          <div class="chart-box tall"><canvas id="cWaterfall"></canvas></div>
+          <div class="card-head"><div><div class="card-title">Sources &amp; Uses</div><div class="card-sub">Total capitalization</div></div></div>
+          <div id="summarySourcesCard"></div>
         </div>
       </div>
     </div>
-  </div>
+    <!-- Portfolio Comps -->
+    <div class="tbl-card" style="margin-top:16px;">
+      <div class="card-head" style="margin-bottom:14px">
+        <div>
+          <div class="card-title" id="compsTitle">Portfolio Comps</div>
+          <div class="card-sub" id="compsSub">Actual T-12 performance · vs. Palmilla model</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <div style="display:flex;align-items:center;gap:5px">
+            <label for="compsState" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">State</label>
+            <input id="compsState" type="text" value="FL" maxlength="2" placeholder="e.g. FL" style="width:44px;padding:5px 8px;font-size:12px;font-weight:600;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);text-transform:uppercase;text-align:center;outline:none"/>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px">
+            <label for="compsCity" style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px">City</label>
+            <input id="compsCity" type="text" placeholder="All cities" style="width:110px;padding:5px 8px;font-size:12px;border:1px solid var(--bdr);border-radius:6px;background:var(--bg);color:var(--t1);outline:none"/>
+          </div>
+        </div>
+      </div>
+      <div id="modelComps"></div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+      <div class="card-head">
+        <div><div class="card-title">Debt Sensitivity Analysis</div><div class="card-sub">Year 1 CoC &amp; Leveraged IRR vs. interest rate &times; LTV</div></div>
+      </div>
+      <div id="summarySensitivity"></div>
+    </div>
+  </div><!-- end model-subtab-summary -->
 </div>
 
 <!-- TAB: ACQUISITIONS -->
@@ -1117,6 +1134,18 @@ function renderPipelineTable(filter){
 // ============================================================
 var _mWfc=null; // waterfall chart instance
 
+function switchModelSubtab(tab){
+  document.getElementById('model-subtab-inputs').style.display = tab === 'inputs' ? '' : 'none';
+  document.getElementById('model-subtab-summary').style.display = tab === 'summary' ? '' : 'none';
+  document.querySelectorAll('.model-subtab').forEach(function(btn){
+    var isActive = btn.dataset.subtab === tab;
+    btn.style.color = isActive ? '#273B56' : '#94a3b8';
+    btn.style.borderBottomColor = isActive ? '#273B56' : 'transparent';
+    btn.classList.toggle('active', isActive);
+  });
+  if(tab === 'summary') recalcModel();
+}
+
 function initModelTab(){
   function fmtInput(val,isDol){
     if(isDol||val>=10000) return parseFloat(val).toLocaleString('en-US',{maximumFractionDigits:0});
@@ -1268,7 +1297,7 @@ function recalcModel(){
   var irrCFs=[-equity];
   pf.forEach(function(r,i){irrCFs.push(r.cf+(i===pf.length-1?exitProc:0));});
   var irr=calcIRR(irrCFs);
-  var totalDist=equity+pf.reduce(function(a,r){return a+r.cf;},0)+exitProc;
+  var totalDist=pf.reduce(function(a,r){return a+r.cf;},0)+exitProc;
   var em=equity>0?totalDist/equity:0;
   var y1CoC=pf.length?pf[0].coc:0, stabCoC=pf.length?pf[pf.length-1].coc:0;
 
@@ -1540,6 +1569,48 @@ function recalcModel(){
   renderComps(stateInput?stateInput.value:'FL', '');
   if(stateInput) stateInput.addEventListener('input',function(){renderComps(stateInput.value,cityInput?cityInput.value:'');});
   if(cityInput)  cityInput.addEventListener('input',function(){renderComps(stateInput?stateInput.value:'FL',cityInput.value);});
+
+  // ── Populate Summary sub-tab ──
+  var summaryKpis = document.getElementById('modelKpis');
+  if(summaryKpis){
+    summaryKpis.innerHTML = kpiHTML([
+      {l:'Leveraged IRR',v:(irr*100).toFixed(1)+'%',m:hold+'-yr hold · '+Math.round(units)+' units',a:'#7DCEA0',t:'Projected internal rate of return with leverage.'},
+      {l:'Equity Multiple',v:em.toFixed(2)+'x',m:'Total equity $'+Math.round(equity/1e6*10)/10+'M',a:'#2E86C1',t:'Projected total return on equity invested.'},
+      {l:'Year 1 Cash-on-Cash',v:(y1CoC*100).toFixed(1)+'%',m:'Stabilized '+(stabCoC*100).toFixed(1)+'% by Yr '+hold,a:'#E8B74A',t:'Year 1 cash-on-cash return.'},
+      {l:'Year 1 DSCR',v:dscr.toFixed(2)+'x',m:'NOI '+fM(noi)+' · DS '+fM(y1DS),a:'#8E7CC3',t:'Debt service coverage ratio.'},
+    ]);
+  }
+
+  // Summary return card
+  var retEl = document.getElementById('summaryReturnCard');
+  if(retEl){
+    function sRow(lbl,val,clr){return '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #F3F2EE"><span style="font-size:12px;color:#475569">'+lbl+'</span><span style="font-size:12px;font-weight:600;color:'+(clr||'#1D1B18')+'">'+val+'</span></div>';}
+    retEl.innerHTML =
+      sRow('Purchase Price','$'+Math.round(price).toLocaleString())
+      +sRow('Price / Unit','$'+Math.round(ppu).toLocaleString()+'/unit','#D47820')
+      +sRow('Net Operating Income','$'+Math.round(noi).toLocaleString(),'#22915A')
+      +sRow('Going-In Cap Rate',(capRate*100).toFixed(2)+'%','#D47820')
+      +sRow('Loan Amount','$'+Math.round(loanAmt).toLocaleString())
+      +sRow('Annual Debt Service','($'+Math.round(y1DS).toLocaleString()+')','#D44040')
+      +sRow('Total Equity','$'+Math.round(equity).toLocaleString())
+      +sRow('Exit Price (Yr '+hold+')','$'+Math.round(exitPrice).toLocaleString(),'#22915A')
+      +sRow('Exit Proceeds','$'+Math.round(exitProc).toLocaleString(),'#22915A');
+  }
+
+  // Summary pro forma — clone from inputs tab
+  var srcPf = document.getElementById('modelProforma');
+  var dstPf = document.getElementById('summaryProforma');
+  if(srcPf && dstPf) dstPf.innerHTML = srcPf.innerHTML;
+
+  // Summary sources — clone
+  var srcSU = document.getElementById('modelSourcesCard');
+  var dstSU = document.getElementById('summarySourcesCard');
+  if(srcSU && dstSU) dstSU.innerHTML = srcSU.innerHTML;
+
+  // Summary sensitivity — clone
+  var srcSens = document.getElementById('modelSensitivity');
+  var dstSens = document.getElementById('summarySensitivity');
+  if(srcSens && dstSens) dstSens.innerHTML = srcSens.innerHTML;
 }
 
 

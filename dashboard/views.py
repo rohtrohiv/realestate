@@ -7711,6 +7711,45 @@ def _build_exposure_drill_context(request):
 
 	summary = _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=active_filters)
 	total_units = summary.get('unit_count') or 0
+
+	# ── Revenue Impact metrics ──
+	try:
+		_mkt_col = _find_column_by_keywords(columns, ['market', 'rent'])
+		_vs_col = _find_column_by_keywords(columns, ['vacant', 'status'])
+		_le_col = _find_column_by_keywords(columns, ['lease', 'end'])
+		_where = ' WHERE ' + ' AND '.join(filter_clauses) if filter_clauses else ''
+		if _mkt_col and _vs_col:
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT COUNT(*) AS vacant_units,
+						   COALESCE(SUM({_quote_ident(_mkt_col)}::numeric), 0) AS lost_rev_monthly
+					FROM {EXPOSURE_DRILL_VIEW}{_where}
+					  AND {_quote_ident(_vs_col)} IS NOT NULL
+				''', list(filter_params))
+				_rev = cur.fetchone()
+				summary['lost_revenue_monthly'] = float(_rev[1]) if _rev else 0
+				summary['lost_revenue_annual'] = float(_rev[1]) * 12 if _rev else 0
+				summary['vacant_units_with_rent'] = int(_rev[0]) if _rev else 0
+		if _mkt_col and _le_col:
+			_exp_where = f"{_where} AND {_quote_ident(_le_col)}::date BETWEEN CURRENT_DATE AND CURRENT_DATE + 56"
+			if _vs_col:
+				_exp_where += f" AND {_quote_ident(_vs_col)} IS NULL"
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT COUNT(*) AS expiring_units,
+						   COALESCE(SUM({_quote_ident(_mkt_col)}::numeric), 0) AS at_risk_monthly
+					FROM {EXPOSURE_DRILL_VIEW}{_exp_where}
+				''', list(filter_params))
+				_risk = cur.fetchone()
+				summary['revenue_at_risk_monthly'] = float(_risk[1]) if _risk else 0
+				summary['expiring_units_8wk'] = int(_risk[0]) if _risk else 0
+	except Exception as _rev_ex:
+		print('Revenue impact query failed:', _rev_ex)
+		import traceback; traceback.print_exc()
+		summary.setdefault('lost_revenue_monthly', 0)
+		summary.setdefault('lost_revenue_annual', 0)
+		summary.setdefault('revenue_at_risk_monthly', 0)
+		summary.setdefault('expiring_units_8wk', 0)
 	
 	page_size = EXPOSURE_DRILL_PAGE_SIZE
 	page_param = request.GET.get('page') if hasattr(request, 'GET') else None
@@ -7829,6 +7868,96 @@ def _build_exposure_drill_context(request):
 	# Per-property snapshot for house icon modal
 	property_snapshot_json = _fetch_exposure_property_snapshot(filter_clauses, filter_params, columns)
 
+	# ── Exposure Trend (12-month, weekly from lease_trend_analysis) ──
+	exposure_trend_json = '{"labels":[],"values":[]}'
+	try:
+		_rls_filter = ''
+		_rls_params = []
+		if rls_active and (allowed_names_info or allowed_numbers_info):
+			_name_conds = []
+			if allowed_names_info:
+				_name_conds.append('property_name = ANY(%s)')
+				_rls_params.append(list(allowed_names_info))
+			if allowed_numbers_info:
+				_name_conds.append('property_number = ANY(%s)')
+				_rls_params.append(list(allowed_numbers_info))
+			_rls_filter = ' AND (' + ' OR '.join(_name_conds) + ')'
+		with connection.cursor() as cur:
+			cur.execute(f'''
+				SELECT DATE_TRUNC('week', snapshot_date)::date AS week,
+					   ROUND(AVG(
+						   CASE WHEN total_units > 0
+						   THEN vacant_units_without_down_admin::float / total_units * 100 ELSE 0 END
+					   )::numeric, 2) AS avg_exp_pct
+				FROM olympus_lease_trend_analysis
+				WHERE investor NOT ILIKE '%%livcor%%'
+				  AND snapshot_date >= CURRENT_DATE - INTERVAL '12 months'
+				  {_rls_filter}
+				GROUP BY 1 ORDER BY 1
+			''', _rls_params)
+			_exp_rows = cur.fetchall()
+		if _exp_rows:
+			import json as _json
+			exposure_trend_json = _json.dumps({
+				'labels': [r[0].strftime('%b %d') if hasattr(r[0], 'strftime') else str(r[0]) for r in _exp_rows],
+				'values': [float(r[1]) for r in _exp_rows],
+			})
+	except Exception as _et_ex:
+		print('Exposure trend query failed:', _et_ex)
+
+	# ── NTV Pipeline (lease ends by 2-week window) ──
+	ntv_pipeline_json = '{"labels":[],"values":[]}'
+	try:
+		_le_col = _find_column_by_keywords(columns, ['lease', 'end'])
+		if _le_col:
+			_ntv_where = ' WHERE ' + ' AND '.join(filter_clauses) if filter_clauses else ''
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT
+						COUNT(*) FILTER (WHERE {_quote_ident(_le_col)}::date BETWEEN CURRENT_DATE AND CURRENT_DATE + 14) AS wk2,
+						COUNT(*) FILTER (WHERE {_quote_ident(_le_col)}::date BETWEEN CURRENT_DATE + 15 AND CURRENT_DATE + 28) AS wk4,
+						COUNT(*) FILTER (WHERE {_quote_ident(_le_col)}::date BETWEEN CURRENT_DATE + 29 AND CURRENT_DATE + 42) AS wk6,
+						COUNT(*) FILTER (WHERE {_quote_ident(_le_col)}::date BETWEEN CURRENT_DATE + 43 AND CURRENT_DATE + 56) AS wk8
+					FROM {EXPOSURE_DRILL_VIEW}{_ntv_where}
+				''', list(filter_params))
+				_ntv = cur.fetchone()
+			if _ntv:
+				ntv_pipeline_json = json.dumps({
+					'labels': ['0–2 wks', '2–4 wks', '4–6 wks', '6–8 wks'],
+					'values': [int(_ntv[0] or 0), int(_ntv[1] or 0), int(_ntv[2] or 0), int(_ntv[3] or 0)],
+				})
+	except Exception as _ntv_ex:
+		print('NTV pipeline query failed:', _ntv_ex)
+
+	# ── Concession Impact (actual vs budget by property) ──
+	concession_json = '[]'
+	try:
+		_conc_rls = ''
+		_conc_params = []
+		if rls_active and allowed_names_info:
+			_conc_rls = ' AND asset_name = ANY(%s)'
+			_conc_params = [list(allowed_names_info)]
+		with connection.cursor() as cur:
+			cur.execute(f'''
+				SELECT asset_name,
+					   COALESCE(SUM(concession_actual), 0) AS actual,
+					   COALESCE(SUM(concession_budget), 0) AS budget
+				FROM web_ai.private_rental_income_property
+				WHERE concession_actual IS NOT NULL
+				  {_conc_rls}
+				GROUP BY asset_name
+				HAVING SUM(concession_actual) <> 0
+				ORDER BY SUM(concession_actual) ASC
+				LIMIT 10
+			''', _conc_params)
+			_conc_rows = cur.fetchall()
+		if _conc_rows:
+			concession_json = json.dumps([
+				{'property': r[0], 'actual': float(r[1]), 'budget': float(r[2])} for r in _conc_rows
+			], default=str)
+	except Exception as _conc_ex:
+		print('Concession query failed:', _conc_ex)
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -7847,6 +7976,9 @@ def _build_exposure_drill_context(request):
 		'total_properties': summary.get('total_properties', len(property_list)),
 		'chart_data': chart_data,
 		'property_snapshot_json': property_snapshot_json,
+		'exposure_trend_json': exposure_trend_json,
+		'ntv_pipeline_json': ntv_pipeline_json,
+		'concession_json': concession_json,
 	}
 
 
@@ -10103,12 +10235,18 @@ def _fetch_service_request_summary(filter_clauses, filter_params, columns, dedup
 		sql_parts.append(f"SUM(CASE WHEN {_quote_ident(status_col)}::text ILIKE '%complete%' THEN 1 ELSE 0 END) AS completed_count")
 	
 	# Average time spent (from avg_time_spent column or days_open)
+	days_open_col = _find_column_by_keywords(columns, ['days', 'open'])
 	if avg_time_spent_col:
 		sql_parts.append(f"AVG(CASE WHEN {_quote_ident(avg_time_spent_col)} IS NOT NULL THEN {_quote_ident(avg_time_spent_col)} ELSE NULL END) AS avg_time")
-	else:
-		days_open_col = _find_column_by_keywords(columns, ['days', 'open'])
-		if days_open_col:
-			sql_parts.append(f"AVG(CASE WHEN {_quote_ident(days_open_col)} IS NOT NULL THEN {_quote_ident(days_open_col)} ELSE NULL END) AS avg_time")
+	elif days_open_col:
+		sql_parts.append(f"AVG(CASE WHEN {_quote_ident(days_open_col)} IS NOT NULL THEN {_quote_ident(days_open_col)} ELSE NULL END) AS avg_time")
+	# Same-day resolution count
+	if days_open_col:
+		sql_parts.append(f"SUM(CASE WHEN {_quote_ident(days_open_col)} = 0 THEN 1 ELSE 0 END) AS same_day_count")
+	# Property count
+	property_col = _find_column_by_keywords(columns, ['property', 'name'])
+	if property_col:
+		sql_parts.append(f"COUNT(DISTINCT {_quote_ident(property_col)}) AS property_count")
 
 	if sql_parts:
 
@@ -10130,8 +10268,11 @@ def _fetch_service_request_summary(filter_clauses, filter_params, columns, dedup
 	completed = data.get('completed_count') or 0
 	
 	summary['total_requests'] = total
+	summary['completed_count'] = completed
 	summary['completed_percentage'] = round((completed / total * 100) if total else 0, 0)
 	summary['avg_time_spent'] = round(data.get('avg_time') or 0, 2)
+	summary['same_day_count'] = data.get('same_day_count') or 0
+	summary['same_day_pct'] = round((summary['same_day_count'] / total * 100) if total else 0, 1)
 	
 	# Calculate mobile percentage using completing_system CONTAINSSTRING logic
 	# DAX formula: CONTAINSSTRING(lower(completing_system), "facilities plus")
@@ -10157,11 +10298,15 @@ def _fetch_service_request_summary(filter_clauses, filter_params, columns, dedup
 				total_unique = mobile_row[0] or 0
 				mobile_unique = mobile_row[1] or 0
 				summary['completed_mobile_percentage'] = round((mobile_unique / total_unique * 100) if total_unique else 0, 0)
+			summary['mobile_count'] = mobile_unique
+			summary['mobile_total'] = total_unique
 		except Exception as exc:
 			print('Service request mobile percentage calculation failed:', exc)
 			summary['completed_mobile_percentage'] = 0
 	else:
 		summary['completed_mobile_percentage'] = 0
+	_prop_count = data.get('property_count') or 0
+	summary['avg_per_property'] = round(total / _prop_count, 1) if _prop_count > 0 else 0
 
 	return summary
 
@@ -10870,6 +11015,63 @@ def _build_service_request_drill_context(request):
 		print('SR property snapshot failed:', _snap_ex)
 	property_snapshot_json = _sr_json.dumps(property_snapshot)
 
+	# --- Backlog trend (current vs prior 30 days) ---
+	_sr_backlog_trend = {'current': 0, 'prior': 0, 'pct_change': 0, 'direction': 'flat'}
+	try:
+		_completed_col = _find_column_by_keywords(columns, ['completed', 'date'])
+		_created_col = _find_column_by_keywords(columns, ['created', 'date'])
+		if _completed_col and _created_col:
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT
+						COUNT(*) FILTER (WHERE {_quote_ident(_created_col)}::date >= CURRENT_DATE - INTERVAL '30 days') AS current_open,
+						COUNT(*) FILTER (WHERE {_quote_ident(_created_col)}::date >= CURRENT_DATE - INTERVAL '60 days'
+							AND {_quote_ident(_created_col)}::date < CURRENT_DATE - INTERVAL '30 days') AS prior_open
+					FROM {SERVICE_REQUEST_DRILL_VIEW}
+					WHERE {_quote_ident(_completed_col)} IS NULL
+				''')
+				_bt = cur.fetchone()
+				_sr_backlog_trend['current'] = int(_bt[0] or 0)
+				_sr_backlog_trend['prior'] = int(_bt[1] or 0)
+				if _bt[1] and _bt[1] > 0:
+					_pct = round((_bt[0] - _bt[1]) / _bt[1] * 100, 1)
+					_sr_backlog_trend['pct_change'] = _pct
+					_sr_backlog_trend['direction'] = 'up' if _pct > 0 else 'down'
+	except Exception as _bt_ex:
+		print('Backlog trend failed:', _bt_ex)
+
+	# --- Move-in alert (requests within 5 days of move-in) ---
+	_sr_move_in_alert = {'total': 0, 'top_categories': [], 'pct_of_total': 0}
+	try:
+		_mi_col = _find_column_by_keywords(columns, ['move', 'in', 'date'])
+		_created_col = _find_column_by_keywords(columns, ['created', 'date'])
+		_category_col = _find_column_by_keywords(columns, ['category'])
+		if _mi_col and _created_col and _category_col:
+			_mi_where = ''
+			_mi_params = []
+			if filter_clauses:
+				_mi_where = ' AND ' + ' AND '.join(filter_clauses)
+				_mi_params = list(filter_params)
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT {_quote_ident(_category_col)}, COUNT(*) AS cnt
+					FROM {SERVICE_REQUEST_DRILL_VIEW}
+					WHERE {_quote_ident(_mi_col)} IS NOT NULL
+					  AND {_quote_ident(_created_col)}::date - {_quote_ident(_mi_col)}::date BETWEEN 0 AND 5
+					  {_mi_where}
+					GROUP BY {_quote_ident(_category_col)}
+					ORDER BY cnt DESC
+					LIMIT 5
+				''', _mi_params)
+				_mi_rows = cur.fetchall()
+				_mi_total = sum(r[1] for r in _mi_rows)
+				_sr_move_in_alert['total'] = _mi_total
+				_sr_move_in_alert['top_categories'] = [{'name': r[0], 'count': r[1]} for r in _mi_rows]
+				_total_reqs = summary.get('total_requests') or 1
+				_sr_move_in_alert['pct_of_total'] = round(_mi_total / _total_reqs * 100, 1)
+	except Exception as _mi_ex:
+		print('Move-in alert failed:', _mi_ex)
+
 	# --- Extended analytics: backlog, aging, volume trend, resolution distribution, repeat units, technician leaderboard ---
 	sr_extended = {
 		'open_count': 0, 'aging_buckets': {'0_3': 0, '3_7': 0, '7_14': 0, '14_plus': 0},
@@ -11035,6 +11237,8 @@ def _build_service_request_drill_context(request):
 		'total_properties': total_properties,
 		'property_snapshot_json': property_snapshot_json,
 		'sr_extended_json': sr_extended_json,
+		'backlog_trend': _sr_backlog_trend,
+		'move_in_alert': _sr_move_in_alert,
 	}
 
 
@@ -11522,6 +11726,9 @@ def _fetch_avg_turn_time_summary(filter_clauses, filter_params, columns, dedup_s
 			f'COALESCE({_quote_ident(rehab_col)}, 0) + '
 			f'COALESCE({_quote_ident(standard_col)}, 0)) as avg_cost'
 		)
+		sql_parts.append(f'SUM(COALESCE({_quote_ident(standard_col)}, 0)) as total_standard')
+		sql_parts.append(f'SUM(COALESCE({_quote_ident(capx_col)}, 0)) as total_capx')
+		sql_parts.append(f'SUM(COALESCE({_quote_ident(rehab_col)}, 0)) as total_rehab')
 
 	if not sql_parts:
 		return summary
@@ -11558,10 +11765,18 @@ def _fetch_avg_turn_time_summary(filter_clauses, filter_params, columns, dedup_s
 	else:
 		summary['apartment_homes'] = data.get('apartment_homes') or 0
 	summary['total_turns'] = total_turns
+	summary['under_7_count'] = under_7_days
 	summary['avg_turn_days'] = round(data.get('avg_turn') or 0, 2)
 	summary['percent_under_7_days'] = round((under_7_days / total_turns * 100) if total_turns > 0 else 0, 2)
 	summary['total_expenses'] = round(data.get('total_exp') or 0, 2)
 	summary['avg_turn_cost'] = round(data.get('avg_cost') or 0, 2)
+	summary['total_standard'] = round(data.get('total_standard') or 0, 0)
+	summary['total_capx'] = round(data.get('total_capx') or 0, 0)
+	summary['total_rehab'] = round(data.get('total_rehab') or 0, 0)
+	summary['num_properties'] = data.get('apartment_homes') or 0
+	_avg_d = float(summary['avg_turn_days'] or 0)
+	summary['cost_per_day'] = round(float(summary['avg_turn_cost'] or 0) / _avg_d, 0) if _avg_d > 0 else 0
+	summary['turns_per_property'] = round(float(total_turns) / float(summary['num_properties'] or 1), 1) if summary['num_properties'] > 0 else 0
 
 	return summary
 
@@ -12269,6 +12484,132 @@ def _build_avg_turn_time_drill_context(request):
 			print('Avg turn time property snapshot failed:', _snap_ex)
 	property_snapshot_json = _att_json.dumps(att_property_snapshot)
 
+	# ── Turn Time Distribution (for histogram chart) ──
+	turn_distribution_json = '{"labels":[],"counts":[],"lost_revenue":[]}'
+	try:
+		_tt_col = _find_column_by_keywords(columns, ['turn', 'time', 'measure'])
+		_mo_col = _find_exact_column(columns, 'Previous Lease Move Out')
+		if _tt_col:
+			_dist_where = ' WHERE ' + ' AND '.join(filter_clauses) if filter_clauses else ''
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT
+						COUNT(*) FILTER (WHERE {_quote_ident(_tt_col)} <= 3) AS d0_3,
+						COUNT(*) FILTER (WHERE {_quote_ident(_tt_col)} BETWEEN 4 AND 7) AS d4_7,
+						COUNT(*) FILTER (WHERE {_quote_ident(_tt_col)} BETWEEN 8 AND 14) AS d8_14,
+						COUNT(*) FILTER (WHERE {_quote_ident(_tt_col)} BETWEEN 15 AND 21) AS d15_21,
+						COUNT(*) FILTER (WHERE {_quote_ident(_tt_col)} > 21) AS d21_plus
+					FROM (SELECT DISTINCT ON ({_quote_ident('OneSiteID-Property-Unit')})
+						  {_quote_ident(_tt_col)}
+						  FROM {AVG_TURN_TIME_DRILL_VIEW}{_dist_where}
+						  ORDER BY {_quote_ident('OneSiteID-Property-Unit')}) sub
+				''', list(filter_params))
+				_d = cur.fetchone()
+			# Get avg market rent for lost revenue estimate
+			with connection.cursor() as cur:
+				cur.execute('''
+					SELECT AVG("Market Rent"::numeric)
+					FROM total_unit_occupancy_drill_through
+					WHERE "Vacant Status" IS NOT NULL AND investor NOT ILIKE '%%livcor%%'
+				''')
+				_avg_rent = float(cur.fetchone()[0] or 1500)
+			buckets = [('0–3d', _d[0], 1.5), ('4–7d', _d[1], 5.5), ('8–14d', _d[2], 11), ('15–21d', _d[3], 18), ('21+d', _d[4], 30)]
+			turn_distribution_json = json.dumps({
+				'labels': [b[0] for b in buckets],
+				'counts': [int(b[1] or 0) for b in buckets],
+				'lost_revenue': [round(int(b[1] or 0) * _avg_rent * b[2] / 30) for b in buckets],
+				'avg_rent': round(_avg_rent),
+			})
+	except Exception as _td_ex:
+		print('Turn distribution query failed:', _td_ex)
+		import traceback; traceback.print_exc()
+
+	# ── Units Currently In Turn (from exposure view) ──
+	units_in_turn_json = '[]'
+	try:
+		with connection.cursor() as cur:
+			cur.execute('''
+				SELECT property_name, unit, "Vacant Status", days_vacant, turn_time,
+					   "Market Rent"::numeric AS mkt_rent
+				FROM total_unit_occupancy_drill_through
+				WHERE "Vacant Status" IS NOT NULL
+				  AND investor NOT ILIKE '%%livcor%%'
+				ORDER BY days_vacant DESC NULLS LAST
+			''')
+			_in_turn = []
+			for r in cur.fetchall():
+				_in_turn.append({
+					'property': r[0] or '--',
+					'unit': r[1] or '--',
+					'status': r[2] or '--',
+					'days_vacant': int(r[3]) if r[3] is not None else None,
+					'turn_time': int(r[4]) if r[4] is not None else None,
+					'market_rent': float(r[5]) if r[5] else 0,
+				})
+			units_in_turn_json = json.dumps(_in_turn, default=str)
+	except Exception as _uit_ex:
+		print('Units in turn query failed:', _uit_ex)
+		import traceback; traceback.print_exc()
+
+	# ── Total Cost of Turn (expenses + lost revenue per month — always 6 months) ──
+	total_cost_of_turn_json = '{"labels":[],"expenses":[],"lost_revenue":[]}'
+	try:
+		_tt_col = _find_column_by_keywords(columns, ['turn', 'time', 'measure'])
+		_mo_col = _find_exact_column(columns, 'Previous Lease Move Out')
+		_std_col = _find_column_by_keywords(columns, ['standard', 'expense'])
+		_cap_col = _find_column_by_keywords(columns, ['capx', 'expense'])
+		_reh_col = _find_column_by_keywords(columns, ['rehab', 'expense'])
+		if _mo_col and _tt_col:
+			_exp_parts = []
+			if _std_col: _exp_parts.append(f"COALESCE({_quote_ident(_std_col)}::numeric, 0)")
+			if _cap_col: _exp_parts.append(f"COALESCE({_quote_ident(_cap_col)}::numeric, 0)")
+			if _reh_col: _exp_parts.append(f"COALESCE({_quote_ident(_reh_col)}::numeric, 0)")
+			_exp_sum = ' + '.join(_exp_parts) if _exp_parts else '0'
+			# Dedup: each unit has multiple line-item rows; expense columns repeat per row
+			# Use MAX() per unit to get the true per-unit cost, then SUM across units
+			_exp_max_parts = []
+			if _std_col: _exp_max_parts.append(f"MAX(COALESCE({_quote_ident(_std_col)}::numeric, 0))")
+			if _cap_col: _exp_max_parts.append(f"MAX(COALESCE({_quote_ident(_cap_col)}::numeric, 0))")
+			if _reh_col: _exp_max_parts.append(f"MAX(COALESCE({_quote_ident(_reh_col)}::numeric, 0))")
+			_exp_max_sum = ' + '.join(_exp_max_parts) if _exp_max_parts else '0'
+			with connection.cursor() as cur:
+				cur.execute(f'''
+					SELECT TO_CHAR(mo, 'Mon-YYYY') AS label,
+						   SUM(unit_exp) AS total_exp,
+						   SUM(unit_lost) AS lost_rev,
+						   COUNT(*) AS turns,
+						   CASE WHEN COUNT(*) > 0 THEN ROUND(SUM(unit_exp)::numeric / COUNT(*)) ELSE 0 END AS avg_cost_per_turn,
+						   ROUND(AVG(unit_turn_days)::numeric, 1) AS avg_turn_days
+					FROM (
+						SELECT DATE_TRUNC('month', {_quote_ident(_mo_col)}) AS mo,
+							   {_quote_ident('OneSiteID-Property-Unit')},
+							   {_exp_max_sum} AS unit_exp,
+							   MAX(COALESCE({_quote_ident(_tt_col)}, 0))::numeric * %s / 30 AS unit_lost,
+							   MAX(COALESCE({_quote_ident(_tt_col)}, 0)) AS unit_turn_days
+						FROM {AVG_TURN_TIME_DRILL_VIEW}
+						WHERE {_quote_ident(_mo_col)} >= CURRENT_DATE - INTERVAL '6 months'
+						  AND {_quote_ident(_mo_col)} <= CURRENT_DATE
+						  AND investor NOT ILIKE '%%livcor%%'
+						GROUP BY DATE_TRUNC('month', {_quote_ident(_mo_col)}),
+								 {_quote_ident('OneSiteID-Property-Unit')}
+					) sub
+					GROUP BY mo
+					ORDER BY mo
+				''', [_avg_rent])
+				_tcot_rows = cur.fetchall()
+			if _tcot_rows:
+				total_cost_of_turn_json = json.dumps({
+					'labels': [r[0] for r in _tcot_rows],
+					'expenses': [round(float(r[1] or 0)) for r in _tcot_rows],
+					'lost_revenue': [round(float(r[2] or 0)) for r in _tcot_rows],
+					'turns': [int(r[3] or 0) for r in _tcot_rows],
+					'avg_cost_per_turn': [round(float(r[4] or 0)) for r in _tcot_rows],
+					'avg_turn_days': [float(r[5] or 0) for r in _tcot_rows],
+				})
+	except Exception as _tcot_ex:
+		print('Total cost of turn query failed:', _tcot_ex)
+		import traceback; traceback.print_exc()
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -12304,6 +12645,9 @@ def _build_avg_turn_time_drill_context(request):
 		'total_properties': total_properties,
 		'portfolio_unit_count': portfolio_unit_count,
 		'property_snapshot_json': property_snapshot_json,
+		'turn_distribution_json': turn_distribution_json,
+		'units_in_turn_json': units_in_turn_json,
+		'total_cost_of_turn_json': total_cost_of_turn_json,
 	}
 
 
@@ -13096,9 +13440,12 @@ def trade_out_drillthrough_view(request):
 		else:
 			where_clauses.append('1=0')
 	
+	# Exclude corrupt rows with unrealistic lease terms (data quality filter)
+	where_clauses.append('COALESCE("Current Lease Term", 0) <= 24')
+
 	where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
 
-	trade_out_chart = {'labels': [], 'values': [], 'iso_dates': []}
+	trade_out_chart = {'labels': [], 'values': [], 'woc_values': [], 'iso_dates': []}
 
 	# Calculate metrics using raw SQL
 	with connection.cursor() as cursor:
@@ -13590,20 +13937,28 @@ def trade_out_drillthrough_view(request):
 		else:
 			chart_where_sql = f' WHERE {date_field} IS NOT NULL'
 		chart_sql = f'''
-			SELECT DATE_TRUNC('day', {date_field})::date AS chart_date,
-				AVG(("Trade Out $")::numeric) AS avg_trade_out
+			SELECT DATE_TRUNC('week', {date_field})::date AS chart_date,
+				AVG(("Trade Out $")::numeric) AS avg_trade_out,
+				AVG(
+					("Current Lease Effective Rent")::numeric
+					+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+					  / NULLIF("Current Lease Term", 0)
+					- ("Previous Lease Effective Rent")::numeric
+				) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS avg_woc
 			FROM web_ai.trade_out_drill_through
-			{chart_where_sql}
+			{chart_where_sql} AND COALESCE("Current Lease Term", 0) <= 24
 			GROUP BY chart_date
 			ORDER BY chart_date
 		'''
 		cursor.execute(chart_sql, chart_params)
-		for chart_date, avg_trade_out in cursor.fetchall():
+		for row in cursor.fetchall():
+			chart_date, avg_trade_out, avg_woc = row[0], row[1], row[2]
 			if not chart_date:
 				continue
 			trade_out_chart['iso_dates'].append(chart_date.isoformat())
-			trade_out_chart['labels'].append(chart_date.strftime('%b %d'))
-			trade_out_chart['values'].append(float(avg_trade_out or 0))
+			trade_out_chart['labels'].append('Wk ' + chart_date.strftime('%b %d'))
+			trade_out_chart['values'].append(round(float(avg_trade_out or 0), 2))
+			trade_out_chart['woc_values'].append(round(float(avg_woc or 0), 2))
 
 		# Build concession trend data — always 12-month lookback (ignores page date filter)
 		concession_chart = {'labels': [], 'avg_values': [], 'total_values': [], 'count_values': []}
@@ -13621,7 +13976,8 @@ def trade_out_drillthrough_view(request):
 		else:
 			conc_where = f' WHERE {date_field} IS NOT NULL AND {date_field} >= CURRENT_DATE - INTERVAL \'12 months\''
 		conc_where += ''' AND "Current lease Concession" IS NOT NULL
-				AND TRIM("Current lease Concession"::text) NOT IN ('', '$0', '$0.00', '0', '0.00')'''
+				AND TRIM("Current lease Concession"::text) NOT IN ('', '$0', '$0.00', '0', '0.00')
+				AND COALESCE("Current Lease Term", 0) <= 24'''
 		conc_sql = f'''
 			SELECT DATE_TRUNC('month', {date_field})::date AS conc_month,
 				AVG(NULLIF(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', ''), '')::numeric) AS avg_concession,

@@ -215,7 +215,7 @@ section.charts-grid .chart-card {
     {% if metrics.yoy.total_requests.curr and metrics.yoy.total_requests.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_requests.curr }} · Prior: {{ metrics.yoy.total_requests.prior }}</div>{% endif %}
   </div>
   {% endif %}
-  <div class="mc-sub">{{ total_properties }} properties · {{ metrics.unit_count|intcomma }} units</div>
+  <div class="mc-sub">{{ total_properties }} properties · {{ metrics.unit_count|intcomma }} units · avg {{ metrics.avg_per_property }}/property</div>
 </article>
 <article class="metric-card" style="border-top-color:{% if metrics.health.completed == 'healthy' %}#22915A{% elif metrics.health.completed == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
@@ -238,7 +238,7 @@ section.charts-grid .chart-card {
     {% if metrics.yoy.completed_percentage.curr and metrics.yoy.completed_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_percentage.curr }} · Prior: {{ metrics.yoy.completed_percentage.prior }}</div>{% endif %}
   </div>
   {% endif %}
-  <div class="mc-sub">{% if metrics.health.completed == 'healthy' %}Healthy{% elif metrics.health.completed == 'watch' %}Watch{% else %}Needs Attention{% endif %} · threshold ≥ 80%</div>
+  <div class="mc-sub">{{ metrics.completed_count|intcomma }} of {{ metrics.total_requests|intcomma }} completed</div>
 </article>
 <article class="metric-card" style="border-top-color:{% if metrics.health.avg_time == 'healthy' %}#22915A{% elif metrics.health.avg_time == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
@@ -261,7 +261,7 @@ section.charts-grid .chart-card {
     {% if metrics.yoy.avg_time_spent.curr and metrics.yoy.avg_time_spent.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_time_spent.curr }} days · Prior: {{ metrics.yoy.avg_time_spent.prior }} days</div>{% endif %}
   </div>
   {% endif %}
-  <div class="mc-sub">{% if metrics.health.avg_time == 'healthy' %}Healthy{% elif metrics.health.avg_time == 'watch' %}Watch{% else %}Above Threshold{% endif %} · target ≤ 3 days</div>
+  <div class="mc-sub">{{ metrics.same_day_pct }}% same-day · target ≤ 3 days</div>
 </article>
 <article class="metric-card" style="border-top-color:{% if metrics.health.mobile == 'healthy' %}#22915A{% elif metrics.health.mobile == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
@@ -284,13 +284,16 @@ section.charts-grid .chart-card {
     {% if metrics.yoy.completed_mobile_percentage.curr and metrics.yoy.completed_mobile_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_mobile_percentage.curr }} · Prior: {{ metrics.yoy.completed_mobile_percentage.prior }}</div>{% endif %}
   </div>
   {% endif %}
-  <div class="mc-sub">{% if metrics.health.mobile == 'healthy' %}Healthy{% elif metrics.health.mobile == 'watch' %}Watch{% else %}Low Adoption{% endif %} · target ≥ 50%</div>
+  <div class="mc-sub">{{ metrics.mobile_count|default:0|intcomma }} of {{ metrics.mobile_total|default:0|intcomma }} on mobile</div>
 </article>
 <article class="metric-card" id="srBacklogCard" style="border-top-color:#D44040;">
   <div class="kpi-card-top">
     <span>Open Backlog</span>
-    <div class="kpi-icon-plain" data-tip="Service requests that have not been completed yet. Aging breakdown shows how long open requests have been waiting.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+    <div class="sr-icon-col">
+      <div class="kpi-icon-plain" data-tip="Service requests that have not been completed yet. Aging breakdown shows how long open requests have been waiting.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+      </div>
+      <div style="height:24px;"></div>
     </div>
   </div>
   <strong id="srOpenCount" style="color:#D44040;">--</strong>
@@ -304,11 +307,38 @@ section.charts-grid .chart-card {
   <div class="empty-state" style="grid-column:1 / -1;">You do not have access to service request data for the selected communities.</div>
 </section>
 {% else %}
+<!-- ── Service Request Summary ── -->
+<div style="background:#FDFCFA;border:1px solid #ECEAE5;border-radius:10px;padding:14px 20px;margin-bottom:16px;">
+  <p style="font-size:13px;font-weight:700;color:#1D1B18;margin:0 0 4px;letter-spacing:.02em;">Service Request Summary</p>
+  <p style="font-size:12.5px;color:#475569;line-height:1.6;margin:0;">
+    <strong>{{ metrics.total_requests|intcomma }}</strong> requests across {{ total_properties }} properties (avg {{ metrics.avg_per_property }}/property).
+    Completion rate is
+    {% if metrics.completed_percentage >= 80 %}<span style="color:#22915A;font-weight:600;">strong at {{ metrics.completed_percentage }}%</span>{% elif metrics.completed_percentage >= 60 %}<span style="color:#D47820;font-weight:600;">moderate at {{ metrics.completed_percentage }}%</span>{% else %}<span style="color:#D44040;font-weight:600;">low at {{ metrics.completed_percentage }}%</span>{% endif %}
+    ({{ metrics.completed_count|intcomma }} completed) with {{ metrics.same_day_pct }}% resolved same-day.
+    Average resolution time is
+    {% if metrics.avg_time_spent <= 2 %}<span style="color:#22915A;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% elif metrics.avg_time_spent <= 5 %}<span style="color:#D47820;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% else %}<span style="color:#D44040;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% endif %}.
+    Open backlog: <strong id="summaryBacklogCount">--</strong> requests{% if backlog_trend.direction == 'up' %}, <span style="color:#D44040;font-weight:600;">↑ {{ backlog_trend.pct_change }}% vs prior 30 days</span> — backlog is growing{% elif backlog_trend.direction == 'down' %}, <span style="color:#22915A;font-weight:600;">↓ {{ backlog_trend.pct_change|floatformat:1 }}% vs prior 30 days</span> — backlog is shrinking{% endif %}.
+    {% if move_in_alert.total > 0 %}<strong>{{ move_in_alert.total }}</strong> requests ({{ move_in_alert.pct_of_total }}%) were filed within 5 days of move-in — top issue: {{ move_in_alert.top_categories.0.name }} ({{ move_in_alert.top_categories.0.count }}).{% endif %}
+  </p>
+</div>
 {{ block.super }}
 {% endif %}
 {% endblock %}
 
 {% block charts_section %}
+{% if move_in_alert.total > 0 %}
+<!-- ── Move-In Alert Banner ── -->
+<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;padding:14px 20px;margin-bottom:16px;display:flex;align-items:center;gap:12px;">
+  <span style="font-size:20px;">🏠</span>
+  <div>
+    <div style="font-size:13px;font-weight:700;color:#9A3412;">{{ move_in_alert.total }} service requests filed within 5 days of move-in ({{ move_in_alert.pct_of_total }}% of total)</div>
+    <div style="font-size:12px;color:#C2410C;margin-top:2px;">
+      Top issues: {% for cat in move_in_alert.top_categories %}{{ cat.name }} ({{ cat.count }}){% if not forloop.last %} · {% endif %}{% endfor %}
+      — may indicate unit-prep quality gaps
+    </div>
+  </div>
+</div>
+{% endif %}
 {% if chart_has_data and not no_property_access %}
 <div class="sr-charts-section">
   <section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
@@ -359,17 +389,14 @@ section.charts-grid .chart-card {
   <div id="srAgingLabels" style="display:flex;margin-top:10px;gap:2px;"></div>
 </div>
 
-<!-- ── Volume Trend + Resolution Distribution (row of 2) ── -->
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
-  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
-    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Request Volume Trend</div>
-    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Daily request creation</div>
-    <div style="height:180px;"><canvas id="srVolumeTrendChart"></canvas></div>
-  </div>
-  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
-    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Resolution Time Distribution</div>
-    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">How fast are requests being resolved?</div>
-    <div style="height:180px;"><canvas id="srResDistChart"></canvas></div>
+<!-- ── Repeat Unit Alert ── -->
+<div id="srRepeatAlert" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:14px 20px;margin-top:20px;display:none;">
+  <div style="display:flex;align-items:center;gap:12px;">
+    <span style="font-size:20px;">🔁</span>
+    <div>
+      <div style="font-size:13px;font-weight:700;color:#991B1B;" id="srRepeatAlertTitle"></div>
+      <div style="font-size:12px;color:#B91C1C;margin-top:2px;" id="srRepeatAlertDetail"></div>
+    </div>
   </div>
 </div>
 
@@ -384,6 +411,19 @@ section.charts-grid .chart-card {
     <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Technician Leaderboard</div>
     <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Top performers by volume resolved (min 5 requests)</div>
     <div id="srTechLbBody" style="max-height:260px;overflow-y:auto;"></div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Request Volume Trend</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Daily request creation</div>
+    <div style="height:180px;"><canvas id="srVolumeTrendChart"></canvas></div>
+  </div>
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;">Resolution Time Distribution</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">How fast are requests being resolved?</div>
+    <div style="height:180px;"><canvas id="srResDistChart"></canvas></div>
   </div>
 </div>
 
@@ -597,13 +637,22 @@ document.addEventListener('DOMContentLoaded', function(){
     var oc = ext.open_count || 0;
     openEl.textContent = oc.toLocaleString();
     openEl.style.color = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
+    var summaryBl = document.getElementById('summaryBacklogCount');
+    if (summaryBl) summaryBl.textContent = oc.toLocaleString();
     var card = document.getElementById('srBacklogCard');
     if (card) card.style.borderTopColor = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
   }
   var ab = ext.aging_buckets || {};
   if (agingSub) {
     var d14 = ab['14_plus'] || 0;
-    agingSub.textContent = (ab['0_3']||0) + ' new · ' + (ab['3_7']||0) + ' (3-7d) · ' + (ab['7_14']||0) + ' (7-14d) · ' + d14 + ' (14d+)';
+    var agingText = (ab['0_3']||0) + ' new · ' + (ab['3_7']||0) + ' (3-7d) · ' + (ab['7_14']||0) + ' (7-14d) · ' + d14 + ' (14d+)';
+    var bt = {{ backlog_trend|safe }};
+    if (bt && bt.direction === 'up') {
+      agingText += ' · ▲ ' + Math.abs(bt.pct_change) + '% vs prior 30d';
+    } else if (bt && bt.direction === 'down') {
+      agingText += ' · ▼ ' + Math.abs(bt.pct_change) + '% vs prior 30d';
+    }
+    agingSub.textContent = agingText;
   }
 
   // Aging strip
@@ -687,6 +736,20 @@ document.addEventListener('DOMContentLoaded', function(){
     });
     html += '</table>';
     repEl.innerHTML = html;
+    // Populate repeat unit alert callout
+    var alertEl = document.getElementById('srRepeatAlert');
+    if (alertEl && ext.repeat_units.length > 0) {
+      var critical = ext.repeat_units.filter(function(r){ return r.count >= 5; });
+      var totalRepeat = ext.repeat_units.length;
+      alertEl.style.display = 'block';
+      var titleEl = document.getElementById('srRepeatAlertTitle');
+      var detailEl = document.getElementById('srRepeatAlertDetail');
+      if (titleEl) titleEl.textContent = totalRepeat + ' units with 3+ service requests — ' + critical.length + ' units have 5+ requests';
+      if (detailEl && ext.repeat_units.length >= 3) {
+        var top3 = ext.repeat_units.slice(0, 3);
+        detailEl.textContent = 'Worst: ' + top3.map(function(r){ return r.property + ' #' + r.unit + ' (' + r.count + ' requests)'; }).join(' · ');
+      }
+    }
   } else if (repEl) {
     repEl.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No units with 3+ requests in this period.</div>';
   }

@@ -7,9 +7,13 @@
 
 {% block extra_drillthrough_styles %}
 <style>
-/* ── 5-column metric grid for Exposure page ── */
+/* ── 7-column metric grid for Exposure page ── */
 .metrics-grid {
-  grid-template-columns: repeat(5, 1fr) !important;
+  grid-template-columns: repeat(7, 1fr) !important;
+  display: grid !important;
+}
+section.metrics-grid {
+  grid-template-columns: repeat(7, 1fr) !important;
 }
 .metric-card { border-left: none !important; }
 .metric-card strong { font-size: 28px !important; }
@@ -218,7 +222,7 @@
 }
 
 /* ── Responsive grid breakpoints ── */
-@media (max-width: 1100px) {
+@media (max-width: 800px) {
   .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
 @media (max-width: 600px) {
@@ -229,6 +233,8 @@
 
 {% block extra_filters %}{% endblock %}
 
+{% block metrics_section %}
+<section class="metrics-grid" style="grid-template-columns:repeat(7,1fr) !important;">
 {% block metric_cards %}
 
   {# ── 1. Current Occupancy ── #}
@@ -335,7 +341,33 @@
     <div class="mc-sub" id="expDomSub">Vacant unleased units</div>
   </article>
 
-{% endblock %}
+  {# ── 6. Lost Revenue (Current Vacancy) ── #}
+  <article class="metric-card" style="border-top:3px solid #D44040;">
+    <div class="exp-icon-col">
+      <div class="mc-icon" style="background:#FEF2F2;color:#D44040;" data-tip="Estimated monthly rent lost from currently vacant units, based on market rent for each unit.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+    </div>
+    <span>Lost Revenue / Mo</span>
+    <strong style="color:#D44040;">${{ metrics.lost_revenue_monthly|floatformat:0|intcomma }}</strong>
+    <div class="mc-sub">{{ metrics.vacant_units_with_rent|default:0|intcomma }} vacant units · ${{ metrics.lost_revenue_annual|floatformat:0|intcomma }}/yr</div>
+  </article>
+
+  {# ── 7. Revenue at Risk (8-Week Exposure) ── #}
+  <article class="metric-card" style="border-top:3px solid #D47820;">
+    <div class="exp-icon-col">
+      <div class="mc-icon mc-amber" data-tip="Monthly rent at risk from occupied units with leases expiring in the next 8 weeks that have not yet renewed.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </div>
+    </div>
+    <span>Revenue at Risk / Mo</span>
+    <strong style="color:#D47820;">${{ metrics.revenue_at_risk_monthly|floatformat:0|intcomma }}</strong>
+    <div class="mc-sub">{{ metrics.expiring_units_8wk|default:0|intcomma }} units expiring in 8 weeks</div>
+  </article>
+
+{% endblock metric_cards %}
+</section>
+{% endblock metrics_section %}
 
 {% block charts_section %}
 {% if chart_data and not no_property_access %}
@@ -378,6 +410,37 @@
   </article>
 </section>
 {% endif %}
+
+<!-- ── Row 2: Exposure Trend · NTV Pipeline · Concession Impact ── -->
+<section class="charts-grid" style="margin-top:20px;">
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:600;color:#1D1B18;">Exposure Trend</div>
+      <div style="font-size:11px;color:#6D6A63;">12-month weekly vacancy rate (%)</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="exposureTrendChart"></canvas>
+    </div>
+  </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:600;color:#1D1B18;">Move-Out Pipeline</div>
+      <div style="font-size:11px;color:#6D6A63;">Upcoming lease expirations by 2-week window</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="ntvPipelineChart"></canvas>
+    </div>
+  </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:600;color:#1D1B18;">Concession Impact</div>
+      <div style="font-size:11px;color:#6D6A63;">Top 10 properties — actual vs budget</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="concessionChart"></canvas>
+    </div>
+  </article>
+</section>
 
 <!-- ── Property Detail Table ── -->
 {% if property_snapshot_json and not no_property_access %}
@@ -520,6 +583,105 @@ document.addEventListener('DOMContentLoaded', function(){
     document.getElementById('vacantChartType').addEventListener('change', function(){
       vacantStatusChartInstance = buildChart('vacantStatusChart', this.value, vacLabels, vacValues, vacColors);
     });
+  }
+
+  /* ── Exposure Trend (line chart) ── */
+  var expTrendEl = document.getElementById('exposureTrendChart');
+  if(expTrendEl){
+    try {
+      var trendData = {{ exposure_trend_json|safe }};
+      if(trendData.labels && trendData.labels.length > 0){
+        new Chart(expTrendEl, {
+          type: 'line',
+          data: {
+            labels: trendData.labels,
+            datasets: [{
+              label: 'Vacancy %',
+              data: trendData.values,
+              borderColor: '#D47820',
+              backgroundColor: 'rgba(212,120,32,0.08)',
+              fill: true, tension: 0.3, pointRadius: 0, pointHoverRadius: 5,
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: {display:false}, tooltip: { callbacks: { label: function(c){ return c.parsed.y.toFixed(1)+'%'; } } } },
+            scales: {
+              x: { grid:{display:false}, ticks:{font:{size:10}, maxTicksLimit:12, maxRotation:0} },
+              y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}, callback:function(v){ return v+'%'; }}, beginAtZero:true }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('Exposure trend chart error:', e); }
+  }
+
+  /* ── NTV / Move-Out Pipeline (bar chart) ── */
+  var ntvEl = document.getElementById('ntvPipelineChart');
+  if(ntvEl){
+    try {
+      var ntvData = {{ ntv_pipeline_json|safe }};
+      if(ntvData.labels && ntvData.labels.length > 0){
+        var ntvTotal = ntvData.values.reduce(function(a,b){ return a+b; }, 0);
+        new Chart(ntvEl, {
+          type: 'bar',
+          data: {
+            labels: ntvData.labels,
+            datasets: [{
+              label: 'Lease Expirations',
+              data: ntvData.values,
+              backgroundColor: ['#F59E0B', '#F97316', '#EF4444', '#B91C1C'],
+              borderRadius: 6, barPercentage: 0.6
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: {display:false},
+              tooltip: { callbacks: { label: function(c){ return c.parsed.y + ' units (' + (ntvTotal > 0 ? (c.parsed.y/ntvTotal*100).toFixed(0) : 0) + '%)'; } } },
+              title: { display:true, text: ntvTotal + ' total in next 8 weeks', font:{size:12,weight:'normal'}, color:'#6D6A63', padding:{bottom:8} }
+            },
+            scales: {
+              x: { grid:{display:false}, ticks:{font:{size:12}} },
+              y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}}, beginAtZero:true }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('NTV pipeline chart error:', e); }
+  }
+
+  /* ── Concession Impact (grouped bar chart) ── */
+  var concEl = document.getElementById('concessionChart');
+  if(concEl){
+    try {
+      var concData = {{ concession_json|safe }};
+      if(concData.length > 0){
+        var concLabels = concData.map(function(d){ return d.property.length > 18 ? d.property.substring(0,16)+'...' : d.property; });
+        new Chart(concEl, {
+          type: 'bar',
+          data: {
+            labels: concLabels,
+            datasets: [
+              { label: 'Actual', data: concData.map(function(d){ return Math.abs(d.actual); }), backgroundColor: '#D44040', borderRadius: 4, barPercentage: 0.7 },
+              { label: 'Budget', data: concData.map(function(d){ return Math.abs(d.budget); }), backgroundColor: '#94a3b8', borderRadius: 4, barPercentage: 0.7 }
+            ]
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { position:'bottom', labels:{usePointStyle:true, padding:12, font:{size:11}} },
+              tooltip: { callbacks: { label: function(c){ return c.dataset.label + ': $' + c.parsed.x.toLocaleString(); } } }
+            },
+            scales: {
+              x: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10}, callback:function(v){ return '$'+v.toLocaleString(); }} },
+              y: { grid:{display:false}, ticks:{font:{size:10}} }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('Concession chart error:', e); }
   }
 
   /* ── Top 5 Highest Exposure chart ── */

@@ -130,6 +130,22 @@ section.charts-grid .chart-card {
 .att-snap-row .prop-val { font-weight:600; color:#1D1B18; white-space:nowrap; }
 {% endblock %}
 
+{% block metrics_section %}
+<!-- ── Turn Summary ── -->
+<div style="background:#FDFCFA;border:1px solid #ECEAE5;border-radius:10px;padding:14px 20px;margin-bottom:16px;">
+  <p style="font-size:13px;font-weight:700;color:#1D1B18;margin:0 0 4px;letter-spacing:.02em;">Turn Summary</p>
+  <p style="font-size:12.5px;color:#475569;line-height:1.6;margin:0;">
+    Completed <strong>{{ metrics.total_turns|floatformat:0|intcomma }}</strong> turns
+    {% if metrics.yoy.total_turns %}({% if metrics.yoy.total_turns.up %}<span style="color:#22915A;font-weight:600;">▲ {{ metrics.yoy.total_turns.pct }}% YoY</span>{% else %}<span style="color:#D44040;font-weight:600;">▼ {{ metrics.yoy.total_turns.pct }}% YoY</span>{% endif %}){% endif %}
+    with an average turn time of
+    {% if metrics.avg_turn_days <= 7 %}<span style="color:#22915A;font-weight:600;">{{ metrics.avg_turn_days|floatformat:1 }} days</span> — fast{% elif metrics.avg_turn_days <= 14 %}<span style="color:#D47820;font-weight:600;">{{ metrics.avg_turn_days|floatformat:1 }} days</span> — moderate{% else %}<span style="color:#D44040;font-weight:600;">{{ metrics.avg_turn_days|floatformat:1 }} days</span> — slow{% endif %}.
+    <strong>{{ metrics.percent_under_7_days|floatformat:0 }}%</strong> of turns completed in ≤7 days{% if metrics.percent_under_7_days >= 50 %} <span style="color:#22915A;font-weight:600;">(on target)</span>{% elif metrics.percent_under_7_days >= 30 %} <span style="color:#D47820;font-weight:600;">(below target)</span>{% else %} <span style="color:#D44040;font-weight:600;">(needs improvement)</span>{% endif %}.
+    Total turn expenses: <strong>${{ metrics.total_expenses|floatformat:0|intcomma }}</strong>
+    at an average of <strong>${{ metrics.avg_turn_cost|floatformat:0|intcomma }}</strong> per turn{% if metrics.yoy.avg_turn_cost %} ({% if metrics.yoy.avg_turn_cost.up %}<span style="color:#D44040;font-weight:600;">▲ {{ metrics.yoy.avg_turn_cost.pct }}% YoY</span>{% else %}<span style="color:#22915A;font-weight:600;">▼ {{ metrics.yoy.avg_turn_cost.pct }}% YoY</span>{% endif %}){% endif %}.
+  </p>
+</div>
+
+<section class="metrics-grid">
 {% block metric_cards %}
 <article class="metric-card" style="--mc-accent:#273B56">
   <div class="kpi-card-top">
@@ -151,8 +167,8 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.total_turns.curr and metrics.yoy.total_turns.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_turns.curr }} · Prior: {{ metrics.yoy.total_turns.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <small>{{ metrics.num_properties }} properties · avg {{ metrics.turns_per_property }} turns/property</small>
 </article>
 
 <article class="metric-card" style="--mc-accent:{% if metrics.avg_turn_days > 14 %}#D44040{% elif metrics.avg_turn_days > 10 %}#D47820{% else %}#22915A{% endif %}">
@@ -175,8 +191,8 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.avg_turn_days.curr and metrics.yoy.avg_turn_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_turn_days.curr }} days · Prior: {{ metrics.yoy.avg_turn_days.prior }} days</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <small>{% if metrics.avg_turn_days <= 7 %}On target · ≤7 day goal{% elif metrics.avg_turn_days <= 14 %}Above target · 7-day goal{% else %}Needs attention · 7-day goal{% endif %}</small>
 </article>
 
 <article class="metric-card" style="--mc-accent:#22915A">
@@ -199,8 +215,8 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.percent_under_7_days.curr and metrics.yoy.percent_under_7_days.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.percent_under_7_days.curr }} · Prior: {{ metrics.yoy.percent_under_7_days.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <small>{{ metrics.under_7_count|intcomma }} of {{ metrics.total_turns|floatformat:0|intcomma }} turns</small>
 </article>
 
 <article class="metric-card" style="--mc-accent:#2E86C1">
@@ -223,8 +239,8 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.total_expenses.curr and metrics.yoy.total_expenses.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_expenses.curr }} · Prior: {{ metrics.yoy.total_expenses.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <small>Std: ${{ metrics.total_standard|floatformat:0|intcomma }} · CapEx: ${{ metrics.total_capx|floatformat:0|intcomma }} · Rehab: ${{ metrics.total_rehab|floatformat:0|intcomma }}</small>
 </article>
 
 <article class="metric-card" style="--mc-accent:#6D28D9">
@@ -247,40 +263,139 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.avg_turn_cost.curr and metrics.yoy.avg_turn_cost.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_turn_cost.curr }} · Prior: {{ metrics.yoy.avg_turn_cost.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <small>${{ metrics.cost_per_day|floatformat:0|intcomma }}/day · {{ metrics.avg_turn_days|floatformat:1 }} avg days</small>
 </article>
-{% endblock %}
+{% endblock metric_cards %}
+</section>
+{% endblock metrics_section %}
 
 {% block charts_section %}
 {% if chart_has_data %}
 <div class="att-charts-section">
-  <section class="charts-grid">
+  <section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
     <article class="chart-card">
       <div class="chart-card-hdr">
         <div>
-          <div class="chart-card-title">Turn Costs</div>
-          <div class="chart-card-sub">Standard · CapEx · Rehab expenses over time</div>
+          <div class="chart-card-title">Turn Volume & Speed</div>
+          <div class="chart-card-sub">Monthly turns completed · avg turn days trend</div>
         </div>
       </div>
       <div class="chart-canvas-wrap">
-        <canvas id="turnCostChart"></canvas>
+        <canvas id="turnVolumeChart"></canvas>
       </div>
     </article>
     <article class="chart-card">
       <div class="chart-card-hdr">
         <div>
-          <div class="chart-card-title">Turns Completed in &le;7 Days</div>
-          <div class="chart-card-sub">% of turns hitting the fast-turn threshold</div>
+          <div class="chart-card-title">Cost of Slow Turns</div>
+          <div class="chart-card-sub">Avg lost rent per turn by duration — how much each slow turn costs you</div>
         </div>
       </div>
       <div class="chart-canvas-wrap">
-        <canvas id="turnCompletionChart"></canvas>
+        <canvas id="turnDistChart"></canvas>
+      </div>
+      <div style="margin-top:12px;padding:14px 16px;background:#F8FAFC;border-radius:10px;border:1px solid #ECEAE5;">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+          <span style="font-size:12px;font-weight:600;color:#6D6A63;white-space:nowrap;">What if we reduced turn time by</span>
+          <input type="range" id="turnSavingsSlider" min="0" max="10" value="3" step="1" style="flex:1;accent-color:#273B56;cursor:pointer;">
+          <span id="turnSavingsDays" style="font-size:14px;font-weight:700;color:#273B56;min-width:40px;text-align:center;">3 days</span>
+        </div>
+        <div id="turnSavingsResult" style="font-size:14px;font-weight:700;color:#22915A;"></div>
+      </div>
+    </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div>
+          <div class="chart-card-title">True Cost of Turn</div>
+          <div class="chart-card-sub">Trailing 6 months — what you paid vs what vacancy cost you</div>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="trueCostChart"></canvas>
       </div>
     </article>
   </section>
 </div>
 {% endif %}
+
+<!-- ── Units In Turn Alert ── -->
+<div id="turnAlertBanner" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:14px 20px;margin-top:20px;display:none;">
+  <div style="display:flex;align-items:center;gap:12px;">
+    <span style="font-size:20px;">⚠️</span>
+    <div>
+      <div style="font-size:13px;font-weight:700;color:#991B1B;" id="turnAlertTitle"></div>
+      <div style="font-size:12px;color:#B91C1C;margin-top:2px;" id="turnAlertDetail"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Units In Turn Tracker ── -->
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Units In Turn</div>
+      <div style="font-size:12px;color:#94a3b8;">Currently vacant units — sorted by days vacant</div>
+    </div>
+    <div id="turnStatusPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <div style="display:flex;gap:8px;margin-bottom:12px;">
+    <input type="text" id="turnTrackerSearch" placeholder="Search property or unit..." style="flex:1;padding:7px 12px;border:1px solid #ECEAE5;border-radius:8px;font-size:13px;outline:none;font-family:inherit;">
+    <select id="turnTrackerFilter" style="padding:7px 10px;border:1px solid #ECEAE5;border-radius:8px;font-size:12px;cursor:pointer;background:#FDFCFA;font-family:inherit;">
+      <option value="all">All Statuses</option>
+      <option value="Not Ready">Not Ready</option>
+      <option value="Ready">Ready</option>
+      <option value="On Notice">On Notice</option>
+    </select>
+  </div>
+  <table id="turnTrackerTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortTurnTracker('property')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortTurnTracker('unit')">Unit ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortTurnTracker('status')">Status ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortTurnTracker('days')">Days Vacant ▼</th>
+        <th style="text-align:right;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortTurnTracker('rent')">Market Rent ▼</th>
+        <th style="text-align:right;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Est. Lost Rent</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="turnTrackerBody"></tbody>
+  </table>
+  <div id="turnTrackerSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleTurnTrackerExpand()" id="turnTrackerExpandBtn" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;">See all</button>
+  </div>
+  <div id="turnTrackerSummary" style="margin-top:12px;padding:12px 16px;background:#FEF2F2;border-radius:8px;font-size:13px;color:#D44040;font-weight:600;display:none;"></div>
+</div>
+
+<!-- ── Property Detail Table ── -->
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="font-size:12px;color:#94a3b8;">Turn performance + cost per property</div>
+    </div>
+    <div id="attPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="attPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('turns')">Turns ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('avg_days')">Avg Days ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('pct7')">≤7d % ▼</th>
+        <th style="text-align:right;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('avg_cost')">Avg Cost ▼</th>
+        <th style="text-align:right;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('cost_day')">Cost/Day ▼</th>
+        <th style="text-align:right;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortAttPropTable('lost_rev')">Est. Lost Rev ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="attPropTableBody"></tbody>
+  </table>
+  <div id="attPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleAttPropExpand()" id="attPropExpandBtn" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;">See all</button>
+  </div>
+</div>
 {% endblock %}
 
 {% block criteria_date_filters %}
@@ -300,245 +415,37 @@ section.charts-grid .chart-card {
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function(){
-  var rawPayload = '{{ chart_data|escapejs }}';
-  var payload = {};
-  try {
-    payload = JSON.parse(rawPayload);
-  } catch (e) {
-    payload = {};
-  }
-
-  function formatCurrency(value){
-    var v = Number(value) || 0;
-    var abs = Math.abs(v);
-    if(abs >= 1000000){
-      return (v / 1000000).toFixed(1) + 'M';
-    }
-    if(abs >= 1000){
-      return Math.round(v / 1000) + 'K';
-    }
-    return v.toLocaleString();
-  }
-
-  var costCtx = document.getElementById('turnCostChart');
-  var costData = payload.turn_costs || {};
-  if(costCtx && Array.isArray(costData.labels) && costData.labels.length){
-    var costSinglePoint = costData.labels.length === 1;
-    var costSingleLabel = costSinglePoint ? (costData.labels[0] || '') : '';
-    var baseStyles = {
-      'Total Turns': {color: '#06b6d4', background: 'rgba(6,182,212,0.18)', axis: 'yCount'},
-      'Standard Expense': {color: '#facc15', background: 'rgba(250,204,21,0.22)', axis: 'yCurrency'},
-      'CapEx Expense': {color: '#f97316', background: 'rgba(249,115,22,0.20)', axis: 'yCurrency'},
-      'Rehab Expense': {color: '#a855f7', background: 'rgba(168,85,247,0.20)', axis: 'yCurrency'}
-    };
-    var fallback = {
-      count: {color: '#06b6d4', background: 'rgba(6,182,212,0.18)', axis: 'yCount'},
-      currency: {color: '#0ea5e9', background: 'rgba(14,165,233,0.18)', axis: 'yCurrency'}
-    };
-
-    var datasets = (costData.datasets || []).map(function(ds){
-      var style = baseStyles[ds.label] || fallback[ds.series_type] || fallback.currency;
-      var config = {
-        label: ds.label,
-        data: Array.isArray(ds.data) ? ds.data : [],
-        borderColor: style.color,
-        backgroundColor: style.background,
-        tension: 0.35,
-        fill: false,
-        pointRadius: 4,
-        pointBackgroundColor: style.color,
-        pointBorderColor: '#ffffff',
-        pointBorderWidth: 2,
-        yAxisID: style.axis
-      };
-      if(costSinglePoint){
-        var val = 0;
-        if(Array.isArray(ds.data) && ds.data.length){
-          val = Number(ds.data[0]) || 0;
-        }
-        config.data = [{x: 0, y: val}];
-        config.showLine = false;
-        config.pointRadius = 6;
-        config.pointHoverRadius = 7;
-        config.tension = 0;
-        config.parsing = false;
-      }
-      return config;
-    });
-
-    var costOptions = {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        yCurrency: {
-          type: 'linear',
-          position: 'left',
-          beginAtZero: true,
-          ticks: {
-            callback: function(value){
-              return '$' + formatCurrency(value);
-            }
-          }
-        },
-        yCount: {
-          type: 'linear',
-          position: 'right',
-          beginAtZero: true,
-          grid: {
-            drawOnChartArea: false
-          },
-          ticks: {
-            callback: function(value){
-              var v = Number(value) || 0;
-              return v.toLocaleString();
-            }
-          }
-        }
+  /* ── Chart 1: Turn Volume & Speed ── */
+  var volEl = document.getElementById('turnVolumeChart');
+  var tcot = {{ total_cost_of_turn_json|safe }};
+  if(volEl && tcot.labels && tcot.labels.length){
+    new Chart(volEl, {
+      type:'bar',
+      data:{
+        labels: tcot.labels,
+        datasets:[
+          { label:'Turns', data:tcot.turns, backgroundColor:'#273B56', borderRadius:6, barPercentage:0.5, yAxisID:'y', order:2 },
+          { label:'Avg Turn Days', data:tcot.avg_turn_days, type:'line', borderColor:'#D47820', backgroundColor:'rgba(212,120,32,0.08)', pointBackgroundColor:'#D47820', pointRadius:5, pointBorderColor:'#fff', pointBorderWidth:2, borderWidth:2.5, tension:0.3, fill:false, yAxisID:'y1', order:1 }
+        ]
       },
-      interaction: {
-        mode: 'index',
-        intersect: false
-      },
-      plugins: {
-        legend: {
-          display: true,
-          position: 'bottom'
+      options:{
+        responsive:true, maintainAspectRatio:false,
+        plugins:{
+          legend:{ position:'bottom', labels:{usePointStyle:true, padding:12, font:{size:11}} },
+          tooltip:{ callbacks:{ label:function(c){
+            if(c.dataset.yAxisID==='y1') return c.parsed.y.toFixed(1)+' avg days';
+            return c.parsed.y+' turns';
+          }}}
         },
-        tooltip: {
-          callbacks: {
-            label: function(context){
-              var label = context.dataset.label || '';
-              var val = Number(context.parsed.y || 0);
-              if(context.dataset.yAxisID === 'yCurrency'){
-                return label + ': $' + val.toLocaleString();
-              }
-              return label + ': ' + val.toLocaleString();
-            }
-          }
+        scales:{
+          x:{ grid:{display:false}, ticks:{font:{size:11},maxRotation:0} },
+          y:{ position:'left', grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10}}, title:{display:true,text:'Turns',font:{size:10,weight:'normal'},color:'#94a3b8'} },
+          y1:{ position:'right', grid:{display:false}, ticks:{font:{size:10},callback:function(v){return v+'d';}}, title:{display:true,text:'Avg Days',font:{size:10,weight:'normal'},color:'#94a3b8'} }
         }
       }
-    };
-
-    if(costSinglePoint){
-      costOptions.scales.x = {
-        type: 'linear',
-        min: -0.5,
-        max: 0.5,
-        grid: {
-          display: false
-        },
-        ticks: {
-          callback: function(value){
-            return value === 0 ? costSingleLabel : '';
-          }
-        }
-      };
-      costOptions.plugins.tooltip.intersect = true;
-      costOptions.plugins.tooltip.callbacks.title = function(){
-        return costSingleLabel;
-      };
-    }
-
-    new Chart(costCtx, {
-      type: 'line',
-      data: {
-        labels: costSinglePoint ? [] : costData.labels,
-        datasets: datasets
-      },
-      options: costOptions
     });
   }
-
-  var completionCtx = document.getElementById('turnCompletionChart');
-  var completionData = payload.completion || {};
-  if(completionCtx && Array.isArray(completionData.labels) && completionData.labels.length){
-    var completionSinglePoint = completionData.labels.length === 1;
-    var completionSingleLabel = completionSinglePoint ? (completionData.labels[0] || '') : '';
-    var completionDataset = {
-      label: '% of Turns <=7 Days',
-      data: Array.isArray(completionData.percentages) ? completionData.percentages : [],
-      borderColor: '#14b8a6',
-      backgroundColor: 'rgba(20,184,166,0.20)',
-      tension: 0.35,
-      fill: false,
-      pointRadius: 4,
-      pointBackgroundColor: '#14b8a6',
-      pointBorderColor: '#ffffff',
-      pointBorderWidth: 2
-    };
-
-    if(completionSinglePoint){
-      var pctVal = 0;
-      if(Array.isArray(completionData.percentages) && completionData.percentages.length){
-        pctVal = Number(completionData.percentages[0]) || 0;
-      }
-      completionDataset.data = [{x: 0, y: pctVal}];
-      completionDataset.showLine = false;
-      completionDataset.pointRadius = 6;
-      completionDataset.pointHoverRadius = 7;
-      completionDataset.tension = 0;
-      completionDataset.parsing = false;
-    }
-
-    var completionOptions = {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: {
-          beginAtZero: true,
-          suggestedMax: 100,
-          ticks: {
-            callback: function(value){
-              var v = Number(value) || 0;
-              return v + '%';
-            }
-          }
-        }
-      },
-      plugins: {
-        legend: {
-          display: false
-        },
-        tooltip: {
-          callbacks: {
-            label: function(context){
-              var val = Number(context.parsed.y || 0);
-              return val.toFixed(2) + '%';
-            }
-          }
-        }
-      }
-    };
-
-    if(completionSinglePoint){
-      completionOptions.scales.x = {
-        type: 'linear',
-        min: -0.5,
-        max: 0.5,
-        grid: {
-          display: false
-        },
-        ticks: {
-          callback: function(value){
-            return value === 0 ? completionSingleLabel : '';
-          }
-        }
-      };
-      completionOptions.plugins.tooltip.intersect = true;
-      completionOptions.plugins.tooltip.callbacks.title = function(){
-        return completionSingleLabel;
-      };
-    }
-
-    new Chart(completionCtx, {
-      type: 'line',
-      data: {
-        labels: completionSinglePoint ? [] : completionData.labels,
-        datasets: [completionDataset]
-      },
-      options: completionOptions
-    });
-  }
+  /* Old Turn Costs + Completion charts removed — replaced by consolidated 3-chart layout */
 });
 </script>
 {% endif %}
@@ -650,6 +557,301 @@ document.addEventListener('DOMContentLoaded', function(){
     _sortMode = mode;
     _render();
   };
+})();
+</script>
+
+<!-- ── Turn Distribution + True Cost Charts ── -->
+<script>
+(function(){
+  if(typeof Chart === 'undefined') return;
+
+  /* ── Cost of Slow Turns (avg lost rent per turn by bucket) ── */
+  var distEl = document.getElementById('turnDistChart');
+  if(distEl){
+    try {
+      var dist = {{ turn_distribution_json|safe }};
+      if(dist.labels && dist.labels.length){
+        var barColors = ['#22915A','#34d399','#D47820','#D44040','#B91C1C'];
+        var avgPerTurn = dist.labels.map(function(l,i){
+          return dist.counts[i] > 0 ? Math.round(dist.lost_revenue[i] / dist.counts[i]) : 0;
+        });
+        new Chart(distEl, {
+          type:'bar',
+          data:{
+            labels: dist.labels,
+            datasets:[
+              { label:'Avg Lost Rent / Turn', data:avgPerTurn, backgroundColor:barColors, borderRadius:6, barPercentage:0.55 }
+            ]
+          },
+          options:{
+            responsive:true, maintainAspectRatio:false,
+            plugins:{
+              legend:{ display:false },
+              tooltip:{ callbacks:{
+                label:function(c){
+                  var idx = c.dataIndex;
+                  return ['$' + c.parsed.y.toLocaleString() + ' avg lost rent per turn', dist.counts[idx].toLocaleString() + ' turns in this bucket', '$' + dist.lost_revenue[idx].toLocaleString() + ' total lost revenue'];
+                }
+              }}
+            },
+            scales:{
+              x:{ grid:{display:false}, ticks:{font:{size:12,weight:'600'}} },
+              y:{ grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}, callback:function(v){ return '$'+v.toLocaleString(); }}, beginAtZero:true }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('Turn dist chart error:', e); }
+  }
+
+  /* ── What-If Slider ── */
+  var slider = document.getElementById('turnSavingsSlider');
+  var daysLabel = document.getElementById('turnSavingsDays');
+  var resultEl = document.getElementById('turnSavingsResult');
+  if(slider && resultEl){
+    try {
+      var dist = {{ turn_distribution_json|safe }};
+      var totalTurns = dist.counts.reduce(function(a,b){return a+b;},0);
+      var avgRentSlider = dist.avg_rent || 1500;
+      // Annualize: total_turns is for the filtered period. Use metrics for the period length.
+      var metricsTotal = {{ metrics.total_turns|default:0 }};
+      // Estimate annual turns based on ~12 months of data
+      var annualTurns = metricsTotal > 0 ? Math.round(metricsTotal * 12) : totalTurns * 12;
+      function updateSavings(){
+        var days = parseInt(slider.value);
+        daysLabel.textContent = days + (days===1?' day':' days');
+        // Simple: each turn saves X days × daily rent
+        var dailyRent = avgRentSlider / 30;
+        var annualSavings = Math.round(annualTurns * days * dailyRent);
+        var monthlySavings = Math.round(annualSavings / 12);
+        if(days === 0){
+          resultEl.innerHTML = '<span style="color:#94a3b8;">Move the slider to see potential savings</span>';
+        } else {
+          resultEl.innerHTML = '↑ <strong>$' + monthlySavings.toLocaleString() + '/mo</strong> · <strong>$' + annualSavings.toLocaleString() + '/yr</strong> in recovered revenue (~' + annualTurns.toLocaleString() + ' turns/yr × ' + days + 'd × $' + Math.round(dailyRent).toLocaleString() + '/day)';
+        }
+      }
+      slider.addEventListener('input', updateSavings);
+      updateSavings();
+    } catch(e){}
+  }
+
+  /* ── True Cost of Turn (bars + avg cost/turn trend line) ── */
+  var tcotEl = document.getElementById('trueCostChart');
+  if(tcotEl){
+    try {
+      var tcot = {{ total_cost_of_turn_json|safe }};
+      if(tcot.labels && tcot.labels.length){
+        new Chart(tcotEl, {
+          type:'bar',
+          data:{
+            labels: tcot.labels,
+            datasets:[
+              { label:'Direct Expenses', data:tcot.expenses, backgroundColor:'#2E86C1', borderRadius:4, barPercentage:0.7, categoryPercentage:0.65, yAxisID:'y', order:2 },
+              { label:'Est. Lost Rent', data:tcot.lost_revenue, backgroundColor:'#D44040', borderRadius:4, barPercentage:0.7, categoryPercentage:0.65, yAxisID:'y', order:3 },
+              { label:'Avg Cost / Turn', data:tcot.avg_cost_per_turn, type:'line', borderColor:'#6D28D9', backgroundColor:'rgba(109,40,217,0.08)', pointBackgroundColor:'#6D28D9', pointRadius:5, pointBorderColor:'#fff', pointBorderWidth:2, borderWidth:2, tension:0.3, fill:false, yAxisID:'y1', order:1 }
+            ]
+          },
+          options:{
+            responsive:true, maintainAspectRatio:false,
+            plugins:{
+              legend:{ position:'bottom', labels:{usePointStyle:true, padding:12, font:{size:11}} },
+              tooltip:{
+                callbacks:{
+                  label:function(c){
+                    if(c.dataset.yAxisID==='y1') return c.dataset.label+': $'+c.parsed.y.toLocaleString()+'/turn';
+                    return c.dataset.label+': $'+c.parsed.y.toLocaleString();
+                  },
+                  afterBody:function(items){
+                    if(items.length && items[0].dataIndex !== undefined){
+                      var idx = items[0].dataIndex;
+                      return [tcot.turns[idx]+' turns this month'];
+                    }
+                  }
+                }
+              }
+            },
+            scales:{
+              x:{ grid:{display:false}, ticks:{font:{size:11},maxRotation:0} },
+              y:{ position:'left', grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10},callback:function(v){return '$'+(v>=1000000?(v/1000000).toFixed(1)+'M':v>=1000?(v/1000).toFixed(0)+'K':v);}}, title:{display:true,text:'Total Cost',font:{size:10,weight:'normal'},color:'#94a3b8'} },
+              y1:{ position:'right', grid:{display:false}, ticks:{font:{size:10},callback:function(v){return '$'+v.toLocaleString();}}, title:{display:true,text:'Avg Cost / Turn',font:{size:10,weight:'normal'},color:'#94a3b8'} }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('True cost chart error:', e); }
+  }
+})();
+</script>
+
+<!-- ── Units In Turn Tracker + Property Detail Table JS ── -->
+<script>
+(function(){
+  var turnData = {{ units_in_turn_json|safe }};
+  var LIMIT = 15;
+  var expanded = false;
+  var sortCol = 'days', sortAsc = false;
+  var filterStatus = 'all', searchTerm = '';
+  var riskColors = {overdue:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {overdue:'Overdue', watch:'Watch', ok:'On Track'};
+
+  turnData.forEach(function(u){
+    u.lost_rent = u.days_vacant !== null ? Math.round(u.market_rent * u.days_vacant / 30) : 0;
+    u.risk = u.days_vacant > 21 ? 'overdue' : u.days_vacant > 14 ? 'watch' : 'ok';
+  });
+
+  // Status pills
+  var statusCounts = {overdue:0, watch:0, ok:0};
+  turnData.forEach(function(u){ statusCounts[u.risk]++; });
+  var pillsEl = document.getElementById('turnStatusPills');
+  if(pillsEl){
+    pillsEl.innerHTML =
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D44040;color:#D44040;">Overdue ('+statusCounts.overdue+')</span>' +
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D47820;color:#D47820;">Watch ('+statusCounts.watch+')</span>' +
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #22915A;color:#22915A;">On Track ('+statusCounts.ok+')</span>';
+  }
+
+  // Summary banner (inside table)
+  var totalLost = turnData.reduce(function(s,u){ return s + u.lost_rent; }, 0);
+  var summaryEl = document.getElementById('turnTrackerSummary');
+  if(summaryEl && totalLost > 0){
+    summaryEl.style.display = 'block';
+    summaryEl.innerHTML = '⚠ ' + turnData.length + ' vacant units · Est. $' + totalLost.toLocaleString() + ' in lost rent · ' + statusCounts.overdue + ' overdue (21+ days)';
+  }
+
+  // Alert callout (above the table)
+  var alertBanner = document.getElementById('turnAlertBanner');
+  if(alertBanner && statusCounts.overdue > 0){
+    alertBanner.style.display = 'block';
+    var overdueUnits = turnData.filter(function(u){ return u.risk === 'overdue'; });
+    var overdueLost = overdueUnits.reduce(function(s,u){ return s + u.lost_rent; }, 0);
+    var top3 = overdueUnits.slice(0, 3);
+    var titleEl = document.getElementById('turnAlertTitle');
+    var detailEl = document.getElementById('turnAlertDetail');
+    if(titleEl) titleEl.textContent = statusCounts.overdue + ' units vacant 21+ days — $' + overdueLost.toLocaleString() + ' in estimated lost rent';
+    if(detailEl) detailEl.textContent = 'Longest: ' + top3.map(function(u){ return u.property + ' #' + u.unit + ' (' + u.days_vacant + 'd · $' + u.lost_rent.toLocaleString() + ' lost)'; }).join(' · ');
+  }
+
+  function renderTurnTracker(){
+    var filtered = turnData.filter(function(u){
+      if(filterStatus !== 'all' && u.status !== filterStatus) return false;
+      if(searchTerm && (u.property+' '+u.unit).toLowerCase().indexOf(searchTerm.toLowerCase()) === -1) return false;
+      return true;
+    });
+    filtered.sort(function(a,b){
+      var va, vb;
+      if(sortCol==='property'){ va=(a.property||'').toLowerCase(); vb=(b.property||'').toLowerCase(); return sortAsc?va.localeCompare(vb):vb.localeCompare(va); }
+      if(sortCol==='unit'){ va=(a.unit||'').toLowerCase(); vb=(b.unit||'').toLowerCase(); return sortAsc?va.localeCompare(vb):vb.localeCompare(va); }
+      if(sortCol==='status'){ va=(a.status||''); vb=(b.status||''); return sortAsc?va.localeCompare(vb):vb.localeCompare(va); }
+      if(sortCol==='days'){ va=a.days_vacant||0; vb=b.days_vacant||0; }
+      else if(sortCol==='rent'){ va=a.market_rent; vb=b.market_rent; }
+      else { va=a[sortCol]||0; vb=b[sortCol]||0; }
+      return sortAsc?(va-vb):(vb-va);
+    });
+    var show = expanded ? filtered : filtered.slice(0,LIMIT);
+    var html = '';
+    show.forEach(function(u){
+      var dot = riskColors[u.risk];
+      var dayClr = u.days_vacant > 21 ? '#D44040' : u.days_vacant > 14 ? '#D47820' : '#22915A';
+      var statusClr = u.status==='Not Ready'?'#D44040':u.status==='Ready'?'#22915A':'#D47820';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;">'+u.property+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:500;">'+u.unit+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;background:'+statusClr+'15;color:'+statusClr+';">'+u.status+'</span></td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+dayClr+';">'+(u.days_vacant!==null?u.days_vacant+'d':'--')+'</td>'
+        + '<td style="text-align:right;padding:10px 12px;">$'+u.market_rent.toLocaleString()+'</td>'
+        + '<td style="text-align:right;padding:10px 12px;font-weight:600;color:#D44040;">$'+u.lost_rent.toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[u.risk]+'</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('turnTrackerBody').innerHTML = html || '<tr><td colspan="7" style="text-align:center;padding:24px;color:#94a3b8;">No units match your filters</td></tr>';
+    var seeAll = document.getElementById('turnTrackerSeeAll');
+    if(seeAll) seeAll.style.display = filtered.length > LIMIT ? 'block' : 'none';
+    if(!expanded && seeAll) document.getElementById('turnTrackerExpandBtn').textContent = 'See all ' + filtered.length + ' units';
+  }
+
+  window.sortTurnTracker = function(col){
+    if(sortCol===col) sortAsc=!sortAsc; else { sortCol=col; sortAsc=false; }
+    renderTurnTracker();
+  };
+  window.toggleTurnTrackerExpand = function(){
+    expanded = !expanded;
+    document.getElementById('turnTrackerExpandBtn').textContent = expanded ? 'Show less' : 'See all';
+    renderTurnTracker();
+  };
+  document.getElementById('turnTrackerSearch').addEventListener('input', function(){ searchTerm=this.value; renderTurnTracker(); });
+  document.getElementById('turnTrackerFilter').addEventListener('change', function(){ filterStatus=this.value; renderTurnTracker(); });
+  renderTurnTracker();
+
+  /* ── Property Detail Table ── */
+  var snapData = [];
+  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  var avgRent = {{ turn_distribution_json|safe }}.avg_rent || 1500;
+  var PLIMIT = 10, pExpanded = false, pSortCol = 'avg_days', pSortAsc = false;
+
+  snapData.forEach(function(p){
+    p.cost_per_day = p.avg_turn_days > 0 ? Math.round(p.avg_turn_cost / p.avg_turn_days) : 0;
+    p.est_lost_rev = Math.round(p.total_turns * p.avg_turn_days * avgRent / 30);
+    p.risk = (p.avg_turn_days > 14 || p.pct_under_7 < 30) ? 'high' : (p.avg_turn_days > 10 || p.pct_under_7 < 50) ? 'watch' : 'ok';
+  });
+
+  var pRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var pRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+  var pRiskCounts = {high:0, watch:0, ok:0};
+  snapData.forEach(function(p){ pRiskCounts[p.risk]++; });
+  var pPillsEl = document.getElementById('attPropRiskPills');
+  if(pPillsEl){
+    pPillsEl.innerHTML =
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D44040;color:#D44040;">High Risk ('+pRiskCounts.high+')</span>' +
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D47820;color:#D47820;">Watch ('+pRiskCounts.watch+')</span>' +
+      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #22915A;color:#22915A;">On Track ('+pRiskCounts.ok+')</span>';
+  }
+
+  function renderPropTable(){
+    var data = snapData.slice().sort(function(a,b){
+      var va, vb;
+      if(pSortCol==='name'){ va=(a.name||'').toLowerCase(); vb=(b.name||'').toLowerCase(); return pSortAsc?va.localeCompare(vb):vb.localeCompare(va); }
+      if(pSortCol==='turns') { va=a.total_turns; vb=b.total_turns; }
+      else if(pSortCol==='avg_days') { va=a.avg_turn_days; vb=b.avg_turn_days; }
+      else if(pSortCol==='pct7') { va=a.pct_under_7; vb=b.pct_under_7; }
+      else if(pSortCol==='avg_cost') { va=a.avg_turn_cost; vb=b.avg_turn_cost; }
+      else if(pSortCol==='cost_day') { va=a.cost_per_day; vb=b.cost_per_day; }
+      else if(pSortCol==='lost_rev') { va=a.est_lost_rev; vb=b.est_lost_rev; }
+      else { va=a[pSortCol]||0; vb=b[pSortCol]||0; }
+      return pSortAsc?(va-vb):(vb-va);
+    });
+    var show = pExpanded ? data : data.slice(0,PLIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dot = pRiskColors[p.risk];
+      var dayClr = p.avg_turn_days <= 7 ? '#22915A' : p.avg_turn_days <= 14 ? '#D47820' : '#D44040';
+      var pctClr = p.pct_under_7 >= 50 ? '#22915A' : p.pct_under_7 >= 30 ? '#D47820' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p.total_turns+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+dayClr+';">'+p.avg_turn_days.toFixed(1)+'d</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+pctClr+';">'+p.pct_under_7.toFixed(0)+'%</td>'
+        + '<td style="text-align:right;padding:10px 12px;">$'+p.avg_turn_cost.toLocaleString()+'</td>'
+        + '<td style="text-align:right;padding:10px 12px;font-weight:600;">$'+p.cost_per_day.toLocaleString()+'/d</td>'
+        + '<td style="text-align:right;padding:10px 12px;font-weight:600;color:#D44040;">$'+p.est_lost_rev.toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+pRiskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('attPropTableBody').innerHTML = html;
+    var seeAll = document.getElementById('attPropSeeAll');
+    if(seeAll) seeAll.style.display = data.length > PLIMIT ? 'block' : 'none';
+    if(!pExpanded && seeAll) document.getElementById('attPropExpandBtn').textContent = 'See all ' + data.length + ' properties';
+  }
+
+  window.sortAttPropTable = function(col){
+    if(pSortCol===col) pSortAsc=!pSortAsc; else { pSortCol=col; pSortAsc=false; }
+    renderPropTable();
+  };
+  window.toggleAttPropExpand = function(){
+    pExpanded = !pExpanded;
+    document.getElementById('attPropExpandBtn').textContent = pExpanded ? 'Show less' : 'See all';
+    renderPropTable();
+  };
+  renderPropTable();
 })();
 </script>
 {% endblock %}
