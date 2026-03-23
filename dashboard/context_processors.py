@@ -134,4 +134,5 @@ def sso_profile_context(request):
 	return {
 		'sso_group_names': sso_group_names,
 		'sso_profile': sso_profile,
+		'IDLE_SESSION_TIMEOUT': getattr(settings, 'IDLE_SESSION_TIMEOUT', 1800),
 	}

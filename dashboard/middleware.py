@@ -128,6 +128,62 @@ def _is_path_allowed(path: str, group_slugs: set) -> bool:
     return False
 
 
+class IdleTimeoutMiddleware:
+    """
+    Expire authenticated sessions after IDLE_SESSION_TIMEOUT seconds of inactivity.
+    - Server-side safety net (JS handles the UX warning + redirect).
+    - Exempt paths: auth flows, static files, admin.
+    - AJAX / JSON requests receive a 401 JSON response on expiry.
+    - Normal requests are redirected to /auth/login/.
+    """
+
+    _EXEMPT_PREFIXES = ('/static/', '/staticfiles/', '/auth/', '/login/', '/logout/', '/admin/')
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated and not self._is_exempt(request.path):
+            from django.conf import settings
+            timeout = getattr(settings, 'IDLE_SESSION_TIMEOUT', 1800)
+            now_ts = time.time()
+            last_activity = request.session.get('last_activity')
+
+            if last_activity is None:
+                # First authenticated request — initialise the timer
+                request.session['last_activity'] = now_ts
+            elif (now_ts - last_activity) > timeout:
+                # Session idle-expired
+                accept = request.META.get('HTTP_ACCEPT', '')
+                is_ajax = (
+                    request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+                    or 'application/json' in accept
+                )
+                if is_ajax:
+                    # Don't call logout() for background API/AJAX requests —
+                    # parallel AJAX calls can race with the page request and
+                    # log the user out before last_activity is saved to the DB.
+                    # Return 401 so JS can handle the redirect gracefully.
+                    from django.http import JsonResponse
+                    return JsonResponse({'error': 'session_expired'}, status=401)
+                # Page navigation: fully log out and redirect
+                from django.contrib.auth import logout
+                logout(request)
+                from django.shortcuts import redirect
+                from django.conf import settings as _s
+                return redirect(_s.LOGIN_URL)
+            else:
+                request.session['last_activity'] = now_ts
+
+        return self.get_response(request)
+
+    def _is_exempt(self, path):
+        for prefix in self._EXEMPT_PREFIXES:
+            if path.startswith(prefix):
+                return True
+        return False
+
+
 class AccessControlMiddleware:
     """Enforce DB-based page policies; set request.user_group_slugs."""
 

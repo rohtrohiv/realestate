@@ -28858,3 +28858,22 @@ def site_visit_properties_api(request):
 		return JsonResponse({'error': str(exc)}, status=500)
 
 	return JsonResponse({'properties': properties})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Session keepalive
+# ─────────────────────────────────────────────────────────────────────────────
+
+@login_required
+def session_keepalive(request):
+	"""
+	Reset the server-side idle timeout by refreshing last_activity in the session.
+	Called periodically by the JS heartbeat and by the "Stay logged in" button.
+	Returns remaining seconds before idle expiry.
+	"""
+	import time as _time
+	from django.conf import settings as _settings
+	now_ts = _time.time()
+	request.session['last_activity'] = now_ts
+	timeout = getattr(_settings, 'IDLE_SESSION_TIMEOUT', 1800)
+	return JsonResponse({'status': 'ok', 'timeout': timeout})

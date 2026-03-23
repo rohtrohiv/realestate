@@ -759,6 +759,122 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
   {% include 'dashboard/partials/_ai_chat.html' %}
   {% block extra_scripts %}{% endblock %}
+
+  <!-- ── Session Timeout Modal ──────────────────────────────────────────── -->
+  {% if user.is_authenticated %}
+  <div id="session-timeout-modal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.65);align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:14px;padding:36px 32px;max-width:400px;width:90%;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,0.35);">
+      <div style="width:56px;height:56px;border-radius:50%;background:#FEF3C7;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:26px;">⏱</div>
+      <h2 style="margin:0 0 8px;font-size:19px;color:#111827;font-weight:700;">Session Expiring Soon</h2>
+      <p style="color:#6B7280;margin:0 0 6px;font-size:14px;">You've been inactive for a while.</p>
+      <p style="color:#374151;margin:0 0 28px;font-size:15px;">Logging out in <strong id="session-countdown" style="color:#DC2626;font-size:18px;font-variant-numeric:tabular-nums;">2:00</strong></p>
+      <button id="session-keepalive-btn" style="background:#1a3a5c;color:#fff;border:none;padding:13px 0;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;width:100%;letter-spacing:.3px;">Stay Logged In</button>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var IDLE_MS   = {{ IDLE_SESSION_TIMEOUT }} * 1000;  // matches server IDLE_SESSION_TIMEOUT
+    var WARN_MS   = Math.min(120000, IDLE_MS * 0.2);   // 2 min warning, or 20% of timeout if smaller
+    var LS_KEY    = 'oly_last_activity';
+    var PING_URL  = '/api/keepalive/';
+    var LOGIN_URL = '/login/';
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+    function now()             { return Date.now(); }
+    function getLS()           { return parseInt(localStorage.getItem(LS_KEY) || '0', 10); }
+    function setLS()           { localStorage.setItem(LS_KEY, now().toString()); }
+    function getCsrf() {
+      var m = document.cookie.match('(^|;)\\s*csrftoken=([^;]+)');
+      return m ? m[2] : '';
+    }
+    function ping(onExpired) {
+      fetch(PING_URL, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRFToken': getCsrf(), 'Content-Type': 'application/json' }
+      }).then(function (r) {
+        if (r.status === 401) { expireNow(); }
+      }).catch(function () {});
+    }
+    function expireNow() {
+      localStorage.removeItem(LS_KEY);
+      window.location.href = LOGIN_URL;
+    }
+
+    // ── Modal ─────────────────────────────────────────────────────────────
+    var modal       = document.getElementById('session-timeout-modal');
+    var countdownEl = document.getElementById('session-countdown');
+    var warnShown   = false;
+
+    function showModal() {
+      if (!modal || warnShown) return;
+      warnShown = true;
+      modal.style.display = 'flex';
+    }
+    function hideModal() {
+      if (!modal) return;
+      warnShown = false;
+      modal.style.display = 'none';
+    }
+
+    // "Stay logged in" button
+    document.getElementById('session-keepalive-btn').addEventListener('click', function () {
+      setLS();
+      hideModal();
+      ping();
+    });
+
+    // ── Activity tracking ─────────────────────────────────────────────────
+    // Page load counts as activity
+    setLS();
+
+    ['mousemove', 'keydown', 'scroll', 'click', 'touchstart'].forEach(function (evt) {
+      document.addEventListener(evt, function () {
+        setLS();
+        if (warnShown) hideModal();
+      }, { passive: true });
+    });
+
+    // Cross-tab: another tab updated localStorage → pick up its activity
+    window.addEventListener('storage', function (e) {
+      if (e.key === LS_KEY && warnShown) {
+        hideModal(); // Another tab was active — cancel the warning
+      }
+    });
+
+    // ── Main tick (every second) ──────────────────────────────────────────
+    setInterval(function () {
+      var elapsed   = now() - getLS();
+      var remaining = IDLE_MS - elapsed;
+
+      if (remaining <= 0) {
+        expireNow();
+        return;
+      }
+      if (remaining <= WARN_MS) {
+        showModal();
+        var secs = Math.ceil(remaining / 1000);
+        var m = Math.floor(secs / 60);
+        var s = secs % 60;
+        if (countdownEl) countdownEl.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+      } else {
+        if (warnShown) hideModal();
+      }
+    }, 1000);
+
+    // ── Heartbeat ─────────────────────────────────────────────────────────
+    // Fires at 1/3 of the idle timeout — keeps the server session alive
+    // while any tab is active, regardless of how short the timeout is.
+    var HEARTBEAT_MS = Math.max(10000, Math.floor(IDLE_MS / 3));
+    setInterval(function () {
+      var elapsed = now() - getLS();
+      if (elapsed < IDLE_MS) { ping(); }
+    }, HEARTBEAT_MS);
+
+  }());
+  </script>
+  {% endif %}
 </body>
 </html>
 

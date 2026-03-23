@@ -122,4 +122,5 @@ urlpatterns = [
     path('api/site-visit/create/', views.site_visit_create_api, name='site_visit_create_api'),
     path('api/site-visit/list/', views.site_visit_list_api, name='site_visit_list_api'),
     path('api/site-visit/properties/', views.site_visit_properties_api, name='site_visit_properties_api'),
+    path('api/keepalive/', views.session_keepalive, name='session_keepalive'),
 ]

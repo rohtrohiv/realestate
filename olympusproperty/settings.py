@@ -65,8 +65,17 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'dashboard.middleware.IdleTimeoutMiddleware',
     'dashboard.middleware.AccessControlMiddleware',
 ]
+
+# ======================
+# SESSION TIMEOUT
+# ======================
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
+SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
+SESSION_SAVE_EVERY_REQUEST = True        # Ensure last_activity always persists
+IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
 
