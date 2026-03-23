@@ -1,0 +1,299 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Market Benchmarking — Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
+body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+.ia-wrap { padding:0 24px 48px;max-width:none; }
+.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
+.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
+.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
+.ia-grid { display:grid;gap:var(--gap); }
+.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
+.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
+.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-card-hdr { display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px; }
+.ia-card-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.ia-card-value { font-size:32px;font-weight:800;color:var(--text);line-height:1.1; }
+.ia-card-value.green { color:#22915A; }
+.ia-card-value.red { color:#D44040; }
+.ia-card-value.orange { color:#D47820; }
+.ia-card-value.blue { color:#273B56; }
+.ia-card-sub { font-size:12px;color:var(--muted);margin-top:6px; }
+.ia-yoy { font-size:12px;font-weight:700;margin-top:4px; }
+.ia-yoy.up { color:#22915A; }
+.ia-yoy.down { color:#D44040; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
+.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
+.ia-chart-wrap { position:relative;height:280px; }
+.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
+.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px; }
+.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
+.ia-table { width:100%;border-collapse:collapse;font-size:13px; }
+.ia-table th { text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:8px 12px;border-bottom:2px solid var(--border); }
+.ia-table td { padding:10px 12px;border-bottom:1px solid #F5F5F0;color:var(--text); }
+.ia-table tr:hover { background:#FAFAF5; }
+.risk-pill { display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;font-weight:700; }
+.risk-pill.high { background:#FEF2F2;color:#D44040; }
+.risk-pill.watch { background:#FFF7ED;color:#D47820; }
+.risk-pill.ok { background:#F0FDF4;color:#22915A; }
+.ia-see-all { display:block;text-align:center;padding:12px;font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;border-top:1px solid var(--border);margin-top:4px; }
+@media(max-width:900px){ .ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3{grid-template-columns:1fr;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ia-wrap">
+
+  {% if no_access %}
+  <div style="text-align:center;padding:80px 24px;color:var(--muted);">
+    <div style="font-size:48px;margin-bottom:16px;">&#128274;</div>
+    <h3 style="margin:0 0 8px;font-size:18px;color:var(--text);">No Property Access</h3>
+    <p style="margin:0;font-size:13px;">Your account does not have access to any properties.</p>
+  </div>
+  {% else %}
+
+  <!-- Header -->
+  <div class="ia-hdr">
+    <div>
+      <div class="ia-title">Market Benchmarking</div>
+      <div class="ia-sub">Market rent vs in-place rent analysis</div>
+    </div>
+    <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div class="ia-card-label">Portfolio Avg Market Rent</div>
+      <div class="ia-card-value blue">${{ portfolio_avg_market|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Avg market rent across latest snapshot</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Avg In-Place Rent</div>
+      <div class="ia-card-value green">${{ avg_in_place|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Avg rent charged from lease trend data</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Loss-to-Lease</div>
+      <div class="ia-card-value orange">{{ loss_to_lease_pct }}%</div>
+      <div class="ia-card-sub">Gap between market rent and in-place rent</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Properties Below Market</div>
+      <div class="ia-card-value red">{{ properties_below_market }}</div>
+      <div class="ia-card-sub">Properties where in-place rent &lt; market</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="ia-grid ia-grid-3" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Market Rent Trend</div>
+      <div class="ia-chart-sub">Portfolio avg &mdash; trailing 12 months</div>
+      <div class="ia-chart-wrap">
+        <canvas id="trendChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Loss-to-Lease by Property</div>
+      <div class="ia-chart-sub">Top 10 properties by LTL %</div>
+      <div class="ia-chart-wrap">
+        <canvas id="ltlChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Rent Distribution</div>
+      <div class="ia-chart-sub">Unit types by market rent range</div>
+      <div class="ia-chart-wrap">
+        <canvas id="histChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Property Detail Table -->
+  <div class="ia-table-card">
+    <div class="ia-table-hdr">
+      <div class="ia-table-title">Property Details</div>
+      <div style="font-size:12px;color:var(--muted);">Sorted by loss-to-lease descending</div>
+    </div>
+    <table class="ia-table" id="propTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>City / State</th>
+          <th>Avg Market Rent</th>
+          <th>Avg In-Place Rent</th>
+          <th>Loss-to-Lease %</th>
+          <th>Units</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in property_rows %}
+        <tr class="prop-row" {% if forloop.counter > 10 %}style="display:none"{% endif %}>
+          <td style="font-weight:600;">{{ row.name }}</td>
+          <td>{{ row.city }}, {{ row.state }}</td>
+          <td>${{ row.avg_market|floatformat:0|intcomma }}</td>
+          <td>{% if row.avg_in_place > 0 %}${{ row.avg_in_place|floatformat:0|intcomma }}{% else %}<span style="color:var(--muted);">N/A</span>{% endif %}</td>
+          <td style="font-weight:600;{% if row.ltl_pct > 8 %}color:#D44040{% elif row.ltl_pct > 5 %}color:#D47820{% else %}color:#22915A{% endif %}">{{ row.ltl_pct }}%</td>
+          <td>{{ row.units }}</td>
+          <td><span class="risk-pill {{ row.risk }}">{{ row.risk }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No data available</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if property_rows|length > 10 %}
+    <div class="ia-see-all" id="seeAllBtn" onclick="toggleAllRows()">See all {{ property_rows|length }} properties</div>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  {% if not no_access %}
+  var gridColor = '#F0EDE8';
+  Chart.defaults.font.family = "'DM Sans', system-ui, sans-serif";
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = '#6D6A63';
+
+  // Market Rent Trend (Line)
+  var trendLabels = {{ trend_labels|safe }};
+  var trendData = {{ trend_data|safe }};
+  new Chart(document.getElementById('trendChart'), {
+    type: 'line',
+    data: {
+      labels: trendLabels,
+      datasets: [{
+        label: 'Avg Market Rent',
+        data: trendData,
+        borderColor: '#273B56',
+        backgroundColor: 'rgba(39,59,86,.08)',
+        borderWidth: 2.5,
+        fill: true,
+        tension: 0.3,
+        pointRadius: 3,
+        pointBackgroundColor: '#273B56',
+        pointHoverRadius: 5,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          titleFont: { weight: '600' },
+          callbacks: {
+            label: function(ctx) { return '$' + ctx.parsed.y.toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0}); }
+          }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 45 } },
+        y: { grid: { color: gridColor }, ticks: { callback: function(v) { return '$' + v.toLocaleString(); } } }
+      }
+    }
+  });
+
+  // Loss-to-Lease by Property (Horizontal Bar)
+  var ltlLabels = {{ ltl_labels|safe }};
+  var ltlData = {{ ltl_data|safe }};
+  var ltlColors = {{ ltl_colors|safe }};
+  new Chart(document.getElementById('ltlChart'), {
+    type: 'bar',
+    data: {
+      labels: ltlLabels,
+      datasets: [{
+        label: 'Loss-to-Lease %',
+        data: ltlData,
+        backgroundColor: ltlColors,
+        borderRadius: 4,
+        barThickness: 18,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      indexAxis: 'y',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          callbacks: { label: function(ctx) { return ctx.parsed.x.toFixed(1) + '%'; } }
+        }
+      },
+      scales: {
+        x: { grid: { color: gridColor }, ticks: { callback: function(v) { return v + '%'; } } },
+        y: {
+          grid: { display: false },
+          ticks: {
+            font: { size: 10 },
+            callback: function(value) {
+              var lbl = this.getLabelForValue(value);
+              return lbl.length > 20 ? lbl.substring(0, 18) + '...' : lbl;
+            }
+          }
+        }
+      }
+    }
+  });
+
+  // Rent Distribution (Bar)
+  var histLabels = {{ hist_labels|safe }};
+  var histData = {{ hist_data|safe }};
+  new Chart(document.getElementById('histChart'), {
+    type: 'bar',
+    data: {
+      labels: histLabels,
+      datasets: [{
+        label: 'Unit Types',
+        data: histData,
+        backgroundColor: '#273B56',
+        borderRadius: 4,
+        barPercentage: 0.8,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          callbacks: { label: function(ctx) { return ctx.parsed.y + ' unit types'; } }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 45 } },
+        y: { grid: { color: gridColor }, beginAtZero: true, ticks: { precision: 0 } }
+      }
+    }
+  });
+  {% endif %}
+});
+
+function toggleAllRows() {
+  var rows = document.querySelectorAll('.prop-row');
+  var btn = document.getElementById('seeAllBtn');
+  var isExpanded = btn.dataset.expanded === '1';
+  rows.forEach(function(row, i) {
+    if (i >= 10) row.style.display = isExpanded ? 'none' : '';
+  });
+  btn.dataset.expanded = isExpanded ? '0' : '1';
+  btn.textContent = isExpanded ? 'See all ' + rows.length + ' properties' : 'Show fewer';
+}
+</script>
+{% endblock %}

@@ -465,15 +465,9 @@
                 </div>
               </div>
 
-              <!-- 3. Leasing & Market -->
-              <div class="nav-dropdown" id="g-leasing">
-                <span class="topbar-link">Leasing &amp; Market <span class="dropdown-arrow"></span></span>
-                <div class="nav-dropdown-content">
-                  <div class="nav-dropdown-content-inner">
-                    <a href="/market-rent/">Market Rent</a>
-                    <a href="/acquisitions/">Acquisitions</a>
-                  </div>
-                </div>
+              <!-- 3. Acquisitions (standalone) -->
+              <div class="nav-dropdown" id="g-acquisitions">
+                <a href="/acquisitions/" class="topbar-link" style="text-decoration:none;">Acquisitions</a>
               </div>
 
               <!-- 4. Data & Validation -->
@@ -489,10 +483,16 @@
 
               <!-- 5. Insights -->
               <div class="nav-dropdown" id="g-insights">
-                <span class="topbar-link">Insights <span class="dropdown-arrow"></span></span>
+                <span class="topbar-link">Insights &amp; Analytics <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
                     <a href="/demographics/">Demographics</a>
+                    <a href="/market-rent/">Market Rent</a>
+                    <a href="/insights/move-out-analysis/">Move-Out Analysis</a>
+                    <a href="/insights/reputation/">Reputation & Reviews</a>
+                    <a href="/insights/revenue/">Revenue Optimization</a>
+                    <a href="/insights/market-benchmarking/">Market Benchmarking</a>
+                    <a href="/insights/renewal-pipeline/">Renewal Pipeline</a>
                   </div>
                 </div>
               </div>
@@ -576,16 +576,21 @@
       <a href="/card-transactions/" class="big-item drawer-child">Corporate Card</a>
       <a href="/expenses/" class="big-item drawer-child">Expenses</a>
 
-      <div class="drawer-group-label">Leasing &amp; Market</div>
-      <a href="/market-rent/" class="big-item drawer-child">Market Rent</a>
+      <div class="drawer-group-label">Acquisitions</div>
       <a href="/acquisitions/" class="big-item drawer-child">Acquisitions</a>
 
       <div class="drawer-group-label">Data &amp; Validation</div>
       <a href="/verification/" class="big-item drawer-child">Verification</a>
       <a href="/overview-verification/" class="big-item drawer-child">Dashboard Verification</a>
 
-      <div class="drawer-group-label">Insights</div>
+      <div class="drawer-group-label">Insights &amp; Analytics</div>
       <a href="/demographics/" class="big-item drawer-child">Demographics</a>
+      <a href="/market-rent/" class="big-item drawer-child">Market Rent</a>
+      <a href="/insights/move-out-analysis/" class="big-item drawer-child">Move-Out Analysis</a>
+      <a href="/insights/reputation/" class="big-item drawer-child">Reputation &amp; Reviews</a>
+      <a href="/insights/revenue/" class="big-item drawer-child">Revenue Optimization</a>
+      <a href="/insights/market-benchmarking/" class="big-item drawer-child">Market Benchmarking</a>
+      <a href="/insights/renewal-pipeline/" class="big-item drawer-child">Renewal Pipeline</a>
 
       {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
       <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:14px 6px 6px">
@@ -622,9 +627,9 @@
         [['/overview/', '/dashboard'], 'g-dashboard'],
         [['/processes/', '/process-detail/', '/critical-incidents/'], 'g-operations'],
         [['/financial/', '/card-transactions/', '/expenses/'], 'g-finance'],
-        [['/market-rent/', '/acquisitions/'], 'g-leasing'],
+        [['/acquisitions/'], 'g-acquisitions'],
         [['/verification/', '/overview-verification/'], 'g-data'],
-        [['/demographics/'], 'g-insights'],
+        [['/demographics/', '/market-rent/', '/insights/'], 'g-insights'],
         [['/access-management/'], 'g-admin'],
       ];
       for (const [paths, groupId] of groupMap) {

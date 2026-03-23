@@ -1,0 +1,483 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Renewal Pipeline — Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
+body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+.ia-wrap { padding:0 24px 48px;max-width:none; }
+.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
+.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
+.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
+.ia-grid { display:grid;gap:var(--gap); }
+.ia-grid-5 { grid-template-columns:repeat(5,1fr); }
+.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
+.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
+.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-card-hdr { display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px; }
+.ia-card-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.ia-card-value { font-size:32px;font-weight:800;color:var(--text);line-height:1.1; }
+.ia-card-value.green { color:#22915A; }
+.ia-card-value.red { color:#D44040; }
+.ia-card-value.orange { color:#D47820; }
+.ia-card-value.blue { color:#273B56; }
+.ia-card-sub { font-size:12px;color:var(--muted);margin-top:6px; }
+.ia-yoy { font-size:12px;font-weight:700;margin-top:4px; }
+.ia-yoy.up { color:#22915A; }
+.ia-yoy.down { color:#D44040; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
+.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
+.ia-chart-wrap { position:relative;height:280px; }
+.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
+.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px; }
+.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
+.ia-table { width:100%;border-collapse:collapse;font-size:13px; }
+.ia-table th { text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:8px 12px;border-bottom:2px solid var(--border); }
+.ia-table td { padding:10px 12px;border-bottom:1px solid #F5F5F0;color:var(--text); }
+.ia-table tr:hover { background:#FAFAF5; }
+.risk-pill { display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;font-weight:700; }
+.risk-pill.high { background:#FEF2F2;color:#D44040; }
+.risk-pill.watch { background:#FFF7ED;color:#D47820; }
+.risk-pill.ok { background:#F0FDF4;color:#22915A; }
+.ia-see-all { display:block;text-align:center;padding:12px;font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;border-top:1px solid var(--border);margin-top:4px; }
+.ia-badge { display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600; }
+.ia-badge.high { background:#FEF2F2;color:#D44040;border:1px solid #FECACA; }
+.ia-badge.watch { background:#FFF7ED;color:#D47820;border:1px solid #FED7AA; }
+.ia-badge.ok { background:#F0FDF4;color:#22915A;border:1px solid #BBF7D0; }
+@media(max-width:900px){ .ia-grid-5,.ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3{grid-template-columns:1fr;} }
+/* ── Revenue at Risk Banner ── */
+.risk-banner { background:linear-gradient(135deg,#FEF2F2,#FFF7ED); border:1px solid #FECACA; border-radius:var(--radius); padding:20px 24px; margin-bottom:var(--gap); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.risk-banner-left { display:flex; align-items:center; gap:16px; }
+.risk-banner-icon { width:48px; height:48px; border-radius:50%; background:#D44040; display:flex; align-items:center; justify-content:center; color:#fff; font-size:22px; flex-shrink:0; }
+.risk-banner-title { font-size:16px; font-weight:700; color:#D44040; }
+.risk-banner-detail { font-size:13px; color:#6D6A63; margin-top:2px; }
+.risk-banner-amount { font-size:28px; font-weight:800; color:#D44040; white-space:nowrap; }
+/* ── Pricing Optimizer ── */
+.pricing-card { background:var(--card-bg); border:1px solid var(--border); border-radius:var(--radius); padding:20px 24px; }
+/* ── At-Risk Table ── */
+.atrisk-row td:first-child { font-weight:600; }
+.days-badge { display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:700; }
+.days-badge.urgent { background:#FEF2F2; color:#D44040; }
+.days-badge.soon { background:#FFF7ED; color:#D47820; }
+.days-badge.ok { background:#F0FDF4; color:#22915A; }
+/* ── Tenure Insight ── */
+.tenure-bar { display:flex; gap:8px; margin-top:12px; }
+.tenure-item { flex:1; background:var(--card-bg); border:1px solid var(--border); border-radius:8px; padding:14px; text-align:center; }
+.tenure-band { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+.tenure-rate { font-size:24px; font-weight:800; margin:6px 0; }
+.tenure-sub { font-size:11px; color:var(--muted); }
+/* ── Financial Simulator ── */
+.sim-card { background:var(--card-bg); border:1px solid var(--border); border-radius:var(--radius); padding:24px; }
+.sim-slider-row { display:flex; align-items:center; gap:16px; margin:16px 0; }
+.sim-slider { flex:1; height:6px; -webkit-appearance:none; appearance:none; border-radius:3px; background:#E5E7EB; outline:none; }
+.sim-slider::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; border-radius:50%; background:#273B56; cursor:pointer; }
+.sim-result { font-size:14px; color:#22915A; font-weight:700; margin-top:8px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ia-wrap">
+
+  {% if no_access %}
+  <div style="text-align:center;padding:80px 24px;color:var(--muted);">
+    <div style="font-size:48px;margin-bottom:16px;">&#128274;</div>
+    <h3 style="margin:0 0 8px;font-size:18px;color:var(--text);">No Property Access</h3>
+    <p style="margin:0;font-size:13px;">Your account does not have access to any properties.</p>
+  </div>
+  {% else %}
+
+  <!-- Header -->
+  <div class="ia-hdr">
+    <div>
+      <div class="ia-title">Renewal Pipeline</div>
+      <div class="ia-sub">Next 90 days &middot; lease expirations, renewal decisions, and rent movement</div>
+    </div>
+    <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="ia-grid ia-grid-5" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div class="ia-card-label">Total Expiring</div>
+      <div class="ia-card-value blue">{{ total_expiring|intcomma }}</div>
+      <div class="ia-card-sub">Leases ending in 90 days</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Renewed</div>
+      <div class="ia-card-value green">{{ renewed|intcomma }}</div>
+      <div class="ia-card-sub">Confirmed renewals</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Renewal Rate</div>
+      <div class="ia-card-value {% if renewal_rate >= 50 %}green{% elif renewal_rate >= 30 %}orange{% else %}red{% endif %}">{{ renewal_rate }}%</div>
+      <div class="ia-card-sub">Renewed / total expiring</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Avg Rent Increase</div>
+      <div class="ia-card-value {% if avg_increase >= 0 %}green{% else %}red{% endif %}">${{ avg_increase|floatformat:2 }}</div>
+      <div class="ia-card-sub">Renewed leases only</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Pending / At Risk</div>
+      <div class="ia-card-value red">{{ pending_risk|intcomma }}</div>
+      <div class="ia-card-sub">Unknown + Vacating</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="ia-grid ia-grid-3" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Decision Breakdown</div>
+      <div class="ia-chart-sub">Counts by decision category</div>
+      <div class="ia-chart-wrap">
+        <canvas id="decisionChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Expiration Timeline</div>
+      <div class="ia-chart-sub">Expiring leases by month &mdash; next 6 months</div>
+      <div class="ia-chart-wrap">
+        <canvas id="timelineChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Rent Increase Distribution</div>
+      <div class="ia-chart-sub">% increase buckets &mdash; renewed leases</div>
+      <div class="ia-chart-wrap">
+        <canvas id="histChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ 1. Revenue at Risk Banner ═══ -->
+  {% if at_risk_count > 0 %}
+  <div class="risk-banner">
+    <div class="risk-banner-left">
+      <div class="risk-banner-icon">&#9888;</div>
+      <div>
+        <div class="risk-banner-title">{{ at_risk_count }} residents with no decision &mdash; lease ending within 30 days</div>
+        <div class="risk-banner-detail">${{ at_risk_monthly_revenue|intcomma }}/mo in rent at risk &middot; Est. ${{ at_risk_total_cost|intcomma }} in turn costs + lost rent if all vacate</div>
+      </div>
+    </div>
+    <div class="risk-banner-amount">${{ at_risk_total_cost|intcomma }}</div>
+  </div>
+  {% endif %}
+
+  <!-- ═══ 2. Pricing Optimizer + 3. Tenure Insight Row ═══ -->
+  <div class="ia-grid ia-grid-2" style="margin-bottom:var(--gap);">
+    <!-- Pricing Optimizer -->
+    <div class="pricing-card">
+      <div class="ia-chart-title">Renewal Pricing Optimizer</div>
+      <div class="ia-chart-sub">Acceptance rate by rent increase range &mdash; helps calibrate renewal offers</div>
+      <div class="ia-chart-wrap"><canvas id="pricingChart"></canvas></div>
+    </div>
+    <!-- Tenure vs Renewal -->
+    <div class="pricing-card">
+      <div class="ia-chart-title">Tenure vs Renewal Rate</div>
+      <div class="ia-chart-sub">How tenure length affects renewal likelihood</div>
+      <div class="tenure-bar">
+        {% for t in tenure_data %}
+        <div class="tenure-item">
+          <div class="tenure-band">{{ t.band }}</div>
+          <div class="tenure-rate" style="{% if t.rate >= 50 %}color:#22915A{% elif t.rate >= 30 %}color:#D47820{% else %}color:#D44040{% endif %}">{{ t.rate }}%</div>
+          <div class="tenure-sub">{{ t.renewed }} of {{ t.total }} renewed</div>
+          <div class="tenure-sub">avg ${{ t.avg_rent|intcomma }}/mo</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ 4. Financial Impact Simulator ═══ -->
+  <div class="sim-card" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-title">Financial Impact Simulator</div>
+    <div class="ia-chart-sub">What if we improved our renewal rate?</div>
+    <div class="sim-slider-row">
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap;">Current: <strong>{{ renewal_rate }}%</strong></span>
+      <input type="range" class="sim-slider" id="simSlider" min="{{ renewal_rate|floatformat:0 }}" max="90" step="1" value="{{ renewal_rate|floatformat:0 }}">
+      <span style="font-size:15px;font-weight:700;color:var(--accent);min-width:50px;" id="simTarget">{{ renewal_rate|floatformat:0 }}%</span>
+    </div>
+    <div class="sim-result" id="simResult">Move the slider to see projected savings.</div>
+  </div>
+
+  <!-- ═══ 5. At-Risk Residents Table ═══ -->
+  {% if at_risk_residents %}
+  <div class="ia-table-card" style="margin-bottom:var(--gap);border-left:3px solid #D44040;">
+    <div class="ia-table-hdr">
+      <div>
+        <div class="ia-table-title" style="color:#D44040;">&#9888; At-Risk Residents</div>
+        <div style="font-size:12px;color:var(--muted);">No decision &middot; Lease ending within 30 days &middot; Needs immediate outreach</div>
+      </div>
+      <span class="ia-badge high">{{ at_risk_residents|length }} residents</span>
+    </div>
+    <table class="ia-table">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Unit</th>
+          <th>Resident</th>
+          <th>Monthly Rent</th>
+          <th>Lease End</th>
+          <th>Tenure</th>
+          <th>Days Left</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in at_risk_residents %}
+        <tr class="atrisk-row" {% if forloop.counter > 15 %}style="display:none"{% endif %}>
+          <td>{{ r.property }}</td>
+          <td>{{ r.unit }}</td>
+          <td>{{ r.resident }}</td>
+          <td>{{ r.rent }}</td>
+          <td>{{ r.lease_end }}</td>
+          <td>{{ r.tenure }}</td>
+          <td><span class="days-badge {% if r.days_left <= 7 %}urgent{% elif r.days_left <= 14 %}soon{% else %}ok{% endif %}">{{ r.days_left }}d</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if at_risk_residents|length > 15 %}
+    <div class="ia-see-all" onclick="document.querySelectorAll('.atrisk-row').forEach(r=>r.style.display='');">See all {{ at_risk_residents|length }} at-risk residents</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <!-- Property Detail Table -->
+  <div class="ia-table-card">
+    <div class="ia-table-hdr">
+      <div class="ia-table-title">Property Breakdown</div>
+      <div style="font-size:12px;color:var(--muted);">{{ property_count }} properties &middot; sorted by renewal rate (lowest first)</div>
+    </div>
+    <table class="ia-table" id="propTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Expiring (90d)</th>
+          <th>Renewed</th>
+          <th>Renewal Rate</th>
+          <th>Avg Increase $</th>
+          <th>Pending</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in property_details %}
+        <tr class="prop-row" {% if forloop.counter > 10 %}style="display:none"{% endif %}>
+          <td style="font-weight:600;">{{ p.name }}</td>
+          <td>{{ p.expiring }}</td>
+          <td>{{ p.renewed }}</td>
+          <td style="font-weight:600;{% if p.renewal_rate < 30 %}color:#D44040{% elif p.renewal_rate < 50 %}color:#D47820{% else %}color:#22915A{% endif %}">{{ p.renewal_rate }}%</td>
+          <td>${{ p.avg_increase|floatformat:2 }}</td>
+          <td>{{ p.pending }}</td>
+          <td><span class="risk-pill {{ p.risk }}">{{ p.risk }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No property data available</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if property_count > 10 %}
+    <div class="ia-see-all" id="seeAllBtn" onclick="toggleAllRows()">See all {{ property_count }} properties</div>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  {% if not no_access %}
+  var COLORS = ['#273B56','#3B82F6','#22915A','#D47820','#D44040','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1'];
+  var gridColor = '#F0EDE8';
+  Chart.defaults.font.family = "'DM Sans', system-ui, sans-serif";
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = '#6D6A63';
+
+  // Decision Donut
+  var decLabels = {{ decision_labels|safe }};
+  var decCounts = {{ decision_counts|safe }};
+  var decColorMap = {
+    'Renewed': '#22915A',
+    'Unknown': '#94A3B8',
+    'Vacating': '#D44040',
+    'Moved out': '#1D1B18',
+    'MTM': '#D47820',
+    'Transferring': '#3B82F6'
+  };
+  var decColors = decLabels.map(function(l, i) { return decColorMap[l] || COLORS[i % COLORS.length]; });
+  new Chart(document.getElementById('decisionChart'), {
+    type: 'doughnut',
+    data: {
+      labels: decLabels,
+      datasets: [{ data: decCounts, backgroundColor: decColors, borderWidth: 0 }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '65%',
+      plugins: {
+        legend: { position: 'right', labels: { boxWidth: 10, padding: 8, font: { size: 11 } } },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          titleFont: { weight: '600' },
+          callbacks: {
+            label: function(ctx) {
+              var total = ctx.dataset.data.reduce(function(a, b) { return a + b; }, 0);
+              var pct = total ? ((ctx.raw / total) * 100).toFixed(1) : 0;
+              return ctx.label + ': ' + ctx.raw.toLocaleString() + ' (' + pct + '%)';
+            }
+          }
+        }
+      }
+    }
+  });
+
+  // Expiration Timeline Bar
+  new Chart(document.getElementById('timelineChart'), {
+    type: 'bar',
+    data: {
+      labels: {{ timeline_labels|safe }},
+      datasets: [{
+        label: 'Expiring Leases',
+        data: {{ timeline_counts|safe }},
+        backgroundColor: '#273B56',
+        borderRadius: 4,
+        maxBarThickness: 48,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          callbacks: { label: function(ctx) { return ctx.raw.toLocaleString() + ' leases'; } }
+        }
+      },
+      scales: {
+        x: { grid: { display: false } },
+        y: { beginAtZero: true, grid: { color: gridColor }, ticks: { precision: 0 } }
+      }
+    }
+  });
+
+  // Pricing Optimizer Chart
+  var pricingEl = document.getElementById('pricingChart');
+  if (pricingEl) {
+    var pLabels = {{ pricing_labels|safe }};
+    var pRates = {{ pricing_rates|safe }};
+    var pTotals = {{ pricing_totals|safe }};
+    var pColors = pRates.map(function(r) { return r >= 90 ? '#22915A' : (r >= 50 ? '#D47820' : '#D44040'); });
+    new Chart(pricingEl, {
+      type: 'bar',
+      data: {
+        labels: pLabels,
+        datasets: [{
+          label: 'Acceptance Rate',
+          data: pRates,
+          backgroundColor: pColors,
+          borderRadius: 4,
+          maxBarThickness: 48,
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1E293B',
+            callbacks: {
+              label: function(ctx) {
+                var idx = ctx.dataIndex;
+                return ctx.raw + '% acceptance (' + pTotals[idx].toLocaleString() + ' leases)';
+              }
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, title: { display: true, text: 'Rent Increase Range', font: { size: 12 } } },
+          y: { beginAtZero: true, max: 100, grid: { color: gridColor }, ticks: { callback: function(v) { return v + '%'; } }, title: { display: true, text: 'Acceptance Rate', font: { size: 12 } } }
+        }
+      }
+    });
+  }
+
+  // Financial Impact Simulator
+  var simSlider = document.getElementById('simSlider');
+  var simTarget = document.getElementById('simTarget');
+  var simResult = document.getElementById('simResult');
+  if (simSlider) {
+    var currentRate = {{ renewal_rate|floatformat:1 }};
+    var totalExp = {{ total_expiring }};
+    var avgRent = {{ at_risk_avg_rent|default:1783 }};
+    var turnCost = {{ avg_turn_cost|default:2384 }};
+    var turnDays = 14;
+    simSlider.addEventListener('input', function() {
+      var target = parseFloat(this.value);
+      simTarget.textContent = target + '%';
+      var additionalRenewals = Math.round(totalExp * (target - currentRate) / 100);
+      var savedTurnCosts = additionalRenewals * turnCost;
+      var savedLostRent = additionalRenewals * avgRent * turnDays / 30;
+      var totalSavings = savedTurnCosts + savedLostRent;
+      var annualSavings = totalSavings * 4; // 90-day window × 4 = annual
+      if (additionalRenewals > 0) {
+        simResult.innerHTML = '&#8593; ' + additionalRenewals + ' additional renewals &middot; Save <strong>$' + totalSavings.toLocaleString(undefined,{maximumFractionDigits:0}) + '</strong> this quarter ($' + annualSavings.toLocaleString(undefined,{maximumFractionDigits:0}) + '/yr) in avoided turn costs + vacancy';
+        simResult.style.color = '#22915A';
+      } else {
+        simResult.innerHTML = 'Move the slider to see projected savings.';
+        simResult.style.color = '#6D6A63';
+      }
+    });
+  }
+
+  // Rent Increase Histogram
+  new Chart(document.getElementById('histChart'), {
+    type: 'bar',
+    data: {
+      labels: {{ hist_labels|safe }},
+      datasets: [{
+        label: 'Renewed Leases',
+        data: {{ hist_data|safe }},
+        backgroundColor: ['#D44040','#D47820','#22915A','#3B82F6','#8B5CF6'],
+        borderRadius: 4,
+        maxBarThickness: 48,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          callbacks: { label: function(ctx) { return ctx.raw.toLocaleString() + ' leases'; } }
+        }
+      },
+      scales: {
+        x: { grid: { display: false } },
+        y: { beginAtZero: true, grid: { color: gridColor }, ticks: { precision: 0 } }
+      }
+    }
+  });
+  {% endif %}
+});
+
+function toggleAllRows() {
+  var rows = document.querySelectorAll('.prop-row');
+  var btn = document.getElementById('seeAllBtn');
+  var isExpanded = btn.dataset.expanded === '1';
+  rows.forEach(function(row, i) {
+    if (i >= 10) row.style.display = isExpanded ? 'none' : '';
+  });
+  btn.dataset.expanded = isExpanded ? '0' : '1';
+  btn.textContent = isExpanded ? 'See all {{ property_count }} properties' : 'Show fewer';
+}
+</script>
+{% endblock %}

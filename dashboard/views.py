@@ -27551,3 +27551,1051 @@ def overview_trends_api(request):
 		'occupancy_trend': {'labels': occ_labels,  'data': occ_data},
 		'months': months,
 	})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Revenue Optimization
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def revenue_optimization(request):
+	"""Revenue Optimization analytics page — Insights & Analytics."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND asset_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/revenue_optimization.html', {
+			'no_access': True,
+		})
+
+	# ── Latest period ──
+	with connection.cursor() as cur:
+		cur.execute("SELECT MAX(period) FROM web_ai.private_rental_income_property WHERE total_rental_actual IS NOT NULL AND total_rental_actual <> 0")
+		latest_period = cur.fetchone()[0]
+
+	if not latest_period:
+		return render(request, 'dashboard/revenue_optimization.html', {'no_data': True})
+
+	# ── KPI card data (latest period) ──
+	with connection.cursor() as cur:
+		cur.execute(f'''
+			SELECT
+				COALESCE(SUM(total_rental_actual), 0),
+				COALESCE(SUM(total_rental_budget), 0),
+				COALESCE(SUM(total_rental_delta), 0),
+				COALESCE(SUM(vacancy_actual), 0),
+				COALESCE(SUM(concession_actual), 0),
+				COUNT(*)
+			FROM web_ai.private_rental_income_property
+			WHERE period = %s {rls_clause}
+		''', [latest_period] + rls_params)
+		row = cur.fetchone()
+
+	total_revenue = float(row[0])
+	total_budget = float(row[1])
+	revenue_delta = float(row[2])
+	revenue_pct_delta = round((revenue_delta / total_budget * 100) if total_budget else 0, 1)
+	vacancy_loss = abs(float(row[3]))
+	concession_impact = abs(float(row[4]))
+
+	# ── Revenue Trend (trailing 6 months with actual data) ──
+	with connection.cursor() as cur:
+		cur.execute(f'''
+			SELECT period,
+				   COALESCE(SUM(total_rental_actual), 0),
+				   COALESCE(SUM(total_rental_budget), 0)
+			FROM web_ai.private_rental_income_property
+			WHERE period IS NOT NULL
+			  AND period <= %s
+			  {rls_clause}
+			GROUP BY period
+			ORDER BY period DESC
+			LIMIT 6
+		''', [latest_period] + rls_params)
+		trend_rows = cur.fetchall()
+
+	trend_rows.reverse()
+	trend_labels = []
+	trend_actual = []
+	trend_budget = []
+	for r in trend_rows:
+		try:
+			if hasattr(r[0], 'strftime'):
+				trend_labels.append(r[0].strftime('%b %Y'))
+			else:
+				trend_labels.append(str(r[0]))
+		except Exception:
+			trend_labels.append(str(r[0]))
+		trend_actual.append(float(r[1]))
+		trend_budget.append(float(r[2]))
+
+	# ── Variance by Property (top 10 by variance, exclude properties with no actuals) ──
+	with connection.cursor() as cur:
+		cur.execute(f'''
+			SELECT asset_name,
+				   COALESCE(SUM(total_rental_actual), 0) - COALESCE(SUM(total_rental_budget), 0) AS variance
+			FROM web_ai.private_rental_income_property
+			WHERE period = %s
+			  AND total_rental_actual IS NOT NULL AND total_rental_actual <> 0
+			  {rls_clause}
+			GROUP BY asset_name
+			ORDER BY variance ASC
+			LIMIT 10
+		''', [latest_period] + rls_params)
+		variance_rows = cur.fetchall()
+
+	variance_labels = [r[0] or 'Unknown' for r in variance_rows]
+	variance_values = [float(r[1]) for r in variance_rows]
+
+	# ── Revenue Composition (latest period) ──
+	with connection.cursor() as cur:
+		cur.execute(f'''
+			SELECT
+				COALESCE(SUM(gross_income_actual), 0),
+				ABS(COALESCE(SUM(vacancy_actual), 0)),
+				ABS(COALESCE(SUM(concession_actual), 0)),
+				COALESCE(SUM(total_rental_actual), 0)
+			FROM web_ai.private_rental_income_property
+			WHERE period = %s {rls_clause}
+		''', [latest_period] + rls_params)
+		comp = cur.fetchone()
+
+	composition = {
+		'gross_income': float(comp[0]),
+		'vacancy_loss': float(comp[1]),
+		'concessions': float(comp[2]),
+		'net_revenue': float(comp[3]),
+	}
+
+	# ── Property Detail Table ──
+	with connection.cursor() as cur:
+		cur.execute(f'''
+			SELECT asset_name,
+				   COALESCE(SUM(total_rental_actual), 0),
+				   COALESCE(SUM(total_rental_budget), 0),
+				   COALESCE(SUM(total_rental_delta), 0),
+				   CASE WHEN COALESCE(SUM(total_rental_budget), 0) = 0 THEN 0
+						ELSE ROUND((COALESCE(SUM(total_rental_delta), 0)
+							 / NULLIF(SUM(total_rental_budget), 0) * 100)::numeric, 1)
+				   END AS variance_pct,
+				   COALESCE(SUM(concession_actual), 0),
+				   COALESCE(SUM(vacancy_actual), 0)
+			FROM web_ai.private_rental_income_property
+			WHERE period = %s {rls_clause}
+			GROUP BY asset_name
+			ORDER BY variance_pct ASC
+		''', [latest_period] + rls_params)
+		detail_rows = cur.fetchall()
+
+	property_details = []
+	for r in detail_rows:
+		vpct = float(r[4]) if r[4] else 0
+		if vpct < -5:
+			risk = 'high'
+		elif vpct < -2:
+			risk = 'watch'
+		else:
+			risk = 'ok'
+		property_details.append({
+			'name': r[0] or 'Unknown',
+			'actual': float(r[1]),
+			'budget': float(r[2]),
+			'variance': float(r[3]),
+			'variance_pct': vpct,
+			'concessions': float(r[5]),
+			'vacancy_loss': float(r[6]),
+			'risk': risk,
+		})
+
+	context = {
+		'latest_period': str(latest_period),
+		'total_revenue': total_revenue,
+		'total_budget': total_budget,
+		'revenue_delta': revenue_delta,
+		'revenue_pct_delta': revenue_pct_delta,
+		'vacancy_loss': vacancy_loss,
+		'concession_impact': concession_impact,
+		'trend_labels': json.dumps(trend_labels),
+		'trend_actual': json.dumps(trend_actual),
+		'trend_budget': json.dumps(trend_budget),
+		'variance_labels': json.dumps(variance_labels),
+		'variance_values': json.dumps(variance_values),
+		'composition': json.dumps(composition),
+		'property_details': property_details,
+		'property_count': len(property_details),
+	}
+	return render(request, 'dashboard/revenue_optimization.html', context)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Market Benchmarking – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def market_benchmarking(request):
+	"""Market Benchmarking analytics page.
+
+	Compares portfolio market rents vs in-place rents to surface loss-to-lease
+	opportunities across properties, unit types, and time.
+	"""
+	ctx = _apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── RLS helper fragments ──
+	rls_active = not (allowed_property_numbers is None and allowed_property_names is None)
+	rls_where_market = ""
+	rls_where_lease = ""
+	rls_params_market = []
+	rls_params_lease = []
+	if rls_active:
+		nums = sorted({int(n) for n in (allowed_property_numbers or []) if str(n).strip().isdigit()})
+		names = sorted({str(n).strip() for n in (allowed_property_names or []) if str(n).strip()})
+		if nums:
+			placeholders = ','.join(['%s'] * len(nums))
+			rls_where_market = f' AND m."propertyID" IN ({placeholders})'
+			rls_params_market = list(nums)
+			rls_where_lease = f' AND l.property_number IN ({placeholders})'
+			rls_params_lease = list(nums)
+		elif names:
+			placeholders = ','.join(['%s'] * len(names))
+			rls_where_market = f' AND p.property_name IN ({placeholders})'
+			rls_params_market = list(names)
+			rls_where_lease = f' AND l.property_name IN ({placeholders})'
+			rls_params_lease = list(names)
+		else:
+			# No access at all
+			ctx.update({
+				'portfolio_avg_market': 0, 'avg_in_place': 0,
+				'loss_to_lease_pct': 0, 'properties_below_market': 0,
+				'trend_labels': json.dumps([]), 'trend_data': json.dumps([]),
+				'ltl_labels': json.dumps([]), 'ltl_data': json.dumps([]), 'ltl_colors': json.dumps([]),
+				'hist_labels': json.dumps([]), 'hist_data': json.dumps([]),
+				'property_rows': [], 'no_access': True,
+			})
+			return render(request, 'dashboard/market_benchmarking.html', ctx)
+
+	# ── All data from olympus_lease_trend_analysis (has market_rent + effective_rent) ──
+	rls_clause = ""
+	rls_params = []
+	if rls_active:
+		names = sorted({str(n).strip() for n in (allowed_property_names or []) if str(n).strip()})
+		nums = sorted({int(n) for n in (allowed_property_numbers or []) if str(n).strip().isdigit()})
+		if names:
+			rls_clause = ' AND property_name = ANY(%%s)'
+			rls_params = [list(names)]
+		elif nums:
+			rls_clause = ' AND property_number = ANY(%%s)'
+			rls_params = [list(nums)]
+
+	try:
+		with connection.cursor() as cur:
+			# ── 1. Property-level: latest snapshot, market_rent & effective_rent ──
+			cur.execute(f"""
+				SELECT property_name, market_rent, effective_rent, total_units
+				FROM olympus_lease_trend_analysis
+				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
+				  AND investor NOT ILIKE '%%livcor%%'
+				  AND market_rent IS NOT NULL AND market_rent > 0
+				  {rls_clause}
+			""", rls_params)
+			prop_rows_raw = cur.fetchall()
+
+			# ── 2. Market rent trend (trailing 12 months, monthly avg) ──
+			cur.execute(f"""
+				SELECT DATE_TRUNC('month', snapshot_date) AS month,
+				       AVG(market_rent) AS avg_market
+				FROM olympus_lease_trend_analysis
+				WHERE snapshot_date >= (SELECT MAX(snapshot_date) - INTERVAL '12 months' FROM olympus_lease_trend_analysis)
+				  AND investor NOT ILIKE '%%livcor%%'
+				  AND market_rent IS NOT NULL AND market_rent > 0
+				  {rls_clause}
+				GROUP BY 1
+				ORDER BY 1
+			""", rls_params)
+			trend_rows = cur.fetchall()
+
+			# ── 3. Rent distribution histogram ──
+			cur.execute(f"""
+				SELECT
+				  CASE
+				    WHEN market_rent < 800  THEN '<$800'
+				    WHEN market_rent < 1000 THEN '$800-1K'
+				    WHEN market_rent < 1200 THEN '$1K-1.2K'
+				    WHEN market_rent < 1400 THEN '$1.2K-1.4K'
+				    WHEN market_rent < 1600 THEN '$1.4K-1.6K'
+				    WHEN market_rent < 1800 THEN '$1.6K-1.8K'
+				    WHEN market_rent < 2000 THEN '$1.8K-2K'
+				    ELSE '$2K+'
+				  END AS rent_range,
+				  COUNT(*) AS cnt
+				FROM olympus_lease_trend_analysis
+				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
+				  AND investor NOT ILIKE '%%livcor%%'
+				  AND market_rent IS NOT NULL AND market_rent > 0
+				  {rls_clause}
+				GROUP BY rent_range
+				ORDER BY MIN(market_rent)
+			""", rls_params)
+			hist_rows = cur.fetchall()
+
+	except Exception as exc:
+		import traceback; traceback.print_exc()
+		print('market_benchmarking SQL error:', exc)
+		prop_rows_raw, trend_rows, hist_rows = [], [], []
+
+	# ── Build property detail table ──
+	property_rows = []
+	below_market_count = 0
+
+	for name, mkt, eff, units in prop_rows_raw:
+		avg_m = round(float(mkt or 0), 2)
+		avg_ip = round(float(eff or 0), 2)
+		ltl_pct = round((avg_m - avg_ip) / avg_m * 100, 1) if avg_m > 0 and avg_ip > 0 else 0
+		risk = 'high' if ltl_pct > 8 else ('watch' if ltl_pct > 5 else 'ok')
+		if avg_ip > 0 and avg_ip < avg_m:
+			below_market_count += 1
+		property_rows.append({
+			'name': name, 'city': '', 'state': '',
+			'avg_market': avg_m, 'avg_in_place': avg_ip,
+			'ltl_pct': ltl_pct, 'units': int(units or 0), 'risk': risk,
+		})
+
+	property_rows.sort(key=lambda r: r['ltl_pct'], reverse=True)
+
+	mkt_vals = [r['avg_market'] for r in property_rows if r['avg_market'] > 0]
+	ip_vals = [r['avg_in_place'] for r in property_rows if r['avg_in_place'] > 0]
+	portfolio_avg_market = round(sum(mkt_vals) / len(mkt_vals), 2) if mkt_vals else 0
+	avg_in_place = round(sum(ip_vals) / len(ip_vals), 2) if ip_vals else 0
+	loss_to_lease_pct = round((portfolio_avg_market - avg_in_place) / portfolio_avg_market * 100, 1) if portfolio_avg_market > 0 and avg_in_place > 0 else 0
+
+	# ── Chart data ──
+	trend_labels = [r[0].strftime('%b %Y') for r in trend_rows]
+	trend_data = [round(float(r[1] or 0), 2) for r in trend_rows]
+
+	# Loss-to-lease bar chart — top 10
+	ltl_top = [r for r in property_rows if r['avg_in_place'] > 0][:10]
+	ltl_labels = [r['name'] for r in ltl_top]
+	ltl_data = [r['ltl_pct'] for r in ltl_top]
+	ltl_colors = ['#D44040' if d > 0 else '#22915A' for d in ltl_data]
+
+	# Histogram
+	hist_labels = [r[0] for r in hist_rows]
+	hist_data = [int(r[1]) for r in hist_rows]
+
+	ctx.update({
+		'portfolio_avg_market': portfolio_avg_market,
+		'avg_in_place': avg_in_place,
+		'loss_to_lease_pct': loss_to_lease_pct,
+		'properties_below_market': below_market_count,
+		'trend_labels': json.dumps(trend_labels),
+		'trend_data': json.dumps(trend_data),
+		'ltl_labels': json.dumps(ltl_labels),
+		'ltl_data': json.dumps(ltl_data),
+		'ltl_colors': json.dumps(ltl_colors),
+		'hist_labels': json.dumps(hist_labels),
+		'hist_data': json.dumps(hist_data),
+		'property_rows': property_rows,
+		'no_access': False,
+	})
+	return render(request, 'dashboard/market_benchmarking.html', ctx)
+
+
+# ──────────────────────────────────────────────────
+# Move-Out Analysis  (Insights & Analytics)
+# ──────────────────────────────────────────────────
+@login_required
+def moveout_analysis(request):
+	"""Move-Out Analysis page — controllable vs uncontrollable attrition."""
+	import json as _json
+	from datetime import datetime as _dt, timedelta as _td
+
+	_apply_sso_context({}, request)
+	allowed_numbers_raw, allowed_names_raw = _get_user_property_access(request)
+	if allowed_numbers_raw is None and allowed_names_raw is None:
+		allowed_names = []
+		rls_active = False
+	else:
+		allowed_names = sorted({str(n).strip() for n in (allowed_names_raw or []) if str(n).strip()})
+		rls_active = True
+	no_property_access = rls_active and not allowed_names
+
+	# Date range — default trailing 12 months
+	date_from = request.GET.get('date_from', '')
+	date_to = request.GET.get('date_to', '')
+	if not date_from:
+		date_from = (_dt.now() - _td(days=365)).strftime('%Y-%m-%d')
+	if not date_to:
+		date_to = _dt.now().strftime('%Y-%m-%d')
+
+	# Prior year range for YoY
+	try:
+		dt_from = _dt.strptime(date_from, '%Y-%m-%d')
+		dt_to = _dt.strptime(date_to, '%Y-%m-%d')
+	except ValueError:
+		dt_from = _dt.now() - _td(days=365)
+		dt_to = _dt.now()
+	prior_from = (dt_from - _td(days=365)).strftime('%Y-%m-%d')
+	prior_to = (dt_to - _td(days=365)).strftime('%Y-%m-%d')
+
+	CONTROLLABLE = ("'Dissatisfied'", "'Affordability'", "'Skip/Evict/ForcedMove'")
+	UNCONTROLLABLE = ("'Employment'", "'Home Purchase'", "'Military'", "'Transfer'", "'Familial Change'", "'COVID'", "'Health'")
+
+	controllable_sql = f"({','.join(CONTROLLABLE)})"
+	uncontrollable_sql = f"({','.join(UNCONTROLLABLE)})"
+
+	# ── Using olympus_lease_moveout_reasons_trend_monthly (always available) ──
+	TABLE = 'olympus_lease_moveout_reasons_trend_monthly'
+	livcor_filter = "investor NOT ILIKE '%%livcor%%'"
+	date_filter = "enddateofmonth >= %s AND enddateofmonth <= %s"
+	blank_filter = "moveout_category IS NOT NULL AND moveout_category NOT IN ('--', '', 'Undefined', 'other', 'Unknown')"
+
+	rls_clause = ""
+	rls_params: list = []
+	if rls_active and allowed_names:
+		placeholders = ','.join(['%s'] * len(allowed_names))
+		rls_clause = f"AND property_name IN ({placeholders})"
+		rls_params = list(allowed_names)
+
+	base_where = f"WHERE {livcor_filter} AND {date_filter} {rls_clause}"
+	base_params: list = [date_from, date_to] + rls_params
+
+	prior_where = f"WHERE {livcor_filter} AND {date_filter} {rls_clause}"
+	prior_params: list = [prior_from, prior_to] + rls_params
+
+	if no_property_access:
+		context = {
+			'total_moveouts': 0, 'yoy_change': 0, 'yoy_pct': 0, 'yoy_direction': 'neutral',
+			'top_reason': 'N/A', 'top_reason_count': 0,
+			'controllable_pct': 0.0, 'avg_tenure_months': 0.0,
+			'donut_labels_json': '[]', 'donut_data_json': '[]',
+			'trend_labels_json': '[]', 'trend_data_json': '[]',
+			'stacked_labels_json': '[]', 'stacked_controllable_json': '[]',
+			'stacked_uncontrollable_json': '[]', 'stacked_unknown_json': '[]',
+			'property_table': [], 'date_from': date_from, 'date_to': date_to,
+		}
+		return render(request, 'dashboard/moveout_analysis.html', context)
+
+	with connection.cursor() as cur:
+		# ── KPI 1: Total move-outs
+		cur.execute(f"SELECT COALESCE(SUM(move_out_count), 0) FROM {TABLE} {base_where}", base_params)
+		total_moveouts = int(cur.fetchone()[0] or 0)
+
+		# ── KPI 1b: Prior-year for YoY
+		cur.execute(f"SELECT COALESCE(SUM(move_out_count), 0) FROM {TABLE} {prior_where}", prior_params)
+		prior_total = int(cur.fetchone()[0] or 0)
+		yoy_change = round((total_moveouts - prior_total) / prior_total * 100, 1) if prior_total > 0 else 0
+		yoy_direction = 'up' if yoy_change > 0 else ('down' if yoy_change < 0 else 'neutral')
+
+		# ── KPI 2: Top reason
+		cur.execute(f"""
+			SELECT moveout_category, SUM(move_out_count) as cnt
+			FROM {TABLE} {base_where} AND {blank_filter}
+			GROUP BY moveout_category ORDER BY cnt DESC LIMIT 1
+		""", base_params)
+		row = cur.fetchone()
+		top_reason = row[0] if row else 'N/A'
+		top_reason_count = int(row[1]) if row else 0
+
+		# ── KPI 3: Controllable %
+		cur.execute(f"""
+			SELECT COALESCE(SUM(move_out_count), 0) FROM {TABLE}
+			{base_where} AND moveout_category IN {controllable_sql}
+		""", base_params)
+		controllable_count = int(cur.fetchone()[0] or 0)
+		cur.execute(f"""
+			SELECT COALESCE(SUM(move_out_count), 0) FROM {TABLE}
+			{base_where} AND {blank_filter}
+		""", base_params)
+		known_total = int(cur.fetchone()[0] or 0)
+		controllable_pct = round(controllable_count / known_total * 100, 1) if known_total else 0.0
+
+		# ── KPI 4: Avg tenure (not available in monthly table, skip)
+		avg_tenure_months = 0.0
+
+		# ── Chart 1: Donut — top 10 categories
+		cur.execute(f"""
+			SELECT moveout_category, SUM(move_out_count) as cnt
+			FROM {TABLE} {base_where} AND {blank_filter}
+			GROUP BY moveout_category ORDER BY cnt DESC LIMIT 10
+		""", base_params)
+		donut_rows = cur.fetchall()
+		donut_labels = [r[0] for r in donut_rows]
+		donut_data = [int(r[1]) for r in donut_rows]
+
+		# ── Chart 2: Monthly trend
+		cur.execute(f"""
+			SELECT TO_CHAR(enddateofmonth, 'Mon-YY') as mo, SUM(move_out_count) as cnt
+			FROM {TABLE} {base_where}
+			GROUP BY enddateofmonth ORDER BY enddateofmonth
+		""", base_params)
+		trend_rows = cur.fetchall()
+		trend_labels = [r[0] for r in trend_rows]
+		trend_data = [int(r[1]) for r in trend_rows]
+
+		# ── Chart 3: Controllable vs Uncontrollable stacked
+		cur.execute(f"""
+			SELECT TO_CHAR(enddateofmonth, 'Mon-YY') as mo,
+				SUM(CASE WHEN moveout_category IN {controllable_sql} THEN move_out_count ELSE 0 END) as ctrl,
+				SUM(CASE WHEN moveout_category IN {uncontrollable_sql} THEN move_out_count ELSE 0 END) as unctrl,
+				SUM(CASE WHEN moveout_category NOT IN {controllable_sql}
+					AND moveout_category NOT IN {uncontrollable_sql} THEN move_out_count ELSE 0 END) as unk
+			FROM {TABLE} {base_where}
+			GROUP BY enddateofmonth ORDER BY enddateofmonth
+		""", base_params)
+		stacked_rows = cur.fetchall()
+		stacked_labels = [r[0] for r in stacked_rows]
+		stacked_controllable = [int(r[1]) for r in stacked_rows]
+		stacked_uncontrollable = [int(r[2]) for r in stacked_rows]
+		stacked_unknown = [int(r[3]) for r in stacked_rows]
+
+		# ── Property detail table
+		cur.execute(f"""
+			SELECT property_name,
+				SUM(move_out_count) as total,
+				SUM(CASE WHEN moveout_category IN {controllable_sql} THEN move_out_count ELSE 0 END) as ctrl,
+				SUM(CASE WHEN {blank_filter} THEN move_out_count ELSE 0 END) as known
+			FROM {TABLE} {base_where}
+			GROUP BY property_name ORDER BY property_name
+		""", base_params)
+		prop_rows = cur.fetchall()
+
+		# Top reason per property
+		cur.execute(f"""
+			SELECT DISTINCT ON (property_name) property_name, moveout_category, SUM(move_out_count) as cnt
+			FROM {TABLE} {base_where} AND {blank_filter}
+			GROUP BY property_name, moveout_category
+			ORDER BY property_name, cnt DESC
+		""", base_params)
+		prop_top_reasons = {r[0]: r[1] for r in cur.fetchall()}
+
+	property_table = []
+	for r in prop_rows:
+		pname, total, ctrl, known = r[0], int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)
+		cpct = round(float(ctrl) / float(known) * 100, 1) if known > 0 else 0.0
+		tenure = 0.0
+		risk = 'high' if cpct > 15 else ('watch' if cpct > 10 else 'ok')
+		property_table.append({
+			'name': pname, 'total': total, 'controllable_pct': cpct,
+			'top_reason': prop_top_reasons.get(pname, 'N/A'),
+			'avg_tenure': tenure, 'risk': risk,
+		})
+	property_table.sort(key=lambda x: x['controllable_pct'], reverse=True)
+
+	context = {
+		'total_moveouts': total_moveouts,
+		'yoy_change': abs(yoy_change), 'yoy_pct': yoy_change, 'yoy_direction': yoy_direction,
+		'top_reason': top_reason, 'top_reason_count': top_reason_count,
+		'controllable_pct': controllable_pct,
+		'avg_tenure_months': avg_tenure_months,
+		'donut_labels_json': _json.dumps(donut_labels),
+		'donut_data_json': _json.dumps(donut_data),
+		'trend_labels_json': _json.dumps(trend_labels),
+		'trend_data_json': _json.dumps(trend_data),
+		'stacked_labels_json': _json.dumps(stacked_labels),
+		'stacked_controllable_json': _json.dumps(stacked_controllable),
+		'stacked_uncontrollable_json': _json.dumps(stacked_uncontrollable),
+		'stacked_unknown_json': _json.dumps(stacked_unknown),
+		'property_table': property_table,
+		'date_from': date_from, 'date_to': date_to,
+	}
+	return render(request, 'dashboard/moveout_analysis.html', context)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Reputation & Reviews Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def reputation_analytics(request):
+	"""Reputation & Reviews analytics — Google/Yelp/FB ratings per property."""
+	import json as _json
+
+	_apply_sso_context({}, request)
+	allowed_numbers_raw, allowed_names_raw = _get_user_property_access(request)
+	if allowed_numbers_raw is None and allowed_names_raw is None:
+		allowed_names = []
+		rls_active = False
+	else:
+		allowed_names = sorted({str(n).strip() for n in (allowed_names_raw or []) if str(n).strip()})
+		rls_active = True
+	no_access = rls_active and not allowed_names
+
+	if no_access:
+		return render(request, 'dashboard/reputation_analytics.html', {'no_access': True})
+
+	# ── Build RLS clause for property_google_review ──
+	rls_clause = ''
+	rls_params = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND "Property_Name" = ANY(%s)'
+		rls_params = [list(allowed_names)]
+
+	# ── LivCor exclusion sub-query ──
+	livcor_exclude = """
+		"Property_Name" NOT IN (
+			SELECT DISTINCT property_name FROM olympus_lease_trend_analysis
+			WHERE investor ILIKE '%%livcor%%'
+		)
+	"""
+
+	# ── Latest snapshot per property ──
+	latest_sql = f'''
+		SELECT * FROM (
+			SELECT DISTINCT ON ("Property_Name") *
+			FROM analytics.property_google_review
+			WHERE {livcor_exclude}
+			{rls_clause}
+			ORDER BY "Property_Name", "Date_of_Review" DESC
+		) sub
+		ORDER BY "Google_Stars" ASC NULLS LAST
+	'''
+
+	properties = []
+	try:
+		with connection.cursor() as cur:
+			cur.execute(latest_sql, rls_params)
+			cols = [c.name for c in cur.description]
+			rows = cur.fetchall()
+			for r in rows:
+				d = dict(zip(cols, r))
+				stars = float(d.get('Google_Stars') or 0)
+				reviews = int(d.get('Google_Reviews') or 0)
+				yelp_val = d.get('Yelp')
+				fb_val = d.get('FB')
+				if stars < 3.5:
+					risk = 'high'
+				elif stars < 4.0:
+					risk = 'watch'
+				else:
+					risk = 'ok'
+				properties.append({
+					'name': d.get('Property_Name', ''),
+					'stars': stars,
+					'reviews': reviews,
+					'yelp': round(float(yelp_val), 1) if yelp_val is not None else None,
+					'fb': round(float(fb_val), 1) if fb_val is not None else None,
+					'risk': risk,
+				})
+	except Exception as e:
+		print('Reputation latest snapshot query failed:', e)
+
+	# ── KPI calculations ──
+	property_count = len(properties)
+	if property_count:
+		avg_rating = round(sum(p['stars'] for p in properties) / property_count, 2)
+		total_reviews = sum(p['reviews'] for p in properties)
+		below_4_count = sum(1 for p in properties if p['stars'] < 4.0)
+		avg_review_count = round(total_reviews / property_count, 0)
+	else:
+		avg_rating = 0
+		total_reviews = 0
+		below_4_count = 0
+		avg_review_count = 0
+
+	# ── Rating distribution buckets ──
+	buckets = {'4.5+': 0, '4.0-4.4': 0, '3.5-3.9': 0, '3.0-3.4': 0, '<3.0': 0}
+	for p in properties:
+		s = p['stars']
+		if s >= 4.5:
+			buckets['4.5+'] += 1
+		elif s >= 4.0:
+			buckets['4.0-4.4'] += 1
+		elif s >= 3.5:
+			buckets['3.5-3.9'] += 1
+		elif s >= 3.0:
+			buckets['3.0-3.4'] += 1
+		else:
+			buckets['<3.0'] += 1
+	dist_labels = list(buckets.keys())
+	dist_values = list(buckets.values())
+
+	# ── Rating trend (monthly avg) ──
+	trend_labels = []
+	trend_values = []
+	try:
+		trend_sql = f'''
+			SELECT DATE_TRUNC('month', "Date_of_Review")::date AS month,
+			       ROUND(AVG("Google_Stars")::numeric, 2) AS avg_stars
+			FROM analytics.property_google_review
+			WHERE {livcor_exclude}
+			  AND "Date_of_Review" IS NOT NULL
+			  {rls_clause}
+			GROUP BY 1
+			ORDER BY 1
+		'''
+		with connection.cursor() as cur:
+			cur.execute(trend_sql, rls_params)
+			for row in cur.fetchall():
+				if row[0]:
+					trend_labels.append(row[0].strftime('%b %y'))
+					trend_values.append(float(row[1]))
+	except Exception as e:
+		print('Reputation trend query failed:', e)
+
+	# ── Top 5 / Bottom 5 ──
+	sorted_asc = sorted([p for p in properties if p['stars'] > 0], key=lambda x: x['stars'])
+	bottom5 = sorted_asc[:5]
+	top5 = sorted_asc[-5:][::-1]  # descending
+
+	top5_labels = [p['name'] for p in top5]
+	top5_values = [p['stars'] for p in top5]
+	bottom5_labels = [p['name'] for p in bottom5]
+	bottom5_values = [p['stars'] for p in bottom5]
+
+	ctx = {
+		'no_access': False,
+		'avg_rating': avg_rating,
+		'total_reviews': total_reviews,
+		'below_4_count': below_4_count,
+		'avg_review_count': int(avg_review_count),
+		'property_count': property_count,
+		'properties': properties,
+		'dist_labels': _json.dumps(dist_labels),
+		'dist_values': _json.dumps(dist_values),
+		'trend_labels': _json.dumps(trend_labels),
+		'trend_values': _json.dumps(trend_values),
+		'top5_labels': _json.dumps(top5_labels),
+		'top5_values': _json.dumps(top5_values),
+		'bottom5_labels': _json.dumps(bottom5_labels),
+		'bottom5_values': _json.dumps(bottom5_values),
+	}
+	return render(request, 'dashboard/reputation_analytics.html', ctx)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Renewal Pipeline – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+RENEWAL_PIPELINE_VIEW = 'analytics.fact_lease_expiration_renewal'
+
+
+@login_required
+def renewal_pipeline(request):
+	"""Renewal Pipeline analytics page — executive view of lease renewal health."""
+	ctx = _apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params: list = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND p.property_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/renewal_pipeline.html', {'no_access': True})
+
+	# ── Common SQL fragments ──
+	_prop_join = """
+		JOIN web_ai.real_estate_owned_managed_property_stage p
+		  ON p.property_id = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::integer
+		  AND p.type = 'Owned/Managed'
+	"""
+	_actual_num = "REPLACE(REPLACE(r.actual_rent::text, '$', ''), ',', '')::numeric"
+	_new_num = "REPLACE(REPLACE(r.new_rent::text, '$', ''), ',', '')::numeric"
+	_pct_inc = f"CASE WHEN {_actual_num} > 0 THEN ({_new_num} - {_actual_num}) / {_actual_num} * 100 ELSE NULL END"
+	_dol_inc = f"({_new_num} - {_actual_num})"
+	_base_where = "r.import_type = 'Current'"
+
+	with connection.cursor() as cur:
+		# ── 1. KPI Cards ──
+		kpi_sql = f"""
+			SELECT
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days') AS total_expiring,
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision = 'Renewed') AS renewed,
+				AVG({_dol_inc}) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision = 'Renewed') AS avg_increase,
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision IN ('Unknown', 'Vacating')) AS pending_risk
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where} {rls_clause}
+		"""
+		cur.execute(kpi_sql, rls_params)
+		k = cur.fetchone()
+		total_expiring = int(k[0] or 0)
+		renewed = int(k[1] or 0)
+		renewal_rate = round(renewed / total_expiring * 100, 1) if total_expiring else 0
+		avg_increase = round(float(k[2] or 0), 2)
+		pending_risk = k[3] or 0
+
+		# ── 2. Decision Breakdown (donut) ──
+		decision_sql = f"""
+			SELECT COALESCE(INITCAP(r.decision), 'Unknown'), COUNT(*)
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days'
+			  {rls_clause}
+			GROUP BY r.decision
+			ORDER BY COUNT(*) DESC
+		"""
+		cur.execute(decision_sql, rls_params)
+		decision_rows = cur.fetchall()
+		decision_labels = [r[0] or 'Unknown' for r in decision_rows]
+		decision_counts = [r[1] for r in decision_rows]
+
+		# ── 3. Expiration Timeline (next 6 months) ──
+		timeline_sql = f"""
+			SELECT TO_CHAR(DATE_TRUNC('month', r.lease_end_date), 'Mon YYYY') AS mo,
+				   COUNT(*)
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '6 months'
+			  {rls_clause}
+			GROUP BY DATE_TRUNC('month', r.lease_end_date)
+			ORDER BY DATE_TRUNC('month', r.lease_end_date)
+		"""
+		cur.execute(timeline_sql, rls_params)
+		timeline_rows = cur.fetchall()
+		timeline_labels = [r[0] for r in timeline_rows]
+		timeline_counts = [r[1] for r in timeline_rows]
+
+		# ── 4. Rent Increase Distribution (histogram) ──
+		hist_sql = f"""
+			SELECT
+				COUNT(*) FILTER (WHERE {_pct_inc} < 0) AS neg,
+				COUNT(*) FILTER (WHERE {_pct_inc} >= 0 AND {_pct_inc} < 2) AS b0_2,
+				COUNT(*) FILTER (WHERE {_pct_inc} >= 2 AND {_pct_inc} < 5) AS b2_5,
+				COUNT(*) FILTER (WHERE {_pct_inc} >= 5 AND {_pct_inc} < 8) AS b5_8,
+				COUNT(*) FILTER (WHERE {_pct_inc} >= 8) AS b8plus
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.decision = 'Renewed'
+			  AND {_actual_num} > 0
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days'
+			  {rls_clause}
+		"""
+		cur.execute(hist_sql, rls_params)
+		h = cur.fetchone()
+		hist_labels = ['< 0%', '0-2%', '2-5%', '5-8%', '8%+']
+		hist_data = [h[0] or 0, h[1] or 0, h[2] or 0, h[3] or 0, h[4] or 0]
+
+		# ── 5. Property Detail Table ──
+		prop_sql = f"""
+			SELECT
+				p.property_name,
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days') AS expiring,
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision = 'Renewed') AS renewed,
+				AVG({_dol_inc}) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision = 'Renewed') AS avg_inc,
+				COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision IN ('Unknown', 'Vacating')) AS pending
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where} {rls_clause}
+			GROUP BY p.property_name
+			HAVING COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days') > 0
+			ORDER BY
+				CASE WHEN COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days') > 0
+					 THEN COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days' AND r.decision = 'Renewed')::float
+						  / COUNT(*) FILTER (WHERE r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days')
+					 ELSE 0 END ASC
+		"""
+		cur.execute(prop_sql, rls_params)
+		prop_rows_raw = cur.fetchall()
+
+	property_details = []
+	for r in prop_rows_raw:
+		exp = r[1] or 0
+		ren = r[2] or 0
+		rate = round(ren / exp * 100, 1) if exp else 0
+		risk = 'high' if rate < 30 else ('watch' if rate < 50 else 'ok')
+		property_details.append({
+			'name': r[0] or 'Unknown',
+			'expiring': exp,
+			'renewed': ren,
+			'renewal_rate': rate,
+			'avg_increase': round(float(r[3] or 0), 2),
+			'pending': r[4] or 0,
+			'risk': risk,
+		})
+
+	# ── 6. Revenue at Risk (pending unknowns within 30 days) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COUNT(*),
+				COALESCE(AVG({_actual_num}), 0),
+				COALESCE(SUM({_actual_num}), 0)
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
+			  AND r.decision = 'Unknown'
+			  {rls_clause}
+		""", rls_params)
+		ar = cur.fetchone()
+	at_risk_count = int(ar[0] or 0)
+	at_risk_avg_rent = round(float(ar[1] or 0))
+	at_risk_monthly_revenue = round(float(ar[2] or 0))
+	avg_turn_cost = 2384  # from recent avg turn time data
+	avg_turn_days = 14
+	at_risk_total_cost = round(at_risk_count * (avg_turn_cost + at_risk_avg_rent * avg_turn_days / 30))
+
+	# ── 7. Acceptance Rate by Increase Range (pricing optimizer) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				CASE
+					WHEN {_pct_inc} < 0 THEN '<0'
+					WHEN {_pct_inc} < 2 THEN '0-2'
+					WHEN {_pct_inc} < 5 THEN '2-5'
+					WHEN {_pct_inc} < 8 THEN '5-8'
+					ELSE '8+'
+				END AS bucket,
+				COUNT(*) AS total,
+				COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND {_actual_num} > 0
+			  AND r.lease_end_date BETWEEN CURRENT_DATE - INTERVAL '6 months' AND CURRENT_DATE + INTERVAL '90 days'
+			  {rls_clause}
+			GROUP BY 1
+			ORDER BY MIN({_pct_inc})
+		""", rls_params)
+		pricing_rows = cur.fetchall()
+	pricing_labels = []
+	pricing_rates = []
+	pricing_totals = []
+	for r in pricing_rows:
+		pricing_labels.append(r[0] + '%')
+		pricing_totals.append(r[1])
+		pricing_rates.append(round(r[2] / r[1] * 100, 1) if r[1] else 0)
+
+	# ── 8. At-Risk Residents (unknown + within 30 days) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT p.property_name,
+				SPLIT_PART(r.site_id_property_unit_number, '-', 3) AS unit,
+				r.name,
+				r.actual_rent,
+				r.lease_end_date,
+				AGE(r.lease_end_date, r.move_in_date) AS tenure,
+				(r.lease_end_date - CURRENT_DATE) AS days_left
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
+			  AND r.decision = 'Unknown'
+			  {rls_clause}
+			ORDER BY r.lease_end_date ASC
+			LIMIT 50
+		""", rls_params)
+		at_risk_residents = []
+		for r in cur.fetchall():
+			at_risk_residents.append({
+				'property': r[0] or '--', 'unit': r[1] or '--',
+				'resident': r[2] or '--', 'rent': str(r[3] or '$0'),
+				'lease_end': r[4].strftime('%m/%d/%Y') if r[4] else '--',
+				'tenure': str(r[5] or '--'),
+				'days_left': int(r[6]) if r[6] is not None else 0,
+			})
+
+	# ── 9. Tenure vs Renewal Rate ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				CASE
+					WHEN (r.lease_end_date - r.move_in_date) < 365 THEN '<1 year'
+					WHEN (r.lease_end_date - r.move_in_date) < 730 THEN '1-2 years'
+					WHEN (r.lease_end_date - r.move_in_date) < 1095 THEN '2-3 years'
+					ELSE '3+ years'
+				END AS tenure_band,
+				COUNT(*) AS total,
+				COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed,
+				COALESCE(AVG({_actual_num}), 0) AS avg_rent
+			FROM {RENEWAL_PIPELINE_VIEW} r
+			{_prop_join}
+			WHERE {_base_where}
+			  AND r.lease_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '90 days'
+			  AND r.move_in_date IS NOT NULL
+			  {rls_clause}
+			GROUP BY 1
+			ORDER BY MIN(r.lease_end_date - r.move_in_date)
+		""", rls_params)
+		tenure_data = []
+		for r in cur.fetchall():
+			t = int(r[1] or 0)
+			ren = int(r[2] or 0)
+			tenure_data.append({
+				'band': r[0], 'total': t, 'renewed': ren,
+				'rate': round(ren / t * 100, 1) if t else 0,
+				'avg_rent': round(float(r[3] or 0)),
+			})
+
+	ctx.update({
+		'total_expiring': total_expiring,
+		'renewed': renewed,
+		'renewal_rate': renewal_rate,
+		'avg_increase': avg_increase,
+		'pending_risk': pending_risk,
+		'decision_labels': json.dumps(decision_labels),
+		'decision_counts': json.dumps(decision_counts),
+		'timeline_labels': json.dumps(timeline_labels),
+		'timeline_counts': json.dumps(timeline_counts),
+		'hist_labels': json.dumps(hist_labels),
+		'hist_data': json.dumps(hist_data),
+		'property_details': property_details,
+		'property_count': len(property_details),
+		'no_access': False,
+		# New dynamic features
+		'at_risk_count': at_risk_count,
+		'at_risk_avg_rent': at_risk_avg_rent,
+		'at_risk_monthly_revenue': at_risk_monthly_revenue,
+		'at_risk_total_cost': at_risk_total_cost,
+		'avg_turn_cost': avg_turn_cost,
+		'pricing_labels': json.dumps(pricing_labels),
+		'pricing_rates': json.dumps(pricing_rates),
+		'pricing_totals': json.dumps(pricing_totals),
+		'at_risk_residents': at_risk_residents,
+		'tenure_data': tenure_data,
+	})
+	return render(request, 'dashboard/renewal_pipeline.html', ctx)

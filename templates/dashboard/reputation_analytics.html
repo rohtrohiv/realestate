@@ -1,0 +1,307 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Reputation Analytics — Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
+body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+.ia-wrap { padding:0 24px 48px;max-width:none; }
+.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
+.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
+.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
+.ia-grid { display:grid;gap:var(--gap); }
+.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
+.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
+.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-card-hdr { display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px; }
+.ia-card-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.ia-card-value { font-size:32px;font-weight:800;color:var(--text);line-height:1.1; }
+.ia-card-value.green { color:#22915A; }
+.ia-card-value.red { color:#D44040; }
+.ia-card-value.orange { color:#D47820; }
+.ia-card-value.blue { color:#273B56; }
+.ia-card-sub { font-size:12px;color:var(--muted);margin-top:6px; }
+.ia-yoy { font-size:12px;font-weight:700;margin-top:4px; }
+.ia-yoy.up { color:#22915A; }
+.ia-yoy.down { color:#D44040; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
+.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
+.ia-chart-wrap { position:relative;height:280px; }
+.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
+.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px; }
+.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
+.ia-table { width:100%;border-collapse:collapse;font-size:13px; }
+.ia-table th { text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:8px 12px;border-bottom:2px solid var(--border); }
+.ia-table td { padding:10px 12px;border-bottom:1px solid #F5F5F0;color:var(--text); }
+.ia-table tr:hover { background:#FAFAF5; }
+.risk-pill { display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;font-weight:700; }
+.risk-pill.high { background:#FEF2F2;color:#D44040; }
+.risk-pill.watch { background:#FFF7ED;color:#D47820; }
+.risk-pill.ok { background:#F0FDF4;color:#22915A; }
+.ia-see-all { display:block;text-align:center;padding:12px;font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;border-top:1px solid var(--border);margin-top:4px; }
+.ia-dual-chart { display:grid;grid-template-columns:1fr 1fr;gap:var(--gap); }
+.ia-dual-chart .ia-chart-wrap { height:220px; }
+@media(max-width:900px){ .ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3,.ia-grid-2,.ia-dual-chart{grid-template-columns:1fr;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ia-wrap">
+
+  {% if no_access %}
+  <div style="text-align:center;padding:80px 24px;color:var(--muted);">
+    <div style="font-size:48px;margin-bottom:16px;">&#128274;</div>
+    <h3 style="margin:0 0 8px;font-size:18px;color:var(--text);">No Property Access</h3>
+    <p style="margin:0;font-size:13px;">Your account does not have access to any properties.</p>
+  </div>
+  {% else %}
+
+  <!-- Header -->
+  <div class="ia-hdr">
+    <div>
+      <div class="ia-title">Reputation &amp; Reviews</div>
+      <div class="ia-sub">Google, Yelp &amp; Facebook ratings &middot; latest snapshot per property</div>
+    </div>
+    <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div class="ia-card-label">Portfolio Avg Rating</div>
+      <div class="ia-card-value blue">{{ avg_rating }}</div>
+      <div class="ia-card-sub">Google Stars (avg across {{ property_count }} properties)</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Total Reviews</div>
+      <div class="ia-card-value green">{{ total_reviews|intcomma }}</div>
+      <div class="ia-card-sub">Sum of Google Reviews across all properties</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Properties Below 4.0</div>
+      <div class="ia-card-value red">{{ below_4_count }}</div>
+      <div class="ia-card-sub">Properties needing reputation attention</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Avg Review Count</div>
+      <div class="ia-card-value blue">{{ avg_review_count }}</div>
+      <div class="ia-card-sub">Average reviews per property</div>
+    </div>
+  </div>
+
+  <!-- Charts Row 1: Distribution + Trend -->
+  <div class="ia-grid ia-grid-2" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Rating Distribution</div>
+      <div class="ia-chart-sub">Properties by star range</div>
+      <div class="ia-chart-wrap">
+        <canvas id="ratingDistChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Rating Trend</div>
+      <div class="ia-chart-sub">Portfolio avg rating (monthly)</div>
+      <div class="ia-chart-wrap">
+        <canvas id="ratingTrendChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts Row 2: Top/Bottom 5 -->
+  <div class="ia-chart-card" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-title">Top &amp; Bottom Rated Properties</div>
+    <div class="ia-chart-sub">Highest vs lowest Google Stars</div>
+    <div class="ia-dual-chart" style="margin-top:16px;">
+      <div>
+        <div style="font-size:12px;font-weight:600;color:#22915A;margin-bottom:8px;">Top 5</div>
+        <div class="ia-chart-wrap"><canvas id="top5Chart"></canvas></div>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:600;color:#D44040;margin-bottom:8px;">Bottom 5</div>
+        <div class="ia-chart-wrap"><canvas id="bottom5Chart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Property Detail Table -->
+  <div class="ia-table-card">
+    <div class="ia-table-hdr">
+      <div class="ia-table-title">Property Details</div>
+      <div style="font-size:12px;color:var(--muted);">Sorted by Google Stars (worst first)</div>
+    </div>
+    <table class="ia-table" id="repTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Google Stars</th>
+          <th>Total Reviews</th>
+          <th>Yelp</th>
+          <th>Facebook</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in properties %}
+        <tr class="prop-row" {% if forloop.counter > 10 %}style="display:none"{% endif %}>
+          <td style="font-weight:600;">{{ row.name }}</td>
+          <td>{{ row.stars }}</td>
+          <td>{{ row.reviews|intcomma }}</td>
+          <td>{{ row.yelp|default_if_none:"--" }}</td>
+          <td>{{ row.fb|default_if_none:"--" }}</td>
+          <td><span class="risk-pill {{ row.risk }}">{{ row.risk }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">No data available</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if properties|length > 10 %}
+    <div class="ia-see-all" id="seeAllBtn" onclick="toggleAllRows()">See all {{ properties|length }} properties</div>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  {% if not no_access %}
+  var COLORS = ['#273B56','#3B82F6','#22915A','#D47820','#D44040','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1'];
+  var gridColor = '#F0EDE8';
+  Chart.defaults.font.family = "'DM Sans', system-ui, sans-serif";
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = '#6D6A63';
+
+  // Rating Distribution (horizontal bar)
+  var distLabels = {{ dist_labels|safe }};
+  var distValues = {{ dist_values|safe }};
+  var distColors = ['#22915A','#4CAF50','#FFC107','#FF9800','#D44040'];
+  new Chart(document.getElementById('ratingDistChart'), {
+    type: 'bar',
+    data: {
+      labels: distLabels,
+      datasets: [{
+        data: distValues,
+        backgroundColor: distColors,
+        borderRadius: 4,
+        barThickness: 28,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      indexAxis: 'y',
+      plugins: {
+        legend: { display: false },
+        tooltip: { backgroundColor: '#1E293B', titleFont: { weight: '600' } }
+      },
+      scales: {
+        x: { grid: { color: gridColor }, beginAtZero: true, ticks: { precision: 0 } },
+        y: { grid: { display: false } }
+      }
+    }
+  });
+
+  // Rating Trend (line)
+  var trendLabels = {{ trend_labels|safe }};
+  var trendValues = {{ trend_values|safe }};
+  new Chart(document.getElementById('ratingTrendChart'), {
+    type: 'line',
+    data: {
+      labels: trendLabels,
+      datasets: [{
+        label: 'Avg Rating',
+        data: trendValues,
+        borderColor: '#273B56',
+        backgroundColor: 'rgba(39,59,86,.08)',
+        borderWidth: 2.5,
+        fill: true,
+        tension: 0.3,
+        pointRadius: 3,
+        pointBackgroundColor: '#273B56',
+        pointHoverRadius: 5,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E293B',
+          titleFont: { weight: '600' },
+          callbacks: { label: function(ctx) { return ctx.parsed.y.toFixed(2) + ' stars'; } }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 45 } },
+        y: { grid: { color: gridColor }, min: 2, max: 5, ticks: { stepSize: 0.5 } }
+      }
+    }
+  });
+
+  // Top 5 (horizontal bar)
+  function makeHBar(canvasId, labels, data, color) {
+    new Chart(document.getElementById(canvasId), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          data: data,
+          backgroundColor: color,
+          borderRadius: 4,
+          barThickness: 22,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: 'y',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1E293B',
+            callbacks: { label: function(ctx) { return ctx.parsed.x.toFixed(1) + ' stars'; } }
+          }
+        },
+        scales: {
+          x: { grid: { color: gridColor }, min: 0, max: 5, ticks: { stepSize: 1 } },
+          y: {
+            grid: { display: false },
+            ticks: {
+              font: { size: 10 },
+              callback: function(value) {
+                var lbl = this.getLabelForValue(value);
+                return lbl.length > 22 ? lbl.substring(0, 20) + '...' : lbl;
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+
+  makeHBar('top5Chart', {{ top5_labels|safe }}, {{ top5_values|safe }}, '#22915A');
+  makeHBar('bottom5Chart', {{ bottom5_labels|safe }}, {{ bottom5_values|safe }}, '#D44040');
+
+  {% endif %}
+});
+
+function toggleAllRows() {
+  var rows = document.querySelectorAll('.prop-row');
+  var btn = document.getElementById('seeAllBtn');
+  var isExpanded = btn.dataset.expanded === '1';
+  rows.forEach(function(row, i) {
+    if (i >= 10) row.style.display = isExpanded ? 'none' : '';
+  });
+  btn.dataset.expanded = isExpanded ? '0' : '1';
+  btn.textContent = isExpanded ? 'See all ' + rows.length + ' properties' : 'Show fewer';
+}
+</script>
+{% endblock %}

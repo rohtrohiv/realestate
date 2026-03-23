@@ -112,4 +112,9 @@ urlpatterns = [
     path('api/expense-templates/', views.expense_templates_api, name='expense_templates_api'),
     path('api/expense-templates/<int:pk>/', views.expense_template_detail_api, name='expense_template_detail_api'),
     path('api/expense-send-reminders/', views.expense_send_reminders_api, name='expense_send_reminders_api'),
+    path('insights/move-out-analysis/', views.moveout_analysis, name='moveout_analysis'),
+    path('insights/reputation/', views.reputation_analytics, name='reputation_analytics'),
+    path('insights/revenue/', views.revenue_optimization, name='revenue_optimization'),
+    path('insights/market-benchmarking/', views.market_benchmarking, name='market_benchmarking'),
+    path('insights/renewal-pipeline/', views.renewal_pipeline, name='renewal_pipeline'),
 ]

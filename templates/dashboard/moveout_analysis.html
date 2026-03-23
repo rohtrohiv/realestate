@@ -1,0 +1,287 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Move-Out Analysis — Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
+body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+.ia-wrap { padding:0 24px 48px;max-width:none; }
+.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
+.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
+.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
+.ia-grid { display:grid;gap:var(--gap); }
+.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
+.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
+.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-card-hdr { display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px; }
+.ia-card-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.ia-card-value { font-size:32px;font-weight:800;color:var(--text);line-height:1.1; }
+.ia-card-value.green { color:#22915A; }
+.ia-card-value.red { color:#D44040; }
+.ia-card-value.orange { color:#D47820; }
+.ia-card-value.blue { color:#273B56; }
+.ia-card-sub { font-size:12px;color:var(--muted);margin-top:6px; }
+.ia-yoy { font-size:12px;font-weight:700;margin-top:4px; }
+.ia-yoy.up { color:#D44040; }
+.ia-yoy.down { color:#22915A; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
+.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
+.ia-chart-wrap { position:relative;height:280px; }
+.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
+.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px; }
+.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
+.ia-table { width:100%;border-collapse:collapse;font-size:13px; }
+.ia-table th { text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:8px 12px;border-bottom:2px solid var(--border); }
+.ia-table td { padding:10px 12px;border-bottom:1px solid #F5F5F0;color:var(--text); }
+.ia-table tr:hover { background:#FAFAF5; }
+.risk-pill { display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;font-weight:700; }
+.risk-pill.high { background:#FEF2F2;color:#D44040; }
+.risk-pill.watch { background:#FFF7ED;color:#D47820; }
+.risk-pill.ok { background:#F0FDF4;color:#22915A; }
+.ia-see-all { display:block;text-align:center;padding:12px;font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;border-top:1px solid var(--border);margin-top:4px; }
+.ia-date-filter { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
+.ia-date-filter input[type="date"] {
+  font-family:'DM Sans',system-ui,sans-serif;font-size:12px;
+  padding:6px 10px;border:1px solid var(--border);border-radius:8px;
+  background:var(--page-bg);color:var(--text);
+}
+.ia-date-filter .btn-apply {
+  padding:6px 16px;border-radius:8px;border:1px solid var(--accent);
+  background:var(--accent);color:#fff;font-size:12px;font-weight:600;
+  cursor:pointer;font-family:'DM Sans',system-ui,sans-serif;
+}
+.ia-date-filter .btn-apply:hover { opacity:.9; }
+@media(max-width:900px){ .ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3{grid-template-columns:1fr;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ia-wrap">
+  <!-- Header -->
+  <div class="ia-hdr">
+    <div>
+      <div class="ia-title">Move-Out Analysis</div>
+      <div class="ia-sub">Controllable vs uncontrollable attrition &middot; {{ date_from }} to {{ date_to }}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:16px;">
+      <form class="ia-date-filter" method="get" action="">
+        <label style="font-size:11px;color:var(--muted);font-weight:600;">From</label>
+        <input type="date" name="date_from" value="{{ date_from }}">
+        <label style="font-size:11px;color:var(--muted);font-weight:600;">To</label>
+        <input type="date" name="date_to" value="{{ date_to }}">
+        <button type="submit" class="btn-apply">Apply</button>
+      </form>
+      <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+    </div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div class="ia-card-label">Total Move-Outs</div>
+      <div class="ia-card-value blue">{{ total_moveouts|intcomma }}</div>
+      <div class="ia-yoy {% if yoy_direction == 'up' %}up{% elif yoy_direction == 'down' %}down{% else %}{% endif %}">
+        {% if yoy_direction == 'up' %}&#9650;{% elif yoy_direction == 'down' %}&#9660;{% else %}&#8212;{% endif %}
+        {{ yoy_change }}% YoY
+      </div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Top Reason</div>
+      <div class="ia-card-value" style="font-size:22px;">{{ top_reason }}</div>
+      <div class="ia-card-sub">{{ top_reason_count|intcomma }} occurrences</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Controllable %</div>
+      <div class="ia-card-value {% if controllable_pct > 15 %}red{% elif controllable_pct > 10 %}orange{% else %}green{% endif %}">{{ controllable_pct }}%</div>
+      <div class="ia-card-sub">Of known-reason move-outs</div>
+    </div>
+    <div class="ia-card">
+      <div class="ia-card-label">Avg Tenure</div>
+      <div class="ia-card-value blue">{{ avg_tenure_months }} mo</div>
+      <div class="ia-card-sub">Average residency before move-out</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="ia-grid ia-grid-3" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Move-Out Categories</div>
+      <div class="ia-chart-sub">Top reasons (excluding blanks)</div>
+      <div class="ia-chart-wrap">
+        <canvas id="donutChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Monthly Trend</div>
+      <div class="ia-chart-sub">Total move-outs per month</div>
+      <div class="ia-chart-wrap">
+        <canvas id="trendChart"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Controllable vs Uncontrollable</div>
+      <div class="ia-chart-sub">Monthly breakdown by category type</div>
+      <div class="ia-chart-wrap">
+        <canvas id="stackedChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Property Detail Table -->
+  <div class="ia-table-card">
+    <div class="ia-table-hdr">
+      <div class="ia-table-title">Property Detail</div>
+      <div style="font-size:12px;color:var(--muted);">Sorted by controllable % (highest first)</div>
+    </div>
+    <table class="ia-table" id="propTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Total</th>
+          <th>Controllable %</th>
+          <th>Top Reason</th>
+          <th>Avg Tenure</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in property_table %}
+        <tr class="prop-row" {% if forloop.counter > 10 %}style="display:none"{% endif %}>
+          <td style="font-weight:600;">{{ row.name }}</td>
+          <td>{{ row.total|intcomma }}</td>
+          <td style="font-weight:600;{% if row.controllable_pct > 15 %}color:#D44040{% elif row.controllable_pct > 10 %}color:#D47820{% else %}color:#22915A{% endif %}">{{ row.controllable_pct }}%</td>
+          <td>{{ row.top_reason }}</td>
+          <td>{{ row.avg_tenure }} mo</td>
+          <td><span class="risk-pill {{ row.risk }}">{{ row.risk }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">No data available</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if property_table|length > 10 %}
+    <div class="ia-see-all" id="seeAllBtn" onclick="toggleAllRows()">See all {{ property_table|length }} properties</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  var COLORS = ['#273B56','#3B82F6','#22915A','#D47820','#D44040','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1'];
+  var gridColor = '#F0EDE8';
+  Chart.defaults.font.family = "'DM Sans', system-ui, sans-serif";
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = '#6D6A63';
+
+  // Donut -- Category Breakdown
+  var donutLabels = {{ donut_labels_json|safe }};
+  var donutData = {{ donut_data_json|safe }};
+  if (donutLabels.length) {
+    new Chart(document.getElementById('donutChart'), {
+      type: 'doughnut',
+      data: {
+        labels: donutLabels,
+        datasets: [{
+          data: donutData,
+          backgroundColor: COLORS.slice(0, donutLabels.length),
+          borderWidth: 0,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '65%',
+        plugins: {
+          legend: { position: 'right', labels: { boxWidth: 10, padding: 8, font: { size: 11 } } },
+          tooltip: { backgroundColor: '#1E293B', titleFont: { weight: '600' } }
+        }
+      }
+    });
+  }
+
+  // Line -- Monthly Trend
+  var trendLabels = {{ trend_labels_json|safe }};
+  var trendData = {{ trend_data_json|safe }};
+  if (trendLabels.length) {
+    new Chart(document.getElementById('trendChart'), {
+      type: 'line',
+      data: {
+        labels: trendLabels,
+        datasets: [{
+          label: 'Move-Outs',
+          data: trendData,
+          borderColor: '#273B56',
+          backgroundColor: 'rgba(39,59,86,.08)',
+          borderWidth: 2.5,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 3,
+          pointBackgroundColor: '#273B56',
+          pointHoverRadius: 5,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { backgroundColor: '#1E293B', titleFont: { weight: '600' } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { maxRotation: 45 } },
+          y: { grid: { color: gridColor }, beginAtZero: true, ticks: { precision: 0 } }
+        }
+      }
+    });
+  }
+
+  // Stacked Bar -- Controllable vs Uncontrollable
+  var stackLabels = {{ stacked_labels_json|safe }};
+  var stackCtrl = {{ stacked_controllable_json|safe }};
+  var stackUnctrl = {{ stacked_uncontrollable_json|safe }};
+  var stackUnk = {{ stacked_unknown_json|safe }};
+  if (stackLabels.length) {
+    new Chart(document.getElementById('stackedChart'), {
+      type: 'bar',
+      data: {
+        labels: stackLabels,
+        datasets: [
+          { label: 'Controllable', data: stackCtrl, backgroundColor: '#D44040', borderRadius: 4 },
+          { label: 'Uncontrollable', data: stackUnctrl, backgroundColor: '#3B82F6', borderRadius: 4 },
+          { label: 'Unknown/Other', data: stackUnk, backgroundColor: '#E5E7EB', borderRadius: 4 },
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12, font: { size: 11 } } },
+          tooltip: { backgroundColor: '#1E293B', titleFont: { weight: '600' } }
+        },
+        scales: {
+          x: { stacked: true, grid: { display: false }, ticks: { maxRotation: 45 } },
+          y: { stacked: true, grid: { color: gridColor }, beginAtZero: true, ticks: { precision: 0 } }
+        }
+      }
+    });
+  }
+});
+
+function toggleAllRows() {
+  var rows = document.querySelectorAll('.prop-row');
+  var btn = document.getElementById('seeAllBtn');
+  var isExpanded = btn.dataset.expanded === '1';
+  rows.forEach(function(row, i) {
+    if (i >= 10) row.style.display = isExpanded ? 'none' : '';
+  });
+  btn.dataset.expanded = isExpanded ? '0' : '1';
+  btn.textContent = isExpanded ? 'See all ' + rows.length + ' properties' : 'Show fewer';
+}
+</script>
+{% endblock %}
