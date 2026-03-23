@@ -42,9 +42,34 @@ def scan_pipeline_deals():
         cached_files = cache.get('files', {})
         needs_update = False
 
-        # Remove deleted files from cache
+        # Also scan Completed/ folder for previously processed files
+        completed_pdfs = []
+        if os.path.isdir(COMPLETED_DIR):
+            completed_pdfs = [f for f in os.listdir(COMPLETED_DIR)
+                              if f.lower().endswith('.pdf') and os.path.isfile(os.path.join(COMPLETED_DIR, f))]
+            for filename in completed_pdfs:
+                if filename not in cached_files:
+                    filepath = os.path.join(COMPLETED_DIR, filename)
+                    mtime = os.path.getmtime(filepath)
+                    needs_update = True
+                    try:
+                        parsed = _parse_pdf(filepath, filename)
+                        cached_files[filename] = {'mtime': mtime, **parsed}
+                    except Exception as exc:
+                        logger.warning("Failed to parse completed file %s: %s", filename, exc)
+                        cached_files[filename] = {
+                            'mtime': mtime,
+                            'deal_name': _extract_deal_name(filename),
+                            'doc_type': _classify_doc_type(filename),
+                            'is_signed': 'signed' in filename.lower(),
+                            'parsed': {},
+                        }
+
+        all_known_files = set(pdf_files) | set(completed_pdfs)
+
+        # Remove cached entries only if file is gone from BOTH pipeline AND completed
         for cached_name in list(cached_files.keys()):
-            if cached_name not in pdf_files:
+            if cached_name not in all_known_files:
                 del cached_files[cached_name]
                 needs_update = True
 
