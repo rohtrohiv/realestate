@@ -5,19 +5,20 @@
 <style>
 /* ── Root ── */
 .drill-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; }
-.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; padding-top:12px; }
+.drill-page  { display:flex; flex-direction:column; gap:24px; padding-bottom:48px; }
 
 /* ── Floating Filter Toggle ── */
 .filter-toggle-floating {
   position:fixed; left:24px; top:calc(var(--topbar-h) + 16px);
-  display:flex; align-items:center; gap:8px; padding:10px 18px;
+  display:flex; align-items:center; gap:8px; padding:11px 18px;
   border-radius:14px; background:#273B56;
   border:1px solid rgba(255,255,255,.15); color:#fff;
   font-size:13px; font-weight:600; cursor:pointer;
   box-shadow:0 4px 16px rgba(39,59,86,.35); z-index:90;
   transition:left .28s ease, transform .18s, box-shadow .2s; white-space:nowrap;
-  font-family:'DM Sans',system-ui,sans-serif;
+  font-family:'DM Sans',Inter,sans-serif;
 }
+.filter-btn-label { white-space:nowrap; }
 .filter-toggle-floating:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(39,59,86,.45); }
 .filter-toggle-floating.filter-active { background:#1C2E47; left:calc(280px + 16px); }
 
@@ -168,12 +169,12 @@
 }
 .pane-date-inputs input[type="date"]:focus { outline:none; border-color:#273B56; box-shadow:0 0 0 2px rgba(39,59,86,.2); }
 
-/* ── Page Header ── */
+/* ── Page Header (matches dashboard .dash-header) ── */
 .drill-header {
-  background:#fff; border-bottom:1px solid var(--bdr);
-  padding:10px 16px; margin:0 -16px 24px;
-  display:flex; align-items:center; justify-content:space-between;
-  position:sticky; top:0; z-index:50;
+    background: #fff; border-bottom: 1px solid var(--bdr);
+    padding: 10px 16px; margin-bottom: 24px; width: 100%;
+    display: flex; align-items: center; justify-content: space-between;
+        margin-top: -23px;
 }
 .drill-header-left { }
 .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
@@ -186,8 +187,19 @@
   font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin:0;
 }
 .drill-header .drill-sub {
-  font-size:11px; color:var(--t3); margin-top:2px; font-weight:400;
+  font-size:12px; color:var(--t2); margin-top:2px; font-weight:400;
 }
+/* ── Floating Back to Dashboard button (sits left of AI float btn) ── */
+.drill-back-float {
+  position:fixed; top:calc(var(--topbar-h) + 16px); right:calc(24px + 160px); z-index:999;
+  display:flex; align-items:center; gap:6px; padding:11px 18px; border-radius:12px;
+  background:#fff; border:1px solid #D1D5DB; color:#273B56;
+  font-size:13px; font-weight:600; cursor:pointer;
+  box-shadow:0 4px 16px rgba(39,59,86,.15); transition:all .2s;
+  text-decoration:none; white-space:nowrap;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.drill-back-float:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(39,59,86,.25); border-color:#273B56; }
 .drill-nav { display:flex; gap:8px; flex-wrap:wrap; }
 .drill-nav-link {
   display:flex; align-items:center; gap:6px; padding:7px 14px; border-radius:8px;
@@ -408,6 +420,8 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
 /* ── Responsive ── */
 @media (max-width:768px){
   .drill-header { flex-direction:column; align-items:flex-start; gap:16px; }
+  .drill-back-float { padding:8px; border-radius:50%; right:calc(24px + 56px); }
+  .drill-back-float span { display:none; }
   .charts-grid  { grid-template-columns:1fr; }
   .filter-pane  { width:100%; }
   .filter-backdrop { left:0; }
@@ -421,8 +435,8 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
 
   <!-- ── Floating Filter Button ── -->
   <button id="filterToggle" class="filter-toggle-floating" aria-label="Open filters" title="Open filters">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-    <span>Filters</span>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <span class="filter-btn-label">Filters</span>
   </button>
 
   <!-- ── Filter Backdrop ── -->
@@ -515,21 +529,23 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
   <!-- ── Main Content ── -->
   <div class="drill-page">
 
-    <!-- Page Header -->
+    <!-- Page Header (matches dashboard layout) -->
     <div class="drill-header">
       <div class="drill-header-left">
         <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>Details</div>
         <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
         {% block drill_subtitle_row %}{% endblock %}
       </div>
-      <div class="drill-nav" style="display:flex;align-items:center;gap:16px;">
+      <div class="drill-sub">
         {% block drill_header_right %}{% endblock %}
-        <a href="{{ dashboard_return_url }}" class="drill-nav-link back" style="background:#fff;border:1px solid #D1D5DB;border-radius:8px;padding:6px 12px;font-size:13px;color:#273B56;text-decoration:none;display:flex;align-items:center;gap:6px;white-space:nowrap;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-          Back to Dashboard
-        </a>
       </div>
     </div>
+
+    <!-- Floating Back to Dashboard (same line as AI float btn) -->
+    <a href="{{ dashboard_return_url }}" class="drill-back-float">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+      Back to Dashboard
+    </a>
 
     {% if error %}
       <div class="empty-state">{{ error }}</div>

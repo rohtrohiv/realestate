@@ -226,10 +226,24 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     access_token = (session_tokens or {}).get('access_token')
 
     unresolved_groups = [g for g in sso_groups if g and g not in group_display_names]
-    if refresh_graph:
+
+    # If session already has ALL groups resolved, skip the Graph API call entirely.
+    # The names were resolved during SSO login and cached in the session — no need
+    # to hit Graph on every page load.
+    all_cached = all(
+        session_group_names.get(g) and session_group_names[g] != g
+        for g in sso_groups if g
+    )
+    if all_cached and not refresh_graph:
+        # All group names already resolved in session — use them directly
+        group_display_names = {g: session_group_names[g] for g in sso_groups if g}
+        unresolved_groups = []
+    elif refresh_graph:
         unresolved_groups = [g for g in sso_groups if g]
+        # Keep session_group_names as fallback; only clear if Graph succeeds
         group_display_names = {}
 
+    graph_succeeded = False
     if AdfsBaseBackend and access_token and unresolved_groups:
         try:
             backend = AdfsBaseBackend()
@@ -240,6 +254,7 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
                     print(f"Resolved group names for user {getattr(request, 'user', None)}: {resolved}")
                     logger.info("Resolved %s group display names via Microsoft Graph", len(resolved))
                     group_display_names.update(resolved)
+                    graph_succeeded = True
         except PermissionDenied:
             logger.warning(
                 "Graph access denied for user %s when resolving groups",
@@ -250,6 +265,13 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
                 "Unexpected error resolving Graph group names for user %s",
                 getattr(getattr(request, 'user', None), 'username', None),
             )
+
+    # If Graph failed during a refresh, fall back to session-cached names
+    # so we never lose previously resolved group names.
+    if refresh_graph and not graph_succeeded and session_group_names:
+        for gid in sso_groups:
+            if gid not in group_display_names and gid in session_group_names:
+                group_display_names[gid] = session_group_names[gid]
 
     if session is not None:
         combined_group_names = dict(session_group_names)
