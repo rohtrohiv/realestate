@@ -21189,6 +21189,7 @@ def overview_page(request):
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
+		'is_developer': bool(_get_user_group_slugs(request) & {'spdeveloper', 'spcorporate'}),
 	}
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed)
 	try:

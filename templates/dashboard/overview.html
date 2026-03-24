@@ -1857,4 +1857,191 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+
+{% if is_developer %}
+<!-- ══ Service Card Modal (developer only) ══ -->
+<div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
+        <h3 id="scTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="scBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var OV_SERVICE_CARDS = {
+  total_units: {
+    title: 'Total Units',
+    formula: 'SUM(total_units) from latest snapshot + manual overrides for properties not yet in snapshot',
+    tables: ['web_ai.olympus_lease_trend_analysis'],
+    fields: ['snapshotdate', 'total_units', 'property_number'],
+    filters: ['Excludes LivCor (investor)', 'Uses latest snapshot date', 'Manual override: #139 Coronado on Briarwood (384 units) when not in snapshot'],
+    yoy: 'N/A — shows current total',
+    notes: 'Total apartment units across all active non-LivCor properties.<br><strong>Same Store mode:</strong> Excludes properties acquired or sold during the selected month using analytics.dim_info_property acquisition_date/sold_date.'
+  },
+  communities: {
+    title: 'Communities',
+    formula: 'COUNT(DISTINCT property_number) from latest snapshot + manual properties',
+    tables: ['web_ai.olympus_lease_trend_analysis'],
+    fields: ['property_number', 'property_name'],
+    filters: ['Excludes LivCor', 'Adds manual properties not yet in snapshot (#139 Coronado)'],
+    yoy: 'N/A — shows current count',
+    notes: 'Number of distinct apartment communities in portfolio.<br><strong>Same Store mode:</strong> Excludes properties acquired or sold during the physical month close period.'
+  },
+  avg_occupancy: {
+    title: 'Avg Occupancy',
+    formula: 'AVG(percentage_occupacy) where percentage_occupacy > 0',
+    tables: ['web_ai.olympus_lease_trend_analysis'],
+    fields: ['percentage_occupacy', 'snapshotdate', 'property_number'],
+    filters: ['Excludes LivCor', 'Excludes properties with 0% occupancy (new/under-development)', 'Uses latest snapshot date'],
+    yoy: 'N/A — shows current average',
+    notes: 'Average physical occupancy percentage. Properties with 0% occupancy excluded from average (new acquisitions, under development).<br><strong>Same Store mode:</strong> Excludes properties acquired or sold during the month.'
+  },
+  monthly_revenue: {
+    title: 'Monthly Revenue',
+    formula: 'SUM(total_rental_income) from last complete KPI month',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['total_rental_income', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'Uses last month with non-NULL total_rental_income (physical month close)', 'Current month usually NULL until month-end close'],
+    yoy: 'N/A — shows current total',
+    notes: 'Total gross rental income for the most recent complete month.<br>Current month (e.g. Mar-2026) typically shows NULL until the month closes.<br>Falls back to the last month with data (e.g. Feb-2026).'
+  },
+  renewal_conversion: {
+    title: 'Renewal Conversion',
+    formula: '(renewed / expirations) × 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'Uses latest KPI month with data'],
+    yoy: 'Compares current month vs same month prior year',
+    notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction (0.50 = 50%).'
+  },
+  trade_out: {
+    title: 'Trade Out',
+    formula: 'AVG trade out = AVG(new lease rent - prior lease rent)',
+    tables: ['web_ai.olympus_lease_trend_analysis'],
+    fields: ['effective_rent'],
+    filters: ['Excludes LivCor', 'Only leases with positive trade-out'],
+    yoy: 'N/A — shows current average trade-out amount',
+    notes: 'Average dollar difference between new lease rent and prior lease rent on unit turns. Positive = rent increase on turnover.'
+  },
+  exposure: {
+    title: 'Exposure (8 Weeks)',
+    formula: 'AVG(exposure) × 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['exposure', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'Uses latest KPI month with data'],
+    yoy: 'Compares current month vs same month prior year',
+    notes: 'Percentage of units projected vacant and unleased within 8 weeks. Lower is better. Stored as decimal (0.089 = 8.9%).'
+  },
+  delinquency: {
+    title: 'Delinquency',
+    formula: 'AVG(delinquency) × 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['delinquency', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'delinquency >= 0 AND delinquency <= 1 (outlier filter)'],
+    yoy: 'Compares current month vs same month prior year',
+    notes: 'Percentage of rent past due. Extreme outliers filtered (negative values, values over 100%).'
+  },
+  service_requests: {
+    title: 'Service Requests',
+    formula: 'SUM(service_request)',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['service_request', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'Uses latest KPI month'],
+    yoy: 'Compares current month total vs same month prior year',
+    notes: 'Total open work orders (maintenance requests) across portfolio.'
+  },
+  avg_turn_time: {
+    title: 'Avg Turn Time',
+    formula: 'AVG(average_turn_time)',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['average_turn_time', 'enddateofmonth'],
+    filters: ['Excludes LivCor', 'Uses latest KPI month'],
+    yoy: 'Compares current month vs same month prior year',
+    notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.'
+  }
+};
+
+function openServiceCard(key) {
+  var sc = OV_SERVICE_CARDS[key];
+  if (!sc) return;
+  document.getElementById('scTitle').textContent = sc.title;
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + sc.filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + sc.notes + '</td></tr>';
+  html += '</table>';
+  document.getElementById('scBody').innerHTML = html;
+  document.getElementById('serviceCardModal').style.display = 'flex';
+}
+
+// Inject gear icons into KPI cards and health cards
+document.addEventListener('DOMContentLoaded', function() {
+  var gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+
+  // Map card labels to service card keys
+  var kpiMap = {
+    'total units': 'total_units',
+    'communities': 'communities',
+    'avg occupancy': 'avg_occupancy',
+    'monthly revenue': 'monthly_revenue'
+  };
+  var healthMap = {
+    'renewal conv.': 'renewal_conversion',
+    'trade out': 'trade_out',
+    'exposure': 'exposure',
+    'delinquency': 'delinquency',
+    'service requests': 'service_requests',
+    'avg turn time': 'avg_turn_time'
+  };
+
+  // Add gears to KPI cards
+  document.querySelectorAll('.kpi-card').forEach(function(card) {
+    var label = (card.querySelector('.kpi-label') || {}).textContent || '';
+    var key = kpiMap[label.toLowerCase().trim()];
+    if (!key) return;
+    var btn = document.createElement('button');
+    btn.className = 'ov-gear-btn';
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card: ' + label;
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    card.style.position = 'relative';
+    card.appendChild(btn);
+    card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+
+  // Add gears to health cards
+  document.querySelectorAll('.health-card').forEach(function(card) {
+    var labelEl = card.querySelector('div[style*="uppercase"]');
+    if (!labelEl) return;
+    var label = labelEl.textContent.toLowerCase().trim();
+    // Match partial labels
+    var key = null;
+    for (var k in healthMap) {
+      if (label.indexOf(k) >= 0 || k.indexOf(label) >= 0) { key = healthMap[k]; break; }
+    }
+    if (!key) return;
+    var btn = document.createElement('button');
+    btn.className = 'ov-gear-btn';
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card';
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    card.style.position = 'relative';
+    card.appendChild(btn);
+    card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+});
+</script>
+{% endif %}
 {% endblock %}
