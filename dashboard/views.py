@@ -8101,7 +8101,7 @@ DELINQUENCY_FILTER_FIELDS = [
 	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name'], 'multi': True, 'exact_match': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
-	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner'], 'multi': True},
 	# Allow selecting a fiscal month-year (exact column name on the MV)
 	{'key': 'fiscal_as_of_month_year', 'label': 'Fiscal As Of Month Year', 'exact': 'Fiscal As Of month Year'},
 ]
@@ -8129,7 +8129,7 @@ DELINQUENCY_TABLE_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'hidden': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'exact': 'Regional VP  | Sr. VP'},
 	{'key': 'regional_area_manager', 'label': 'Regional Area Manager', 'keywords': ['regional', 'area', 'manager']},
-	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner']},
 ]
 
 DELINQUENCY_CURRENCY_FIELDS = {
@@ -8621,15 +8621,20 @@ def _prepare_delinquency_drill_query(request):
 
 	dedup_columns = list(alias_to_source.values())
 	property_number_col = (
-		_find_exact_column(columns, 'property_number')
-		or _find_column_by_keywords(columns, ['property', 'number'])
+		_find_exact_column(columns, 'property_code')
+		or _find_exact_column(columns, 'property_number')
+		or _find_column_by_keywords(columns, ['property', 'code'])
 	)
 	property_name_col = (
 		_find_exact_column(columns, 'property_name')
+		or _find_exact_column(columns, 'property_code_with_community_name')
 		or _find_column_by_keywords(columns, ['property', 'name'])
+		or _find_column_by_keywords(columns, ['community', 'name'])
+	)
+	community_col = (
+		_find_exact_column(columns, 'community_name')
 		or _find_column_by_keywords(columns, ['community'])
 	)
-	community_col = _find_column_by_keywords(columns, ['community'])
 	filter_options = _fetch_delinquency_filter_options(
 		columns,
 		property_number_col=property_number_col,
@@ -8683,7 +8688,11 @@ def _prepare_delinquency_drill_query(request):
 			filter_clauses.append('1=0')
 	
 	# Exclude Livcor properties unless user explicitly selected Livcor as investor filter
-	investor_col = _find_exact_column(columns, 'equity_partner') or _find_column_by_keywords(columns, ['equity', 'partner']) or _find_column_by_keywords(columns, ['investor'])
+	investor_col = (
+		_find_exact_column(columns, 'equity_partner')
+		or _find_column_by_keywords(columns, ['equity', 'partner'])
+		or _find_column_by_keywords(columns, ['investor'])
+	)
 
 	for field in DELINQUENCY_FILTER_FIELDS:
 		values = _extract_filter_list(request, request.GET, field['key'])

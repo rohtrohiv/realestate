@@ -601,18 +601,21 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 class DelinquencyDrillThrough(models.Model):
 	"""Unmanaged materialized view for delinquency drill-through data.
 
-	Maps to web_ai.delinquency_drill_through materialized view.
+	Maps to web_ai.delinquency_drill_through materialized view (30 columns).
 	Data source: Contains detailed delinquency records with financial breakdowns.
 
-	Updated 2026-03-24: View restructured.
-	- property_name/community → community_name
-	- investor → equity_partner
-	- Added: business_manager
+	MV column changes (March 2026):
+	  - community       → community_name
+	  - investor        → equity_partner
+	  - Added: property_code_with_community_name, business_manager
+	  - property_name still exists (kept alongside new columns)
 	"""
 	# Identification columns
+	property_name = models.TextField(blank=True, null=True)
 	community_name = models.TextField(blank=True, null=True)
 	unit_number_name = models.TextField(blank=True, null=True, db_column='Unit_Number/Name')
 	unit_number = models.CharField(max_length=20, blank=True, null=True)
+	property_code_with_community_name = models.CharField(max_length=255, blank=True, null=True)
 
 	# Categorization columns
 	code_description = models.CharField(max_length=60, blank=True, null=True)
