@@ -706,15 +706,23 @@ class ServiceRequestDrillThrough(models.Model):
 
 class AvgTurnTimeDrillThrough(models.Model):
 	"""Unmanaged model for avg_turn_time_drill_through materialized view.
-	
+
 	Represents unit turn time data including move-out dates, make-ready dates,
 	vacant days, and associated expenses across properties.
+
+	MV column changes (March 2026):
+	  - property_name   → property_code_with_community_name
+	  - community       → community_name
+	  - investor        → equity_partner
+	  - Added: property_code, business_manager, number_of_make_ready_days
 	"""
-	property_name = models.CharField(max_length=255, blank=True, null=True)
-	community = models.CharField(max_length=255, blank=True, null=True)
+	property_code = models.CharField(max_length=50, blank=True, null=True)
+	community_name = models.CharField(max_length=255, blank=True, null=True)
+	property_code_with_community_name = models.CharField(max_length=255, blank=True, null=True)
 	regional_vp = models.CharField(max_length=255, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
 	unit = models.CharField(max_length=100, blank=True, null=True)
 	floor_plan = models.CharField(max_length=100, blank=True, null=True, db_column='Floor Plan')
 	previous_lease_move_out = models.DateField(blank=True, null=True, db_column='Previous Lease Move Out')
@@ -740,7 +748,8 @@ class AvgTurnTimeDrillThrough(models.Model):
 	process_status = models.CharField(max_length=100, blank=True, null=True)
 	sum_of_line_item_total = models.DecimalField(max_digits=15, decimal_places=2, blank=True, null=True)
 	turn_cost_by_unit = models.DecimalField(max_digits=15, decimal_places=2, blank=True, null=True)
-	
+	number_of_make_ready_days = models.IntegerField(blank=True, null=True)
+
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."avg_turn_time_drill_through"'

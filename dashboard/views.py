@@ -11464,11 +11464,11 @@ AVG_TURN_TIME_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager'], 'multi': True},
-	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner'], 'multi': True},
 ]
 
 AVG_TURN_TIME_TABLE_FIELDS = [
-	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name']},
+	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'code', 'community', 'name']},
 	{'key': 'unit', 'label': 'Unit', 'exact': 'unit', 'keywords': ['unit']},
 	{'key': 'floor_plan', 'label': 'Floor Plan', 'exact': 'Floor Plan'},
 	{'key': 'previous_lease_move_out', 'label': 'Previous Move Out', 'exact': 'Previous Lease Move Out'},
@@ -11480,7 +11480,8 @@ AVG_TURN_TIME_TABLE_FIELDS = [
 	{'key': 'standard_expense', 'label': 'Standard Expense', 'keywords': ['standard', 'expense']},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'exact': 'Regional VP  | Sr. VP'},
 	{'key': 'regional_area_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager']},
-	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor']},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner']},
+	{'key': 'number_of_make_ready_days', 'label': 'Make Ready Days', 'keywords': ['number', 'make', 'ready', 'days']},
 ]
 
 
@@ -11676,20 +11677,24 @@ def _fetch_avg_turn_time_summary(filter_clauses, filter_params, columns, dedup_s
 		unit_col_exact = _find_exact_column(columns, 'unit')
 		unit_col_kw = _find_column_by_keywords(columns, ['unit'])
 		unit_col = unit_col_exact or unit_col_kw
-		investor_col = _find_exact_column(columns, 'equity_partner') or _find_column_by_keywords(columns, ['equity', 'partner']) or _find_column_by_keywords(columns, ['investor'])
+		investor_col = (
+			_find_exact_column(columns, 'equity_partner')
+			or _find_column_by_keywords(columns, ['equity', 'partner'])
+			or _find_column_by_keywords(columns, ['investor'])
+		)
 		if one_site_col:
 			apt_sql = f'SELECT COUNT(DISTINCT {_quote_ident(one_site_col)}) FROM {AVG_TURN_TIME_DRILL_VIEW}'
 		elif unit_col:
 			apt_sql = f'SELECT COUNT(DISTINCT {_quote_ident(unit_col)}) FROM {AVG_TURN_TIME_DRILL_VIEW}'
 		else:
 			apt_sql = f'SELECT COUNT(DISTINCT "OneSiteID-Property-Unit") FROM {AVG_TURN_TIME_DRILL_VIEW}'
-		# Only apply non-date filters (e.g., investor). Do not enforce
+		# Only apply non-date filters (e.g., equity_partner/investor). Do not enforce
 		# property/unit NOT NULL filters so the count matches the DB query
-		# that excludes only the investor (Livcor) rows.
+		# that excludes only the equity_partner (Livcor) rows.
 		all_clauses = list(non_date_clauses) if non_date_clauses else []
-		# Ensure investor rows matching 'livcor' are excluded (keep only investor filter)
+		# Ensure equity_partner rows matching 'livcor' are excluded
 		if investor_col:
-			# use a normalized check to exclude any investor containing 'livcor'
+			# use a normalized check to exclude any equity_partner containing 'livcor'
 			all_clauses.append(f"LOWER(TRIM({_quote_ident(investor_col)}::text)) NOT LIKE %s")
 			non_date_params.append('%livcor%')
 
@@ -11933,16 +11938,25 @@ def _prepare_avg_turn_time_drill_query(request):
 		rls_active = True
 
 	property_number_col = (
-		_find_exact_column(columns, 'property_number')
-		or _find_column_by_keywords(columns, ['property', 'number'])
+		_find_exact_column(columns, 'property_code')
+		or _find_exact_column(columns, 'property_number')
+		or _find_column_by_keywords(columns, ['property', 'code'])
 	)
 	property_name_col = (
-		_find_exact_column(columns, 'property_name')
-		or _find_column_by_keywords(columns, ['property', 'name'])
+		_find_exact_column(columns, 'property_code_with_community_name')
+		or _find_exact_column(columns, 'property_name')
+		or _find_column_by_keywords(columns, ['property', 'code', 'community', 'name'])
+		or _find_column_by_keywords(columns, ['community', 'name'])
+	)
+	community_col = (
+		_find_exact_column(columns, 'community_name')
 		or _find_column_by_keywords(columns, ['community'])
 	)
-	community_col = _find_column_by_keywords(columns, ['community'])
-	investor_col = _find_exact_column(columns, 'equity_partner') or _find_column_by_keywords(columns, ['equity', 'partner']) or _find_column_by_keywords(columns, ['investor'])
+	investor_col = (
+		_find_exact_column(columns, 'equity_partner')
+		or _find_column_by_keywords(columns, ['equity', 'partner'])
+		or _find_column_by_keywords(columns, ['investor'])
+	)
 
 	select_parts = []
 	display_columns = []
@@ -12609,7 +12623,7 @@ def _build_avg_turn_time_drill_context(request):
 						FROM {AVG_TURN_TIME_DRILL_VIEW}
 						WHERE {_quote_ident(_mo_col)} >= CURRENT_DATE - INTERVAL '6 months'
 						  AND {_quote_ident(_mo_col)} <= CURRENT_DATE
-						  AND investor NOT ILIKE '%%livcor%%'
+						  AND equity_partner NOT ILIKE '%%livcor%%'
 						GROUP BY DATE_TRUNC('month', {_quote_ident(_mo_col)}),
 								 {_quote_ident('OneSiteID-Property-Unit')}
 					) sub
@@ -12743,7 +12757,7 @@ VACANCY_COST_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager'], 'multi': True},
-	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
+	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner'], 'multi': True},
 ]
 
 
@@ -12793,16 +12807,25 @@ def _build_vacancy_cost_drill_context(request):
 
 	# Find key columns
 	property_number_col = (
-		_find_exact_column(columns, 'property_number')
-		or _find_column_by_keywords(columns, ['property', 'number'])
+		_find_exact_column(columns, 'property_code')
+		or _find_exact_column(columns, 'property_number')
+		or _find_column_by_keywords(columns, ['property', 'code'])
 	)
 	property_name_col = (
-		_find_exact_column(columns, 'property_name')
-		or _find_column_by_keywords(columns, ['property', 'name'])
+		_find_exact_column(columns, 'property_code_with_community_name')
+		or _find_exact_column(columns, 'property_name')
+		or _find_column_by_keywords(columns, ['property', 'code', 'community', 'name'])
+		or _find_column_by_keywords(columns, ['community', 'name'])
+	)
+	community_col = (
+		_find_exact_column(columns, 'community_name')
 		or _find_column_by_keywords(columns, ['community'])
 	)
-	community_col = _find_column_by_keywords(columns, ['community'])
-	investor_col = _find_exact_column(columns, 'equity_partner') or _find_column_by_keywords(columns, ['equity', 'partner']) or _find_column_by_keywords(columns, ['investor'])
+	investor_col = (
+		_find_exact_column(columns, 'equity_partner')
+		or _find_column_by_keywords(columns, ['equity', 'partner'])
+		or _find_column_by_keywords(columns, ['investor'])
+	)
 	vacant_days_col = _find_column_by_keywords(columns, ['vacant', 'days'])
 	capx_col = _find_column_by_keywords(columns, ['capx', 'expense'])
 	rehab_col = _find_column_by_keywords(columns, ['rehab', 'expense'])
