@@ -13834,7 +13834,7 @@ def trade_out_drillthrough_view(request):
 			yoy_metrics = {}
 
 		# Get distinct values for dropdowns
-		community_conditions = ['community IS NOT NULL']
+		community_conditions = ['community_name IS NOT NULL']
 		community_params = []
 		if rls_active:
 			if rls_combined_clause:
@@ -13974,10 +13974,10 @@ def trade_out_drillthrough_view(request):
 		
 		data_sql = f'''
 			SELECT
-				property_name, unit, "Floor Plan",
+				community_name, unit, "Floor Plan",
 				"Current Lease Start Date", "Trade Out $",
 				"Current Lease Effective Rent", "Previous Lease Effective Rent",
-				"Current Lease Term", "Previous Lease Term", investor
+				"Current Lease Term", "Previous Lease Term", equity_partner
 			FROM web_ai.trade_out_drill_through
 			{where_sql}
 			ORDER BY "Current Lease Start Date" DESC
@@ -14154,7 +14154,8 @@ def trade_out_drillthrough_view(request):
 				AS renewal_total_conc
 			FROM web_ai.trade_out_drill_through
 		"""
-		snap_sql += where_sql + " GROUP BY community_name ORDER BY community_name"
+		null_filter = " AND community_name IS NOT NULL AND TRIM(community_name) <> ''" if where_sql else " WHERE community_name IS NOT NULL AND TRIM(community_name) <> ''"
+		snap_sql += where_sql + null_filter + " GROUP BY community_name ORDER BY community_name"
 		with connection.cursor() as cur:
 			cur.execute(snap_sql, params)
 			col_names = [desc[0] for desc in cur.description]
@@ -14201,7 +14202,7 @@ def trade_out_drillthrough_view(request):
 		# Enrich snapshot with WOC % per property
 		try:
 			_woc_sql = f'''
-				SELECT property_name, "Renewal/New Lease",
+				SELECT community_name, "Renewal/New Lease",
 					SUM(("Current Lease Effective Rent")::numeric
 						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
 						  / NULLIF("Current Lease Term", 0)) AS sum_gross,
