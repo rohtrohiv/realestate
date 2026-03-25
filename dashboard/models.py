@@ -67,19 +67,22 @@ class LeaseTrendSummary(models.Model):
 
 	One row per property per year (or per property-year bucket). Fields mirror the
 	aggregates used by the dashboard service.
+
+	DB column renames (Python field names kept for backward-compat):
+	  - property_number → property_code  (db_column='property_code')
+	  - property_name   → community_name (db_column='community_name')
+	  - investor        → equity_partner (db_column='equity_partner')
 	"""
-	# Fields reflect the columns observed on the materialized view in the DB.
-	property_number = models.IntegerField()
-	property_name = models.CharField(max_length=70, blank=True, null=True)
+	property_number = models.IntegerField(db_column='property_code')
+	property_name = models.CharField(max_length=255, blank=True, null=True, db_column='community_name')
 	year = models.IntegerField()
 	snapshotdate = models.DateField(blank=True, null=True)
-	# Existing MV in DB exposed these column names (effective_rent etc.)
 	effective_rent = models.FloatField(blank=True, null=True)
 	market_rent = models.FloatField(blank=True, null=True)
 	occupied_units = models.IntegerField(blank=True, null=True)
 	total_units = models.IntegerField(blank=True, null=True)
 	percentage_occupacy = models.FloatField(blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	investor = models.CharField(max_length=255, blank=True, null=True, db_column='equity_partner')
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
 	regional_director = models.CharField(max_length=100, blank=True, null=True)
 	business_manager = models.CharField(max_length=100, blank=True, null=True)
@@ -87,8 +90,6 @@ class LeaseTrendSummary(models.Model):
 
 	class Meta:
 		managed = False
-		# Use a quoted schema-qualified table name so Django issues queries like:
-		# SELECT ... FROM "web_ai"."lease_trend_summary"
 		db_table = '"web_ai"."lease_trend_summary"'
 
 
