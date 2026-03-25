@@ -263,10 +263,9 @@ def get_website_counts():
 def get_property_map():
     """Get property_number -> property_name mapping."""
     sql = """
-    SELECT DISTINCT ON (property_number) property_number, property_name
-    FROM analytics.dim_info_property
-    WHERE property_number IS NOT NULL
-    ORDER BY property_number, modified_date DESC NULLS LAST
+    SELECT property_code, community_name
+    FROM web_ai.vw_property_source_of_truth
+    WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
     """
     with connection.cursor() as cur:
         cur.execute(sql)

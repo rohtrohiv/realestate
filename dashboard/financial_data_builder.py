@@ -416,14 +416,14 @@ def build_financial_data(investor_exclude='LivCor', year=None):
     except Exception:
         pass
 
-    # Fallback: fill any missing city/state from analytics.dim_info_property (keyed by property_number)
+    # Fallback: fill any missing city/state from web_ai.vw_property_source_of_truth (keyed by property_code)
     try:
         from django.db import connection as _conn
         with _conn.cursor() as _cur:
             _cur.execute(
-                "SELECT property_number, city, state "
-                "FROM analytics.dim_info_property "
-                "WHERE property_number IS NOT NULL AND city IS NOT NULL"
+                "SELECT property_code, city, state "
+                "FROM web_ai.vw_property_source_of_truth "
+                "WHERE property_code IS NOT NULL AND city IS NOT NULL"
             )
             for _pnum, _city, _state in _cur.fetchall():
                 _code = str(int(_pnum))

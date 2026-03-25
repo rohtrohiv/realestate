@@ -209,13 +209,13 @@ def research_single_property(property_number, snap_date, dry_run=False, stdout=N
     eff_rent = round(float(snap.get('effective_rent') or 0), 0)
     mkt_rent = round(float(snap.get('market_rent') or 0), 0)
 
-    # Get city/state/address from analytics.dim_info_property (authoritative source)
+    # Get city/state/address from web_ai.vw_property_source_of_truth
     from django.db import connection
     city, state, address = '', '', ''
     with connection.cursor() as cur:
         cur.execute(
-            "SELECT city, state, street_address FROM analytics.dim_info_property "
-            "WHERE property_number = %s LIMIT 1",
+            "SELECT city, state, street_address FROM web_ai.vw_property_source_of_truth "
+            "WHERE property_code = %s AND is_current_flag = 'Y' LIMIT 1",
             [property_number],
         )
         row = cur.fetchone()

@@ -17027,13 +17027,13 @@ def property_snapshots_api(request):
 	for k, lbl, u in defaults:
 		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
 
-	# ── Property info (city, state, units) from analytics.dim_info_property ──
+	# ── Property info (city, state, units) from web_ai.vw_property_source_of_truth ──
 	try:
 		_pi = {}
 		with connection.cursor() as cur:
 			cur.execute(
-				"SELECT property_name, city, state, units FROM analytics.dim_info_property "
-				"WHERE property_name IS NOT NULL"
+				"SELECT community_name, city, state, unit_count FROM web_ai.vw_property_source_of_truth "
+				"WHERE community_name IS NOT NULL"
 			)
 			for _pn, _pc, _ps, _pu in cur.fetchall():
 				_pn = (_pn or '').strip()
@@ -18017,10 +18017,9 @@ def renewal_conversion_export(request):
 
 	sql = f"""
 		WITH prop AS (
-			SELECT DISTINCT ON (property_number) property_number, property_name
-			FROM analytics.dim_info_property
-			WHERE property_number IS NOT NULL
-			ORDER BY property_number, modified_date DESC NULLS LAST
+			SELECT property_code AS property_number, community_name AS property_name
+			FROM web_ai.vw_property_source_of_truth
+			WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
 		)
 		SELECT d.property_name,
 		       r.site_id_property_unit_number,
@@ -18086,10 +18085,9 @@ WITH latest_snapshot AS (
     LIMIT 1
 ),
 prop AS (
-    SELECT DISTINCT ON (property_number) property_number, property_name
-    FROM analytics.dim_info_property
-    WHERE property_number IS NOT NULL
-    ORDER BY property_number, modified_date DESC NULLS LAST
+    SELECT property_code AS property_number, community_name AS property_name
+    FROM web_ai.vw_property_source_of_truth
+    WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
 ),
 roar_pivoted AS (
     SELECT
@@ -18815,10 +18813,9 @@ def renewal_tracking_drillthrough(request):
 	       SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number
 	FROM analytics.fact_lease fl
 	LEFT JOIN (
-		SELECT DISTINCT ON (property_number) property_number, property_name
-		FROM analytics.dim_info_property
-		WHERE property_number IS NOT NULL
-		ORDER BY property_number, modified_date DESC NULLS LAST
+		SELECT property_code AS property_number, community_name AS property_name
+		FROM web_ai.vw_property_source_of_truth
+		WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
 	) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
 	  AND {_prop_list_where_sql}
@@ -19298,7 +19295,7 @@ def renewal_tracking_drillthrough(request):
 	try:
 		_pd_sql = f"""
 		SELECT
-			d.property_name,
+			d.community_name AS property_name,
 			COUNT(DISTINCT fl.site_id_property_unit_number) AS expirations,
 			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
 			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
@@ -19313,12 +19310,13 @@ def renewal_tracking_drillthrough(request):
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
-		LEFT JOIN analytics.dim_info_property d
-			ON d.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+		LEFT JOIN web_ai.vw_property_source_of_truth d
+			ON d.property_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 		WHERE {_fl_where_sql}
 		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
-		  AND d.property_name IS NOT NULL
-		GROUP BY d.property_name
+		  AND d.community_name IS NOT NULL
+		  AND d.is_current_flag = 'Y'
+		GROUP BY d.community_name
 		ORDER BY expirations DESC
 		"""
 		with connection.cursor() as _pd_cur:
@@ -19451,10 +19449,9 @@ def renewal_tracking_property_breakdown(request):
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
 		LEFT JOIN (
-			SELECT DISTINCT ON (property_number) property_number, property_name
-			FROM analytics.dim_info_property
-			WHERE property_number IS NOT NULL
-			ORDER BY property_number, modified_date DESC NULLS LAST
+			SELECT property_code AS property_number, community_name AS property_name
+			FROM web_ai.vw_property_source_of_truth
+			WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
 		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 		WHERE {_fl_where_sql}
 		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
@@ -19604,10 +19601,9 @@ def renewal_tracking_unit_breakdown(request):
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
 		LEFT JOIN (
-			SELECT DISTINCT ON (property_number) property_number, property_name
-			FROM analytics.dim_info_property
-			WHERE property_number IS NOT NULL
-			ORDER BY property_number, modified_date DESC NULLS LAST
+			SELECT property_code AS property_number, community_name AS property_name
+			FROM web_ai.vw_property_source_of_truth
+			WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
 		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 		WHERE {_ub_where_sql}
 		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
@@ -19941,12 +19937,12 @@ def renewal_tracking_agents(request):
 	agents = set()
 	try:
 		with connection.cursor() as cur:
-			# Staff from dim_info_property
+			# Staff from vw_property_source_of_truth
 			cur.execute("""
 				SELECT business_manager, asst_manager
-				FROM analytics.dim_info_property
-				WHERE property_number = %s
-				ORDER BY modified_date DESC NULLS LAST LIMIT 1
+				FROM web_ai.vw_property_source_of_truth
+				WHERE property_code = %s AND is_current_flag = 'Y'
+				LIMIT 1
 			""", [int(prop_num)])
 			row = cur.fetchone()
 			if row:
@@ -20192,14 +20188,15 @@ def _build_activity_feed():
 		_tomorrow  = act_today + timedelta(days=1)
 
 		_mi_sql = '''
-			SELECT dip.property_name,
+			SELECT dip.community_name AS property_name,
 			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
 			FROM analytics.fact_lease_report flr
-			JOIN analytics.dim_info_property dip
-			  ON dip.property_number = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+			JOIN web_ai.vw_property_source_of_truth dip
+			  ON dip.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
 			WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" <= %s
-			  AND (dip.investor IS NULL OR dip.investor NOT ILIKE 'Livcor')
-			GROUP BY dip.property_name
+			  AND dip.is_current_flag = 'Y'
+			  AND (dip.equity_partner IS NULL OR dip.equity_partner NOT ILIKE 'Livcor')
+			GROUP BY dip.community_name
 			ORDER BY cnt DESC
 			LIMIT 5
 		'''
@@ -20226,14 +20223,15 @@ def _build_activity_feed():
 			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
 
 		_mo_sql = '''
-			SELECT dip.property_name,
+			SELECT dip.community_name AS property_name,
 			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
 			FROM analytics.fact_lease_report flr
-			JOIN analytics.dim_info_property dip
-			  ON dip.property_number = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+			JOIN web_ai.vw_property_source_of_truth dip
+			  ON dip.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
 			WHERE flr."ActualMoveOutDate" >= %s AND flr."ActualMoveOutDate" <= %s
-			  AND (dip.investor IS NULL OR dip.investor NOT ILIKE 'Livcor')
-			GROUP BY dip.property_name
+			  AND dip.is_current_flag = 'Y'
+			  AND (dip.equity_partner IS NULL OR dip.equity_partner NOT ILIKE 'Livcor')
+			GROUP BY dip.community_name
 			ORDER BY cnt DESC
 			LIMIT 5
 		'''
@@ -20369,16 +20367,16 @@ def overview_page(request):
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
 
-	# ── Same-store property set from analytics.dim_info_property ──
+	# ── Same-store property set from web_ai.vw_property_source_of_truth ──
 	# A property is "same store" for a given month if it was acquired BEFORE that
 	# month started AND was NOT sold during or before that month.
 	_ss_acq_map = {}  # property_number → (acquisition_date, sold_date)
 	try:
 		with connection.cursor() as _cur:
 			_cur.execute(
-				"SELECT property_number, acquisition_date, sold_date "
-				"FROM analytics.dim_info_property "
-				"WHERE property_number IS NOT NULL"
+				"SELECT property_code, acquisition_date, original_sold_date "
+				"FROM web_ai.vw_property_source_of_truth "
+				"WHERE property_code IS NOT NULL"
 			)
 			for _pn, _acq, _sold in _cur.fetchall():
 				_ss_acq_map[int(_pn)] = (_acq, _sold)
@@ -20975,8 +20973,8 @@ def overview_page(request):
 		try:
 			with connection.cursor() as _cur:
 				_cur.execute(
-					"SELECT property_number, property_name, acquisition_date, sold_date "
-					"FROM analytics.dim_info_property WHERE property_number IS NOT NULL"
+					"SELECT property_code, community_name, acquisition_date, original_sold_date "
+					"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
 				)
 				_rows = _cur.fetchall()
 			_name_groups = {}
@@ -21148,11 +21146,11 @@ def overview_page(request):
 		_snap_name_map = {}
 		for _row in current_snap.values('property_number', 'property_name').distinct():
 			_snap_name_map[_row['property_number']] = _row['property_name']
-		# Also pull names from dim_info_property
+		# Also pull names from vw_property_source_of_truth
 		_dim_name_map = {}
 		try:
 			with connection.cursor() as _cur:
-				_cur.execute("SELECT property_number, property_name FROM analytics.dim_info_property")
+				_cur.execute("SELECT property_code, community_name FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL")
 				for _pn, _pname in _cur.fetchall():
 					_dim_name_map[int(_pn)] = _pname
 		except Exception:
@@ -23337,12 +23335,13 @@ def market_rent_page(request):
 	map_properties = []
 	with _conn.cursor() as cur:
 		cur.execute("""
-			SELECT property_number, property_name, city, state, street_address
-			FROM analytics.dim_info_property
-			WHERE sold_date IS NULL
-			AND property_name NOT ILIKE '%%livcor%%'
+			SELECT property_code, community_name, city, state, street_address
+			FROM web_ai.vw_property_source_of_truth
+			WHERE original_sold_date IS NULL
+			AND is_current_flag = 'Y'
+			AND (equity_partner IS NULL OR equity_partner NOT ILIKE '%%livcor%%')
 			AND city IS NOT NULL AND state IS NOT NULL
-			ORDER BY property_name
+			ORDER BY community_name
 		""")
 		for row in cur.fetchall():
 			map_properties.append({
@@ -25037,18 +25036,15 @@ def critical_incidents(request):
     from django.db import connections
     _active_props = set()
     try:
-        with connections['analytics'].cursor() as cur:
+        with connection.cursor() as cur:
             cur.execute("""
-                SELECT DISTINCT ON (property_number) property_name
-                FROM analytics.dim_info_property
-                WHERE property_number IS NOT NULL
-                  AND property_name IS NOT NULL
-                  AND COALESCE(partner, '') NOT ILIKE '%%BLACKSTONE%%'
-                  AND COALESCE(partner, '') NOT ILIKE '%%LIVCOR%%'
-                  AND COALESCE(investor, '') NOT ILIKE '%%BLACKSTONE%%'
-                  AND COALESCE(investor, '') NOT ILIKE '%%LIVCOR%%'
-                  AND property_name NOT ILIKE '%%test%%'
-                ORDER BY property_number, modified_date DESC NULLS LAST
+                SELECT community_name
+                FROM web_ai.vw_property_source_of_truth
+                WHERE property_code IS NOT NULL
+                  AND community_name IS NOT NULL
+                  AND is_current_flag = 'Y'
+                  AND (equity_partner IS NULL OR equity_partner NOT ILIKE '%%LIVCOR%%')
+                  AND community_name NOT ILIKE '%%test%%'
             """)
             _active_props = {row[0].strip() for row in cur.fetchall() if row[0]}
     except Exception:
