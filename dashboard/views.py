@@ -7075,14 +7075,21 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 	date_available_col = _find_column_by_keywords(columns, ['date', 'available', 'unit'])
 	
 	# Calculate TOTAL unit count (all units in view)
+	prop_col = (
+		_find_exact_column(columns, 'community_name')
+		or _find_exact_column(columns, 'property_name')
+		or _find_column_by_keywords(columns, ['community', 'name'])
+		or _find_column_by_keywords(columns, ['property', 'name'])
+	)
+	prop_ident = _quote_ident(prop_col) if prop_col else '"community_name"'
 	try:
 		count_sql = f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}"
-		# Exclude rows with null/empty property_name from the total unit count
+		# Exclude rows with null/empty community from the total unit count
 		if filter_clauses:
 			count_sql += ' WHERE ' + ' AND '.join(filter_clauses)
-			count_sql += " AND property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			count_sql += f" AND {prop_ident} IS NOT NULL AND TRIM({prop_ident}::text) <> ''"
 		else:
-			count_sql += " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			count_sql += f" WHERE {prop_ident} IS NOT NULL AND TRIM({prop_ident}::text) <> ''"
 		
 		with connection.cursor() as cur:
 			cur.execute(count_sql, filter_params)
@@ -7092,6 +7099,7 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 		print('Exposure total unit count query failed:', exc)
 		import traceback
 		traceback.print_exc()
+		total_units = 0
 		summary['unit_count'] = 0
 
 	# Count distinct properties
