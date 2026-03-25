@@ -167,31 +167,36 @@ class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
 
 class CardDrillthrough(models.Model):
 	"""Unmanaged model for web_ai.card_drillthrough materialized view.
-	
-	This view contains financial income/budget drill-through data with 
+
+	This view contains financial income/budget drill-through data with
 	category hierarchies and property-level metrics. Used for detailed
 	financial reporting and analysis.
-	
+
 	Total rows: ~7.8M records
-	
-	Note: This is a materialized view without a primary key. 
+
+	Note: This is a materialized view without a primary key.
 	Use .values() or .values_list() queries for best results.
 	Direct model instance access may have limitations.
+
+	Updated 2026-03-24: View restructured.
+	- property_name/community → community_name
+	- investor → equity_partner
+	- Added: property_code, business_manager, property_code_with_community_name
+	- Removed: property_id, ctid
 	"""
-	# Use ctid (PostgreSQL's physical row identifier) as a pseudo-primary key
-	# This allows Django to work with the model but doesn't represent a real constraint
-	ctid = models.TextField(primary_key=True, db_column='ctid')
-	
-	property_id = models.IntegerField(blank=True, null=True)
-	category_id = models.IntegerField(blank=True, null=True)
+	# Use category_id as pseudo-primary key for Django ORM compatibility
+	# (materialized views don't have true primary keys)
+	category_id = models.IntegerField(primary_key=True)
 	entity_id = models.IntegerField(blank=True, null=True)
-	property_name = models.CharField(max_length=70, blank=True, null=True)
+	community_name = models.TextField(blank=True, null=True)
+	property_code = models.IntegerField(blank=True, null=True)
+	property_code_with_community_name = models.TextField(blank=True, null=True)
 	category_name = models.CharField(max_length=255, blank=True, null=True)
-	investor = models.CharField(max_length=100, blank=True, null=True)
+	equity_partner = models.CharField(max_length=100, blank=True, null=True)
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
+	business_manager = models.CharField(max_length=100, blank=True, null=True)
 	# Column name contains special characters; use db_column to map it
 	regional_vp_sr_vp = models.CharField(max_length=100, blank=True, null=True, db_column='Regional VP  | Sr. VP')
-	community = models.TextField(blank=True, null=True)
 	parent_category_name = models.TextField(blank=True, null=True)
 	sub_category_name = models.CharField(max_length=255, blank=True, null=True)
 	sub_sub_category_name = models.CharField(max_length=255, blank=True, null=True)
@@ -325,12 +330,21 @@ class CardTransactions(models.Model):
 
 
 class FinanceKpiScorecard(models.Model):
-	"""Unmanaged materialized view for finance KPI scorecard metrics."""
-	property_id = models.IntegerField(primary_key=True)
-	community = models.TextField(blank=True, null=True)
+	"""Unmanaged materialized view for finance KPI scorecard metrics.
+
+	Updated 2026-03-24: View restructured.
+	- community → community_name
+	- investor → equity_partner
+	- Added: property_code, business_manager
+	- Removed: property_id
+	"""
+	# Use property_code as pseudo-primary key for Django ORM compatibility
+	community_name = models.TextField(blank=True, null=True)
+	property_code = models.IntegerField(primary_key=True)
 	regional_vp_sr_vp = models.CharField(max_length=255, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
 	month_end_date = models.DateField(blank=True, null=True)
 	current_month = models.CharField(max_length=32, blank=True, null=True)
 	actual = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
@@ -350,10 +364,19 @@ class FinanceKpiScorecard(models.Model):
 
 
 class FinanceDrillThrough(models.Model):
-	"""Finance drill-through view providing income/expense hierarchy details."""
+	"""Finance drill-through view providing income/expense hierarchy details.
 
-	community = models.TextField(blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	Updated 2026-03-24: View restructured.
+	- community → community_name
+	- investor → equity_partner
+	- Added: quarter_start
+	- Removed: id, parent_prev_qtr_month_total, sub_category_prev_qtr_month_total
+	"""
+
+	# Use community_name as pseudo-primary key for Django ORM compatibility
+	# (materialized views don't have true primary keys)
+	community_name = models.TextField(primary_key=True)
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
 	regional_vp_sr_vp = models.CharField(
 		max_length=255,
@@ -365,6 +388,7 @@ class FinanceDrillThrough(models.Model):
 	month_end_date = models.DateField(blank=True, null=True)
 	year = models.IntegerField(blank=True, null=True)
 	quarter = models.IntegerField(blank=True, null=True)
+	quarter_start = models.DateField(blank=True, null=True)
 	month_name = models.CharField(max_length=32, blank=True, null=True)
 	parent_category_name = models.CharField(max_length=255, blank=True, null=True)
 	sub_category_name = models.CharField(max_length=255, blank=True, null=True)
@@ -405,13 +429,6 @@ class FinanceDrillThrough(models.Model):
 		blank=True,
 		null=True,
 		db_column='parent_month_total',
-	)
-	parent_category_previou_qtr_income = models.DecimalField(
-		max_digits=18,
-		decimal_places=2,
-		blank=True,
-		null=True,
-		db_column='parent_prev_qtr_month_total',
 	)
 	parent_total_per_unit = models.DecimalField(
 		max_digits=14,
@@ -483,13 +500,6 @@ class FinanceDrillThrough(models.Model):
 		null=True,
 		db_column='sub_category_quarter_period_pct',
 	)
-	sub_category_previou_qtr_income = models.DecimalField(
-		max_digits=18,
-		decimal_places=2,
-		blank=True,
-		null=True,
-		db_column='sub_category_prev_qtr_month_total',
-	)
 	sub_category_period_pct = models.DecimalField(
 		max_digits=8,
 		decimal_places=2,
@@ -504,73 +514,85 @@ class FinanceDrillThrough(models.Model):
 
 
 class TotalUnitOccupancyDrillThrough(models.Model):
-	"""Unmanaged materialized view for unit occupancy drill-through data."""
-	# Primary identifier columns
-	property_name = models.TextField(blank=True, null=True)
+	"""Unmanaged materialized view for unit occupancy drill-through data.
+
+	Updated 2026-03-24: View was heavily restructured.
+	- property_name/community → community_name
+	- investor → equity_partner
+	- regional_vp/regional_director → 'Regional VP  | Sr. VP'
+	- regional_manager → regional_area_manager (unchanged)
+	- floor_plan → 'Floor Plan', beds_baths → 'Beds/Baths', etc.
+	- Added: business_manager, property_code, best_price_monthly_effective_rent,
+	  make_ready_date, insert_date, last_effrent, monthly_effective_rent,
+	  available_as_of_update, type_not_ready_past_dates
+	- Removed: id, property_name, community, investor, regional_vp, regional_director,
+	  regional_manager, unit_identifier, onesite_id, site_unit_id, floor_plan (old),
+	  beds_baths (old), amenity_value (old), resident_name (old), effective_rent (old),
+	  move_in_date (old), lease_start (old), lease_end (old), lease_term (old),
+	  best_price, best_term, 12_month_price, date_unit_available, exposure_8_weeks,
+	  ntv_flag, unit_type, status, move_out (old)
+	"""
+	# Identity
+	site_id_property_unit_number = models.CharField(max_length=60, primary_key=True)
+	community_name = models.TextField(blank=True, null=True)
+	property_code = models.IntegerField(blank=True, null=True)
+	property_code_with_community_name = models.TextField(blank=True, null=True)
 	unit = models.TextField(blank=True, null=True)
-	unit_identifier = models.TextField(blank=True, null=True)
-	onesite_id = models.TextField(blank=True, null=True)
-	
+
 	# Unit details
+	floor_plan = models.TextField(blank=True, null=True, db_column='Floor Plan')
+	beds_baths = models.TextField(blank=True, null=True, db_column='Beds/Baths')
+	amenity_value = models.TextField(blank=True, null=True, db_column='Amenity Value')
+	floor_level = models.FloatField(blank=True, null=True)
 	unit_condition = models.TextField(blank=True, null=True)
-	floor_plan = models.TextField(blank=True, null=True)
-	beds_baths = models.TextField(blank=True, null=True)
-	floor_level = models.TextField(blank=True, null=True)
-	amenity_value = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	
+
 	# Dates
-	move_out = models.DateField(blank=True, null=True)
+	move_in = models.DateField(blank=True, null=True, db_column='Move In')
+	lease_start = models.DateField(blank=True, null=True, db_column='Lease Start')
+	lease_end = models.DateField(blank=True, null=True, db_column='Lease End')
 	move_out_date = models.DateField(blank=True, null=True)
-	date_unit_available = models.DateField(blank=True, null=True)
-	move_in_date = models.DateField(blank=True, null=True)
 	scheduled_move_in = models.DateField(blank=True, null=True)
-	lease_start = models.DateField(blank=True, null=True)
-	lease_end = models.DateField(blank=True, null=True)
-	
-	# Metrics
-	turn_time = models.IntegerField(blank=True, null=True)
-	status = models.TextField(blank=True, null=True)
-	not_ready_past_dates = models.TextField(blank=True, null=True)
-	mr_day_variance = models.IntegerField(blank=True, null=True)
-	leased_not_leased = models.TextField(blank=True, null=True)
-	days_on_market = models.IntegerField(blank=True, null=True)
-	days_until_vacant = models.IntegerField(blank=True, null=True)
-	
+	make_ready_date = models.DateField(blank=True, null=True)
+	insert_date = models.DateTimeField(blank=True, null=True)
+	available_as_of_update = models.DateTimeField(blank=True, null=True)
+
+	# Resident
+	resident_name = models.TextField(blank=True, null=True, db_column='Resident Name')
+	lease_term = models.IntegerField(blank=True, null=True, db_column='Lease Term')
+
 	# Financial
-	market_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='Market Rent')
-	lease_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	lease_term = models.IntegerField(blank=True, null=True)
-	month_price_12 = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='12_month_price')
-	best_term = models.IntegerField(blank=True, null=True)
-	best_price = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	forecasted_trade_out = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	
-	# Additional info
-	move_out_reason = models.TextField(blank=True, null=True)
-	resident_name = models.TextField(blank=True, null=True)
-	ntv_flag = models.TextField(blank=True, null=True)
-	exposure_8_weeks = models.FloatField(blank=True, null=True)
-	unit_type = models.TextField(blank=True, null=True)
+	effective_rent = models.TextField(blank=True, null=True, db_column='Effective Rent')
+	market_rent = models.TextField(blank=True, null=True, db_column='Market Rent')
+	lease_rent = models.TextField(blank=True, null=True)
+	last_effrent = models.TextField(blank=True, null=True)
+	best_price_monthly_effective_rent = models.TextField(blank=True, null=True)
+	best_price_term = models.IntegerField(blank=True, null=True)
+	monthly_effective_rent = models.TextField(blank=True, null=True)
+	forecasted_trade_out = models.DecimalField(max_digits=15, decimal_places=2, blank=True, null=True)
+
+	# Status
+	type = models.TextField(blank=True, null=True)
 	leased_not_leased = models.TextField(blank=True, null=True, db_column='Leased/Not Leased')
 	vacant_status = models.TextField(blank=True, null=True, db_column='Vacant Status')
-	unit_available_flag = models.TextField(blank=True, null=True)
+	unit_available_flag = models.IntegerField(blank=True, null=True)
+	turn_time = models.IntegerField(blank=True, null=True)
+	not_ready_past_dates = models.IntegerField(blank=True, null=True)
+	days_on_market = models.IntegerField(blank=True, null=True)
+	days_until_vacant = models.IntegerField(blank=True, null=True)
 	days_vacant = models.IntegerField(blank=True, null=True)
-	# mr_day_variance_2 = models.IntegerField(blank=True, null=True, db_column='mr_day_variance')
-	unit_vacant_over_30 = models.TextField(blank=True, null=True)
-	
-	# Organizational hierarchy
-	investor = models.TextField(blank=True, null=True)
-	regional_vp = models.TextField(blank=True, null=True)
-	regional_manager = models.TextField(blank=True, null=True)
+	mr_day_variance = models.IntegerField(blank=True, null=True)
+	type_not_ready_past_dates = models.TextField(blank=True, null=True)
+	unit_vacant_over_30 = models.IntegerField(blank=True, null=True)
+
+	# Move-out
+	move_out_reason = models.TextField(blank=True, null=True)
+
+	# Organizational
+	regional_vp = models.TextField(blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.TextField(blank=True, null=True)
-	regional_director = models.TextField(blank=True, null=True)
-	community = models.TextField(blank=True, null=True)
 	business_manager = models.TextField(blank=True, null=True)
-	
-	# Site identifier
-	site_unit_id = models.TextField(blank=True, null=True)
-	
+	equity_partner = models.TextField(blank=True, null=True)
+
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."total_unit_occupancy_drill_through"'
@@ -578,54 +600,59 @@ class TotalUnitOccupancyDrillThrough(models.Model):
 
 class DelinquencyDrillThrough(models.Model):
 	"""Unmanaged materialized view for delinquency drill-through data.
-	
-	Maps to web_ai.delinquency_drill_through materialized view (28 columns).
+
+	Maps to web_ai.delinquency_drill_through materialized view.
 	Data source: Contains detailed delinquency records with financial breakdowns.
+
+	Updated 2026-03-24: View restructured.
+	- property_name/community → community_name
+	- investor → equity_partner
+	- Added: business_manager
 	"""
 	# Identification columns
-	property_name = models.TextField(blank=True, null=True)
+	community_name = models.TextField(blank=True, null=True)
 	unit_number_name = models.TextField(blank=True, null=True, db_column='Unit_Number/Name')
 	unit_number = models.CharField(max_length=20, blank=True, null=True)
-	
+
 	# Categorization columns
 	code_description = models.CharField(max_length=60, blank=True, null=True)
 	delinquency_status = models.TextField(blank=True, null=True)
 	is_employee_lease_status = models.TextField(blank=True, null=True)
 	late_nsf_value = models.TextField(blank=True, null=True)
 	is_under_eviction = models.TextField(blank=True, null=True)
-	
+
 	# Financial columns - primary delinquency amounts
 	total_delinquent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	total_prepaid = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	
+
 	# Age bucket columns
 	days_0_30 = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='0-30 Days')
 	days_30_60 = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='30-60 Days')
 	days_60_90 = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='60-90 Days')
 	days_90_plus = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True, db_column='90 plus days')
-	
+
 	# Additional financial details
 	prorate_credits = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	deposits_held = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
 	outstanding_deposit = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	
+
 	# Date columns
 	notice_date = models.DateField(blank=True, null=True)
 	fiscal_as_of_month_year = models.TextField(blank=True, null=True, db_column='Fiscal As Of month Year')
 	fiscal_as_of = models.DateTimeField(blank=True, null=True)
 	delinquent_as_of_date = models.DateTimeField(blank=True, null=True)
-	
+
 	# Organizational hierarchy
-	community = models.TextField(blank=True, null=True)
 	regional_vp = models.CharField(max_length=100, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
-	
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
+
 	# Metadata columns
 	row_num = models.BigIntegerField(primary_key=True, db_column='RowNum')
 	total_delinquent_as_of_date = models.TextField(blank=True, null=True)
 	total_prepaid_as_of_date = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
-	
+
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."delinquency_drill_through"'
@@ -633,15 +660,22 @@ class DelinquencyDrillThrough(models.Model):
 
 class ServiceRequestDrillThrough(models.Model):
 	"""Unmanaged model for service_request_drill_through materialized view.
-	
+
 	Represents service request data including work orders, maintenance requests,
 	and their completion status across properties.
-	
+
 	Note: unique_key is constructed as: site_id_property_unit_number + "-" + request_number
 	Chart logic filters for records where move_in_date is not blank and calculates
 	requests created within 5 days of move-in date.
+
+	Updated 2026-03-24: View restructured.
+	- property_name/community → community_name
+	- investor → equity_partner
+	- Added: property_code, business_manager, property_code_with_community_name
 	"""
-	property_name = models.CharField(max_length=80, blank=True, null=True)
+	community_name = models.TextField(blank=True, null=True)
+	property_code = models.IntegerField(blank=True, null=True)
+	property_code_with_community_name = models.TextField(blank=True, null=True)
 	request_number = models.CharField(max_length=20, primary_key=True)
 	unit_number = models.CharField(max_length=60, blank=True, null=True)
 	created_date = models.DateField(blank=True, null=True)
@@ -660,11 +694,11 @@ class ServiceRequestDrillThrough(models.Model):
 	completing_system = models.CharField(max_length=100, blank=True, null=True)
 	floor_plan = models.CharField(max_length=30, blank=True, null=True)
 	move_in_date = models.DateField(blank=True, null=True)
-	community = models.TextField(blank=True, null=True)
 	regional_vp = models.CharField(max_length=100, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
-	
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
+
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."service_request_drill_through"'
@@ -714,16 +748,23 @@ class AvgTurnTimeDrillThrough(models.Model):
 
 class TradeOutDrillThrough(models.Model):
 	"""Unmanaged model for trade_out_drill_through materialized view.
-	
+
 	Represents lease trade-out analysis comparing current and previous leases,
 	including rent changes, concessions, and lease terms across properties.
-	
+
 	Trade Out metrics show the difference between previous and current lease
 	effective rents, helping identify renewal pricing strategies and revenue trends.
-	
+
 	Total rows: ~111K records
+
+	Updated 2026-03-24: View restructured.
+	- property_name/community → community_name
+	- investor → equity_partner
+	- Added: property_code, business_manager, property_code_with_community_name
 	"""
-	property_name = models.CharField(max_length=255, blank=True, null=True)
+	community_name = models.TextField(blank=True, null=True)
+	property_code = models.IntegerField(blank=True, null=True)
+	property_code_with_community_name = models.TextField(blank=True, null=True)
 	unit = models.CharField(max_length=100, blank=True, null=True)
 	floor_plan = models.CharField(max_length=100, blank=True, null=True, db_column='Floor Plan')
 	renewal_new_lease = models.CharField(max_length=50, blank=True, null=True, db_column='Renewal/New Lease')
@@ -743,14 +784,14 @@ class TradeOutDrillThrough(models.Model):
 	previous_lease_start_date = models.DateField(blank=True, null=True, db_column='Previous Lease Start Date')
 	previous_lease_end_date = models.DateField(blank=True, null=True, db_column='Previous Lease End Date')
 	onesite_id_property_unit = models.CharField(max_length=255, primary_key=True, db_column='OneSiteID | Property # | Unit #')
-	community = models.TextField(blank=True, null=True)
 	regional_vp = models.CharField(max_length=255, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	equity_partner = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
 	current_lease_app_signed_date = models.DateField(blank=True, null=True, db_column='Current_lease_App_Signed Date')
 	lease_start_date_month_year = models.TextField(blank=True, null=True)
 	property_unit_number = models.TextField(blank=True, null=True)
-	
+
 	class Meta:
 		managed = False
 		db_table = '"web_ai"."trade_out_drill_through"'
@@ -790,6 +831,7 @@ class UnitLevelDrillThrough(models.Model):
 	effective_lease_start_date = models.DateField(blank=True, null=True, db_column='effective_lease_start_date')
 	total_days_since_unit_acquired = models.IntegerField(blank=True, null=True, db_column='total_days_since_unit_acquired')
 	effective_days_occupied = models.IntegerField(blank=True, null=True, db_column='effective_days_occupied')
+	business_manager = models.CharField(max_length=255, blank=True, null=True, db_column='business_manager')
 
 	class Meta:
 		managed = False
@@ -799,11 +841,11 @@ class UnitLevelDrillThrough(models.Model):
 class MoveOutReasonsDrillThrough(models.Model):
 	"""Unmanaged model for the `web_ai.move_out_reasons_drill_through` materialized view.
 
-	Columns discovered in the DB (mapped to safe Python attributes):
-	- property_name
-	- community
+	Columns (updated 2026-03-24):
+	- community_name  (was: property_name / community)
 	- "Regional VP  | Sr. VP"
 	- regional_area_manager
+	- business_manager  (NEW)
 	- "Lease ID"
 	- unit
 	- "Beds/Baths"
@@ -815,10 +857,11 @@ class MoveOutReasonsDrillThrough(models.Model):
 	- "Move-Out Reason"
 	- "OneSiteID-Property-Unit"
 	"""
-	property_name = models.TextField(blank=True, null=True)
-	community = models.TextField(blank=True, null=True)
+	community_name = models.TextField(blank=True, null=True)
+	onesite_id_property_unit = models.CharField(max_length=255, primary_key=True, db_column='OneSiteID-Property-Unit')
 	regional_vp = models.CharField(max_length=255, blank=True, null=True, db_column='Regional VP  | Sr. VP')
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
 	lease_id = models.CharField(max_length=128, blank=True, null=True, db_column='Lease ID')
 	unit = models.TextField(blank=True, null=True)
 	beds_baths = models.CharField(max_length=64, blank=True, null=True, db_column='Beds/Baths')
@@ -828,7 +871,6 @@ class MoveOutReasonsDrillThrough(models.Model):
 	move_out_date = models.DateField(blank=True, null=True, db_column='Move-Out Date')
 	move_out_category = models.CharField(max_length=255, blank=True, null=True, db_column='Move-Out Category')
 	move_out_reason = models.TextField(blank=True, null=True, db_column='Move-Out Reason')
-	onesite_id_property_unit = models.CharField(max_length=255, primary_key=False, blank=True, null=True, db_column='OneSiteID-Property-Unit')
 
 	class Meta:
 		managed = False
@@ -837,17 +879,22 @@ class MoveOutReasonsDrillThrough(models.Model):
 
 class Demographics(models.Model):
 	"""Unmanaged model for web_ai.demographics materialized view.
-	
+
 	Contains resident demographic and employment data across properties.
-	Useful for demographic analysis, resident profiling, and market insights.
-	
-	Data types updated from actual database schema inspection (2026-01-19).
-	
-	Note: Uses site_id_property_unit_number as primary key since materialized view
-	doesn't have an auto-incrementing id column.
+
+	Updated 2026-03-24:
+	- property_name → community_name
+	- Added: property_code, property_code_with_community_name, Regional VP | Sr. VP,
+	  regional_area_manager, equity_partner
+	- Removed: insert_date, update_date
 	"""
-	property_name = models.CharField(max_length=100, blank=True, null=True)
+	community_name = models.CharField(max_length=100, blank=True, null=True)
+	property_code = models.IntegerField(blank=True, null=True)
+	property_code_with_community_name = models.TextField(blank=True, null=True)
 	site_id_property_unit_number = models.CharField(max_length=100, primary_key=True)
+	regional_vp = models.CharField(max_length=255, blank=True, null=True, db_column='Regional VP  | Sr. VP')
+	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
+	equity_partner = models.CharField(max_length=100, blank=True, null=True)
 	resident_member_id = models.IntegerField(blank=True, null=True)
 	unit_number = models.CharField(max_length=1000, blank=True, null=True)
 	
@@ -940,10 +987,6 @@ class Demographics(models.Model):
 	has_been_sued_for_property_damages = models.CharField(max_length=1000, blank=True, null=True)
 	has_been_sued_for_rent = models.CharField(max_length=1000, blank=True, null=True)
 	has_broken_lease = models.CharField(max_length=1000, blank=True, null=True)
-	
-	# Metadata
-	insert_date = models.DateTimeField(blank=True, null=True)
-	update_date = models.DateTimeField(blank=True, null=True)
 	
 	class Meta:
 		managed = False
@@ -1528,3 +1571,35 @@ class ExpenseTemplate(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.category}) by {self.created_by.email}"
+
+
+class SiteVisit(models.Model):
+    """Tracks site visits to properties, with optional Outlook calendar integration."""
+    VISIT_TYPE_CHOICES = [
+        ('Routine', 'Routine'),
+        ('Follow-up', 'Follow-up'),
+        ('Audit', 'Audit'),
+        ('Move-in Inspection', 'Move-in Inspection'),
+        ('Other', 'Other'),
+    ]
+
+    property_number = models.IntegerField()
+    property_name = models.CharField(max_length=255)
+    visit_date = models.DateTimeField()
+    visit_type = models.CharField(max_length=30, choices=VISIT_TYPE_CHOICES, default='Routine')
+    notes = models.TextField(blank=True, default='')
+    regional_manager = models.CharField(max_length=255)
+    regional_manager_email = models.CharField(max_length=255)
+    outlook_event_id = models.CharField(max_length=255, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='site_visits'
+    )
+
+    class Meta:
+        db_table = 'site_visit'
+        ordering = ['-visit_date']
+
+    def __str__(self):
+        return f"Site Visit: {self.property_name} on {self.visit_date:%Y-%m-%d}"

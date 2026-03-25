@@ -117,4 +117,9 @@ urlpatterns = [
     path('insights/revenue/', views.revenue_optimization, name='revenue_optimization'),
     path('insights/market-benchmarking/', views.market_benchmarking, name='market_benchmarking'),
     path('insights/renewal-pipeline/', views.renewal_pipeline, name='renewal_pipeline'),
+    # Site Visit PWA
+    path('site-visit/', views.site_visit_app, name='site_visit_app'),
+    path('api/site-visit/create/', views.site_visit_create_api, name='site_visit_create_api'),
+    path('api/site-visit/list/', views.site_visit_list_api, name='site_visit_list_api'),
+    path('api/site-visit/properties/', views.site_visit_properties_api, name='site_visit_properties_api'),
 ]
