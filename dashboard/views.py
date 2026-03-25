@@ -16280,6 +16280,8 @@ def property_snapshots_api(request):
 				'service_request', 'average_turn_time',
 			))
 			exp, deli, rc, sr, att = [], [], [], [], []
+			# Build property_number -> property_name map for renewal lookup
+			_prop_map = {}
 			for r in rows:
 				name = r['property_name']
 				if not name:
@@ -16288,17 +16290,90 @@ def property_snapshots_api(request):
 					exp.append({'name': name, 'value': round(float(r['exposure']) * 100, 2)})
 				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
 					deli.append({'name': name, 'value': round(float(r['delinquency']) * 100, 2)})
-				if r['renewel_conversion'] is not None:
-					_rc_row = {'name': name, 'value': round(float(r['renewel_conversion']) * 100, 2)}
-					if r['expirations'] is not None:
-						_rc_row['expirations'] = int(r['expirations'])
-					if r['renewed'] is not None:
-						_rc_row['renewed'] = int(r['renewed'])
-					rc.append(_rc_row)
 				if r['service_request'] is not None:
 					sr.append({'name': name, 'value': int(r['service_request'])})
 				if r['average_turn_time'] is not None:
 					att.append({'name': name, 'value': int(r['average_turn_time'])})
+
+			# ── Renewal conversion: use ScheduledLeaseEnd from fact_lease_report ──
+			try:
+				_kpi_month = latest.month
+				_kpi_year = latest.year
+				# Exclude properties acquired or sold DURING the KPI month
+				_snap_excl = set()
+				try:
+					from django.db import connection as _excl_conn
+					_month_start = latest.replace(day=1)
+					with _excl_conn.cursor() as _excl_cur:
+						_excl_cur.execute(
+							"SELECT property_code, acquisition_date, original_sold_date "
+							"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
+						)
+						for _pc, _acq, _sold in _excl_cur.fetchall():
+							_pc = int(_pc)
+							# Exclude if acquired during this month
+							if _acq and _month_start <= _acq <= latest:
+								_snap_excl.add(_pc)
+							# Exclude if sold during this month
+							if _sold and _month_start <= _sold <= latest:
+								_snap_excl.add(_pc)
+				except Exception:
+					pass
+				# Get property codes for the current KPI rows
+				_prop_rows = list(kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number', 'renewel_conversion'))
+				_prop_code_map = {}  # property_number -> (property_name, renewel_conversion)
+				for _pr in _prop_rows:
+					if _pr['property_name'] and _pr['property_number'] and _pr['renewel_conversion'] is not None:
+						_pn = int(_pr['property_number'])
+						if _pn in _snap_excl:
+							continue  # exclude properties acquired/sold during KPI month
+						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion']))
+				if _prop_code_map:
+					from django.db import connection as _rc_conn
+					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
+					_rc_sql = f"""
+						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
+							   COUNT(*) AS total_exp,
+							   COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS total_renewed
+						FROM analytics.fact_lease_report lr
+						LEFT JOIN analytics.fact_lease_expiration_renewal ler
+							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+							AND ler.import_type = 'Current'
+							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+						WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+							AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+							AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+						GROUP BY prop_code
+					"""
+					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
+					with _rc_conn.cursor() as _rc_cur:
+						_rc_cur.execute(_rc_sql, _rc_params)
+						_rc_by_prop = {r[0]: (r[1], r[2]) for r in _rc_cur.fetchall()}
+					for _pc, (_pname, _rc_val) in _prop_code_map.items():
+						_sched = _rc_by_prop.get(_pc, (0, 0))
+						_sched_exp, _sched_ren = _sched
+						# Compute conv % from scheduled data (not KPI table)
+						_conv_pct = round(_sched_ren / _sched_exp * 100, 2) if _sched_exp > 0 else 0.0
+						_rc_row = {
+							'name': _pname,
+							'value': _conv_pct,
+							'expirations': _sched_exp,
+							'renewed': _sched_ren,
+						}
+						rc.append(_rc_row)
+			except Exception as _rc_exc:
+				import traceback; traceback.print_exc()
+				# Fallback: use KPI table values
+				for r in rows:
+					name = r['property_name']
+					if name and r['renewel_conversion'] is not None:
+						_rc_row = {'name': name, 'value': round(float(r['renewel_conversion']) * 100, 2)}
+						if r['expirations'] is not None:
+							_rc_row['expirations'] = int(r['expirations'])
+						if r['renewed'] is not None:
+							_rc_row['renewed'] = int(r['renewed'])
+						rc.append(_rc_row)
+
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
 			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
@@ -17992,6 +18067,117 @@ def demographics_export_csv(request):
 		])
 
 	return response
+
+
+@login_required
+def renewal_conversion_unit_detail(request):
+	"""API: return unit-level lease expiration/renewal data for a single property.
+
+	Query params:
+	  property_name  – community name (required)
+	"""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	property_name = request.GET.get('property_name', '').strip()
+	if not property_name:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	# Resolve property number(s) for this community name
+	from dashboard.models import OlympusLeaseKpisTrendMonthly
+	prop_nums = list(
+		OlympusLeaseKpisTrendMonthly.objects
+		.filter(property_name=property_name)
+		.values_list('property_number', flat=True)
+		.distinct()
+	)
+	if not prop_nums:
+		return JsonResponse({'units': [], 'property_name': property_name})
+
+	# Determine the KPI date (same logic as overview page)
+	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+		investor__iexact='BLACKSTONE/LIVCOR'
+	).exclude(investor__iexact='Livcor')
+	from django.db.models import Max
+	latest_kpi_date = (
+		kpi_qs.filter(total_rental_income__isnull=False)
+		.aggregate(latest=Max('enddateofmonth'))['latest']
+	)
+
+	# Build date range: use the KPI month
+	if latest_kpi_date:
+		year = latest_kpi_date.year
+		month = latest_kpi_date.month
+	else:
+		from datetime import date
+		today = date.today()
+		year, month = today.year, today.month
+
+	ph = ','.join(['%s'] * len(prop_nums))
+	sql = f"""
+		SELECT
+			SPLIT_PART(lr.site_id_property_unit_number, '-', 3) AS unit_number,
+			lr.site_id_property_unit_number,
+			lr."LeaseStartDate" AS lease_start_date,
+			lr."ScheduledLeaseEnd" AS scheduled_lease_end,
+			lr."ActualLeaseEnd" AS actual_lease_end,
+			lr."ActualMoveOutDate" AS moved_out_date,
+			lr."GrossRent" AS lease_rent,
+			lr."FloorPlan" AS floor_plan,
+			lr."ClientName" AS resident_name,
+			ler.decision,
+			ler.new_lease_start_date,
+			ler.new_lease_end_date,
+			ler.new_rent,
+			CASE
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'MTM' THEN 'Month-to-Month'
+				WHEN ler.decision IN ('Vacating', 'Vacate') THEN 'Vacating'
+				WHEN ler.decision = 'Moved out' THEN 'Moved Out'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transfer'
+				ELSE COALESCE(ler.decision, 'Pending')
+			END AS status
+		FROM analytics.fact_lease_report lr
+		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+			AND ler.import_type = 'Current'
+			AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+		WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({ph})
+			AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+			AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+		ORDER BY lr."ScheduledLeaseEnd", unit_number
+	"""
+	params = list(prop_nums) + [month, year]
+
+	units = []
+	with connection.cursor() as cur:
+		cur.execute(sql, params)
+		cols = [c.name for c in cur.description]
+		for row in cur.fetchall():
+			rec = dict(zip(cols, row))
+			# Convert dates to strings
+			for k in ('lease_start_date', 'scheduled_lease_end', 'actual_lease_end',
+					  'moved_out_date', 'new_lease_start_date', 'new_lease_end_date'):
+				if rec.get(k):
+					rec[k] = rec[k].strftime('%m/%d/%Y') if hasattr(rec[k], 'strftime') else str(rec[k])
+			# Convert Decimal/currency string to float
+			for k in ('lease_rent', 'new_rent'):
+				if rec.get(k) is not None:
+					v = rec[k]
+					if isinstance(v, str):
+						v = v.replace('$', '').replace(',', '').strip()
+					try:
+						rec[k] = float(v)
+					except (ValueError, TypeError):
+						rec[k] = None
+			units.append(rec)
+
+	return JsonResponse({
+		'units': units,
+		'property_name': property_name,
+		'kpi_month': f'{month:02d}/{year}',
+		'count': len(units),
+	})
 
 
 def renewal_conversion_export(request):
@@ -20500,12 +20686,49 @@ def overview_page(request):
 
 	rc_agg = current_kpi.aggregate(
 		avg_rc=Avg('renewel_conversion'),
-		total_expirations=Sum('expirations'),
-		total_renewed=Sum('renewed'),
 	)
 	avg_renewal_conversion = round((rc_agg.get('avg_rc') or 0) * 100, 1)
-	rc_expirations = int(rc_agg.get('total_expirations') or 0)
-	rc_renewed     = int(rc_agg.get('total_renewed') or 0)
+
+	# Expirations/renewed from fact_lease_report using ScheduledLeaseEnd
+	rc_expirations = 0
+	rc_renewed = 0
+	# Exclude properties acquired or sold during the KPI month
+	_rc_month_start = latest_kpi_date.replace(day=1) if latest_kpi_date else None
+	_rc_excl = set()
+	if _rc_month_start and latest_kpi_date:
+		for _pn, (_acq, _sold) in _ss_acq_map.items():
+			if _acq and _rc_month_start <= _acq <= latest_kpi_date:
+				_rc_excl.add(_pn)
+			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
+				_rc_excl.add(_pn)
+	try:
+		if latest_kpi_date:
+			_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
+			if _rc_prop_codes:
+				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
+				_rc_sql = f"""
+					SELECT COUNT(*) AS total_exp,
+					       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS total_renewed
+					FROM analytics.fact_lease_report lr
+					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+						AND ler.import_type = 'Current'
+						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+				"""
+				with connection.cursor() as _rc_cur:
+					_rc_cur.execute(_rc_sql, _rc_prop_codes + [latest_kpi_date.month, latest_kpi_date.year])
+					_rc_row = _rc_cur.fetchone()
+					rc_expirations = int(_rc_row[0] or 0)
+					rc_renewed = int(_rc_row[1] or 0)
+	except Exception as _rc_exc:
+		print(f'[OVERVIEW] fact_lease_report renewal count failed: {_rc_exc}')
+		# Fallback to KPI table
+		_rc_fb = current_kpi.aggregate(total_expirations=Sum('expirations'), total_renewed=Sum('renewed'))
+		rc_expirations = int(_rc_fb.get('total_expirations') or 0)
+		rc_renewed = int(_rc_fb.get('total_renewed') or 0)
 
 	# ── Enrichment stats for the four health cards ──
 	exposure_unit_count = 0
@@ -21062,20 +21285,19 @@ def overview_page(request):
 	_recap_prop_nums = _build_recap_set(_ss_acq_map)
 
 	def _is_same_store(prop_num, ref_date, acq_map, recap_set):
-		"""Return True if property was owned for the entire month of ref_date."""
+		"""Return True if property was owned for the entire month of ref_date.
+		Only excludes properties acquired or sold DURING the evaluated month."""
 		if prop_num in recap_set:
-			# Recap = same asset with a new code, NOT a real sale.
-			# Always treat as same-store (both old and new codes).
 			return True
 		info = acq_map.get(prop_num)
 		if not info:
-			return True  # no acquisition data → assume always owned
+			return True
 		acq_d, sold_d = info
 		month_start = ref_date.replace(day=1)
-		if acq_d and acq_d >= month_start:
-			return False  # acquired during or after this month
-		if sold_d:
-			return False  # truly sold — not same store
+		if acq_d and month_start <= acq_d <= ref_date:
+			return False  # acquired during this month
+		if sold_d and month_start <= sold_d <= ref_date:
+			return False  # sold during this month
 		return True
 
 	ss_data = {}
@@ -21304,6 +21526,7 @@ def overview_page(request):
 		'same_store_json':      json.dumps(ss_data),
 		'period_display':       latest_snap_date.strftime('%b-%Y') if latest_snap_date else '',
 		'snapshot_date_display': (latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else '',
+		'kpi_period_display': latest_kpi_date.strftime('%b %Y') if latest_kpi_date else '',
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,

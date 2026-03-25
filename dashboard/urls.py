@@ -34,6 +34,7 @@ urlpatterns = [
     path('demographics/', views.demographics_analytics, name='demographics_analytics'),
     path('demographics/export/', views.demographics_export_csv, name='demographics_export_csv'),
     path('renewal-conversion/export/', views.renewal_conversion_export, name='renewal_conversion_export'),
+    path('api/renewal-conversion-units/', views.renewal_conversion_unit_detail, name='renewal_conversion_unit_detail'),
     path('drillthrough/renewal-tracking/', views.renewal_tracking_drillthrough, name='renewal_tracking_drillthrough'),
     path('drillthrough/renewal-tracking/export/', views.renewal_tracking_drillthrough_export, name='renewal_tracking_drillthrough_export'),
     path('drillthrough/renewal-tracking/property-breakdown/', views.renewal_tracking_property_breakdown, name='renewal_tracking_property_breakdown'),

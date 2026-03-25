@@ -1298,12 +1298,12 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           renewal_conversion: {
             title: 'Renewal Conversion',
-            formula: '(renewed / expirations) × 100  OR  renewel_conversion × 100',
+            formula: 'AVG(renewel_conversion) × 100',
             tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
             fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth'],
-            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
+            filters: function() { return ['Excludes LivCor', 'Period: {{ selected_period|default:""|escapejs }}', 'Sub-line counts use SUM(renewed) / SUM(expirations)']; },
             yoy: 'Compares selected month vs same month prior year',
-            notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+            notes: function() { return 'Percentage of expiring leases that were renewed as of {{ selected_period|default:""|escapejs }}.<br>renewel_conversion stored as decimal fraction (0.50 = 50%).<br>The displayed % is the average of per-property renewal rates. The sub-line (e.g. "678 of 1346") shows portfolio-wide totals.'; }
           },
           trade_out: {
             title: 'Trade Out Analysis',
@@ -1405,7 +1405,8 @@ a.card.kpi:hover, div.card.kpi:hover {
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + sc.filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+          var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
           // Exclusions section
           var exHtml = '<div style="margin-bottom:8px;"><strong style="color:#D44040;">LivCor properties excluded:</strong> ' + (SC_EXCLUSIONS.livcor.length || 0) + ' properties</div>';
           if (SC_EXCLUSIONS.livcor.length > 0) {
@@ -1419,7 +1420,8 @@ a.card.kpi:hover, div.card.kpi:hover {
           }
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Exclusions</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + exHtml + '</td></tr>';
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + sc.notes + '</td></tr>';
+          var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
           html += '</table>';
           document.getElementById('scBody').innerHTML = html;
           document.getElementById('serviceCardModal').style.display = 'flex';

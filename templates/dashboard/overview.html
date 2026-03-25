@@ -1933,6 +1933,7 @@ document.addEventListener('DOMContentLoaded', function() {
   <div class="snap-content">
     <button class="snap-close" onclick="closeOvSnapshot();">&times;</button>
     <h2 id="ov-snapshot-title">Property Snapshot</h2>
+    <div id="ov-snapshot-asof" style="font-size:13px;color:#6D6A63;margin:-10px 0 12px;font-weight:500;"></div>
     <input type="text" id="ov-snapshot-search" placeholder="Search communities..." oninput="filterOvSnapshot();">
     <table id="ov-snapshot-table">
       <thead><tr>
@@ -1942,6 +1943,17 @@ document.addEventListener('DOMContentLoaded', function() {
       </tr></thead>
       <tbody id="ov-snapshot-tbody"></tbody>
     </table>
+    <div id="ov-unit-detail-panel" style="display:none;margin-top:16px;border-top:2px solid #273B56;padding-top:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <div>
+          <span id="ov-unit-detail-title" style="font-size:16px;font-weight:700;color:#0B3A3F;"></span>
+          <span id="ov-unit-detail-count" style="font-size:13px;color:#6D6A63;margin-left:8px;"></span>
+        </div>
+        <button onclick="document.getElementById('ov-unit-detail-panel').style.display='none';" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6D6A63;">&times;</button>
+      </div>
+      <div id="ov-unit-detail-loading" style="text-align:center;padding:20px;color:#6D6A63;">Loading unit details...</div>
+      <div id="ov-unit-detail-body" style="max-height:350px;overflow-y:auto;"></div>
+    </div>
   </div>
 </div>
 <script>
@@ -1952,12 +1964,15 @@ function openOvPropertySnapshot(kpiKey) {
   _ovSnapSortKey = 'value';
   _ovSnapSortAsc = false;
   document.getElementById('ov-snapshot-search').value = '';
+  document.getElementById('ov-unit-detail-panel').style.display = 'none';
   var kpi = _snapshotData[kpiKey];
   if (!kpi || !kpi.rows || !kpi.rows.length) {
     document.getElementById('ov-snapshot-title').textContent = 'No Data';
     document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
   } else {
     document.getElementById('ov-snapshot-title').textContent = kpi.label + ' by Community';
+    var asOfEl = document.getElementById('ov-snapshot-asof');
+    if (asOfEl) asOfEl.textContent = 'As of {{ snapshot_date_display }}';
     renderOvSnapshotTable(kpi.rows);
   }
   document.getElementById('ov-property-snapshot-modal').style.display = 'flex';
@@ -2005,8 +2020,9 @@ function renderOvSnapshotTable(rows) {
     var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
     sumVal += (parseFloat(r.value) || 0);
 
-    html += '<tr><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
-    html += '<td>' + r.name + '</td>';
+    var rowClick = hasExpirations ? ' style="cursor:pointer;" onclick="drillRenewalUnits(\'' + r.name.replace(/'/g, "\\'") + '\',' + (r.expirations||0) + ');" title="Click to view unit details"' : '';
+    html += '<tr' + rowClick + '><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
+    html += '<td>' + r.name + (hasExpirations ? ' <span style="color:#9CA3AF;font-size:11px;">&#9654;</span>' : '') + '</td>';
 
     if (hasExpirations) {
       var exp = r.expirations || 0;
@@ -2035,7 +2051,7 @@ function renderOvSnapshotTable(rows) {
 
   if (hasExpirations) {
     var totalConv = sumExp > 0 ? (sumRenewed / sumExp * 100).toFixed(2) : '0.00';
-    html += '<td>' + footerLabel + ' (' + sorted.length + ')</td>';
+    html += '<td>Total (' + sorted.length + ')</td>';
     html += '<td style="text-align:right;">' + sumExp.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumRenewed.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + totalConv + '%</td>';
@@ -2066,6 +2082,71 @@ function filterOvSnapshot() {
   var q = document.getElementById('ov-snapshot-search').value.toLowerCase();
   var filtered = kpi.rows.filter(function(r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
   renderOvSnapshotTable(filtered);
+}
+
+function drillRenewalUnits(propertyName, kpiExpirations) {
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = propertyName;
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  // Scroll panel into view
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  fetch('/api/renewal-conversion-units/?property_name=' + encodeURIComponent(propertyName))
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.units || !data.units.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No unit-level data found.</div>';
+        return;
+      }
+      var countText = data.count + ' units · ' + data.kpi_month;
+      document.getElementById('ov-unit-detail-count').textContent = countText;
+      if (kpiExpirations && data.count !== kpiExpirations) {
+        body.innerHTML = '<div style="background:#FEF3C7;border:1px solid #F59E0B;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:#92400E;">'
+          + 'Note: The KPI snapshot shows <strong>' + kpiExpirations + ' expirations</strong> but live lease data shows <strong>' + data.count + ' units</strong>. '
+          + 'The KPI is a monthly snapshot captured at month-end; the lease system may have been updated since then (units removed, transferred, or back-dated).</div>';
+      }
+      var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+      tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+      tbl += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+      tbl += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+      tbl += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+      tbl += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Scheduled End</th>';
+      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
+      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+      tbl += '</tr></thead><tbody>';
+      var statusColors = {
+        'Renewed': '#22915A', 'Month-to-Month': '#2E86C1', 'Vacating': '#D44040',
+        'Transfer': '#D47820', 'Pending': '#9CA3AF'
+      };
+      for (var i = 0; i < data.units.length; i++) {
+        var u = data.units[i];
+        var sc = statusColors[u.status] || '#6D6A63';
+        tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+        tbl += '<td style="padding:5px 8px;font-weight:600;">' + (u.unit_number || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;">' + (u.resident_name || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;">' + (u.floor_plan || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:right;">' + (u.lease_rent != null ? '$' + u.lease_rent.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0}) : '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.scheduled_lease_end || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.actual_lease_end || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.moved_out_date || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:center;"><span style="background:' + sc + '22;color:' + sc + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td>';
+        tbl += '</tr>';
+      }
+      tbl += '</tbody></table>';
+      body.innerHTML += tbl;
+    })
+    .catch(function(err) {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data: ' + err.message + '</div>';
+    });
 }
 
 document.addEventListener('keydown', function(e) {
@@ -2162,12 +2243,19 @@ var OV_SERVICE_CARDS = {
   },
   renewal_conversion: {
     title: 'Renewal Conversion',
-    formula: '(renewed / expirations) × 100',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth'],
-    filters: ['Excludes LivCor', 'Uses latest KPI month with data'],
-    yoy: 'Compares current month vs same month prior year',
-    notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction (0.50 = 50%).'
+    formula: 'AVG(renewel_conversion) × 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal'],
+    fields: ['renewel_conversion', 'enddateofmonth', 'ScheduledLeaseEnd', 'decision'],
+    filters: function() {
+      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'Expirations counted by ScheduledLeaseEnd in KPI month'];
+    },
+    yoy: 'Compares {{ kpi_period_display }} vs {{ health_yoy.py_label|default:"same month prior year" }}',
+    notes: function() {
+      return 'Percentage of expiring leases that were renewed as of {{ snapshot_date_display }}.<br><br>'
+        + '<strong>Card %:</strong> AVG of per-property renewel_conversion from KPI table (decimal × 100).<br>'
+        + '<strong>Community breakdown:</strong> Expirations = leases with ScheduledLeaseEnd in {{ kpi_period_display }} (from fact_lease_report). Renewed = decision = "Renewed" in fact_lease_expiration_renewal.<br>'
+        + '<strong>Unit drill-down:</strong> Click a community to see individual units with their scheduled end, actual end, move-out date, and renewal status.';
+    }
   },
   trade_out: {
     title: 'Trade Out',
