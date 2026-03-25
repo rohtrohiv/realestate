@@ -2338,7 +2338,7 @@ var OV_PERF_CARDS = {
     tables: ['web_ai.trade_out_drill_through'],
     fields: ['"Trade Out $"', '"Trade Out %"', 'community_name', 'equity_partner'],
     filters: ["equity_partner NOT ILIKE '%livcor%'", '"Trade Out $" IS NOT NULL'],
-    yoy: 'Not available — no year-over-year comparison is made. The \u25b2 8.2% shown on the card is NOT a YoY value. It is AVG("Trade Out %") from web_ai.trade_out_drill_through — the average % rent difference between the new lease and the prior lease on the same unit (within the current period only).',
+    yoy: 'Not available — no year-over-year comparison is made. The \u25b2 (e.g. 8.2%) shown on the card is NOT a YoY value. It is AVG("Trade Out %") from web_ai.trade_out_drill_through — the average % rent difference between the new lease and the prior lease on the same unit (within the current period only).',
     notes: 'Average dollar difference between new lease rent and prior lease rent per property. Higher is better. Card shows avg Trade Out %, lease count, and positive-trade-out count.'
   },
   service_requests: {
