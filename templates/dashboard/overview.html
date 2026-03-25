@@ -2311,7 +2311,7 @@ var OV_PERF_CARDS = {
       var rows = _snapshotData && _snapshotData.occupancy ? _snapshotData.occupancy.rows : [];
       return ['Excludes LivCor (equity_partner)', 'Latest snapshot_date', rows.length + ' properties ranked'];
     },
-    yoy: 'Percentage point change vs prior year — current snapshot % minus closest snapshot ~1 year ago (web_ai.olympus_lease_trend_analysis). E.g. 93.5% now vs 91.2% PY = +2.3 pp shown on card.',
+    yoy: 'YoY change vs prior year — current occupancy % (at snapshot date) minus occupancy % at closest snapshot ~1 year ago (web_ai.olympus_lease_trend_analysis). E.g. 94.2% now vs 93.7% PY = +0.5% YoY shown on card.',
     notes: 'Percentage of units occupied per property. Ranked highest to lowest. Card shows occupied, vacant, and total unit counts.'
   },
   exposure: {
@@ -2410,7 +2410,7 @@ var OV_PERF_CARDS = {
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['noi_as_%_of_revenue', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
     filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'Percentage point change vs prior year — current NOI% minus prior year NOI% (source: web_ai.finance_kpi_scorecard, closest month ~1 year ago). E.g. 42.1% now vs 39.8% PY = +2.3 pp shown on card.',
+    yoy: 'YoY change vs prior year — current NOI% minus prior year NOI% (source: web_ai.finance_kpi_scorecard, closest month ~1 year ago). E.g. 38.5% now vs 39.3% PY = -0.8% YoY shown on card.',
     notes: 'Net Operating Income as % of total revenue. Python field: noi_percent_revenue (db_column: noi_as_%_of_revenue). Higher is better. Card shows revenue and implied NOI amounts.'
   }
 };
