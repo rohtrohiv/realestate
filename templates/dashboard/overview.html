@@ -206,8 +206,11 @@
 .perf-cards { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--bdr2) transparent; }
 .perf-cards::-webkit-scrollbar { height: 6px; }
 .perf-cards::-webkit-scrollbar-thumb { background: var(--bdr2); border-radius: 3px; }
-.perf-card { flex: 1 1 0; min-width: 160px; background: #fff; border: 1px solid #ECEAE5; border-top: 3px solid var(--pac, var(--gold)); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.05); transition: background .25s, box-shadow .25s, transform .25s; }
+.perf-card { flex: 1 1 0; min-width: 160px; background: #fff; border: 1px solid #ECEAE5; border-top: 3px solid var(--pac, var(--gold)); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.05); transition: background .25s, box-shadow .25s, transform .25s; position: relative; }
 .perf-card:hover { background: color-mix(in srgb, var(--pac, var(--gold)) 8%, #fff); box-shadow: 0 6px 20px color-mix(in srgb, var(--pac, var(--gold)) 18%, transparent); transform: translateY(-2px); }
+.perf-gear-btn { position:absolute; bottom:8px; right:8px; background:none; border:none; cursor:pointer; opacity:0; transition:opacity .2s; color:#9CA3AF; padding:4px; border-radius:6px; z-index:10; line-height:1; }
+.perf-card:hover .perf-gear-btn { opacity:1; }
+.perf-gear-btn:hover { color:#273B56; background:rgba(0,0,0,.06); }
 #perfTopRow .perf-card { --pac: #22915A; }
 #perfBottomRow .perf-card { --pac: #D47820; }
 .perf-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
@@ -1894,6 +1897,7 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
             extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + posStr + '</div>';
         }
     }
+    var gearBtn = '<button class="perf-gear-btn" onclick="if(window.openPerfCard){event.stopPropagation();openPerfCard(\'' + primaryKey + '\');}" title="Data source info"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>';
     return '<div class="perf-card">' +
         '<div class="perf-card-top">' +
             '<div class="perf-card-name">' + name + '</div>' +
@@ -1902,6 +1906,7 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         '<div class="perf-metric-val">' + _fmtVal(val, primaryKey) + '</div>' +
         yoyHtml +
         extraHtml +
+        gearBtn +
     '</div>';
 }
 
@@ -2294,6 +2299,139 @@ document.addEventListener('DOMContentLoaded', function() {
     card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
   });
 });
+
+// ── Ranking card service info (OV_PERF_CARDS) ──────────────────────────────
+var OV_PERF_CARDS = {
+  occupancy: {
+    title: 'Occupancy Ranking',
+    formula: '(occupied_units / total_units) \u00d7 100',
+    tables: ['web_ai.olympus_lease_trend_analysis'],
+    fields: ['occupied_units', 'total_units', 'community_name', 'snapshot_date', 'equity_partner'],
+    filters: function() {
+      var rows = _snapshotData && _snapshotData.occupancy ? _snapshotData.occupancy.rows : [];
+      return ['Excludes LivCor (equity_partner)', 'Latest snapshot_date', rows.length + ' properties ranked'];
+    },
+    yoy: 'Not available (snapshot point-in-time data)',
+    notes: 'Percentage of units occupied per property. Ranked highest to lowest. Card shows occupied, vacant, and total unit counts.'
+  },
+  exposure: {
+    title: 'Exposure (8 Weeks) Ranking',
+    formula: '((Vacant Not Leased + NTV Not Leased) / total units) \u00d7 100',
+    tables: ['web_ai.total_unit_occupancy_drill_through'],
+    fields: ['type', 'move_out_date', 'community_name', 'equity_partner'],
+    filters: ["type IN ('Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', 'NTV Not Leased')", 'move_out_date \u2264 today + 56 days (8-week window)', 'Excludes LivCor'],
+    yoy: 'Not available',
+    notes: 'Units at risk of being vacant and unleased within 8 weeks. Lower is better. Card shows vacant count, NTV count, and total units per property.'
+  },
+  renewal_conversion: {
+    title: 'Renewal Conversion Ranking',
+    formula: 'renewel_conversion \u00d7 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'community_name'],
+    filters: ['Excludes LivCor', 'Latest enddateofmonth with data'],
+    yoy: 'Compares current month vs same month prior year',
+    notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction (0.50 = 50%). Card shows renewed count and total expirations.'
+  },
+  trade_out: {
+    title: 'Trade Out Ranking',
+    formula: 'AVG("Trade Out $"::numeric) GROUP BY community_name',
+    tables: ['web_ai.trade_out_drill_through'],
+    fields: ['"Trade Out $"', '"Trade Out %"', 'community_name', 'equity_partner'],
+    filters: ["equity_partner NOT ILIKE '%livcor%'", '"Trade Out $" IS NOT NULL'],
+    yoy: 'Prior year average compared to current',
+    notes: 'Average dollar difference between new lease rent and prior lease rent per property. Higher is better. Card shows avg Trade Out %, lease count, and positive-trade-out count.'
+  },
+  service_requests: {
+    title: 'Service Requests Ranking',
+    formula: "AVG(days_open) WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0",
+    tables: ['web_ai.service_request_drill_through'],
+    fields: ['days_open', 'status', 'community_name', 'equity_partner'],
+    filters: ["status NOT IN ('Complete', 'Canceled')", 'days_open > 0', 'Excludes LivCor'],
+    yoy: 'Prior year comparison available',
+    notes: 'Average days open for outstanding service requests per property. Lower is better. Card shows open request count.'
+  },
+  avg_turn_time: {
+    title: 'Avg Turn Time Ranking',
+    formula: 'AVG(turn_time_measure_second) WHERE turn_time_measure_second IS NOT NULL',
+    tables: ['web_ai.avg_turn_time_drill_through'],
+    fields: ['turn_time_measure_second', 'community_name'],
+    filters: ['turn_time_measure_second IS NOT NULL', 'Excludes LivCor'],
+    yoy: 'Not available',
+    notes: 'Average days to make a unit rent-ready after move-out. Lower is better. turn_time_measure_second stored in seconds, converted to days on display.'
+  },
+  delinquency: {
+    title: 'Delinquency Ranking',
+    formula: 'SUM(total_delinquent::numeric) WHERE total_delinquent > 0 AND period = latest month',
+    tables: ['web_ai.delinquency_drill_through'],
+    fields: ['total_delinquent', 'unit_number', '"Fiscal As Of month Year"', 'community_name'],
+    filters: ['total_delinquent > 0', 'Fiscal period = latest available month', 'Excludes LivCor'],
+    yoy: 'Not available',
+    notes: 'Total delinquent balance per property for the latest fiscal month. Lower is better. Card shows delinquent unit count (COUNT DISTINCT unit_number).'
+  },
+  executed_rent_yoy: {
+    title: 'Executed Rent YoY Ranking',
+    formula: 'executed_rent_yoy_percent (direct column value)',
+    tables: ['web_ai.finance_kpi_scorecard'],
+    fields: ['executed_rent_yoy_percent', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: ['Excludes LivCor', 'Latest month_end_date'],
+    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    notes: 'Year-over-year % change in executed (effective) rent. Python field: executed_rent_yoy (db_column: executed_rent_yoy_percent). Card shows current avg rent and $ change vs prior year.'
+  },
+  in_place_rent_per_sqft: {
+    title: 'In-Place Rent / SqFt Ranking',
+    formula: 'in_place_rent_per_sqft (direct column value)',
+    tables: ['web_ai.finance_kpi_scorecard'],
+    fields: ['in_place_rent_per_sqft', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: ['Excludes LivCor', 'Latest month_end_date'],
+    yoy: 'YoY % change displayed on card',
+    notes: 'Current in-place rent divided by unit square footage ($/sqft). Higher is better.'
+  },
+  yoy_operating_revenue: {
+    title: 'YoY Operating Revenue Ranking',
+    formula: 'yoy_operating_revenue (direct column value, as %)',
+    tables: ['web_ai.finance_kpi_scorecard'],
+    fields: ['yoy_operating_revenue', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: ['Excludes LivCor', 'Latest month_end_date'],
+    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    notes: 'Year-over-year % change in total operating revenue per property. Higher is better.'
+  },
+  yoy_expense: {
+    title: 'YoY Expense Ranking',
+    formula: 'yoy_operating_expense (direct column value, as %)',
+    tables: ['web_ai.finance_kpi_scorecard'],
+    fields: ['yoy_operating_expense', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: ['Excludes LivCor', 'Latest month_end_date'],
+    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    notes: 'Year-over-year % change in operating expenses per property. Lower is better (expense growth should be minimised).'
+  },
+  noi_percent_revenue: {
+    title: 'NOI as % of Revenue Ranking',
+    formula: 'noi_as_%_of_revenue (direct column value)',
+    tables: ['web_ai.finance_kpi_scorecard'],
+    fields: ['noi_as_%_of_revenue', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: ['Excludes LivCor', 'Latest month_end_date'],
+    yoy: 'Not available directly',
+    notes: 'Net Operating Income as % of total revenue. Python field: noi_percent_revenue (db_column: noi_as_%_of_revenue). Higher is better. Card shows revenue and implied NOI amounts.'
+  }
+};
+
+function openPerfCard(key) {
+  var sc = OV_PERF_CARDS[key];
+  if (!sc) return;
+  document.getElementById('scTitle').textContent = sc.title;
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+  var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
+  var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+  html += '</table>';
+  document.getElementById('scBody').innerHTML = html;
+  document.getElementById('serviceCardModal').style.display = 'flex';
+}
 </script>
 {% endif %}
 {% endblock %}
