@@ -98,7 +98,7 @@ def _compute_live_occupancy(selected_community=None, selected_investor=None,
 
     # Investor filter
     if selected_investor:
-        inv_col = next((c for c in columns if c and c.lower() == 'investor'), None)
+        inv_col = next((c for c in columns if c and c.lower() in ('equity_partner', 'investor')), None)
         if inv_col:
             phs = ','.join(['%s'] * len(selected_investor))
             clauses.append(f'TRIM("{inv_col}"::text) IN ({phs})')
@@ -1471,7 +1471,7 @@ class DashboardPageService:
 
         if sel_inv:
             placeholders = ','.join(['%s'] * len(sel_inv))
-            where.append(f'investor IN ({placeholders})')
+            where.append(f'equity_partner IN ({placeholders})')
             params.extend(sel_inv)
         if sel_mgr:
             placeholders = ','.join(['%s'] * len(sel_mgr))
@@ -1479,7 +1479,7 @@ class DashboardPageService:
             params.extend(sel_mgr)
         if sel_comm:
             placeholders = ','.join(['%s'] * len(sel_comm))
-            where.append(f'property_name IN ({placeholders})')
+            where.append(f'community_name IN ({placeholders})')
             params.extend(sel_comm)
 
         if self.allowed_property_numbers is not None:
@@ -1487,14 +1487,14 @@ class DashboardPageService:
                 where.append('1=0')
             else:
                 placeholders = ','.join(['%s'] * len(self.allowed_property_numbers))
-                where.append(f'property_number IN ({placeholders})')
+                where.append(f'property_code IN ({placeholders})')
                 params.extend(self.allowed_property_numbers)
         elif self.allowed_property_names is not None:
             if not self.allowed_property_names:
                 where.append('1=0')
             else:
                 placeholders = ','.join(['%s'] * len(self.allowed_property_names))
-                where.append(f'property_name IN ({placeholders})')
+                where.append(f'community_name IN ({placeholders})')
                 params.extend(self.allowed_property_names)
 
         try:
@@ -1537,7 +1537,7 @@ class DashboardPageService:
             sel_up = [s.upper() for s in sel_inv] if sel_inv else []
             livcor_selected = any(x in sel_up for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
             if _period_after_jun_2025_p(period_mode, period_year, period_month, period_quarter) and not livcor_selected:
-                where = where + ["(investor <> %s AND investor <> %s)"]
+                where = where + ["(equity_partner <> %s AND equity_partner <> %s)"]
                 params = params + ['BLACKSTONE/LIVCOR', 'Livcor']
         except Exception:
             pass
@@ -1613,17 +1613,17 @@ class DashboardPageService:
 
         has_investor_param = any((isinstance(p, str) and p.upper() in ['BLACKSTONE/LIVCOR', 'LIVCOR']) for p in params)
         if not has_investor_param:
-            where_pred += " AND NOT ((investor = %s OR investor = %s) AND EXTRACT(YEAR FROM snapshot_date) = 2025 AND EXTRACT(MONTH FROM snapshot_date) > 6)"
+            where_pred += " AND NOT ((equity_partner = %s OR equity_partner = %s) AND EXTRACT(YEAR FROM snapshot_date) = 2025 AND EXTRACT(MONTH FROM snapshot_date) > 6)"
             extra_params.extend(['BLACKSTONE/LIVCOR', 'Livcor'])
 
         yearly_sql = f"""
         WITH property_yearly_latest AS (
-            SELECT DISTINCT ON ("property_number", DATE_TRUNC('year', "snapshot_date"))
+            SELECT DISTINCT ON ("property_code", DATE_TRUNC('year', "snapshot_date"))
                 DATE_TRUNC('year', "snapshot_date") AS year,
                 "snapshot_date" AS last_snapshot_date,
-                "property_number",
-                "property_name",
-                "investor",
+                "property_code" AS "property_number",
+                "community_name" AS "property_name",
+                "equity_partner" AS "investor",
                 "regional_area_manager",
                 "regional_director",
                 "senior_regional",
@@ -1657,7 +1657,7 @@ class DashboardPageService:
             FROM web_ai.olympus_lease_trend_analysis
             WHERE {base_where}{where_pred}
             ORDER BY
-                "property_number",
+                "property_code",
                 DATE_TRUNC('year', "snapshot_date"),
                 "snapshot_date" DESC,
                 COALESCE("eff_rent_modified_date", "snapshot_date") DESC
@@ -1752,10 +1752,10 @@ class DashboardPageService:
             '''
 
         rows_sql = f'''
-        SELECT DISTINCT ON (olt."property_number")
-            olt."property_number",
-            olt."property_name",
-            olt."investor",
+        SELECT DISTINCT ON (olt."property_code")
+            olt."property_code" AS "property_number",
+            olt."community_name" AS "property_name",
+            olt."equity_partner" AS "investor",
             olt."regional_area_manager",
             olt."regional_director",
             olt."senior_regional",
@@ -1764,7 +1764,7 @@ class DashboardPageService:
             olt."total_units",
             olt."occupied_units",
             ROUND(
-                CASE 
+                CASE
                     WHEN olt."total_units" > 0 THEN (olt."occupied_units"::numeric / olt."total_units") * 100
                     ELSE NULL
                 END, 2
@@ -1776,8 +1776,8 @@ class DashboardPageService:
         FROM web_ai.olympus_lease_trend_analysis olt
         {kpi_join}
         {where_sql}
-        ORDER BY 
-            olt."property_number", 
+        ORDER BY
+            olt."property_code",
             olt."snapshot_date" DESC,
             COALESCE(olt."eff_rent_modified_date", olt."snapshot_date") DESC;
         '''

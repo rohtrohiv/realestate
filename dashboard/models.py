@@ -12,14 +12,18 @@ class PropertyMaster(models.Model):
 
 
 class OlympusLeaseTrendAnalysis(models.Model):
-	# Mirror of existing DB table `olympus_lease_trend_analysis`.
-	# The actual table uses a composite key (snapshot_date, property_number).
-	# Django doesn't support composite primary keys; keep managed=False and
-	# enforce uniqueness via unique_together to match the DB semantics.
-	snapshotdate = models.DateField(db_column="snapshot_date")
-	property_number = models.IntegerField()
-	property_name = models.CharField(max_length=70, blank=True, null=True)
-	investor = models.CharField(max_length=100, blank=True, null=True)
+	"""Unmanaged model for web_ai.olympus_lease_trend_analysis.
+
+	Switched from public schema to web_ai schema (March 2026).
+	DB column renames (Python field names kept for backward-compat):
+	  - property_number → property_code  (db_column='property_code')
+	  - property_name   → community_name (db_column='community_name')
+	  - investor        → equity_partner (db_column='equity_partner')
+	"""
+	snapshotdate = models.DateField(db_column='snapshot_date')
+	property_number = models.IntegerField(db_column='property_code')
+	property_name = models.CharField(max_length=255, blank=True, null=True, db_column='community_name')
+	investor = models.CharField(max_length=100, blank=True, null=True, db_column='equity_partner')
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
 	regional_director = models.CharField(max_length=100, blank=True, null=True)
 	business_manager = models.CharField(max_length=100, blank=True, null=True)
@@ -54,7 +58,7 @@ class OlympusLeaseTrendAnalysis(models.Model):
 
 	class Meta:
 		managed = False
-		db_table = 'olympus_lease_trend_analysis'
+		db_table = '"web_ai"."olympus_lease_trend_analysis"'
 		unique_together = (('snapshotdate', 'property_number'),)
 
 
@@ -93,14 +97,21 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 
 	This mirrors the Postgres table `web_ai.olympus_lease_kpis_trend_monthly` and
 	is intended for read-only access (managed = False).
+
+	DB column renames (Python field names kept for backward-compat):
+	  - property_name   → community_name (db_column='community_name')
+	  - investor        → equity_partner (db_column='equity_partner')
+	  - property_number → property_code  (db_column='property_code')
+	  - Added: business_manager, d0_30, d30_60, d60_90,
+	           income_current_month, income_last_month, income_prev_month
 	"""
-	property_name = models.CharField(max_length=255, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	property_name = models.CharField(max_length=255, blank=True, null=True, db_column='community_name')
+	investor = models.CharField(max_length=255, blank=True, null=True, db_column='equity_partner')
 	regional_area_manager = models.CharField(max_length=255, blank=True, null=True)
 	regional_director = models.CharField(max_length=255, blank=True, null=True)
 	senior_regional = models.CharField(max_length=255, blank=True, null=True)
 	asst_manager = models.CharField(max_length=255, blank=True, null=True)
-	property_number = models.IntegerField()
+	property_number = models.IntegerField(db_column='property_code')
 	enddateofmonth = models.DateField()
 	kpi_month = models.CharField(max_length=20, blank=True, null=True)
 	exposure = models.FloatField(blank=True, null=True)
@@ -116,6 +127,13 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 	rent_renewal_increase_pct = models.FloatField(db_column='rent_renewal_increase_%', blank=True, null=True)
 	non_controllable_expense = models.BigIntegerField(blank=True, null=True)
 	total_rental_income = models.BigIntegerField(blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
+	d0_30 = models.FloatField(blank=True, null=True)
+	d30_60 = models.FloatField(blank=True, null=True)
+	d60_90 = models.FloatField(blank=True, null=True)
+	income_current_month = models.BigIntegerField(blank=True, null=True)
+	income_last_month = models.BigIntegerField(blank=True, null=True)
+	income_prev_month = models.BigIntegerField(blank=True, null=True)
 
 	class Meta:
 		managed = False
@@ -144,10 +162,15 @@ class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
 	"""Unmanaged mapping for the move-out reasons monthly table.
 
 	Mirror of Postgres table: web_ai.olympus_lease_moveout_reasons_trend_monthly
-	Columns were introspected from the DB and mapped to safe Django fields.
+
+	DB column renames (Python field names kept for backward-compat):
+	  - property_name   → community_name (db_column='community_name')
+	  - investor        → equity_partner (db_column='equity_partner')
+	  - property_number → property_code  (db_column='property_code')
+	  - Added: business_manager
 	"""
-	property_name = models.CharField(max_length=70, blank=True, null=True)
-	investor = models.CharField(max_length=255, blank=True, null=True)
+	property_name = models.CharField(max_length=255, blank=True, null=True, db_column='community_name')
+	investor = models.CharField(max_length=255, blank=True, null=True, db_column='equity_partner')
 	regional_area_manager = models.CharField(max_length=100, blank=True, null=True)
 	regional_director = models.CharField(max_length=100, blank=True, null=True)
 	senior_regional = models.CharField(max_length=100, blank=True, null=True)
@@ -155,10 +178,11 @@ class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
 	# moveout_category is NOT NULL in the DB
 	moveout_category = models.CharField(max_length=50)
 	enddateofmonth = models.DateField()
-	property_number = models.IntegerField()
+	property_number = models.IntegerField(db_column='property_code')
 	# large/kpi-style text field; DB max length observed as 4000
 	kpi_month = models.CharField(max_length=4000, blank=True, null=True)
 	move_out_count = models.IntegerField(blank=True, null=True)
+	business_manager = models.CharField(max_length=255, blank=True, null=True)
 
 	class Meta:
 		managed = False

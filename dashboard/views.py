@@ -7915,8 +7915,8 @@ def _build_exposure_drill_context(request):
 						   CASE WHEN total_units > 0
 						   THEN vacant_units_without_down_admin::float / total_units * 100 ELSE 0 END
 					   )::numeric, 2) AS avg_exp_pct
-				FROM olympus_lease_trend_analysis
-				WHERE investor NOT ILIKE '%%livcor%%'
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE equity_partner NOT ILIKE '%%livcor%%'
 				  AND snapshot_date >= CURRENT_DATE - INTERVAL '12 months'
 				  {_rls_filter}
 				GROUP BY 1 ORDER BY 1
@@ -13927,8 +13927,8 @@ def trade_out_drillthrough_view(request):
 				_lc_sql = (
 					"SELECT SUM(COALESCE(applications, 0)) AS total_apps, "
 					"       SUM(COALESCE(visit, 0)) AS total_visits "
-					"FROM olympus_lease_trend_analysis "
-					f"WHERE property_number IN ({_ph}) "
+					"FROM web_ai.olympus_lease_trend_analysis "
+					f"WHERE property_code IN ({_ph}) "
 					"  AND snapshot_date >= %s AND snapshot_date <= %s"
 				)
 				cursor.execute(_lc_sql, _pnums + [start_date, end_date])
@@ -13948,8 +13948,8 @@ def trade_out_drillthrough_view(request):
 				_lc_py_sql = (
 					"SELECT SUM(COALESCE(applications, 0)) AS total_apps, "
 					"       SUM(COALESCE(visit, 0)) AS total_visits "
-					"FROM olympus_lease_trend_analysis "
-					f"WHERE property_number IN ({_ph}) "
+					"FROM web_ai.olympus_lease_trend_analysis "
+					f"WHERE property_code IN ({_ph}) "
 					"  AND snapshot_date >= %s AND snapshot_date <= %s"
 				)
 				cursor.execute(_lc_py_sql, _pnums + [_py_s_dt.strftime('%Y-%m-%d'), _py_e_dt.strftime('%Y-%m-%d')])
@@ -14170,13 +14170,13 @@ def trade_out_drillthrough_view(request):
 			try:
 				_ph2 = ','.join(['%s'] * len(_pnums))
 				_lc_snap_sql = (
-					"SELECT property_number, property_name, "
+					"SELECT property_code, community_name, "
 					"  SUM(COALESCE(applications, 0)) AS apps, "
 					"  SUM(COALESCE(visit, 0)) AS visits "
-					"FROM olympus_lease_trend_analysis "
-					f"WHERE property_number IN ({_ph2}) "
+					"FROM web_ai.olympus_lease_trend_analysis "
+					f"WHERE property_code IN ({_ph2}) "
 					"  AND snapshot_date >= %s AND snapshot_date <= %s "
-					"GROUP BY property_number, property_name"
+					"GROUP BY property_code, community_name"
 				)
 				with connection.cursor() as cur:
 					cur.execute(_lc_snap_sql, _pnums + [start_date, end_date])
@@ -14539,25 +14539,25 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 				sql_params.extend([start, end])
 			where_clauses.append(f'({" OR ".join(month_conditions)})')
 	
-	# Apply filters
+	# Apply filters (avg_turn_time_drill_through uses equity_partner/community_name)
 	if inv_list and inv_list[0]:
 		placeholders = ','.join(['%s'] * len(inv_list))
-		where_clauses.append(f'investor IN ({placeholders})')
+		where_clauses.append(f'equity_partner IN ({placeholders})')
 		sql_params.extend(inv_list)
-	
+
 	if regional_list and regional_list[0]:
 		placeholders = ','.join(['%s'] * len(regional_list))
 		where_clauses.append(f'regional_area_manager IN ({placeholders})')
 		sql_params.extend(regional_list)
-	
+
 	if community_list and community_list[0]:
 		placeholders = ','.join(['%s'] * len(community_list))
-		where_clauses.append(f'property_name IN ({placeholders})')
+		where_clauses.append(f'community_name IN ({placeholders})')
 		sql_params.extend(community_list)
 	elif restricted_names is not None:
 		if restricted_names:
 			placeholders = ','.join(['%s'] * len(restricted_names))
-			where_clauses.append(f'property_name IN ({placeholders})')
+			where_clauses.append(f'community_name IN ({placeholders})')
 			sql_params.extend(restricted_names)
 		else:
 			where_clauses.append('1=0')
@@ -15166,25 +15166,25 @@ def dashboard(request):
 				_pct_params = [_start_date, _ref_date]
 				# Replicate whatever filters are on renewals_chart_qs
 				if allowed_property_numbers is not None and allowed_property_numbers:
-					_pct_where.append('property_number IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
+					_pct_where.append('property_code IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
 					_pct_params.extend(allowed_property_numbers)
 				elif allowed_property_names is not None and allowed_property_names:
-					_pct_where.append('property_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+					_pct_where.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
 					_pct_params.extend(allowed_property_names)
 				if inv_list and inv_list[0]:
-					_pct_where.append('investor IN (' + ','.join(['%s'] * len(inv_list)) + ')')
+					_pct_where.append('equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')')
 					_pct_params.extend(inv_list)
 				if regional_list and regional_list[0]:
 					_pct_where.append('regional_area_manager IN (' + ','.join(['%s'] * len(regional_list)) + ')')
 					_pct_params.extend(regional_list)
 				if community_list and community_list[0]:
-					_pct_where.append('property_name IN (' + ','.join(['%s'] * len(community_list)) + ')')
+					_pct_where.append('community_name IN (' + ','.join(['%s'] * len(community_list)) + ')')
 					_pct_params.extend(community_list)
 				# Replicate LivCor exclusion if monthly_qs had it applied
 				_inv_up = [x.upper() for x in inv_list] if inv_list else []
 				_livcor_sel = any(x in _inv_up for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
 				if not _livcor_sel and not (inv_list and inv_list[0]):
-					_pct_where.append("UPPER(investor) NOT IN ('BLACKSTONE/LIVCOR', 'LIVCOR')")
+					_pct_where.append("UPPER(equity_partner) NOT IN ('BLACKSTONE/LIVCOR', 'LIVCOR')")
 				_pct_sql = (
 					'SELECT EXTRACT(YEAR FROM enddateofmonth)::int AS r_year,'
 					' EXTRACT(MONTH FROM enddateofmonth)::int AS r_month,'
@@ -20896,7 +20896,7 @@ def overview_page(request):
 					# Get units from snapshot under old property number
 					_rc.execute(
 						"SELECT total_units FROM web_ai.olympus_lease_trend_analysis "
-						"WHERE property_number = %s AND snapshot_date = %s LIMIT 1",
+						"WHERE property_code = %s AND snapshot_date = %s LIMIT 1",
 						[_old_num, latest_snap_date]
 					)
 					_rc_row = _rc.fetchone()
@@ -27938,10 +27938,10 @@ def market_benchmarking(request):
 		with connection.cursor() as cur:
 			# ── 1. Property-level: latest snapshot, market_rent & effective_rent ──
 			cur.execute(f"""
-				SELECT property_name, market_rent, effective_rent, total_units
-				FROM olympus_lease_trend_analysis
-				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
-				  AND investor NOT ILIKE '%%livcor%%'
+				SELECT community_name, market_rent, effective_rent, total_units
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
+				  AND equity_partner NOT ILIKE '%%livcor%%'
 				  AND market_rent IS NOT NULL AND market_rent > 0
 				  {rls_clause}
 			""", rls_params)
@@ -27951,9 +27951,9 @@ def market_benchmarking(request):
 			cur.execute(f"""
 				SELECT DATE_TRUNC('month', snapshot_date) AS month,
 				       AVG(market_rent) AS avg_market
-				FROM olympus_lease_trend_analysis
-				WHERE snapshot_date >= (SELECT MAX(snapshot_date) - INTERVAL '12 months' FROM olympus_lease_trend_analysis)
-				  AND investor NOT ILIKE '%%livcor%%'
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date >= (SELECT MAX(snapshot_date) - INTERVAL '12 months' FROM web_ai.olympus_lease_trend_analysis)
+				  AND equity_partner NOT ILIKE '%%livcor%%'
 				  AND market_rent IS NOT NULL AND market_rent > 0
 				  {rls_clause}
 				GROUP BY 1
@@ -27975,9 +27975,9 @@ def market_benchmarking(request):
 				    ELSE '$2K+'
 				  END AS rent_range,
 				  COUNT(*) AS cnt
-				FROM olympus_lease_trend_analysis
-				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
-				  AND investor NOT ILIKE '%%livcor%%'
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
+				  AND equity_partner NOT ILIKE '%%livcor%%'
 				  AND market_rent IS NOT NULL AND market_rent > 0
 				  {rls_clause}
 				GROUP BY rent_range
@@ -28280,8 +28280,8 @@ def reputation_analytics(request):
 	# ── LivCor exclusion sub-query ──
 	livcor_exclude = """
 		"Property_Name" NOT IN (
-			SELECT DISTINCT property_name FROM olympus_lease_trend_analysis
-			WHERE investor ILIKE '%%livcor%%'
+			SELECT DISTINCT community_name FROM web_ai.olympus_lease_trend_analysis
+			WHERE equity_partner ILIKE '%%livcor%%'
 		)
 	"""
 
