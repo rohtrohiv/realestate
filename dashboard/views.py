@@ -23128,7 +23128,8 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 			f"- Always state the data date when reporting metrics.\n"
 			f"- Active filters: {inc_filter_context}\n"
 			f"- Current mode: {mode.upper()} | Current page: {page_label}\n"
-			f"- Format numbers clearly. Use plain language for descriptions."
+			f"- Format numbers clearly. Use plain language for descriptions.\n"
+			f"- FORMATTING: When comparing multiple properties or showing multi-column incident data (e.g. incident counts by property, resolution times by state), present the data as a markdown table using | col | col | syntax with a separator row (|---|---|). Use tables only when there are 3+ data points being compared across 2+ attributes."
 		)
 	except Exception as _ctx_exc:
 		import traceback as _tb
@@ -23152,6 +23153,105 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 		reply = f'Error communicating with AI: {e}'
 
 	return JsonResponse({'reply': reply})
+
+
+def _fetch_sharepoint_home_office():
+	"""
+	Fetch and parse the Home Office Information.xlsx from SharePoint using
+	Microsoft Graph API (app-only / client-credentials flow).
+	Results are cached for 1 hour to avoid repeated API calls.
+	Returns a plain-text string of all sheet contents, or an empty string on failure.
+	"""
+	from django.core.cache import cache
+	from django.conf import settings as _s
+	import requests as _req
+	import openpyxl, io
+
+	CACHE_KEY = 'sharepoint_home_office_xlsx'
+	cached = cache.get(CACHE_KEY)
+	if cached is not None:
+		return cached
+
+	tenant_id     = getattr(_s, 'AUTH_ADFS', {}).get('TENANT_ID') or os.getenv('tenant_id', '').strip("'")
+	client_id     = getattr(_s, 'AUTH_ADFS', {}).get('CLIENT_ID') or os.getenv('client_id', '').strip("'")
+	client_secret = os.getenv('client_secret', '').strip("'")
+	site_host     = getattr(_s, 'SHAREPOINT_SITE_HOST', '')
+	site_path     = getattr(_s, 'SHAREPOINT_SITE_PATH', '')
+	library       = getattr(_s, 'SHAREPOINT_LIBRARY', '')
+	file_path     = getattr(_s, 'SHAREPOINT_FILE_PATH', '')
+
+	if not all([tenant_id, client_id, client_secret, site_host, file_path]):
+		return ''
+
+	try:
+		# ── 1. Get access token (client credentials) ──
+		token_url = f'https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token'
+		token_resp = _req.post(token_url, data={
+			'client_id':     client_id,
+			'client_secret': client_secret,
+			'scope':         'https://graph.microsoft.com/.default',
+			'grant_type':    'client_credentials',
+		}, timeout=15)
+		token_resp.raise_for_status()
+		access_token = token_resp.json()['access_token']
+		headers = {'Authorization': f'Bearer {access_token}'}
+
+		# ── 2. Resolve SharePoint site ID ──
+		site_ref = f'{site_host}:{site_path}' if site_path else site_host
+		site_resp = _req.get(
+			f'https://graph.microsoft.com/v1.0/sites/{site_ref}',
+			headers=headers, timeout=15
+		)
+		site_resp.raise_for_status()
+		site_id = site_resp.json()['id']
+
+		# ── 3. Get drives and find the target library ──
+		drives_resp = _req.get(
+			f'https://graph.microsoft.com/v1.0/sites/{site_id}/drives',
+			headers=headers, timeout=15
+		)
+		drives_resp.raise_for_status()
+		drives = drives_resp.json().get('value', [])
+		drive_id = None
+		for d in drives:
+			if library and d.get('name', '').lower() == library.lower():
+				drive_id = d['id']
+				break
+		if not drive_id and drives:
+			drive_id = drives[0]['id']  # fall back to first drive
+		if not drive_id:
+			return ''
+
+		# ── 4. Download the file ──
+		encoded_path = file_path.replace(' ', '%20')
+		file_resp = _req.get(
+			f'https://graph.microsoft.com/v1.0/drives/{drive_id}/root:/{encoded_path}:/content',
+			headers=headers, timeout=30
+		)
+		file_resp.raise_for_status()
+
+		# ── 5. Parse all sheets ──
+		wb = openpyxl.load_workbook(io.BytesIO(file_resp.content), read_only=True, data_only=True)
+		parts = ['HOME OFFICE INFORMATION (from SharePoint — updated hourly):']
+		for sheet_name in wb.sheetnames:
+			ws   = wb[sheet_name]
+			rows = list(ws.iter_rows(values_only=True))
+			if not rows:
+				continue
+			parts.append(f'\n--- {sheet_name} ---')
+			for row in rows[:300]:  # cap per sheet
+				line = '\t'.join([str(c) if c is not None else '' for c in row]).strip()
+				if line:
+					parts.append(line)
+		result = '\n'.join(parts)
+
+		cache.set(CACHE_KEY, result, timeout=3600)  # cache 1 hour
+		return result
+
+	except Exception as _sp_err:
+		print(f'SharePoint fetch error: {_sp_err}')
+		cache.set(CACHE_KEY, '', timeout=300)  # back off 5 min on error
+		return ''
 
 
 def ai_chat(request):
@@ -23653,6 +23753,13 @@ def ai_chat(request):
 					_yoy_lines.append(line)
 			yoy_section = '\n'.join(_yoy_lines) + '\n\n'
 
+		# ── SharePoint: Home Office Information ─────────────────────────────
+		home_office_data = _fetch_sharepoint_home_office()
+		home_office_section = (
+			f"\n{home_office_data}\n\n"
+			if home_office_data else ''
+		)
+
 		portfolio_context = (
 			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
 			f"You have access to live portfolio data as of {snap_date}.\n\n"
@@ -23684,6 +23791,7 @@ def ai_chat(request):
 
 			f"ALL PROPERTIES – STAFF & CONTACT DIRECTORY (from Excel roster, updated daily):\n{staff_section}\n\n"
 
+			+ (home_office_section if home_office_section else '')
 			+ (budget_section if budget_section else '')
 			+ (actuals_section if actuals_section else '')
 			+ (yoy_section if yoy_section else '')
@@ -23696,10 +23804,11 @@ def ai_chat(request):
 			f"- Active filters: {filter_context}\n"
 			f"- Current mode: {mode.upper()} | Current page: {page_label}\n"
 			f"- Tailor your response to what is most relevant on the {page_label} page.\n"
-			f"- For staff questions use the STAFF & CONTACT DIRECTORY section.\n"
+			f"- For staff, employee, business manager, contact, and property information questions, use the STAFF & CONTACT DIRECTORY section AND the HOME OFFICE INFORMATION section from SharePoint (if available). The SharePoint data is authoritative for employee contacts, phone numbers, and roles.\n"
 			f"- Move-in/move-out counts are monthly totals (SUM of daily snapshot values). In the portfolio summary they are {snap_cur_month} MTD. In the per-property history they are full monthly totals.\n"
 			f"- Move-out reasons and renewals (expirations/renewed) are from the KPI table for {kpi_month}.\n"
 			f"- Format numbers clearly (percentages with %, revenue with $ and commas).\n"
+			f"- FORMATTING: When comparing multiple properties or showing multi-column data (e.g. occupancy rates across properties, revenue by property, delinquency rankings), present the data as a markdown table using | col | col | syntax with a separator row (|---|---|). Use tables only when there are 3+ data points being compared across 2+ attributes — not for single-value answers.\n"
 			f"- BUDGET DATA: You have annual budget data by property and account category. You can answer questions about budgeted revenue, expenses, NOI, CapEx, and compare across years/properties. Budget amounts are monthly breakdowns aggregated to annual totals.\n"
 			f"- ACTUAL INCOME STATEMENT: You have trailing 12-month actual P&L data (portfolio-wide). You can compare actual vs. budget, show monthly revenue/expense/NOI trends, and identify variances. MTD = month-to-date (partial month).\n"
 			f"- YoY INCOME STATEMENT SUMMARY: You have annual income statement totals from 2019-2025 plus current and prior YTD comparisons. Use this to answer year-over-year trend questions, growth rates, and YTD variance analysis.\n\n"
@@ -23730,6 +23839,100 @@ def ai_chat(request):
 			model='claude-sonnet-4-20250514',
 			max_tokens=2048,
 			system=portfolio_context,
+			messages=[{'role': 'user', 'content': user_message}],
+		)
+		reply = response.content[0].text
+	except Exception as e:
+		reply = f'Error communicating with AI: {e}'
+
+	return JsonResponse({'reply': reply})
+
+
+@login_required
+def ai_file_chat(request):
+	"""Endpoint for Olympus AI file upload analysis (.xlsx, .xls, .csv, .txt)."""
+	if request.method != 'POST':
+		return JsonResponse({'reply': 'Method not allowed.'}, status=405)
+
+	import anthropic as _anthropic
+	from django.conf import settings as _settings
+
+	api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+	if not api_key:
+		return JsonResponse({'reply': 'AI is not configured. Please add ANTHROPIC_API_KEY to the .env file.'})
+
+	uploaded_file = request.FILES.get('file')
+	user_message  = (request.POST.get('message') or 'Analyze this file and summarize the key insights.').strip()
+	mode          = (request.POST.get('mode') or 'chat').strip()
+
+	if not uploaded_file:
+		return JsonResponse({'reply': 'No file received.'}, status=400)
+
+	filename  = uploaded_file.name.lower()
+	MAX_BYTES = 5 * 1024 * 1024  # 5 MB guard
+
+	if uploaded_file.size > MAX_BYTES:
+		return JsonResponse({'reply': 'File too large. Please upload a file under 5 MB.'})
+
+	try:
+		# ── Parse file into text ──
+		if filename.endswith('.txt'):
+			file_text = uploaded_file.read().decode('utf-8', errors='replace')
+
+		elif filename.endswith('.csv'):
+			import csv, io
+			content   = uploaded_file.read().decode('utf-8', errors='replace')
+			reader    = csv.reader(io.StringIO(content))
+			rows      = list(reader)
+			# Cap at 500 rows to avoid token overflow
+			capped    = rows[:500]
+			file_text = '\n'.join([','.join(r) for r in capped])
+			if len(rows) > 500:
+				file_text += f'\n\n[Showing first 500 of {len(rows)} rows]'
+
+		elif filename.endswith('.xlsx') or filename.endswith('.xls'):
+			import openpyxl, io
+			wb    = openpyxl.load_workbook(io.BytesIO(uploaded_file.read()), read_only=True, data_only=True)
+			parts = []
+			for sheet_name in wb.sheetnames:
+				ws   = wb[sheet_name]
+				rows = list(ws.iter_rows(values_only=True))
+				if not rows:
+					continue
+				parts.append(f'--- Sheet: {sheet_name} ---')
+				capped = rows[:500]
+				for row in capped:
+					parts.append('\t'.join([str(c) if c is not None else '' for c in row]))
+				if len(rows) > 500:
+					parts.append(f'[Showing first 500 of {len(rows)} rows in this sheet]')
+			file_text = '\n'.join(parts)
+		else:
+			return JsonResponse({'reply': 'Unsupported file type. Please upload an .xlsx, .xls, .csv, or .txt file.'})
+
+	except Exception as parse_err:
+		return JsonResponse({'reply': f'Could not read file: {parse_err}'})
+
+	# ── Build system prompt ──
+	system_prompt = (
+		"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+		"The user has uploaded a file for analysis. Your job is to carefully read the file contents and answer the user's question or provide a thorough analysis.\n\n"
+		"INSTRUCTIONS:\n"
+		"- Analyze the file data accurately. Do not invent or assume values not present.\n"
+		"- When comparing multiple rows/columns of data, use markdown tables (| col | col | with |---|---| separator).\n"
+		"- Use ## headings to organize your response when the analysis has multiple sections.\n"
+		"- Format numbers clearly: use $ and commas for currency, % for percentages.\n"
+		"- If the file contains many rows, summarize patterns and highlight key outliers rather than listing every row.\n"
+		f"- Current mode: {mode.upper()}\n\n"
+		f"FILE NAME: {uploaded_file.name}\n\n"
+		f"FILE CONTENTS:\n{file_text}"
+	)
+
+	try:
+		client   = _anthropic.Anthropic(api_key=api_key)
+		response = client.messages.create(
+			model='claude-sonnet-4-20250514',
+			max_tokens=2048,
+			system=system_prompt,
 			messages=[{'role': 'user', 'content': user_message}],
 		)
 		reply = response.content[0].text
@@ -24088,6 +24291,48 @@ def ai_agent(request):
 					'period_type': {'type': 'string', 'enum': ['annual', 'ytd', 'prior_ytd', 'all'], 'description': 'Filter by period type. Default: all.'},
 				},
 				'required': [],
+			},
+		},
+		{
+			'name': 'list_database_tables',
+			'description': (
+				'List all database tables available for querying. '
+				'Call with no arguments to get all table names. '
+				'Pass a table_name to get the column names and data types for that table. '
+				'Always call this before query_database so you know the exact column names.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'table_name': {
+						'type': 'string',
+						'description': 'Optional: a specific table name to inspect. Omit to list all tables.',
+					},
+				},
+				'required': [],
+			},
+		},
+		{
+			'name': 'query_database',
+			'description': (
+				'Execute a read-only SQL SELECT query against the live database. '
+				'Use list_database_tables first to discover table and column names. '
+				'Only SELECT statements are permitted — no INSERT, UPDATE, DELETE, DROP, or DDL. '
+				'Results are capped at 200 rows. Add a LIMIT clause to control result size.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'sql': {
+						'type': 'string',
+						'description': 'A valid SQL SELECT statement. Must start with SELECT.',
+					},
+					'limit': {
+						'type': 'integer',
+						'description': 'Maximum rows to return. Default 100, max 200.',
+					},
+				},
+				'required': ['sql'],
 			},
 		},
 	]
@@ -24543,6 +24788,59 @@ def ai_agent(request):
 					],
 				}
 
+			elif tool_name == 'list_database_tables':
+				from django.db import connection as _conn
+				tbl = (tool_input.get('table_name') or '').strip()
+				with _conn.cursor() as cur:
+					if tbl:
+						cur.execute(
+							'SELECT column_name, data_type, is_nullable '
+							'FROM information_schema.columns '
+							"WHERE table_name = %s AND table_schema = 'public' "
+							'ORDER BY ordinal_position',
+							[tbl],
+						)
+						cols = cur.fetchall()
+						if not cols:
+							return {'error': f'Table "{tbl}" not found or has no columns.'}
+						return {'table': tbl, 'columns': [{'name': c[0], 'type': c[1], 'nullable': c[2]} for c in cols]}
+					else:
+						cur.execute(
+							"SELECT table_name FROM information_schema.tables "
+							"WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
+							'ORDER BY table_name'
+						)
+						tables = [r[0] for r in cur.fetchall()]
+						return {'tables': tables, 'count': len(tables)}
+
+			elif tool_name == 'query_database':
+				import re as _re2
+				from django.db import connection as _conn
+				sql   = (tool_input.get('sql') or '').strip()
+				limit = min(int(tool_input.get('limit') or 100), 200)
+				sql_upper = _re2.sub('\\s+', ' ', sql).upper().strip()
+				if not sql_upper.startswith('SELECT'):
+					return {'error': 'Only SELECT queries are permitted.'}
+				_BLOCKED = ['INSERT', 'UPDATE', 'DELETE', 'DROP', 'TRUNCATE', 'ALTER', 'CREATE', 'EXEC', 'EXECUTE', 'GRANT', 'REVOKE', 'COPY']
+				for kw in _BLOCKED:
+					if (' ' + kw + ' ') in (' ' + sql_upper + ' '):
+						return {'error': f'Keyword "{kw}" is not allowed.'}
+				if 'LIMIT' not in sql_upper:
+					sql = sql.rstrip().rstrip(';') + f' LIMIT {limit}'
+				with _conn.cursor() as cur:
+					cur.execute(sql)
+					cols = [d[0] for d in cur.description]
+					rows = cur.fetchmany(limit)
+				def _safe(v):
+					if v is None: return None
+					if isinstance(v, (int, float, bool)): return v
+					return str(v)
+				return {
+					'columns': cols,
+					'rows': [[_safe(v) for v in row] for row in rows],
+					'row_count': len(rows),
+					'note': f'Capped at {limit} rows.' if len(rows) == limit else '',
+				}
 			else:
 				return {'error': f'Unknown tool: {tool_name}'}
 
@@ -24565,12 +24863,17 @@ def ai_agent(request):
 		"revenue, expenses, NOI, CapEx by year/property/category. Use detail_level='accounts' for line-item detail, "
 		"'monthly' for month-by-month, 'summary' for annual totals. Supports year-over-year comparison.\n"
 		"- get_actuals_data(category?, subcategory?, detail_level?): query actual income statement (trailing 12-month "
-		"portfolio P&L). Compare actual vs. budget. detail_level: summary, monthly, or accounts.\n\n"
+		"portfolio P&L). Compare actual vs. budget. detail_level: summary, monthly, or accounts.\n"
+		"- list_database_tables(table_name?): discover available database tables and their columns. Call with no "
+		"argument to list all tables; pass a table name to see its columns and types. Use this BEFORE query_database.\n"
+		"- query_database(sql, limit?): run a read-only SQL SELECT query against any table in the database. Only SELECT "
+		"is allowed. Default limit 100 rows, max 200. Always call list_database_tables first to verify column names.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Call tools as needed — you may call multiple tools in sequence.\n"
 		"- NEVER invent numbers. Only report what the tools return.\n"
 		"- Always state the data period (snapshot date / KPI month) with every metric.\n"
 		"- Format numbers clearly: $ with commas for revenue, % for rates.\n"
+		"- FORMATTING: When comparing multiple properties or showing multi-column data (e.g. occupancy rates across properties, revenue rankings, delinquency comparisons), present as a markdown table using | col | col | syntax with a separator row (|---|---|). Use tables only when there are 3+ items being compared across 2+ attributes — not for single-value answers.\n"
 		"- Be concise but thorough. Lead with the answer, support with data.\n"
 		f"- Active page: {page} | Active filters: {filters_dict}\n\n"
 		"FORMATTING (your output renders as markdown with styled tables):\n"
@@ -24639,49 +24942,118 @@ def ai_agent(request):
 
 @login_required
 def ai_report_pdf(request):
-	"""Generate a PDF report overlaid on the Olympus letterhead."""
+	"""Generate a professionally formatted PDF report from AI Analyze mode content."""
 	if request.method != 'POST':
 		return JsonResponse({'error': 'Method not allowed.'}, status=405)
 
-	import io
-	import textwrap
+	import io, textwrap, re as _re
 	from datetime import date as _date
 	from django.http import HttpResponse
 	from reportlab.pdfgen import canvas as rl_canvas
 	from reportlab.lib.pagesizes import letter
 	from reportlab.lib.units import inch
-	from reportlab.lib import colors as rl_colors
+	from reportlab.lib import colors as _rc
+	from reportlab.platypus import Table as _RLTable, TableStyle as _RLTableStyle
 	from pypdf import PdfReader, PdfWriter
 	import os as _os
 	from django.conf import settings as _djsettings
 
 	try:
-		body = json.loads(request.body)
-		content  = (body.get('content')  or '').strip()
-		title    = (body.get('title')    or 'Olympus Portfolio Report').strip()
-		filters  = (body.get('filters')  or '').strip()
-		page_ctx = (body.get('page')     or '').strip()
+		body     = json.loads(request.body)
+		content  = (body.get('content') or '').strip()
+		title    = (body.get('title')   or 'Olympus Portfolio Report').strip()
+		filters  = (body.get('filters') or '').strip()
 	except Exception:
 		return JsonResponse({'error': 'Invalid request.'}, status=400)
 
 	if not content:
 		return JsonResponse({'error': 'No report content provided.'}, status=400)
 
-	# ── Build content PDF with reportlab ──────────────────────────────────────
+	# ── 1. Strip conversational filler lines ──────────────────────────────
+	FILLER_RE = _re.compile(
+		r'^(here (is|are|\'s)\b|i (have|\'ve|can|will|analyzed|\'ve (analyzed|prepared|'
+		r'compiled|gathered))|let me\b|based on (your|the|this|our)\b|sure[,!]?$|'
+		r'certainly[,!]?$|of course[,!]?|as requested\b|below (is|are)\b|'
+		r'please (find|note|see)\b|as you can see\b|note that\b|please note\b|'
+		r'i hope this\b|this (report|summary|analysis) (provides|shows|gives|covers|includes)\b)',
+		_re.IGNORECASE,
+	)
+	content = '\n'.join(
+		ln for ln in content.splitlines()
+		if not (ln.strip() and FILLER_RE.match(ln.strip()) and len(ln.strip()) < 200)
+	)
+
+	# ── 2. Parse into typed blocks ─────────────────────────────────────────
+	def strip_md(text):
+		text = _re.sub(r'\*\*\*(.+?)\*\*\*', r'\1', text)
+		text = _re.sub(r'\*\*(.+?)\*\*',     r'\1', text)
+		text = _re.sub(r'\*(.+?)\*',          r'\1', text)
+		text = _re.sub(r'`(.+?)`',            r'\1', text)
+		return text.strip()
+
+	def parse_blocks(text):
+		lines  = text.splitlines()
+		blocks = []
+		i = 0
+		while i < len(lines):
+			s = lines[i].strip()
+			# Markdown table block
+			if s.startswith('|') and s.count('|') >= 2:
+				tlines = [s]
+				i += 1
+				while i < len(lines) and lines[i].strip().startswith('|'):
+					tlines.append(lines[i].strip())
+					i += 1
+				headers, rows = None, []
+				for tl in tlines:
+					if _re.match(r'^[\s|:\-]+$', tl):
+						continue
+					cells = [c.strip() for c in tl.strip('|').split('|') if c.strip()]
+					if not cells:
+						continue
+					if headers is None:
+						headers = cells
+					else:
+						rows.append(cells)
+				if headers:
+					blocks.append({'type': 'table', 'headers': headers, 'rows': rows})
+				continue
+			if _re.match(r'^#\s+', s):
+				blocks.append({'type': 'h1', 'text': strip_md(_re.sub(r'^#\s+', '', s))})
+			elif _re.match(r'^##\s+', s):
+				blocks.append({'type': 'h2', 'text': strip_md(_re.sub(r'^##\s+', '', s))})
+			elif _re.match(r'^\*\*[^*]+\*\*\s*:?\s*$', s):
+				blocks.append({'type': 'h3', 'text': strip_md(s).rstrip(':')})
+			elif _re.match(r'^---+$', s):
+				blocks.append({'type': 'hr'})
+			elif _re.match(r'^[-*\u2022]\s+', s):
+				blocks.append({'type': 'bullet', 'text': strip_md(_re.sub(r'^[-*\u2022]\s+', '', s))})
+			elif _re.match(r'^\d+\.\s+', s):
+				blocks.append({'type': 'para', 'text': strip_md(_re.sub(r'^\d+\.\s+', '', s))})
+			elif not s:
+				blocks.append({'type': 'spacer'})
+			else:
+				blocks.append({'type': 'para', 'text': s})
+			i += 1
+		return blocks
+
+	blocks = parse_blocks(content)
+
+	# ── 3. Canvas setup ────────────────────────────────────────────────────
 	content_buf = io.BytesIO()
-	W, H = letter  # 612 x 792 pts
+	W, H   = letter
 	LEFT   = 1.0 * inch
 	RIGHT  = W - 1.0 * inch
-	TOP    = H - 2.1 * inch   # leave ~2.1" for letterhead header
+	BODY_W = RIGHT - LEFT
+	TOP    = H - 2.1 * inch
 	BOTTOM = 0.85 * inch
-	LINE_H = 14   # leading for body text
+	LINE_H = 14
 
 	c = rl_canvas.Canvas(content_buf, pagesize=letter)
 
 	def new_page(first=False):
 		if not first:
 			c.showPage()
-			# Subsequent pages: thin teal top rule only
 			c.setStrokeColorRGB(0.05, 0.46, 0.43)
 			c.setLineWidth(0.8)
 			c.line(LEFT, H - 0.55 * inch, RIGHT, H - 0.55 * inch)
@@ -24689,133 +25061,279 @@ def ai_report_pdf(request):
 
 	y = new_page(first=True)
 
-	# Report title
+	def ensure_y(needed):
+		nonlocal y
+		if y - needed < BOTTOM:
+			y = new_page()
+
+	# Title block
 	c.setFont('Helvetica-Bold', 16)
 	c.setFillColorRGB(0.05, 0.22, 0.22)
 	c.drawString(LEFT, y, title)
 	y -= 22
-
-	# Date + filter line
-	today_str = _date.today().strftime('%B %d, %Y')
-	meta = today_str
-	if filters:
-		meta += '  ·  ' + filters
+	meta = _date.today().strftime('%B %d, %Y') + ('  ·  ' + filters if filters else '')
 	c.setFont('Helvetica', 9)
 	c.setFillColorRGB(0.35, 0.48, 0.52)
 	c.drawString(LEFT, y, meta)
 	y -= 8
-
-	# Divider under title block
 	c.setStrokeColorRGB(0.05, 0.46, 0.43)
 	c.setLineWidth(0.75)
 	c.line(LEFT, y, RIGHT, y)
 	y -= 18
 
-	# ── Render report content ─────────────────────────────────────────────────
-	import re as _re
-	max_chars = 92        # chars per line at 10pt
-	BULLET_GLYPH_X = LEFT + 2   # where the bullet dot sits
-	BULLET_TEXT_X  = LEFT + 14  # where bullet text starts (consistent indent)
-
-	def strip_md(text):
-		text = _re.sub(r'\*\*(.+?)\*\*', r'\1', text)
-		text = _re.sub(r'\*(.+?)\*',     r'\1', text)
-		text = _re.sub(r'`(.+?)`',       r'\1', text)
-		return text
-
-	def draw_heading(text, font_size):
-		"""Draw a section heading with extra top gap; no underline."""
+	# ── 4. Block renderers ─────────────────────────────────────────────────
+	def draw_h1(text):
 		nonlocal y
-		gap = 14 if font_size >= 13 else 10
-		y -= gap
-		if y < BOTTOM + font_size + 4:
-			y = new_page()
-		c.setFont('Helvetica-Bold', font_size)
+		ensure_y(30)
+		y -= 12
+		c.setFont('Helvetica-Bold', 13)
 		c.setFillColorRGB(0.05, 0.22, 0.22)
 		c.drawString(LEFT, y, text)
-		y -= (font_size + 5)
+		y -= 18
+
+	def draw_h2(text):
+		nonlocal y
+		ensure_y(24)
+		y -= 8
+		c.setFont('Helvetica-Bold', 11)
+		c.setFillColorRGB(0.05, 0.22, 0.22)
+		c.drawString(LEFT, y, text)
+		y -= 15
+
+	def draw_h3(text):
+		nonlocal y
+		ensure_y(20)
+		y -= 6
+		c.setFont('Helvetica-Bold', 10)
+		c.setFillColorRGB(0.05, 0.46, 0.43)
+		c.drawString(LEFT, y, text)
+		y -= 14
+
+	def draw_para(text):
+		nonlocal y
 		c.setFont('Helvetica', 10)
 		c.setFillColorRGB(0.08, 0.12, 0.14)
-
-	for raw_line in content.splitlines():
-		stripped = raw_line.strip()
-
-		# H1: # Title
-		if _re.match(r'^#\s+', stripped):
-			draw_heading(strip_md(_re.sub(r'^#\s+', '', stripped)), 13)
-			continue
-
-		# H2: ## Title
-		if _re.match(r'^##\s+', stripped):
-			draw_heading(strip_md(_re.sub(r'^##\s+', '', stripped)), 11)
-			continue
-
-		# Standalone bold line: **Text** or **Text:**  → sub-heading (10pt bold)
-		if _re.match(r'^\*\*[^*]+\*\*\s*$', stripped) or _re.match(r'^\*\*[^*]+:\*\*\s*$', stripped):
-			draw_heading(strip_md(stripped), 10)
-			continue
-
-		# Bullet point: -, *, •
-		if _re.match(r'^[-*\u2022]\s+', stripped):
-			bullet_text = strip_md(_re.sub(r'^[-*\u2022]\s+', '', stripped))
-			for i, chunk in enumerate(textwrap.wrap(bullet_text, max_chars - 6)):
-				if y < BOTTOM + LINE_H:
-					y = new_page()
-				c.setFont('Helvetica', 10)
-				if i == 0:
-					c.setFillColorRGB(0.05, 0.46, 0.43)
-					c.drawString(BULLET_GLYPH_X, y, '\u2022')
-				c.setFillColorRGB(0.08, 0.12, 0.14)
-				c.drawString(BULLET_TEXT_X, y, chunk)
-				y -= LINE_H
-			continue
-
-		# Empty line → small gap
-		if not stripped:
-			y -= int(LINE_H * 0.4)
-			continue
-
-		# Normal paragraph
-		if y < BOTTOM + LINE_H:
-			y = new_page()
-		c.setFont('Helvetica', 10)
-		c.setFillColorRGB(0.08, 0.12, 0.14)
-		for chunk in textwrap.wrap(strip_md(stripped), max_chars):
-			if y < BOTTOM + LINE_H:
-				y = new_page()
+		for chunk in textwrap.wrap(strip_md(text), 92):
+			ensure_y(LINE_H)
 			c.drawString(LEFT, y, chunk)
 			y -= LINE_H
+		y -= 2
+
+	def draw_bullet(text):
+		nonlocal y
+		c.setFont('Helvetica', 10)
+		for idx, chunk in enumerate(textwrap.wrap(strip_md(text), 86)):
+			ensure_y(LINE_H)
+			if idx == 0:
+				c.setFillColorRGB(0.05, 0.46, 0.43)
+				c.drawString(LEFT + 2, y, '\u2022')
+			c.setFillColorRGB(0.08, 0.12, 0.14)
+			c.drawString(LEFT + 14, y, chunk)
+			y -= LINE_H
+
+	def draw_hr():
+		nonlocal y
+		y -= 6
+		c.setStrokeColorRGB(0.78, 0.82, 0.84)
+		c.setLineWidth(0.5)
+		c.line(LEFT, y, RIGHT, y)
+		y -= 8
+
+	def draw_table(headers, rows):
+		nonlocal y
+		if not headers:
+			return
+		# Cap at 8 columns
+		headers = [str(h) for h in headers[:8]]
+		rows    = [[str(v) for v in r[:8]] for r in rows]
+		col_count = len(headers)
+		col_w = BODY_W / col_count
+
+		table_data = [headers] + rows
+		tbl = _RLTable(table_data, colWidths=[col_w] * col_count, repeatRows=1)
+		tbl.setStyle(_RLTableStyle([
+			('BACKGROUND',    (0, 0), (-1, 0),  _rc.HexColor('#0D3B35')),
+			('TEXTCOLOR',     (0, 0), (-1, 0),  _rc.white),
+			('FONTNAME',      (0, 0), (-1, 0),  'Helvetica-Bold'),
+			('FONTSIZE',      (0, 0), (-1, 0),  9),
+			('TOPPADDING',    (0, 0), (-1, 0),  6),
+			('BOTTOMPADDING', (0, 0), (-1, 0),  6),
+			('FONTNAME',      (0, 1), (-1, -1), 'Helvetica'),
+			('FONTSIZE',      (0, 1), (-1, -1), 9),
+			('TOPPADDING',    (0, 1), (-1, -1), 4),
+			('BOTTOMPADDING', (0, 1), (-1, -1), 4),
+			('ROWBACKGROUNDS',(0, 1), (-1, -1), [_rc.HexColor('#F5F5F8'), _rc.white]),
+			('GRID',          (0, 0), (-1, -1), 0.4, _rc.HexColor('#CCCCCC')),
+			('LINEBELOW',     (0, 0), (-1, 0),  1.0, _rc.HexColor('#0A6B60')),
+			('ALIGN',         (0, 0), (-1, -1), 'LEFT'),
+			('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+		]))
+
+		y -= 10  # gap before table
+		# Split table into parts that fit remaining space
+		avail = y - BOTTOM - 4
+		parts = tbl.split(BODY_W, avail)
+		if not parts:
+			y = new_page()
+			parts = [tbl]
+
+		for part_idx, part in enumerate(parts):
+			if part_idx > 0:
+				y = new_page()
+			pw, ph = part.wrapOn(c, BODY_W, y - BOTTOM)
+			part.drawOn(c, LEFT, y - ph)
+			y -= ph
+
+		y -= 12  # gap after table
+
+	# ── 5. Render all blocks ───────────────────────────────────────────────
+	for block in blocks:
+		bt = block['type']
+		if   bt == 'h1':     draw_h1(block['text'])
+		elif bt == 'h2':     draw_h2(block['text'])
+		elif bt == 'h3':     draw_h3(block['text'])
+		elif bt == 'para':   draw_para(block['text'])
+		elif bt == 'bullet': draw_bullet(block['text'])
+		elif bt == 'table':  draw_table(block['headers'], block['rows'])
+		elif bt == 'hr':     draw_hr()
+		elif bt == 'spacer': y -= int(LINE_H * 0.4)
 
 	c.save()
 	content_buf.seek(0)
 
-	# ── Merge letterhead (page 1 only) with content PDF ───────────────────────
+	# ── 6. Merge with letterhead ───────────────────────────────────────────
 	letterhead_path = _os.path.join(_djsettings.BASE_DIR, 'static', 'oly letterhead pdf.pdf')
 	output_buf = io.BytesIO()
 	try:
-		letterhead_reader = PdfReader(letterhead_path)
-		content_reader    = PdfReader(content_buf)
-		writer = PdfWriter()
-
-		for i, content_page in enumerate(content_reader.pages):
-			if i == 0 and letterhead_reader.pages:
-				# Merge letterhead as background under content
-				lh_page = letterhead_reader.pages[0]
+		lh_reader      = PdfReader(letterhead_path)
+		content_reader = PdfReader(content_buf)
+		writer         = PdfWriter()
+		for pg_idx, content_page in enumerate(content_reader.pages):
+			if pg_idx == 0 and lh_reader.pages:
+				lh_page = lh_reader.pages[0]
 				lh_page.merge_page(content_page)
 				writer.add_page(lh_page)
 			else:
 				writer.add_page(content_page)
-
 		writer.write(output_buf)
 	except Exception:
-		# Fallback: return content PDF without letterhead
 		output_buf = content_buf
 
 	output_buf.seek(0)
 	filename = title.replace(' ', '_') + '.pdf'
-	response = HttpResponse(output_buf.read(), content_type='application/pdf')
-	response['Content-Disposition'] = f'attachment; filename="{filename}"'
-	return response
+	resp = HttpResponse(output_buf.read(), content_type='application/pdf')
+	resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return resp
+
+
+@login_required
+def ai_report_excel(request):
+	"""Extract markdown tables from AI content and return as an Excel workbook."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed.'}, status=405)
+
+	import io, re as _re
+	from django.http import HttpResponse
+	import openpyxl
+	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+	from openpyxl.utils import get_column_letter
+
+	try:
+		body    = json.loads(request.body)
+		content = (body.get('content') or '').strip()
+		title   = (body.get('title')   or 'Olympus Report').strip()
+	except Exception:
+		return JsonResponse({'error': 'Invalid request.'}, status=400)
+
+	if not content:
+		return JsonResponse({'error': 'No content provided.'}, status=400)
+
+	# Extract all markdown tables
+	tables = []
+	lines  = content.splitlines()
+	i = 0
+	while i < len(lines):
+		s = lines[i].strip()
+		if s.startswith('|') and s.count('|') >= 2:
+			tlines = [s]
+			i += 1
+			while i < len(lines) and lines[i].strip().startswith('|'):
+				tlines.append(lines[i].strip())
+				i += 1
+			headers, rows = None, []
+			for tl in tlines:
+				if _re.match(r'^[\s|:\-]+$', tl):
+					continue
+				cells = [c.strip() for c in tl.strip('|').split('|') if c.strip()]
+				if not cells:
+					continue
+				if headers is None:
+					headers = cells
+				else:
+					rows.append(cells)
+			if headers:
+				tables.append({'headers': headers, 'rows': rows})
+		else:
+			i += 1
+
+	if not tables:
+		return JsonResponse({'error': 'No tables found in this response.'}, status=400)
+
+	# Build workbook
+	TEAL      = '0D3B35'
+	LIGHT_ROW = 'F0F4F4'
+	thin = Side(style='thin', color='CCCCCC')
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+	wb = openpyxl.Workbook()
+	wb.remove(wb.active)
+
+	for t_idx, table in enumerate(tables):
+		ws_title = f'Table {t_idx + 1}' if len(tables) > 1 else 'Data'
+		ws = wb.create_sheet(title=ws_title)
+		headers = table['headers']
+		rows    = table['rows']
+
+		# Header row
+		ws.row_dimensions[1].height = 22
+		for col_idx, h in enumerate(headers, 1):
+			cell = ws.cell(row=1, column=col_idx, value=h)
+			cell.font      = Font(bold=True, color='FFFFFF', size=10)
+			cell.fill      = PatternFill('solid', fgColor=TEAL)
+			cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+			cell.border    = border
+
+		# Data rows
+		for row_idx, row in enumerate(rows, 2):
+			fill_color = LIGHT_ROW if row_idx % 2 == 0 else 'FFFFFF'
+			ws.row_dimensions[row_idx].height = 18
+			for col_idx, val in enumerate(row[:len(headers)], 1):
+				cell = ws.cell(row=row_idx, column=col_idx, value=val)
+				cell.font      = Font(size=10)
+				cell.fill      = PatternFill('solid', fgColor=fill_color)
+				cell.alignment = Alignment(vertical='center', wrap_text=False)
+				cell.border    = border
+
+		# Auto column widths
+		for col_idx in range(1, len(headers) + 1):
+			col_letter = get_column_letter(col_idx)
+			values     = [ws.cell(row=r, column=col_idx).value or '' for r in range(1, len(rows) + 2)]
+			max_len    = max((len(str(v)) for v in values), default=8)
+			ws.column_dimensions[col_letter].width = min(max_len + 4, 45)
+
+		# Freeze header row
+		ws.freeze_panes = 'A2'
+
+	buf = io.BytesIO()
+	wb.save(buf)
+	buf.seek(0)
+	filename = title.replace(' ', '_') + '.xlsx'
+	resp = HttpResponse(
+		buf.read(),
+		content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	)
+	resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return resp
 
 
 

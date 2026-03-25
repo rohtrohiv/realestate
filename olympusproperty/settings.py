@@ -14,6 +14,12 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
+
+# SharePoint – Home Office Information
+SHAREPOINT_SITE_HOST  = os.getenv("SHAREPOINT_SITE_HOST", "")
+SHAREPOINT_SITE_PATH  = os.getenv("SHAREPOINT_SITE_PATH", "")
+SHAREPOINT_LIBRARY    = os.getenv("SHAREPOINT_LIBRARY", "")
+SHAREPOINT_FILE_PATH  = os.getenv("SHAREPOINT_FILE_PATH", "")
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 
