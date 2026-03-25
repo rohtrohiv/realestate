@@ -16420,9 +16420,10 @@ def property_snapshots_api(request):
 		drill_cols = _get_total_unit_drill_columns()
 
 		prop_col_exp = (
-			_find_exact_column(drill_cols, 'property_name')
-			or _find_column_by_keywords(drill_cols, ['property', 'name'])
+			_find_exact_column(drill_cols, 'community_name')
+			or _find_exact_column(drill_cols, 'property_name')
 			or _find_column_by_keywords(drill_cols, ['community'])
+			or _find_column_by_keywords(drill_cols, ['property', 'name'])
 		)
 		unit_type_col = next((c for c in [
 			_find_exact_column(drill_cols, 'type'),
