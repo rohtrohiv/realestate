@@ -1547,16 +1547,16 @@ class DashboardPageService:
 
     def _fetch_latest_rows(self, where_sql, params):
         rows_sql = f"""
-        SELECT property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
-               effective_rent, market_rent, investor, regional_area_manager
+        SELECT property_code AS property_number, community_name AS property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+               effective_rent, market_rent, equity_partner AS investor, regional_area_manager
         FROM (
-          SELECT DISTINCT ON (property_number) property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
-                 effective_rent, market_rent, investor, regional_area_manager
+          SELECT DISTINCT ON (property_code) property_code, community_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+                 effective_rent, market_rent, equity_partner, regional_area_manager
           FROM web_ai.lease_trend_summary
           {where_sql}
-          ORDER BY property_number, snapshotdate DESC
+          ORDER BY property_code, snapshotdate DESC
         ) t
-        ORDER BY property_name
+        ORDER BY community_name
         ;
         """
         with connection.cursor() as cur:
@@ -1573,10 +1573,10 @@ class DashboardPageService:
           COALESCE(SUM(occupied_units),0) AS occupied_units,
           COALESCE(AVG(percentage_occupacy),0) AS avg_occupancy
         FROM (
-          SELECT DISTINCT ON (property_number) property_number, total_units, occupied_units, percentage_occupacy, snapshotdate
+          SELECT DISTINCT ON (property_code) property_code, total_units, occupied_units, percentage_occupacy, snapshotdate
           FROM web_ai.lease_trend_summary
           {where_sql}
-          ORDER BY property_number, snapshotdate DESC
+          ORDER BY property_code, snapshotdate DESC
         ) t;
         """
         with connection.cursor() as cur:
@@ -1733,7 +1733,7 @@ class DashboardPageService:
                 SELECT "delinquency",
                        "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE "property_number" = olt."property_number"
+                WHERE "property_code" = olt."property_code"
                     AND "enddateofmonth" = '{period_month}'::date
                 LIMIT 1
             ) kpi_latest ON true
@@ -1744,7 +1744,7 @@ class DashboardPageService:
                 SELECT "delinquency",
                        "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE "property_number" = olt."property_number"
+                WHERE "property_code" = olt."property_code"
                     AND "enddateofmonth" <= olt."snapshot_date"
                 ORDER BY "enddateofmonth" DESC
                 LIMIT 1

@@ -18140,7 +18140,7 @@ def renewal_conversion_export(request):
 ROAR_CTE = '''
 WITH latest_snapshot AS (
     SELECT insert_date::date AS max_date
-    FROM analytics.fact_unit_renewel_offer_analysis_snapshot
+    FROM web_ai.fact_unit_renewel_offer_analysis_snapshot
     WHERE insert_date::date >= CURRENT_DATE - INTERVAL '7 days'
     GROUP BY insert_date::date
     ORDER BY COUNT(DISTINCT site_id_property_unit_number) DESC, insert_date::date DESC
@@ -18165,7 +18165,7 @@ roar_pivoted AS (
         MAX(CASE WHEN r."Term" = 'MTM' THEN r."Renewal_Offers_Rent" END) AS offer_mtm,
         MIN(r."Renewal_Offers_Rent") AS best_rate,
         (array_agg(r."Term" ORDER BY r."Renewal_Offers_Rent" ASC))[1] AS best_rate_term
-    FROM analytics.fact_unit_renewel_offer_analysis_snapshot r, latest_snapshot ls
+    FROM web_ai.fact_unit_renewel_offer_analysis_snapshot r, latest_snapshot ls
     WHERE r.insert_date::date = ls.max_date
     GROUP BY r."Property_Name", r.site_id_property_unit_number,
              r."Floor_Plan", r."Unit_Type", r."Current_Lease_Expiration"
@@ -18255,6 +18255,108 @@ def _build_renewal_tracking_filters(request):
 		},
 		'prop_nums': _prop_nums,
 	}
+
+
+def _build_renewal_missing_properties_json(prop_nums):
+	"""Return JSON explaining exactly why certain properties are absent from
+	the Property Detail table. Only surfaced to spdeveloper users via gear btn.
+
+	Three reasons a property can be missing:
+	1. Not in latest ROAR snapshot (renewal offers not yet generated)
+	2. In ROAR but under old property_code (not is_current_flag='Y')
+	3. In ROAR but no matching lease data in vw_fact_lease
+	"""
+	try:
+		with connection.cursor() as cur:
+			# ROAR snapshot codes + names at latest insert_date
+			cur.execute('''
+				WITH latest AS (
+					SELECT MAX(insert_date) AS max_date
+					FROM web_ai.fact_unit_renewel_offer_analysis_snapshot
+				)
+				SELECT DISTINCT
+					SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int AS code,
+					MAX(r."Property_Name") AS name
+				FROM web_ai.fact_unit_renewel_offer_analysis_snapshot r, latest
+				WHERE r.insert_date = latest.max_date
+				GROUP BY 1
+			''')
+			roar_props = {r[0]: r[1] for r in cur.fetchall()}  # {code: name}
+
+			# Current non-Livcor properties from source of truth
+			sot_params = []
+			sot_where = ''
+			if prop_nums:
+				ph = ','.join(['%s'] * len(prop_nums))
+				sot_where = f'AND property_code IN ({ph})'
+				sot_params = list(prop_nums)
+			cur.execute(f'''
+				SELECT property_code, community_name, equity_partner
+				FROM web_ai.vw_property_source_of_truth
+				WHERE is_current_flag = 'Y'
+				  AND LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+				  {sot_where}
+				ORDER BY community_name
+			''', sot_params)
+			current_props = {r[0]: (r[1], r[2]) for r in cur.fetchall()}  # {code: (name, partner)}
+
+			# ROAR codes that are NOT is_current_flag='Y'
+			cur.execute('''
+				WITH latest AS (SELECT MAX(insert_date) AS max_date FROM web_ai.fact_unit_renewel_offer_analysis_snapshot),
+				roar_codes AS (
+					SELECT DISTINCT SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int AS code
+					FROM web_ai.fact_unit_renewel_offer_analysis_snapshot r, latest
+					WHERE r.insert_date = latest.max_date
+				)
+				SELECT rc.code, s.community_name, s.equity_partner, s.is_current_flag
+				FROM roar_codes rc
+				LEFT JOIN web_ai.vw_property_source_of_truth s ON s.property_code = rc.code
+				WHERE s.property_code IS NULL OR s.is_current_flag != 'Y'
+				   OR LOWER(COALESCE(s.equity_partner,'')) LIKE '%%livcor%%'
+			''')
+			roar_not_current = {r[0]: (r[1], r[2], r[3]) for r in cur.fetchall()}
+
+		missing = []
+
+		# Reason 1: In current properties but not in ROAR at all
+		for code, (name, partner) in current_props.items():
+			if code not in roar_props:
+				missing.append({
+					'name': name or f'Property {code}',
+					'code': code,
+					'equity_partner': partner or '',
+					'reason': 'Not in ROAR snapshot — renewal offers not yet generated.',
+				})
+
+		# Reason 2: In ROAR but under a stale/old property_code (not is_current_flag=Y)
+		for code, (name, partner, flag) in roar_not_current.items():
+			if code not in current_props:
+				display_name = roar_props.get(code, name or f'Property {code}')
+				missing.append({
+					'name': display_name,
+					'code': code,
+					'equity_partner': partner or '',
+					'reason': f'ROAR has data under old property code (is_current_flag={flag or "NULL"}) — property may have been recapped or renumbered.',
+				})
+
+		missing.sort(key=lambda x: x['name'])
+
+		# Build summary counts for the modal header
+		not_in_roar = sum(1 for m in missing if 'not yet generated' in m['reason'])
+		old_code = sum(1 for m in missing if 'old property code' in m['reason'])
+
+		return json.dumps({
+			'total_current': len(current_props),
+			'total_in_roar': len(roar_props),
+			'showing': len(current_props) - not_in_roar,
+			'missing_count': len(missing),
+			'not_in_roar_count': not_in_roar,
+			'old_code_count': old_code,
+			'items': missing,
+		})
+	except Exception as exc:
+		print(f'[renewal_missing_props] failed: {exc}')
+		return json.dumps({'total_current': 0, 'total_in_roar': 0, 'showing': 0, 'missing_count': 0, 'not_in_roar_count': 0, 'old_code_count': 0, 'items': []})
 
 
 @login_required
@@ -18616,9 +18718,9 @@ def renewal_tracking_drillthrough(request):
 			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
-		cur.execute("SELECT DISTINCT property_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE property_name IS NOT NULL AND property_name <> '' ORDER BY property_name")
+		cur.execute("SELECT DISTINCT community_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE community_name IS NOT NULL AND community_name <> '' ORDER BY community_name")
 		community_options = [r[0] for r in cur.fetchall()]
-		cur.execute("SELECT DISTINCT investor FROM web_ai.olympus_lease_kpis_trend_monthly WHERE investor IS NOT NULL AND investor <> '' ORDER BY investor")
+		cur.execute("SELECT DISTINCT equity_partner FROM web_ai.olympus_lease_kpis_trend_monthly WHERE equity_partner IS NOT NULL AND equity_partner <> '' ORDER BY equity_partner")
 		investor_options = [r[0] for r in cur.fetchall()]
 		cur.execute("SELECT DISTINCT regional_area_manager FROM web_ai.olympus_lease_kpis_trend_monthly WHERE regional_area_manager IS NOT NULL AND regional_area_manager <> '' ORDER BY regional_area_manager")
 		regional_options = [r[0] for r in cur.fetchall()]
@@ -19433,6 +19535,8 @@ def renewal_tracking_drillthrough(request):
 		'property_count': _property_count,
 		'property_list_json': json.dumps(_prop_list),
 		'prop_detail_json': _prop_detail_json,
+		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
+		'missing_properties_json': _build_renewal_missing_properties_json(prop_nums if prop_nums else []),
 	}
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
