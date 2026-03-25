@@ -2857,7 +2857,7 @@ def _prepare_total_unit_drill_query(request):
 		alias_to_source[alias] = col
 		alias_order.append(alias)
 		display_columns.append({'key': alias, 'label': field['label']})
-		select_parts.append(f"{_quote_ident(col)} AS {alias}")
+		select_parts.append(f"{_quote_ident(col)} AS {_quote_ident(alias)}")
 
 	dedup_columns = list(alias_to_source.values())
 	property_number_col = (
@@ -3952,7 +3952,7 @@ def total_unit_detail(request, unit_token):
 			continue
 		alias = spec['key']
 		select_aliases.append(alias)
-		select_parts.append(f"{_quote_ident(col)} AS {alias}")
+		select_parts.append(f"{_quote_ident(col)} AS {_quote_ident(alias)}")
 		if spec.get('unique', True):
 			used_columns.add(col)
 
@@ -5396,7 +5396,7 @@ def _prepare_occupancy_drill_query(request):
 		alias_to_source[alias] = col
 		alias_order.append(alias)
 		display_columns.append({'key': alias, 'label': field['label']})
-		select_parts.append(f"{_quote_ident(col)} AS {alias}")
+		select_parts.append(f"{_quote_ident(col)} AS {_quote_ident(alias)}")
 
 	site_token_col = _find_column_by_keywords(columns, ['site', 'unit', 'id'])
 	if site_token_col and 'site_unit_id' not in alias_order:
@@ -7585,9 +7585,7 @@ def _prepare_exposure_drill_query(request):
 		alias_to_source[alias] = col
 		alias_order.append(alias)
 		display_columns.append({'key': alias, 'label': field['label']})
-		# Quote alias if it starts with a number
-		quoted_alias = _quote_ident(alias) if alias[0].isdigit() else alias
-		select_parts.append(f"{_quote_ident(col)} AS {quoted_alias}")
+		select_parts.append(f"{_quote_ident(col)} AS {_quote_ident(alias)}")
 
 	property_number_col = (
 		_find_exact_column(columns, 'property_number')
