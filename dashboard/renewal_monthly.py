@@ -8,7 +8,7 @@ Reads "Lease Expiration Renewal Detail - Excel Report.xls":
 Groups by month/year from "Lease end Date", counts by Decision:
   Renewed, Vacating, Moved out, Unknown, Month to Month (MTM)
 
-Compares against DB: analytics.fact_lease_expiration_renewal
+Compares against DB: web_ai.vw_fact_lease_expiration_renewal
 (same source the Property Dashboard uses for renewal conversion)
 """
 import os
@@ -188,7 +188,7 @@ def parse_renewal_detail_crosscheck(filepath):
 def get_db_renewal_monthly():
     """Get renewal conversion per property per month from DB.
 
-    Uses analytics.fact_lease_expiration_renewal — the same source the
+    Uses web_ai.vw_fact_lease_expiration_renewal — the same source the
     Property Dashboard uses — so verification numbers match the dashboard.
     """
     results = defaultdict(dict)
@@ -207,7 +207,7 @@ def get_db_renewal_monthly():
                        TO_CHAR(r.lease_end_date, 'YYYY-MM') AS month,
                        COUNT(*) AS total,
                        COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
-                FROM analytics.fact_lease_expiration_renewal r
+                FROM web_ai.vw_fact_lease_expiration_renewal r
                 JOIN prop_map pm
                   ON pm.property_number = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int
                 WHERE r.import_type = 'Current'

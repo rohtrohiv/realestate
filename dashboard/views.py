@@ -15439,8 +15439,8 @@ def dashboard(request):
 						fl.site_id_property_unit_number,
 						ler.decision AS ler_decision,
 						fl.renewal_start_date
-					FROM analytics.fact_lease fl
-					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+					FROM web_ai.vw_fact_lease fl
+					LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 						ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 						AND ler.import_type = 'Current'
 						AND ler.lease_end_date = fl.lease_end_date
@@ -15510,8 +15510,8 @@ def dashboard(request):
 								fl.site_id_property_unit_number,
 								ler.decision AS ler_decision,
 								fl.renewal_start_date
-							FROM analytics.fact_lease fl
-							LEFT JOIN analytics.fact_lease_expiration_renewal ler
+							FROM web_ai.vw_fact_lease fl
+							LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 								ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 								AND ler.import_type = 'Current'
 								AND ler.lease_end_date = fl.lease_end_date
@@ -15688,7 +15688,7 @@ def dashboard(request):
 				SELECT TO_CHAR(r.lease_end_date, 'Mon-YY') AS lbl,
 				       COUNT(*) AS total,
 				       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
-				FROM analytics.fact_lease_expiration_renewal r
+				FROM web_ai.vw_fact_lease_expiration_renewal r
 				WHERE {' AND '.join(rc_chart_where)}
 				GROUP BY DATE_TRUNC('month', r.lease_end_date), TO_CHAR(r.lease_end_date, 'Mon-YY')
 				ORDER BY DATE_TRUNC('month', r.lease_end_date)
@@ -17619,7 +17619,7 @@ def demographics_analytics(request):
 	_s_criminal = queryset.filter(criminal_history='Yes').count()
 
 	# Eviction, broken lease, sued for rent: sourced from actual lease move-out
-	# records in analytics.fact_lease (more accurate than screening form fields)
+	# records in web_ai.vw_fact_lease (more accurate than screening form fields)
 	from django.db import connection as _conn
 	_prop_names = list(queryset.values_list('property_name', flat=True).distinct())
 	with _conn.cursor() as _cur:
@@ -17633,9 +17633,11 @@ def demographics_analytics(request):
 					SUM(CASE WHEN fl.move_out_reason ILIKE '%%sued%%'
 					          OR fl.move_out_reason ILIKE '%%non-pay%%'
 					          OR fl.move_out_reason ILIKE '%%nonpay%%' THEN 1 ELSE 0 END)
-				FROM analytics.fact_lease fl
-				JOIN analytics.dim_unit du ON fl.site_id_property_unit_number = du.site_id_property_unit_number
-				WHERE du.property_name IN ({_placeholders})
+				FROM web_ai.vw_fact_lease fl
+				JOIN web_ai.vw_property_source_of_truth vp
+					ON vp.property_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+				WHERE vp.community_name IN ({_placeholders})
+				  AND vp.is_current_flag = 'Y'
 			""", _prop_names)
 			_row = _cur.fetchone()
 			_s_evicted = int(_row[0] or 0)
@@ -17651,7 +17653,7 @@ def demographics_analytics(request):
 					SUM(CASE WHEN move_out_reason ILIKE '%%sued%%'
 					          OR move_out_reason ILIKE '%%non-pay%%'
 					          OR move_out_reason ILIKE '%%nonpay%%' THEN 1 ELSE 0 END)
-				FROM analytics.fact_lease
+				FROM web_ai.vw_fact_lease
 				WHERE move_out_reason IS NOT NULL
 			""")
 			_row = _cur.fetchone()
@@ -18091,7 +18093,7 @@ def renewal_conversion_export(request):
 		       r.new_other_billings::numeric,
 		       r.leasing_consultant,
 		       r.insert_date
-		FROM analytics.fact_lease_expiration_renewal r
+		FROM web_ai.vw_fact_lease_expiration_renewal r
 		LEFT JOIN prop d ON d.property_number = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int
 		{where_sql}
 		ORDER BY d.property_name, r.lease_end_date
@@ -18277,7 +18279,7 @@ def renewal_tracking_drillthrough(request):
 				ELSE NULL END) AS avg_inc_pct
 		FROM roar_pivoted rp
 		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = rp."Current_Lease_Expiration"
@@ -18294,7 +18296,7 @@ def renewal_tracking_drillthrough(request):
 			COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
 		FROM roar_pivoted rp
 		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = rp."Current_Lease_Expiration"
@@ -18313,7 +18315,7 @@ def renewal_tracking_drillthrough(request):
 		yr_end = f'{_yr}-12-31'
 		yr_fact_sql = """
 			SELECT COUNT(*)
-			FROM analytics.fact_lease_expiration_renewal ler
+			FROM web_ai.vw_fact_lease_expiration_renewal ler
 			WHERE ler.import_type = 'Current'
 			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 		"""
@@ -18387,8 +18389,8 @@ def renewal_tracking_drillthrough(request):
 				ELSE 'Unknown'
 			END AS category,
 			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
-		FROM analytics.fact_lease fl
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.vw_fact_lease fl
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
@@ -18441,7 +18443,7 @@ def renewal_tracking_drillthrough(request):
 			ROUND(AVG(rp.offer_12_month)) AS avg_offer
 		FROM roar_pivoted rp
 		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = rp."Current_Lease_Expiration"
@@ -18502,8 +18504,8 @@ def renewal_tracking_drillthrough(request):
 
 			count_sql = ROAR_CTE + f"""
 			SELECT COUNT(DISTINCT fl.site_id_property_unit_number)
-			FROM analytics.fact_lease fl
-			LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			FROM web_ai.vw_fact_lease fl
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 				AND ler.import_type = 'Current'
 				AND ler.lease_end_date = fl.lease_end_date
@@ -18520,7 +18522,7 @@ def renewal_tracking_drillthrough(request):
 			# Debug: check raw fact_lease count ignoring occupancy_status filter
 			_debug_raw_sql = f"""
 			SELECT COUNT(*), array_agg(DISTINCT fl.occupancy_status) AS statuses
-			FROM analytics.fact_lease fl
+			FROM web_ai.vw_fact_lease fl
 			WHERE fl.lease_end_date >= %s AND fl.lease_end_date <= %s
 			"""
 			_debug_params = [filters.get('expiry_start', '2000-01-01'), filters.get('expiry_end', '2099-12-31')]
@@ -18530,7 +18532,7 @@ def renewal_tracking_drillthrough(request):
 
 			# Debug: check fact_lease_expiration_renewal count
 			_debug_ler_sql = """
-			SELECT COUNT(*) FROM analytics.fact_lease_expiration_renewal
+			SELECT COUNT(*) FROM web_ai.vw_fact_lease_expiration_renewal
 			WHERE import_type = 'Current' AND lease_end_date >= %s AND lease_end_date <= %s
 			"""
 			cur.execute(_debug_ler_sql, _debug_params)
@@ -18577,9 +18579,9 @@ def renewal_tracking_drillthrough(request):
 				ler.last_increase_amount::numeric,
 				ler.decision,
 				fl.site_id_property_unit_number
-			FROM analytics.fact_lease fl
+			FROM web_ai.vw_fact_lease fl
 			LEFT JOIN prop d ON d.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
-			LEFT JOIN analytics.fact_lease_expiration_renewal ler
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 				AND ler.import_type = 'Current'
 				AND ler.lease_end_date = fl.lease_end_date
@@ -18620,7 +18622,7 @@ def renewal_tracking_drillthrough(request):
 		cur.execute(fp_opts_sql)
 		floor_plan_options = [r[0] for r in cur.fetchall()]
 
-		cur.execute("SELECT DISTINCT decision FROM analytics.fact_lease_expiration_renewal WHERE import_type = 'Current' AND decision IS NOT NULL ORDER BY decision")
+		cur.execute("SELECT DISTINCT decision FROM web_ai.vw_fact_lease_expiration_renewal WHERE import_type = 'Current' AND decision IS NOT NULL ORDER BY decision")
 		decision_options = [r[0] for r in cur.fetchall()]
 
 	# Load existing override data BEFORE formatting (needed for table columns)
@@ -18863,7 +18865,7 @@ def renewal_tracking_drillthrough(request):
 	_prop_list_sql = f"""
 	SELECT dip.property_name AS prop_name,
 	       SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number
-	FROM analytics.fact_lease fl
+	FROM web_ai.vw_fact_lease fl
 	LEFT JOIN (
 		SELECT property_code AS property_number, community_name AS property_name
 		FROM web_ai.vw_property_source_of_truth
@@ -19019,7 +19021,7 @@ def renewal_tracking_drillthrough(request):
 				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
 				                  THEN 1 END) AS cnt_inc_amt
 				FROM roar_pivoted rp
-				LEFT JOIN analytics.fact_lease_expiration_renewal ler
+				LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 				    ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
 				    AND ler.import_type = 'Current'
 				    AND ler.lease_end_date = rp."Current_Lease_Expiration"
@@ -19049,7 +19051,7 @@ def renewal_tracking_drillthrough(request):
 				       COUNT(CASE WHEN ler.decision = 'Renewed'
 				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
 				                  THEN 1 END) AS cnt_inc_amt
-				FROM analytics.fact_lease_expiration_renewal ler
+				FROM web_ai.vw_fact_lease_expiration_renewal ler
 				WHERE ler.import_type = 'Current'
 				  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 			""" + _prop_clause_fact + """
@@ -19086,7 +19088,7 @@ def renewal_tracking_drillthrough(request):
 				SELECT EXTRACT(YEAR FROM au.lease_end)::int AS r_year,
 				       EXTRACT(MONTH FROM au.lease_end)::int AS r_month,
 				       COUNT(*) AS expirations
-				FROM analytics.fact_lease_all_units au
+				FROM web_ai.vw_fact_lease_all_units au
 				WHERE au.lease_end >= %s AND au.lease_end <= %s
 				  AND au.lease_end < '2028-01-01'
 			""" + _prop_clause_allunits + """
@@ -19143,7 +19145,7 @@ def renewal_tracking_drillthrough(request):
 				       COUNT(CASE WHEN ler.decision = 'Renewed'
 				                       AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
 				                  THEN 1 END) AS cnt_inc_amt
-				FROM analytics.fact_lease_expiration_renewal ler
+				FROM web_ai.vw_fact_lease_expiration_renewal ler
 				WHERE ler.import_type = 'Current'
 				  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 			""" + _prop_clause_fact + """
@@ -19249,8 +19251,8 @@ def renewal_tracking_drillthrough(request):
 				ELSE 'Unknown'
 			END AS category,
 			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
-		FROM analytics.fact_lease fl
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.vw_fact_lease fl
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
@@ -19309,7 +19311,7 @@ def renewal_tracking_drillthrough(request):
 			                     AND ler.actual_rent::numeric > 0
 			                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
 			                     / ler.actual_rent::numeric * 100 END) AS avg_inc_pct
-			FROM analytics.fact_lease_expiration_renewal ler
+			FROM web_ai.vw_fact_lease_expiration_renewal ler
 			WHERE ler.import_type = 'Current'
 			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 		"""
@@ -19357,8 +19359,8 @@ def renewal_tracking_drillthrough(request):
 				THEN ler.new_rent::numeric - ler.actual_rent::numeric
 				ELSE NULL END) AS avg_increase_dollar,
 			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE fl.notice_given_date IS NOT NULL) AS notice_count
-		FROM analytics.fact_lease fl
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.vw_fact_lease fl
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
@@ -19495,8 +19497,8 @@ def renewal_tracking_property_breakdown(request):
 				WHEN ler.decision IS NOT NULL THEN ler.decision
 				ELSE 'Unknown'
 			END AS category
-		FROM analytics.fact_lease fl
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.vw_fact_lease fl
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
@@ -19647,8 +19649,8 @@ def renewal_tracking_unit_breakdown(request):
 				WHEN ler.decision IS NOT NULL THEN ler.decision
 				ELSE 'Unknown'
 			END AS category
-		FROM analytics.fact_lease fl
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.vw_fact_lease fl
+		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
@@ -19793,9 +19795,9 @@ def renewal_tracking_drillthrough_export(request):
 		ler.last_increase_amount::numeric,
 		ler.decision,
 		fl.site_id_property_unit_number
-	FROM analytics.fact_lease fl
+	FROM web_ai.vw_fact_lease fl
 	LEFT JOIN prop d ON d.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
-	LEFT JOIN analytics.fact_lease_expiration_renewal ler
+	LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 		ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 		AND ler.import_type = 'Current'
 		AND ler.lease_end_date = fl.lease_end_date
@@ -20004,7 +20006,7 @@ def renewal_tracking_agents(request):
 			# Leasing consultants from fact_lease_expiration_renewal
 			cur.execute("""
 				SELECT DISTINCT leasing_consultant
-				FROM analytics.fact_lease_expiration_renewal
+				FROM web_ai.vw_fact_lease_expiration_renewal
 				WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = %s
 				  AND import_type = 'Current'
 				  AND leasing_consultant IS NOT NULL AND leasing_consultant <> ''
@@ -20242,7 +20244,7 @@ def _build_activity_feed():
 		_mi_sql = '''
 			SELECT dip.community_name AS property_name,
 			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
-			FROM analytics.fact_lease_report flr
+			FROM web_ai.vw_bi_fact_lease_report flr
 			JOIN web_ai.vw_property_source_of_truth dip
 			  ON dip.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
 			WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" <= %s
@@ -20277,7 +20279,7 @@ def _build_activity_feed():
 		_mo_sql = '''
 			SELECT dip.community_name AS property_name,
 			       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
-			FROM analytics.fact_lease_report flr
+			FROM web_ai.vw_bi_fact_lease_report flr
 			JOIN web_ai.vw_property_source_of_truth dip
 			  ON dip.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
 			WHERE flr."ActualMoveOutDate" >= %s AND flr."ActualMoveOutDate" <= %s
@@ -28403,7 +28405,7 @@ def reputation_analytics(request):
 #  Renewal Pipeline – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
-RENEWAL_PIPELINE_VIEW = 'analytics.fact_lease_expiration_renewal'
+RENEWAL_PIPELINE_VIEW = 'web_ai.vw_fact_lease_expiration_renewal'
 
 
 @login_required

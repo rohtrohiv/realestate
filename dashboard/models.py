@@ -123,7 +123,7 @@ class OlympusLeaseKpisTrendMonthly(models.Model):
 
 
 class FactLeaseExpirationRenewal(models.Model):
-	"""Unmanaged model for analytics.fact_lease_expiration_renewal.
+	"""Unmanaged model for web_ai.vw_fact_lease_expiration_renewal.
 
 	Lease expiration/renewal decisions used for the renewal conversion KPI.
 	Each row represents a lease with a decision (Renewed, Vacating, MTM, etc.).

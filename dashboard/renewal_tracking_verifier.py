@@ -209,8 +209,8 @@ def get_website_counts():
                 WHEN ler.decision IS NOT NULL THEN ler.decision
                 ELSE 'Unknown'
             END AS category
-        FROM analytics.fact_lease fl
-        LEFT JOIN analytics.fact_lease_expiration_renewal ler
+        FROM web_ai.vw_fact_lease fl
+        LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
             ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
             AND ler.import_type = 'Current'
             AND ler.lease_end_date = fl.lease_end_date
@@ -322,7 +322,7 @@ def verify_renewal_tracking():
                 SELECT DISTINCT
                     SPLIT_PART(site_id_property_unit_number, '-', 1) AS oid,
                     SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_num
-                FROM analytics.fact_lease
+                FROM web_ai.vw_fact_lease
                 WHERE SPLIT_PART(site_id_property_unit_number, '-', 1) IN ({placeholders})
                 LIMIT 500
             """, list(all_oids))
