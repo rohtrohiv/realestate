@@ -8,32 +8,35 @@ CREATE_MV_SQL = """
 CREATE MATERIALIZED VIEW IF NOT EXISTS web_ai.lease_trend_summary AS
 WITH latest_per_prop_year AS (
 	SELECT * FROM (
-		SELECT *, ROW_NUMBER() OVER (PARTITION BY property_number, EXTRACT(YEAR FROM snapshot_date) ORDER BY snapshot_date DESC) AS rn
+		SELECT *, ROW_NUMBER() OVER (PARTITION BY property_code, EXTRACT(YEAR FROM snapshot_date) ORDER BY snapshot_date DESC) AS rn
 		FROM web_ai.olympus_lease_trend_analysis
 		WHERE snapshot_date IS NOT NULL
 	) t WHERE rn = 1
 )
 SELECT
-	property_number,
-	property_name,
+	property_code,
+	community_name,
 	(EXTRACT(YEAR FROM snapshot_date))::int AS year,
 	max(snapshot_date) AS snapshotdate,
-	AVG(effective_rent)::numeric(12,2) AS avg_effective_rent,
-	AVG(market_rent)::numeric(12,2) AS avg_market_rent,
-	SUM(occupied_units)::int AS sum_occupied_units,
-	SUM(total_units)::int AS sum_total_units,
-	AVG(percentage_occupacy)::numeric(6,2) AS avg_occupancy,
-	investor,
-	regional_area_manager
+	AVG(effective_rent)::numeric(12,2) AS effective_rent,
+	AVG(market_rent)::numeric(12,2) AS market_rent,
+	SUM(occupied_units)::int AS occupied_units,
+	SUM(total_units)::int AS total_units,
+	AVG(percentage_occupacy)::numeric(6,2) AS percentage_occupacy,
+	equity_partner,
+	regional_area_manager,
+	regional_director,
+	asst_manager,
+	business_manager
 FROM latest_per_prop_year
-GROUP BY property_number, property_name, (EXTRACT(YEAR FROM snapshot_date)), investor, regional_area_manager;
+GROUP BY property_code, community_name, (EXTRACT(YEAR FROM snapshot_date)), equity_partner, regional_area_manager, regional_director, asst_manager, business_manager;
 """
 
 CREATE_INDEX_SQL = [
 	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_year ON web_ai.lease_trend_summary (year);",
-	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_investor ON web_ai.lease_trend_summary (investor);",
+	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_equity_partner ON web_ai.lease_trend_summary (equity_partner);",
 	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_region ON web_ai.lease_trend_summary (regional_area_manager);",
-	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_property ON web_ai.lease_trend_summary (property_number);",
+	"CREATE INDEX IF NOT EXISTS idx_lease_trend_summary_property ON web_ai.lease_trend_summary (property_code);",
 ]
 
 
