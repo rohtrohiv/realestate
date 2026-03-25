@@ -2338,7 +2338,7 @@ var OV_PERF_CARDS = {
     tables: ['web_ai.trade_out_drill_through'],
     fields: ['"Trade Out $"', '"Trade Out %"', 'community_name', 'equity_partner'],
     filters: ["equity_partner NOT ILIKE '%livcor%'", '"Trade Out $" IS NOT NULL'],
-    yoy: 'Not available — no prior year Trade Out data is enriched into the ranking rows.',
+    yoy: 'Not available — no year-over-year comparison is made. The \u25b2 8.2% shown on the card is NOT a YoY value. It is AVG("Trade Out %") from web_ai.trade_out_drill_through — the average % rent difference between the new lease and the prior lease on the same unit (within the current period only).',
     notes: 'Average dollar difference between new lease rent and prior lease rent per property. Higher is better. Card shows avg Trade Out %, lease count, and positive-trade-out count.'
   },
   service_requests: {
@@ -2374,7 +2374,7 @@ var OV_PERF_CARDS = {
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['executed_rent_yoy_percent', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
     filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    yoy: 'The main rank value (e.g. +2.5%) IS the YoY % itself (db_column: executed_rent_yoy_percent from web_ai.finance_kpi_scorecard). The card additionally shows current avg effective rent and $ change vs prior year — these come from web_ai.olympus_lease_trend_analysis (effective_rent column), comparing the current snapshot date against the closest snapshot ~1 year prior.',
     notes: 'Year-over-year % change in executed (effective) rent. Python field: executed_rent_yoy (db_column: executed_rent_yoy_percent). Card shows current avg rent and $ change vs prior year.'
   },
   in_place_rent_per_sqft: {
