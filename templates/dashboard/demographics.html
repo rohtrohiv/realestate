@@ -726,7 +726,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
           {% for r in resident_data %}
           <tr>
             <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              <strong>{{ r.property_name|default:"-" }}</strong>
+              <strong>{{ r.community_name|default:"-" }}</strong>
             </td>
             <td>{{ r.first_name|default:"" }} {{ r.last_name|default:"" }}</td>
             <td>{{ r.age|default:"-" }}</td>

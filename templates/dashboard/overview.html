@@ -479,7 +479,7 @@
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Renewal Conv.</div>
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
-            <span class="kpi-tip">The percentage of expiring leases that were renewed. Higher is better.</span>
+            <span class="kpi-tip">The percentage of expiring leases that were renewed. Only counts leases where ActualLeaseEnd is not null and not before the scheduled lease-end month. Higher is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -2125,15 +2125,21 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Scheduled End</th>';
       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
       tbl += '</tr></thead><tbody>';
       var statusColors = {
         'Renewed': '#22915A', 'Month-to-Month': '#2E86C1', 'Vacating': '#D44040',
         'Transfer': '#D47820', 'Pending': '#9CA3AF'
       };
+      var typeColors = {
+        'Current resident': '#22915A', 'Former resident': '#D47820',
+        'Applicant': '#2E86C1', 'Former applicant': '#9CA3AF', 'Pending resident': '#6D6A63'
+      };
       for (var i = 0; i < data.units.length; i++) {
         var u = data.units[i];
         var sc = statusColors[u.status] || '#6D6A63';
+        var tc = typeColors[u.resident_type] || '#6D6A63';
         tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
         tbl += '<td style="padding:5px 8px;font-weight:600;">' + (u.unit_number || '—') + '</td>';
         tbl += '<td style="padding:5px 8px;">' + (u.resident_name || '—') + '</td>';
@@ -2142,6 +2148,7 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.scheduled_lease_end || '—') + '</td>';
         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.actual_lease_end || '—') + '</td>';
         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.moved_out_date || '—') + '</td>';
+        tbl += '<td style="padding:5px 8px;text-align:center;"><span style="color:' + tc + ';font-size:11px;font-weight:600;">' + (u.resident_type || '—') + '</span></td>';
         tbl += '<td style="padding:5px 8px;text-align:center;"><span style="background:' + sc + '22;color:' + sc + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td>';
         tbl += '</tr>';
       }
@@ -2248,17 +2255,19 @@ var OV_SERVICE_CARDS = {
   },
   renewal_conversion: {
     title: 'Renewal Conversion',
-    formula: 'AVG(renewel_conversion) × 100',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal'],
-    fields: ['renewel_conversion', 'enddateofmonth', 'ScheduledLeaseEnd', 'decision'],
+    formula: 'SUM(renewed) / SUM(eligible expirations) × 100',
+    tables: ['analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal', 'web_ai.vw_fact_lease'],
+    fields: ['ScheduledLeaseEnd', 'ActualLeaseEnd', 'decision', 'occupancy_status'],
     filters: function() {
-      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'Expirations counted by ScheduledLeaseEnd in KPI month'];
+      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'occupancy_status IN (Current resident, Former resident)', 'ActualLeaseEnd IS NOT NULL', 'ActualLeaseEnd >= 1st of ScheduledLeaseEnd month'];
     },
     yoy: 'Compares {{ kpi_period_display }} vs {{ health_yoy.py_label|default:"same month prior year" }}',
     notes: function() {
-      return 'Percentage of expiring leases that were renewed as of {{ snapshot_date_display }}.<br><br>'
-        + '<strong>Card %:</strong> AVG of per-property renewel_conversion from KPI table (decimal × 100).<br>'
-        + '<strong>Community breakdown:</strong> Expirations = leases with ScheduledLeaseEnd in {{ kpi_period_display }} (from fact_lease_report). Renewed = decision = "Renewed" in fact_lease_expiration_renewal.<br>'
+      return 'Percentage of eligible expiring leases that were renewed.<br><br>'
+        + '<strong>Eligible lease:</strong> A lease is only counted if ActualLeaseEnd is not null and is not before the 1st of the ScheduledLeaseEnd month. '
+        + 'If ActualLeaseEnd is null or earlier than the scheduled end month, the lease is excluded because the property had no opportunity to renew.<br><br>'
+        + '<strong>Renewed:</strong> decision = "Renewed" from the expiration/renewal report, or a renewal_start_date exists on the lease record.<br><br>'
+        + '<strong>Card %, community breakdown, and totals</strong> all use the same source: fact_lease_report joined with fact_lease_expiration_renewal and vw_fact_lease.<br>'
         + '<strong>Unit drill-down:</strong> Click a community to see individual units with their scheduled end, actual end, move-out date, and renewal status.';
     }
   },
@@ -2418,7 +2427,7 @@ var OV_PERF_CARDS = {
     fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'community_name'],
     filters: ['Excludes LivCor', 'Latest enddateofmonth with data'],
     yoy: 'Compares current month vs same month prior year',
-    notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction (0.50 = 50%). Card shows renewed count and total expirations.'
+    notes: 'Percentage of eligible expiring leases that were renewed. KPI card only counts leases where ActualLeaseEnd is not null and not before the scheduled end month. Rankings use the pre-aggregated renewel_conversion from the monthly KPI table. Card shows renewed count and total expirations.'
   },
   trade_out: {
     title: 'Trade Out Ranking',
