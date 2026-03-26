@@ -185,34 +185,6 @@
   font-style: italic;
 }
 
-/* Period mode selector */
-.period-mode-selector {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 12px 16px;
-  background: white;
-  border-radius: 10px;
-  border: 1px solid #d7dde5;
-  margin-bottom: 16px;
-}
-
-.period-mode-selector label {
-  font-size: 13px;
-  font-weight: 600;
-  color: #425466;
-  margin-right: 8px;
-}
-
-.period-mode-selector select {
-  padding: 8px 12px;
-  border: 1px solid #d7dde5;
-  border-radius: 8px;
-  font-size: 13px;
-  background: #fdfefe;
-  cursor: pointer;
-}
-
 /* Legend */
 .occupancy-legend {
   display: flex;
@@ -277,11 +249,12 @@
 </article>
 {% endblock %}
 
-{% block extra_filters %}
-<!-- Period Mode Selector -->
-<div class="period-mode-selector">
-  <label for="period_mode"><i class="fas fa-calendar-alt"></i> Period Mode:</label>
-  <select name="period_mode" id="period_mode" form="drillthroughFilterForm">
+{% block extra_filters %}{% endblock %}
+
+{% block criteria_date_filters %}
+<div class="pane-filter-group">
+  <label><i class="fas fa-calendar-alt" style="margin-right:5px;"></i> Period Mode</label>
+  <select name="period_mode" id="period_mode">
     <option value="monthly" {% if period_mode == 'monthly' %}selected{% endif %}>Monthly</option>
     <option value="quarterly" {% if period_mode == 'quarterly' %}selected{% endif %}>Quarterly</option>
     <option value="yearly" {% if period_mode == 'yearly' %}selected{% endif %}>Yearly</option>
@@ -289,7 +262,7 @@
 </div>
 {% endblock %}
 
-{% block criteria_date_filters %}
+{% block data_table %}
 <div class="occupancy-executive-card">
   <div class="occupancy-card-header">
     <div>
@@ -389,27 +362,11 @@
     </table>
   </div>
 </div>
-
-
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
 <script>
-// Period mode selector auto-submit
 document.addEventListener('DOMContentLoaded', function() {
-  const periodModeSelect = document.getElementById('period_mode');
-  const form = document.getElementById('drillthroughFilterForm');
-  
-  if (periodModeSelect && form) {
-    periodModeSelect.addEventListener('change', function() {
-      if (typeof form.requestSubmit === 'function') {
-        form.requestSubmit();
-      } else {
-        form.submit();
-      }
-    });
-  }
-
   initOccupancyPivotSorting();
 });
 
