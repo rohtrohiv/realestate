@@ -1,0 +1,140 @@
+diff --git a/dashboard/views.py b/dashboard/views.py
+index 38151f7..6dc979e 100644
+--- a/dashboard/views.py
++++ b/dashboard/views.py
+@@ -16348,7 +16348,12 @@ def property_snapshots_api(request):
+ 					_rc_sql = f"""
+ 						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
+ 							   COUNT(*) AS total_exp,
+-							   COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
++							   COUNT(*) FILTER (
++							       WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
++							       AND lr."ActualLeaseEnd" IS NOT NULL
++							       AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
++							       AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
++							   ) AS total_renewed
+ 						FROM analytics.fact_lease_report lr
+ 						LEFT JOIN analytics.fact_lease_expiration_renewal ler
+ 							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+@@ -16366,8 +16371,10 @@ def property_snapshots_api(request):
+ 							AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 							AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+ 							AND fl.occupancy_status IN ('Current resident', 'Former resident')
+-							AND lr."ActualLeaseEnd" IS NOT NULL
+-							AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
++							AND (
++								(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
++								OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
++							)
+ 						GROUP BY prop_code
+ 					"""
+ 					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
+@@ -18182,8 +18189,10 @@ def renewal_conversion_unit_detail(request):
+ 			AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 			AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+ 			AND fl.occupancy_status IN ('Current resident', 'Former resident')
+-			AND lr."ActualLeaseEnd" IS NOT NULL
+-			AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
++			AND (
++				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
++				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
++			)
+ 		ORDER BY lr.site_id_property_unit_number, lr."ScheduledLeaseEnd" DESC
+ 	"""
+ 	params = list(prop_nums) + [month, year]
+@@ -20848,7 +20857,12 @@ def overview_page(request):
+ 				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
+ 				_rc_sql = f"""
+ 					SELECT COUNT(*) AS total_exp,
+-					       COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
++					       COUNT(*) FILTER (
++					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
++					           AND lr."ActualLeaseEnd" IS NOT NULL
++					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
++					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
++					       ) AS total_renewed
+ 					FROM analytics.fact_lease_report lr
+ 					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+ 						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+@@ -20866,8 +20880,10 @@ def overview_page(request):
+ 						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+ 						AND fl.occupancy_status IN ('Current resident', 'Former resident')
+-						AND lr."ActualLeaseEnd" IS NOT NULL
+-						AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
++						AND (
++							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
++							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
++						)
+ 				"""
+ 				with connection.cursor() as _rc_cur:
+ 					_rc_cur.execute(_rc_sql, _rc_prop_codes + [latest_kpi_date.month, latest_kpi_date.year])
+diff --git a/templates/dashboard/overview.html b/templates/dashboard/overview.html
+index 2b5faa5..80c9611 100644
+--- a/templates/dashboard/overview.html
++++ b/templates/dashboard/overview.html
+@@ -479,7 +479,7 @@
+           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Renewal Conv.</div>
+           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};display:flex;align-items:center;justify-content:center;">
+             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+-            <span class="kpi-tip">The percentage of expiring leases that were renewed. Only counts leases where ActualLeaseEnd is not null and not before the scheduled lease-end month. Higher is better.</span>
++            <span class="kpi-tip">The percentage of expiring leases renewed in the evaluated month. Only counts renewals where ActualLeaseEnd is in the same month as ScheduledLeaseEnd. MTM leases are included in the denominator. Higher is better.</span>
+           </div>
+           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
+             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+@@ -1921,7 +1921,7 @@ document.addEventListener('DOMContentLoaded', function() {
+ <!-- ── Property Snapshot Modal ── -->
+ <style>
+ #ov-property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
+-#ov-property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:28px 32px;box-shadow:0 20px 60px rgba(0,0,0,0.25); }
++#ov-property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:28px 32px;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
+ #ov-property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
+ #ov-property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
+ #ov-property-snapshot-modal h2 { margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700; }
+@@ -1934,7 +1934,7 @@ document.addEventListener('DOMContentLoaded', function() {
+ .ov-snap-rank { display:inline-block;width:22px;text-align:center;font-weight:600;color:#9CA3AF; }
+ .ov-snap-rank.top3 { color:#C69214;font-weight:700; }
+ </style>
+-<div id="ov-property-snapshot-modal" onclick="if(event.target===this)closeOvSnapshot();">
++<div id="ov-property-snapshot-modal" onmousedown="if(event.target===this)closeOvSnapshot();">
+   <div class="snap-content">
+     <button class="snap-close" onclick="closeOvSnapshot();">&times;</button>
+     <h2 id="ov-snapshot-title">Property Snapshot</h2>
+@@ -1957,7 +1957,7 @@ document.addEventListener('DOMContentLoaded', function() {
+         <button onclick="document.getElementById('ov-unit-detail-panel').style.display='none';" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6D6A63;">&times;</button>
+       </div>
+       <div id="ov-unit-detail-loading" style="text-align:center;padding:20px;color:#6D6A63;">Loading unit details...</div>
+-      <div id="ov-unit-detail-body" style="max-height:350px;overflow-y:auto;"></div>
++      <div id="ov-unit-detail-body" style="max-height:600px;overflow:auto;resize:both;min-height:150px;min-width:300px;border:1px solid #E5E7EB;padding-bottom:4px;"></div>
+     </div>
+   </div>
+ </div>
+@@ -2259,14 +2259,15 @@ var OV_SERVICE_CARDS = {
+     tables: ['analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal', 'web_ai.vw_fact_lease'],
+     fields: ['ScheduledLeaseEnd', 'ActualLeaseEnd', 'decision', 'occupancy_status'],
+     filters: function() {
+-      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'occupancy_status IN (Current resident, Former resident)', 'ActualLeaseEnd IS NOT NULL', 'ActualLeaseEnd >= 1st of ScheduledLeaseEnd month'];
++      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'occupancy_status IN (Current resident, Former resident)', 'Denominator: ActualLeaseEnd >= 1st of ScheduledLeaseEnd month (or NULL if MTM)', 'Numerator: Renewed only if ActualLeaseEnd is in same month/year as ScheduledLeaseEnd'];
+     },
+     yoy: 'Compares {{ kpi_period_display }} vs {{ health_yoy.py_label|default:"same month prior year" }}',
+     notes: function() {
+       return 'Percentage of eligible expiring leases that were renewed.<br><br>'
+-        + '<strong>Eligible lease:</strong> A lease is only counted if ActualLeaseEnd is not null and is not before the 1st of the ScheduledLeaseEnd month. '
+-        + 'If ActualLeaseEnd is null or earlier than the scheduled end month, the lease is excluded because the property had no opportunity to renew.<br><br>'
+-        + '<strong>Renewed:</strong> decision = "Renewed" from the expiration/renewal report, or a renewal_start_date exists on the lease record.<br><br>'
++        + '<strong>Eligible lease (denominator):</strong> A lease is counted if ActualLeaseEnd is on or after the 1st of the ScheduledLeaseEnd month, OR if ActualLeaseEnd is null and the decision is MTM (month-to-month). '
++        + 'Excluded: early move-outs (ActualLeaseEnd before the scheduled end month), null ActualLeaseEnd without MTM decision, and non-resident statuses (applicants, pending).<br><br>'
++        + '<strong>Renewed (numerator):</strong> Only counted if decision = "Renewed" (or renewal_start_date exists) AND ActualLeaseEnd falls in the same month/year as ScheduledLeaseEnd. '
++        + 'If a renewal decision was made but ActualLeaseEnd slipped to the next month, it is not counted as renewed for the scheduled month.<br><br>'
+         + '<strong>Card %, community breakdown, and totals</strong> all use the same source: fact_lease_report joined with fact_lease_expiration_renewal and vw_fact_lease.<br>'
+         + '<strong>Unit drill-down:</strong> Click a community to see individual units with their scheduled end, actual end, move-out date, and renewal status.';
+     }
+@@ -2427,7 +2428,7 @@ var OV_PERF_CARDS = {
+     fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'community_name'],
+     filters: ['Excludes LivCor', 'Latest enddateofmonth with data'],
+     yoy: 'Compares current month vs same month prior year',
+-    notes: 'Percentage of eligible expiring leases that were renewed. KPI card only counts leases where ActualLeaseEnd is not null and not before the scheduled end month. Rankings use the pre-aggregated renewel_conversion from the monthly KPI table. Card shows renewed count and total expirations.'
++    notes: 'Percentage of eligible expiring leases renewed in the evaluated month. Denominator: ActualLeaseEnd on/after scheduled end month, or MTM with null ActualLeaseEnd. Numerator: renewed only if ActualLeaseEnd is in same month/year as ScheduledLeaseEnd. Rankings use the pre-aggregated renewel_conversion from the monthly KPI table.'
+   },
+   trade_out: {
+     title: 'Trade Out Ranking',

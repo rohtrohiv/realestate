@@ -16348,7 +16348,12 @@ def property_snapshots_api(request):
 					_rc_sql = f"""
 						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
 							   COUNT(*) AS total_exp,
-							   COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
+							   COUNT(*) FILTER (
+							       WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+							       AND lr."ActualLeaseEnd" IS NOT NULL
+							       AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+							       AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+							   ) AS total_renewed
 						FROM analytics.fact_lease_report lr
 						LEFT JOIN analytics.fact_lease_expiration_renewal ler
 							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
@@ -16366,8 +16371,10 @@ def property_snapshots_api(request):
 							AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
 							AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
 							AND fl.occupancy_status IN ('Current resident', 'Former resident')
-							AND lr."ActualLeaseEnd" IS NOT NULL
-							AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
+							AND (
+								(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+								OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+							)
 						GROUP BY prop_code
 					"""
 					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
@@ -18182,8 +18189,10 @@ def renewal_conversion_unit_detail(request):
 			AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
 			AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
 			AND fl.occupancy_status IN ('Current resident', 'Former resident')
-			AND lr."ActualLeaseEnd" IS NOT NULL
-			AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
+			AND (
+				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+			)
 		ORDER BY lr.site_id_property_unit_number, lr."ScheduledLeaseEnd" DESC
 	"""
 	params = list(prop_nums) + [month, year]
@@ -20848,7 +20857,12 @@ def overview_page(request):
 				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
 				_rc_sql = f"""
 					SELECT COUNT(*) AS total_exp,
-					       COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
+					       COUNT(*) FILTER (
+					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+					           AND lr."ActualLeaseEnd" IS NOT NULL
+					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+					       ) AS total_renewed
 					FROM analytics.fact_lease_report lr
 					LEFT JOIN analytics.fact_lease_expiration_renewal ler
 						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
@@ -20866,8 +20880,10 @@ def overview_page(request):
 						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
 						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
 						AND fl.occupancy_status IN ('Current resident', 'Former resident')
-						AND lr."ActualLeaseEnd" IS NOT NULL
-						AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
+						AND (
+							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+						)
 				"""
 				with connection.cursor() as _rc_cur:
 					_rc_cur.execute(_rc_sql, _rc_prop_codes + [latest_kpi_date.month, latest_kpi_date.year])

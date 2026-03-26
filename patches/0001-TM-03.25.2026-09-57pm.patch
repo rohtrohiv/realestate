@@ -1,0 +1,402 @@
+From 8c8e66dda303e3f8ceca87a9147a8e5081bf9dfc Mon Sep 17 00:00:00 2001
+From: oly-dev-acct <admin@olympusproperty.com>
+Date: Wed, 25 Mar 2026 21:57:17 -0500
+Subject: [PATCH] TM 03.25.2026 09:57pm
+
+---
+ dashboard/views.py                    | 118 ++++++++++++++++++--------
+ templates/dashboard/demographics.html |   2 +-
+ templates/dashboard/overview.html     |  27 ++++--
+ 3 files changed, 102 insertions(+), 45 deletions(-)
+
+diff --git a/dashboard/views.py b/dashboard/views.py
+index e2f2107..38151f7 100644
+--- a/dashboard/views.py
++++ b/dashboard/views.py
+@@ -15435,6 +15435,9 @@ def dashboard(request):
+ 						rc_params.append(int(py))
+ 
+ 			rc_where.append("fl.occupancy_status IN ('Current resident', 'Former resident')")
++			# Exclude early move-outs: if the resident moved out before the month
++			# of their scheduled lease end, the property had no opportunity to renew.
++			rc_where.append("(fl.moved_out_date IS NULL OR fl.moved_out_date >= DATE_TRUNC('month', fl.lease_end_date))")
+ 			if _rc_date_clauses:
+ 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
+ 			else:
+@@ -15470,7 +15473,8 @@ def dashboard(request):
+ 				print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
+ 
+ 				# ── Prior-year renewal conversion for YoY comparison ──
+-				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')"]
++				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')",
++				               "(fl.moved_out_date IS NULL OR fl.moved_out_date >= DATE_TRUNC('month', fl.lease_end_date))"]
+ 				rc_py_params = []
+ 				if _prop_nums:
+ 					ph = ','.join(['%s'] * len(_prop_nums))
+@@ -15681,26 +15685,35 @@ def dashboard(request):
+ 			'data': service_requests_data
+ 		}
+ 
+-		# Build renewal conversion trend chart from fact_lease_expiration_renewal
++		# Build renewal conversion trend chart from fact_lease + expiration_renewal
+ 		# Groups by lease_end_date month, trailing 14 months
++		# Excludes early move-outs (moved out before the lease_end month)
+ 		chart_renewal_conversion = {'labels': [], 'data': []}
+ 		try:
+ 			from django.db import connection as _conn2
+-			rc_chart_where = ["r.lease_end_date >= (CURRENT_DATE - INTERVAL '14 months')"]
++			rc_chart_where = ["fl.lease_end_date >= (CURRENT_DATE - INTERVAL '14 months')",
++			                  "fl.occupancy_status IN ('Current resident', 'Former resident')",
++			                  "(fl.moved_out_date IS NULL OR fl.moved_out_date >= DATE_TRUNC('month', fl.lease_end_date))"]
+ 			rc_chart_params = []
+ 			# Reuse _prop_nums resolved above from dashboard filters
+ 			if _prop_nums:
+ 				placeholders = ','.join(['%s'] * len(_prop_nums))
+-				rc_chart_where.append(f"SPLIT_PART(r.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
++				rc_chart_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+ 				rc_chart_params.extend(_prop_nums)
+ 			rc_chart_sql = f"""
+-				SELECT TO_CHAR(r.lease_end_date, 'Mon-YY') AS lbl,
+-				       COUNT(*) AS total,
+-				       COUNT(*) FILTER (WHERE r.decision = 'Renewed') AS renewed
+-				FROM web_ai.vw_fact_lease_expiration_renewal r
++				SELECT TO_CHAR(fl.lease_end_date, 'Mon-YY') AS lbl,
++				       COUNT(DISTINCT fl.site_id_property_unit_number) AS total,
++				       COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (
++				           WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)
++				       ) AS renewed
++				FROM web_ai.vw_fact_lease fl
++				LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
++					ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
++					AND ler.import_type = 'Current'
++					AND ler.lease_end_date = fl.lease_end_date
+ 				WHERE {' AND '.join(rc_chart_where)}
+-				GROUP BY DATE_TRUNC('month', r.lease_end_date), TO_CHAR(r.lease_end_date, 'Mon-YY')
+-				ORDER BY DATE_TRUNC('month', r.lease_end_date)
++				GROUP BY DATE_TRUNC('month', fl.lease_end_date), TO_CHAR(fl.lease_end_date, 'Mon-YY')
++				ORDER BY DATE_TRUNC('month', fl.lease_end_date)
+ 			"""
+ 			with _conn2.cursor() as _cur2:
+ 				_cur2.execute(rc_chart_sql, rc_chart_params)
+@@ -16335,15 +16348,26 @@ def property_snapshots_api(request):
+ 					_rc_sql = f"""
+ 						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
+ 							   COUNT(*) AS total_exp,
+-							   COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS total_renewed
++							   COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
+ 						FROM analytics.fact_lease_report lr
+ 						LEFT JOIN analytics.fact_lease_expiration_renewal ler
+ 							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+ 							AND ler.import_type = 'Current'
+ 							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
++						LEFT JOIN LATERAL (
++							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
++							FROM web_ai.vw_fact_lease fl2
++							WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
++								AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
++							ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
++							LIMIT 1
++						) fl ON true
+ 						WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+ 							AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 							AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
++							AND fl.occupancy_status IN ('Current resident', 'Former resident')
++							AND lr."ActualLeaseEnd" IS NOT NULL
++							AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
+ 						GROUP BY prop_code
+ 					"""
+ 					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
+@@ -17706,7 +17730,7 @@ def demographics_analytics(request):
+ 	# Eviction, broken lease, sued for rent: sourced from actual lease move-out
+ 	# records in web_ai.vw_fact_lease (more accurate than screening form fields)
+ 	from django.db import connection as _conn
+-	_prop_names = list(queryset.values_list('property_name', flat=True).distinct())
++	_prop_names = list(queryset.values_list('community_name', flat=True).distinct())
+ 	with _conn.cursor() as _cur:
+ 		if _prop_names:
+ 			_placeholders = ','.join(['%s'] * len(_prop_names))
+@@ -17778,9 +17802,9 @@ def demographics_analytics(request):
+ 		queryset.filter(
+ 			current_employment_estimated_annual_income__gt=0,
+ 			current_employment_estimated_annual_income__lte=5000000,
+-			property_name__isnull=False,
+-		).exclude(property_name='')
+-		.values('property_name')
++			community_name__isnull=False,
++		).exclude(community_name='')
++		.values('community_name')
+ 		.annotate(avg_income=Avg('current_employment_estimated_annual_income'))
+ 		.order_by('-avg_income')[:20]
+ 	)
+@@ -17884,7 +17908,7 @@ def demographics_analytics(request):
+ 	
+ 	# Avg income by property chart data
+ 	income_by_prop_chart = {
+-		'labels': [r['property_name'] for r in income_by_property],
++		'labels': [r['community_name'] for r in income_by_property],
+ 		'datasets': [{
+ 			'label': 'Avg Annual Income',
+ 			'data': [round(float(r['avg_income'])) for r in income_by_property],
+@@ -17897,7 +17921,7 @@ def demographics_analytics(request):
+ 
+ 	# Get resident data for table (limit to 100 records for performance)
+ 	resident_data = queryset.select_related().only(
+-		'property_name', 'first_name', 'last_name', 'age', 'gender',
++		'community_name', 'first_name', 'last_name', 'age', 'gender',
+ 		'marital_status', 'ethnicity', 'current_employment_name',
+ 		'current_employment_estimated_annual_income', 'lease_level_occupancy_status',
+ 		'lease_start_date', 'lease_end_date', 'ledger_balance',
+@@ -18118,7 +18142,7 @@ def renewal_conversion_unit_detail(request):
+ 	ph = ','.join(['%s'] * len(prop_nums))
+ 	sql = f"""
+ 		SELECT
+-			SPLIT_PART(lr.site_id_property_unit_number, '-', 3) AS unit_number,
++			REGEXP_REPLACE(lr.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit_number,
+ 			lr.site_id_property_unit_number,
+ 			lr."LeaseStartDate" AS lease_start_date,
+ 			lr."ScheduledLeaseEnd" AS scheduled_lease_end,
+@@ -18126,7 +18150,7 @@ def renewal_conversion_unit_detail(request):
+ 			lr."ActualMoveOutDate" AS moved_out_date,
+ 			lr."GrossRent" AS lease_rent,
+ 			lr."FloorPlan" AS floor_plan,
+-			lr."ClientName" AS resident_name,
++			ler.name AS resident_name,
+ 			ler.decision,
+ 			ler.new_lease_start_date,
+ 			ler.new_lease_end_date,
+@@ -18138,16 +18162,29 @@ def renewal_conversion_unit_detail(request):
+ 				WHEN ler.decision = 'Moved out' THEN 'Moved Out'
+ 				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transfer'
+ 				ELSE COALESCE(ler.decision, 'Pending')
+-			END AS status
++			END AS status,
++			fl.occupancy_status AS resident_type,
++			fl.lease_end_date AS fl_lease_end_date
+ 		FROM analytics.fact_lease_report lr
+ 		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+ 			ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+ 			AND ler.import_type = 'Current'
+ 			AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
++		LEFT JOIN LATERAL (
++			SELECT fl2.occupancy_status, fl2.lease_end_date, fl2.moved_out_date, fl2.renewal_start_date
++			FROM web_ai.vw_fact_lease fl2
++			WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
++				AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
++			ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
++			LIMIT 1
++		) fl ON true
+ 		WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({ph})
+ 			AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 			AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+-		ORDER BY lr."ScheduledLeaseEnd", unit_number
++			AND fl.occupancy_status IN ('Current resident', 'Former resident')
++			AND lr."ActualLeaseEnd" IS NOT NULL
++			AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
++		ORDER BY lr.site_id_property_unit_number, lr."ScheduledLeaseEnd" DESC
+ 	"""
+ 	params = list(prop_nums) + [month, year]
+ 
+@@ -18159,7 +18196,8 @@ def renewal_conversion_unit_detail(request):
+ 			rec = dict(zip(cols, row))
+ 			# Convert dates to strings
+ 			for k in ('lease_start_date', 'scheduled_lease_end', 'actual_lease_end',
+-					  'moved_out_date', 'new_lease_start_date', 'new_lease_end_date'):
++					  'moved_out_date', 'new_lease_start_date', 'new_lease_end_date',
++					  'fl_lease_end_date'):
+ 				if rec.get(k):
+ 					rec[k] = rec[k].strftime('%m/%d/%Y') if hasattr(rec[k], 'strftime') else str(rec[k])
+ 			# Convert Decimal/currency string to float
+@@ -20790,14 +20828,10 @@ def overview_page(request):
+ 	total_service   = int(health_agg.get('total_service_req') or 0)
+ 	avg_turn        = round(health_agg.get('avg_turn_time') or 0, 1)
+ 
+-	rc_agg = current_kpi.aggregate(
+-		avg_rc=Avg('renewel_conversion'),
+-	)
+-	avg_renewal_conversion = round((rc_agg.get('avg_rc') or 0) * 100, 1)
+-
+ 	# Expirations/renewed from fact_lease_report using ScheduledLeaseEnd
+ 	rc_expirations = 0
+ 	rc_renewed = 0
++	avg_renewal_conversion = 0
+ 	# Exclude properties acquired or sold during the KPI month
+ 	_rc_month_start = latest_kpi_date.replace(day=1) if latest_kpi_date else None
+ 	_rc_excl = set()
+@@ -20814,15 +20848,26 @@ def overview_page(request):
+ 				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
+ 				_rc_sql = f"""
+ 					SELECT COUNT(*) AS total_exp,
+-					       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS total_renewed
++					       COUNT(*) FILTER (WHERE ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL)) AS total_renewed
+ 					FROM analytics.fact_lease_report lr
+ 					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+ 						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+ 						AND ler.import_type = 'Current'
+ 						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
++					LEFT JOIN LATERAL (
++						SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
++						FROM web_ai.vw_fact_lease fl2
++						WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
++							AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
++						ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
++						LIMIT 1
++					) fl ON true
+ 					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+ 						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+ 						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
++						AND fl.occupancy_status IN ('Current resident', 'Former resident')
++						AND lr."ActualLeaseEnd" IS NOT NULL
++						AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date)
+ 				"""
+ 				with connection.cursor() as _rc_cur:
+ 					_rc_cur.execute(_rc_sql, _rc_prop_codes + [latest_kpi_date.month, latest_kpi_date.year])
+@@ -20836,6 +20881,9 @@ def overview_page(request):
+ 		rc_expirations = int(_rc_fb.get('total_expirations') or 0)
+ 		rc_renewed = int(_rc_fb.get('total_renewed') or 0)
+ 
++	# Compute renewal conversion % from scheduled data
++	avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
++
+ 	# ── Enrichment stats for the four health cards ──
+ 	exposure_unit_count = 0
+ 	delinquency_total_dollars = None
+@@ -28421,7 +28469,7 @@ def moveout_analysis(request):
+ 
+ 	# ── Using olympus_lease_moveout_reasons_trend_monthly (always available) ──
+ 	TABLE = 'olympus_lease_moveout_reasons_trend_monthly'
+-	livcor_filter = "investor NOT ILIKE '%%livcor%%'"
++	livcor_filter = "equity_partner NOT ILIKE '%%livcor%%'"
+ 	date_filter = "enddateofmonth >= %s AND enddateofmonth <= %s"
+ 	blank_filter = "moveout_category IS NOT NULL AND moveout_category NOT IN ('--', '', 'Undefined', 'other', 'Unknown')"
+ 
+@@ -28429,7 +28477,7 @@ def moveout_analysis(request):
+ 	rls_params: list = []
+ 	if rls_active and allowed_names:
+ 		placeholders = ','.join(['%s'] * len(allowed_names))
+-		rls_clause = f"AND property_name IN ({placeholders})"
++		rls_clause = f"AND community_name IN ({placeholders})"
+ 		rls_params = list(allowed_names)
+ 
+ 	base_where = f"WHERE {livcor_filter} AND {date_filter} {rls_clause}"
+@@ -28526,21 +28574,21 @@ def moveout_analysis(request):
+ 
+ 		# ── Property detail table
+ 		cur.execute(f"""
+-			SELECT property_name,
++			SELECT community_name,
+ 				SUM(move_out_count) as total,
+ 				SUM(CASE WHEN moveout_category IN {controllable_sql} THEN move_out_count ELSE 0 END) as ctrl,
+ 				SUM(CASE WHEN {blank_filter} THEN move_out_count ELSE 0 END) as known
+ 			FROM {TABLE} {base_where}
+-			GROUP BY property_name ORDER BY property_name
++			GROUP BY community_name ORDER BY community_name
+ 		""", base_params)
+ 		prop_rows = cur.fetchall()
+ 
+ 		# Top reason per property
+ 		cur.execute(f"""
+-			SELECT DISTINCT ON (property_name) property_name, moveout_category, SUM(move_out_count) as cnt
++			SELECT DISTINCT ON (community_name) community_name, moveout_category, SUM(move_out_count) as cnt
+ 			FROM {TABLE} {base_where} AND {blank_filter}
+-			GROUP BY property_name, moveout_category
+-			ORDER BY property_name, cnt DESC
++			GROUP BY community_name, moveout_category
++			ORDER BY community_name, cnt DESC
+ 		""", base_params)
+ 		prop_top_reasons = {r[0]: r[1] for r in cur.fetchall()}
+ 
+diff --git a/templates/dashboard/demographics.html b/templates/dashboard/demographics.html
+index 96a462a..7bce635 100644
+--- a/templates/dashboard/demographics.html
++++ b/templates/dashboard/demographics.html
+@@ -726,7 +726,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
+           {% for r in resident_data %}
+           <tr>
+             <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+-              <strong>{{ r.property_name|default:"-" }}</strong>
++              <strong>{{ r.community_name|default:"-" }}</strong>
+             </td>
+             <td>{{ r.first_name|default:"" }} {{ r.last_name|default:"" }}</td>
+             <td>{{ r.age|default:"-" }}</td>
+diff --git a/templates/dashboard/overview.html b/templates/dashboard/overview.html
+index 8ad005f..2b5faa5 100644
+--- a/templates/dashboard/overview.html
++++ b/templates/dashboard/overview.html
+@@ -479,7 +479,7 @@
+           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Renewal Conv.</div>
+           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};display:flex;align-items:center;justify-content:center;">
+             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+-            <span class="kpi-tip">The percentage of expiring leases that were renewed. Higher is better.</span>
++            <span class="kpi-tip">The percentage of expiring leases that were renewed. Only counts leases where ActualLeaseEnd is not null and not before the scheduled lease-end month. Higher is better.</span>
+           </div>
+           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
+             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+@@ -2125,15 +2125,21 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
+       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Scheduled End</th>';
+       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
+       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
++      tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
+       tbl += '<th style="text-align:center;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+       tbl += '</tr></thead><tbody>';
+       var statusColors = {
+         'Renewed': '#22915A', 'Month-to-Month': '#2E86C1', 'Vacating': '#D44040',
+         'Transfer': '#D47820', 'Pending': '#9CA3AF'
+       };
++      var typeColors = {
++        'Current resident': '#22915A', 'Former resident': '#D47820',
++        'Applicant': '#2E86C1', 'Former applicant': '#9CA3AF', 'Pending resident': '#6D6A63'
++      };
+       for (var i = 0; i < data.units.length; i++) {
+         var u = data.units[i];
+         var sc = statusColors[u.status] || '#6D6A63';
++        var tc = typeColors[u.resident_type] || '#6D6A63';
+         tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+         tbl += '<td style="padding:5px 8px;font-weight:600;">' + (u.unit_number || '—') + '</td>';
+         tbl += '<td style="padding:5px 8px;">' + (u.resident_name || '—') + '</td>';
+@@ -2142,6 +2148,7 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
+         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.scheduled_lease_end || '—') + '</td>';
+         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.actual_lease_end || '—') + '</td>';
+         tbl += '<td style="padding:5px 8px;text-align:center;">' + (u.moved_out_date || '—') + '</td>';
++        tbl += '<td style="padding:5px 8px;text-align:center;"><span style="color:' + tc + ';font-size:11px;font-weight:600;">' + (u.resident_type || '—') + '</span></td>';
+         tbl += '<td style="padding:5px 8px;text-align:center;"><span style="background:' + sc + '22;color:' + sc + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td>';
+         tbl += '</tr>';
+       }
+@@ -2248,17 +2255,19 @@ var OV_SERVICE_CARDS = {
+   },
+   renewal_conversion: {
+     title: 'Renewal Conversion',
+-    formula: 'AVG(renewel_conversion) × 100',
+-    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal'],
+-    fields: ['renewel_conversion', 'enddateofmonth', 'ScheduledLeaseEnd', 'decision'],
++    formula: 'SUM(renewed) / SUM(eligible expirations) × 100',
++    tables: ['analytics.fact_lease_report', 'analytics.fact_lease_expiration_renewal', 'web_ai.vw_fact_lease'],
++    fields: ['ScheduledLeaseEnd', 'ActualLeaseEnd', 'decision', 'occupancy_status'],
+     filters: function() {
+-      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'Expirations counted by ScheduledLeaseEnd in KPI month'];
++      return ['Excludes LivCor', 'KPI month: {{ snapshot_date_display }}', 'occupancy_status IN (Current resident, Former resident)', 'ActualLeaseEnd IS NOT NULL', 'ActualLeaseEnd >= 1st of ScheduledLeaseEnd month'];
+     },
+     yoy: 'Compares {{ kpi_period_display }} vs {{ health_yoy.py_label|default:"same month prior year" }}',
+     notes: function() {
+-      return 'Percentage of expiring leases that were renewed as of {{ snapshot_date_display }}.<br><br>'
+-        + '<strong>Card %:</strong> AVG of per-property renewel_conversion from KPI table (decimal × 100).<br>'
+-        + '<strong>Community breakdown:</strong> Expirations = leases with ScheduledLeaseEnd in {{ kpi_period_display }} (from fact_lease_report). Renewed = decision = "Renewed" in fact_lease_expiration_renewal.<br>'
++      return 'Percentage of eligible expiring leases that were renewed.<br><br>'
++        + '<strong>Eligible lease:</strong> A lease is only counted if ActualLeaseEnd is not null and is not before the 1st of the ScheduledLeaseEnd month. '
++        + 'If ActualLeaseEnd is null or earlier than the scheduled end month, the lease is excluded because the property had no opportunity to renew.<br><br>'
++        + '<strong>Renewed:</strong> decision = "Renewed" from the expiration/renewal report, or a renewal_start_date exists on the lease record.<br><br>'
++        + '<strong>Card %, community breakdown, and totals</strong> all use the same source: fact_lease_report joined with fact_lease_expiration_renewal and vw_fact_lease.<br>'
+         + '<strong>Unit drill-down:</strong> Click a community to see individual units with their scheduled end, actual end, move-out date, and renewal status.';
+     }
+   },
+@@ -2418,7 +2427,7 @@ var OV_PERF_CARDS = {
+     fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'community_name'],
+     filters: ['Excludes LivCor', 'Latest enddateofmonth with data'],
+     yoy: 'Compares current month vs same month prior year',
+-    notes: 'Percentage of expiring leases that were renewed. renewel_conversion stored as decimal fraction (0.50 = 50%). Card shows renewed count and total expirations.'
++    notes: 'Percentage of eligible expiring leases that were renewed. KPI card only counts leases where ActualLeaseEnd is not null and not before the scheduled end month. Rankings use the pre-aggregated renewel_conversion from the monthly KPI table. Card shows renewed count and total expirations.'
+   },
+   trade_out: {
+     title: 'Trade Out Ranking',
+-- 
+2.53.0.windows.1
+
