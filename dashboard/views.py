@@ -6063,7 +6063,45 @@ def occupancy_drillthrough(request):
 		context['chart_data'] = _fetch_occupancy_chart_data(filter_clauses, filter_params, columns)
 	else:
 		context['chart_data'] = '{"availability": {"labels": [], "values": []}, "vacant_status": {"labels": [], "values": []}}'
-	
+
+	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+	context['table_gear_card_fn'] = 'openOccServiceCard' if context['is_developer'] else ''
+
+	if context['is_developer']:
+		_qi = query_info if not query_info.get('error') else {}
+		_cols = _qi.get('columns', [])
+		_display = context.get('table_columns') or []
+		_active = context.get('filters') or {}
+		_summary = context.get('metrics') or {}
+		_rls = context.get('rls_active', False)
+		_allowed_nums = context.get('allowed_property_numbers') or []
+		_allowed_names = context.get('allowed_property_names') or []
+		# human-readable active filter summary
+		_filter_summary = []
+		for k, v in _active.items():
+			if isinstance(v, list):
+				vals = [x for x in v if x]
+				if vals:
+					_filter_summary.append({'key': k, 'values': vals})
+			elif v:
+				_filter_summary.append({'key': k, 'values': [str(v)]})
+		context['occ_service_card_json'] = json.dumps({
+			'datasource': OCCUPANCY_DRILL_VIEW,
+			'all_columns': _cols,
+			'table_columns': [c['label'] for c in _display] if _display else [],
+			'active_filters': _filter_summary,
+			'period': _summary.get('available_as_of_month', ''),
+			'unit_count': int(_summary.get('unit_count') or 0),
+			'total_properties': context.get('total_properties', 0),
+			'rls_active': _rls,
+			'rls_allowed_numbers': _allowed_nums,
+			'rls_allowed_names': _allowed_names,
+			'livcor_excluded': True,
+			'filter_clauses_count': len(_qi.get('filter_clauses', [])),
+		})
+	else:
+		context['occ_service_card_json'] = '{}'
+
 	return render(request, 'dashboard/occupancy_drillthrough.html', context)
 
 
@@ -6148,7 +6186,7 @@ def move_out_reasons_drillthrough(request):
 	filter_clauses = []
 	params: List[str] = []
 	if community:
-		filter_clauses.append('community = %s')
+		filter_clauses.append('community_name = %s')
 		params.append(community)
 	if regional_vp:
 		filter_clauses.append('"Regional VP  | Sr. VP" = %s')
@@ -6482,9 +6520,55 @@ def move_out_reasons_drillthrough(request):
 	export_query = urlencode(export_pairs, doseq=True)
 	export_url = f"{export_base}?{export_query}" if export_query else export_base
 
+	# ── MV columns (for service card) ──
+	_mo_mv_columns = []
+	try:
+		with connection.cursor() as _cur:
+			_cur.execute("""
+				SELECT attname FROM pg_attribute
+				WHERE attrelid = 'web_ai.move_out_reasons_drill_through'::regclass
+				  AND attnum > 0 AND NOT attisdropped
+				ORDER BY attnum
+			""")
+			_mo_mv_columns = [r[0] for r in _cur.fetchall()]
+	except Exception:
+		pass
+
+	# ── Service card JSON ──
+	_mo_period = ''
+	if start_date and end_date:
+		_mo_period = f"{start_date} – {end_date}"
+	elif start_date:
+		_mo_period = f"From {start_date}"
+	elif end_date:
+		_mo_period = f"Through {end_date}"
+	_mo_active_filters = []
+	if community:
+		_mo_active_filters.append({'key': 'community', 'values': [community]})
+	if regional_vp:
+		_mo_active_filters.append({'key': 'regional_vp', 'values': [regional_vp]})
+	if regional_manager:
+		_mo_active_filters.append({'key': 'regional_manager', 'values': [regional_manager]})
+	mo_service_card_json = json.dumps({
+		'datasource': 'web_ai.move_out_reasons_drill_through',
+		'all_columns': _mo_mv_columns,
+		'table_columns': [col['label'] for col in table_columns],
+		'period': _mo_period,
+		'active_filters': _mo_active_filters,
+		'rls_active': rls_active,
+		'rls_allowed_numbers': allowed_numbers,
+		'rls_allowed_names': allowed_names,
+		'total_properties': metrics.get('community_count', 0),
+		'total_move_outs': metrics.get('total_move_outs', 0),
+		'filter_clauses_count': len(filter_clauses),
+	})
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+
 	context = {
 		'page_title': 'Move-Out Reasons Drill-Through',
 		'drillthrough_page_title': 'Move-Out Reasons Drill-Through',
+		'is_developer': _is_dev,
+		'mo_service_card_json': mo_service_card_json,
 		'table_columns': table_columns,
 		'table_rows': table_rows,
 		'pagination': pagination,
@@ -6502,6 +6586,7 @@ def move_out_reasons_drillthrough(request):
 			{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'options': regional_vps, 'selected': regional_vp},
 		],
 		'filter_options': {'community': communities, 'regional_vp': regional_vps, 'regional_manager': regional_managers},
+		'property_list': communities,
 		'export_url': export_url,
 		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
 		'drill_reset_url': base_drill_url,
@@ -7869,7 +7954,11 @@ def _build_exposure_drill_context(request):
 	# Fetch distinct property list for the properties modal
 	property_list = []
 	try:
-		prop_name_col = _find_column_by_keywords(columns, ['property', 'name'])
+		prop_name_col = (
+			_find_column_by_keywords(columns, ['property', 'name'])
+			or _find_exact_column(columns, 'community_name')
+			or _find_column_by_keywords(columns, ['community'])
+		)
 		if prop_name_col:
 			pn_ident = _quote_ident(prop_name_col)
 			plist_sql = (
@@ -8045,6 +8134,35 @@ def exposure_drillthrough(request):
 			'multi': is_multi,
 		})
 	context['filter_blocks'] = filter_blocks
+
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+	context['is_developer'] = _is_dev
+	context['table_gear_card_fn'] = 'openDrillServiceCard' if _is_dev else ''
+	if _is_dev:
+		_cols = _get_exposure_drill_columns()
+		_active = context.get('filters') or {}
+		_metrics = context.get('metrics') or {}
+		_filter_summary = []
+		for k, v in _active.items():
+			vals = [x for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+			if vals:
+				_filter_summary.append({'key': k, 'values': vals})
+		context['service_card_json'] = json.dumps({
+			'datasource': EXPOSURE_DRILL_VIEW,
+			'all_columns': _cols,
+			'table_columns': [c['label'] for c in (context.get('table_columns') or [])],
+			'active_filters': _filter_summary,
+			'period': _metrics.get('exposure_as_of', ''),
+			'unit_count': int(_metrics.get('unit_count') or 0),
+			'total_properties': int(context.get('total_properties') or 0),
+			'rls_active': context.get('rls_active', False),
+			'rls_allowed_numbers': context.get('allowed_property_numbers') or [],
+			'rls_allowed_names': context.get('allowed_property_names') or [],
+			'livcor_excluded': True,
+			'filter_clauses_count': len(context.get('filter_clauses') or []),
+		})
+	else:
+		context['service_card_json'] = '{}'
 
 	return render(request, 'dashboard/exposure_drillthrough.html', context)
 
@@ -8808,7 +8926,11 @@ def _fetch_delinquency_leaderboard(filter_clauses, filter_params, columns):
 		'by_manager': [],
 	}
 
-	prop_col = _find_column_by_keywords(columns, ['property', 'name'])
+	prop_col = (
+		_find_column_by_keywords(columns, ['property', 'name'])
+		or _find_exact_column(columns, 'community_name')
+		or _find_column_by_keywords(columns, ['community'])
+	)
 	total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
 	manager_col = _find_column_by_keywords(columns, ['regional', 'manager'])
 	unit_col = (
@@ -9080,7 +9202,12 @@ def _fetch_delinquency_trend(columns, filter_clauses, filter_params):
 			or _find_column_by_keywords(columns, ['fiscal', 'as', 'of'])
 		)
 		total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
-		if not (date_col and total_col):
+		prop_col = (
+			_find_column_by_keywords(columns, ['property', 'name'])
+			or _find_exact_column(columns, 'community_name')
+			or _find_column_by_keywords(columns, ['community'])
+		)
+		if not (date_col and total_col and prop_col):
 			return trend
 		amt_as_of_col = _find_exact_column(columns, 'total_delinquent_as_of_date')
 		trend_clauses = []
@@ -9106,11 +9233,11 @@ def _fetch_delinquency_trend(columns, filter_clauses, filter_params):
 		_trend_amt_expr = _safe_numeric_expr(_trend_amt_col)
 		trend_sql = (
 			"SELECT month_start, SUM(total_sum) AS total_sum FROM ("
-			f" SELECT DISTINCT ON (property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date) "
-			f" property_name, DATE_TRUNC('month', {_quote_ident(date_col)})::date AS month_start, "
+			f" SELECT DISTINCT ON ({_quote_ident(prop_col)}, DATE_TRUNC('month', {_quote_ident(date_col)})::date) "
+			f" {_quote_ident(prop_col)}, DATE_TRUNC('month', {_quote_ident(date_col)})::date AS month_start, "
 			f" {_trend_amt_expr} AS total_sum "
 			f" FROM {DELINQUENCY_DRILL_VIEW}{trend_where} "
-			f" ORDER BY property_name, month_start DESC) s "
+			f" ORDER BY {_quote_ident(prop_col)}, month_start DESC) s "
 			f"GROUP BY month_start ORDER BY month_start DESC LIMIT 6")
 		with _conn.cursor() as cur:
 			cur.execute(trend_sql, trend_params)
@@ -9274,8 +9401,13 @@ def _build_delinquency_drill_context(request):
 				or _find_column_by_keywords(columns, ['fiscal', 'as', 'of'])
 			)
 			_total_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
+			_prop_col = (
+				_find_column_by_keywords(columns, ['property', 'name'])
+				or _find_exact_column(columns, 'community_name')
+				or _find_column_by_keywords(columns, ['community'])
+			)
 			_trend = {'labels': [], 'values': []}
-			if _date_col and _total_col:
+			if _date_col and _total_col and _prop_col:
 				_amt_as_of_col = _find_exact_column(columns, 'total_delinquent_as_of_date')
 				_trend_clauses = []
 				_trend_params = []
@@ -9298,11 +9430,11 @@ def _build_delinquency_drill_context(request):
 				_pick_col = _amt_as_of_col or _total_col
 				_trend_sql = (
 					"SELECT month_start, SUM(total_sum) AS total_sum FROM ("
-					f" SELECT DISTINCT ON (property_name, DATE_TRUNC('month', {_quote_ident(_date_col)})::date)"
-					f" property_name, DATE_TRUNC('month', {_quote_ident(_date_col)})::date AS month_start,"
+					f" SELECT DISTINCT ON ({_quote_ident(_prop_col)}, DATE_TRUNC('month', {_quote_ident(_date_col)})::date)"
+					f" {_quote_ident(_prop_col)}, DATE_TRUNC('month', {_quote_ident(_date_col)})::date AS month_start,"
 					f" (NULLIF(REGEXP_REPLACE({_quote_ident(_pick_col)}::text, '[^0-9.\\-]', '', 'g'), ''))::numeric AS total_sum"
 					f" FROM {DELINQUENCY_DRILL_VIEW}{_trend_where}"
-					f" ORDER BY property_name, month_start DESC) s"
+					f" ORDER BY {_quote_ident(_prop_col)}, month_start DESC) s"
 					" GROUP BY month_start ORDER BY month_start DESC LIMIT 6"
 				)
 				try:
@@ -9387,11 +9519,11 @@ def _build_delinquency_drill_context(request):
 		try:
 			_uc_sql = (
 				"SELECT COUNT(*) FROM web_ai.total_unit_occupancy_drill_through"
-				" WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+				" WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
 			)
 			_uc_params = []
 			if rls_active and allowed_names_info:
-				_uc_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+				_uc_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
 				_uc_params.extend(allowed_names_info)
 			elif rls_active and not allowed_names_info:
 				return 0
@@ -9404,7 +9536,11 @@ def _build_delinquency_drill_context(request):
 
 	def _task_property_list():
 		try:
-			_pn_col = _find_column_by_keywords(columns, ['property', 'name'])
+			_pn_col = (
+				_find_column_by_keywords(columns, ['property', 'name'])
+				or _find_exact_column(columns, 'community_name')
+				or _find_column_by_keywords(columns, ['community'])
+			)
 			if not _pn_col:
 				return []
 			_pn_ident = _quote_ident(_pn_col)
@@ -9451,7 +9587,11 @@ def _build_delinquency_drill_context(request):
 	def _task_property_summary():
 		"""Aggregate delinquency by property (unpaginated) for the property detail table."""
 		try:
-			prop_col = _find_column_by_keywords(columns, ['property', 'name'])
+			prop_col = (
+				_find_column_by_keywords(columns, ['property', 'name'])
+				or _find_exact_column(columns, 'community_name')
+				or _find_column_by_keywords(columns, ['community'])
+			)
 			td_col = _find_column_by_keywords(columns, ['total', 'delinquent'])
 			if not prop_col or not td_col:
 				return '[]'
@@ -9969,7 +10109,38 @@ def delinquency_drillthrough(request):
 	context['row_limit'] = DELINQUENCY_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
-	
+
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+	context['is_developer'] = _is_dev
+	if _is_dev:
+		_active = context.get('filters') or {}
+		_filter_summary = []
+		for k, v in _active.items():
+			if isinstance(v, list):
+				vals = [x for x in v if x]
+				if vals:
+					_filter_summary.append({'key': k, 'values': vals})
+			elif v:
+				_filter_summary.append({'key': k, 'values': [str(v)]})
+		_summary = context.get('metrics') or {}
+		_tbl_cols = context.get('table_columns') or []
+		context['del_service_card_json'] = json.dumps({
+			'datasource': DELINQUENCY_DRILL_VIEW,
+			'all_columns': [],
+			'table_columns': [c['label'] for c in _tbl_cols] if _tbl_cols else [],
+			'active_filters': _filter_summary,
+			'period': context.get('period_display', ''),
+			'unit_count': int(_summary.get('unit_count') or 0),
+			'total_properties': context.get('total_properties', 0),
+			'rls_active': context.get('rls_active', False),
+			'rls_allowed_numbers': context.get('allowed_property_numbers') or [],
+			'rls_allowed_names': context.get('allowed_property_names') or [],
+			'livcor_excluded': True,
+			'filter_clauses_count': len(_filter_summary),
+		})
+	else:
+		context['del_service_card_json'] = '{}'
+
 	return render(request, 'dashboard/delinquency_drillthrough.html', context)
 
 
@@ -10893,17 +11064,17 @@ def _build_service_request_drill_context(request):
 	try:
 		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 		_plist_sql = (
-			"SELECT DISTINCT property_name FROM " + _occ_view
-			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			"SELECT DISTINCT community_name FROM " + _occ_view
+			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
 		)
 		_plist_params = []
 		if rls_active:
 			if allowed_names_info:
-				_plist_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+				_plist_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
 				_plist_params.extend(allowed_names_info)
 			elif not allowed_names_info:
 				_plist_sql += ' AND 1=0'
-		_plist_sql += ' ORDER BY property_name'
+		_plist_sql += ' ORDER BY community_name'
 		with connection.cursor() as cur:
 			cur.execute(_plist_sql, _plist_params)
 			sr_property_list = [r[0] for r in cur.fetchall()]
@@ -10911,10 +11082,10 @@ def _build_service_request_drill_context(request):
 		# Unit count = total rows in the same view (each row = 1 unit)
 		_ucount_sql = (
 			"SELECT COUNT(*) FROM " + _occ_view
-			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
 		)
 		if rls_active and allowed_names_info:
-			_ucount_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+			_ucount_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
 		elif rls_active and not allowed_names_info:
 			_ucount_sql += ' AND 1=0'
 		with connection.cursor() as cur:
@@ -11288,7 +11459,38 @@ def service_request_drillthrough(request):
 	context['row_limit'] = SERVICE_REQUEST_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
-	
+
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+	context['is_developer'] = _is_dev
+	if _is_dev:
+		_active = context.get('filters') or {}
+		_filter_summary = []
+		for k, v in _active.items():
+			if isinstance(v, list):
+				vals = [x for x in v if x]
+				if vals:
+					_filter_summary.append({'key': k, 'values': vals})
+			elif v:
+				_filter_summary.append({'key': k, 'values': [str(v)]})
+		_summary = context.get('metrics') or {}
+		_tbl_cols = context.get('table_columns') or []
+		context['sr_service_card_json'] = json.dumps({
+			'datasource': SERVICE_REQUEST_DRILL_VIEW,
+			'all_columns': context.get('columns') or [],
+			'table_columns': [c['label'] for c in _tbl_cols] if _tbl_cols else [],
+			'active_filters': _filter_summary,
+			'period': context.get('period_display', ''),
+			'unit_count': int(_summary.get('unit_count') or 0),
+			'total_properties': context.get('total_properties', 0),
+			'rls_active': context.get('rls_active', False),
+			'rls_allowed_numbers': context.get('allowed_property_numbers') or [],
+			'rls_allowed_names': context.get('allowed_property_names') or [],
+			'livcor_excluded': True,
+			'filter_clauses_count': len(_filter_summary),
+		})
+	else:
+		context['sr_service_card_json'] = '{}'
+
 	return render(request, 'dashboard/service_request_drillthrough.html', context)
 
 
@@ -12431,16 +12633,16 @@ def _build_avg_turn_time_drill_context(request):
 	try:
 		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 		_plist_sql = (
-			"SELECT DISTINCT property_name FROM " + _occ_view
-			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			"SELECT DISTINCT community_name FROM " + _occ_view
+			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
 		)
 		_plist_params = []
 		if rls_active and allowed_names_info:
-			_plist_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+			_plist_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
 			_plist_params.extend(allowed_names_info)
 		elif rls_active and not allowed_names_info:
 			_plist_sql += ' AND 1=0'
-		_plist_sql += ' ORDER BY property_name'
+		_plist_sql += ' ORDER BY community_name'
 		with connection.cursor() as cur:
 			cur.execute(_plist_sql, _plist_params)
 			property_list = [r[0] for r in cur.fetchall()]
@@ -12448,10 +12650,10 @@ def _build_avg_turn_time_drill_context(request):
 		# Unit count = total rows in the same view (each row = 1 unit)
 		_ucount_sql = (
 			"SELECT COUNT(*) FROM " + _occ_view
-			+ " WHERE property_name IS NOT NULL AND TRIM(property_name::text) <> ''"
+			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
 		)
 		if rls_active and allowed_names_info:
-			_ucount_sql += f" AND property_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+			_ucount_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
 		elif rls_active and not allowed_names_info:
 			_ucount_sql += ' AND 1=0'
 		with connection.cursor() as cur:
@@ -12659,6 +12861,36 @@ def _build_avg_turn_time_drill_context(request):
 		print('Total cost of turn query failed:', _tcot_ex)
 		import traceback; traceback.print_exc()
 
+	# ── Service card JSON (developer tool) ──
+	_att_period = ''
+	if _att_sd_display and _att_ed_display:
+		_att_period = f"{_att_sd_display} – {_att_ed_display}"
+	elif _att_sd_display:
+		_att_period = f"From {_att_sd_display}"
+	elif _att_ed_display:
+		_att_period = f"Through {_att_ed_display}"
+	_att_filter_summary = []
+	for _fk, _fv in active_filters.items():
+		if _fk in ('start_date', 'end_date'):
+			continue
+		if isinstance(_fv, list) and _fv:
+			_att_filter_summary.append({'key': _fk, 'values': _fv})
+		elif _fv:
+			_att_filter_summary.append({'key': _fk, 'values': [str(_fv)]})
+	att_service_card_json = json.dumps({
+		'datasource': AVG_TURN_TIME_DRILL_VIEW,
+		'all_columns': columns,
+		'table_columns': [col['label'] for col in display_columns],
+		'period': _att_period,
+		'active_filters': _att_filter_summary,
+		'rls_active': rls_active,
+		'rls_allowed_numbers': allowed_numbers_info,
+		'rls_allowed_names': allowed_names_info,
+		'total_properties': total_properties,
+		'total_turns': int(summary.get('total_turns') or 0),
+		'filter_clauses_count': len(filter_clauses),
+	})
+
 	return {
 		'table_columns': display_columns,
 		'table_rows': rows,
@@ -12697,6 +12929,7 @@ def _build_avg_turn_time_drill_context(request):
 		'turn_distribution_json': turn_distribution_json,
 		'units_in_turn_json': units_in_turn_json,
 		'total_cost_of_turn_json': total_cost_of_turn_json,
+		'att_service_card_json': att_service_card_json,
 	}
 
 
@@ -12706,6 +12939,7 @@ def avg_turn_time_drillthrough_view(request):
 	context = _build_avg_turn_time_drill_context(request)
 	context = _apply_sso_context(context, request)
 	context['drillthrough_page_title'] = 'Average Turn Time Drill-Through'
+	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -14329,6 +14563,35 @@ def trade_out_drillthrough_view(request):
 		'property_snapshot_json': property_snapshot_json,
 	}
 
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+	context['is_developer'] = _is_dev
+	context['table_gear_card_fn'] = 'openDrillServiceCard' if _is_dev else ''
+	if _is_dev:
+		_filters = context.get('filters') or {}
+		_filter_summary = []
+		for k, v in _filters.items():
+			if k in ('start_date', 'end_date', 'start_date_display', 'end_date_display'):
+				continue
+			vals = [x for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+			if vals:
+				_filter_summary.append({'key': k, 'values': vals})
+		_period = ''
+		if _filters.get('start_date_display') or _filters.get('end_date_display'):
+			_period = f"{_filters.get('start_date_display','')} \u2013 {_filters.get('end_date_display','')}".strip(' \u2013')
+		context['service_card_json'] = json.dumps({
+			'datasource': 'web_ai.trade_out_drill_through',
+			'table_columns': [c['label'] for c in (context.get('table_columns') or [])],
+			'active_filters': _filter_summary,
+			'period': _period,
+			'total_properties': int(context.get('total_properties') or 0),
+			'unit_count': int(context.get('pagination', {}).get('total_count') or 0),
+			'rls_active': context.get('rls_active', False),
+			'rls_allowed_numbers': context.get('allowed_property_numbers') or [],
+			'rls_allowed_names': context.get('allowed_property_names') or [],
+			'livcor_excluded': True,
+		})
+	else:
+		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/trade_out_drillthrough.html', context)
 
@@ -17418,6 +17681,7 @@ def occupancy_eom_drillthrough_view(request):
 		'communities': communities,
 		'regional_vps': regional_vps,
 		'regional_managers': regional_managers,
+		'property_list': communities,
 		'total_properties': len(property_rows),
 		'total_periods': len(sorted_periods),
 		'dashboard_return_url': reverse('dashboard'),
@@ -17425,8 +17689,38 @@ def occupancy_eom_drillthrough_view(request):
 		'allowed_property_numbers': allowed_numbers,
 		'allowed_property_names': allowed_names,
 		'no_property_access': no_property_access,
-		'drillthrough_page_title': 'Occupancy End-of-Month Drill-Through',
+		'drillthrough_page_title': 'Occupancy EOM',
 	}
+
+	# ── Developer service card ──
+	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
+	context['is_developer'] = _is_dev
+	if _is_dev:
+		_filter_summary = []
+		if community:
+			_filter_summary.append({'key': 'community', 'values': [community]})
+		if regional_vp:
+			_filter_summary.append({'key': 'regional_vp', 'values': [regional_vp]})
+		if regional_manager:
+			_filter_summary.append({'key': 'regional_manager', 'values': [regional_manager]})
+		if investor:
+			_filter_summary.append({'key': 'investor', 'values': [investor]})
+		_period = f"{sorted_periods[-1]} \u2013 {sorted_periods[0]}" if sorted_periods else ''
+		context['service_card_json'] = json.dumps({
+			'datasource': 'web_ai.olympus_lease_trend_analysis',
+			'table_columns': sorted_periods[:8],
+			'active_filters': _filter_summary,
+			'period': _period,
+			'period_mode': period_mode,
+			'total_properties': len(property_rows),
+			'unit_count': len(property_rows),
+			'rls_active': rls_active,
+			'rls_allowed_numbers': allowed_numbers,
+			'rls_allowed_names': allowed_names,
+			'livcor_excluded': True,
+		})
+	else:
+		context['service_card_json'] = '{}'
 
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/occupancy_eom_drillthrough.html', context)
@@ -19773,6 +20067,32 @@ def renewal_tracking_drillthrough(request):
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'missing_properties_json': _build_renewal_missing_properties_json(prop_nums if prop_nums else []),
 	}
+	context['table_gear_card_fn'] = 'openDrillServiceCard' if context['is_developer'] else ''
+	if context['is_developer']:
+		_active = context.get('filters') or {}
+		_filter_summary = []
+		for k, v in _active.items():
+			vals = [x for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+			if vals:
+				_filter_summary.append({'key': k, 'values': vals})
+		_period = ''
+		if context.get('expiry_start_display') or context.get('expiry_end_display'):
+			_period = f"{context.get('expiry_start_display','')} \u2013 {context.get('expiry_end_display','')}".strip(' \u2013')
+		context['service_card_json'] = json.dumps({
+			'datasources': [
+				'web_ai.fact_unit_renewel_offer_analysis_snapshot',
+				'web_ai.vw_fact_lease_expiration_renewal',
+				'web_ai.vw_fact_lease',
+			],
+			'table_columns': [c['label'] for c in (context.get('table_columns') or [])],
+			'active_filters': _filter_summary,
+			'period': _period,
+			'total_properties': int(context.get('property_count') or 0),
+			'unit_count': int(context.get('total_property_units') or 0),
+			'livcor_excluded': True,
+		})
+	else:
+		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
 

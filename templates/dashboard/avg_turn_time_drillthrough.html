@@ -3,7 +3,7 @@
 
 {% block drillthrough_title %}AVG Turn Time{% endblock %}
 {% block drill_page_title %}Average Turn Time{% endblock %}
-{% block drill_subtitle %}{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if portfolio_unit_count %}{{ portfolio_unit_count }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if portfolio_unit_count %}{{ portfolio_unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
 {% block extra_drillthrough_styles %}
 body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
@@ -76,6 +76,16 @@ section.charts-grid .chart-card {
 .chart-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
 .chart-card-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; margin: 0 0 3px 0; }
 .chart-card-sub { font-size: 11px; color: #6D6A63; letter-spacing: .05em; }
+
+/* Developer gear button */
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn { opacity:1; }
 
 /* Property snapshot button */
 .att-icon-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -151,6 +161,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Total Turns</span>
     <div class="att-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('total_turns')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="Total number of unit turnovers completed within the selected date range.">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
       </div>
@@ -175,6 +186,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Average Turn Days</span>
     <div class="att-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('avg_turn_days')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The average number of days from move-out to unit readiness. Lower values indicate faster turnovers.">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
@@ -199,6 +211,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>&lt; 7 Days</span>
     <div class="att-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('pct_under_7')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="Percentage of turns completed in 7 days or fewer, indicating fast unit turnaround performance.">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       </div>
@@ -223,6 +236,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Total Expenses</span>
     <div class="att-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('total_expenses')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="Total dollar amount of turn-related expenses (standard, CapEx, and rehab) across all turns in the selected period.">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
       </div>
@@ -247,6 +261,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Avg Turn Cost</span>
     <div class="att-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('avg_turn_cost')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="Average cost per unit turn, calculated as total expenses divided by total turns.">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
       </div>
@@ -280,6 +295,7 @@ section.charts-grid .chart-card {
           <div class="chart-card-title">Turn Volume & Speed</div>
           <div class="chart-card-sub">Monthly turns completed · avg turn days trend</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('vol_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div class="chart-canvas-wrap">
         <canvas id="turnVolumeChart"></canvas>
@@ -291,6 +307,7 @@ section.charts-grid .chart-card {
           <div class="chart-card-title">Cost of Slow Turns</div>
           <div class="chart-card-sub">Avg lost rent per turn by duration — how much each slow turn costs you</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('cost_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div class="chart-canvas-wrap">
         <canvas id="turnDistChart"></canvas>
@@ -310,6 +327,7 @@ section.charts-grid .chart-card {
           <div class="chart-card-title">True Cost of Turn</div>
           <div class="chart-card-sub">Trailing 6 months — what you paid vs what vacancy cost you</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openAttServiceCard('true_cost_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div class="chart-canvas-wrap">
         <canvas id="trueCostChart"></canvas>
@@ -854,4 +872,71 @@ document.addEventListener('DOMContentLoaded', function(){
   renderPropTable();
 })();
 </script>
+
+{% if is_developer %}
+<div id="attServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Avg Turn Time Drill-Through</div>
+        <h3 id="attScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('attServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="attScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var ATT_SC = JSON.parse('{{ att_service_card_json|escapejs }}');
+var ATT_SC_META = {
+  total_turns:     { title: 'Total Turns',          formula: 'COUNT(DISTINCT OneSiteID-Property-Unit) WHERE Previous Lease Move Out IN date range',          notes: 'Counts distinct units with a completed turn (move-out date) within the selected date window. Deduplication is applied per unit.' },
+  avg_turn_days:   { title: 'Average Turn Days',     formula: 'AVG(turn_time_measure) across all deduped turn records',                                       notes: 'Average days from previous lease move-out to make-ready. Lower is better. 7-day target.' },
+  pct_under_7:     { title: '< 7 Days %',            formula: 'COUNT(turn_time_measure < 7) / COUNT(*) * 100',                                                notes: 'Percentage of completed turns that took 7 days or fewer. Target: ≥50% of turns in ≤7 days.' },
+  total_expenses:  { title: 'Total Expenses',        formula: 'SUM(standard_expense + capx_expense + rehab_expense) per unique unit (MAX dedup)',              notes: 'Aggregates standard, CapEx, and rehab turn costs. Uses MAX() per unit to avoid line-item duplication before summing.' },
+  avg_turn_cost:   { title: 'Avg Turn Cost',         formula: 'SUM(total_expenses) / COUNT(total_turns)',                                                      notes: 'Mean cost per turn across the filtered result set.' },
+  vol_chart:       { title: 'Turn Volume & Speed',   formula: 'COUNT(turns) + AVG(turn_time) grouped by month (Previous Lease Move Out)',                      notes: 'Dual-axis chart: bar = total turns per month, line = avg turn days per month. Uses the active date + property filters.' },
+  cost_chart:      { title: 'Cost of Slow Turns',    formula: 'COUNT(turns) and AVG(lost_rent) grouped by turn-time buckets (0–3d, 4–7d, 8–14d, 15–21d, 21+d)', notes: 'Lost rent estimated from avg market rent × turn days / 30. Illustrates how delay in turn completion drives revenue loss.' },
+  true_cost_chart: { title: 'True Cost of Turn',     formula: 'SUM(expenses) + SUM(lost_revenue) grouped by month — trailing 6 months, ignores active date filter', notes: 'Always shows the trailing 6 months regardless of the date filter. Combines actual turn expenses with estimated vacancy cost.' },
+  data_table:      { title: 'Turn Detail Table',     formula: 'SELECT mapped columns FROM web_ai.avg_turn_time_drill_through with active filters',              notes: 'Paginated unit-level turn detail. Column mapping is dynamic. Export bypasses pagination (up to 10,000 rows).' }
+};
+function _attCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _attGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _attRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openAttServiceCard(key) {
+  var meta = ATT_SC_META[key];
+  if (!meta) return;
+  document.getElementById('attScTitle').textContent = meta.title;
+  var sc = ATT_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _attGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _attGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _attGrey('Full portfolio access');
+  var colHtml = (sc.all_columns||[]).length ? '<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _attCode(c);}).join(' '))+'</div>' : _attGrey('Not available');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _attCode(c,'#F3F4F6');}).join(' ')) : _attGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.total_turns||0).toLocaleString()+'</strong> turns';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _attRow('Period', period, false, true);
+  html += _attRow('Active Filters', filterHtml, false, true);
+  html += _attRow('Datasource', _attCode(sc.datasource||'web_ai.avg_turn_time_drill_through'));
+  html += _attRow('All MV Columns', colHtml);
+  html += _attRow('Table Columns', tableColHtml);
+  html += _attRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _attRow('SQL Filters', clauseNote);
+  html += _attRow('Coverage', coverage);
+  html += _attRow('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _attRow('RLS', rlsHtml);
+  html += _attRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('attScBody').innerHTML = html;
+  document.getElementById('attServiceCardModal').style.display = 'flex';
+}
+document.getElementById('attServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}

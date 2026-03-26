@@ -3,6 +3,7 @@
 
 {% block drillthrough_title %}Move-Out Analysis{% endblock %}
 {% block drill_page_title %}Move-Out Reasons Analysis{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if filters.start_date %}{{ filters.start_date }}{% if filters.end_date %} – {{ filters.end_date }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if metrics.community_count %}{% if metrics.community_count == 1 and filters.community %}{{ filters.community }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ metrics.community_count }} Propert{{ metrics.community_count|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if pagination.total_count %}{{ pagination.total_count|intcomma }} Records{% else %}--{% endif %}</span>{% endblock %}
 
 {% block extra_drillthrough_styles %}
 body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
@@ -19,6 +20,16 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 .metric-card .mc-icon { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--mc-accent, #273B56) 12%, #fff); display: flex; align-items: center; justify-content: center; color: var(--mc-accent, #273B56); flex-shrink: 0; }
 .metric-card strong { font-size: 28px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1; }
 .metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+
+/* Developer gear button */
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.mo-chart-card:hover .kpi-gear-btn { opacity:1; }
 
 /* Charts layout */
 .mo-charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -85,8 +96,11 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 <article class="metric-card" style="--mc-accent:#273B56">
   <div class="mc-top">
     <span class="mc-label">Total Move-Outs</span>
-    <div class="mc-icon">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('total_move_outs')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      <div class="mc-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </div>
     </div>
   </div>
   <strong>{{ total|default:0|intcomma }}</strong>
@@ -96,8 +110,11 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 <article class="metric-card" style="--mc-accent:#2E86C1">
   <div class="mc-top">
     <span class="mc-label">Categories</span>
-    <div class="mc-icon">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('categories')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      <div class="mc-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      </div>
     </div>
   </div>
   <strong>{{ metrics.category_breakdown|length|default:0 }}</strong>
@@ -107,8 +124,11 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 <article class="metric-card" style="--mc-accent:{% if top %}#6D28D9{% else %}#94A3B8{% endif %}">
   <div class="mc-top">
     <span class="mc-label">Top Category</span>
-    <div class="mc-icon">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('top_category')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      <div class="mc-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+      </div>
     </div>
   </div>
   <strong style="font-size:18px !important;">{{ top.name|default:"—"|truncatechars:22 }}</strong>
@@ -118,8 +138,11 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 <article class="metric-card" style="--mc-accent:#22915A">
   <div class="mc-top">
     <span class="mc-label">Avg / Community</span>
-    <div class="mc-icon">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('avg_community')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      <div class="mc-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      </div>
     </div>
   </div>
   <strong>{{ metrics.avg_per_community|default:"—" }}</strong>
@@ -140,6 +163,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
           <div class="mo-chart-title">Move-Out Categories</div>
           <div class="mo-chart-sub">Count by category · {{ metrics.date_range }}</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('category_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div class="mo-canvas-wrap" id="moCategoryBarWrap" style="height:260px;max-height:380px;">
         <canvas id="moCategoryBar" style="cursor:pointer;"></canvas>
@@ -152,6 +176,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
           <div class="mo-chart-title" id="commChartTitle">Top Communities</div>
           <div class="mo-chart-sub" id="commChartSub">Move-out count by property · {{ metrics.date_range }}</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('community_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div class="mo-canvas-wrap" id="moCommunityBarWrap" style="height:260px;max-height:380px;">
         <canvas id="moCommunityBar"></canvas>
@@ -219,6 +244,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
           <div class="mo-chart-title" id="mapTitle">Move-Out Geography</div>
           <div class="mo-chart-sub" id="mapSub">{{ metrics.total_move_outs|default:0|intcomma }} total move-outs by state · {{ metrics.date_range }}</div>
         </div>
+        {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openMoServiceCard('geo_map')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       </div>
       <div id="usMapWrap" style="flex:1;padding:4px 8px 0;position:relative;min-height:300px;"></div>
       <div id="mapLegend" style="padding:6px 20px 10px;"></div>
@@ -642,4 +668,70 @@ function toggleCategory(id, rowEl) {
   }
 }
 </script>
+{% include "dashboard/partials/_property_list_modal.html" %}
+
+{% if is_developer %}
+<div id="moServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Move-Out Reasons Drill-Through</div>
+        <h3 id="moScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('moServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="moScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var MO_SC = JSON.parse('{{ mo_service_card_json|escapejs }}');
+var MO_SC_META = {
+  total_move_outs:  { title: 'Total Move-Outs',        formula: 'COUNT(*) WHERE "Move-Out Date" IS NOT NULL AND date filters apply',                             notes: 'Counts all rows in the MV with a non-null Move-Out Date within the selected date range. LivCor is not excluded from this view.' },
+  categories:       { title: 'Categories',              formula: 'COUNT(DISTINCT "Move-Out Category")',                                                            notes: 'Number of distinct Move-Out Category values in the filtered result set.' },
+  top_category:     { title: 'Top Category',            formula: 'Move-Out Category with MAX(COUNT(*)) in filtered result',                                        notes: 'The category with the highest move-out count. Ties are broken by the first result from the ORDER BY COUNT DESC query.' },
+  avg_community:    { title: 'Avg / Community',         formula: 'total_move_outs / COUNT(DISTINCT community_name)',                                               notes: 'Average number of move-outs per community in the filtered result set.' },
+  category_chart:   { title: 'Move-Out Categories',     formula: 'COUNT(*) GROUP BY "Move-Out Category" ORDER BY cnt DESC',                                       notes: 'Horizontal bar chart. Click a bar to filter the Top Communities chart to that category. Linked to the expandable reason breakdown table.' },
+  community_chart:  { title: 'Top Communities',         formula: 'COUNT(*) GROUP BY community_name ORDER BY cnt DESC LIMIT 15',                                   notes: 'Shows top 15 communities by move-out count. Updates dynamically when a category is selected from the Categories chart or reason table.' },
+  geo_map:          { title: 'Move-Out Geography',      formula: 'COUNT(*) GROUP BY community_name — joined to _PROPERTY_STATE_MAP for state assignment',         notes: 'Choropleth map using D3 + us-atlas. State assignment is derived from the internal _PROPERTY_STATE_MAP lookup. Missing mappings will not appear.' },
+  data_table:       { title: 'Move-Out Detail Table',   formula: 'SELECT community_name, VP, manager, unit, rent, dates, category, reason FROM MV with filters', notes: 'Paginated at 100 rows. Ordered by Move-Out Date DESC. Export uses move_out_reasons_drillthrough_export.' }
+};
+function _moCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _moGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _moRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openMoServiceCard(key) {
+  var meta = MO_SC_META[key];
+  if (!meta) return;
+  document.getElementById('moScTitle').textContent = meta.title;
+  var sc = MO_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _moGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _moGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _moGrey('Full portfolio access');
+  var colHtml = (sc.all_columns||[]).length ? '<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _moCode(c);}).join(' '))+'</div>' : _moGrey('Not available');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _moCode(c,'#F3F4F6');}).join(' ')) : _moGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.total_move_outs||0).toLocaleString()+'</strong> move-outs';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _moRow('Period', period, false, true);
+  html += _moRow('Active Filters', filterHtml, false, true);
+  html += _moRow('Datasource', _moCode(sc.datasource||'web_ai.move_out_reasons_drill_through'));
+  html += _moRow('All MV Columns', colHtml);
+  html += _moRow('Table Columns', tableColHtml);
+  html += _moRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _moRow('SQL Filters', clauseNote);
+  html += _moRow('Coverage', coverage);
+  html += _moRow('RLS', rlsHtml);
+  html += _moRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('moScBody').innerHTML = html;
+  document.getElementById('moServiceCardModal').style.display = 'flex';
+}
+document.getElementById('moServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}

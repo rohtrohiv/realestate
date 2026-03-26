@@ -2,7 +2,7 @@
 {% load humanize %}
 {% block drillthrough_title %}Delinquency Tracker{% endblock %}
 {% block drill_page_title %}Delinquency Tracker &nbsp;<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF2F2;color:#D44040;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;vertical-align:middle;">&#9650; {{ delinquency_group_count|intcomma }} Residents</span>{% endblock %}
-{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
 {% block metrics_section %}
 {% if filters.property_name %}
@@ -27,6 +27,7 @@ document.getElementById('clearPropFilter').addEventListener('click', function(e)
   <div class="kpi-card-top">
     <span>Delinquent Residents</span>
     <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('total_delinquent')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_delinquent')" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
@@ -59,8 +60,11 @@ document.getElementById('clearPropFilter').addEventListener('click', function(e)
 <article class="metric-card" style="border-top-color:#D44040;">
   <div class="kpi-card-top">
     <span>Outstanding Balance</span>
-    <div class="kpi-icon-plain" data-tip="Total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('outstanding_balance')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+      </div>
     </div>
   </div>
   <strong>${{ metrics.total_delinquent|default_if_none:0|floatformat:2|intcomma }}</strong>
@@ -78,8 +82,11 @@ document.getElementById('clearPropFilter').addEventListener('click', function(e)
 <article class="metric-card" style="border-top-color:{% if metrics.avg_dpd_estimate > 60 %}#D44040{% elif metrics.avg_dpd_estimate > 30 %}#D47820{% else %}#22915A{% endif %};">
   <div class="kpi-card-top">
     <span>Avg Days Past Due</span>
-    <div class="kpi-icon-plain" data-tip="Weighted average days past due estimated from aging bucket distribution. 0-30d=15d, 30-60d=45d, 60-90d=75d, 90+=120d weighted by dollar amount.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('avg_dpd')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Weighted average days past due estimated from aging bucket distribution. 0-30d=15d, 30-60d=45d, 60-90d=75d, 90+=120d weighted by dollar amount.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
     </div>
   </div>
   <strong>{{ metrics.avg_dpd_estimate|default_if_none:0 }}d</strong>
@@ -90,8 +97,11 @@ document.getElementById('clearPropFilter').addEventListener('click', function(e)
 <article class="metric-card" style="border-top-color:{{ metrics.collection_risk_color }};">
   <div class="kpi-card-top">
     <span>Collection Risk</span>
-    <div class="kpi-icon-plain" data-tip="Percentage of total delinquent balance aged 60+ days. Higher percentage means a larger share of debt is harder to collect. High ≥ 40%, Medium ≥ 20%, Low < 20%.">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('collection_risk')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Percentage of total delinquent balance aged 60+ days. Higher percentage means a larger share of debt is harder to collect. High ≥ 40%, Medium ≥ 20%, Low < 20%.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
     </div>
   </div>
   <strong style="color:{{ metrics.collection_risk_color }};">{{ metrics.collection_risk_pct|floatformat:1 }}%</strong>
@@ -595,31 +605,51 @@ section.charts-grid .chart-card {
 .prop-detail-table .prop-name { font-weight:600; }
 .prop-detail-table .sort-arrow { font-size:9px; margin-left:3px; color:#94a3b8; }
 .prop-detail-table .sort-arrow.active { color:#273B56; }
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.del-insight-card:hover .kpi-gear-btn,
+.prop-detail-card:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 {% endblock %}
 {% block charts_section %}
 <!-- ── 3-Chart Insight Row ── -->
 <div class="del-insight-row">
   <!-- Chart 1: Delinquency Trend -->
   <div class="del-insight-card">
-    <div class="del-insight-card-hdr">
-      <div class="del-insight-card-title">Delinquency Trend</div>
-      <div class="del-insight-card-sub">6-month · total balance</div>
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Delinquency Trend</div>
+        <div class="del-insight-card-sub">6-month · total balance</div>
+      </div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('del_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
     </div>
     <canvas id="delTrendBarChart" height="180"></canvas>
   </div>
   <!-- Chart 2: Aging Breakdown -->
   <div class="del-insight-card">
-    <div class="del-insight-card-hdr">
-      <div class="del-insight-card-title">Aged Receivables</div>
-      <div class="del-insight-card-sub">Balance by aging bucket</div>
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Aged Receivables</div>
+        <div class="del-insight-card-sub">Balance by aging bucket</div>
+      </div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('aging_breakdown')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
     </div>
     <canvas id="delAgingBarChart" height="180"></canvas>
   </div>
   <!-- Chart 3: Top 5 Properties by Balance -->
   <div class="del-insight-card">
-    <div class="del-insight-card-hdr">
-      <div class="del-insight-card-title">Highest Balance</div>
-      <div class="del-insight-card-sub">Top 5 properties by delinquent balance</div>
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Highest Balance</div>
+        <div class="del-insight-card-sub">Top 5 properties by delinquent balance</div>
+      </div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('highest_balance')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
     </div>
     <canvas id="delTop5Chart" height="180"></canvas>
   </div>
@@ -629,7 +659,7 @@ section.charts-grid .chart-card {
 <div class="prop-detail-card">
   <div class="prop-detail-hdr">
     <div>
-      <div class="prop-detail-title">Property Detail</div>
+      <div class="prop-detail-title" style="display:flex;align-items:center;gap:4px;">Property Detail{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
       <div class="prop-detail-sub">Click any row to view unit-level breakdown</div>
     </div>
     <div class="prop-risk-pills" id="propRiskPills">
@@ -1665,4 +1695,68 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 })();
 </script>
+
+{% if is_developer %}
+<div id="delServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Delinquency Drill-Through</div>
+        <h3 id="delScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('delServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="delScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var DEL_SC = JSON.parse('{{ del_service_card_json|escapejs }}');
+var DEL_SC_META = {
+  total_delinquent:   { title: 'Delinquent Residents',       formula: 'COUNT(DISTINCT resident_id) WHERE balance > 0',                                              notes: 'Unique residents with a delinquent balance for the selected snapshot date and property filters.' },
+  outstanding_balance:{ title: 'Outstanding Balance',        formula: 'SUM(total_delinquent_balance)',                                                              notes: 'Total dollar value of all delinquent balances. Includes all aging buckets: 0–30, 30–60, 60–90, 90+ days.' },
+  avg_dpd:            { title: 'Avg Days Past Due',          formula: 'WEIGHTED_AVG(dpd_midpoint, bucket_balance) — 0-30=15d, 30-60=45d, 60-90=75d, 90+=120d',    notes: 'Estimated from aging bucket distribution weighted by dollar amount. Not exact — derived from bucket midpoints.' },
+  collection_risk:    { title: 'Collection Risk',            formula: '(d60_90 + d90_plus) / total_balance * 100',                                                  notes: 'Share of balance aged 60+ days. High ≥40%, Medium ≥20%, Low <20%. Higher = harder to collect.' },
+  del_trend:          { title: 'Delinquency Trend',          formula: 'SUM(balance) GROUP BY snapshot_month ORDER BY month DESC LIMIT 6',                          notes: '6-month rolling total delinquent balance trend using the most recent snapshot per month.' },
+  aging_breakdown:    { title: 'Aged Receivables',           formula: 'SUM(d0_30), SUM(d30_60), SUM(d60_90), SUM(d90_plus)',                                       notes: 'Current snapshot balance broken into aging buckets. Larger 60+ share = higher collection risk.' },
+  highest_balance:    { title: 'Highest Balance Properties', formula: 'TOP 5 properties by SUM(total_delinquent_balance)',                                         notes: 'Top 5 properties by delinquent balance, color-coded by risk tier.' },
+  property_detail:    { title: 'Property Detail',            formula: 'Per-property: residents, balance, % of total, avg/resident, est. avg DPD, risk',            notes: 'Risk: High = balance >$50k OR avg DPD >60d. Watch = balance >$20k OR avg DPD >30d.' },
+};
+function _delCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _delGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _delRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openDelServiceCard(key) {
+  var meta = DEL_SC_META[key];
+  if (!meta) return;
+  document.getElementById('delScTitle').textContent = meta.title;
+  var sc = DEL_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _delGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _delGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _delGrey('Full portfolio access');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _delCode(c,'#F3F4F6');}).join(' ')) : _delGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _delRow('Period', period, false, true);
+  html += _delRow('Active Filters', filterHtml, false, true);
+  html += _delRow('Datasource', _delCode(sc.datasource||'web_ai.delinquency_drill_through'));
+  html += _delRow('Table Columns', tableColHtml);
+  html += _delRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _delRow('SQL Filters', clauseNote);
+  html += _delRow('Coverage', coverage);
+  html += _delRow('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _delRow('RLS', rlsHtml);
+  html += _delRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('delScBody').innerHTML = html;
+  document.getElementById('delServiceCardModal').style.display = 'flex';
+}
+document.getElementById('delServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}

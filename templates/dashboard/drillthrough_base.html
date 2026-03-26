@@ -5,7 +5,8 @@
 <style>
 /* ── Root ── */
 .drill-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; }
-.drill-page  { display:flex; flex-direction:column; gap:0px; padding-bottom:48px; padding-top:8px; }
+.drill-page  { display:flex; flex-direction:column; gap:0px; padding-bottom:48px; padding-top:64px; }
+.container   { padding: 0 24px 48px !important; }
 
 /* ── Floating Filter Toggle ── */
 .filter-toggle-floating {
@@ -174,7 +175,6 @@
     background: #fff; border-bottom: 1px solid var(--bdr);
     padding: 10px 16px; margin-bottom: 24px; width: 100%;
     display: flex; align-items: center; justify-content: space-between;
-    margin-top: -30px;
 }
 .drill-header-left { }
 .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
@@ -532,7 +532,7 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
     <!-- Page Header (matches dashboard layout) -->
     <div class="drill-header">
       <div class="drill-header-left">
-        <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>Details</div>
+        <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>{{ drillthrough_page_title|default:"Details" }}</div>
         <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
         {% block drill_subtitle_row %}{% endblock %}
       </div>

@@ -1,7 +1,8 @@
 {% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
 {% block drillthrough_title %}Trade Out Analysis{% endblock %}
 {% block drill_page_title %}Trade Out Analysis{% endblock %}
-{% block drill_subtitle %}{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if pagination.total_count %}{{ pagination.total_count }} Records{% else %}--{% endif %}{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if filters.start_date_display %}{{ filters.start_date_display }}{% if filters.end_date_display %} – {{ filters.end_date_display }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if pagination.total_count %}{{ pagination.total_count|intcomma }} Records{% else %}--{% endif %}</span>{% endblock %}
 
 {% block extra_head %}
 {{ block.super }}
@@ -42,6 +43,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total new leases signed in the selected period."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('new_leases')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_leases')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>{{ metrics.new_leases|floatformat:0|default:'0' }}</strong>
@@ -53,6 +55,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Net applications ÷ total visits. Shows how effectively visits convert to signed leases."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('leasing_conversion')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('leasing_conversion')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>{{ metrics.leasing_conversion|floatformat:2|default:'0' }}%</strong>
@@ -64,6 +67,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between new lease rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('new_avg_dollar')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_avg_trade_out')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>${{ metrics.new_lease_trade_out_avg_dollar|floatformat:0|default:'0' }} · {{ metrics.new_lease_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
@@ -75,6 +79,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total concession dollars granted on new leases. Sub-label shows the average per lease."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('new_total_conc')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_total_concessions')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>${{ metrics.new_total_concession|default:'0' }}</strong>
@@ -89,6 +94,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total lease renewals executed in the selected period."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('renewals')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('total_renewals')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>{{ metrics.renewals|floatformat:0|default:'0' }}</strong>
@@ -100,6 +106,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Percentage of expiring leases that were renewed."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('renewal_pct')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_conversion')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>{{ metrics.renewal_percentage|floatformat:2|default:'0' }}%</strong>
@@ -111,6 +118,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between renewal rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('renewal_avg_dollar')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_avg_trade_out')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>${{ metrics.renewal_trade_out_avg_dollar|floatformat:0|default:'0' }} · {{ metrics.renewal_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
@@ -122,6 +130,7 @@
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total concession dollars on renewals. Sub-label shows the average per lease."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('renewal_total_conc')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_total_concessions')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
   <strong>${{ metrics.renewal_total_concession|default:'0' }}</strong>
@@ -198,7 +207,7 @@ document.addEventListener('DOMContentLoaded', function() {
 {% if trade_out_chart_has_data and not no_property_access %}
 <section class="charts-grid" style="grid-template-columns:1fr 1fr;">
   <article class="chart-card">
-    <h3>Trade-Out $ Trend</h3>
+    <h3>Trade-Out $ Trend {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('trade_out_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</h3>
     <p style="font-size:11px;color:#6D6A63;margin:-8px 0 8px;">Gap between lines = concession impact</p>
     <div class="chart-container">
       <canvas id="tradeOutChart"></canvas>
@@ -206,7 +215,7 @@ document.addEventListener('DOMContentLoaded', function() {
   </article>
   {% if concession_chart_has_data %}
   <article class="chart-card">
-    <h3>Concession Trend</h3>
+    <h3>Concession Trend {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('concession_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</h3>
     <p style="font-size:12px;color:#6D6A63;margin:-4px 0 8px;">Avg concession per lease by month</p>
     <div class="chart-container">
       <canvas id="concessionChart"></canvas>
@@ -221,7 +230,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
     <div>
-      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
       <div style="font-size:12px;color:#94a3b8;">Trade-out performance by property</div>
     </div>
     <div id="toPropRiskPills" style="display:flex;gap:8px;"></div>
@@ -292,6 +301,17 @@ document.addEventListener('DOMContentLoaded', function() {
 {% block extra_filters %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn,
+.table-card:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 /* Section group label — match Property Dashboard kpi-section-label */
 .metric-group-label {
   font-size: 15px !important; font-weight: 700 !important;
@@ -722,4 +742,64 @@ document.addEventListener('DOMContentLoaded', function(){
   render();
 })();
 </script>
+{% if is_developer %}
+<div id="drillServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Trade-Out Analysis</div>
+        <h3 id="drillScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('drillServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="drillScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var DRILL_SC = JSON.parse('{{ service_card_json|escapejs }}');
+var DRILL_SC_PAGE_META = {
+  new_leases:              {title:'Total New Leases',formula:'COUNT(leases) WHERE Renewal/New Lease = New',notes:'New leases signed in the selected period. Excludes LivCor. Filtered by community, investor, regional filters.'},
+  leasing_conversion:      {title:'Leasing Conversion',formula:'SUM(new_leases) / SUM(applications) * 100',notes:'Percentage of applications that converted to signed new leases.'},
+  new_avg_trade_out:       {title:'Avg Trade-Out (New)',formula:'AVG(current_rent - prior_rent) and AVG((current_rent - prior_rent) / prior_rent * 100)',notes:'Average dollar and percentage change between new lease rent and prior lease rent on the same unit.'},
+  new_total_concessions:   {title:'Total Concessions (New)',formula:'SUM(concession_amount) WHERE Renewal/New Lease = New',notes:'Total concession dollars granted on new leases in the period.'},
+  total_renewals:          {title:'Total Renewals',formula:'COUNT(leases) WHERE Renewal/New Lease = Renewal',notes:'Renewal leases executed in the selected period.'},
+  renewal_conversion:      {title:'Renewal Conversion',formula:'SUM(renewals) / SUM(expiring_leases) * 100',notes:'Percentage of expiring leases that were renewed.'},
+  renewal_avg_trade_out:   {title:'Avg Trade-Out (Renewal)',formula:'AVG(renewal_rent - prior_rent) and AVG((renewal_rent - prior_rent) / prior_rent * 100)',notes:'Average dollar and percentage change between renewal rent and prior lease rent.'},
+  renewal_total_concessions:{title:'Total Concessions (Renewal)',formula:'SUM(concession_amount) WHERE Renewal/New Lease = Renewal',notes:'Total concession dollars granted on renewals in the period.'},
+  trade_out_trend:         {title:'Trade-Out $ Trend Chart',formula:'AVG(current_rent - prior_rent) per period GROUP BY date',notes:'Trend of average trade-out dollar amount over time. Gap between lines shows concession impact on net effective rent.'},
+  concession_trend:        {title:'Concession Trend Chart',formula:'AVG(concession_amount) and SUM(concession_amount) per property per period',notes:'Top 10 properties by concession amount. Shows actual vs budget concession spend.'},
+  property_detail:         {title:'Property Detail Table',formula:'Aggregation per property: new leases, renewals, avg trade-out dollar, concessions, risk tier',notes:'Calculated from web_ai.trade_out_drill_through grouped by community_name. Risk = High if avg new T/O < -$300, Watch if -$300 to $0, On Track if positive. Sorted by New T/O $ ascending.'},
+  data_table:              {title:'Trade-Out Detail Table',formula:'Raw lease rows from web_ai.trade_out_drill_through with all filters applied',notes:'Unit-level trade-out data. Each row = one lease event. Export bypasses pagination.'},
+};
+function _code(t,bg){return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">'+t+'</code>';}
+function _grey(t){return '<span style="color:#9CA3AF;">'+t+'</span>';}
+function _row(l,v,last,blue){var b=blue?'#F0F9FF':'transparent';var bd=last?'':(blue?'1px solid #DBEAFE':'1px solid #F1F5F9');return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+l+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+v+'</td></tr>';}
+function openDrillServiceCard(key){
+  var meta=DRILL_SC_PAGE_META[key];if(!meta)return;
+  document.getElementById('drillScTitle').textContent=meta.title;
+  var sc=DRILL_SC;
+  var period=sc.period?'<strong>'+sc.period+'</strong>':_grey('All periods');
+  var filterRows=sc.active_filters||[];
+  var filterHtml=filterRows.length?filterRows.map(function(f){return '<strong>'+f.key+'</strong>: '+f.values.join(', ');}).join(' &nbsp;&middot;&nbsp; '):_grey('None (showing all)');
+  var rlsCount=(sc.rls_allowed_numbers||[]).length||(sc.rls_allowed_names||[]).length;
+  var rlsHtml=sc.rls_active?'<strong style="color:#D97706;">Active</strong> &mdash; '+rlsCount+' propert'+(rlsCount===1?'y':'ies'):_grey('Full portfolio access');
+  var tableColHtml=(sc.table_columns||[]).length?sc.table_columns.map(function(c){return _code(c,'#F3F4F6');}).join(' '):_grey('Not available');
+  var coverage='<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> records';
+  var html='<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html+=_row('Period',period,false,true);
+  html+=_row('Active Filters',filterHtml,false,true);
+  html+=_row('Datasource',_code(sc.datasource||'web_ai.trade_out_drill_through'));
+  html+=_row('Table Columns',tableColHtml);
+  html+=_row('Formula','<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html+=_row('Coverage',coverage);
+  html+=_row('Exclusions','<strong style="color:#D44040;">LivCor</strong> excluded (equity_partner ILIKE &apos;%livcor%&apos;)');
+  html+=_row('RLS',rlsHtml);
+  html+=_row('Notes',meta.notes,true);
+  html+='</table>';
+  document.getElementById('drillScBody').innerHTML=html;
+  document.getElementById('drillServiceCardModal').style.display='flex';
+}
+document.getElementById('drillServiceCardModal').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
+</script>
+{% endif %}
 {% endblock %}

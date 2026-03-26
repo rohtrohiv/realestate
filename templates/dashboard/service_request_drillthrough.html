@@ -2,11 +2,21 @@
 {% load humanize %}
 {% block drillthrough_title %}Service Requests{% endblock %}
 {% block drill_page_title %}Service Requests{% endblock %}
-{% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
 {% block extra_drillthrough_styles %}
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 /* Metric cards — top-border accent matching Portfolio Overview */
 .metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
 .metric-card { border-left: none !important; border-top: 3px solid #273B56; }
@@ -198,7 +208,8 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Total # of Requests</span>
     <div class="sr-icon-col">
-      <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('total_requests')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+    <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
       </div>
       <button class="sr-prop-btn" onclick="openSrSnapshot('total_requests')" title="View by property">
@@ -221,6 +232,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Completed %</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('completed_pct')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The percentage of service requests that have been completed with a recorded completion date, indicating the overall resolution rate.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
       </div>
@@ -244,6 +256,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Avg Time Spent (Days)</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('avg_time')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The average number of days taken to resolve service requests, from creation to completion. Lower values indicate faster resolution times.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
@@ -267,6 +280,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>% Completed Mobile</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('mobile_pct')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The percentage of service requests completed via the Facilities Plus mobile app, reflecting the team's adoption of mobile-first maintenance workflows.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/><line x1="7" y1="5" x2="17" y2="5"/><line x1="7" y1="17" x2="17" y2="17"/></svg>
       </div>
@@ -290,6 +304,7 @@ section.charts-grid .chart-card {
   <div class="kpi-card-top">
     <span>Open Backlog</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('open_backlog')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="Service requests that have not been completed yet. Aging breakdown shows how long open requests have been waiting.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
       </div>
@@ -344,9 +359,12 @@ section.charts-grid .chart-card {
   <section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
     <article class="chart-card">
       <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Top Request Types</div>
-          <div class="chart-card-sub">By category</div>
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Top Request Types</div>
+            <div class="chart-card-sub">By category</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('top_request_types')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -355,9 +373,12 @@ section.charts-grid .chart-card {
     </article>
     <article class="chart-card">
       <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Move-In Requests (≤5 Days)</div>
-          <div class="chart-card-sub">Move-in related service requests</div>
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Move-In Requests (≤5 Days)</div>
+            <div class="chart-card-sub">Move-in related service requests</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('move_in_requests')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -366,9 +387,12 @@ section.charts-grid .chart-card {
     </article>
     <article class="chart-card">
       <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Highest Volume</div>
-          <div class="chart-card-sub">Top 5 properties by request count</div>
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Highest Volume</div>
+            <div class="chart-card-sub">Top 5 properties by request count</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('highest_volume')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -432,7 +456,7 @@ section.charts-grid .chart-card {
 <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
     <div>
-      <div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;display:flex;align-items:center;gap:4px;">Property Detail{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
       <div style="font-size:12px;color:#94a3b8;">Click any row to view by property</div>
     </div>
     <div id="srPropRiskPills" style="display:flex;gap:8px;"></div>
@@ -883,4 +907,71 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 })();
 </script>
+
+{% if is_developer %}
+<div id="srServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Service Requests Drill-Through</div>
+        <h3 id="srScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('srServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="srScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var SR_SC = JSON.parse('{{ sr_service_card_json|escapejs }}');
+var SR_SC_META = {
+  total_requests:    { title: 'Total # of Requests',          formula: 'COUNT(DISTINCT service_request_id)',                                                        notes: 'Total service requests submitted in the selected period across all filtered properties.' },
+  completed_pct:     { title: 'Completed %',                  formula: 'COUNT(completed_date IS NOT NULL) / COUNT(*) * 100',                                        notes: 'Percentage of requests with a recorded completion date. Healthy ≥80%, Watch 60–80%, Alert <60%.' },
+  avg_time:          { title: 'Avg Time Spent (Days)',        formula: 'AVG(completed_date - created_date) WHERE completed_date IS NOT NULL',                        notes: 'Average days from creation to completion. Target ≤3 days. Healthy ≤2d, Watch 2–5d, Alert >5d.' },
+  mobile_pct:        { title: '% Completed Mobile',           formula: "COUNT(completion_system ILIKE '%Facilities Plus%') / COUNT(completed) * 100",               notes: 'Percentage of completions recorded via Facilities Plus mobile app. Reflects mobile workflow adoption.' },
+  open_backlog:      { title: 'Open Backlog',                 formula: 'COUNT(*) WHERE completed_date IS NULL',                                                      notes: 'Currently open (unresolved) requests. Aging breakdown shows distribution by days open.' },
+  top_request_types: { title: 'Top Request Types',            formula: 'COUNT(*) GROUP BY category ORDER BY count DESC',                                            notes: 'Distribution of service requests by category. Click a bar to drill into that category.' },
+  move_in_requests:  { title: 'Move-In Requests (≤5 Days)',  formula: 'COUNT(*) WHERE created_date - move_in_date BETWEEN 0 AND 5',                                 notes: 'Requests filed within 5 days of move-in. High counts may indicate unit preparation quality gaps.' },
+  highest_volume:    { title: 'Highest Volume Properties',    formula: 'TOP 5 properties by COUNT(*)',                                                               notes: 'Top 5 properties by total request volume, color-coded by risk (red=high, orange=watch, green=ok).' },
+  property_detail:   { title: 'Property Detail',              formula: 'Per-property breakdown of all KPI metrics',                                                  notes: 'Property-level table: requests, completion %, avg days, mobile %, risk. Risk: red = completed <60% OR avg >7d.' },
+};
+function _srCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _srGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _srRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openSrServiceCard(key) {
+  var meta = SR_SC_META[key];
+  if (!meta) return;
+  document.getElementById('srScTitle').textContent = meta.title;
+  var sc = SR_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _srGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _srGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _srGrey('Full portfolio access');
+  var colHtml = (sc.all_columns||[]).length ? '<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _srCode(c);}).join(' '))+'</div>' : _srGrey('Not available');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _srCode(c,'#F3F4F6');}).join(' ')) : _srGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _srRow('Period', period, false, true);
+  html += _srRow('Active Filters', filterHtml, false, true);
+  html += _srRow('Datasource', _srCode(sc.datasource||'web_ai.service_request_drill_through'));
+  html += _srRow('All MV Columns', colHtml);
+  html += _srRow('Table Columns', tableColHtml);
+  html += _srRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _srRow('SQL Filters', clauseNote);
+  html += _srRow('Coverage', coverage);
+  html += _srRow('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _srRow('RLS', rlsHtml);
+  html += _srRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('srScBody').innerHTML = html;
+  document.getElementById('srServiceCardModal').style.display = 'flex';
+}
+document.getElementById('srServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}

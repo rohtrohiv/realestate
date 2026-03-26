@@ -1,10 +1,23 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
 
-{% block drillthrough_title %}{{ drillthrough_page_title|default:"Drill-Through" }}{% endblock %}
+{% block drillthrough_title %}Occupancy EOM{% endblock %}
+{% block drill_page_title %}Occupancy EOM{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{{ period_mode|title }} View&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}{% if total_properties == 1 and selected_community %}{{ selected_community }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{{ total_periods }} Period{{ total_periods|pluralize }}</span>{% endblock %}
 
 {% block extra_drillthrough_styles %}
 <style>
+{% if is_developer %}
+.kpi-gear-btn {
+  display:inline-flex; align-items:center; vertical-align:middle;
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0; transition:opacity .2s,color .2s; z-index:10;
+  border-radius:4px; line-height:0;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1 !important; }
+.metric-card:hover .kpi-gear-btn,
+.occupancy-executive-card:hover .kpi-gear-btn { opacity:0.7; }
+{% endif %}
 /* Executive wrapper ensures the table aligns with dashboard cards */
 .occupancy-executive-card {
   width: 100%;
@@ -232,18 +245,18 @@
 {% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
-  <span>Total Properties</span>
+<article class="metric-card" id="eom-kpi-total-properties">
+  <div><span>Total Properties</span></div>
   <strong>{{ total_properties|intcomma|default:'0' }}</strong>
   <small>Properties analyzed</small>
 </article>
-<article class="metric-card">
-  <span>Total Periods</span>
+<article class="metric-card" id="eom-kpi-total-periods">
+  <div><span>Total Periods</span></div>
   <strong>{{ total_periods|default:'0' }}</strong>
   <small>Time periods</small>
 </article>
-<article class="metric-card">
-  <span>Period Mode</span>
+<article class="metric-card" id="eom-kpi-period-mode">
+  <div><span>Period Mode</span></div>
   <strong>{{ period_mode|title }}</strong>
   <small>Aggregation level</small>
 </article>
@@ -365,6 +378,100 @@
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
+{% if is_developer %}
+<div id="drillServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Occupancy EOM</div>
+        <h3 id="drillScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('drillServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="drillScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var DRILL_SC = JSON.parse('{{ service_card_json|escapejs }}');
+var DRILL_SC_PAGE_META = {
+  kpi_total_properties: {title:'Total Properties',formula:'COUNT(DISTINCT property_name) filtered by RLS + Livcor exclusion',notes:'Number of unique properties with occupancy snapshot data in the selected period. Livcor properties are always excluded.'},
+  kpi_total_periods:    {title:'Total Periods',formula:'COUNT(DISTINCT period_key) based on selected period_mode (monthly/quarterly/yearly)',notes:'Number of distinct time periods shown as columns in the pivot table.'},
+  kpi_period_mode:      {title:'Period Mode',formula:'User-selected aggregation: monthly = MMM-YYYY, quarterly = Qn-YYYY, yearly = YYYY',notes:'Controls how snapshot dates are bucketed into pivot columns. Multiple snapshots within a period are averaged.'},
+  pivot_table:          {title:'Occupancy Period Matrix',formula:'AVG(percentage_occupacy) per property per period — newest periods first',notes:'Each cell = average end-of-month occupancy % for that property in that period. Green ≥95%, Yellow 85–94%, Red <85%. Data from web_ai.olympus_lease_trend_analysis.'},
+};
+function _code(t,bg){return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">'+t+'</code>';}
+function _grey(t){return '<span style="color:#9CA3AF;">'+t+'</span>';}
+function _row(l,v,last,blue){var b=blue?'#F0F9FF':'transparent';var bd=last?'':(blue?'1px solid #DBEAFE':'1px solid #F1F5F9');return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+l+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+v+'</td></tr>';}
+function openDrillServiceCard(key){
+  var meta=DRILL_SC_PAGE_META[key];if(!meta)return;
+  document.getElementById('drillScTitle').textContent=meta.title;
+  var sc=DRILL_SC;
+  var period=sc.period?'<strong>'+sc.period+'</strong> ('+sc.period_mode+')':_grey('All periods');
+  var filterRows=sc.active_filters||[];
+  var filterHtml=filterRows.length?filterRows.map(function(f){return '<strong>'+f.key+'</strong>: '+f.values.join(', ');}).join(' &nbsp;&middot;&nbsp; '):_grey('None (showing all)');
+  var dsHtml=_code(sc.datasource||'web_ai.olympus_lease_trend_analysis');
+  var tableColHtml=(sc.table_columns||[]).length?sc.table_columns.map(function(c){return _code(c,'#F3F4F6');}).join(' ')+((sc.table_columns.length>=8)?'&nbsp;<em style="color:#9CA3AF;">…</em>':''):_grey('Not available');
+  var coverage='<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies');
+  var html='<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html+=_row('Period',period,false,true);
+  html+=_row('Active Filters',filterHtml,false,true);
+  html+=_row('Datasource',dsHtml);
+  html+=_row('Period Columns',tableColHtml);
+  html+=_row('Formula','<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html+=_row('Coverage',coverage);
+  html+=_row('Exclusions','<strong style="color:#D44040;">LivCor</strong> (BLACKSTONE/LIVCOR + Livcor) excluded from all queries');
+  html+=_row('Notes',meta.notes,true);
+  html+='</table>';
+  document.getElementById('drillScBody').innerHTML=html;
+  document.getElementById('drillServiceCardModal').style.display='flex';
+}
+document.getElementById('drillServiceCardModal').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
+
+// ── Inject gear buttons ──
+(function(){
+  var gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+
+  function makeGearBtn(key) {
+    var btn = document.createElement('button');
+    btn.className = 'kpi-gear-btn';
+    btn.title = 'Service Card';
+    btn.innerHTML = gearSvg;
+    btn.onclick = function(e){ e.preventDefault(); e.stopPropagation(); openDrillServiceCard(key); };
+    return btn;
+  }
+
+  function insertAfterHeading(card, headingSelector, key) {
+    if (!card) return;
+    var heading = card.querySelector(headingSelector);
+    if (!heading) return;
+    var wrap = document.createElement('span');
+    wrap.style.cssText = 'display:inline-flex;align-items:center;gap:0;';
+    heading.parentNode.insertBefore(wrap, heading);
+    wrap.appendChild(heading);
+    wrap.appendChild(makeGearBtn(key));
+  }
+
+  // KPI metric cards — label div gets flex space-between with gear on right
+  var kpiMap = {
+    'eom-kpi-total-properties': 'kpi_total_properties',
+    'eom-kpi-total-periods':    'kpi_total_periods',
+    'eom-kpi-period-mode':      'kpi_period_mode',
+  };
+  Object.keys(kpiMap).forEach(function(id){
+    var card = document.getElementById(id);
+    if (!card) return;
+    var label = card.querySelector('div:first-child');
+    if (!label) return;
+    label.style.cssText += ';display:flex;justify-content:space-between;align-items:center;';
+    label.appendChild(makeGearBtn(kpiMap[id]));
+  });
+
+  // Pivot table card — gear btn inserted inline after the h3 heading
+  insertAfterHeading(document.querySelector('.occupancy-executive-card'), 'h3', 'pivot_table');
+})();
+</script>
+{% endif %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
   initOccupancyPivotSorting();

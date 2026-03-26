@@ -1,11 +1,22 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
 {% block drillthrough_title %}Unit Availability{% endblock %}
-{% block drill_page_title %}Unit Availability{% endblock %}
+{% block drill_page_title %}Occupancy Drill-Through{% endblock %}
 {% block drill_subtitle_row %}{% endblock %}
-{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.available_as_of_month %}{{ metrics.available_as_of_month }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
+{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.available_as_of_month %}{{ metrics.available_as_of_month }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
 
 {% block extra_drillthrough_styles %}
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn,
+.table-card:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 /* 3-column layout for this page */
 .metrics-grid { grid-template-columns: repeat(3, 1fr); }
 /* Taller chart container for bottom legend */
@@ -85,6 +96,7 @@
   <div class="mc-top">
     <span>Units Available</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openOccServiceCard('units_available')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="mc-icon" data-tip="Counts distinct units where the Leased/Not Leased column reports Not Leased after filters and access limits.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       </div>
@@ -111,6 +123,7 @@
   <div class="mc-top">
     <span>Avg Vacant Days (Not Ready)</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openOccServiceCard('avg_vacant_days')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="mc-icon" data-tip="Average days vacant for units flagged Not Ready within the filtered result set.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
@@ -137,6 +150,7 @@
   <div class="mc-top">
     <span>Vacant Ready &gt; 30 Days</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openOccServiceCard('vacant_ready_30')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
       <div class="mc-icon" data-tip="Number of vacant units with Ready status that have been on the market for more than 30 days.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </div>
@@ -175,7 +189,7 @@
 <section class="charts-grid">
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Availability by Unit Status</h3>
+      <div style="display:flex;align-items:center;gap:8px;"><h3 style="margin:0;">Availability by Unit Status</h3>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openOccServiceCard('avail_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
       <select class="chart-select" id="availChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
@@ -190,7 +204,7 @@
   </article>
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Vacant Unit Make-Ready Status</h3>
+      <div style="display:flex;align-items:center;gap:8px;"><h3 style="margin:0;">Vacant Unit Make-Ready Status</h3>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openOccServiceCard('vacant_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
       <select class="chart-select" id="vacantChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
@@ -500,4 +514,68 @@ document.addEventListener('DOMContentLoaded', function(){
 </script>
 
 {% include "dashboard/partials/_property_list_modal.html" %}
+
+{% if is_developer %}
+<div id="occServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Occupancy Drill-Through</div>
+        <h3 id="occScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('occServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="occScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var OCC_SC = JSON.parse('{{ occ_service_card_json|escapejs }}');
+var OCC_SC_META = {
+  units_available: { title: 'Units Available', formula: 'COUNT(DISTINCT unit) WHERE Leased/Not Leased = Not Leased', notes: 'Units where Leased/Not Leased = Not Leased. Includes all vacant statuses (Ready, Not Ready, On Notice).' },
+  avg_vacant_days: { title: 'Avg Vacant Days (Not Ready)', formula: 'AVG(days_vacant) WHERE unit_condition = Not Ready', notes: 'Days vacant computed from Move In date. Only Not Ready units included. Lower = faster make-ready.' },
+  vacant_ready_30: { title: 'Vacant Ready > 30 Days', formula: 'COUNT(unit) WHERE unit_condition = Ready AND days_vacant > 30', notes: 'Ready units sitting vacant >30 days. High count may indicate pricing or leasing velocity issues.' },
+  avail_chart: { title: 'Availability by Unit Status', formula: 'COUNT(unit) GROUP BY Leased/Not Leased status', notes: 'Distribution across: Vacant, On Notice, Leased, Non Revenue. Click a segment to filter the data table.' },
+  vacant_chart: { title: 'Vacant Make-Ready Status', formula: 'COUNT(vacant units) GROUP BY make-ready condition', notes: 'Breaks down vacant units by make-ready state. Click a segment to filter the data table.' },
+  data_table: { title: 'Availability Detail Table', formula: 'SELECT mapped columns FROM MV with sidebar filters', notes: 'Paginated unit-level detail. Column mapping is dynamic. Export bypasses pagination.' }
+};
+function _code(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _grey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _row(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openOccServiceCard(key) {
+  var meta = OCC_SC_META[key];
+  if (!meta) return;
+  document.getElementById('occScTitle').textContent = meta.title;
+  var sc = OCC_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _grey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _grey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _grey('Full portfolio access');
+  var colHtml = (sc.all_columns||[]).length ? '<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _code(c);}).join(' '))+'</div>' : _grey('Not available');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _code(c,'#F3F4F6');}).join(' ')) : _grey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _row('Period', period, false, true);
+  html += _row('Active Filters', filterHtml, false, true);
+  html += _row('Datasource', _code(sc.datasource||'web_ai.total_unit_occupancy_drill_through'));
+  html += _row('All MV Columns', colHtml);
+  html += _row('Table Columns', tableColHtml);
+  html += _row('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _row('SQL Filters', clauseNote);
+  html += _row('Coverage', coverage);
+  html += _row('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _row('RLS', rlsHtml);
+  html += _row('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('occScBody').innerHTML = html;
+  document.getElementById('occServiceCardModal').style.display = 'flex';
+}
+document.getElementById('occServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}
