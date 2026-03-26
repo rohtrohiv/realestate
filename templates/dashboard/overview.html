@@ -78,6 +78,8 @@
 .kpi-card .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
 .kpi-prop-btn { background:none;border:1px solid #D1D5DB;border-radius:5px;padding:3px 5px;cursor:pointer;color:#94A3B8;line-height:1;transition:all .2s; }
 .kpi-prop-btn:hover { color:#273B56;border-color:#273B56;background:#f0fdfa; }
+.chart-gear-btn { opacity:0; transition:opacity .2s; }
+.card-dark:hover .chart-gear-btn, .section-card:hover .chart-gear-btn, .chart-card:hover .chart-gear-btn { opacity:1; }
 .kpi-change { font-size: 11px; font-weight: 500; color: #6D6A63; display: flex; align-items: center; gap: 3px; }
 .kpi-sub { font-size: 10.5px; color: #94A3B8; }
 
@@ -694,7 +696,10 @@
           <div class="chart-sub" id="revChartSub">Monthly gross rental income ($M) – trailing 12 months</div>
         </div>
         <!-- SVG gauge -->
-        <div class="gauge-wrap" id="revGaugeWrap">
+        <div class="gauge-wrap" id="revGaugeWrap" style="position:relative;">
+          <button title="Data source info" onclick="openServiceCard('trend_revenue')" class="kpi-prop-btn chart-gear-btn" style="position:absolute;top:-4px;left:-34px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;z-index:2;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          </button>
           <svg width="110" height="90" viewBox="0 0 110 90" id="revGaugeSvg">
             <defs>
               <linearGradient id="revGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -729,7 +734,10 @@
           <div class="chart-sub" id="occChartSub">Portfolio-wide average (%) – trailing 12 months</div>
         </div>
         <!-- SVG gauge -->
-        <div class="gauge-wrap" id="gaugeWrap">
+        <div class="gauge-wrap" id="gaugeWrap" style="position:relative;">
+          <button title="Data source info" onclick="openServiceCard('trend_occupancy')" class="kpi-prop-btn chart-gear-btn" style="position:absolute;top:-4px;left:-34px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;z-index:2;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          </button>
           <svg width="110" height="90" viewBox="0 0 110 90" id="gaugeSvg">
             <defs>
               <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -764,22 +772,30 @@
   <div class="bottom-row">
 
     <!-- US Heatmap -->
-    <div class="card-dark section-card" style="display:flex;flex-direction:column;">
+    <div class="card-dark section-card" id="heatMapCard" style="display:flex;flex-direction:column;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
         <div>
           <div class="chart-title serif" style="margin-bottom:2px;">Portfolio Heat Map</div>
           <div class="chart-sub">Color intensity by selected metric &middot; hover a state for details</div>
         </div>
-        <select id="mapMetric" class="map-metric-select">
-          <option value="occupancy">Avg Occupancy %</option>
-          <option value="revenue">Revenue ($M)</option>
-          <option value="delinquency">Avg Delinquency %</option>
-          <option value="exposure">Avg Exposure %</option>
-          <option value="concessions">Avg Concessions ($)</option>
-          <option value="properties">Property Count</option>
-        </select>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <select id="mapMetric" class="map-metric-select">
+            <option value="occupancy">Avg Occupancy %</option>
+            <option value="revenue">Revenue ($M)</option>
+            <option value="delinquency">Avg Delinquency %</option>
+            <option value="exposure">Avg Exposure %</option>
+            <option value="concessions">Avg Concessions ($)</option>
+            <option value="properties">Property Count</option>
+          </select>
+          <button id="mapZoomIn"   title="Zoom in"   class="kpi-prop-btn" style="width:28px;height:28px;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;border-radius:6px;">+</button>
+          <button id="mapZoomOut"  title="Zoom out"  class="kpi-prop-btn" style="width:28px;height:28px;font-size:18px;font-weight:400;display:flex;align-items:center;justify-content:center;border-radius:6px;">−</button>
+          <button id="mapResetZoom" title="Reset zoom" class="kpi-prop-btn" style="width:28px;height:28px;font-size:13px;display:flex;align-items:center;justify-content:center;border-radius:6px;">↺</button>
+          <button title="Data source info" onclick="openHeatMapServiceCard()" class="kpi-prop-btn chart-gear-btn" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          </button>
+        </div>
       </div>
-      <div id="usMap" style="flex:1;min-height:0;width:100%;"></div>
+      <div id="usMap" style="flex:1;min-height:0;width:100%;overflow:hidden;"></div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:11px;color:#6D6A63;">
         <span id="legendLow" style="white-space:nowrap;">Low</span>
         <div id="legendGradient" style="flex:1;height:8px;border-radius:4px;background:#ECEAE5;"></div>
@@ -794,12 +810,17 @@
           <div class="chart-title serif" style="margin-bottom:2px;" id="regionalChartTitle">Units by State</div>
           <div class="chart-sub" id="regionalChartSub">Top 10 states by unit count</div>
         </div>
-        <select id="regionalMetric" class="map-metric-select">
-          <option value="units">Units</option>
-          <option value="properties">Properties</option>
-          <option value="occupancy">Occupancy %</option>
-          <option value="revenue">Revenue ($M)</option>
-        </select>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <select id="regionalMetric" class="map-metric-select">
+            <option value="units">Units</option>
+            <option value="properties">Properties</option>
+            <option value="occupancy">Occupancy %</option>
+            <option value="revenue">Revenue ($M)</option>
+          </select>
+          <button title="Data source info" onclick="openRegionalServiceCard()" class="kpi-prop-btn chart-gear-btn" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          </button>
+        </div>
       </div>
       <div class="bar-chart-wrap">
         <canvas id="chartRegional"></canvas>
@@ -1397,6 +1418,14 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
 
   const tooltip = document.getElementById('mapTooltip');
   let usTopoData = null;
+  let mapZoom    = null;
+  let mapSvg     = null;
+
+  function resetMapZoom() {
+    if (mapSvg && mapZoom) {
+      mapSvg.transition().duration(400).call(mapZoom.transform, d3.zoomIdentity);
+    }
+  }
 
   function drawMap(metric) {
     if (!usTopoData) return;
@@ -1422,11 +1451,25 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
       .fitSize([W, H], topojson.feature(usTopoData, usTopoData.objects.states));
 
     const path = d3.geoPath().projection(projection);
-    const svg  = d3.select('#usMap').append('svg')
-      .attr('viewBox', `0 0 ${W} ${H}`)
-      .attr('preserveAspectRatio', 'xMidYMid meet');
 
-    svg.append('g')
+    mapSvg = d3.select('#usMap').append('svg')
+      .attr('viewBox', `0 0 ${W} ${H}`)
+      .attr('preserveAspectRatio', 'xMidYMid meet')
+      .style('width', '100%').style('height', '100%');
+
+    const g = mapSvg.append('g');
+
+    // ── Zoom behaviour ──
+    mapZoom = d3.zoom()
+      .scaleExtent([1, 8])
+      .on('zoom', event => g.attr('transform', event.transform));
+    mapSvg.call(mapZoom);
+    mapSvg.on('dblclick.zoom', null);
+
+    // ── States ──
+    const showLabels = false;
+
+    g.append('g')
       .selectAll('path')
       .data(topojson.feature(usTopoData, usTopoData.objects.states).features)
       .join('path')
@@ -1454,7 +1497,6 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
             + cfg.label + ': ' + (v != null ? cfg.fmt(v) : 'N/A') + '<br>'
             + 'Properties: ' + d.properties + ' &nbsp;·&nbsp; Units: ' + d.units.toLocaleString();
           tooltip.style.display = 'block';
-          // Smart positioning: keep tooltip within viewport
           const tw = tooltip.offsetWidth  || 180;
           const th = tooltip.offsetHeight || 70;
           const vw = window.innerWidth;
@@ -1470,19 +1512,50 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
         .on('mouseleave', () => { tooltip.style.display = 'none'; });
 
     // State borders
-    svg.append('path')
+    g.append('path')
       .datum(topojson.mesh(usTopoData, usTopoData.objects.states, (a,b) => a !== b))
       .attr('fill', 'none')
       .attr('stroke', '#fff')
       .attr('stroke-width', 0.8)
       .attr('d', path);
 
-    // Legend
+    // ── State abbreviation labels (optional) ──
+    if (showLabels) {
+      g.append('g')
+        .selectAll('text')
+        .data(topojson.feature(usTopoData, usTopoData.objects.states).features)
+        .join('text')
+          .attr('transform', feature => {
+            const centroid = path.centroid(feature);
+            return centroid ? `translate(${centroid})` : '';
+          })
+          .attr('text-anchor', 'middle')
+          .attr('dy', '0.35em')
+          .style('font-size', '8px')
+          .style('font-weight', '600')
+          .style('fill', '#333')
+          .style('pointer-events', 'none')
+          .text(feature => {
+            const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+            return (abbr && idx[abbr]) ? abbr : '';
+          });
+    }
+
+    // ── Legend ──
     document.getElementById('legendGradient').style.background =
       'linear-gradient(to right, ' + cfg.colors[0] + ', ' + cfg.colors[1] + ')';
     document.getElementById('legendLow').textContent  = vals.length ? cfg.fmt(minV) : '';
     document.getElementById('legendHigh').textContent = vals.length ? cfg.fmt(maxV) : '';
   }
+
+  // Zoom in / out / reset buttons
+  document.getElementById('mapZoomIn').addEventListener('click', () => {
+    if (mapSvg && mapZoom) mapSvg.transition().duration(300).call(mapZoom.scaleBy, 1.5);
+  });
+  document.getElementById('mapZoomOut').addEventListener('click', () => {
+    if (mapSvg && mapZoom) mapSvg.transition().duration(300).call(mapZoom.scaleBy, 1 / 1.5);
+  });
+  document.getElementById('mapResetZoom').addEventListener('click', resetMapZoom);
 
   // Fetch US topojson once then draw
   fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
@@ -1505,6 +1578,16 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
     resizeTimer = setTimeout(() => drawMap(document.getElementById('mapMetric').value), 200);
   });
 })();
+
+function openHeatMapServiceCard() {
+  var metric = document.getElementById('mapMetric').value;
+  openServiceCard('heatmap_' + metric);
+}
+
+function openRegionalServiceCard() {
+  var metric = document.getElementById('regionalMetric').value;
+  openServiceCard('regional_' + metric);
+}
 
 // ── At-risk badge computation (runs after snapshot data loads) ──
 function computeAtRisk() {
@@ -2316,6 +2399,102 @@ var OV_SERVICE_CARDS = {
     filters: ['Excludes LivCor', 'Uses latest KPI month'],
     yoy: 'Compares current month vs same month prior year',
     notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.'
+  },
+  trend_revenue: {
+    title: 'Revenue Trend',
+    formula: 'SUM(total_rental_income) / 1,000,000 grouped by month — trailing 12 months',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['enddateofmonth', 'total_rental_income', 'property_code', 'equity_partner'],
+    filters: ['Trailing 12 months from latest KPI month-end ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'total_rental_income IS NOT NULL', 'Recap mapping: COALESCE(b.property_id, k.property_code) resolves PMS codes (e.g. 711 → 139) for RLS filtering'],
+    notes: 'Monthly gross rental income in millions. Each bar = one calendar month. Recap-aware join ensures recapped properties (e.g. Coronado on Briarwood stored as 711) are correctly included when filtering by true property code.'
+  },
+  trend_occupancy: {
+    title: 'Occupancy Trend',
+    formula: 'AVG(percentage_occupacy) grouped by month — trailing 12 months, excluding 0% rows',
+    tables: ['web_ai.olympus_lease_trend_analysis', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['snapshot_date', 'percentage_occupacy', 'property_code', 'equity_partner'],
+    filters: ['Trailing 12 months from latest KPI month-end ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'percentage_occupacy > 0 (excludes vacant/unreported properties from average)', 'Recap mapping: COALESCE(b.property_id, a.property_code) resolves PMS codes (e.g. 711 → 139) for RLS filtering'],
+    notes: 'Portfolio-wide average occupancy % per month using all daily snapshots within each month. Recap-aware join ensures recapped properties are correctly included. The gauge shows the latest single-month average.'
+  },
+  regional_units: {
+    title: 'Units by State',
+    formula: 'SUM(COALESCE(snapshot.total_units, sot.unit_count)) per state',
+    tables: ['web_ai.olympus_lease_trend_analysis', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['total_units', 'unit_count', 'property_code', 'state', 'equity_partner', 'original_sold_date'],
+    filters: ['snapshot_date = latest date ≤ latest KPI month-end ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Fallback: uses SOT unit_count if no snapshot row exists for that property', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Total unit count per state. Uses live snapshot total_units where available; falls back to the unit_count from vw_property_source_of_truth. Top 10 states shown in the bar chart.'
+  },
+  regional_properties: {
+    title: 'Properties by State',
+    formula: 'COUNT(DISTINCT property_code) per state',
+    tables: ['web_ai.vw_property_source_of_truth'],
+    fields: ['property_code', 'community_name', 'state', 'equity_partner', 'original_sold_date'],
+    filters: ['Active properties only (original_sold_date IS NULL)', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'State must be non-null and non-blank'],
+    notes: 'Count of active non-LivCor communities per state, sourced directly from vw_property_source_of_truth.'
+  },
+  regional_occupancy: {
+    title: 'Occupancy % by State',
+    formula: 'AVG(percentage_occupacy) per state, excluding properties where percentage_occupacy = 0',
+    tables: ['web_ai.olympus_lease_trend_analysis', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['snapshot_date', 'percentage_occupacy', 'property_code', 'equity_partner', 'state'],
+    filters: ['snapshot_date = latest date ≤ latest KPI month-end ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Excludes properties with 0% occupancy from average', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Average occupancy % per state at the latest snapshot date. Same data source as the heat map occupancy view.'
+  },
+  regional_revenue: {
+    title: 'Revenue ($M) by State',
+    formula: 'SUM(total_rental_income) / 1,000,000 per state',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['enddateofmonth', 'total_rental_income', 'property_code', 'equity_partner', 'state'],
+    filters: ['enddateofmonth = latest month with revenue data ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Total rental income per state in millions for the latest KPI month-end. Same data source as the heat map revenue view.'
+  },
+  heatmap_occupancy: {
+    title: 'Heat Map — Avg Occupancy %',
+    formula: 'AVG(percentage_occupacy) per state, excluding properties where percentage_occupacy = 0',
+    tables: ['web_ai.olympus_lease_trend_analysis', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['snapshot_date', 'percentage_occupacy', 'property_code', 'equity_partner', 'state'],
+    filters: ['snapshot_date = latest date ≤ latest KPI month-end ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Excludes properties with 0% occupancy from average', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Average occupancy % per state, computed as AVG of per-property occupancy at the latest snapshot date. Color scale: light green (low) → dark green (high).'
+  },
+  heatmap_revenue: {
+    title: 'Heat Map — Revenue ($M)',
+    formula: 'SUM(total_rental_income) / 1,000,000 per state',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['enddateofmonth', 'total_rental_income', 'property_code', 'equity_partner', 'state'],
+    filters: ['enddateofmonth = latest month with revenue data ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Total rental income summed per state in millions. Color scale: light blue (low) → dark blue (high).'
+  },
+  heatmap_delinquency: {
+    title: 'Heat Map — Avg Delinquency %',
+    formula: 'AVG(delinquency × 100) per state, where delinquency BETWEEN 0 AND 1',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['enddateofmonth', 'delinquency', 'property_code', 'equity_partner', 'state'],
+    filters: ['enddateofmonth = latest month with revenue data ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Outlier filter: delinquency must be between 0 and 1 (i.e. 0%–100%)', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Average delinquency rate per state. Stored as a decimal fraction (e.g. 0.011 = 1.1%). Multiplied by 100 for display. Lower is better. Color scale: light yellow (low) → red (high).'
+  },
+  heatmap_exposure: {
+    title: 'Heat Map — Avg Exposure %',
+    formula: 'AVG(exposure × 100) per state, where exposure BETWEEN 0 AND 1',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'web_ai.vw_property_source_of_truth', 'analytics.dim_map_recap_finincials_property'],
+    fields: ['enddateofmonth', 'exposure', 'property_code', 'equity_partner', 'state'],
+    filters: ['enddateofmonth = latest month with revenue data ({{ snapshot_date_display }})', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'Active properties only (original_sold_date IS NULL)', 'Outlier filter: exposure must be between 0 and 1 (i.e. 0%–100%)', 'Recap mapping resolves PMS codes (e.g. 711 → 139)'],
+    notes: 'Average exposure % per state — % of units at risk of being vacant within 8 weeks. Stored as a decimal fraction. Lower is better. Color scale: light orange (low) → amber (high).'
+  },
+  heatmap_concessions: {
+    title: 'Heat Map — Avg Concessions ($)',
+    formula: 'AVG("Current lease Concession"::numeric) per state, all-time',
+    tables: ['web_ai.trade_out_drill_through', 'web_ai.vw_property_source_of_truth'],
+    fields: ['"Current lease Concession"', 'community_name', 'state'],
+    filters: ['"Current lease Concession" IS NOT NULL', 'Value must be a valid numeric string (strips $ and commas)', 'Active properties only (original_sold_date IS NULL)', 'Excludes LivCor', 'All-time data — no date filter applied'],
+    notes: 'Average concession dollar value offered on new leases per state. Pulled from trade-out drill-through data (all historical records). Higher concessions may indicate softer leasing conditions. Color scale: light pink (low) → dark pink (high).'
+  },
+  heatmap_properties: {
+    title: 'Heat Map — Property Count',
+    formula: 'COUNT(DISTINCT property_code) per state',
+    tables: ['web_ai.vw_property_source_of_truth'],
+    fields: ['property_code', 'community_name', 'state', 'original_sold_date', 'equity_partner'],
+    filters: ['Active properties only (original_sold_date IS NULL)', 'Excludes LivCor (equity_partner NOT ILIKE Livcor)', 'State must be non-null and non-blank'],
+    notes: 'Number of active non-LivCor communities per state. State is sourced directly from web_ai.vw_property_source_of_truth — no hardcoded mapping. Color scale: light teal (low) → dark navy (high).'
   }
 };
 
@@ -2329,7 +2508,7 @@ function openServiceCard(key) {
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
   var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
+  if (sc.yoy) html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
   var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
   html += '</table>';
