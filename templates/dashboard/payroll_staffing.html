@@ -1,0 +1,350 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Payroll & Staffing Efficiency | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ── Layout ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.ps-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+
+/* ── Page header ── */
+.ps-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+}
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+.ps-header-sub { font-size: 11px; color: var(--t3); margin-top: 2px; }
+
+/* ── Cards ── */
+.card-dark {
+  background: #FFFFFF; border: 1px solid #ECEAE5;
+  border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  transition: box-shadow .2s, transform .2s, background .25s;
+}
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
+
+/* ── KPI grid — 5 columns ── */
+.metrics-grid { display: grid; grid-template-columns: repeat(5, 1fr) !important; gap: 12px; margin: 0 0 24px; }
+.kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent, #273B56) !important; }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
+.kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; line-height: 1; margin-bottom: 6px; }
+.kpi-card .kpi-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── Section headers ── */
+.section-hdr { margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--bdr); }
+.section-title { font-size: 20px; font-weight: 700; color: var(--t1); letter-spacing: .01em; }
+.section-sub { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; margin-top: 3px; }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.charts-row-3 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+.chart-card { padding: 24px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; }
+.chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
+.chart-wrap { position: relative; height: 280px; margin-top: 16px; }
+.chart-wrap-tall { position: relative; height: 340px; margin-top: 16px; }
+
+/* ── Table ── */
+.ps-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ps-table th {
+  text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .1em; color: #6D6A63;
+  border-bottom: 1px solid #ECEAE5;
+  position: sticky; top: 0; background: #fff; z-index: 1;
+}
+.ps-table th:not(:first-child) { text-align: right; }
+.ps-table td { padding: 8px 8px; border-bottom: 1px solid #F9F8F5; color: #1D1B18; }
+.ps-table td:not(:first-child) { text-align: right; }
+.ps-table tr:hover td { background: #FDFCFA; }
+.ps-table tr:last-child td { border-bottom: none; }
+
+/* Risk badges */
+.risk-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+}
+.risk-high { background: #FEE2E2; color: #D44040; }
+.risk-watch { background: #FEF3C7; color: #D47820; }
+.risk-ok { background: #D1FAE5; color: #22915A; }
+
+/* ── See-all toggle ── */
+.see-all-btn {
+  display: inline-block; margin-top: 12px; padding: 6px 16px; border-radius: 6px;
+  border: 1px solid #ECEAE5; background: #FDFCFA; color: #6D6A63;
+  font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s;
+}
+.see-all-btn:hover { border-color: #273B56; color: #273B56; }
+.hidden-row { display: none; }
+
+/* ── No-data state ── */
+.no-data-msg {
+  text-align: center; padding: 80px 24px; color: #6D6A63; font-size: 14px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 1100px) {
+  .metrics-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .charts-row, .charts-row-3 { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .metrics-grid { grid-template-columns: 1fr 1fr !important; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ps-root">
+
+  <!-- ── Header ── -->
+  <div class="ps-header">
+    <div class="page-crumb">
+      <a href="/overview/">Dashboard</a>
+      <span class="page-crumb-sep">/</span>
+      Insights &amp; Analytics
+      <span class="page-crumb-sep">/</span>
+      Payroll &amp; Staffing
+    </div>
+    <div class="page-title-text">Payroll & Staffing Efficiency</div>
+    {% if period_label %}
+    <div class="ps-header-sub">Period: {{ period_label }}</div>
+    {% endif %}
+  </div>
+
+  {% if no_access %}
+  <div class="no-data-msg">You do not have access to any properties. Contact your administrator.</div>
+  {% elif no_data %}
+  <div class="no-data-msg">No payroll data available.</div>
+  {% else %}
+
+  <!-- ═══ KPI Cards ═══ -->
+  <div class="metrics-grid">
+    <!-- Total Payroll Cost -->
+    <div class="card-dark kpi-card" style="--accent:#273B56;">
+      <div class="kpi-label">Total Payroll Cost</div>
+      <div class="kpi-value">${{ total_payroll|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Latest month actual</div>
+    </div>
+    <!-- Payroll / Unit -->
+    <div class="card-dark kpi-card" style="--accent:#5B7FA5;">
+      <div class="kpi-label">Payroll / Unit</div>
+      <div class="kpi-value">${{ payroll_per_unit|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Across all properties</div>
+    </div>
+    <!-- Active Employees -->
+    <div class="card-dark kpi-card" style="--accent:#22915A;">
+      <div class="kpi-label">Active Employees</div>
+      <div class="kpi-value">{{ active_employees|intcomma }}</div>
+      <div class="kpi-sub">Current headcount</div>
+    </div>
+    <!-- Avg Headcount / Property -->
+    <div class="card-dark kpi-card" style="--accent:#D47820;">
+      <div class="kpi-label">Avg Headcount / Property</div>
+      <div class="kpi-value">{{ avg_headcount_per_prop }}</div>
+      <div class="kpi-sub">Employees per community</div>
+    </div>
+    <!-- Payroll % of Revenue -->
+    <div class="card-dark kpi-card" style="--accent:{% if payroll_pct_revenue > 15 %}#D44040{% elif payroll_pct_revenue > 10 %}#D47820{% else %}#22915A{% endif %};">
+      <div class="kpi-label">Payroll % of Revenue</div>
+      <div class="kpi-value">{{ payroll_pct_revenue }}%</div>
+      <div class="kpi-sub">Revenue: ${{ total_revenue|floatformat:0|intcomma }}</div>
+    </div>
+  </div>
+
+  <!-- ═══ Charts Row 1: Trend + Donut ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Payroll Analysis</div>
+    <div class="section-sub">Monthly trend and role breakdown</div>
+  </div>
+  <div class="charts-row-3">
+    <!-- Monthly Payroll Trend -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Monthly Payroll Trend</div>
+      <div class="chart-sub">TRAILING 12 MONTHS</div>
+      <div class="chart-wrap">
+        <canvas id="trendChart"></canvas>
+      </div>
+    </div>
+    <!-- Payroll Breakdown by Role -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Payroll by Role</div>
+      <div class="chart-sub">CURRENT MONTH BREAKDOWN</div>
+      <div class="chart-wrap">
+        <canvas id="roleChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Chart Row 2: Payroll Per Unit by Property ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Payroll Per Unit by Property</div>
+    <div class="section-sub">Top 10 highest payroll per unit</div>
+  </div>
+  <div class="card-dark chart-card" style="margin-bottom: 16px;">
+    <div class="chart-wrap-tall">
+      <canvas id="ppuChart"></canvas>
+    </div>
+  </div>
+
+  <!-- ═══ Property Detail Table ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Property Detail</div>
+    <div class="section-sub">Sorted by payroll per unit — highest first</div>
+  </div>
+  <div class="card-dark" style="padding: 20px; overflow-x: auto;">
+    <table class="ps-table" id="propertyTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Units</th>
+          <th>Headcount</th>
+          <th>Payroll Cost</th>
+          <th>Payroll / Unit</th>
+          <th>Employees / 100 Units</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in property_details %}
+        <tr class="{% if forloop.counter > 15 %}hidden-row{% endif %}">
+          <td style="text-align:left; font-weight:500;">{{ p.name }}</td>
+          <td>{{ p.units|intcomma }}</td>
+          <td>{{ p.headcount }}</td>
+          <td>${{ p.payroll|floatformat:0|intcomma }}</td>
+          <td>${{ p.ppu|floatformat:0|intcomma }}</td>
+          <td>{{ p.emp_per_100 }}</td>
+          <td>
+            <span class="risk-badge risk-{{ p.risk }}">{{ p.risk }}</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if property_count > 15 %}
+    <button class="see-all-btn" id="seeAllBtn" onclick="toggleAllRows()">
+      See all {{ property_count }} properties
+    </button>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if not no_access and not no_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const fmt = v => '$' + Math.round(v).toLocaleString();
+  const chartFont = { family: "'DM Sans', system-ui, sans-serif" };
+  const NAVY = 'rgba(39, 59, 86, 0.85)';
+
+  // ── Monthly Payroll Trend ──
+  new Chart(document.getElementById('trendChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: {{ trend_labels|safe }},
+      datasets: [{
+        label: 'Payroll',
+        data: {{ trend_values|safe }},
+        backgroundColor: NAVY,
+        borderRadius: 4,
+        barPercentage: 0.6,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.y) } }
+      },
+      scales: {
+        y: {
+          beginAtZero: false,
+          ticks: { callback: v => fmt(v), font: chartFont },
+          grid: { color: '#F1F5F9' }
+        },
+        x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+      }
+    }
+  });
+
+  // ── Role Donut ──
+  const roleColors = ['#273B56', '#5B7FA5', '#22915A', '#D47820', '#94A3B8'];
+  new Chart(document.getElementById('roleChart').getContext('2d'), {
+    type: 'doughnut',
+    data: {
+      labels: {{ role_labels|safe }},
+      datasets: [{
+        data: {{ role_values|safe }},
+        backgroundColor: roleColors.slice(0, {{ role_labels|safe }}.length),
+        borderWidth: 2,
+        borderColor: '#fff',
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '55%',
+      plugins: {
+        legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12, padding: 12 } },
+        tooltip: { callbacks: { label: ctx => ctx.label + ': ' + fmt(ctx.parsed) } }
+      }
+    }
+  });
+
+  // ── Payroll Per Unit by Property (horizontal bar) ──
+  new Chart(document.getElementById('ppuChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: {{ ppu_labels|safe }},
+      datasets: [{
+        label: 'Payroll / Unit',
+        data: {{ ppu_values|safe }},
+        backgroundColor: 'rgba(39, 59, 86, 0.75)',
+        borderRadius: 4,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.x) } }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          ticks: { callback: v => fmt(v), font: chartFont },
+          grid: { color: '#F1F5F9' }
+        },
+        y: {
+          ticks: { font: chartFont },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+});
+
+// ── See all toggle ──
+function toggleAllRows() {
+  const rows = document.querySelectorAll('#propertyTable .hidden-row');
+  const btn = document.getElementById('seeAllBtn');
+  const showing = btn.dataset.showing === 'true';
+  rows.forEach(r => r.style.display = showing ? 'none' : '');
+  btn.dataset.showing = showing ? 'false' : 'true';
+  btn.textContent = showing ? 'See all {{ property_count }} properties' : 'Show fewer';
+}
+</script>
+{% endif %}
+{% endblock %}

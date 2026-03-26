@@ -299,7 +299,7 @@ const adaptExp=e=>({
   mileageOrigin:e.mileage_origin||'',
   mileageDestination:e.mileage_destination||'',
   comments:(e.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
-  auditLog:[],
+  auditLog:(e.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
 });
 const adaptRpt=r=>({
   pk:r.id,id:r.report_number,submittedBy:r.submitted_by,title:r.title,purpose:'',
@@ -308,7 +308,7 @@ const adaptRpt=r=>({
   paidDate:r.paid_date||null,
   paidReference:r.paid_reference||'',
   comments:(r.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
-  auditLog:[],
+  auditLog:(r.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
   items:(r.expenses||[]).map(e=>({key:String(e.id),date:e.expense_date||'',category:e.category,
     property:e.property_name||'',amount:parseFloat(e.amount)||0,description:e.description,
     receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,allocations:null})),
@@ -757,7 +757,7 @@ const App=()=>{
   const exportMileage=()=>{window.location.href='/api/expense-mileage-export/';showToast('Downloading mileage log...')};
 
   const bulkApprove=()=>{if(!confirm('Approve '+selected.size+' selected item'+(selected.size!==1?'s':'')+'?'))return;let count=0;selected.forEach(id=>{if(id.startsWith('EXP-'))approveExp(id);else approveRpt(id);count++});setSelected(new Set());showToast(count+' items approved')};
-  const bulkReject=()=>{if(!confirm('Reject '+selected.size+' selected item'+(selected.size!==1?'s':'')+'? This cannot be undone.'))return;let count=0;selected.forEach(id=>{if(id.startsWith('EXP-'))rejectExp(id);else rejectRpt(id);count++});setSelected(new Set());showToast(count+' items rejected')};
+  const bulkReject=()=>{const reason=prompt('Rejection reason for '+selected.size+' selected item'+(selected.size!==1?'s':'')+':\n\n(This cannot be undone)');if(!reason)return;let count=0;selected.forEach(id=>{setAppNotes(p=>({...p,[id]:reason}));setTimeout(()=>{if(id.startsWith('EXP-'))rejectExp(id);else rejectRpt(id);count++},0)});setSelected(new Set());showToast(selected.size+' items rejected')};
 
   const addComment=async(isReport,id,comment)=>{
     const item=isReport?reports.find(r=>r.id===id):expenses.find(e=>e.id===id);
@@ -769,7 +769,7 @@ const App=()=>{
       const newComment={author:d.author,initials:initials2(d.author),text:d.text,at:d.created_at};
       if(isReport)setReports(p=>p.map(r=>r.id===id?{...r,comments:[...r.comments,newComment]}:r));
       else setExpenses(p=>p.map(e=>e.id===id?{...e,comments:[...e.comments,newComment]}:e));
-    }catch{/* silently fail */}
+    }catch{showToast('Failed to add comment');}
   };
 
   const openResubmit=(exp)=>{
@@ -1235,7 +1235,8 @@ const PerDiemView=({user,expenses,setExpenses,showToast,nextExpNum})=>{
     setLoading(true);setError('');setGsaData(null);setSubmitted(false);
     try{
       const yr=new Date().getFullYear();
-      const res=await fetch('https://api.gsa.gov/travel/perdiem/v2/rates/city/'+encodeURIComponent(city.trim())+'/state/'+state+'/year/'+yr+'?api_key=DEMO_KEY');
+      const gsaKey=window.GSA_API_KEY||'DEMO_KEY';
+      const res=await fetch('https://api.gsa.gov/travel/perdiem/v2/rates/city/'+encodeURIComponent(city.trim())+'/state/'+state+'/year/'+yr+'?api_key='+gsaKey);
       if(!res.ok)throw new Error();
       const data=await res.json();
       if(data.rates&&data.rates.length>0)setGsaData(data);

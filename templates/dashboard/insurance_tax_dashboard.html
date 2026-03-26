@@ -1,0 +1,365 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Insurance & Tax Dashboard | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ── Layout ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.it-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+
+/* ── Page header ── */
+.it-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+}
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+.it-header-sub { font-size: 11px; color: var(--t3); margin-top: 2px; }
+
+/* ── Cards ── */
+.card-dark {
+  background: #FFFFFF; border: 1px solid #ECEAE5;
+  border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  transition: box-shadow .2s, transform .2s, background .25s;
+}
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
+
+/* ── KPI grid — 4 columns ── */
+.metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr) !important; gap: 12px; margin: 0 0 24px; }
+.kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent, #273B56) !important; }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
+.kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; line-height: 1; margin-bottom: 6px; }
+.kpi-card .kpi-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── Section headers ── */
+.section-hdr { margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--bdr); }
+.section-title { font-size: 20px; font-weight: 700; color: var(--t1); letter-spacing: .01em; }
+.section-sub { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; margin-top: 3px; }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.charts-row-3 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+.charts-row-full { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 16px; }
+.chart-card { padding: 24px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; }
+.chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
+.chart-wrap { position: relative; height: 280px; margin-top: 16px; }
+.chart-wrap-tall { position: relative; height: 340px; margin-top: 16px; }
+
+/* ── Table ── */
+.it-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.it-table th {
+  text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .1em; color: #6D6A63;
+  border-bottom: 1px solid #ECEAE5;
+  position: sticky; top: 0; background: #fff; z-index: 1;
+}
+.it-table th:not(:first-child) { text-align: right; }
+.it-table td { padding: 8px 8px; border-bottom: 1px solid #F9F8F5; color: #1D1B18; }
+.it-table td:not(:first-child) { text-align: right; }
+.it-table tr:hover td { background: #FDFCFA; }
+.it-table tr:last-child td { border-bottom: none; }
+
+/* Risk badges */
+.risk-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+}
+.risk-high { background: #FEE2E2; color: #D44040; }
+.risk-watch { background: #FEF3C7; color: #D47820; }
+.risk-ok { background: #D1FAE5; color: #22915A; }
+
+/* ── See-all toggle ── */
+.see-all-btn {
+  display: inline-block; margin-top: 12px; padding: 6px 16px; border-radius: 6px;
+  border: 1px solid #ECEAE5; background: #FDFCFA; color: #6D6A63;
+  font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s;
+}
+.see-all-btn:hover { border-color: #273B56; color: #273B56; }
+.hidden-row { display: none; }
+
+/* ── No-data state ── */
+.no-data-msg {
+  text-align: center; padding: 80px 24px; color: #6D6A63; font-size: 14px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 1100px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  .charts-row, .charts-row-3 { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .metrics-grid { grid-template-columns: 1fr !important; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="it-root">
+
+  <!-- ── Header ── -->
+  <div class="it-header">
+    <div class="page-crumb">
+      <a href="/overview/">Dashboard</a>
+      <span class="page-crumb-sep">/</span>
+      Insights &amp; Analytics
+      <span class="page-crumb-sep">/</span>
+      Insurance &amp; Tax
+    </div>
+    <div class="page-title-text">Insurance & Tax Dashboard</div>
+    {% if period_label %}
+    <div class="it-header-sub">Trailing 12 Months: {{ period_label }}</div>
+    {% endif %}
+  </div>
+
+  {% if no_access %}
+  <div class="no-data-msg">You do not have access to any properties. Contact your administrator.</div>
+  {% elif no_data %}
+  <div class="no-data-msg">No insurance &amp; tax data available.</div>
+  {% else %}
+
+  <!-- ═══ KPI Cards ═══ -->
+  <div class="metrics-grid">
+    <!-- Total Insurance Cost -->
+    <div class="card-dark kpi-card" style="--accent:#273B56;">
+      <div class="kpi-label">Total Insurance Cost</div>
+      <div class="kpi-value">${{ total_insurance|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Trailing 12 months</div>
+    </div>
+    <!-- Total Tax Cost -->
+    <div class="card-dark kpi-card" style="--accent:#5B7A9D;">
+      <div class="kpi-label">Total Tax Cost</div>
+      <div class="kpi-value">${{ total_tax|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Trailing 12 months</div>
+    </div>
+    <!-- Insurance / Unit -->
+    <div class="card-dark kpi-card" style="--accent:#D47820;">
+      <div class="kpi-label">Insurance / Unit</div>
+      <div class="kpi-value">${{ insurance_per_unit|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Annualized per unit</div>
+    </div>
+    <!-- Tax / Unit -->
+    <div class="card-dark kpi-card" style="--accent:#22915A;">
+      <div class="kpi-label">Tax / Unit</div>
+      <div class="kpi-value">${{ tax_per_unit|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Annualized per unit</div>
+    </div>
+  </div>
+
+  <!-- ═══ Charts Row: Monthly Trend + Insurance Breakdown ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Cost Analysis</div>
+    <div class="section-sub">Monthly trend and insurance breakdown</div>
+  </div>
+  <div class="charts-row-3">
+    <!-- Monthly Trend (stacked bar) -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Monthly Trend</div>
+      <div class="chart-sub">INSURANCE VS TAX — TRAILING 12 MONTHS</div>
+      <div class="chart-wrap">
+        <canvas id="monthlyTrendChart"></canvas>
+      </div>
+    </div>
+    <!-- Insurance Breakdown (donut) -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Insurance Breakdown</div>
+      <div class="chart-sub">BY TYPE — TRAILING 12 MONTHS</div>
+      <div class="chart-wrap">
+        <canvas id="insBreakdownChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Chart: Cost Per Unit by Property ═══ -->
+  <div class="charts-row-full">
+    <div class="card-dark chart-card">
+      <div class="chart-title">Cost Per Unit by Property</div>
+      <div class="chart-sub">TOP 10 HIGHEST — INSURANCE + TAX COMBINED</div>
+      <div class="chart-wrap-tall">
+        <canvas id="cpuChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Property Detail Table ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Property Detail</div>
+    <div class="section-sub">Sorted by cost per unit — highest first</div>
+  </div>
+  <div class="card-dark" style="padding: 20px; overflow-x: auto;">
+    <table class="it-table" id="propertyTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Units</th>
+          <th>Insurance Cost</th>
+          <th>Tax Cost</th>
+          <th>Total</th>
+          <th>Per Unit</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in property_details %}
+        <tr class="{% if forloop.counter > 15 %}hidden-row{% endif %}">
+          <td style="text-align:left; font-weight:500;">{{ p.name }}</td>
+          <td>{{ p.units|intcomma }}</td>
+          <td>${{ p.insurance|floatformat:0|intcomma }}</td>
+          <td>${{ p.tax|floatformat:0|intcomma }}</td>
+          <td style="font-weight:600;">${{ p.total|floatformat:0|intcomma }}</td>
+          <td style="font-weight:600;">${{ p.per_unit|floatformat:0|intcomma }}</td>
+          <td>
+            <span class="risk-badge risk-{{ p.risk }}">{{ p.risk }}</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if property_count > 15 %}
+    <button class="see-all-btn" id="seeAllBtn" onclick="toggleAllRows()">
+      See all {{ property_count }} properties
+    </button>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if not no_access and not no_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const fmt = v => '$' + Math.round(v).toLocaleString();
+  const chartFont = { family: "'DM Sans', system-ui, sans-serif" };
+
+  // ── Monthly Trend Chart (stacked bar) ──
+  const trendCtx = document.getElementById('monthlyTrendChart').getContext('2d');
+  new Chart(trendCtx, {
+    type: 'bar',
+    data: {
+      labels: {{ trend_labels|safe }},
+      datasets: [
+        {
+          label: 'Insurance',
+          data: {{ trend_insurance|safe }},
+          backgroundColor: 'rgba(39, 59, 86, 0.85)',
+          borderRadius: 4,
+          barPercentage: 0.7,
+        },
+        {
+          label: 'Tax',
+          data: {{ trend_tax|safe }},
+          backgroundColor: 'rgba(91, 122, 157, 0.75)',
+          borderRadius: 4,
+          barPercentage: 0.7,
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'top', labels: { font: chartFont, boxWidth: 12, padding: 16 } },
+        tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.parsed.y) } }
+      },
+      scales: {
+        x: { stacked: true, ticks: { font: chartFont }, grid: { display: false } },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          ticks: { callback: v => fmt(v), font: chartFont },
+          grid: { color: '#F1F5F9' }
+        }
+      }
+    }
+  });
+
+  // ── Insurance Breakdown Donut ──
+  const bd = {{ ins_breakdown|safe }};
+  const donutLabels = [];
+  const donutValues = [];
+  const donutColors = ['rgba(39, 59, 86, 0.85)', 'rgba(212, 120, 32, 0.85)', 'rgba(34, 145, 90, 0.85)', 'rgba(148, 163, 184, 0.7)'];
+  if (bd.property) { donutLabels.push('Property Insurance'); donutValues.push(bd.property); }
+  if (bd.liability) { donutLabels.push('General Liability'); donutValues.push(bd.liability); }
+  if (bd.captive) { donutLabels.push('Captive Insurance'); donutValues.push(bd.captive); }
+  if (bd.other) { donutLabels.push('Other Insurance'); donutValues.push(bd.other); }
+
+  const donutCtx = document.getElementById('insBreakdownChart').getContext('2d');
+  new Chart(donutCtx, {
+    type: 'doughnut',
+    data: {
+      labels: donutLabels,
+      datasets: [{
+        data: donutValues,
+        backgroundColor: donutColors.slice(0, donutValues.length),
+        borderWidth: 2,
+        borderColor: '#fff',
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '55%',
+      plugins: {
+        legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12, padding: 14 } },
+        tooltip: { callbacks: { label: ctx => ctx.label + ': ' + fmt(ctx.parsed) } }
+      }
+    }
+  });
+
+  // ── Cost Per Unit by Property (horizontal bar) ──
+  const cpuCtx = document.getElementById('cpuChart').getContext('2d');
+  new Chart(cpuCtx, {
+    type: 'bar',
+    data: {
+      labels: {{ cpu_labels|safe }},
+      datasets: [{
+        label: 'Cost / Unit',
+        data: {{ cpu_values|safe }},
+        backgroundColor: 'rgba(39, 59, 86, 0.8)',
+        borderRadius: 3,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.x) + ' / unit' } }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          ticks: { callback: v => fmt(v), font: chartFont },
+          grid: { color: '#F1F5F9' }
+        },
+        y: {
+          ticks: { font: { ...chartFont, size: 11 } },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+});
+
+// ── See all toggle ──
+function toggleAllRows() {
+  const rows = document.querySelectorAll('#propertyTable .hidden-row');
+  const btn = document.getElementById('seeAllBtn');
+  const showing = btn.dataset.expanded === 'true';
+  rows.forEach(r => r.style.display = showing ? 'none' : '');
+  btn.textContent = showing ? 'See all {{ property_count }} properties' : 'Show less';
+  btn.dataset.expanded = showing ? 'false' : 'true';
+}
+</script>
+{% endif %}
+{% endblock %}

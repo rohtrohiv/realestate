@@ -10,7 +10,7 @@
   <style>
     /* Brand variables + shared design tokens */
     :root{
-      --nav-bg:#1F3639; --nav-text:#F7FAFC; --aqua:#59E6F6; --topbar-h:80px;
+      --nav-bg:#1C2C4A; --nav-text:#F7FAFC; --aqua:#59E6F6; --topbar-h:80px;
       /* Page & surface */
       --bg:#FDFCFA; --bg2:#F9F8F5; --bg3:#F0EFEA;
       --bdr:#ECEAE5; --bdr2:#D5D3CD; --bdr3:#A8A49D;
@@ -493,6 +493,11 @@
                     <a href="/insights/revenue/">Revenue Optimization</a>
                     <a href="/insights/market-benchmarking/">Market Benchmarking</a>
                     <a href="/insights/renewal-pipeline/">Renewal Pipeline</a>
+                    <a href="/insights/capex/">Capital Expenditures</a>
+                    <a href="/insights/insurance/">Insurance & Taxes</a>
+                    <a href="/insights/payroll/">Payroll & Staffing</a>
+                    <a href="/insights/investor/">Investor Summary</a>
+                    <a href="/insights/lease-audit/">Lease Audit</a>
                   </div>
                 </div>
               </div>
@@ -591,6 +596,11 @@
       <a href="/insights/revenue/" class="big-item drawer-child">Revenue Optimization</a>
       <a href="/insights/market-benchmarking/" class="big-item drawer-child">Market Benchmarking</a>
       <a href="/insights/renewal-pipeline/" class="big-item drawer-child">Renewal Pipeline</a>
+      <a href="/insights/capex/" class="big-item drawer-child">Capital Expenditures</a>
+      <a href="/insights/insurance/" class="big-item drawer-child">Insurance &amp; Taxes</a>
+      <a href="/insights/payroll/" class="big-item drawer-child">Payroll &amp; Staffing</a>
+      <a href="/insights/investor/" class="big-item drawer-child">Investor Summary</a>
+      <a href="/insights/lease-audit/" class="big-item drawer-child">Lease Audit</a>
 
       {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
       <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:14px 6px 6px">

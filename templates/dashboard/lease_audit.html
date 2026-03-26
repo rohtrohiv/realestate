@@ -1,0 +1,368 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Lease Audit | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ── Layout ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.la-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+
+/* ── Page header ── */
+.la-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+}
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+.la-header-sub { font-size: 11px; color: var(--t3); margin-top: 2px; }
+
+/* ── Cards ── */
+.card-dark {
+  background: #FFFFFF; border: 1px solid #ECEAE5;
+  border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  transition: box-shadow .2s, transform .2s, background .25s;
+}
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
+
+/* ── KPI grid — 4 columns ── */
+.metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr) !important; gap: 12px; margin: 0 0 24px; }
+.kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent, #273B56) !important; }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
+.kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; line-height: 1; margin-bottom: 6px; }
+.kpi-card .kpi-sub { font-size: 11px; color: #94A3B8; }
+.kpi-neg { color: #D44040 !important; }
+
+/* ── Section headers ── */
+.section-hdr { margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--bdr); }
+.section-title { font-size: 20px; font-weight: 700; color: var(--t1); letter-spacing: .01em; }
+.section-sub { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; margin-top: 3px; }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.charts-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.chart-card { padding: 24px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; }
+.chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
+.chart-wrap { position: relative; height: 280px; margin-top: 16px; }
+.chart-wrap-tall { position: relative; height: 340px; margin-top: 16px; }
+
+/* ── Table ── */
+.la-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.la-table th {
+  text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .1em; color: #6D6A63;
+  border-bottom: 1px solid #ECEAE5;
+  position: sticky; top: 0; background: #fff; z-index: 1;
+}
+.la-table th:not(:first-child) { text-align: right; }
+.la-table td { padding: 8px 8px; border-bottom: 1px solid #F9F8F5; color: #1D1B18; }
+.la-table td:not(:first-child) { text-align: right; }
+.la-table tr:hover td { background: #FDFCFA; }
+.la-table tr:last-child td { border-bottom: none; }
+
+/* Status badges */
+.status-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+}
+.status-below { background: #FEF3C7; color: #D47820; }
+.status-expired { background: #FEE2E2; color: #D44040; }
+.status-mtm { background: #FEE2E2; color: #D44040; }
+.status-missing { background: #E0E7FF; color: #4338CA; }
+
+/* ── See-all toggle ── */
+.see-all-btn {
+  display: inline-block; margin-top: 12px; padding: 6px 16px; border-radius: 6px;
+  border: 1px solid #ECEAE5; background: #FDFCFA; color: #6D6A63;
+  font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s;
+}
+.see-all-btn:hover { border-color: #273B56; color: #273B56; }
+.hidden-row { display: none; }
+
+/* ── No-data state ── */
+.no-data-msg {
+  text-align: center; padding: 80px 24px; color: #6D6A63; font-size: 14px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 1100px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  .charts-row, .charts-row-3 { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .metrics-grid { grid-template-columns: 1fr !important; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="la-root">
+
+  <!-- ── Header ── -->
+  <div class="la-header">
+    <div class="page-crumb">
+      <a href="/overview/">Dashboard</a>
+      <span class="page-crumb-sep">/</span>
+      Insights &amp; Analytics
+      <span class="page-crumb-sep">/</span>
+      Lease Audit
+    </div>
+    <div class="page-title-text">Lease Audit / Revenue Assurance</div>
+    <div class="la-header-sub">Identifies revenue leakage from below-market rents, expired leases, and missing charges</div>
+  </div>
+
+  {% if no_access %}
+  <div class="no-data-msg">You do not have access to any properties. Contact your administrator.</div>
+  {% elif no_data %}
+  <div class="no-data-msg">No lease data available.</div>
+  {% else %}
+
+  <!-- ═══ KPI Cards ═══ -->
+  <div class="metrics-grid">
+    <!-- Total Revenue at Risk -->
+    <div class="card-dark kpi-card" style="--accent:#D44040;">
+      <div class="kpi-label">Total Revenue at Risk</div>
+      <div class="kpi-value kpi-neg">${{ total_revenue_at_risk|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Monthly loss-to-lease (market - effective)</div>
+    </div>
+    <!-- Units Below Market -->
+    <div class="card-dark kpi-card" style="--accent:#D47820;">
+      <div class="kpi-label">Units Below Market</div>
+      <div class="kpi-value">{{ units_below_market|intcomma }}</div>
+      <div class="kpi-sub">Effective rent &lt; market rent</div>
+    </div>
+    <!-- Expired Leases -->
+    <div class="card-dark kpi-card" style="--accent:#D44040;">
+      <div class="kpi-label">Expired Leases</div>
+      <div class="kpi-value">{{ expired_count|intcomma }}</div>
+      <div class="kpi-sub">Occupied units past lease end (MTM)</div>
+    </div>
+    <!-- Avg Loss-to-Lease -->
+    <div class="card-dark kpi-card" style="--accent:#273B56;">
+      <div class="kpi-label">Avg Loss-to-Lease / Unit</div>
+      <div class="kpi-value">${{ avg_ltl|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Per unit monthly gap</div>
+    </div>
+  </div>
+
+  <!-- ═══ Charts ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Revenue Leakage Analysis</div>
+    <div class="section-sub">Loss-to-lease distribution and property-level breakdowns</div>
+  </div>
+  <div class="charts-row-3">
+    <!-- Loss-to-Lease Histogram -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Loss-to-Lease Distribution</div>
+      <div class="chart-sub">UNITS BY GAP RANGE</div>
+      <div class="chart-wrap">
+        <canvas id="histogramChart"></canvas>
+      </div>
+    </div>
+    <!-- Top 10 Properties by LTL -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Top 10 by Loss-to-Lease</div>
+      <div class="chart-sub">TOTAL MONTHLY GAP BY PROPERTY</div>
+      <div class="chart-wrap-tall">
+        <canvas id="ltlPropertyChart"></canvas>
+      </div>
+    </div>
+    <!-- Expired Leases by Property -->
+    <div class="card-dark chart-card">
+      <div class="chart-title">Expired Leases by Property</div>
+      <div class="chart-sub">TOP 10 PROPERTIES</div>
+      <div class="chart-wrap-tall">
+        <canvas id="expiredPropertyChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Unit Detail Table ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Unit Detail</div>
+    <div class="section-sub">Sorted by gap (market - effective) descending &mdash; {{ detail_count|intcomma }} units flagged</div>
+  </div>
+  <div class="card-dark" style="padding: 20px; overflow-x: auto;">
+    <table class="la-table" id="detailTable">
+      <thead>
+        <tr>
+          <th>Property</th>
+          <th>Unit</th>
+          <th>Resident</th>
+          <th>Effective Rent</th>
+          <th>Market Rent</th>
+          <th>Gap ($)</th>
+          <th>Lease End</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in detail_rows %}
+        <tr class="{% if forloop.counter > 20 %}hidden-row{% endif %}">
+          <td style="text-align:left; font-weight:500;">{{ row.property }}</td>
+          <td style="text-align:left;">{{ row.unit }}</td>
+          <td style="text-align:left;">{{ row.resident }}</td>
+          <td>${{ row.eff_rent|floatformat:0|intcomma }}</td>
+          <td>${{ row.mkt_rent|floatformat:0|intcomma }}</td>
+          <td class="{% if row.gap > 0 %}kpi-neg{% endif %}">${{ row.gap|floatformat:0|intcomma }}</td>
+          <td>{{ row.lease_end }}</td>
+          <td>
+            {% if 'Below Market' in row.status and 'MTM' in row.status %}
+              <span class="status-badge status-mtm">Below Market / MTM</span>
+            {% elif 'Below Market' in row.status %}
+              <span class="status-badge status-below">Below Market</span>
+            {% elif 'Expired' in row.status %}
+              <span class="status-badge status-expired">Expired / MTM</span>
+            {% elif 'Missing' in row.status %}
+              <span class="status-badge status-missing">Missing Charges</span>
+            {% else %}
+              <span class="status-badge">{{ row.status }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if detail_count > 20 %}
+    <button class="see-all-btn" id="seeAllBtn" onclick="toggleAllRows()">
+      See all {{ detail_count|intcomma }} units
+    </button>
+    {% endif %}
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if not no_access and not no_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const fmt = v => '$' + Math.round(v).toLocaleString();
+  const chartFont = { family: "'DM Sans', system-ui, sans-serif" };
+
+  // ── Loss-to-Lease Histogram ──
+  new Chart(document.getElementById('histogramChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: {{ histogram_labels|safe }},
+      datasets: [{
+        label: 'Units',
+        data: {{ histogram_values|safe }},
+        backgroundColor: [
+          'rgba(39, 59, 86, 0.5)',
+          'rgba(39, 59, 86, 0.6)',
+          'rgba(212, 120, 32, 0.7)',
+          'rgba(212, 64, 64, 0.7)',
+          'rgba(212, 64, 64, 0.9)'
+        ],
+        borderRadius: 4,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => ctx.parsed.y + ' units' } }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: { font: chartFont, stepSize: 1 },
+          grid: { color: '#F1F5F9' }
+        },
+        x: { ticks: { font: chartFont }, grid: { display: false } }
+      }
+    }
+  });
+
+  // ── Top 10 Properties by LTL (horizontal bar) ──
+  new Chart(document.getElementById('ltlPropertyChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: {{ ltl_prop_labels|safe }},
+      datasets: [{
+        label: 'Loss-to-Lease',
+        data: {{ ltl_prop_values|safe }},
+        backgroundColor: 'rgba(212, 64, 64, 0.75)',
+        borderRadius: 3,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => fmt(ctx.parsed.x) } }
+      },
+      scales: {
+        x: {
+          ticks: { callback: v => fmt(v), font: chartFont },
+          grid: { color: '#F1F5F9' }
+        },
+        y: {
+          ticks: { font: { ...chartFont, size: 11 } },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+
+  // ── Expired Leases by Property (horizontal bar) ──
+  new Chart(document.getElementById('expiredPropertyChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: {{ expired_prop_labels|safe }},
+      datasets: [{
+        label: 'Expired Leases',
+        data: {{ expired_prop_values|safe }},
+        backgroundColor: 'rgba(212, 120, 32, 0.75)',
+        borderRadius: 3,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => ctx.parsed.x + ' units' } }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          ticks: { font: chartFont, stepSize: 1 },
+          grid: { color: '#F1F5F9' }
+        },
+        y: {
+          ticks: { font: { ...chartFont, size: 11 } },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+
+  // ── See All toggle ──
+  window.toggleAllRows = function() {
+    const rows = document.querySelectorAll('#detailTable .hidden-row');
+    const btn = document.getElementById('seeAllBtn');
+    const showing = btn.dataset.showing === '1';
+    rows.forEach(r => r.style.display = showing ? 'none' : '');
+    btn.textContent = showing ? 'See all {{ detail_count }} units' : 'Show first 20';
+    btn.dataset.showing = showing ? '0' : '1';
+  };
+});
+</script>
+{% endif %}
+{% endblock %}

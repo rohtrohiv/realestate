@@ -118,6 +118,11 @@ urlpatterns = [
     path('insights/revenue/', views.revenue_optimization, name='revenue_optimization'),
     path('insights/market-benchmarking/', views.market_benchmarking, name='market_benchmarking'),
     path('insights/renewal-pipeline/', views.renewal_pipeline, name='renewal_pipeline'),
+    path('insights/insurance/', views.insurance_tax_dashboard, name='insurance_tax_dashboard'),
+    path('insights/capex/', views.capex_tracker, name='capex_tracker'),
+    path('insights/lease-audit/', views.lease_audit, name='lease_audit'),
+    path('insights/investor/', views.investor_asset_summary, name='investor_asset_summary'),
+    path('insights/payroll/', views.payroll_staffing, name='payroll_staffing'),
     # Site Visit PWA
     path('site-visit/', views.site_visit_app, name='site_visit_app'),
     path('api/site-visit/create/', views.site_visit_create_api, name='site_visit_create_api'),

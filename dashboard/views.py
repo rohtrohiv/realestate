@@ -26908,12 +26908,22 @@ def _scoped_expense_qs(user, role_obj=None):
 
 def _scoped_report_qs(user, role_obj=None):
     """Return ExpenseReport queryset scoped to what this user can see."""
-    from .models import ExpenseReport
+    from .models import ExpenseReport, Expense
     if role_obj is None:
         role_obj = _get_expense_role(user)
     role = role_obj.role if role_obj else 'employee'
-    if role in ('finance_admin', 'manager'):
+    if role == 'finance_admin':
         return ExpenseReport.objects.all()
+    if role == 'manager':
+        if role_obj.all_properties:
+            return ExpenseReport.objects.all()
+        scoped = role_obj.scoped_property_numbers or []
+        scoped_report_ids = Expense.objects.filter(
+            property_number__in=scoped
+        ).values_list('report_id', flat=True).distinct()
+        return ExpenseReport.objects.filter(
+            Q(submitted_by=user) | Q(id__in=scoped_report_ids)
+        )
     return ExpenseReport.objects.filter(submitted_by=user)
 
 
@@ -26987,6 +26997,15 @@ def _serialize_expense(exp, user=None):
         'created_at': exp.created_at.isoformat(),
         'attachments': attachments,
         'comments': comments,
+        'audit_log': [
+            {
+                'action': a.action,
+                'by': a.actor.get_full_name() or a.actor.email,
+                'at': a.created_at.isoformat(),
+                'note': a.note or '',
+            }
+            for a in exp.audit_entries.order_by('-created_at')
+        ],
     }
 
 
@@ -27018,6 +27037,15 @@ def _serialize_report(rpt, user=None):
         'created_at': rpt.created_at.isoformat(),
         'expenses': expenses,
         'comments': comments,
+        'audit_log': [
+            {
+                'action': a.action,
+                'by': a.actor.get_full_name() or a.actor.email,
+                'at': a.created_at.isoformat(),
+                'note': a.note or '',
+            }
+            for a in rpt.audit_entries.order_by('-created_at')
+        ],
     }
 
 
@@ -27242,6 +27270,15 @@ def expense_upload_api(request, pk):
     f = request.FILES.get('file')
     if not f:
         return JsonResponse({'error': 'No file'}, status=400)
+    # Validate file size (max 10MB) and type
+    MAX_SIZE = 10 * 1024 * 1024
+    ALLOWED_TYPES = {'.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.csv', '.xlsx', '.xls', '.doc', '.docx'}
+    if f.size > MAX_SIZE:
+        return JsonResponse({'error': 'File too large (max 10MB)'}, status=400)
+    import os as _os
+    ext = _os.path.splitext(f.name)[1].lower()
+    if ext not in ALLOWED_TYPES:
+        return JsonResponse({'error': f'File type {ext} not allowed'}, status=400)
     att = ExpenseAttachment.objects.create(
         expense=exp,
         file=f,
@@ -29316,3 +29353,1315 @@ def session_keepalive(request):
 	request.session['last_activity'] = now_ts
 	timeout = getattr(_settings, 'IDLE_SESSION_TIMEOUT', 1800)
 	return JsonResponse({'status': 'ok', 'timeout': timeout})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Insurance & Tax Dashboard – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def insurance_tax_dashboard(request):
+	"""Insurance & Tax Dashboard — Insights & Analytics."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND property_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/insurance_tax_dashboard.html', {
+			'no_access': True,
+		})
+
+	# ── Determine trailing 12-month window ──
+	with connection.cursor() as cur:
+		cur.execute("""
+			SELECT MAX(year * 100 + month)
+			FROM web_ai.income_statement_actual
+			WHERE subcategory = 'Insurance & Taxes'
+			  AND amount IS NOT NULL AND amount <> 0
+		""")
+		latest_ym = cur.fetchone()[0]
+
+	if not latest_ym:
+		return render(request, 'dashboard/insurance_tax_dashboard.html', {'no_data': True})
+
+	latest_year = latest_ym // 100
+	latest_month = latest_ym % 100
+
+	# Build trailing 12 months boundary
+	if latest_month >= 12:
+		start_year = latest_year
+		start_month = 1
+	else:
+		start_year = latest_year - 1
+		start_month = latest_month + 1
+
+	date_clause = "(year > %s OR (year = %s AND month >= %s)) AND (year < %s OR (year = %s AND month <= %s))"
+	date_params = [start_year, start_year, start_month, latest_year, latest_year, latest_month]
+
+	base_where = f"""
+		WHERE subcategory = 'Insurance & Taxes'
+		  AND amount IS NOT NULL AND amount <> 0
+		  AND property_name NOT ILIKE '%%livcor%%'
+		  AND {date_clause}
+		  {rls_clause}
+	"""
+	base_params = date_params + rls_params
+
+	# ── KPI Cards ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				COALESCE(SUM(CASE WHEN account_code LIKE '6710%%' THEN amount ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN account_code LIKE '6720%%' THEN amount ELSE 0 END), 0),
+				COALESCE(SUM(amount), 0)
+			FROM web_ai.income_statement_actual
+			{base_where}
+		""", base_params)
+		kpi_row = cur.fetchone()
+
+	total_insurance = float(kpi_row[0])
+	total_tax = float(kpi_row[1])
+
+	# Get total units (distinct properties to avoid double counting)
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(total_units), 0)
+			FROM (
+				SELECT property_code, MAX(total_units) AS total_units
+				FROM web_ai.income_statement_actual
+				{base_where}
+				  AND total_units IS NOT NULL AND total_units > 0
+				GROUP BY property_code
+			) sub
+		""", base_params)
+		total_units = float(cur.fetchone()[0]) or 1  # avoid div/0
+
+	insurance_per_unit = round(total_insurance / total_units, 0)
+	tax_per_unit = round(total_tax / total_units, 0)
+
+	# ── Monthly Trend (stacked bar: insurance vs tax) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT year, month,
+				COALESCE(SUM(CASE WHEN account_code LIKE '6710%%' THEN amount ELSE 0 END), 0) AS ins,
+				COALESCE(SUM(CASE WHEN account_code LIKE '6720%%' THEN amount ELSE 0 END), 0) AS tax
+			FROM web_ai.income_statement_actual
+			{base_where}
+			GROUP BY year, month
+			ORDER BY year, month
+		""", base_params)
+		trend_rows = cur.fetchall()
+
+	trend_labels = []
+	trend_insurance = []
+	trend_tax = []
+	for r in trend_rows:
+		try:
+			lbl = date(int(r[0]), int(r[1]), 1).strftime('%b %Y')
+		except Exception:
+			lbl = f"{r[0]}-{r[1]}"
+		trend_labels.append(lbl)
+		trend_insurance.append(float(r[2]))
+		trend_tax.append(float(r[3]))
+
+	# ── Insurance Breakdown by Type (donut) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				COALESCE(SUM(CASE WHEN account_code = '6710.01' THEN amount ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN account_code = '6710.02' THEN amount ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN account_code = '6710.03' THEN amount ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN account_code = '6710' AND account_code NOT LIKE '6710.%%' THEN amount ELSE 0 END), 0)
+			FROM web_ai.income_statement_actual
+			{base_where}
+		""", base_params)
+		breakdown = cur.fetchone()
+
+	ins_breakdown = {
+		'property': float(breakdown[0]),
+		'liability': float(breakdown[1]),
+		'captive': float(breakdown[2]),
+		'other': float(breakdown[3]),
+	}
+
+	# ── Cost Per Unit by Property (top 10 highest, horizontal bar) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT property_name,
+				MAX(total_units) AS units,
+				COALESCE(SUM(amount), 0) AS total_cost
+			FROM web_ai.income_statement_actual
+			{base_where}
+			  AND total_units IS NOT NULL AND total_units > 0
+			GROUP BY property_name
+			ORDER BY (COALESCE(SUM(amount), 0) / NULLIF(MAX(total_units), 0)) DESC
+			LIMIT 10
+		""", base_params)
+		cpu_rows = cur.fetchall()
+
+	cpu_labels = []
+	cpu_values = []
+	for r in cpu_rows:
+		cpu_labels.append(r[0] or 'Unknown')
+		units_val = float(r[1]) if r[1] else 1
+		cpu_values.append(round(float(r[2]) / units_val, 0))
+
+	# ── Property Detail Table ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT property_name,
+				MAX(total_units) AS units,
+				COALESCE(SUM(CASE WHEN account_code LIKE '6710%%' THEN amount ELSE 0 END), 0) AS ins_cost,
+				COALESCE(SUM(CASE WHEN account_code LIKE '6720%%' THEN amount ELSE 0 END), 0) AS tax_cost,
+				COALESCE(SUM(amount), 0) AS total_cost
+			FROM web_ai.income_statement_actual
+			{base_where}
+			  AND total_units IS NOT NULL AND total_units > 0
+			GROUP BY property_name
+			ORDER BY (COALESCE(SUM(amount), 0) / NULLIF(MAX(total_units), 0)) DESC
+		""", base_params)
+		detail_rows = cur.fetchall()
+
+	property_details = []
+	# Compute portfolio average per-unit for risk badges
+	avg_per_unit = (total_insurance + total_tax) / total_units if total_units else 0
+	for r in detail_rows:
+		pname = r[0] or 'Unknown'
+		units = float(r[1]) if r[1] else 0
+		ins_cost = float(r[2])
+		tax_cost = float(r[3])
+		total_cost = float(r[4])
+		per_unit = round(total_cost / units, 0) if units else 0
+		# Risk badge: >1.5x avg = high, >1.15x = watch, else ok
+		if avg_per_unit and per_unit > avg_per_unit * 1.5:
+			risk = 'high'
+		elif avg_per_unit and per_unit > avg_per_unit * 1.15:
+			risk = 'watch'
+		else:
+			risk = 'ok'
+		property_details.append({
+			'name': pname,
+			'units': int(units),
+			'insurance': ins_cost,
+			'tax': tax_cost,
+			'total': total_cost,
+			'per_unit': per_unit,
+			'risk': risk,
+		})
+
+	period_label = f"{date(start_year, start_month, 1).strftime('%b %Y')} – {date(latest_year, latest_month, 1).strftime('%b %Y')}"
+
+	context = {
+		'period_label': period_label,
+		'total_insurance': total_insurance,
+		'total_tax': total_tax,
+		'insurance_per_unit': insurance_per_unit,
+		'tax_per_unit': tax_per_unit,
+		'trend_labels': json.dumps(trend_labels),
+		'trend_insurance': json.dumps(trend_insurance),
+		'trend_tax': json.dumps(trend_tax),
+		'ins_breakdown': json.dumps(ins_breakdown),
+		'cpu_labels': json.dumps(cpu_labels),
+		'cpu_values': json.dumps(cpu_values),
+		'property_details': property_details,
+		'property_count': len(property_details),
+	}
+	return render(request, 'dashboard/insurance_tax_dashboard.html', context)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Capital Expenditure Tracker – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def capex_tracker(request):
+	"""Capital Expenditure Tracker – Insights & Analytics page."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params: list = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND i.property_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/capex_tracker.html', {'no_access': True})
+
+	# ── Trailing 12-month date range ──
+	with connection.cursor() as cur:
+		cur.execute("""
+			SELECT MAX(make_date(year::int, month::int, 1))
+			FROM web_ai.income_statement_actual
+			WHERE category = 'CapEx' AND subcategory = 'Capital Expenditures'
+			  AND is_summary_line = false AND amount IS NOT NULL AND amount <> 0
+		""")
+		latest_row = cur.fetchone()
+		latest_date = latest_row[0] if latest_row else None
+
+	if not latest_date:
+		return render(request, 'dashboard/capex_tracker.html', {'no_data': True})
+
+	start_date = latest_date - timedelta(days=365)
+
+	date_filter = """
+		make_date(i.year::int, i.month::int, 1) > %s
+		AND make_date(i.year::int, i.month::int, 1) <= %s
+	"""
+	date_params = [start_date, latest_date]
+
+	livcor_clause = """
+		AND i.property_name NOT IN (
+			SELECT ps.property_name
+			FROM web_ai.real_estate_owned_managed_property_stage ps
+			WHERE ps.equity_partner ILIKE '%%livcor%%'
+		)
+	"""
+
+	base_where = f"""
+		WHERE i.category = 'CapEx'
+		  AND i.subcategory = 'Capital Expenditures'
+		  AND i.is_summary_line = false
+		  AND {date_filter}
+		  {livcor_clause}
+		  {rls_clause}
+	"""
+	base_params = date_params + rls_params
+
+	# ── KPI 1: Total CapEx Spend ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(i.amount), 0)
+			FROM web_ai.income_statement_actual i
+			{base_where}
+		""", base_params)
+		total_capex = float(cur.fetchone()[0])
+
+	# ── KPI 2: Avg CapEx / Unit ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(i.amount), 0),
+			       COALESCE(
+			           (SELECT SUM(sub.total_units) FROM (
+			                SELECT i2.property_name, MAX(i2.total_units) AS total_units
+			                FROM web_ai.income_statement_actual i2
+			                WHERE i2.category = 'CapEx'
+			                  AND i2.subcategory = 'Capital Expenditures'
+			                  AND i2.is_summary_line = false
+			                  AND i2.total_units IS NOT NULL AND i2.total_units > 0
+			                  AND make_date(i2.year::int, i2.month::int, 1) > %s
+			                  AND make_date(i2.year::int, i2.month::int, 1) <= %s
+			                  AND i2.property_name NOT IN (
+			                      SELECT ps.property_name
+			                      FROM web_ai.real_estate_owned_managed_property_stage ps
+			                      WHERE ps.equity_partner ILIKE '%%livcor%%'
+			                  )
+			                GROUP BY i2.property_name
+			            ) sub
+			           ), 0)
+			FROM web_ai.income_statement_actual i
+			{base_where}
+		""", date_params + base_params)
+		row = cur.fetchone()
+		total_spend_for_avg = float(row[0])
+		total_units_sum = float(row[1]) if row[1] else 0
+		avg_capex_per_unit = round(total_spend_for_avg / total_units_sum, 0) if total_units_sum else 0
+
+	# ── KPI 3: Top Category (by spend) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT i.account_name, COALESCE(SUM(i.amount), 0) AS spend
+			FROM web_ai.income_statement_actual i
+			{base_where}
+			GROUP BY i.account_name
+			ORDER BY spend DESC
+			LIMIT 1
+		""", base_params)
+		top_cat_row = cur.fetchone()
+		top_category = top_cat_row[0] if top_cat_row else 'N/A'
+		top_category_spend = float(top_cat_row[1]) if top_cat_row else 0
+
+	# ── KPI 4: Properties with CapEx ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COUNT(DISTINCT i.property_name)
+			FROM web_ai.income_statement_actual i
+			{base_where}
+		""", base_params)
+		properties_with_capex = cur.fetchone()[0] or 0
+
+	# ── Chart 1: Monthly CapEx Trend (trailing 12mo) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT make_date(i.year::int, i.month::int, 1) AS period,
+			       COALESCE(SUM(i.amount), 0)
+			FROM web_ai.income_statement_actual i
+			{base_where}
+			GROUP BY period
+			ORDER BY period
+		""", base_params)
+		trend_rows = cur.fetchall()
+
+	trend_labels = []
+	trend_values = []
+	for r in trend_rows:
+		if hasattr(r[0], 'strftime'):
+			trend_labels.append(r[0].strftime('%b %Y'))
+		else:
+			trend_labels.append(str(r[0]))
+		trend_values.append(float(r[1]))
+
+	# ── Chart 2: Top 10 Categories by Spend ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT i.account_name, COALESCE(SUM(i.amount), 0) AS spend
+			FROM web_ai.income_statement_actual i
+			{base_where}
+			GROUP BY i.account_name
+			ORDER BY spend DESC
+			LIMIT 10
+		""", base_params)
+		cat_rows = cur.fetchall()
+
+	cat_labels = [r[0] or 'Unknown' for r in cat_rows]
+	cat_values = [float(r[1]) for r in cat_rows]
+
+	# ── Chart 3: CapEx per Unit by Property (top 10) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT i.property_name,
+			       COALESCE(SUM(i.amount), 0) AS spend,
+			       MAX(i.total_units) AS units
+			FROM web_ai.income_statement_actual i
+			{base_where}
+			  AND i.total_units IS NOT NULL AND i.total_units > 0
+			GROUP BY i.property_name
+			ORDER BY (COALESCE(SUM(i.amount), 0) / NULLIF(MAX(i.total_units), 0)) DESC
+			LIMIT 10
+		""", base_params)
+		cpu_rows = cur.fetchall()
+
+	cpu_labels = [r[0] or 'Unknown' for r in cpu_rows]
+	cpu_values = [round(float(r[1]) / float(r[2]), 0) if r[2] and float(r[2]) > 0 else 0 for r in cpu_rows]
+
+	# ── Property Detail Table ──
+	with connection.cursor() as cur:
+		detail_date_filter = date_filter.replace('i.', 'i2.')
+		cur.execute(f"""
+			SELECT i.property_name,
+			       MAX(i.total_units) AS units,
+			       COALESCE(SUM(i.amount), 0) AS total_capex,
+			       CASE WHEN MAX(i.total_units) > 0
+			            THEN ROUND((SUM(i.amount) / MAX(i.total_units))::numeric, 0)
+			            ELSE 0 END AS capex_per_unit,
+			       (SELECT i2.account_name
+			        FROM web_ai.income_statement_actual i2
+			        WHERE i2.property_name = i.property_name
+			          AND i2.category = 'CapEx'
+			          AND i2.subcategory = 'Capital Expenditures'
+			          AND i2.is_summary_line = false
+			          AND {detail_date_filter}
+			        GROUP BY i2.account_name
+			        ORDER BY SUM(i2.amount) DESC
+			        LIMIT 1) AS top_cat
+			FROM web_ai.income_statement_actual i
+			{base_where}
+			GROUP BY i.property_name
+			ORDER BY capex_per_unit DESC
+		""", date_params + base_params)
+		detail_rows = cur.fetchall()
+
+	property_details = []
+	for r in detail_rows:
+		cpu = float(r[3]) if r[3] else 0
+		if cpu > 3000:
+			risk = 'high'
+		elif cpu > 1500:
+			risk = 'watch'
+		else:
+			risk = 'ok'
+		property_details.append({
+			'name': r[0] or 'Unknown',
+			'units': int(r[1]) if r[1] else 0,
+			'total_capex': float(r[2]),
+			'capex_per_unit': cpu,
+			'top_category': r[4] or 'N/A',
+			'risk': risk,
+		})
+
+	period_label = f"{(start_date + timedelta(days=1)).strftime('%b %Y')} \u2013 {latest_date.strftime('%b %Y')}"
+
+	context = {
+		'period_label': period_label,
+		'total_capex': total_capex,
+		'avg_capex_per_unit': avg_capex_per_unit,
+		'top_category': top_category,
+		'top_category_spend': top_category_spend,
+		'properties_with_capex': properties_with_capex,
+		'trend_labels': json.dumps(trend_labels),
+		'trend_values': json.dumps(trend_values),
+		'cat_labels': json.dumps(cat_labels),
+		'cat_values': json.dumps(cat_values),
+		'cpu_labels': json.dumps(cpu_labels),
+		'cpu_values': json.dumps(cpu_values),
+		'property_details': property_details,
+		'property_count': len(property_details),
+	}
+	return render(request, 'dashboard/capex_tracker.html', context)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lease Audit / Revenue Assurance
+# ─────────────────────────────────────────────────────────────────────────────
+
+@login_required
+def lease_audit(request):
+	"""Lease Audit / Revenue Assurance — Insights & Analytics."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND community_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/lease_audit.html', {'no_access': True})
+
+	base_filter = "WHERE equity_partner NOT ILIKE '%%LivCor%%'" + rls_clause
+
+	try:
+		with connection.cursor() as cur:
+			# ── Below Market units (loss-to-lease) ──
+			cur.execute(f'''
+				SELECT community_name, unit, "Resident Name",
+					   "Effective Rent"::numeric AS eff_rent,
+					   "Market Rent"::numeric AS mkt_rent,
+					   ("Market Rent"::numeric - "Effective Rent"::numeric) AS gap,
+					   "Lease End", "Lease Start", "Floor Plan",
+					   "Vacant Status", type
+				FROM total_unit_occupancy_drill_through
+				{base_filter}
+				  AND "Effective Rent"::numeric > 0
+				  AND "Market Rent"::numeric > 0
+				  AND "Effective Rent"::numeric < "Market Rent"::numeric
+				ORDER BY ("Market Rent"::numeric - "Effective Rent"::numeric) DESC
+			''', rls_params)
+			below_market_rows = cur.fetchall()
+
+			# ── Expired Leases (occupied, lease ended, no vacant status) ──
+			cur.execute(f'''
+				SELECT community_name, unit, "Resident Name",
+					   "Effective Rent"::numeric AS eff_rent,
+					   "Market Rent"::numeric AS mkt_rent,
+					   ("Market Rent"::numeric - "Effective Rent"::numeric) AS gap,
+					   "Lease End", "Lease Start", "Floor Plan",
+					   "Vacant Status", type
+				FROM total_unit_occupancy_drill_through
+				{base_filter}
+				  AND "Lease End" < CURRENT_DATE
+				  AND ("Vacant Status" IS NULL OR TRIM("Vacant Status") = '')
+				ORDER BY "Lease End" ASC
+			''', rls_params)
+			expired_rows = cur.fetchall()
+
+			# ── Missing Charges (amenity value null/0 but peers have amenities) ──
+			cur.execute(f'''
+				WITH prop_amenity AS (
+					SELECT community_name, "Floor Plan",
+						   AVG("Amenity Value"::numeric) AS avg_amenity,
+						   COUNT(*) FILTER (WHERE "Amenity Value"::numeric > 0) AS units_with_amenity
+					FROM total_unit_occupancy_drill_through
+					{base_filter}
+					  AND "Amenity Value" IS NOT NULL
+					GROUP BY community_name, "Floor Plan"
+				)
+				SELECT t.community_name, t.unit, t."Resident Name",
+					   t."Effective Rent"::numeric AS eff_rent,
+					   t."Market Rent"::numeric AS mkt_rent,
+					   0 AS gap,
+					   t."Lease End", t."Lease Start", t."Floor Plan",
+					   t."Vacant Status", t.type
+				FROM total_unit_occupancy_drill_through t
+				JOIN prop_amenity pa ON pa.community_name = t.community_name
+					AND pa."Floor Plan" = t."Floor Plan"
+				WHERE t.equity_partner NOT ILIKE '%%LivCor%%'
+				  {'AND t.community_name = ANY(%s)' if rls_params else ''}
+				  AND (t."Amenity Value" IS NULL OR t."Amenity Value"::numeric = 0)
+				  AND pa.units_with_amenity > 0
+				ORDER BY t.community_name, t.unit
+			''', rls_params)
+			missing_charge_rows = cur.fetchall()
+
+		# ── KPI calculations ──
+		total_revenue_at_risk = sum(float(r[5]) for r in below_market_rows if r[5])
+		units_below_market = len(below_market_rows)
+		expired_count = len(expired_rows)
+		avg_ltl = round(total_revenue_at_risk / units_below_market, 0) if units_below_market else 0
+
+		# ── Loss-to-lease histogram ──
+		buckets = {'$0-50': 0, '$50-100': 0, '$100-200': 0, '$200-500': 0, '$500+': 0}
+		for r in below_market_rows:
+			gap = float(r[5]) if r[5] else 0
+			if gap <= 50:
+				buckets['$0-50'] += 1
+			elif gap <= 100:
+				buckets['$50-100'] += 1
+			elif gap <= 200:
+				buckets['$100-200'] += 1
+			elif gap <= 500:
+				buckets['$200-500'] += 1
+			else:
+				buckets['$500+'] += 1
+		histogram_labels = list(buckets.keys())
+		histogram_values = list(buckets.values())
+
+		# ── Top 10 properties by total loss-to-lease ──
+		prop_ltl = {}
+		for r in below_market_rows:
+			prop = r[0] or 'Unknown'
+			prop_ltl[prop] = prop_ltl.get(prop, 0) + float(r[5] or 0)
+		sorted_ltl = sorted(prop_ltl.items(), key=lambda x: x[1], reverse=True)[:10]
+		ltl_prop_labels = [x[0] for x in sorted_ltl]
+		ltl_prop_values = [round(x[1], 0) for x in sorted_ltl]
+
+		# ── Expired lease count by property (top 10) ──
+		prop_expired = {}
+		for r in expired_rows:
+			prop = r[0] or 'Unknown'
+			prop_expired[prop] = prop_expired.get(prop, 0) + 1
+		sorted_expired = sorted(prop_expired.items(), key=lambda x: x[1], reverse=True)[:10]
+		expired_prop_labels = [x[0] for x in sorted_expired]
+		expired_prop_values = [x[1] for x in sorted_expired]
+
+		# ── Build combined unit detail table (sorted by gap desc) ──
+		seen_keys = set()
+		detail_rows = []
+
+		for r in below_market_rows:
+			key = (r[0], r[1])
+			status = 'Below Market'
+			if r[6] and hasattr(r[6], 'isoformat'):
+				if r[6] < date.today() and (not r[9] or str(r[9]).strip() == ''):
+					status = 'Below Market / MTM'
+			seen_keys.add(key)
+			detail_rows.append({
+				'property': r[0] or '',
+				'unit': r[1] or '',
+				'resident': r[2] or '',
+				'eff_rent': float(r[3]) if r[3] else 0,
+				'mkt_rent': float(r[4]) if r[4] else 0,
+				'gap': float(r[5]) if r[5] else 0,
+				'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
+				'status': status,
+			})
+
+		for r in expired_rows:
+			key = (r[0], r[1])
+			if key not in seen_keys:
+				seen_keys.add(key)
+				detail_rows.append({
+					'property': r[0] or '',
+					'unit': r[1] or '',
+					'resident': r[2] or '',
+					'eff_rent': float(r[3]) if r[3] else 0,
+					'mkt_rent': float(r[4]) if r[4] else 0,
+					'gap': float(r[5]) if r[5] else 0,
+					'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
+					'status': 'Expired / MTM',
+				})
+
+		for r in missing_charge_rows:
+			key = (r[0], r[1])
+			if key not in seen_keys:
+				seen_keys.add(key)
+				detail_rows.append({
+					'property': r[0] or '',
+					'unit': r[1] or '',
+					'resident': r[2] or '',
+					'eff_rent': float(r[3]) if r[3] else 0,
+					'mkt_rent': float(r[4]) if r[4] else 0,
+					'gap': 0,
+					'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
+					'status': 'Missing Charges',
+				})
+
+		detail_rows.sort(key=lambda x: x['gap'], reverse=True)
+		detail_count = len(detail_rows)
+
+		context = {
+			'total_revenue_at_risk': total_revenue_at_risk,
+			'units_below_market': units_below_market,
+			'expired_count': expired_count,
+			'avg_ltl': avg_ltl,
+			'missing_charge_count': len(missing_charge_rows),
+			'histogram_labels': json.dumps(histogram_labels),
+			'histogram_values': json.dumps(histogram_values),
+			'ltl_prop_labels': json.dumps(ltl_prop_labels),
+			'ltl_prop_values': json.dumps(ltl_prop_values),
+			'expired_prop_labels': json.dumps(expired_prop_labels),
+			'expired_prop_values': json.dumps(expired_prop_values),
+			'detail_rows': detail_rows,
+			'detail_count': detail_count,
+		}
+		return render(request, 'dashboard/lease_audit.html', context)
+
+	except Exception:
+		logging.exception('lease_audit view error')
+		return render(request, 'dashboard/lease_audit.html', {'no_data': True})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Investor Asset Summary – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def investor_asset_summary(request):
+	"""Investor Reporting / Asset Summary — executive portfolio snapshot."""
+	_apply_sso_context({}, request)
+
+	try:
+		with connection.cursor() as cur:
+			# ── 1. Active Owned/Managed properties (exclude LivCor / BX / Blackstone) ──
+			cur.execute("""
+				SELECT property_id, property_name, city, state, unit_count,
+				       purchase_price, estimated_value, cost_basis, net_equity,
+				       going_in_cap_rate, acquisition_date, equity_partner,
+				       current_total_loan_balance, lender, irr, em
+				FROM web_ai.real_estate_owned_managed_property_stage
+				WHERE type = 'Owned/Managed'
+				  AND disposition_date IS NULL
+				  AND (equity_partner IS NULL
+				       OR (equity_partner NOT ILIKE '%%livcor%%'
+				           AND equity_partner NOT ILIKE '%%BX%%'
+				           AND equity_partner NOT ILIKE '%%blackstone%%'))
+				ORDER BY estimated_value DESC NULLS LAST
+			""")
+			prop_cols = [d[0] for d in cur.description]
+			properties = [dict(zip(prop_cols, row)) for row in cur.fetchall()]
+
+			# ── 2. Loan maturity dates ──
+			cur.execute("""
+				SELECT property_name, MAX(maturity_date) AS maturity_date
+				FROM web_ai.real_estate_owned_managed_properties_loan_details
+				GROUP BY property_name
+			""")
+			maturity_map = {}
+			for r in cur.fetchall():
+				if r[0] and r[1]:
+					maturity_map[r[0].strip()] = r[1]
+
+			# ── 3. NOI from income_statement_summary (latest annual, account = 'Net Operating Income') ──
+			cur.execute("""
+				SELECT property_name,
+				       SUM(amount) AS noi
+				FROM web_ai.income_statement_summary
+				WHERE period_type = 'annual'
+				  AND account_name = 'Net Operating Income'
+				  AND year = (
+				      SELECT MAX(year) FROM web_ai.income_statement_summary
+				      WHERE period_type = 'annual' AND account_name = 'Net Operating Income'
+				  )
+				GROUP BY property_name
+			""")
+			noi_map = {}
+			for r in cur.fetchall():
+				if r[0] and r[1] is not None:
+					noi_map[r[0].strip()] = float(r[1])
+
+			# ── 4. Occupancy + rent from lease trend (latest snapshot) ──
+			cur.execute("""
+				SELECT community_name, percentage_occupacy, effective_rent, market_rent
+				FROM olympus_lease_trend_analysis
+				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
+				  AND equity_partner NOT ILIKE '%%livcor%%'
+			""")
+			occ_map = {}
+			eff_rent_map = {}
+			mkt_rent_map = {}
+			delinq_map = {}
+			exposure_map = {}
+			for r in cur.fetchall():
+				pname = (r[0] or '').strip()
+				if not pname:
+					continue
+				if r[1] is not None:
+					occ_map[pname] = float(r[1])
+				if r[2] is not None:
+					eff_rent_map[pname] = float(r[2])
+				if r[3] is not None:
+					mkt_rent_map[pname] = float(r[3])
+
+			# ── 4b. Delinquency from KPI table (latest month) ──
+			try:
+				cur.execute("""
+					SELECT community_name, delinquency
+					FROM olympus_lease_kpis_trend_monthly
+					WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM olympus_lease_kpis_trend_monthly)
+					  AND equity_partner NOT ILIKE '%%livcor%%'
+					  AND delinquency IS NOT NULL
+				""")
+				for r in cur.fetchall():
+					pname = (r[0] or '').strip()
+					if pname and r[1] is not None:
+						delinq_map[pname] = float(r[1])
+			except Exception:
+				pass
+
+			# ── 5. Revenue from income_statement_actual (trailing 12 months) ──
+			cur.execute("""
+				SELECT property_name, SUM(amount) AS revenue
+				FROM web_ai.income_statement_actual
+				WHERE subcategory = 'Operating Revenue'
+				  AND is_summary_line = false
+				  AND (year * 12 + month) >= (
+				      (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) * 12 +
+				      (SELECT MAX(month) FROM web_ai.income_statement_actual WHERE year = (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) AND amount IS NOT NULL)
+				  ) - 11
+				GROUP BY property_name
+			""")
+			revenue_map = {}
+			for r in cur.fetchall():
+				if r[0] and r[1] is not None:
+					revenue_map[r[0].strip()] = float(r[1])
+
+			# ── 6. Total expenses for expense ratio ──
+			cur.execute("""
+				SELECT property_name, SUM(amount) AS total_expense
+				FROM web_ai.income_statement_actual
+				WHERE category = 'Expense'
+				  AND is_summary_line = false
+				  AND (year * 12 + month) >= (
+				      (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) * 12 +
+				      (SELECT MAX(month) FROM web_ai.income_statement_actual WHERE year = (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) AND amount IS NOT NULL)
+				  ) - 11
+				GROUP BY property_name
+			""")
+			expense_map = {}
+			for r in cur.fetchall():
+				if r[0] and r[1] is not None:
+					expense_map[r[0].strip()] = float(r[1])
+
+			# ── 7. Debt maturity timeline ──
+			cur.execute("""
+				SELECT property_name, rate, maturity_date
+				FROM web_ai.real_estate_owned_managed_properties_loan_details
+				WHERE maturity_date IS NOT NULL
+				ORDER BY maturity_date
+			""")
+			maturity_timeline = []
+			for r in cur.fetchall():
+				if r[0] and r[2]:
+					maturity_timeline.append({
+						'name': r[0].strip(),
+						'rate': str(r[1] or ''),
+						'date': r[2].strftime('%Y-%m-%d') if hasattr(r[2], 'strftime') else str(r[2]),
+					})
+
+	except Exception as exc:
+		logger.exception("investor_asset_summary SQL error: %s", exc)
+		return render(request, 'dashboard/investor_asset_summary.html', {'error': str(exc)})
+
+	# ── Build KPI aggregates ──
+	total_value = 0.0
+	total_equity = 0.0
+	total_debt = 0.0
+	weighted_cap_num = 0.0
+	weighted_cap_den = 0.0
+
+	for p in properties:
+		ev = float(p['estimated_value'] or 0)
+		eq = float(p['net_equity'] or 0)
+		debt = float(p['current_total_loan_balance'] or 0)
+		cap = float(p['going_in_cap_rate'] or 0)
+		total_value += ev
+		total_equity += eq
+		total_debt += debt
+		if cap > 0 and ev > 0:
+			weighted_cap_num += cap * ev
+			weighted_cap_den += ev
+
+	weighted_avg_cap = round(weighted_cap_num / weighted_cap_den, 2) if weighted_cap_den else 0
+
+	# ── Chart data: portfolio composition by state (unit count) ──
+	state_units = {}
+	for p in properties:
+		st = (p['state'] or 'Unknown').strip()
+		units = int(p['unit_count'] or 0)
+		state_units[st] = state_units.get(st, 0) + units
+	state_sorted = sorted(state_units.items(), key=lambda x: x[1], reverse=True)
+	state_labels = [s[0] for s in state_sorted]
+	state_values = [s[1] for s in state_sorted]
+
+	# ── Chart data: asset value vs debt (top 10 by value) ──
+	top10 = properties[:10]
+	bar_labels = [(p['property_name'] or 'Unknown')[:25] for p in top10]
+	bar_values_val = [round(float(p['estimated_value'] or 0) / 1e6, 2) for p in top10]
+	bar_values_debt = [round(float(p['current_total_loan_balance'] or 0) / 1e6, 2) for p in top10]
+
+	# ── Property detail table rows ──
+	table_rows = []
+	for p in properties:
+		pname = (p['property_name'] or '').strip()
+		noi = noi_map.get(pname)
+		occ = occ_map.get(pname)
+		mat = maturity_map.get(pname)
+		units = int(p['unit_count'] or 0)
+		rev = revenue_map.get(pname)
+		exp = expense_map.get(pname)
+		eff_rent = eff_rent_map.get(pname)
+		mkt_rent = mkt_rent_map.get(pname)
+		delinq = delinq_map.get(pname)
+		expos = exposure_map.get(pname)
+		ev = float(p['estimated_value'] or 0)
+		debt = float(p['current_total_loan_balance'] or 0)
+		expense_ratio = round(exp / rev * 100, 1) if rev and exp and rev > 0 else None
+		rev_per_unit = round(rev / units) if rev and units > 0 else None
+		noi_per_unit = round(noi / units) if noi and units > 0 else None
+		table_rows.append({
+			'name': pname,
+			'city': (p['city'] or '').strip(),
+			'state': (p['state'] or '').strip(),
+			'units': units,
+			'purchase_price': float(p['purchase_price'] or 0),
+			'estimated_value': ev,
+			'noi': noi,
+			'noi_per_unit': noi_per_unit,
+			'cap_rate': float(p['going_in_cap_rate'] or 0),
+			'occupancy': occ,
+			'debt': debt,
+			'equity': float(p['net_equity'] or 0),
+			'maturity_date': mat.strftime('%m/%d/%Y') if mat else '\u2014',
+			'irr': float(p['irr']) if p.get('irr') else None,
+			'em': float(p['em']) if p.get('em') else None,
+			'revenue': rev,
+			'rev_per_unit': rev_per_unit,
+			'expense_ratio': expense_ratio,
+			'eff_rent': eff_rent,
+			'mkt_rent': mkt_rent,
+			'delinquency': delinq,
+			'exposure': expos,
+		})
+
+	# ── Operational KPIs ──
+	total_units = sum(int(p['unit_count'] or 0) for p in properties)
+	occ_values = [v for v in occ_map.values() if v is not None]
+	avg_occupancy = round(sum(occ_values) / len(occ_values), 1) if occ_values else 0
+	total_revenue = sum(revenue_map.values())
+	total_noi = sum(v for v in noi_map.values() if v is not None)
+	delinq_values = [v for v in delinq_map.values() if v is not None]
+	avg_delinquency = round(sum(delinq_values) / len(delinq_values), 2) if delinq_values else 0
+
+	# Debt maturity buckets for timeline chart
+	from datetime import date
+	today = date.today()
+	mat_buckets = {'< 1 Year': 0, '1-2 Years': 0, '2-3 Years': 0, '3-5 Years': 0, '5+ Years': 0}
+	for mt in maturity_timeline:
+		try:
+			from datetime import datetime as _dt
+			md = _dt.strptime(mt['date'], '%Y-%m-%d').date()
+			diff = (md - today).days / 365.25
+			if diff < 1:
+				mat_buckets['< 1 Year'] += 1
+			elif diff < 2:
+				mat_buckets['1-2 Years'] += 1
+			elif diff < 3:
+				mat_buckets['2-3 Years'] += 1
+			elif diff < 5:
+				mat_buckets['3-5 Years'] += 1
+			else:
+				mat_buckets['5+ Years'] += 1
+		except Exception:
+			pass
+
+	context = {
+		'total_value': total_value,
+		'total_equity': total_equity,
+		'total_debt': total_debt,
+		'weighted_avg_cap': weighted_avg_cap,
+		'property_count': len(properties),
+		'total_units': total_units,
+		'avg_occupancy': avg_occupancy,
+		'total_revenue': total_revenue,
+		'total_noi': total_noi,
+		'avg_delinquency': avg_delinquency,
+		'state_labels': json.dumps(state_labels),
+		'state_values': json.dumps(state_values),
+		'bar_labels': json.dumps(bar_labels),
+		'bar_values_val': json.dumps(bar_values_val),
+		'bar_values_debt': json.dumps(bar_values_debt),
+		'maturity_labels': json.dumps(list(mat_buckets.keys())),
+		'maturity_values': json.dumps(list(mat_buckets.values())),
+		'maturity_timeline_json': json.dumps(maturity_timeline[:20]),
+		'table_rows': table_rows,
+	}
+	return render(request, 'dashboard/investor_asset_summary.html', context)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Payroll & Staffing Efficiency – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@login_required
+def payroll_staffing(request):
+	"""Payroll & Staffing Efficiency analytics page."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause_payroll = ''
+	rls_params_payroll = []
+	if rls_active and allowed_names:
+		rls_clause_payroll = ' AND property_name = ANY(%s)'
+		rls_params_payroll = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/payroll_staffing.html', {'no_access': True})
+
+	# ── Determine latest complete month from payroll data ──
+	try:
+		with connection.cursor() as cur:
+			cur.execute("""
+				SELECT MAX(year * 100 + month)
+				FROM web_ai.income_statement_actual
+				WHERE subcategory = 'Payroll & Benefits'
+				  AND is_mtd = FALSE
+				  AND amount <> 0
+				  AND property_name NOT ILIKE '%%livcor%%'
+			""")
+			max_period = cur.fetchone()[0]
+	except Exception:
+		max_period = None
+
+	if not max_period:
+		return render(request, 'dashboard/payroll_staffing.html', {'no_data': True})
+
+	latest_year = max_period // 100
+	latest_month = max_period % 100
+
+	# ── 1. KPI: Total Payroll Cost (latest month) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(amount), 0)
+			FROM web_ai.income_statement_actual
+			WHERE year = %s AND month = %s
+			  AND subcategory = 'Payroll & Benefits'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+		""", [latest_year, latest_month] + rls_params_payroll)
+		total_payroll = float(cur.fetchone()[0])
+
+	# ── 2. KPI: Total Units (for payroll/unit) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(units), 0) FROM (
+				SELECT property_code, MAX(total_units) AS units
+				FROM web_ai.income_statement_actual
+				WHERE year = %s AND month = %s
+				  AND subcategory = 'Payroll & Benefits'
+				  AND is_mtd = FALSE
+				  AND total_units IS NOT NULL AND total_units > 0
+				  AND property_name NOT ILIKE '%%livcor%%'
+				  {rls_clause_payroll}
+				GROUP BY property_code
+			) sub
+		""", [latest_year, latest_month] + rls_params_payroll)
+		total_units = int(cur.fetchone()[0])
+
+	payroll_per_unit = round(total_payroll / total_units, 2) if total_units else 0
+
+	# ── 3. KPI: Total Revenue (for payroll % of revenue) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT COALESCE(SUM(amount), 0)
+			FROM web_ai.income_statement_actual
+			WHERE year = %s AND month = %s
+			  AND category = 'Income'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+		""", [latest_year, latest_month] + rls_params_payroll)
+		total_revenue = float(cur.fetchone()[0])
+
+	payroll_pct_revenue = round(total_payroll / total_revenue * 100, 1) if total_revenue else 0
+
+	# ── 4. Employee data from dim_employee_listing ──
+	rls_clause_emp = ''
+	rls_params_emp = []
+	if rls_active and allowed_names:
+		rls_clause_emp = ' AND "Org Level 4" = ANY(%s)'
+		rls_params_emp = [list(allowed_names)]
+
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT "First Name", "Last Name", "Job", "Employment Status",
+			       "Org Level 4 Code", "Org Level 4", "Last Hire Date", "Termination Date"
+			FROM analytics.dim_employee_listing
+			WHERE "Employment Status" = 'Active'
+			  AND "Org Level 4" NOT ILIKE '%%livcor%%'
+			  {rls_clause_emp}
+		""", rls_params_emp)
+		emp_rows = cur.fetchall()
+
+	active_employees = len(emp_rows)
+
+	# Build property headcount map
+	prop_headcount = {}
+	for row in emp_rows:
+		prop_name = (row[5] or '').strip()
+		if prop_name:
+			prop_headcount[prop_name] = prop_headcount.get(prop_name, 0) + 1
+
+	properties_with_staff = len(prop_headcount)
+	avg_headcount_per_prop = round(active_employees / properties_with_staff, 1) if properties_with_staff else 0
+
+	# ── 5. Chart: Monthly payroll trend (trailing 12 months) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT year, month, COALESCE(SUM(amount), 0)
+			FROM web_ai.income_statement_actual
+			WHERE subcategory = 'Payroll & Benefits'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+			GROUP BY year, month
+			ORDER BY year, month
+		""", rls_params_payroll)
+		trend_rows = cur.fetchall()
+
+	trend_rows = trend_rows[-12:] if len(trend_rows) > 12 else trend_rows
+	import calendar as _cal
+	trend_labels = [f"{_cal.month_abbr[int(r[1])]} {r[0]}" for r in trend_rows]
+	trend_values = [float(r[2]) for r in trend_rows]
+
+	# ── 6. Chart: Payroll breakdown by role (donut) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT account_code, account_name, COALESCE(SUM(amount), 0)
+			FROM web_ai.income_statement_actual
+			WHERE year = %s AND month = %s
+			  AND subcategory = 'Payroll & Benefits'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+			GROUP BY account_code, account_name
+			ORDER BY 3 DESC
+		""", [latest_year, latest_month] + rls_params_payroll)
+		role_rows = cur.fetchall()
+
+	role_map = {
+		'5515': 'Manager',
+		'5520': 'Manager',
+		'5525': 'Leasing',
+		'5535': 'Maintenance',
+		'5540': 'Maintenance',
+	}
+	role_totals = {'Manager': 0.0, 'Leasing': 0.0, 'Maintenance': 0.0, 'Admin': 0.0, 'Other': 0.0}
+	for code, name, amt in role_rows:
+		code_str = str(code).strip()
+		cat = role_map.get(code_str)
+		if cat is None:
+			name_lower = (name or '').lower()
+			if 'admin' in name_lower or 'office' in name_lower:
+				cat = 'Admin'
+			else:
+				cat = 'Other'
+		role_totals[cat] += float(amt)
+
+	role_labels = [k for k, v in role_totals.items() if v != 0]
+	role_values = [role_totals[k] for k in role_labels]
+
+	# ── 7. Chart: Payroll per unit by property (top 10 highest) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT property_name,
+			       MAX(total_units) AS units,
+			       COALESCE(SUM(amount), 0) AS payroll
+			FROM web_ai.income_statement_actual
+			WHERE year = %s AND month = %s
+			  AND subcategory = 'Payroll & Benefits'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND total_units IS NOT NULL AND total_units > 0
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+			GROUP BY property_name
+			HAVING COALESCE(SUM(amount), 0) <> 0
+			ORDER BY COALESCE(SUM(amount), 0) / NULLIF(MAX(total_units), 0) DESC
+			LIMIT 10
+		""", [latest_year, latest_month] + rls_params_payroll)
+		ppu_rows = cur.fetchall()
+
+	ppu_labels = [r[0] or 'Unknown' for r in ppu_rows]
+	ppu_values = [round(float(r[2]) / int(r[1]), 2) if r[1] else 0 for r in ppu_rows]
+
+	# ── 8. Property detail table ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT property_name,
+			       MAX(total_units) AS units,
+			       COALESCE(SUM(amount), 0) AS payroll
+			FROM web_ai.income_statement_actual
+			WHERE year = %s AND month = %s
+			  AND subcategory = 'Payroll & Benefits'
+			  AND is_mtd = FALSE
+			  AND is_summary_line = FALSE
+			  AND total_units IS NOT NULL AND total_units > 0
+			  AND property_name NOT ILIKE '%%livcor%%'
+			  {rls_clause_payroll}
+			GROUP BY property_name
+			HAVING COALESCE(SUM(amount), 0) <> 0
+			ORDER BY property_name
+		""", [latest_year, latest_month] + rls_params_payroll)
+		detail_rows = cur.fetchall()
+
+	property_details = []
+	for pname, units, payroll in detail_rows:
+		pname_str = (pname or 'Unknown').strip()
+		units_int = int(units) if units else 0
+		payroll_f = float(payroll)
+		ppu = round(payroll_f / units_int, 2) if units_int else 0
+		hc = prop_headcount.get(pname_str, 0)
+		emp_per_100 = round(hc / units_int * 100, 1) if units_int else 0
+
+		if payroll_per_unit > 0:
+			ratio = ppu / payroll_per_unit
+			if ratio > 2.0:
+				risk = 'high'
+			elif ratio > 1.5:
+				risk = 'watch'
+			else:
+				risk = 'ok'
+		else:
+			risk = 'ok'
+
+		property_details.append({
+			'name': pname_str,
+			'units': units_int,
+			'headcount': hc,
+			'payroll': payroll_f,
+			'ppu': ppu,
+			'emp_per_100': emp_per_100,
+			'risk': risk,
+		})
+
+	property_details.sort(key=lambda r: r['ppu'], reverse=True)
+
+	period_label = f"{calendar.month_name[latest_month]} {latest_year}"
+
+	context = {
+		'period_label': period_label,
+		'total_payroll': total_payroll,
+		'payroll_per_unit': payroll_per_unit,
+		'active_employees': active_employees,
+		'avg_headcount_per_prop': avg_headcount_per_prop,
+		'payroll_pct_revenue': payroll_pct_revenue,
+		'total_revenue': total_revenue,
+		'trend_labels': json.dumps(trend_labels),
+		'trend_values': json.dumps(trend_values),
+		'role_labels': json.dumps(role_labels),
+		'role_values': json.dumps(role_values),
+		'ppu_labels': json.dumps(ppu_labels),
+		'ppu_values': json.dumps(ppu_values),
+		'property_details': property_details,
+		'property_count': len(property_details),
+	}
+	return render(request, 'dashboard/payroll_staffing.html', context)

@@ -1,0 +1,305 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Investor Asset Summary — Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
+body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+.ia-wrap { padding:0 24px 48px;max-width:none; }
+.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
+.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
+.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
+.ia-section-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin:24px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border); }
+.ia-grid { display:grid;gap:var(--gap); }
+.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
+.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
+.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:18px 22px;transition:box-shadow .2s,transform .2s; }
+.ia-card:hover { box-shadow:0 6px 20px rgba(39,59,86,.1);transform:translateY(-2px); }
+.ia-card-label { font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.ia-card-value { font-size:26px;font-weight:800;color:var(--text);line-height:1.1;margin-top:6px; }
+.ia-card-value.blue { color:#273B56; } .ia-card-value.green { color:#22915A; }
+.ia-card-value.red { color:#D44040; } .ia-card-value.orange { color:#D47820; }
+.ia-card-value.teal { color:#0EA5E9; }
+.ia-card-sub { font-size:11px;color:var(--muted);margin-top:4px; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
+.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
+.ia-chart-wrap { position:relative;height:300px; }
+.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
+.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px; }
+.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
+.ia-table-count { font-size:12px;color:var(--muted); }
+.ia-table-wrap { overflow:auto; }
+.ia-table { width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap; }
+.ia-table th { text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:7px 8px;border-bottom:2px solid var(--border);position:sticky;top:0;background:#fff;z-index:1; }
+.ia-table th.r { text-align:right; }
+.ia-table td { padding:8px 8px;border-bottom:1px solid #F5F5F0;color:var(--text); }
+.ia-table td.r { text-align:right;font-variant-numeric:tabular-nums; }
+.ia-table tr:hover td { background:#FAFAF5; }
+.ia-table .prop-name { font-weight:600;color:var(--accent);max-width:180px;overflow:hidden;text-overflow:ellipsis; }
+.occ-badge { font-weight:600;padding:2px 7px;border-radius:10px;font-size:10px; }
+.occ-hi { color:#22915A;background:#F0FDF4; } .occ-mid { color:#D47820;background:#FFF7ED; } .occ-lo { color:#D44040;background:#FEF2F2; }
+.ia-search { padding:7px 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;width:240px;outline:none;background:#fff; }
+.ia-search:focus { border-color:var(--accent);box-shadow:0 0 0 2px rgba(39,59,86,.12); }
+.kpi-icon { width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:16px; }
+.ia-print-btn { padding:7px 16px;border-radius:8px;border:1px solid var(--border);background:#fff;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;display:inline-flex;align-items:center;gap:6px; }
+.ia-print-btn:hover { background:#F5F5F0; }
+@media print { .ia-print-btn,.ia-search,.ia-hdr a { display:none!important; } .ia-card:hover { transform:none;box-shadow:none; } }
+@media(max-width:1100px){ .ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3{grid-template-columns:1fr 1fr;} }
+@media(max-width:700px){ .ia-grid-4,.ia-grid-3,.ia-grid-2{grid-template-columns:1fr;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ia-wrap">
+
+  {% if error %}
+  <div style="text-align:center;padding:80px 24px;color:var(--muted);">
+    <h3 style="margin:0 0 8px;font-size:18px;color:var(--text);">Error Loading Data</h3>
+    <p style="margin:0;font-size:13px;">{{ error }}</p>
+  </div>
+  {% else %}
+
+  <!-- Header -->
+  <div class="ia-hdr">
+    <div>
+      <div class="ia-title">Investor Asset Summary</div>
+      <div class="ia-sub">Executive portfolio snapshot &mdash; {{ property_count }} properties &bull; {{ total_units|intcomma }} units</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button class="ia-print-btn" onclick="window.print()">&#128424; Print / PDF</button>
+      <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+    </div>
+  </div>
+
+  <!-- ── Financial KPIs ── -->
+  <div class="ia-section-label">Financial Overview</div>
+  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Total Portfolio Value</div>
+        <div class="kpi-icon" style="background:rgba(39,59,86,.08);color:#273B56;">&#127970;</div>
+      </div>
+      <div class="ia-card-value blue">${{ total_value|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Estimated value across {{ property_count }} assets</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Total Equity</div>
+        <div class="kpi-icon" style="background:rgba(34,145,90,.08);color:#22915A;">&#128200;</div>
+      </div>
+      <div class="ia-card-value green">${{ total_equity|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Net equity position</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Total Debt</div>
+        <div class="kpi-icon" style="background:rgba(212,64,64,.08);color:#D44040;">&#128179;</div>
+      </div>
+      <div class="ia-card-value red">${{ total_debt|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Outstanding loan balances</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Total NOI (T-12)</div>
+        <div class="kpi-icon" style="background:rgba(212,120,32,.08);color:#D47820;">&#128176;</div>
+      </div>
+      <div class="ia-card-value orange">${{ total_noi|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Trailing 12-month net operating income</div>
+    </div>
+  </div>
+
+  <!-- ── Operational KPIs ── -->
+  <div class="ia-section-label">Operational Performance</div>
+  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Portfolio Occupancy</div>
+        <div class="kpi-icon" style="background:rgba(14,165,233,.08);color:#0EA5E9;">&#127968;</div>
+      </div>
+      <div class="ia-card-value teal">{{ avg_occupancy }}%</div>
+      <div class="ia-card-sub">Average across {{ property_count }} properties</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Avg Delinquency</div>
+        <div class="kpi-icon" style="background:rgba(212,64,64,.08);color:#D44040;">&#9888;</div>
+      </div>
+      <div class="ia-card-value {% if avg_delinquency > 3 %}red{% elif avg_delinquency > 1.5 %}orange{% else %}green{% endif %}">{{ avg_delinquency }}%</div>
+      <div class="ia-card-sub">Portfolio average delinquency rate</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Wtd Avg Cap Rate</div>
+        <div class="kpi-icon" style="background:rgba(212,120,32,.08);color:#D47820;">&#128202;</div>
+      </div>
+      <div class="ia-card-value orange">{{ weighted_avg_cap }}%</div>
+      <div class="ia-card-sub">Value-weighted going-in cap rate</div>
+    </div>
+    <div class="ia-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div class="ia-card-label">Annual Revenue</div>
+        <div class="kpi-icon" style="background:rgba(34,145,90,.08);color:#22915A;">&#128178;</div>
+      </div>
+      <div class="ia-card-value green">${{ total_revenue|floatformat:0|intcomma }}</div>
+      <div class="ia-card-sub">Trailing 12-month operating revenue</div>
+    </div>
+  </div>
+
+  <!-- ── Charts Row 1: Portfolio Composition + Value vs Debt ── -->
+  <div class="ia-grid ia-grid-3" style="margin-bottom:var(--gap);">
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Portfolio by State</div>
+      <div class="ia-chart-sub">Unit count distribution</div>
+      <div class="ia-chart-wrap" style="height:280px;">
+        <canvas id="stateDonut"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Asset Value vs Debt</div>
+      <div class="ia-chart-sub">Top 10 by estimated value ($M)</div>
+      <div class="ia-chart-wrap" style="height:280px;">
+        <canvas id="valueDebtBar"></canvas>
+      </div>
+    </div>
+    <div class="ia-chart-card">
+      <div class="ia-chart-title">Debt Maturity Timeline</div>
+      <div class="ia-chart-sub">Number of loans maturing by period</div>
+      <div class="ia-chart-wrap" style="height:280px;">
+        <canvas id="maturityBar"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Property Detail Table ── -->
+  <div class="ia-table-card">
+    <div class="ia-table-hdr">
+      <div>
+        <div class="ia-table-title">Property Detail</div>
+        <div class="ia-table-count">{{ table_rows|length }} properties sorted by estimated value</div>
+      </div>
+      <input type="text" class="ia-search" id="propSearch" placeholder="Search properties...">
+    </div>
+    <div class="ia-table-wrap">
+      <table class="ia-table" id="propTable">
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>City / State</th>
+            <th class="r">Units</th>
+            <th class="r">Est. Value</th>
+            <th class="r">NOI</th>
+            <th class="r">NOI/Unit</th>
+            <th class="r">Cap Rate</th>
+            <th class="r">Occupancy</th>
+            <th class="r">Eff. Rent</th>
+            <th class="r">Delinq.</th>
+            <th class="r">Debt</th>
+            <th class="r">Equity</th>
+            <th class="r">Maturity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in table_rows %}
+          <tr>
+            <td class="prop-name" title="{{ row.name }}">{{ row.name }}</td>
+            <td>{{ row.city }}, {{ row.state }}</td>
+            <td class="r">{{ row.units|intcomma }}</td>
+            <td class="r">{% if row.estimated_value %}${{ row.estimated_value|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
+            <td class="r">{% if row.noi is not None %}${{ row.noi|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
+            <td class="r">{% if row.noi_per_unit is not None %}${{ row.noi_per_unit|intcomma }}{% else %}&mdash;{% endif %}</td>
+            <td class="r">{% if row.cap_rate %}{{ row.cap_rate }}%{% else %}&mdash;{% endif %}</td>
+            <td class="r">
+              {% if row.occupancy is not None %}
+                <span class="occ-badge {% if row.occupancy >= 95 %}occ-hi{% elif row.occupancy >= 90 %}occ-mid{% else %}occ-lo{% endif %}">{{ row.occupancy|floatformat:1 }}%</span>
+              {% else %}&mdash;{% endif %}
+            </td>
+            <td class="r">{% if row.eff_rent is not None %}${{ row.eff_rent|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
+            <td class="r">
+              {% if row.delinquency is not None %}
+                <span style="color:{% if row.delinquency > 3 %}#D44040{% elif row.delinquency > 1.5 %}#D47820{% else %}#22915A{% endif %};font-weight:600;">{{ row.delinquency|floatformat:1 }}%</span>
+              {% else %}&mdash;{% endif %}
+            </td>
+            <td class="r">${{ row.debt|floatformat:0|intcomma }}</td>
+            <td class="r">${{ row.equity|floatformat:0|intcomma }}</td>
+            <td class="r">{{ row.maturity_date }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr style="font-weight:700;border-top:2px solid var(--border);">
+            <td>TOTAL</td>
+            <td></td>
+            <td class="r">{{ total_units|intcomma }}</td>
+            <td class="r">${{ total_value|floatformat:0|intcomma }}</td>
+            <td class="r">${{ total_noi|floatformat:0|intcomma }}</td>
+            <td class="r"></td>
+            <td class="r">{{ weighted_avg_cap }}%</td>
+            <td class="r"><span class="occ-badge {% if avg_occupancy >= 95 %}occ-hi{% elif avg_occupancy >= 90 %}occ-mid{% else %}occ-lo{% endif %}">{{ avg_occupancy }}%</span></td>
+            <td class="r"></td>
+            <td class="r"></td>
+            <td class="r">${{ total_debt|floatformat:0|intcomma }}</td>
+            <td class="r">${{ total_equity|floatformat:0|intcomma }}</td>
+            <td class="r"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  var P = ['#273B56','#22915A','#D47820','#D44040','#6366F1','#0EA5E9','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#64748B','#10B981'];
+
+  // State Donut
+  var sL = {{ state_labels|safe }}, sV = {{ state_values|safe }};
+  new Chart(document.getElementById('stateDonut'), {
+    type: 'doughnut',
+    data: { labels: sL, datasets: [{ data: sV, backgroundColor: P.slice(0, sL.length), borderWidth: 2, borderColor: '#fff' }] },
+    options: { responsive:true, maintainAspectRatio:false, cutout:'55%',
+      plugins: { legend: { position:'right', labels: { font:{size:11,family:"'DM Sans',sans-serif"}, padding:8, usePointStyle:true, pointStyleWidth:10 } },
+        tooltip: { callbacks: { label: function(c){ var t=c.dataset.data.reduce(function(a,b){return a+b},0); return ' '+c.label+': '+c.raw.toLocaleString()+' units ('+(c.raw/t*100).toFixed(1)+'%)'; } } }
+      }
+    }
+  });
+
+  // Value vs Debt
+  var bL = {{ bar_labels|safe }}, bV = {{ bar_values_val|safe }}, bD = {{ bar_values_debt|safe }};
+  new Chart(document.getElementById('valueDebtBar'), {
+    type: 'bar',
+    data: { labels: bL, datasets: [
+      { label:'Value ($M)', data:bV, backgroundColor:'#273B56', borderRadius:3 },
+      { label:'Debt ($M)', data:bD, backgroundColor:'#D44040', borderRadius:3 }
+    ] },
+    options: { indexAxis:'y', responsive:true, maintainAspectRatio:false,
+      scales: { x:{stacked:true,grid:{color:'#F0F0EB'},ticks:{font:{size:11},callback:function(v){return '$'+v+'M';}}}, y:{stacked:true,grid:{display:false},ticks:{font:{size:10,family:"'DM Sans',sans-serif"}}} },
+      plugins: { legend:{position:'top',labels:{font:{size:11,family:"'DM Sans',sans-serif"},usePointStyle:true,pointStyleWidth:10}}, tooltip:{callbacks:{label:function(c){return ' '+c.dataset.label+': $'+c.raw.toFixed(1)+'M';}}} }
+    }
+  });
+
+  // Debt Maturity Timeline
+  var mL = {{ maturity_labels|safe }}, mV = {{ maturity_values|safe }};
+  var mColors = mV.map(function(v,i){ return i===0?'#D44040':i===1?'#D47820':i===2?'#F59E0B':'#22915A'; });
+  new Chart(document.getElementById('maturityBar'), {
+    type: 'bar',
+    data: { labels: mL, datasets: [{ data: mV, backgroundColor: mColors, borderRadius: 4, barPercentage: 0.6 }] },
+    options: { responsive:true, maintainAspectRatio:false,
+      scales: { y:{grid:{color:'#F0F0EB'},ticks:{font:{size:11},stepSize:1}}, x:{grid:{display:false},ticks:{font:{size:11}}} },
+      plugins: { legend:{display:false}, tooltip:{callbacks:{label:function(c){return c.raw+' loan'+(c.raw!==1?'s':'');}}} }
+    }
+  });
+
+  // Table Search
+  var s=document.getElementById('propSearch'), tb=document.querySelector('#propTable tbody');
+  if(s&&tb){ s.addEventListener('input',function(){ var q=this.value.toLowerCase(); tb.querySelectorAll('tr').forEach(function(r){ r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'; }); }); }
+});
+</script>
+{% endblock %}
