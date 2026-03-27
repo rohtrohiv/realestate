@@ -5076,7 +5076,15 @@ def _fetch_occupancy_filter_options(
 	if allowed_numbers and property_number_col:
 		number_params = [str(num) for num in allowed_numbers]
 		placeholders = ','.join(['%s'] * len(number_params))
-		restrict_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		pn_ident = _quote_ident(property_number_col)
+		# Also match PMS codes for recap-mapped properties (e.g. property 139 stored as 711)
+		restrict_clauses.append(
+			f"(TRIM({pn_ident}::text) IN ({placeholders})"
+			f" OR TRIM({pn_ident}::text) IN ("
+			f"SELECT property_mapped_id::text FROM analytics.dim_map_recap_finincials_property"
+			f" WHERE property_id::text IN ({placeholders}) AND property_id != property_mapped_id))"
+		)
+		restrict_params.extend(number_params)
 		restrict_params.extend(number_params)
 	elif allowed_numbers and community_col:
 		community_ident = _quote_ident(community_col)
@@ -5550,7 +5558,15 @@ def _prepare_occupancy_drill_query(request):
 	if allowed_numbers and property_number_col:
 		number_params = [str(num) for num in allowed_numbers]
 		placeholders = ','.join(['%s'] * len(number_params))
-		property_filter_clauses.append(f"TRIM({_quote_ident(property_number_col)}::text) IN ({placeholders})")
+		pn_ident = _quote_ident(property_number_col)
+		# Also match PMS codes for recap-mapped properties (e.g. property 139 stored as 711)
+		property_filter_clauses.append(
+			f"(TRIM({pn_ident}::text) IN ({placeholders})"
+			f" OR TRIM({pn_ident}::text) IN ("
+			f"SELECT property_mapped_id::text FROM analytics.dim_map_recap_finincials_property"
+			f" WHERE property_id::text IN ({placeholders}) AND property_id != property_mapped_id))"
+		)
+		property_filter_params.extend(number_params)
 		property_filter_params.extend(number_params)
 	elif allowed_numbers and community_col:
 		number_params = [f"{num}-%" for num in allowed_numbers]
@@ -5794,27 +5810,54 @@ def _build_occupancy_drill_context(request):
 	allowed_names_info = query_info.get('allowed_names', [])
 	no_access = rls_active and not (allowed_numbers_info or allowed_names_info)
 
-	# Fetch distinct property list for the properties modal
+	# Fetch distinct property list using olympus_lease_trend_analysis + recap join (all 76 properties)
 	property_list = []
 	total_properties = 0
 	try:
-		prop_name_col = _find_column_by_keywords(columns, ['property', 'name'])
-		if prop_name_col:
-			pn_ident = _quote_ident(prop_name_col)
-			plist_sql = (
-				f"SELECT DISTINCT {pn_ident} FROM {OCCUPANCY_DRILL_VIEW}"
-				f" WHERE {pn_ident} IS NOT NULL AND TRIM({pn_ident}::text) <> ''"
-			)
-			if filter_clauses:
-				plist_sql += ' AND ' + ' AND '.join(filter_clauses)
-			plist_sql += f" ORDER BY {pn_ident}"
-			with connection.cursor() as cur:
-				cur.execute(plist_sql, filter_params)
-				property_list = [r[0] for r in cur.fetchall()]
-			total_properties = len(property_list)
+		_plist_sql = """
+			SELECT DISTINCT a.community_name
+			FROM web_ai.olympus_lease_trend_analysis a
+			LEFT JOIN analytics.dim_map_recap_finincials_property b
+				ON a.property_code = b.property_mapped_id
+				AND b.property_id != b.property_mapped_id
+			WHERE a.equity_partner NOT ILIKE 'Livcor'
+			  AND a.community_name IS NOT NULL
+			  AND TRIM(a.community_name) <> ''
+			  AND a.snapshot_date = (
+			      SELECT MAX(snapshot_date)
+			      FROM web_ai.olympus_lease_trend_analysis
+			      WHERE equity_partner NOT ILIKE 'Livcor'
+			  )
+		"""
+		_plist_params = []
+		if rls_active and allowed_numbers_info:
+			_plist_sql += " AND COALESCE(b.property_id, a.property_code) = ANY(%s)"
+			_plist_params.append(list(allowed_numbers_info))
+		_plist_sql += " ORDER BY a.community_name"
+		with connection.cursor() as cur:
+			cur.execute(_plist_sql, _plist_params)
+			property_list = [r[0] for r in cur.fetchall()]
+		total_properties = len(property_list)
 	except Exception:
-		property_list = []
-		total_properties = 0
+		# Fall back to MV-based property list
+		try:
+			prop_name_col = _find_column_by_keywords(columns, ['property', 'name'])
+			if prop_name_col:
+				pn_ident = _quote_ident(prop_name_col)
+				plist_sql = (
+					f"SELECT DISTINCT {pn_ident} FROM {OCCUPANCY_DRILL_VIEW}"
+					f" WHERE {pn_ident} IS NOT NULL AND TRIM({pn_ident}::text) <> ''"
+				)
+				if filter_clauses:
+					plist_sql += ' AND ' + ' AND '.join(filter_clauses)
+				plist_sql += f" ORDER BY {pn_ident}"
+				with connection.cursor() as cur:
+					cur.execute(plist_sql, filter_params)
+					property_list = [r[0] for r in cur.fetchall()]
+			total_properties = len(property_list)
+		except Exception:
+			property_list = []
+			total_properties = 0
 
 	# ── Year-over-Year comparison for metric cards ──────────────────────
 	yoy = {}
@@ -22910,6 +22953,7 @@ def renewal_tracking_drillthrough(request):
 		'property_list_sc_count_reason': _ren_property_list_sc_count_reason,
 		'prop_detail_json': _prop_detail_json,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
+		'is_admin': 'spdeveloper' in _get_user_group_slugs(request),
 		'missing_properties_json': _build_renewal_missing_properties_json(prop_nums if prop_nums else []),
 	}
 	context['table_gear_card_fn'] = 'openDrillServiceCard' if context['is_developer'] else ''

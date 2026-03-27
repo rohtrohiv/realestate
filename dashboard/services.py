@@ -27,9 +27,15 @@ def _get_drill_view_columns():
     if _DRILL_VIEW_COLUMNS_CACHE is not None:
         return _DRILL_VIEW_COLUMNS_CACHE, _DRILL_VIEW_TYPE_COL_CACHE
     with connection.cursor() as cur:
+        # information_schema misses materialized view columns in some PG setups;
+        # use pg_attribute which works for tables, views and MVs alike.
         cur.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s "
+            "  AND a.attnum > 0 AND NOT a.attisdropped "
+            "ORDER BY a.attnum",
             ['web_ai', 'total_unit_occupancy_drill_through'],
         )
         columns = [r[0] for r in cur.fetchall()]
