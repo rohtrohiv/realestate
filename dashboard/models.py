@@ -1204,6 +1204,39 @@ class IncomeStatementActual(models.Model):
 		return f"Actual {self.property_code} {self.year}-{self.month:02d}{mtd} {self.account_code}"
 
 
+class ComparativeBalanceSheet(models.Model):
+	"""
+	Comparative Balance Sheet data — per-property, current month vs prior month.
+	"""
+	property_code = models.CharField(max_length=20, db_index=True)
+	property_name = models.CharField(max_length=200, blank=True, default='')
+	total_units = models.IntegerField(null=True, blank=True)
+	rentable_sqft = models.IntegerField(null=True, blank=True)
+	account_code = models.CharField(max_length=30)
+	account_name = models.CharField(max_length=200)
+	category = models.CharField(max_length=100, blank=True, default='')
+	subcategory = models.CharField(max_length=100, blank=True, default='')
+	is_summary_line = models.BooleanField(default=False)
+	current_month_amount = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+	prior_month_amount = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+	net_change = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+	as_of_date = models.DateField(null=True, blank=True)
+	imported_at = models.DateTimeField(auto_now_add=True)
+	import_batch = models.CharField(max_length=50, blank=True, default='')
+
+	class Meta:
+		db_table = 'comparative_balance_sheet'
+		indexes = [
+			models.Index(fields=['property_code']),
+			models.Index(fields=['as_of_date']),
+			models.Index(fields=['category']),
+			models.Index(fields=['account_code']),
+		]
+
+	def __str__(self):
+		return f"BS {self.property_code} {self.account_code} as_of={self.as_of_date}"
+
+
 class IncomeStatementSummary(models.Model):
 	"""
 	Year-over-year income statement summary (2019–2025+) with YTD comparison.

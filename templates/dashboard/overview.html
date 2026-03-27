@@ -98,7 +98,7 @@
 /* YoY tooltip showing current vs prior values */
 .yoy-tip-wrap-ov { position:relative; display:inline-block; cursor:help; }
 .yoy-tip-ov {
-  position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 6px);
+  position:absolute; left:0; top:calc(100% + 6px);
   background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
   padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
   box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
@@ -479,6 +479,7 @@
       <div class="health-card" style="--card-accent:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Renewal Conv.</div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
             <span class="kpi-tip">The percentage of expiring leases renewed in the evaluated month. Only counts renewals where ActualLeaseEnd is in the same month as ScheduledLeaseEnd. MTM leases are included in the denominator. Higher is better.</span>
@@ -486,6 +487,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          </div>
         </div>
         <div id="hcRenewal" style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
         {% if health_yoy.renewal_conversion %}
@@ -500,17 +502,27 @@
       </a>
 
       <!-- Trade Out -->
-      <a class="hc-link" href="/drillthrough/trade-out/">
-      <div class="health-card" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
+      <div class="health-card" id="hcTradeOutCard" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
-          <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Trade Out</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Trade Out</div>
+            <button onclick="event.preventDefault();event.stopPropagation();toggleToFilters();" title="Filter trade out data" style="background:none;border:none;cursor:pointer;padding:2px;color:#94A3B8;transition:color .2s;" onmouseover="this.style.color='#273B56'" onmouseout="this.style.color=_toFiltersActive()?'#6D28D9':'#94A3B8'">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            </button>
+            <span id="toFilterBadge" onclick="event.preventDefault();event.stopPropagation();resetToFilters();" style="display:none;background:#6D28D9;color:#fff;font-size:9px;font-weight:700;border-radius:8px;padding:1px 5px;cursor:pointer;">ON</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_trade_out and avg_trade_out >= 0 %}#F0FDF4{% elif avg_trade_out %}#FEF2F2{% else %}#F8FAFC{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %}" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
             <span class="kpi-tip">Average effective rent difference between a new lease and the prior lease for the same unit. Positive means rents are growing. Higher is better.</span>
           </div>
-          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('trade_out');" title="View by community">
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openTradeOutSnapshot();" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          <a href="/drillthrough/trade-out/" class="kpi-prop-btn" onclick="event.stopPropagation();" title="Open Trade Out drill-through page — full analysis with charts, filters, renewal vs new breakdown, and per-property detail" style="text-decoration:none;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </a>
+          </div>
         </div>
         {% if avg_trade_out is not None %}
         <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:{% if avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if avg_trade_out >= 0 %}+{% endif %}${{ avg_trade_out|floatformat:0 }}</div>
@@ -519,33 +531,36 @@
         {% endif %}
         {% if trade_out_yoy_diff is not None %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if trade_out_yoy_diff >= 0 %}#22915A{% else %}#D44040{% endif %};">
-            {% if trade_out_yoy_diff >= 0 %}▲{% else %}▼{% endif %}
+          <div id="hcTradeOutYoyInner" style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if trade_out_yoy_diff >= 0 %}#22915A{% else %}#D44040{% endif %};">
+            {% if trade_out_yoy_diff >= 0 %}&#9650;{% else %}&#9660;{% endif %}
             {% if trade_out_yoy_diff >= 0 %}+{% endif %}${{ trade_out_yoy_diff|floatformat:0 }} YoY
           </div>
           {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Prior yr avg: {% if trade_out_py_avg >= 0 %}+{% endif %}${{ trade_out_py_avg|floatformat:0 }}</div>{% endif %}
         </div>
+        {% else %}
+        <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;display:none;">
+          <div id="hcTradeOutYoyInner" style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;"></div>
+          <div class="yoy-tip-ov" id="hcTradeOutYoyTip"></div>
+        </div>
         {% endif %}
-        {% if trade_out_count %}<div id="hcTradeOutSub" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive</div>{% endif %}
-        {% if trade_out_new_avg is not None or trade_out_renewal_avg is not None %}
+        <div id="hcTradeOutSub" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:4px;">{% if trade_out_count %}{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive{% endif %}</div>
         <div id="hcTradeOutBreakdown" style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10px;">
           {% if trade_out_new_avg is not None %}
           <span style="color:#6D6A63;">New: <strong style="color:{% if trade_out_new_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_new_avg >= 0 %}+{% endif %}${{ trade_out_new_avg|floatformat:0 }}</strong></span>
           {% endif %}
-          {% if trade_out_new_avg is not None and trade_out_renewal_avg is not None %}<span style="color:#ECEAE5;">·</span>{% endif %}
+          {% if trade_out_new_avg is not None and trade_out_renewal_avg is not None %}<span style="color:#ECEAE5;">&middot;</span>{% endif %}
           {% if trade_out_renewal_avg is not None %}
           <span style="color:#6D6A63;">Renewal: <strong style="color:{% if trade_out_renewal_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_renewal_avg >= 0 %}+{% endif %}${{ trade_out_renewal_avg|floatformat:0 }}</strong></span>
           {% endif %}
         </div>
-        {% endif %}
       </div>
-      </a>
 
       <!-- Exposure (8 Wks) -->
       <a class="hc-link" href="/drillthrough/exposure/">
       <div class="health-card" style="--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Exposure (8 Wks)</div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span class="kpi-tip">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
@@ -553,6 +568,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('exposure');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          </div>
         </div>
         <div id="hcExposure" style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
@@ -571,6 +587,7 @@
       <div class="health-card" style="--card-accent:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Delinquency</div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             <span class="kpi-tip">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
@@ -578,6 +595,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('delinquency');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          </div>
         </div>
         <div id="hcDelinquency" style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
         {% if health_yoy.delinquency %}
@@ -596,6 +614,7 @@
       <div class="health-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Service Requests</div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E86C1" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
             <span class="kpi-tip">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
@@ -603,6 +622,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('service_requests');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          </div>
         </div>
         <div id="hcService" style="font-size:24px;font-weight:700;color:#1E3A5F;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ total_service|intcomma }}</div>
         {% if health_yoy.service_requests %}
@@ -621,6 +641,7 @@
       <div class="health-card" style="--card-accent:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Avg Turn Time</div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center;">
           <div class="kpi-tip-wrap" style="width:30px;height:30px;border-radius:8px;background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};display:flex;align-items:center;justify-content:center;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
@@ -628,6 +649,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('avg_turn_time');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          </div>
         </div>
         <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
         {% if health_yoy.avg_turn_time %}
@@ -643,6 +665,59 @@
 
     </div>
   </div>
+
+  <!-- Trade Out Filter Modal -->
+  <div id="toFilterModal" style="display:none;position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,0.35);align-items:center;justify-content:center;" onmousedown="if(event.target===this){closeToFilters();}">
+    <div style="background:#fff;border-radius:16px;width:380px;max-width:92vw;min-width:300px;min-height:200px;padding:0;box-shadow:0 24px 64px rgba(0,0,0,0.2);overflow:auto;animation:toFadeIn .15s ease-out;resize:both;">
+      <div style="padding:20px 24px 0 24px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6D28D9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span style="font-size:15px;font-weight:700;color:#1E293B;">Trade Out Filters</span>
+          </div>
+          <button onclick="closeToFilters();" style="background:none;border:none;cursor:pointer;color:#94A3B8;font-size:22px;line-height:1;padding:0;">&times;</button>
+        </div>
+        <div style="font-size:11px;color:#94A3B8;margin-bottom:16px;">Click to exclude lease types. Filters apply to the card, snapshot, and drill-down.</div>
+      </div>
+      <div style="padding:0 24px;">
+        <!-- Lease type pills -->
+        <div style="margin-bottom:18px;">
+          <div style="font-size:10px;font-weight:600;color:#94A3B8;text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;">Lease Type</div>
+          <div style="display:flex;gap:8px;">
+            <span id="toPillEmp" onclick="toggleToPill(this,'emp');" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:20px;font-size:12px;font-weight:600;border:1.5px solid #E5E7EB;color:#374151;background:#fff;transition:all .18s;user-select:none;">
+              <span style="width:8px;height:8px;border-radius:50%;background:#3B82F6;display:inline-block;"></span>Employee
+            </span>
+            <span id="toPillAff" onclick="toggleToPill(this,'aff');" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:20px;font-size:12px;font-weight:600;border:1.5px solid #E5E7EB;color:#374151;background:#fff;transition:all .18s;user-select:none;">
+              <span style="width:8px;height:8px;border-radius:50%;background:#10B981;display:inline-block;"></span>Affordable
+            </span>
+          </div>
+        </div>
+        <!-- Term filters -->
+        <div style="display:flex;gap:16px;margin-bottom:20px;">
+          <div style="flex:1;">
+            <div style="font-size:10px;font-weight:600;color:#94A3B8;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Exclude Prev Term</div>
+            <select id="toExclPrevTerm" multiple onchange="refreshTradeOutCard();" style="width:100%;font-size:12px;border:1.5px solid #E5E7EB;border-radius:10px;padding:6px 8px;max-height:120px;outline:none;transition:border-color .15s;" onfocus="this.style.borderColor='#6D28D9'" onblur="this.style.borderColor='#E5E7EB'">
+              <option value="1">1 mo</option><option value="2">2 mo</option><option value="3">3 mo</option><option value="4">4 mo</option><option value="5">5 mo</option><option value="6">6 mo</option><option value="7">7 mo</option><option value="8">8 mo</option><option value="9">9 mo</option><option value="10">10 mo</option><option value="11">11 mo</option><option value="12">12 mo</option><option value="13">13 mo</option><option value="14">14 mo</option><option value="15">15 mo</option><option value="16">16 mo</option><option value="17">17 mo</option><option value="18">18 mo</option><option value="19">19 mo</option><option value="20">20 mo</option><option value="21">21 mo</option><option value="22">22 mo</option><option value="23">23 mo</option><option value="24">24 mo</option>
+            </select>
+          </div>
+          <div style="flex:1;">
+            <div style="font-size:10px;font-weight:600;color:#94A3B8;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Exclude Curr Term</div>
+            <select id="toExclCurrTerm" multiple onchange="refreshTradeOutCard();" style="width:100%;font-size:12px;border:1.5px solid #E5E7EB;border-radius:10px;padding:6px 8px;max-height:120px;outline:none;transition:border-color .15s;" onfocus="this.style.borderColor='#6D28D9'" onblur="this.style.borderColor='#E5E7EB'">
+              <option value="1">1 mo</option><option value="2">2 mo</option><option value="3">3 mo</option><option value="4">4 mo</option><option value="5">5 mo</option><option value="6">6 mo</option><option value="7">7 mo</option><option value="8">8 mo</option><option value="9">9 mo</option><option value="10">10 mo</option><option value="11">11 mo</option><option value="12">12 mo</option><option value="13">13 mo</option><option value="14">14 mo</option><option value="15">15 mo</option><option value="16">16 mo</option><option value="17">17 mo</option><option value="18">18 mo</option><option value="19">19 mo</option><option value="20">20 mo</option><option value="21">21 mo</option><option value="22">22 mo</option><option value="23">23 mo</option><option value="24">24 mo</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 24px;background:#F8FAFC;border-top:1px solid #F1F5F9;">
+        <button onclick="resetToFilters();" style="background:none;border:none;color:#6D28D9;font-size:12px;font-weight:600;cursor:pointer;padding:0;">Reset All</button>
+        <button onclick="closeToFilters();" style="background:#6D28D9;color:#fff;border:none;padding:8px 24px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s;" onmouseover="this.style.background='#5B21B6'" onmouseout="this.style.background='#6D28D9'">Done</button>
+      </div>
+    </div>
+  </div>
+  <style>
+  @keyframes toFadeIn { from { opacity:0; transform:scale(.95); } to { opacity:1; transform:scale(1); } }
+  #toFilterModal select option:checked { background:#EDE9FE; color:#6D28D9; }
+  </style>
 
   <!-- ── Rankings ── -->
   <div class="performers-section" id="performersSection" style="display:none;">
@@ -2004,11 +2079,13 @@ document.addEventListener('DOMContentLoaded', function() {
 <!-- ── Property Snapshot Modal ── -->
 <style>
 #ov-property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
-#ov-property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:28px 32px;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
+#ov-property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
+#ov-property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 0 32px; }
+#ov-property-snapshot-modal .snap-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
 #ov-property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
 #ov-property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
 #ov-property-snapshot-modal h2 { margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700; }
-#ov-snapshot-search { width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none; }
+#ov-snapshot-search { width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none;box-sizing:border-box; }
 #ov-snapshot-search:focus { border-color:#273B56;box-shadow:0 0 0 2px rgba(39,59,86,0.15); }
 #ov-snapshot-table { width:100%;border-collapse:collapse; }
 #ov-snapshot-table th { text-align:left;padding:8px 10px;border-bottom:2px solid #E5E7EB;font-size:12px;color:#6B7280;cursor:pointer;user-select:none; }
@@ -2019,10 +2096,31 @@ document.addEventListener('DOMContentLoaded', function() {
 </style>
 <div id="ov-property-snapshot-modal" onmousedown="if(event.target===this)closeOvSnapshot();">
   <div class="snap-content">
-    <button class="snap-close" onclick="closeOvSnapshot();">&times;</button>
-    <h2 id="ov-snapshot-title">Property Snapshot</h2>
-    <div id="ov-snapshot-asof" style="font-size:13px;color:#6D6A63;margin:-10px 0 12px;font-weight:500;"></div>
-    <input type="text" id="ov-snapshot-search" placeholder="Search communities..." oninput="filterOvSnapshot();">
+    <div class="snap-header">
+      <button class="snap-close" onclick="closeOvSnapshot();">&times;</button>
+      <h2 id="ov-snapshot-title">Property Snapshot</h2>
+      <div id="ov-snapshot-asof" style="font-size:13px;color:#6D6A63;margin:-10px 0 12px;font-weight:500;"></div>
+      <input type="text" id="ov-snapshot-search" placeholder="Search communities..." oninput="filterOvSnapshot();">
+      <div id="toSnapActions" style="display:none;margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button onclick="showAllToLeases();" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F5F3FF'" onmouseout="this.style.background='#fff'">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          All Leases
+        </button>
+        <button id="toSnapShowSelected" onclick="showSelectedToLeases();" style="display:none;align-items:center;gap:5px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #D47820;color:#D47820;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#FFFBEB'" onmouseout="this.style.background='#fff'">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+          <span id="toSnapSelectedLabel">Show Selected (0)</span>
+        </button>
+        <button onclick="exportToExcel();" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Excel
+        </button>
+        <button onclick="emailTradeOut();" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+          Email
+        </button>
+      </div>
+    </div>
+    <div class="snap-body">
     <table id="ov-snapshot-table">
       <thead><tr>
         <th style="width:40px;">#</th>
@@ -2033,14 +2131,25 @@ document.addEventListener('DOMContentLoaded', function() {
     </table>
     <div id="ov-unit-detail-panel" style="display:none;margin-top:16px;border-top:2px solid #273B56;padding-top:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span id="ov-unit-detail-title" style="font-size:16px;font-weight:700;color:#0B3A3F;"></span>
-          <span id="ov-unit-detail-count" style="font-size:13px;color:#6D6A63;margin-left:8px;"></span>
+          <span id="ov-unit-detail-count" style="font-size:13px;color:#6D6A63;"></span>
+          <span id="toLeaseActions" style="display:none;">
+            <button onclick="exportToLeaseExcel();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Excel
+            </button>
+            <button onclick="emailToLeases();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              Email
+            </button>
+          </span>
         </div>
         <button onclick="document.getElementById('ov-unit-detail-panel').style.display='none';" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6D6A63;">&times;</button>
       </div>
       <div id="ov-unit-detail-loading" style="text-align:center;padding:20px;color:#6D6A63;">Loading unit details...</div>
       <div id="ov-unit-detail-body" style="max-height:600px;overflow:auto;resize:both;min-height:150px;min-width:300px;border:1px solid #E5E7EB;padding-bottom:4px;"></div>
+    </div>
     </div>
   </div>
 </div>
@@ -2053,6 +2162,7 @@ function openOvPropertySnapshot(kpiKey) {
   _ovSnapSortAsc = false;
   document.getElementById('ov-snapshot-search').value = '';
   document.getElementById('ov-unit-detail-panel').style.display = 'none';
+  document.getElementById('toSnapActions').style.display = 'none';
   var kpi = _snapshotData[kpiKey];
   if (!kpi || !kpi.rows || !kpi.rows.length) {
     document.getElementById('ov-snapshot-title').textContent = 'No Data';
@@ -2095,12 +2205,15 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
     thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (_ovSnapCurrentKey === 'trade_out') {
+    thead.innerHTML = '<th style="width:30px;"><input type="checkbox" id="toSnapSelectAll" onchange="toggleAllSnapCheckboxes(this.checked)" title="Select all" style="accent-color:#6D28D9;"/></th><th style="width:30px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
     thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   }
 
   var html = '';
   var sumVal = 0, sumExp = 0, sumRenewed = 0, sumOcc = 0, sumTotal = 0, sumVacant = 0;
+  var isTradeOut = _ovSnapCurrentKey === 'trade_out';
 
   for (var i = 0; i < sorted.length; i++) {
     var r = sorted[i];
@@ -2108,9 +2221,17 @@ function renderOvSnapshotTable(rows) {
     var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
     sumVal += (parseFloat(r.value) || 0);
 
-    var rowClick = hasExpirations ? ' style="cursor:pointer;" onclick="drillRenewalUnits(\'' + r.name.replace(/'/g, "\\'") + '\',' + (r.expirations||0) + ');" title="Click to view unit details"' : '';
-    html += '<tr' + rowClick + '><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
-    html += '<td>' + r.name + (hasExpirations ? ' <span style="color:#9CA3AF;font-size:11px;">&#9654;</span>' : '') + '</td>';
+    var rowClick = '';
+    if (hasExpirations) {
+      rowClick = ' style="cursor:pointer;" onclick="drillRenewalUnits(\'' + r.name.replace(/'/g, "\\'") + '\',' + (r.expirations||0) + ');" title="Click to view unit details"';
+    } else if (isTradeOut) {
+      rowClick = ' style="cursor:pointer;" onclick="drillTradeOutLeases(\'' + r.name.replace(/'/g, "\\'") + '\');" title="Click to view lease details"';
+    }
+    var showArrow = hasExpirations || isTradeOut;
+    html += '<tr' + rowClick + '>';
+    if (isTradeOut) html += '<td onclick="event.stopPropagation();"><input type="checkbox" class="to-snap-cb" value="' + r.name.replace(/"/g,'&quot;') + '" onchange="updateSnapSelection()" style="accent-color:#6D28D9;"/></td>';
+    html += '<td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
+    html += '<td>' + r.name + (showArrow ? ' <span style="color:#9CA3AF;font-size:11px;">&#9654;</span>' : '') + '</td>';
 
     if (hasExpirations) {
       var exp = r.expirations || 0;
@@ -2170,6 +2291,392 @@ function filterOvSnapshot() {
   var q = document.getElementById('ov-snapshot-search').value.toLowerCase();
   var filtered = kpi.rows.filter(function(r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
   renderOvSnapshotTable(filtered);
+}
+
+// ── Trade Out filter logic ──
+var _toMonth = '{{ snapshot_month_iso }}';
+var _toExclEmp = false, _toExclAff = false;
+
+function _toFiltersActive() {
+  return _toExclEmp || _toExclAff
+    || document.getElementById('toExclPrevTerm').selectedOptions.length > 0
+    || document.getElementById('toExclCurrTerm').selectedOptions.length > 0;
+}
+
+function _toFilterParams() {
+  var p = 'month=' + encodeURIComponent(_toMonth);
+  if (_toExclEmp) p += '&exclude_emp=1';
+  if (_toExclAff) p += '&exclude_aff=1';
+  Array.from(document.getElementById('toExclPrevTerm').selectedOptions).forEach(function(o) { if (o.value) p += '&excl_prev_term=' + o.value; });
+  Array.from(document.getElementById('toExclCurrTerm').selectedOptions).forEach(function(o) { if (o.value) p += '&excl_curr_term=' + o.value; });
+  return p;
+}
+
+function toggleToPill(el, type) {
+  if (type === 'emp') _toExclEmp = !_toExclEmp;
+  if (type === 'aff') _toExclAff = !_toExclAff;
+  var excluded = type === 'emp' ? _toExclEmp : _toExclAff;
+  var dot = el.querySelector('span');
+  if (excluded) {
+    el.style.textDecoration = 'line-through';
+    el.style.opacity = '0.4';
+    el.style.borderColor = '#E5E7EB';
+    el.style.color = '#9CA3AF';
+    el.style.background = '#F9FAFB';
+    if (dot) dot.style.background = '#D1D5DB';
+  } else {
+    el.style.textDecoration = 'none';
+    el.style.opacity = '1';
+    el.style.borderColor = '#E5E7EB';
+    el.style.color = '#374151';
+    el.style.background = '#fff';
+    if (dot) dot.style.background = type === 'emp' ? '#3B82F6' : '#10B981';
+  }
+  refreshTradeOutCard();
+}
+
+function toggleToFilters() {
+  document.getElementById('toFilterModal').style.display = 'flex';
+}
+function closeToFilters() {
+  document.getElementById('toFilterModal').style.display = 'none';
+}
+
+function resetToFilters() {
+  _toExclEmp = false;
+  _toExclAff = false;
+  var empPill = document.getElementById('toPillEmp');
+  var affPill = document.getElementById('toPillAff');
+  [empPill, affPill].forEach(function(p) {
+    p.style.textDecoration = 'none'; p.style.opacity = '1'; p.style.borderColor = '#E5E7EB'; p.style.color = '#374151'; p.style.background = '#fff';
+  });
+  empPill.querySelector('span').style.background = '#3B82F6';
+  affPill.querySelector('span').style.background = '#10B981';
+  document.getElementById('toExclPrevTerm').selectedIndex = -1;
+  document.getElementById('toExclCurrTerm').selectedIndex = -1;
+  refreshTradeOutCard();
+}
+
+function refreshTradeOutCard() {
+  var badge = document.getElementById('toFilterBadge');
+  badge.style.display = _toFiltersActive() ? 'inline' : 'none';
+
+  fetch('/api/trade-out-card-data/?' + _toFilterParams())
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      var el = document.getElementById('hcTradeOut');
+      if (d.avg !== null && d.avg !== undefined) {
+        var sign = d.avg >= 0 ? '+' : '-';
+        el.textContent = sign + '$' + Math.round(Math.abs(d.avg)).toLocaleString();
+        el.style.color = d.avg >= 0 ? '#22915A' : '#D44040';
+      } else {
+        el.textContent = '--';
+        el.style.color = '#94A3B8';
+      }
+      // YoY
+      var yoyWrap = document.getElementById('hcTradeOutYoy');
+      var yoyInner = document.getElementById('hcTradeOutYoyInner');
+      if (d.yoy_diff !== null && d.yoy_diff !== undefined) {
+        var ySign = d.yoy_diff >= 0 ? '+' : '-';
+        var arrow = d.yoy_diff >= 0 ? '\u25B2' : '\u25BC';
+        yoyInner.innerHTML = arrow + ' ' + ySign + '$' + Math.round(Math.abs(d.yoy_diff)).toLocaleString() + ' YoY';
+        yoyInner.style.color = d.yoy_diff >= 0 ? '#22915A' : '#D44040';
+        yoyWrap.style.display = '';
+        var tip = yoyWrap.querySelector('.yoy-tip-ov');
+        if (tip && d.py_avg !== null) {
+          var pySign = d.py_avg >= 0 ? '+' : '-';
+          tip.textContent = 'Prior yr avg: ' + pySign + '$' + Math.round(Math.abs(d.py_avg)).toLocaleString();
+        }
+      } else {
+        yoyWrap.style.display = 'none';
+      }
+      // Sub line
+      var sub = document.getElementById('hcTradeOutSub');
+      if (d.count) {
+        sub.textContent = (d.positive || 0).toLocaleString() + ' of ' + d.count.toLocaleString() + ' leases positive';
+      } else {
+        sub.textContent = '';
+      }
+      // Breakdown
+      var bd = document.getElementById('hcTradeOutBreakdown');
+      var parts = [];
+      if (d.new_avg !== null && d.new_avg !== undefined) {
+        var nc = d.new_avg >= 0 ? '#22915A' : '#D44040';
+        parts.push('<span style="color:#6D6A63;">New: <strong style="color:' + nc + ';">' + (d.new_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.new_avg)).toLocaleString() + '</strong></span>');
+      }
+      if (d.renewal_avg !== null && d.renewal_avg !== undefined) {
+        var rc = d.renewal_avg >= 0 ? '#22915A' : '#D44040';
+        parts.push('<span style="color:#6D6A63;">Renewal: <strong style="color:' + rc + ';">' + (d.renewal_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.renewal_avg)).toLocaleString() + '</strong></span>');
+      }
+      bd.innerHTML = parts.join('<span style="color:#ECEAE5;">&middot;</span> ');
+    });
+}
+
+function openTradeOutSnapshot() {
+  _ovSnapCurrentKey = 'trade_out';
+  _ovSnapSortKey = 'value';
+  _ovSnapSortAsc = false;
+  document.getElementById('ov-snapshot-search').value = '';
+  document.getElementById('ov-unit-detail-panel').style.display = 'none';
+  document.getElementById('ov-snapshot-title').textContent = 'Trade Out Analysis by Community';
+  var asOfEl = document.getElementById('ov-snapshot-asof');
+  if (asOfEl) asOfEl.textContent = 'As of {{ snapshot_date_display }}';
+  document.getElementById('toSnapActions').style.display = 'flex';
+
+  // Fetch with filters
+  fetch('/api/trade-out-snapshot/?' + _toFilterParams())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (!data.rows || !data.rows.length) {
+        document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available.</td></tr>';
+      } else {
+        _snapshotData.trade_out = {label: 'Trade Out Analysis', unit: '', prefix: '$', rows: data.rows};
+        renderOvSnapshotTable(data.rows);
+      }
+      document.getElementById('ov-property-snapshot-modal').style.display = 'flex';
+    });
+}
+
+function toggleAllSnapCheckboxes(checked) {
+  document.querySelectorAll('.to-snap-cb').forEach(function(cb) { cb.checked = checked; });
+  updateSnapSelection();
+}
+
+function updateSnapSelection() {
+  var checked = document.querySelectorAll('.to-snap-cb:checked');
+  var btn = document.getElementById('toSnapShowSelected');
+  var label = document.getElementById('toSnapSelectedLabel');
+  if (checked.length > 0) {
+    btn.style.display = 'inline-flex';
+    label.textContent = 'Show Selected (' + checked.length + ')';
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+function showSelectedToLeases() {
+  var checked = document.querySelectorAll('.to-snap-cb:checked');
+  if (!checked.length) return;
+  var names = Array.from(checked).map(function(cb) { return cb.value; });
+  window._toLeaseIncludeProperty = true;
+  window._toLeasePropertyName = null;
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = names.length + ' Properties';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  // Fetch all leases then filter client-side to selected properties
+  fetch('/api/trade-out-all-leases/?' + _toFilterParams())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      var nameSet = {};
+      names.forEach(function(n) { nameSet[n] = true; });
+      var filtered = data.leases.filter(function(l) { return nameSet[l.property]; });
+      if (!filtered.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No lease data found for selected properties.</div>';
+        return;
+      }
+      document.getElementById('ov-unit-detail-count').textContent = filtered.length + ' leases · ' + data.month;
+      window._toLeaseData = filtered;
+      window._toLeaseSumHtml = '';
+      window._toLeaseSortKey = 'property';
+      window._toLeaseSortAsc = true;
+      renderToLeaseTable();
+    })
+    .catch(function() {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data.</div>';
+    });
+}
+
+function showAllToLeases() {
+  window._toLeasePropertyName = null;
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = 'All Properties';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  fetch('/api/trade-out-all-leases/?' + _toFilterParams())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.leases || !data.leases.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No lease data found.</div>';
+        return;
+      }
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' leases · ' + data.month;
+      window._toLeaseData = data.leases;
+      window._toLeaseSumHtml = '';
+      window._toLeaseSortKey = 'property';
+      window._toLeaseSortAsc = true;
+      window._toLeaseIncludeProperty = true;
+      renderToLeaseTable();
+    })
+    .catch(function() {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data.</div>';
+    });
+}
+
+function exportToExcel() {
+  window.open('/api/trade-out-export/?' + _toFilterParams(), '_blank');
+}
+
+function emailTradeOut() {
+  window.location.href = '/api/trade-out-email-outlook/?' + _toFilterParams();
+}
+
+function _toLeaseExportParams() {
+  var p = _toFilterParams();
+  if (window._toLeasePropertyName) p += '&property_name=' + encodeURIComponent(window._toLeasePropertyName);
+  return p;
+}
+
+function exportToLeaseExcel() {
+  var url = window._toLeasePropertyName
+    ? '/api/trade-out-export/?scope=property&' + _toLeaseExportParams()
+    : '/api/trade-out-export/?' + _toFilterParams();
+  window.open(url, '_blank');
+}
+
+function emailToLeases() {
+  var url = window._toLeasePropertyName
+    ? '/api/trade-out-email-outlook-leases/?property_name=' + encodeURIComponent(window._toLeasePropertyName) + '&' + _toFilterParams()
+    : '/api/trade-out-email-outlook-leases/?' + _toFilterParams();
+  window.location.href = url;
+}
+
+function drillTradeOutLeases(propertyName) {
+  window._toLeaseIncludeProperty = false;
+  window._toLeasePropertyName = propertyName;
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = propertyName;
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  fetch('/api/trade-out-leases/?property_name=' + encodeURIComponent(propertyName) + '&' + _toFilterParams())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.leases || !data.leases.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No lease data found.</div>';
+        return;
+      }
+      var s = data.summary;
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' leases · ' + data.month;
+
+      // Summary bar
+      var sumHtml = '<div style="display:flex;gap:16px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;">';
+      if (s.new_avg !== null) {
+        var nc = s.new_avg >= 0 ? '#22915A' : '#D44040';
+        sumHtml += '<div><span style="color:#6D6A63;">New:</span> <strong style="color:' + nc + ';">' + (s.new_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(s.new_avg)).toLocaleString() + '</strong> <span style="color:#9CA3AF;">(' + s.new_count + ')</span></div>';
+      }
+      if (s.renewal_avg !== null) {
+        var rc = s.renewal_avg >= 0 ? '#22915A' : '#D44040';
+        sumHtml += '<div><span style="color:#6D6A63;">Renewal:</span> <strong style="color:' + rc + ';">' + (s.renewal_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(s.renewal_avg)).toLocaleString() + '</strong> <span style="color:#9CA3AF;">(' + s.renewal_count + ')</span></div>';
+      }
+      sumHtml += '<div><span style="color:#6D6A63;">Positive:</span> <strong>' + s.positive + '/' + data.count + '</strong></div>';
+      sumHtml += '</div>';
+
+      // Store data for sorting
+      window._toLeaseData = data.leases;
+      window._toLeaseSumHtml = sumHtml;
+      window._toLeaseSortKey = 'start';
+      window._toLeaseSortAsc = true;
+      renderToLeaseTable();
+    })
+    .catch(function(err) {
+      loading.style.display = 'none';
+      document.getElementById('ov-unit-detail-body').innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading lease data.</div>';
+    });
+}
+
+function renderToLeaseTable() {
+  var leases = window._toLeaseData || [];
+  var sortKey = window._toLeaseSortKey || 'start';
+  var asc = window._toLeaseSortAsc;
+  var inclProp = window._toLeaseIncludeProperty || false;
+  var sorted = leases.slice().sort(function(a, b) {
+    var va, vb;
+    if (sortKey === 'unit' || sortKey === 'type' || sortKey === 'floor_plan' || sortKey === 'start' || sortKey === 'property') {
+      va = (a[sortKey] || '').toLowerCase(); vb = (b[sortKey] || '').toLowerCase();
+      return asc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
+    }
+    va = parseFloat(a[sortKey]) || 0; vb = parseFloat(b[sortKey]) || 0;
+    return asc ? va - vb : vb - va;
+  });
+  var cols = [];
+  if (inclProp) cols.push({key:'property',label:'Property',align:'left'});
+  cols.push(
+    {key:'unit',label:'Unit',align:'left'},{key:'type',label:'Type',align:'left'},
+    {key:'floor_plan',label:'Floor Plan',align:'left'},{key:'start',label:'Start',align:'left'},
+    {key:'prev_rent',label:'Prev Rent',align:'right'},{key:'prev_term',label:'Prev Term',align:'center'},
+    {key:'curr_rent',label:'Curr Rent',align:'right'},{key:'term',label:'Curr Term',align:'center'},
+    {key:'prev_conc',label:'Prev Conc',align:'right'},{key:'curr_conc',label:'Curr Conc',align:'right'},
+    {key:'trade_out',label:'Trade Out $',align:'right'},{key:'trade_out_pct',label:'Trade Out %',align:'right'}
+  );
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:' + (inclProp ? '11' : '12') + 'px;">';
+  tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+  for (var c = 0; c < cols.length; c++) {
+    var col = cols[c];
+    var arrow = sortKey === col.key ? (asc ? ' \u25B2' : ' \u25BC') : '';
+    tbl += '<th onclick="sortToLeases(\'' + col.key + '\')" style="text-align:' + col.align + ';padding:5px 6px;border-bottom:2px solid #E5E7EB;cursor:pointer;user-select:none;white-space:nowrap;">' + col.label + '<span style="color:#6D28D9;font-size:10px;">' + arrow + '</span></th>';
+  }
+  tbl += '</tr></thead><tbody>';
+  for (var i = 0; i < sorted.length; i++) {
+    var l = sorted[i];
+    var toColor = l.trade_out !== null ? (l.trade_out >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+    var typeBg = l.type === 'New' ? '#EFF6FF' : '#F0FDF4';
+    var typeColor = l.type === 'New' ? '#1D4ED8' : '#166534';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    if (inclProp) tbl += '<td style="padding:5px 6px;font-weight:500;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + (l.property || '') + '">' + (l.property || '') + '</td>';
+    tbl += '<td style="padding:5px 6px;font-weight:500;">' + l.unit + '</td>';
+    var tagHtml = '';
+    if (l.tags && l.tags.length) { l.tags.forEach(function(t) { var tc = t === 'EMP' ? '#3B82F6' : '#10B981'; tagHtml += ' <span style="background:' + tc + '22;color:' + tc + ';padding:1px 5px;border-radius:3px;font-size:9px;font-weight:700;">' + t + '</span>'; }); }
+    tbl += '<td style="padding:5px 6px;"><span style="background:' + typeBg + ';color:' + typeColor + ';padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;">' + l.type + '</span>' + tagHtml + '</td>';
+    tbl += '<td style="padding:5px 6px;color:#6D6A63;">' + l.floor_plan + '</td>';
+    tbl += '<td style="padding:5px 6px;">' + l.start + '</td>';
+    tbl += '<td style="padding:5px 6px;text-align:right;">' + (l.prev_rent !== null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:5px 6px;text-align:center;color:#6D6A63;">' + (l.prev_term || '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:right;">' + (l.curr_rent !== null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:center;color:#6D6A63;">' + (l.term || '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:right;color:#6D6A63;">' + (l.prev_conc !== null && l.prev_conc !== undefined ? '$' + l.prev_conc.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:right;color:#6D6A63;">' + (l.curr_conc !== null && l.curr_conc !== undefined ? '$' + l.curr_conc.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:right;font-weight:600;color:' + toColor + ';">' + (l.trade_out !== null ? (l.trade_out >= 0 ? '+' : '') + '$' + l.trade_out.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:6px 8px;text-align:right;color:' + toColor + ';">' + (l.trade_out_pct !== null ? l.trade_out_pct.toFixed(1) + '%' : '--') + '</td>';
+    tbl += '</tr>';
+  }
+  tbl += '</tbody></table>';
+  document.getElementById('ov-unit-detail-body').innerHTML = (window._toLeaseSumHtml || '') + tbl;
+}
+
+function sortToLeases(key) {
+  if (window._toLeaseSortKey === key) {
+    window._toLeaseSortAsc = !window._toLeaseSortAsc;
+  } else {
+    window._toLeaseSortKey = key;
+    window._toLeaseSortAsc = (key === 'unit' || key === 'type' || key === 'floor_plan' || key === 'start');
+  }
+  renderToLeaseTable();
 }
 
 function drillRenewalUnits(propertyName, kpiExpirations) {
@@ -2245,6 +2752,7 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
 }
 
 document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('toFilterModal').style.display === 'flex') closeToFilters();
   if (e.key === 'Escape' && document.getElementById('ov-property-snapshot-modal').style.display === 'flex') closeOvSnapshot();
 });
 </script>
@@ -2357,12 +2865,12 @@ var OV_SERVICE_CARDS = {
   },
   trade_out: {
     title: 'Trade Out',
-    formula: 'AVG trade out = AVG(new lease rent - prior lease rent)',
-    tables: ['web_ai.olympus_lease_trend_analysis'],
-    fields: ['effective_rent'],
-    filters: ['Excludes LivCor', 'Only leases with positive trade-out'],
-    yoy: 'N/A — shows current average trade-out amount',
-    notes: 'Average dollar difference between new lease rent and prior lease rent on unit turns. Positive = rent increase on turnover.'
+    formula: 'AVG("Trade_Out_$"::numeric) — avg dollar difference between current and prior lease effective rent per unit',
+    tables: ['web_ai.fact_lease_trade_out (materialized view from analytics.fact_lease_trade_out_report)'],
+    fields: ['"Trade_Out_$"', '"Trade_Out_%"', '"Current_lease_Eff_Rent"', '"Previous_Lease_Eff_Rent"', '"Current_Lease_Rate_Type" (New/Renewal)'],
+    filters: ['"Trade_Out_$" IS NOT NULL', 'is_deleted excluded from MV', 'Current_lease_Lease_Start filtered to the as-of month (e.g. Feb 1-28, 2026)', 'Optional: exclude Employee (EMP), Affordable (Aff unit types), specific prev/curr terms'],
+    yoy: 'Same month prior year (e.g. Feb 1-28, 2026 vs Feb 1-28, 2025) using same filters, same table, same formula',
+    notes: 'Average dollar difference between new lease rent and prior lease rent on unit turns. Positive = rent increase on turnover. Breakdown shows New vs Renewal lease averages separately. Use filter icon to exclude Employee leases, Affordable units, or specific lease terms.'
   },
   exposure: {
     title: 'Exposure (8 Weeks)',

@@ -16529,6 +16529,7 @@ def property_snapshots_api(request):
 	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded)."""
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 	snap = {}
+	latest = None  # Will be set by the KPI query below; used by trade out snapshot
 
 	# Extract UI filters once (shared across all query sections)
 	inv_list = [v for v in request.GET.getlist('investor') if v]
@@ -17199,41 +17200,53 @@ def property_snapshots_api(request):
 			print(f'Financial KPI fallback from monthly table failed: {exc}')
 			traceback.print_exc()
 
-	# ── Trade Out per property from trade_out_drill_through ──
+	# ── Trade Out per property from web_ai.fact_lease_trade_out ──
+	# Filtered to the as-of month (latest snapshot date)
 	try:
 		from django.db import connection as _to_conn
-		_to_rls = []
-		_to_params = []
+		# Use the same as-of date as the page (latest KPI month with revenue)
+		_snap_ref = latest or date.today()
+		_snap_month_start = _snap_ref.replace(day=1)
+		if _snap_ref.month == 12:
+			_snap_month_end = date(_snap_ref.year + 1, 1, 1)
+		else:
+			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
+
+		_to_rls = [
+			'"Trade_Out_$" IS NOT NULL',
+
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date < %s',
+		]
+		_to_params = [_snap_month_start, _snap_month_end]
 		if allowed_property_names:
 			ph = ','.join(['%s'] * len(allowed_property_names))
-			_to_rls.append(f"TRIM(community_name::text) IN ({ph})")
+			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(allowed_property_names)
 		elif allowed_property_numbers:
 			ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_to_rls.append(f"property_code IN ({ph})")
+			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(allowed_property_numbers)
-		_to_rls.append("LOWER(TRIM(equity_partner::text)) NOT LIKE %s")
-		_to_params.append('%livcor%')
 		if inv_list:
 			ph = ','.join(['%s'] * len(inv_list))
-			_to_rls.append(f"equity_partner IN ({ph})")
+			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(inv_list)
 		if comm_list:
 			ph = ','.join(['%s'] * len(comm_list))
-			_to_rls.append(f"TRIM(community_name::text) IN ({ph})")
+			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(comm_list)
 		_to_where = (' WHERE ' + ' AND '.join(_to_rls)) if _to_rls else ''
 		_to_sql = f"""
-			SELECT community_name AS property_name,
-				AVG(("Trade Out $")::numeric) AS avg_trade_out,
-				AVG(("Trade Out %%")::numeric) AS avg_trade_pct,
+			SELECT "Property_Name" AS property_name,
+				AVG("Trade_Out_$"::numeric) AS avg_trade_out,
+				AVG("Trade_Out_%%"::numeric) AS avg_trade_pct,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN ("Trade Out $")::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
-			FROM web_ai.trade_out_drill_through
+				SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
+			FROM web_ai.fact_lease_trade_out
 			{_to_where}
-			GROUP BY community_name
+			GROUP BY "Property_Name"
 			HAVING COUNT(*) >= 1
-			ORDER BY community_name
+			ORDER BY "Property_Name"
 		"""
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
@@ -17243,7 +17256,7 @@ def property_snapshots_api(request):
 					_to_rows.append({
 						'name': _name,
 						'value': round(float(_avg), 2),
-						'pct': round(float(_pct) * 100, 2) if _pct is not None else None,
+						'pct': round(float(_pct), 2) if _pct is not None else None,
 						'count': int(_cnt),
 						'positive': int(_pos or 0),
 					})
@@ -18394,6 +18407,724 @@ def demographics_export_csv(request):
 		])
 
 	return response
+
+
+def _trade_out_filter_clauses(request):
+	"""Build shared WHERE clauses and params for Trade Out filters (EMP, Aff, terms)."""
+	clauses = ['"Trade_Out_$" IS NOT NULL']
+	params = []
+	if request.GET.get('exclude_emp') == '1':
+		clauses.append("COALESCE(\"Current_Lease_Lease_Type\", '') != 'EMP'")
+	if request.GET.get('exclude_aff') == '1':
+		clauses.append("\"Unit_Type\" !~* 'aff|\\maf\\M'")
+	excl_prev = [int(t) for t in request.GET.getlist('excl_prev_term') if t.isdigit()]
+	if excl_prev:
+		ph = ','.join(['%s'] * len(excl_prev))
+		clauses.append(f'COALESCE("Previous_Lease_Term", 0) NOT IN ({ph})')
+		params.extend(excl_prev)
+	excl_curr = [int(t) for t in request.GET.getlist('excl_curr_term') if t.isdigit()]
+	if excl_curr:
+		ph = ','.join(['%s'] * len(excl_curr))
+		clauses.append(f'COALESCE("Current_lease_Term", 0) NOT IN ({ph})')
+		params.extend(excl_curr)
+	return clauses, params
+
+
+@login_required
+def trade_out_snapshot_data(request):
+	"""API: return per-property Trade Out snapshot with optional filters."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	date_clauses = ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s']
+	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses)
+	params = filter_params + [month_start, month_end]
+
+	sql = f"""
+		SELECT "Property_Name",
+			AVG("Trade_Out_$"::numeric),
+			AVG("Trade_Out_%%"::numeric),
+			COUNT(*),
+			SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)
+		FROM web_ai.fact_lease_trade_out
+		{where}
+		GROUP BY "Property_Name"
+		HAVING COUNT(*) >= 1
+		ORDER BY "Property_Name"
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, params)
+		rows = []
+		for name, avg_to, avg_pct, cnt, pos in cur.fetchall():
+			if name and avg_to is not None:
+				rows.append({
+					'name': name,
+					'value': round(float(avg_to), 2),
+					'pct': round(float(avg_pct), 2) if avg_pct is not None else None,
+					'count': int(cnt),
+					'positive': int(pos or 0),
+				})
+	return JsonResponse({'rows': rows, 'month': month_start.strftime('%B %Y')})
+
+
+@login_required
+def trade_out_card_data(request):
+	"""API: return Trade Out card values with optional filters (EMP, Aff, terms)."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	# Determine as-of month
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	# Build filter clauses
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	date_clauses = ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s']
+	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses)
+	date_params = [month_start, month_end]
+
+	_TO = 'web_ai.fact_lease_trade_out'
+	result = {}
+
+	with connection.cursor() as cur:
+		# Overall avg, count, positive
+		cur.execute(
+			f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
+			f' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
+			f' FROM {_TO}{where}',
+			filter_params + date_params
+		)
+		row = cur.fetchone()
+		if row and row[0] is not None:
+			result['avg'] = round(float(row[0]), 2)
+			result['count'] = int(row[1] or 0)
+			result['positive'] = int(row[2] or 0)
+		else:
+			result['avg'] = None
+			result['count'] = 0
+			result['positive'] = 0
+
+		# New vs Renewal breakdown
+		nv_where = where + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
+		cur.execute(
+			f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*)'
+			f' FROM {_TO}{nv_where} GROUP BY "Current_Lease_Rate_Type"',
+			filter_params + date_params
+		)
+		result['new_avg'] = None
+		result['renewal_avg'] = None
+		for ltype, avg, cnt in (cur.fetchall() or []):
+			if not ltype:
+				continue
+			if 'renew' in str(ltype).lower():
+				result['renewal_avg'] = round(float(avg), 2) if avg is not None else None
+			else:
+				result['new_avg'] = round(float(avg), 2) if avg is not None else None
+
+		# YoY: same month prior year with same filters
+		try:
+			py_start = date(month_start.year - 1, month_start.month, 1)
+			py_end = date(month_end.year - 1, month_end.month, 1)
+		except ValueError:
+			from datetime import timedelta as _tdd
+			py_start = month_start - _tdd(days=365)
+			py_end = month_end - _tdd(days=365)
+		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s'])
+		cur.execute(
+			f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO}{where}',
+			filter_params + date_params
+		)
+		r = cur.fetchone()
+		curr_avg = float(r[0]) if r and r[0] is not None else None
+		cur.execute(
+			f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO}{py_where}',
+			filter_params + [py_start, py_end]
+		)
+		r = cur.fetchone()
+		py_avg = float(r[0]) if r and r[0] is not None else None
+		if curr_avg is not None and py_avg is not None:
+			result['yoy_diff'] = round(curr_avg - py_avg, 2)
+			result['py_avg'] = round(py_avg, 2)
+		else:
+			result['yoy_diff'] = None
+			result['py_avg'] = None
+
+	result['month'] = month_start.strftime('%B %Y')
+	return JsonResponse(result)
+
+
+@login_required
+def trade_out_all_leases(request):
+	"""API: return all lease-level trade out data (all properties) for the as-of month with filters."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	all_clauses = filter_clauses + [
+		'"Current_lease_Lease_Start" >= %s',
+		'"Current_lease_Lease_Start" < %s',
+	]
+	all_params = filter_params + [month_start, month_end]
+	where = ' WHERE ' + ' AND '.join(all_clauses)
+	sql = f"""
+		SELECT "Property_Name", "Unit", "Floor_Plan", "Current_Lease_Rate_Type",
+			"Current_lease_Lease_Start", "Current_lease_Lease_End", "Current_lease_Term",
+			"Current_lease_Eff_Rent"::numeric, "Previous_Lease_Eff_Rent"::numeric,
+			"Trade_Out_$"::numeric, "Trade_Out_%%"::numeric,
+			"Previous_Lease_Term", "Current_Lease_Lease_Type", "Unit_Type",
+			"Current_lease_Conc"::numeric, "Previous_Lease_Conc"::numeric
+		FROM web_ai.fact_lease_trade_out
+		{where}
+		ORDER BY "Property_Name", "Current_Lease_Rate_Type", "Unit"
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, all_params)
+		rows = cur.fetchall()
+
+	leases = []
+	for r in rows:
+		lease_type = r[12] or ''
+		unit_type = r[13] or ''
+		tags = []
+		if lease_type == 'EMP':
+			tags.append('EMP')
+		if 'aff' in unit_type.lower() or ' af' in unit_type.lower():
+			tags.append('AFF')
+		leases.append({
+			'property': r[0] or '',
+			'unit': r[1] or '',
+			'floor_plan': r[2] or '',
+			'type': r[3] or '',
+			'start': r[4].strftime('%m/%d/%Y') if r[4] else '',
+			'end': r[5].strftime('%m/%d/%Y') if r[5] else '',
+			'term': r[6] or '',
+			'curr_rent': float(r[7]) if r[7] is not None else None,
+			'prev_rent': float(r[8]) if r[8] is not None else None,
+			'trade_out': float(r[9]) if r[9] is not None else None,
+			'trade_out_pct': float(r[10]) if r[10] is not None else None,
+			'prev_term': r[11] or '',
+			'curr_conc': float(r[14]) if r[14] is not None else None,
+			'prev_conc': float(r[15]) if r[15] is not None else None,
+			'tags': tags,
+		})
+
+	return JsonResponse({
+		'month': month_start.strftime('%B %Y'),
+		'count': len(leases),
+		'leases': leases,
+	})
+
+
+@login_required
+def trade_out_export_excel(request):
+	"""Export trade out lease data to Excel."""
+	from django.http import HttpResponse
+	from django.db import connection
+	import openpyxl
+	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+	from io import BytesIO
+
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
+	all_params = filter_params + [month_start, month_end]
+	prop_name = request.GET.get('property_name', '').strip()
+	if prop_name:
+		all_clauses.append('"Property_Name" = %s')
+		all_params.append(prop_name)
+	where = ' WHERE ' + ' AND '.join(all_clauses)
+
+	sql = f"""
+		SELECT "Property_Name", "Unit", "Floor_Plan", "Current_Lease_Rate_Type",
+			"Current_lease_Lease_Start", "Current_lease_Lease_End",
+			"Current_lease_Term", "Previous_Lease_Term",
+			"Current_lease_Eff_Rent"::numeric, "Previous_Lease_Eff_Rent"::numeric,
+			"Current_lease_Gross_Rent"::numeric, "Previous_Lease_Gross_Rent"::numeric,
+			"Current_lease_Conc"::numeric, "Previous_Lease_Conc"::numeric,
+			"Trade_Out_$"::numeric, "Trade_Out_%%"::numeric,
+			"Vacant_Days", "Current_Lease_Lease_Type", "Unit_Type"
+		FROM web_ai.fact_lease_trade_out
+		{where}
+		ORDER BY "Property_Name", "Current_Lease_Rate_Type", "Unit"
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, all_params)
+		rows = cur.fetchall()
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = 'Trade Out'
+
+	headers = ['Property', 'Unit', 'Floor Plan', 'Type', 'Lease Start', 'Lease End',
+		'Curr Term', 'Prev Term', 'Curr Eff Rent', 'Prev Eff Rent',
+		'Curr Gross Rent', 'Prev Gross Rent', 'Curr Concession', 'Prev Concession',
+		'Trade Out $', 'Trade Out %', 'Vacant Days', 'Lease Type', 'Unit Type']
+
+	hdr_font = Font(bold=True, color='FFFFFF', size=11)
+	hdr_fill = PatternFill(start_color='273B56', end_color='273B56', fill_type='solid')
+	thin_border = Border(bottom=Side(style='thin', color='E5E7EB'))
+	money_fmt = '#,##0.00'
+	pct_fmt = '0.0'
+
+	for c, h in enumerate(headers, 1):
+		cell = ws.cell(row=1, column=c, value=h)
+		cell.font = hdr_font
+		cell.fill = hdr_fill
+		cell.alignment = Alignment(horizontal='center')
+
+	for i, r in enumerate(rows, 2):
+		ws.cell(row=i, column=1, value=r[0])
+		ws.cell(row=i, column=2, value=r[1])
+		ws.cell(row=i, column=3, value=r[2])
+		ws.cell(row=i, column=4, value=r[3])
+		ws.cell(row=i, column=5, value=r[4]).number_format = 'MM/DD/YYYY'
+		ws.cell(row=i, column=6, value=r[5]).number_format = 'MM/DD/YYYY'
+		ws.cell(row=i, column=7, value=r[6])
+		ws.cell(row=i, column=8, value=r[7])
+		c9 = ws.cell(row=i, column=9, value=float(r[8]) if r[8] else None); c9.number_format = money_fmt
+		c10 = ws.cell(row=i, column=10, value=float(r[9]) if r[9] else None); c10.number_format = money_fmt
+		c11 = ws.cell(row=i, column=11, value=float(r[10]) if r[10] else None); c11.number_format = money_fmt
+		c12 = ws.cell(row=i, column=12, value=float(r[11]) if r[11] else None); c12.number_format = money_fmt
+		c13 = ws.cell(row=i, column=13, value=float(r[12]) if r[12] else None); c13.number_format = money_fmt
+		c14 = ws.cell(row=i, column=14, value=float(r[13]) if r[13] else None); c14.number_format = money_fmt
+		to_cell = ws.cell(row=i, column=15, value=float(r[14]) if r[14] else None); to_cell.number_format = money_fmt
+		if r[14] and float(r[14]) > 0:
+			to_cell.font = Font(color='22915A', bold=True)
+		elif r[14] and float(r[14]) < 0:
+			to_cell.font = Font(color='D44040', bold=True)
+		ws.cell(row=i, column=16, value=float(r[15]) if r[15] else None).number_format = pct_fmt
+		ws.cell(row=i, column=17, value=r[16])
+		ws.cell(row=i, column=18, value=r[17])
+		ws.cell(row=i, column=19, value=r[18])
+
+	for col in ws.columns:
+		max_len = max(len(str(cell.value or '')) for cell in col)
+		ws.column_dimensions[col[0].column_letter].width = min(max_len + 3, 25)
+
+	ws.auto_filter.ref = ws.dimensions
+	ws.freeze_panes = 'A2'
+
+	buf = BytesIO()
+	wb.save(buf)
+	buf.seek(0)
+
+	filename = f'Trade_Out_{month_start.strftime("%b_%Y")}.xlsx'
+	response = HttpResponse(buf.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+	response['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return response
+
+
+@login_required
+def trade_out_email_outlook(request):
+	"""Generate .eml file that opens as an Outlook draft with HTML trade out summary."""
+	from django.http import HttpResponse
+	from django.db import connection
+	import uuid
+
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	date_clauses = ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
+	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses)
+	params = filter_params + [month_start, month_end]
+
+	with connection.cursor() as cur:
+		cur.execute(f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*), SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) FROM web_ai.fact_lease_trade_out{where}', params)
+		s = cur.fetchone()
+		cur.execute(f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*) FROM web_ai.fact_lease_trade_out{where} AND "Current_Lease_Rate_Type" IS NOT NULL GROUP BY "Current_Lease_Rate_Type"', params)
+		breakdown = cur.fetchall()
+		cur.execute(f'SELECT "Property_Name", AVG("Trade_Out_$"::numeric), COUNT(*), SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) FROM web_ai.fact_lease_trade_out{where} GROUP BY "Property_Name" ORDER BY "Property_Name"', params)
+		props = cur.fetchall()
+
+	avg_to = round(float(s[0]), 2) if s[0] else 0
+	count = int(s[1] or 0)
+	positive = int(s[2] or 0)
+	new_avg = ren_avg = None
+	for ltype, avg, cnt in breakdown:
+		if 'renew' in str(ltype).lower():
+			ren_avg = round(float(avg), 2)
+		else:
+			new_avg = round(float(avg), 2)
+
+	month_label = month_start.strftime('%B %Y')
+	sign = '+' if avg_to >= 0 else '-'
+	color = '#22915A' if avg_to >= 0 else '#D44040'
+
+	h = f"""<div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">
+	<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
+		<h2 style="margin:0;font-size:18px;">Trade Out Analysis &mdash; {month_label}</h2>
+		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">Olympus Property Portfolio</p>
+	</div>
+	<div style="padding:16px 20px;background:#fff;border:1px solid #E5E7EB;">
+		<div style="font-size:28px;font-weight:700;color:{color};">{sign}${abs(avg_to):,.0f}</div>
+		<div style="font-size:12px;color:#6D6A63;margin-top:4px;">{positive:,} of {count:,} leases positive</div>"""
+	if new_avg is not None:
+		nc = '#22915A' if new_avg >= 0 else '#D44040'
+		ns = '+' if new_avg >= 0 else '-'
+		h += f'<span style="font-size:12px;margin-right:12px;">New: <strong style="color:{nc};">{ns}${abs(round(new_avg)):,}</strong></span>'
+	if ren_avg is not None:
+		rc = '#22915A' if ren_avg >= 0 else '#D44040'
+		rs = '+' if ren_avg >= 0 else '-'
+		h += f'<span style="font-size:12px;">Renewal: <strong style="color:{rc};">{rs}${abs(round(ren_avg)):,}</strong></span>'
+	h += '</div>'
+
+	h += """<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">
+	<tr style="background:#F1F5F9;">
+		<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">#</th>
+		<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Community</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Avg Trade Out</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Leases</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Positive</th>
+	</tr>"""
+	for i, (name, avg, cnt, pos) in enumerate(props, 1):
+		avg_f = float(avg) if avg else 0
+		tc = '#22915A' if avg_f >= 0 else '#D44040'
+		sgn = '+' if avg_f >= 0 else '-'
+		bg = '#fff' if i % 2 else '#F9FAFB'
+		h += f'<tr style="background:{bg};"><td style="padding:5px 8px;">{i}</td><td style="padding:5px 8px;">{name}</td><td style="padding:5px 8px;text-align:right;color:{tc};font-weight:600;">{sgn}${abs(avg_f):,.2f}</td><td style="padding:5px 8px;text-align:right;">{int(cnt)}</td><td style="padding:5px 8px;text-align:right;">{int(pos or 0)}</td></tr>'
+	h += '</table>'
+	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>'
+
+	subject = f'Trade Out Analysis - {month_label}'
+	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+
+	eml = f'Subject: {subject}\r\n'
+	eml += 'X-Unsent: 1\r\n'
+	eml += 'MIME-Version: 1.0\r\n'
+	eml += f'Content-Type: multipart/mixed; boundary="{boundary}"\r\n\r\n'
+	eml += f'--{boundary}\r\n'
+	eml += 'Content-Type: text/html; charset=UTF-8\r\n'
+	eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
+	eml += f'<html><body>{h}</body></html>\r\n'
+	eml += f'--{boundary}--\r\n'
+
+	safe_month = month_start.strftime('%b_%Y')
+	response = HttpResponse(eml, content_type='message/rfc822')
+	response['Content-Disposition'] = f'attachment; filename="Trade_Out_{safe_month}.eml"'
+	return response
+
+
+@login_required
+def trade_out_email_outlook_leases(request):
+	"""Generate .eml file with lease-level trade out detail for Outlook."""
+	from django.http import HttpResponse
+	from django.db import connection
+	import uuid
+
+	month_param = request.GET.get('month', '').strip()
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	prop_name = request.GET.get('property_name', '').strip()
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
+	all_params = filter_params + [month_start, month_end]
+	if prop_name:
+		all_clauses.append('"Property_Name" = %s')
+		all_params.append(prop_name)
+	where = ' WHERE ' + ' AND '.join(all_clauses)
+
+	sql = f"""
+		SELECT "Property_Name", "Unit", "Floor_Plan", "Current_Lease_Rate_Type",
+			"Current_lease_Lease_Start", "Current_lease_Term", "Previous_Lease_Term",
+			"Current_lease_Eff_Rent"::numeric, "Previous_Lease_Eff_Rent"::numeric,
+			"Trade_Out_$"::numeric, "Trade_Out_%%"::numeric
+		FROM web_ai.fact_lease_trade_out
+		{where}
+		ORDER BY "Property_Name", "Current_Lease_Rate_Type", "Unit"
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, all_params)
+		rows = cur.fetchall()
+
+	month_label = month_start.strftime('%B %Y')
+	title = f'{prop_name} - Trade Out Leases' if prop_name else 'Trade Out - All Leases'
+
+	h = f"""<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">
+	<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
+		<h2 style="margin:0;font-size:18px;">{title} &mdash; {month_label}</h2>
+		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">{len(rows):,} leases</p>
+	</div>
+	<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">
+	<tr style="background:#F1F5F9;">"""
+	if not prop_name:
+		h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Property</th>'
+	h += """<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Unit</th>
+	<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Type</th>
+	<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>
+	<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Start</th>
+	<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Prev Rent</th>
+	<th style="text-align:center;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Prev Term</th>
+	<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Curr Rent</th>
+	<th style="text-align:center;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Curr Term</th>
+	<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Trade Out $</th>
+	<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Trade Out %</th>
+	</tr>"""
+
+	for i, r in enumerate(rows):
+		bg = '#fff' if i % 2 else '#F9FAFB'
+		to_val = float(r[9]) if r[9] is not None else 0
+		tc = '#22915A' if to_val >= 0 else '#D44040'
+		sgn = '+' if to_val >= 0 else '-'
+		h += f'<tr style="background:{bg};">'
+		if not prop_name:
+			h += f'<td style="padding:4px 6px;">{r[0] or ""}</td>'
+		h += f'<td style="padding:4px 6px;font-weight:500;">{r[1] or ""}</td>'
+		h += f'<td style="padding:4px 6px;">{r[3] or ""}</td>'
+		h += f'<td style="padding:4px 6px;">{r[2] or ""}</td>'
+		h += f'<td style="padding:4px 6px;">{r[4].strftime("%m/%d/%Y") if r[4] else ""}</td>'
+		h += f'<td style="padding:4px 6px;text-align:right;">${float(r[8]):,.2f}</td>' if r[8] is not None else '<td style="padding:4px 6px;text-align:right;">--</td>'
+		h += f'<td style="padding:4px 6px;text-align:center;">{r[6] or ""}</td>'
+		h += f'<td style="padding:4px 6px;text-align:right;">${float(r[7]):,.2f}</td>' if r[7] is not None else '<td style="padding:4px 6px;text-align:right;">--</td>'
+		h += f'<td style="padding:4px 6px;text-align:center;">{r[5] or ""}</td>'
+		h += f'<td style="padding:4px 6px;text-align:right;color:{tc};font-weight:600;">{sgn}${abs(to_val):,.2f}</td>'
+		pct = float(r[10]) if r[10] is not None else None
+		h += f'<td style="padding:4px 6px;text-align:right;color:{tc};">{pct:.1f}%</td>' if pct is not None else '<td style="padding:4px 6px;text-align:right;">--</td>'
+		h += '</tr>'
+
+	h += '</table>'
+	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>'
+
+	subject = f'{title} - {month_label}'
+	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+	eml = f'Subject: {subject}\r\n'
+	eml += 'X-Unsent: 1\r\n'
+	eml += 'MIME-Version: 1.0\r\n'
+	eml += f'Content-Type: multipart/mixed; boundary="{boundary}"\r\n\r\n'
+	eml += f'--{boundary}\r\n'
+	eml += 'Content-Type: text/html; charset=UTF-8\r\n'
+	eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
+	eml += f'<html><body>{h}</body></html>\r\n'
+	eml += f'--{boundary}--\r\n'
+
+	safe = prop_name.replace(' ', '_')[:30] if prop_name else 'All'
+	safe_month = month_start.strftime('%b_%Y')
+	response = HttpResponse(eml, content_type='message/rfc822')
+	response['Content-Disposition'] = f'attachment; filename="Trade_Out_Leases_{safe}_{safe_month}.eml"'
+	return response
+
+
+@login_required
+def trade_out_lease_detail(request):
+	"""API: return lease-level trade out data for a single property in the as-of month."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	property_name = request.GET.get('property_name', '').strip()
+	if not property_name:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	# Use month param from frontend if provided, otherwise fall back to latest snapshot
+	month_param = request.GET.get('month', '').strip()  # e.g. "2026-02"
+	if month_param:
+		try:
+			_parts = month_param.split('-')
+			month_start = date(int(_parts[0]), int(_parts[1]), 1)
+		except (ValueError, IndexError):
+			month_start = None
+	else:
+		month_start = None
+	if not month_start:
+		with connection.cursor() as cur:
+			cur.execute("SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly WHERE total_rental_income IS NOT NULL")
+			snap_ref = cur.fetchone()[0] or date.today()
+		month_start = snap_ref.replace(day=1)
+	if month_start.month == 12:
+		month_end = date(month_start.year + 1, 1, 1)
+	else:
+		month_end = date(month_start.year, month_start.month + 1, 1)
+
+	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	all_clauses = filter_clauses + [
+		'"Property_Name" = %s',
+		'"Current_lease_Lease_Start" >= %s',
+		'"Current_lease_Lease_Start" < %s',
+	]
+	all_params = filter_params + [property_name, month_start, month_end]
+	where = ' WHERE ' + ' AND '.join(all_clauses)
+	sql = f"""
+		SELECT
+			"Unit",
+			"Floor_Plan",
+			"Current_Lease_Rate_Type",
+			"Current_lease_Lease_Start",
+			"Current_lease_Lease_End",
+			"Current_lease_Term",
+			"Current_lease_Eff_Rent"::numeric,
+			"Previous_Lease_Eff_Rent"::numeric,
+			"Trade_Out_$"::numeric,
+			"Trade_Out_%%"::numeric,
+			"Current_lease_Conc"::numeric,
+			"Previous_Lease_Conc"::numeric,
+			"Previous_Lease_Lease_Start",
+			"Previous_Lease_Scheduled_Lease_End",
+			"Previous_Lease_Term",
+			"Current_Lease_Lease_Type",
+			"Unit_Type"
+		FROM web_ai.fact_lease_trade_out
+		{where}
+		ORDER BY "Current_Lease_Rate_Type", "Current_lease_Lease_Start", "Unit"
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, all_params)
+		rows = cur.fetchall()
+
+	leases = []
+	for r in rows:
+		lease_type = r[15] or ''
+		unit_type = r[16] or ''
+		tags = []
+		if lease_type == 'EMP':
+			tags.append('EMP')
+		if 'aff' in unit_type.lower() or ' af' in unit_type.lower():
+			tags.append('AFF')
+		leases.append({
+			'unit': r[0] or '',
+			'floor_plan': r[1] or '',
+			'type': r[2] or '',
+			'start': r[3].strftime('%m/%d/%Y') if r[3] else '',
+			'end': r[4].strftime('%m/%d/%Y') if r[4] else '',
+			'term': r[5] or '',
+			'curr_rent': float(r[6]) if r[6] is not None else None,
+			'prev_rent': float(r[7]) if r[7] is not None else None,
+			'trade_out': float(r[8]) if r[8] is not None else None,
+			'trade_out_pct': float(r[9]) if r[9] is not None else None,
+			'curr_conc': float(r[10]) if r[10] is not None else None,
+			'prev_conc': float(r[11]) if r[11] is not None else None,
+			'prev_start': r[12].strftime('%m/%d/%Y') if r[12] else '',
+			'prev_end': r[13].strftime('%m/%d/%Y') if r[13] else '',
+			'prev_term': r[14] or '',
+			'lease_type': lease_type,
+			'tags': tags,
+		})
+
+	# Summary stats
+	new_leases = [l for l in leases if l['type'] == 'New']
+	renewals = [l for l in leases if l['type'] == 'Renewal']
+	def avg_to(lst):
+		vals = [l['trade_out'] for l in lst if l['trade_out'] is not None]
+		return round(sum(vals) / len(vals), 2) if vals else None
+
+	return JsonResponse({
+		'property_name': property_name,
+		'month': month_start.strftime('%B %Y'),
+		'count': len(leases),
+		'leases': leases,
+		'summary': {
+			'new_count': len(new_leases),
+			'new_avg': avg_to(new_leases),
+			'renewal_count': len(renewals),
+			'renewal_avg': avg_to(renewals),
+			'total_avg': avg_to(leases),
+			'positive': len([l for l in leases if l['trade_out'] is not None and l['trade_out'] > 0]),
+		},
+	})
 
 
 @login_required
@@ -21220,6 +21951,50 @@ def overview_page(request):
 	# Compute renewal conversion % from scheduled data
 	avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
 
+	# ── Prior-year renewal conversion using same fact_lease_report formula ──
+	rc_py_rate = None
+	try:
+		if latest_kpi_date and _rc_prop_codes:
+			_rc_py_month = latest_kpi_date.month
+			_rc_py_year = latest_kpi_date.year - 1
+			_rc_py_sql = f"""
+				SELECT COUNT(*) AS total_exp,
+				       COUNT(*) FILTER (
+				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+				           AND lr."ActualLeaseEnd" IS NOT NULL
+				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+				       ) AS total_renewed
+				FROM analytics.fact_lease_report lr
+				LEFT JOIN analytics.fact_lease_expiration_renewal ler
+					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+					AND ler.import_type = 'Current'
+					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+				LEFT JOIN LATERAL (
+					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+					LIMIT 1
+				) fl ON true
+				WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+					AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+					AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+					AND fl.occupancy_status IN ('Current resident', 'Former resident')
+					AND (
+						(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+						OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+					)
+			"""
+			with connection.cursor() as _rc_py_cur:
+				_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
+				_rc_py_row = _rc_py_cur.fetchone()
+				if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
+					rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
+	except Exception as _rc_py_exc:
+		print(f'[OVERVIEW] Prior-year renewal conversion failed: {_rc_py_exc}')
+
 	# ── Enrichment stats for the four health cards ──
 	exposure_unit_count = 0
 	delinquency_total_dollars = None
@@ -21326,7 +22101,9 @@ def overview_page(request):
 	except Exception:
 		pass
 
-	# Trade out enrichment: avg dollar, count, positive count + breakdown + YoY
+	# Trade out enrichment from web_ai.fact_lease_trade_out
+	# Filtered to the month of the latest snapshot (as-of) date
+	_TO_TABLE = 'web_ai.fact_lease_trade_out'
 	avg_trade_out        = None
 	trade_out_count      = 0
 	trade_out_positive   = 0
@@ -21338,17 +22115,30 @@ def overview_page(request):
 	trade_out_yoy_diff   = None
 	trade_out_pct_positive = None
 	try:
-		_to_clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", '("Trade Out $") IS NOT NULL']
-		_to_params = []
+		# Determine the as-of month for filtering (match the page "As of" date)
+		_to_ref = latest_kpi_date or latest_snap_date or date.today()
+		_to_month_start = _to_ref.replace(day=1)
+		if _to_ref.month == 12:
+			_to_month_end = _to_ref.replace(year=_to_ref.year + 1, month=1, day=1)
+		else:
+			_to_month_end = _to_ref.replace(month=_to_ref.month + 1, day=1)
+
+		_to_clauses = [
+			'"Trade_Out_$" IS NOT NULL',
+
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date < %s',
+		]
+		_to_params = [_to_month_start, _to_month_end]
 		if allowed_property_names is not None:
 			if allowed_property_names:
-				_to_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
 				_to_params.extend(allowed_property_names)
 			else:
 				_to_clauses.append('1=0')
 		elif allowed_property_numbers is not None:
 			if allowed_property_numbers:
-				_to_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
+				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names or [])) + ')')
 				_to_params.extend(str(n) for n in allowed_property_numbers)
 			else:
 				_to_clauses.append('1=0')
@@ -21357,9 +22147,9 @@ def overview_page(request):
 		# Overall avg, count, positive count
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT AVG(("Trade Out $")::numeric), COUNT(*),'
-				f' SUM(CASE WHEN ("Trade Out $")::numeric > 0 THEN 1 ELSE 0 END)'
-				f' FROM web_ai.trade_out_drill_through{_to_w}',
+				f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
+				f' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
+				f' FROM {_TO_TABLE}{_to_w}',
 				_to_params
 			)
 			_row = _cur.fetchone()
@@ -21371,12 +22161,12 @@ def overview_page(request):
 					trade_out_pct_positive = round(trade_out_positive / trade_out_count * 100, 1)
 
 		# New vs Renewal breakdown
-		_nv_w = _to_w + ' AND "Renewal/New Lease" IS NOT NULL'
+		_nv_w = _to_w + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT "Renewal/New Lease", AVG(("Trade Out $")::numeric), COUNT(*)'
-				f' FROM web_ai.trade_out_drill_through{_nv_w}'
-				f' GROUP BY "Renewal/New Lease"',
+				f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*)'
+				f' FROM {_TO_TABLE}{_nv_w}'
+				f' GROUP BY "Current_Lease_Rate_Type"',
 				_to_params
 			)
 			for _ltype, _avg, _cnt in (_cur.fetchall() or []):
@@ -21389,28 +22179,35 @@ def overview_page(request):
 					trade_out_new_avg   = round(float(_avg), 2) if _avg is not None else None
 					trade_out_new_count = int(_cnt or 0)
 
-		# YoY: rolling 12-month window vs prior 12-month window using Current Lease Start Date
-		_ref_to = latest_kpi_date or date.today()
+		# YoY: same month prior year
 		try:
-			_12m_start = _ref_to.replace(year=_ref_to.year - 1)
-			_24m_start = _ref_to.replace(year=_ref_to.year - 2)
+			_py_month_start = _to_month_start.replace(year=_to_month_start.year - 1)
+			_py_month_end = _to_month_end.replace(year=_to_month_end.year - 1)
 		except ValueError:
 			from datetime import timedelta as _tdd
-			_12m_start = _ref_to - _tdd(days=365)
-			_24m_start = _ref_to - _tdd(days=730)
-		_yoy_w_cur = _to_w + ' AND "Current Lease Start Date"::date >= %s AND "Current Lease Start Date"::date <= %s'
-		_yoy_w_py  = _to_w + ' AND "Current Lease Start Date"::date >= %s AND "Current Lease Start Date"::date < %s'
+			_py_month_start = _to_month_start - _tdd(days=365)
+			_py_month_end = _to_month_end - _tdd(days=365)
+		_yoy_clauses = ['"Trade_Out_$" IS NOT NULL']
+		_yoy_prop_params = []
+		if allowed_property_names is not None:
+			if allowed_property_names:
+				_yoy_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_yoy_prop_params.extend(allowed_property_names)
+			else:
+				_yoy_clauses.append('1=0')
+		_yoy_date_clause = '"Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s'
+		_yoy_w = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT AVG(("Trade Out $")::numeric) FROM web_ai.trade_out_drill_through{_yoy_w_cur}',
-				_to_params + [_12m_start, _ref_to]
+				f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO_TABLE}{_yoy_w}',
+				_yoy_prop_params + [_to_month_start, _to_month_end]
 			)
 			_r = _cur.fetchone()
 			_curr_to = float(_r[0]) if _r and _r[0] is not None else None
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT AVG(("Trade Out $")::numeric) FROM web_ai.trade_out_drill_through{_yoy_w_py}',
-				_to_params + [_24m_start, _12m_start]
+				f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO_TABLE}{_yoy_w}',
+				_yoy_prop_params + [_py_month_start, _py_month_end]
 			)
 			_r = _cur.fetchone()
 			_py_to = float(_r[0]) if _r and _r[0] is not None else None
@@ -21764,7 +22561,7 @@ def overview_page(request):
 				health_yoy['service_requests'] = _pct_yoy(total_service, py_service)
 				# Avg turn time: relative % change, up = bad
 				health_yoy['avg_turn_time'] = _pct_yoy(avg_turn, py_turn, 'dec')
-				health_yoy['renewal_conversion'] = _pp_yoy(avg_renewal_conversion, py_rc)
+				health_yoy['renewal_conversion'] = _pp_yoy(avg_renewal_conversion, rc_py_rate) if rc_py_rate is not None else _pp_yoy(avg_renewal_conversion, py_rc)
 				health_yoy['py_label'] = py_kpi_date.strftime('%b %Y')
 	except Exception as _yoy_exc:
 		print('Overview health YoY failed:', _yoy_exc)
@@ -22054,6 +22851,7 @@ def overview_page(request):
 		'same_store_json':      json.dumps(ss_data),
 		'period_display':       latest_snap_date.strftime('%b-%Y') if latest_snap_date else '',
 		'snapshot_date_display': (latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else '',
+		'snapshot_month_iso': (latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else '',
 		'kpi_period_display': latest_kpi_date.strftime('%b %Y') if latest_kpi_date else '',
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
@@ -23918,10 +24716,23 @@ def ai_report_pdf(request):
 
 @login_required
 def expense_properties_api(request):
-    """Return active property list for expense portal."""
-    from .models import PropertyMaster
-    props = PropertyMaster.objects.all().order_by('property_number')
-    result = [{'code': p.property_number, 'name': p.property_name or ''} for p in props]
+    """Return active property list for expense portal, with addresses from dim_info_property."""
+    from django.db import connection
+    result = []
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT property_number, property_name, street_address, city, state, zip_code
+                FROM analytics.dim_info_property
+                ORDER BY property_name
+            """)
+            for pn, name, street, city, state, zipcode in cur.fetchall():
+                addr = f"{street}, {city}, {state} {zipcode}" if street else ''
+                result.append({'code': pn, 'name': name or '', 'address': addr})
+    except Exception:
+        from .models import PropertyMaster
+        props = PropertyMaster.objects.all().order_by('property_number')
+        result = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in props]
     return JsonResponse({'properties': result})
 
 @login_required

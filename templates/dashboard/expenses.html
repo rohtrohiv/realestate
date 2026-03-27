@@ -266,7 +266,11 @@ window.GOOGLE_MAPS_KEY = "{{ google_maps_key|default:'' }}";
 const {useState,useRef,useEffect,useCallback}=React;
 
 let PROPERTIES=['Loading...'];
-fetch('/api/expense-properties/').then(r=>r.json()).then(d=>{PROPERTIES=d.properties.map(p=>p.code+' - '+p.name);}).catch(()=>{PROPERTIES=['HQ / Corporate'];});
+let PROPERTY_LOCATIONS=[];
+fetch('/api/expense-properties/').then(r=>r.json()).then(d=>{
+  PROPERTIES=d.properties.map(p=>p.code+' - '+p.name);
+  PROPERTY_LOCATIONS=d.properties.filter(p=>p.address).map(p=>({label:p.code+' - '+p.name,address:p.address}));
+}).catch(()=>{PROPERTIES=['HQ / Corporate'];});
 const CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Per Diem','Mileage','Other'];
 const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
@@ -415,7 +419,15 @@ const PropertyInput=({value,onChange,className})=>{
 const PropertySplitInput=({splits,setSplits,total,errors})=>{
   const addRow=()=>setSplits(s=>[...s,{key:Date.now(),property:'',pct:0}]);
   const removeRow=k=>setSplits(s=>s.filter(r=>r.key!==k));
-  const update=(k,field,val)=>setSplits(s=>s.map(r=>r.key===k?{...r,[field]:val}:r));
+  const update=(k,field,val)=>{
+    if(field==='pct'&&splits.length===2){
+      const pctVal=Math.min(100,Math.max(0,parseFloat(val)||0));
+      const otherPct=Math.max(0,100-pctVal);
+      setSplits(s=>s.map(r=>r.key===k?{...r,pct:pctVal}:{...r,pct:otherPct}));
+    }else{
+      setSplits(s=>s.map(r=>r.key===k?{...r,[field]:val}:r));
+    }
+  };
   const totalPct=splits.reduce((s,r)=>s+(parseFloat(r.pct)||0),0);
   const balanced=Math.abs(totalPct-100)<0.1;
   const t=parseFloat(total)||0;
@@ -1387,6 +1399,26 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
   const[miles,setMiles]=useState('');
   const[origin,setOrigin]=useState('');
   const[destination,setDestination]=useState('');
+  const[showOriginPL,setShowOriginPL]=useState(false);
+  const[showDestPL,setShowDestPL]=useState(false);
+  const[originProp,setOriginProp]=useState(null);
+  const[destProp,setDestProp]=useState(null);
+
+  const[allocModal,setAllocModal]=useState(null);
+
+  const autoAllocate=(fromProp,toProp,currentSplits)=>{
+    if(fromProp&&toProp&&fromProp!==toProp){
+      const newSplits=[{key:1,property:fromProp,pct:50},{key:2,property:toProp,pct:50}];
+      setSplits(newSplits);
+      setAllocModal({from:fromProp.split(' - ')[1],to:toProp.split(' - ')[1]});
+    }else if(fromProp||toProp){
+      const prop=fromProp||toProp;
+      const alreadySet=currentSplits.some(s=>s.property===prop);
+      if(!alreadySet){
+        setSplits([{key:1,property:prop,pct:100}]);
+      }
+    }
+  };
   const[date,setDate]=useState(todayStr());
   const[purpose,setPurpose]=useState('');
   const[splits,setSplits]=useState([{key:1,property:'',pct:100}]);
@@ -1401,21 +1433,30 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
   const milesN=parseFloat(miles)||0;
   const total=Math.round(milesN*rate*100)/100;
 
-  // Attach Google Places Autocomplete once Maps JS is available
+  // Google Places autocomplete service (not widget — we control the dropdown)
+  const acService=useRef(null);
+  const[originGoogleResults,setOriginGoogleResults]=useState([]);
+  const[destGoogleResults,setDestGoogleResults]=useState([]);
   useEffect(()=>{
     let attempts=0;
-    const tryAttach=()=>{
-      if(window.google?.maps?.places&&originRef.current&&destRef.current){
-        const acO=new window.google.maps.places.Autocomplete(originRef.current,{types:['geocode'],componentRestrictions:{country:'us'}});
-        acO.addListener('place_changed',()=>{const p=acO.getPlace();if(p.formatted_address)setOrigin(p.formatted_address);});
-        const acD=new window.google.maps.places.Autocomplete(destRef.current,{types:['geocode'],componentRestrictions:{country:'us'}});
-        acD.addListener('place_changed',()=>{const p=acD.getPlace();if(p.formatted_address)setDestination(p.formatted_address);});
+    const tryInit=()=>{
+      if(window.google?.maps?.places){
+        acService.current=new window.google.maps.places.AutocompleteService();
         return;
       }
-      if(attempts++<25)setTimeout(tryAttach,200);
+      if(attempts++<25)setTimeout(tryInit,200);
     };
-    tryAttach();
+    tryInit();
   },[]);
+  const searchGoogle=(query,setter)=>{
+    if(!acService.current||!query||query.length<3){setter([]);return;}
+    acService.current.getPlacePredictions({input:query,types:['geocode'],componentRestrictions:{country:'us'}},(results,status)=>{
+      if(status==='OK'&&results)setter(results.map(r=>({desc:r.description,placeId:r.place_id})));
+      else setter([]);
+    });
+  };
+  const originTimer=useRef(null);
+  const destTimer=useRef(null);
 
   const calcMiles=async()=>{
     if(!origin||!destination)return;
@@ -1477,14 +1518,20 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
           </div>
           <div className="form-group">
             <label className="form-label">From (optional)</label>
-            <input ref={originRef} className="form-input" type="text" placeholder="e.g. Dallas, TX" value={origin} onChange={e=>setOrigin(e.target.value)}/>
+            <div style={{position:'relative'}}>
+              <input ref={originRef} className="form-input" type="text" placeholder="Type address or property name..." value={origin} onChange={e=>{const v=e.target.value;setOrigin(v);setShowOriginPL(true);setOriginProp(null);clearTimeout(originTimer.current);originTimer.current=setTimeout(()=>searchGoogle(v,setOriginGoogleResults),300);}} onFocus={()=>setShowOriginPL(true)} onBlur={()=>setTimeout(()=>{setShowOriginPL(false);setOriginGoogleResults([]);},200)}/>
+              {showOriginPL&&origin&&origin.length>=2&&(()=>{const pm=PROPERTY_LOCATIONS.filter(p=>p.label.toLowerCase().includes(origin.toLowerCase())||p.address.toLowerCase().includes(origin.toLowerCase())).slice(0,5);const gm=originGoogleResults.slice(0,5);if(!pm.length&&!gm.length)return null;return <div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #E5E7EB',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,0.12)',zIndex:1000,maxHeight:280,overflowY:'auto',marginTop:2}}>{pm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#6D28D9',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Properties</div>{pm.map((p,i)=><div key={'p'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setOrigin(p.address);setShowOriginPL(false);setOriginGoogleResults([]);setOriginProp(p.label);autoAllocate(p.label,destProp,splits);}} onMouseOver={e=>e.currentTarget.style.background='#F5F3FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{fontWeight:600,color:'#1E293B',fontSize:12}}>{p.label}</div><div style={{color:'#6D6A63',fontSize:10}}>{p.address}</div></div>)}</>:null}{gm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#2E86C1',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Addresses</div>{gm.map((g,i)=><div key={'g'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setOrigin(g.desc);setShowOriginPL(false);setOriginGoogleResults([]);}} onMouseOver={e=>e.currentTarget.style.background='#EFF6FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{color:'#374151'}}>{g.desc}</div></div>)}</>:null}</div>;})()}
+            </div>
           </div>
           <div className="form-group">
             <label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
               <span>To (optional)</span>
               {origin&&destination&&<button type="button" className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11,height:'auto',marginLeft:8}} onClick={calcMiles} disabled={calcLoading}>{calcLoading?'Calculating…':'Calculate miles'}</button>}
             </label>
-            <input ref={destRef} className="form-input" type="text" placeholder="e.g. Weatherford, TX" value={destination} onChange={e=>setDestination(e.target.value)}/>
+            <div style={{position:'relative'}}>
+              <input ref={destRef} className="form-input" type="text" placeholder="Type address or property name..." value={destination} onChange={e=>{const v=e.target.value;setDestination(v);setShowDestPL(true);setDestProp(null);clearTimeout(destTimer.current);destTimer.current=setTimeout(()=>searchGoogle(v,setDestGoogleResults),300);}} onFocus={()=>setShowDestPL(true)} onBlur={()=>setTimeout(()=>{setShowDestPL(false);setDestGoogleResults([]);},200)}/>
+              {showDestPL&&destination&&destination.length>=2&&(()=>{const pm=PROPERTY_LOCATIONS.filter(p=>p.label.toLowerCase().includes(destination.toLowerCase())||p.address.toLowerCase().includes(destination.toLowerCase())).slice(0,5);const gm=destGoogleResults.slice(0,5);if(!pm.length&&!gm.length)return null;return <div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #E5E7EB',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,0.12)',zIndex:1000,maxHeight:280,overflowY:'auto',marginTop:2}}>{pm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#6D28D9',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Properties</div>{pm.map((p,i)=><div key={'p'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setDestination(p.address);setShowDestPL(false);setDestGoogleResults([]);setDestProp(p.label);autoAllocate(originProp,p.label,splits);}} onMouseOver={e=>e.currentTarget.style.background='#F5F3FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{fontWeight:600,color:'#1E293B',fontSize:12}}>{p.label}</div><div style={{color:'#6D6A63',fontSize:10}}>{p.address}</div></div>)}</>:null}{gm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#2E86C1',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Addresses</div>{gm.map((g,i)=><div key={'g'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setDestination(g.desc);setShowDestPL(false);setDestGoogleResults([]);}} onMouseOver={e=>e.currentTarget.style.background='#EFF6FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{color:'#374151'}}>{g.desc}</div></div>)}</>:null}</div>;})()}
+            </div>
           </div>
           <div className="form-group">
             <label className="form-label">Date *</label>
@@ -1520,6 +1567,25 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
       <div className="pd-note" style={{maxWidth:700}}>
         The IRS standard mileage rate for {CUR_YEAR} is <strong>${IRS_RATE.toFixed(2)} per mile</strong> for business use. Keep a mileage log with date, destination, and business purpose for all trips.
       </div>
+      {allocModal&&<div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:9999}} onKeyDown={e=>{if(e.key==='Enter')setAllocModal(null);}} tabIndex={-1} ref={el=>{if(el)el.focus();}}>
+        <div style={{background:'#fff',borderRadius:16,padding:'28px 32px',maxWidth:420,width:'90%',boxShadow:'0 20px 60px rgba(0,0,0,0.2)',textAlign:'center'}}>
+          <div style={{width:48,height:48,borderRadius:'50%',background:'#EDE9FE',display:'flex',alignItems:'center',justifyContent:'center',margin:'0 auto 16px'}}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6D28D9" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <h3 style={{margin:'0 0 12px',fontSize:17,fontWeight:700,color:'#1E293B'}}>Property Allocation Updated</h3>
+          <p style={{margin:'0 0 8px',fontSize:13,color:'#6D6A63',lineHeight:1.6}}>
+            The allocation has been split <strong style={{color:'#6D28D9'}}>50/50</strong> between:
+          </p>
+          <div style={{display:'flex',justifyContent:'center',gap:8,margin:'12px 0 20px'}}>
+            <span style={{background:'#F5F3FF',color:'#6D28D9',padding:'6px 14px',borderRadius:20,fontSize:12,fontWeight:600}}>{allocModal.from}</span>
+            <span style={{color:'#94A3B8',fontSize:12,alignSelf:'center'}}>&amp;</span>
+            <span style={{background:'#F5F3FF',color:'#6D28D9',padding:'6px 14px',borderRadius:20,fontSize:12,fontWeight:600}}>{allocModal.to}</span>
+          </div>
+          <p style={{margin:'0 0 20px',fontSize:12,color:'#94A3B8'}}>You can adjust the split percentages in the Property Allocation section below.</p>
+          <button onClick={()=>setAllocModal(null)} style={{background:'#6D28D9',color:'#fff',border:'none',padding:'10px 32px',borderRadius:8,fontSize:13,fontWeight:600,cursor:'pointer',transition:'background .15s'}} onMouseOver={e=>e.currentTarget.style.background='#5B21B6'} onMouseOut={e=>e.currentTarget.style.background='#6D28D9'}>OK</button>
+          <div style={{marginTop:10,fontSize:11,color:'#94A3B8'}}>Press Enter to close</div>
+        </div>
+      </div>}
     </>
   );
 };
