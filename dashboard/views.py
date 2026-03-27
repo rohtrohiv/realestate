@@ -5126,10 +5126,9 @@ def _fetch_occupancy_filter_options(
 			try:
 				_comm_sql = """
 					SELECT DISTINCT a.community_name
-					FROM web_ai.olympus_lease_trend_analysis a
-					LEFT JOIN analytics.dim_map_recap_finincials_property b
+					FROM web_ai.olympus_lease_trend_analysis AS a
+					JOIN analytics.dim_map_recap_finincials_property AS b
 						ON a.property_code = b.property_mapped_id
-						AND b.property_id != b.property_mapped_id
 					WHERE a.equity_partner NOT ILIKE 'Livcor'
 					  AND a.community_name IS NOT NULL
 					  AND TRIM(a.community_name) <> ''
@@ -5141,7 +5140,7 @@ def _fetch_occupancy_filter_options(
 				"""
 				_comm_params = []
 				if rls_active and allowed_numbers:
-					_comm_sql += " AND COALESCE(b.property_id, a.property_code) = ANY(%s)"
+					_comm_sql += " AND b.property_id = ANY(%s)"
 					_comm_params.append(list(allowed_numbers))
 				_comm_sql += " ORDER BY a.community_name ASC LIMIT 400"
 				with connection.cursor() as cur:
@@ -5849,10 +5848,9 @@ def _build_occupancy_drill_context(request):
 	try:
 		_plist_sql = """
 			SELECT DISTINCT a.community_name
-			FROM web_ai.olympus_lease_trend_analysis a
-			LEFT JOIN analytics.dim_map_recap_finincials_property b
+			FROM web_ai.olympus_lease_trend_analysis AS a
+			JOIN analytics.dim_map_recap_finincials_property AS b
 				ON a.property_code = b.property_mapped_id
-				AND b.property_id != b.property_mapped_id
 			WHERE a.equity_partner NOT ILIKE 'Livcor'
 			  AND a.community_name IS NOT NULL
 			  AND TRIM(a.community_name) <> ''
@@ -5864,7 +5862,7 @@ def _build_occupancy_drill_context(request):
 		"""
 		_plist_params = []
 		if rls_active and allowed_numbers_info:
-			_plist_sql += " AND COALESCE(b.property_id, a.property_code) = ANY(%s)"
+			_plist_sql += " AND b.property_id = ANY(%s)"
 			_plist_params.append(list(allowed_numbers_info))
 		_plist_sql += " ORDER BY a.community_name"
 		with connection.cursor() as cur:
