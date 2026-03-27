@@ -69,18 +69,17 @@
 {% endblock %}
 
 {% block extra_drillthrough_styles %}
-<style>
 {% if is_developer %}
 .kpi-gear-btn {
+  background:none; border:none; outline:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0; transition:opacity .2s, color .2s;
   display:inline-flex; align-items:center; vertical-align:middle;
-  background:none; border:none; cursor:pointer; padding:3px;
-  color:#94A3B8; opacity:0; transition:opacity .2s,color .2s; z-index:10;
-  border-radius:4px; line-height:0;
 }
-.kpi-gear-btn:hover { color:#273B56; opacity:1 !important; }
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
 .ren-kpi-card:hover .kpi-gear-btn,
 #renewalsChartCard:hover .kpi-gear-btn,
-#renPropDetailCard:hover .kpi-gear-btn { opacity:0.7; }
+#renPropDetailCard:hover .kpi-gear-btn,
+.table-card:hover .kpi-gear-btn { opacity:1; }
 {% endif %}
 /* ── Decision Summary Box ── */
 .ren-dec-box {
@@ -361,7 +360,6 @@
 .ren-contact-chip .chip-label { font-weight:700; color:#273B56; min-width:28px; }
 .ren-contact-chip .chip-value { color:#1D1B18; }
 .ren-contact-empty { font-size:12px; color:#94A3B8; font-style:italic; padding:4px 0; }
-</style>
 {% endblock %}
 
 {% block criteria_date_filters %}
@@ -379,31 +377,31 @@
 <!-- ── KPI Cards (Portfolio Overview style) ── -->
 <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-bottom:20px;">
   <div id="ren-kpi-expirations" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #273B56;">
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Expirations</div>
-        <div style="font-size:28px;font-weight:700;color:#1D1B18;">{{ metrics.total_expirations|default:"0"|intcomma }}</div>
+    <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Expirations</div>
+    <div style="font-size:28px;font-weight:700;color:#1D1B18;">{{ metrics.total_expirations|default:"0"|intcomma }}</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.expirations_pct > 0 %}#D44040{% else %}#22915A{% endif %};margin-top:4px;">{% if kpi_yoy.expirations_pct > 0 %}▲ +{{ kpi_yoy.expirations_pct }}%{% elif kpi_yoy.expirations_pct < 0 %}▼ {{ kpi_yoy.expirations_pct }}%{% else %}— 0%{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.exp_pct_of_year }}% of full year ({{ metrics.full_year_expirations|default:"0"|intcomma }} total)</div>
   </div>
   <div id="ren-kpi-renewal-rate" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Renewal Rate</div>
-        <div style="font-size:28px;font-weight:700;color:{% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">{{ metrics.renewal_rate|floatformat:1|default:"0" }}%</div>
+    <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Renewal Rate</div>
+    <div style="font-size:28px;font-weight:700;color:{% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">{{ metrics.renewal_rate|floatformat:1|default:"0" }}%</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.conversion >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.conversion > 0 %}▲ +{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion < 0 %}▼ {{ kpi_yoy.conversion }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.renewed_count|default:"0"|intcomma }} of {{ metrics.total_expirations|default:"0"|intcomma }} renewed</div>
   </div>
   <div id="ren-kpi-avg-increase" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Avg Renewal Increase</div>
-        <div style="font-size:28px;font-weight:700;color:{% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">{% if metrics.avg_increase_pct > 0 %}+{% endif %}{{ metrics.avg_increase_pct|floatformat:1|default:"0" }}%</div>
+    <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Renewal Increase</div>
+    <div style="font-size:28px;font-weight:700;color:{% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">{% if metrics.avg_increase_pct > 0 %}+{% endif %}{{ metrics.avg_increase_pct|floatformat:1|default:"0" }}%</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.rent_pct >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.rent_pct > 0 %}▲ +{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct < 0 %}▼ {{ kpi_yoy.rent_pct }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{% if metrics.avg_increase_dollar > 0 %}+{% endif %}${{ metrics.avg_increase_dollar|floatformat:0|default:"0" }}/unit avg</div>
   </div>
   <div id="ren-kpi-avg-rent" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #2E86C1;">
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Avg Effective Rent</div>
-        <div style="font-size:28px;font-weight:700;color:#1D1B18;">${{ metrics.avg_current_eff_rent|floatformat:0|intcomma|default:"0" }}</div>
+    <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Effective Rent</div>
+    <div style="font-size:28px;font-weight:700;color:#1D1B18;">${{ metrics.avg_current_eff_rent|floatformat:0|intcomma|default:"0" }}</div>
     <div style="font-size:10px;color:#94a3b8;margin-top:14px;">12-mo offer avg: ${{ metrics.avg_12_month_offer|floatformat:0|intcomma|default:"0" }}</div>
   </div>
   <div id="ren-kpi-notice" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #7640BF;">
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;">Notice Given</div>
-        <div style="font-size:28px;font-weight:700;color:#D44040;" id="renNoticeCount">--</div>
+    <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Notice Given</div>
+    <div style="font-size:28px;font-weight:700;color:#D44040;" id="renNoticeCount">--</div>
     <div style="font-size:10px;color:#94a3b8;margin-top:14px;" id="renNoticePct">--</div>
   </div>
 </div>
@@ -1987,7 +1985,7 @@ document.getElementById('drillServiceCardModal').addEventListener('click',functi
     wrap.appendChild(makeGearBtn(key));
   }
 
-  // KPI cards — label row becomes flex with gear btn pushed to right end
+  // KPI cards — gear btn inline beside the card heading label
   var kpiMap = {
     'ren-kpi-expirations': 'kpi_expirations',
     'ren-kpi-renewal-rate': 'kpi_renewal_rate',
@@ -1998,22 +1996,21 @@ document.getElementById('drillServiceCardModal').addEventListener('click',functi
   Object.keys(kpiMap).forEach(function(id){
     var card = document.getElementById(id);
     if (!card) return;
-    var label = card.querySelector('div:first-child');
+    var label = card.querySelector('.ren-kpi-label');
     if (!label) return;
-    label.style.cssText += ';display:flex;justify-content:space-between;align-items:center;';
     label.appendChild(makeGearBtn(kpiMap[id]));
   });
 
-  // Renewals chart — insert gear btn just before the Hide chart button
-  var collapseBtn = document.getElementById('btnCollapseRenewals');
-  if (collapseBtn) {
-    collapseBtn.parentNode.insertBefore(makeGearBtn('renewals_chart'), collapseBtn);
+  // Renewals chart — insert gear btn directly after chartPeriodLabel
+  var periodLabel = document.getElementById('chartPeriodLabel');
+  if (periodLabel) {
+    periodLabel.after(makeGearBtn('renewals_chart'));
   }
 
-  // Property Detail — insert gear btn just before risk pills
-  var riskPills = document.getElementById('renPropRiskPills');
-  if (riskPills) {
-    riskPills.parentNode.insertBefore(makeGearBtn('property_detail'), riskPills);
+  // Property Detail — insert gear btn inline after heading text
+  var propTitle = document.getElementById('ren-prop-detail-title');
+  if (propTitle) {
+    propTitle.after(makeGearBtn('property_detail'));
   }
 })();
 </script>

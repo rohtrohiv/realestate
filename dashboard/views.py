@@ -10236,7 +10236,7 @@ SERVICE_REQUEST_DRILL_VIEW = 'web_ai.service_request_drill_through'
 SERVICE_REQUEST_DRILL_PAGE_SIZE = 500
 
 SERVICE_REQUEST_FILTER_FIELDS = [
-	{'key': 'property_name', 'label': 'Property', 'keywords': ['property', 'name'], 'multi': True},
+	{'key': 'community_name', 'label': 'Community', 'keywords': ['community'], 'multi': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'area', 'manager'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['investor'], 'multi': True},
@@ -11090,6 +11090,19 @@ def _build_service_request_drill_context(request):
 		with connection.cursor() as cur:
 			cur.execute(_ucount_sql, _plist_params)
 			sr_unit_count = cur.fetchone()[0] or 0
+		# Per-property unit count map for dynamic header updates
+		_uprop_sql = (
+			"SELECT community_name, COUNT(*) FROM " + _occ_view
+			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
+		)
+		if rls_active and allowed_names_info:
+			_uprop_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
+		elif rls_active and not allowed_names_info:
+			_uprop_sql += ' AND 1=0'
+		_uprop_sql += ' GROUP BY community_name'
+		with connection.cursor() as cur:
+			cur.execute(_uprop_sql, _plist_params)
+			sr_property_unit_map = {r[0]: int(r[1] or 0) for r in cur.fetchall() if r[0]}
 	except Exception as _pe:
 		print('SR portfolio stats failed:', _pe)
 	summary['unit_count'] = sr_unit_count
@@ -11441,6 +11454,7 @@ def _build_service_request_drill_context(request):
 		'property_list': property_list,
 		'total_properties': total_properties,
 		'property_snapshot_json': property_snapshot_json,
+		'property_unit_map_json': json.dumps(sr_property_unit_map),
 		'sr_extended_json': sr_extended_json,
 		'backlog_trend': _sr_backlog_trend,
 		'move_in_alert': _sr_move_in_alert,
