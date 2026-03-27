@@ -36,6 +36,7 @@ urlpatterns = [
     path('renewal-conversion/export/', views.renewal_conversion_export, name='renewal_conversion_export'),
     path('api/renewal-conversion-units/', views.renewal_conversion_unit_detail, name='renewal_conversion_unit_detail'),
     path('api/trade-out-leases/', views.trade_out_lease_detail, name='trade_out_lease_detail'),
+    path('api/unit-detail/', views.unit_detail_api, name='unit_detail_api'),
     path('api/trade-out-card-data/', views.trade_out_card_data, name='trade_out_card_data'),
     path('api/trade-out-snapshot/', views.trade_out_snapshot_data, name='trade_out_snapshot_data'),
     path('api/trade-out-all-leases/', views.trade_out_all_leases, name='trade_out_all_leases'),

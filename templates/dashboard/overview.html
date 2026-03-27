@@ -1019,18 +1019,18 @@
       <input id="ov-prop-units-search" type="text" placeholder="Search properties..." style="width:100%;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:15px;outline:none;box-sizing:border-box;" />
     </div>
     <div style="max-height:380px;overflow-y:auto;">
-      <table style="width:100%;border-collapse:collapse;">
+      <table id="ovCommTable" style="width:100%;border-collapse:collapse;">
         <thead>
           <tr style="background:#e8f0f0;">
-            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">#</th>
-            <th style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">Property Name</th>
-            <th style="padding:8px 14px;text-align:right;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;">Units</th>
+            <th onclick="sortCommTable('code')" style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Code <span class="comm-sort-arrow"></span></th>
+            <th onclick="sortCommTable('name')" style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Property Name <span class="comm-sort-arrow"></span></th>
+            <th onclick="sortCommTable('units')" style="padding:8px 14px;text-align:right;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Units <span class="comm-sort-arrow"></span></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="ovCommBody">
           {% for p in property_list_with_units %}
-          <tr class="ov-pu-row" data-prop-name="{{ p.name }}" style="border-bottom:1px solid #f0f0f0;">
-            <td class="ov-pu-num" style="padding:8px 14px;color:#666;font-size:14px;">{{ forloop.counter }}</td>
+          <tr class="ov-pu-row" data-code="{{ p.code }}" data-prop-name="{{ p.name }}" data-units="{{ p.units }}" style="border-bottom:1px solid #f0f0f0;">
+            <td class="ov-pu-num" style="padding:8px 14px;color:#666;font-size:14px;">{{ p.code }}</td>
             <td style="padding:8px 14px;font-size:14px;">{{ p.name }}{% if p.manual %} <span style="font-size:10px;background:#FFF4E0;color:#B8860B;padding:1px 6px;border-radius:8px;font-weight:600;">Manual</span>{% endif %}</td>
             <td class="ov-pu-units" style="padding:8px 14px;font-size:14px;text-align:right;">{{ p.units|intcomma }}</td>
           </tr>
@@ -1046,6 +1046,25 @@
           {% endif %}
         </tbody>
       </table>
+      <script>
+      var _commSortKey='name', _commSortAsc=true;
+      function sortCommTable(key) {
+        if (_commSortKey===key) _commSortAsc=!_commSortAsc;
+        else { _commSortKey=key; _commSortAsc = key==='name'; }
+        var tbody=document.getElementById('ovCommBody');
+        var rows=Array.from(tbody.querySelectorAll('.ov-pu-row'));
+        var total=document.getElementById('ovPropModalTotal');
+        rows.sort(function(a,b){
+          var va,vb;
+          if(key==='name'){va=(a.dataset.propName||'').toLowerCase();vb=(b.dataset.propName||'').toLowerCase();return _commSortAsc?(va<vb?-1:va>vb?1:0):(va>vb?-1:va<vb?1:0);}
+          if(key==='code'){va=parseInt(a.dataset.code)||0;vb=parseInt(b.dataset.code)||0;}
+          else{va=parseInt(a.dataset.units)||0;vb=parseInt(b.dataset.units)||0;}
+          return _commSortAsc?va-vb:vb-va;
+        });
+        rows.forEach(function(r){tbody.appendChild(r);});
+        if(total)tbody.appendChild(total);
+      }
+      </script>
     </div>
   </div>
 </div>
@@ -1784,7 +1803,7 @@ if (_snapshotData.occupancy && _snapshotData.occupancy.rows) {
     unit: '',
     prefix: '',
     rows: _snapshotData.occupancy.rows.map(function(r) {
-      return { name: r.name, value: r.total || 0 };
+      return { name: r.name, code: r.code, value: r.total || 0 };
     }).sort(function(a, b) { return b.value - a.value; })
   };
 }
@@ -2101,6 +2120,18 @@ document.addEventListener('DOMContentLoaded', function() {
       <h2 id="ov-snapshot-title">Property Snapshot</h2>
       <div id="ov-snapshot-asof" style="font-size:13px;color:#6D6A63;margin:-10px 0 12px;font-weight:500;"></div>
       <input type="text" id="ov-snapshot-search" placeholder="Search communities..." oninput="filterOvSnapshot();">
+      <div id="snapExportBar" style="display:none;margin-top:10px;margin-bottom:4px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button onclick="exportSnapshotExcel();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Excel
+          </button>
+          <button onclick="emailSnapshot();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+            Email
+          </button>
+        </div>
+      </div>
       <div id="toSnapActions" style="display:none;margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
         <button onclick="showAllToLeases();" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F5F3FF'" onmouseout="this.style.background='#fff'">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
@@ -2163,6 +2194,7 @@ function openOvPropertySnapshot(kpiKey) {
   document.getElementById('ov-snapshot-search').value = '';
   document.getElementById('ov-unit-detail-panel').style.display = 'none';
   document.getElementById('toSnapActions').style.display = 'none';
+  document.getElementById('snapExportBar').style.display = 'block';
   var kpi = _snapshotData[kpiKey];
   if (!kpi || !kpi.rows || !kpi.rows.length) {
     document.getElementById('ov-snapshot-title').textContent = 'No Data';
@@ -2187,6 +2219,10 @@ function renderOvSnapshotTable(rows) {
       va = (va || '').toLowerCase(); vb = (vb || '').toLowerCase();
       return _ovSnapSortAsc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
     }
+    if (_ovSnapSortKey === 'code') {
+      va = parseInt(va) || 0; vb = parseInt(vb) || 0;
+      return _ovSnapSortAsc ? va - vb : vb - va;
+    }
     va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
     return _ovSnapSortAsc ? va - vb : vb - va;
   });
@@ -2201,14 +2237,15 @@ function renderOvSnapshotTable(rows) {
 
   // Update table header
   var thead = document.querySelector('#ov-snapshot-table thead tr');
+  var codeHdr = '<th data-sort="code" onclick="sortOvSnapshot(\'code\');" style="width:50px;">Code <span class="ov-sort-arrow">&#9660;</span></th>';
   if (hasExpirations) {
-    thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
-    thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
-    thead.innerHTML = '<th style="width:30px;"><input type="checkbox" id="toSnapSelectAll" onchange="toggleAllSnapCheckboxes(this.checked)" title="Select all" style="accent-color:#6D28D9;"/></th><th style="width:30px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
-    thead.innerHTML = '<th style="width:40px;">#</th><th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   }
 
   var html = '';
@@ -2222,15 +2259,18 @@ function renderOvSnapshotTable(rows) {
     sumVal += (parseFloat(r.value) || 0);
 
     var rowClick = '';
+    var eName = r.name.replace(/'/g, "\\'");
+    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy';
     if (hasExpirations) {
-      rowClick = ' style="cursor:pointer;" onclick="drillRenewalUnits(\'' + r.name.replace(/'/g, "\\'") + '\',' + (r.expirations||0) + ');" title="Click to view unit details"';
+      rowClick = ' style="cursor:pointer;" onclick="drillRenewalUnits(\'' + eName + '\',' + (r.expirations||0) + ');" title="Click to view unit details"';
     } else if (isTradeOut) {
-      rowClick = ' style="cursor:pointer;" onclick="drillTradeOutLeases(\'' + r.name.replace(/'/g, "\\'") + '\');" title="Click to view lease details"';
+      rowClick = ' style="cursor:pointer;" onclick="drillTradeOutLeases(\'' + eName + '\');" title="Click to view lease details"';
+    } else if (hasUnitDrill) {
+      rowClick = ' style="cursor:pointer;" onclick="drillUnitDetail(\'' + eName + '\');" title="Click to view units"';
     }
-    var showArrow = hasExpirations || isTradeOut;
-    html += '<tr' + rowClick + '>';
-    if (isTradeOut) html += '<td onclick="event.stopPropagation();"><input type="checkbox" class="to-snap-cb" value="' + r.name.replace(/"/g,'&quot;') + '" onchange="updateSnapSelection()" style="accent-color:#6D28D9;"/></td>';
-    html += '<td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
+    var showArrow = hasExpirations || isTradeOut || hasUnitDrill;
+    html += '<tr data-prop="' + r.name.replace(/"/g,'&quot;') + '"' + rowClick + '>';
+    html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
     html += '<td>' + r.name + (showArrow ? ' <span style="color:#9CA3AF;font-size:11px;">&#9654;</span>' : '') + '</td>';
 
     if (hasExpirations) {
@@ -2265,11 +2305,12 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + sumRenewed.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + totalConv + '%</td>';
   } else if (hasOccupied) {
-    html += '<td>' + footerLabel + ' (' + sorted.length + ')</td>';
+    var occFooterVal = sumTotal > 0 ? (sumOcc / sumTotal * 100).toFixed(2) : '0.00';
+    html += '<td>Total (' + sorted.length + ')</td>';
     html += '<td style="text-align:right;">' + sumOcc.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
-    html += '<td style="text-align:right;">' + prefix + footerVal + unit + '</td>';
+    html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
   } else {
     html += '<td>' + footerLabel + ' (' + sorted.length + ')</td>';
     html += '<td style="text-align:right;">' + prefix + footerVal + unit + '</td>';
@@ -2422,6 +2463,7 @@ function openTradeOutSnapshot() {
   var asOfEl = document.getElementById('ov-snapshot-asof');
   if (asOfEl) asOfEl.textContent = 'As of {{ snapshot_date_display }}';
   document.getElementById('toSnapActions').style.display = 'flex';
+  document.getElementById('snapExportBar').style.display = 'none';
 
   // Fetch with filters
   fetch('/api/trade-out-snapshot/?' + _toFilterParams())
@@ -2531,6 +2573,83 @@ function showAllToLeases() {
     });
 }
 
+// ── Generic snapshot export (Excel CSV + Email) for all modals ──
+function exportSnapshotExcel() {
+  var kpi = _snapshotData[_ovSnapCurrentKey];
+  if (!kpi || !kpi.rows || !kpi.rows.length) return;
+  var label = kpi.label || _ovSnapCurrentKey;
+  var csv = 'Code,Community,Value\n';
+  kpi.rows.forEach(function(r) {
+    csv += (r.code||'') + ',"' + (r.name||'').replace(/"/g,'""') + '",' + r.value;
+    if (r.occupied !== undefined) csv += ',' + r.occupied + ',' + r.total + ',' + r.vacant;
+    if (r.expirations !== undefined) csv += ',' + r.expirations + ',' + (r.renewed||0);
+    csv += '\n';
+  });
+  // Add extra headers if needed
+  if (kpi.rows[0] && kpi.rows[0].occupied !== undefined) {
+    csv = 'Code,Community,Value,Occupied,Total,Vacant\n' + csv.split('\n').slice(1).join('\n');
+  }
+  if (kpi.rows[0] && kpi.rows[0].expirations !== undefined) {
+    csv = 'Code,Community,Conv %,Expirations,Renewed\n' + csv.split('\n').slice(1).join('\n');
+  }
+  var blob = new Blob([csv], {type: 'text/csv'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = label.replace(/[^a-zA-Z0-9]/g, '_') + '_{{ snapshot_date_display|default:"" }}'.replace(/\//g, '-') + '.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function emailSnapshot() {
+  var kpi = _snapshotData[_ovSnapCurrentKey];
+  if (!kpi || !kpi.rows || !kpi.rows.length) return;
+  var label = kpi.label || _ovSnapCurrentKey;
+  var unit = kpi.unit || '';
+  var prefix = kpi.prefix || '';
+  var hasOcc = kpi.rows[0] && kpi.rows[0].occupied !== undefined;
+  var hasExp = kpi.rows[0] && kpi.rows[0].expirations !== undefined;
+
+  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">';
+  h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+  h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Community</h2>';
+  h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of {{ snapshot_date_display }}</p></div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
+  h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Community</th>';
+  if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
+  if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
+  h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Value</th></tr>';
+
+  var sorted = kpi.rows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  for (var i = 0; i < sorted.length; i++) {
+    var r = sorted[i];
+    var bg = i % 2 ? '#F9FAFB' : '#fff';
+    h += '<tr style="background:' + bg + ';"><td style="padding:4px 8px;">' + (r.code||'') + '</td><td style="padding:4px 8px;">' + r.name + '</td>';
+    if (hasOcc) h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupied||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.vacant||0).toLocaleString() + '</td>';
+    if (hasExp) h += '<td style="padding:4px 8px;text-align:right;">' + (r.expirations||0) + '</td><td style="padding:4px 8px;text-align:right;">' + (r.renewed||0) + '</td>';
+    h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits:2}) : r.value) + unit + '</td></tr>';
+  }
+  h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>';
+
+  // Build .eml
+  var subject = label + ' by Community - {{ snapshot_date_display }}';
+  var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+  var eml = 'Subject: ' + subject + '\r\n';
+  eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+  eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+  eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+  eml += '<html><body>' + h + '</body></html>\r\n';
+  eml += '--' + boundary + '--\r\n';
+
+  var blob = new Blob([eml], {type: 'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = label.replace(/[^a-zA-Z0-9]/g, '_') + '.eml';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function exportToExcel() {
   window.open('/api/trade-out-export/?' + _toFilterParams(), '_blank');
 }
@@ -2559,7 +2678,128 @@ function emailToLeases() {
   window.location.href = url;
 }
 
+// ── Unit Detail drill-down (Total Units / Occupancy) ──
+function drillUnitDetail(propertyName) {
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = propertyName;
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  window._toLeasePropertyName = propertyName;
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var url = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName);
+  fetch(url)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.units || !data.units.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No unit data found.</div>';
+        return;
+      }
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' units';
+
+      // Status summary bar
+      var sumHtml = '<div style="display:flex;gap:12px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;flex-wrap:wrap;">';
+      var sc = data.status_counts || {};
+      var statusColors = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant Not Leased Ready':'#D44040','Vacant Not Leased Not Ready':'#D44040','Vacant Leased Ready':'#6D28D9','Vacant Leased Not Ready':'#6D28D9','Model':'#94A3B8','Down':'#94A3B8','Employee':'#3B82F6'};
+      Object.keys(sc).forEach(function(s) {
+        var c = statusColors[s] || '#6D6A63';
+        sumHtml += '<span style="color:' + c + ';"><strong>' + sc[s] + '</strong> ' + s + '</span>';
+      });
+      sumHtml += '</div>';
+
+      // Store for sorting
+      window._toLeaseData = data.units;
+      window._toLeaseSumHtml = sumHtml;
+      window._toLeaseSortKey = 'unit';
+      window._toLeaseSortAsc = true;
+      window._toLeaseIncludeProperty = false;
+      window._unitDetailMode = true;
+      renderUnitDetailTable();
+    })
+    .catch(function() {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading unit data.</div>';
+    });
+}
+
+function renderUnitDetailTable() {
+  var units = window._toLeaseData || [];
+  var sortKey = window._toLeaseSortKey || 'unit';
+  var asc = window._toLeaseSortAsc;
+  var inclProp = window._toLeaseIncludeProperty || false;
+
+  var sorted = units.slice().sort(function(a, b) {
+    var va, vb;
+    if (['unit','property','floor_plan','status','resident','leased'].indexOf(sortKey) >= 0) {
+      va = (a[sortKey] || '').toLowerCase(); vb = (b[sortKey] || '').toLowerCase();
+      return asc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
+    }
+    va = parseFloat(a[sortKey]) || 0; vb = parseFloat(b[sortKey]) || 0;
+    return asc ? va - vb : vb - va;
+  });
+
+  var cols = [];
+  if (inclProp) cols.push({key:'property',label:'Property',align:'left'});
+  cols.push(
+    {key:'unit',label:'Unit',align:'left'},
+    {key:'floor_plan',label:'Floor Plan',align:'left'},
+    {key:'status',label:'Status',align:'left'},
+    {key:'lease_start',label:'Lease Start',align:'left'},
+    {key:'lease_end',label:'Lease End',align:'left'},
+    {key:'move_in',label:'Move In',align:'left'},
+    {key:'move_out',label:'Move Out',align:'left'},
+    {key:'eff_rent',label:'Eff Rent',align:'right'},
+    {key:'mkt_rent',label:'Mkt Rent',align:'right'},
+    {key:'resident',label:'Resident',align:'left'}
+  );
+
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:11px;">';
+  tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+  for (var c = 0; c < cols.length; c++) {
+    var col = cols[c];
+    var arrow = sortKey === col.key ? (asc ? ' \u25B2' : ' \u25BC') : '';
+    tbl += '<th onclick="sortUnitDetail(\'' + col.key + '\')" style="text-align:' + col.align + ';padding:5px 6px;border-bottom:2px solid #E5E7EB;cursor:pointer;user-select:none;white-space:nowrap;">' + col.label + '<span style="color:#6D28D9;font-size:10px;">' + arrow + '</span></th>';
+  }
+  tbl += '</tr></thead><tbody>';
+
+  var statusColors = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant Not Leased Ready':'#D44040','Vacant Not Leased Not Ready':'#D44040','Vacant Leased Ready':'#6D28D9','Vacant Leased Not Ready':'#6D28D9'};
+
+  for (var i = 0; i < sorted.length; i++) {
+    var u = sorted[i];
+    var sc = statusColors[u.status] || '#6D6A63';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    if (inclProp) tbl += '<td style="padding:4px 6px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + u.property + '">' + u.property + '</td>';
+    tbl += '<td style="padding:4px 6px;font-weight:500;">' + u.unit + '</td>';
+    tbl += '<td style="padding:4px 6px;color:#6D6A63;">' + u.floor_plan + '</td>';
+    tbl += '<td style="padding:4px 6px;"><span style="color:' + sc + ';font-weight:600;font-size:10px;">' + (u.status || 'Occupied') + '</span></td>';
+    tbl += '<td style="padding:4px 6px;">' + u.lease_start + '</td>';
+    tbl += '<td style="padding:4px 6px;">' + u.lease_end + '</td>';
+    tbl += '<td style="padding:4px 6px;">' + u.move_in + '</td>';
+    tbl += '<td style="padding:4px 6px;">' + (u.move_out || '') + '</td>';
+    tbl += '<td style="padding:4px 6px;text-align:right;">' + (u.eff_rent !== null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:4px 6px;text-align:right;">' + (u.mkt_rent !== null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:4px 6px;color:#6D6A63;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + u.resident + '">' + u.resident + '</td>';
+    tbl += '</tr>';
+  }
+  tbl += '</tbody></table>';
+  document.getElementById('ov-unit-detail-body').innerHTML = (window._toLeaseSumHtml || '') + tbl;
+}
+
+function sortUnitDetail(key) {
+  if (window._toLeaseSortKey === key) window._toLeaseSortAsc = !window._toLeaseSortAsc;
+  else { window._toLeaseSortKey = key; window._toLeaseSortAsc = ['unit','property','floor_plan','status','resident'].indexOf(key) >= 0; }
+  if (window._unitDetailMode) renderUnitDetailTable();
+  else renderToLeaseTable();
+}
+
 function drillTradeOutLeases(propertyName) {
+  window._unitDetailMode = false;
   window._toLeaseIncludeProperty = false;
   window._toLeasePropertyName = propertyName;
   document.getElementById('toLeaseActions').style.display = 'inline';

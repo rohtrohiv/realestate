@@ -12340,16 +12340,6 @@ def _prepare_avg_turn_time_drill_query(request):
 		if clause_parts:
 			filter_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 
-	# Apply Livcor exclusion only when the user has not explicitly filtered by investor.
-	# If the investor filter is set (e.g., 'Livcor'), do not exclude it.
-	if investor_col:
-		inv_raw = active_filters.get('investor', '')
-		inv_selected = inv_raw[0] if isinstance(inv_raw, list) and inv_raw else (inv_raw or '')
-		if not inv_selected or (isinstance(inv_selected, str) and inv_selected.strip().lower() in ['', 'all']):
-			investor_ident = _quote_ident(investor_col)
-			filter_clauses.append(f"({investor_ident} IS NULL OR ({investor_ident}::text NOT ILIKE %s AND {investor_ident}::text NOT ILIKE %s))")
-			filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
-
 	# Exclude Livcor unless user explicitly selected it
 	if investor_col:
 		inv_selected = active_filters.get('investor', [])
@@ -16552,25 +16542,31 @@ def property_snapshots_api(request):
 		latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		if latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
-				'property_name', 'exposure', 'delinquency',
+				'property_number', 'property_name', 'exposure', 'delinquency',
 				'renewel_conversion', 'expirations', 'renewed',
-				'service_request', 'average_turn_time',
+				'service_request', 'average_turn_time', 'total_rental_income',
 			))
-			exp, deli, rc, sr, att = [], [], [], [], []
+			exp, deli, rc, sr, att, rev = [], [], [], [], [], []
+			# Build property name -> code map for enrichment
+			_name_to_code = {}
 			# Build property_number -> property_name map for renewal lookup
 			_prop_map = {}
 			for r in rows:
 				name = r['property_name']
+				pcode = r['property_number']
 				if not name:
 					continue
+				_name_to_code[name] = pcode
 				if r['exposure'] is not None:
-					exp.append({'name': name, 'value': round(float(r['exposure']) * 100, 2)})
+					exp.append({'name': name, 'code': pcode, 'value': round(float(r['exposure']) * 100, 2)})
 				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
-					deli.append({'name': name, 'value': round(float(r['delinquency']) * 100, 2)})
+					deli.append({'name': name, 'code': pcode, 'value': round(float(r['delinquency']) * 100, 2)})
 				if r['service_request'] is not None:
-					sr.append({'name': name, 'value': int(r['service_request'])})
+					sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'])})
 				if r['average_turn_time'] is not None:
-					att.append({'name': name, 'value': int(r['average_turn_time'])})
+					att.append({'name': name, 'code': pcode, 'value': int(r['average_turn_time'])})
+				if r['total_rental_income'] is not None:
+					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
 
 			# ── Renewal conversion: use ScheduledLeaseEnd from fact_lease_report ──
 			try:
@@ -16651,6 +16647,7 @@ def property_snapshots_api(request):
 						_conv_pct = round(_sched_ren / _sched_exp * 100, 2) if _sched_exp > 0 else 0.0
 						_rc_row = {
 							'name': _pname,
+							'code': _pc,
 							'value': _conv_pct,
 							'expirations': _sched_exp,
 							'renewed': _sched_ren,
@@ -16661,8 +16658,9 @@ def property_snapshots_api(request):
 				# Fallback: use KPI table values
 				for r in rows:
 					name = r['property_name']
+					pcode = r['property_number']
 					if name and r['renewel_conversion'] is not None:
-						_rc_row = {'name': name, 'value': round(float(r['renewel_conversion']) * 100, 2)}
+						_rc_row = {'name': name, 'code': pcode, 'value': round(float(r['renewel_conversion']) * 100, 2)}
 						if r['expirations'] is not None:
 							_rc_row['expirations'] = int(r['expirations'])
 						if r['renewed'] is not None:
@@ -16674,6 +16672,8 @@ def property_snapshots_api(request):
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
 			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
 			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
+			if rev:
+				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
 	except Exception:
 		pass
 
@@ -16708,7 +16708,7 @@ def property_snapshots_api(request):
 			for _pn, _avg in _cur.fetchall():
 				_pn = (_pn or '').strip()
 				if _pn and _avg is not None:
-					_att_rows.append({'name': _pn, 'value': round(float(_avg), 1)})
+					_att_rows.append({'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_avg), 1)})
 		if _att_rows:
 			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except Exception as _att_exc:
@@ -16740,7 +16740,7 @@ def property_snapshots_api(request):
 			for _pn, _avg, _cnt in cur.fetchall():
 				_pn = (_pn or '').strip()
 				if _pn and _avg is not None:
-					_sr_rows.append({'name': _pn, 'value': round(float(_avg), 2), 'count': int(_cnt or 0)})
+					_sr_rows.append({'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_avg), 2), 'count': int(_cnt or 0)})
 			if _sr_rows:
 				snap['service_requests'] = {'label': 'Service Requests', 'unit': ' days', 'rows': _sr_rows}
 	except Exception:
@@ -16778,7 +16778,7 @@ def property_snapshots_api(request):
 			for _pn, _total, _units in _cur.fetchall():
 				_pn = (_pn or '').strip()
 				if _pn and _total is not None and float(_total) > 0:
-					_del_rows.append({'name': _pn, 'value': round(float(_total), 2), 'count': int(_units or 0)})
+					_del_rows.append({'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_total), 2), 'count': int(_units or 0)})
 			if _del_rows:
 				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:
@@ -16882,13 +16882,21 @@ def property_snapshots_api(request):
 			] + rls_params_exp
 			with connection.cursor() as cur:
 				cur.execute(exp_sql, exp_params)
+				# Build name->code map from KPI rows for exposure enrichment
+				_exp_name_code = {}
+				try:
+					for _kr in kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number'):
+						if _kr['property_name']:
+							_exp_name_code[_kr['property_name']] = _kr['property_number']
+				except Exception:
+					pass
 				exp_rows = []
 				for name, total, vacant, ntv in cur.fetchall():
 					if not name or not total:
 						continue
 					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({
-						'name': name, 'value': exp_pct,
+						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
 						'vacant': int(vacant or 0), 'ntv': int(ntv or 0), 'total': int(total),
 					})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
@@ -16920,16 +16928,18 @@ def property_snapshots_api(request):
 			occ_latest = occ_qs.aggregate(latest=Max('snapshotdate'))['latest']
 		if occ_latest:
 			occ_rows_raw = list(occ_qs.filter(snapshotdate=occ_latest).values(
-				'property_name', 'total_units', 'occupied_units',
+				'property_number', 'property_name', 'total_units', 'occupied_units',
 			))
 			occ_rows = []
 			for r in occ_rows_raw:
 				name = r['property_name']
+				pcode = r['property_number']
 				total = r['total_units'] or 0
 				occupied = r['occupied_units'] or 0
 				if name and total > 0:
 					occ_rows.append({
 						'name': name,
+						'code': pcode,
 						'value': round(occupied / total * 100, 2),
 						'occupied': int(occupied),
 						'total': int(total),
@@ -17254,6 +17264,7 @@ def property_snapshots_api(request):
 				if _name and _avg is not None:
 					_to_rows.append({
 						'name': _name,
+						'code': _name_to_code.get(_name, ''),
 						'value': round(float(_avg), 2),
 						'pct': round(float(_pct), 2) if _pct is not None else None,
 						'count': int(_cnt),
@@ -18430,6 +18441,86 @@ def _trade_out_filter_clauses(request):
 
 
 @login_required
+def unit_detail_api(request):
+	"""API: return unit-level detail for one or more properties from total_unit_occupancy_drill_through."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	prop_names = request.GET.getlist('property_name')
+	if not prop_names:
+		prop_names = [request.GET.get('property_name', '').strip()]
+	prop_names = [p for p in prop_names if p]
+	all_props = request.GET.get('all') == '1'
+
+	clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"]
+	params = []
+	if not all_props and prop_names:
+		ph = ','.join(['%s'] * len(prop_names))
+		clauses.append(f'community_name IN ({ph})')
+		params.extend(prop_names)
+	elif not all_props:
+		return JsonResponse({'error': 'property_name or all=1 required'}, status=400)
+
+	where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+	sql = f"""
+		SELECT community_name, property_code, unit, "Floor Plan", type,
+			"Lease Start", "Lease End", "Move In", move_out_date,
+			"Effective Rent", "Market Rent", "Leased/Not Leased",
+			"Resident Name", "Lease Term"
+		FROM web_ai.total_unit_occupancy_drill_through
+		{where}
+		ORDER BY community_name, unit
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, params)
+		rows = cur.fetchall()
+
+	def _money(val):
+		if val is None:
+			return None
+		s = str(val).replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+		try:
+			return round(float(s), 2)
+		except (ValueError, TypeError):
+			return None
+
+	units = []
+	for r in rows:
+		status = r[4] or 'Current Resident' if r[7] and not r[8] else r[4] or ''
+		if not status and r[7] and not r[8]:
+			status = 'Current Resident'
+		units.append({
+			'property': r[0] or '',
+			'code': r[1] or '',
+			'unit': r[2] or '',
+			'floor_plan': r[3] or '',
+			'status': status,
+			'lease_start': r[5].strftime('%m/%d/%Y') if r[5] else '',
+			'lease_end': r[6].strftime('%m/%d/%Y') if r[6] else '',
+			'move_in': r[7].strftime('%m/%d/%Y') if r[7] else '',
+			'move_out': r[8].strftime('%m/%d/%Y') if r[8] else '',
+			'eff_rent': _money(r[9]),
+			'mkt_rent': _money(r[10]),
+			'leased': r[11] or '',
+			'resident': r[12] or '',
+			'term': r[13] or '',
+		})
+
+	# Summary counts
+	status_counts = {}
+	for u in units:
+		s = u['status'] or 'Occupied'
+		status_counts[s] = status_counts.get(s, 0) + 1
+
+	return JsonResponse({
+		'count': len(units),
+		'units': units,
+		'status_counts': status_counts,
+		'properties': len(set(u['property'] for u in units)),
+	})
+
+
+@login_required
 def trade_out_snapshot_data(request):
 	"""API: return per-property Trade Out snapshot with optional filters."""
 	from django.http import JsonResponse
@@ -18459,6 +18550,16 @@ def trade_out_snapshot_data(request):
 	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses)
 	params = filter_params + [month_start, month_end]
 
+	# Build name-to-code lookup
+	_to_name_code = {}
+	try:
+		with connection.cursor() as _nc:
+			_nc.execute("SELECT property_number, property_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE property_name IS NOT NULL GROUP BY property_number, property_name")
+			for _pn, _pname in _nc.fetchall():
+				_to_name_code[_pname] = _pn
+	except Exception:
+		pass
+
 	sql = f"""
 		SELECT "Property_Name",
 			AVG("Trade_Out_$"::numeric),
@@ -18478,6 +18579,7 @@ def trade_out_snapshot_data(request):
 			if name and avg_to is not None:
 				rows.append({
 					'name': name,
+					'code': _to_name_code.get(name, ''),
 					'value': round(float(avg_to), 2),
 					'pct': round(float(avg_pct), 2) if avg_pct is not None else None,
 					'count': int(cnt),
@@ -22137,7 +22239,7 @@ def overview_page(request):
 				_to_clauses.append('1=0')
 		elif allowed_property_numbers is not None:
 			if allowed_property_numbers:
-				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names or [])) + ')')
+				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
 				_to_params.extend(str(n) for n in allowed_property_numbers)
 			else:
 				_to_clauses.append('1=0')
@@ -22412,11 +22514,22 @@ def overview_page(request):
 			else:
 				_plist_sql += ' AND 1=0'
 		_plist_sql += ' GROUP BY community_name ORDER BY community_name'
+		# Build name->code map for enrichment
+		_comm_name_code = {}
+		try:
+			_comm_code_sql = "SELECT community_name, MIN(property_code) FROM web_ai.total_unit_occupancy_drill_through WHERE community_name IS NOT NULL GROUP BY community_name"
+			with connection.cursor() as _cc:
+				_cc.execute(_comm_code_sql)
+				for _cn, _pc in _cc.fetchall():
+					if _cn and _pc:
+						_comm_name_code[_cn.strip()] = _pc
+		except Exception:
+			pass
 		with connection.cursor() as cur:
 			cur.execute(_plist_sql, _plist_params)
 			for r in cur.fetchall():
 				property_list.append(r[0])
-				property_list_with_units.append({'name': r[0], 'units': int(r[1])})
+				property_list_with_units.append({'name': r[0], 'units': int(r[1]), 'code': _comm_name_code.get(r[0].strip(), '')})
 				portfolio_unit_count += int(r[1])
 		# Add recapped properties where old code is in snapshot but new code
 		# has no drill-through data (e.g. #711 → #139 Coronado on Briarwood)
@@ -22806,13 +22919,13 @@ def overview_page(request):
 		"""Build revenue-by-property data for the house icon modal."""
 		try:
 			rows = list(kpi_qs.filter(total_rental_income__isnull=False).values(
-				'property_name', 'total_rental_income'
+				'property_number', 'property_name', 'total_rental_income'
 			).order_by('-total_rental_income'))
 			return {
 				'label': 'Monthly Revenue',
 				'unit': '',
 				'prefix': '$',
-				'rows': [{'name': r['property_name'], 'value': round(float(r['total_rental_income']))} for r in rows if r['property_name'] and r['total_rental_income']],
+				'rows': [{'name': r['property_name'], 'code': r['property_number'], 'value': round(float(r['total_rental_income']))} for r in rows if r['property_name'] and r['total_rental_income']],
 			}
 		except Exception:
 			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
