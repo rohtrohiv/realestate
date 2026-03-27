@@ -23230,16 +23230,20 @@ def _fetch_sharepoint_home_office():
 		)
 		file_resp.raise_for_status()
 
-		# ── 5. Parse all sheets ──
+		# ── 5. Parse key sheets (Property List + Home Office for contacts/staff) ──
 		wb = openpyxl.load_workbook(io.BytesIO(file_resp.content), read_only=True, data_only=True)
+		# Only include the most useful sheets to keep context manageable
+		_priority_sheets = {'Property List', 'Home Office', 'Property Attributes & Tech'}
 		parts = ['HOME OFFICE INFORMATION (from SharePoint — updated hourly):']
 		for sheet_name in wb.sheetnames:
+			if sheet_name not in _priority_sheets:
+				continue
 			ws   = wb[sheet_name]
 			rows = list(ws.iter_rows(values_only=True))
 			if not rows:
 				continue
 			parts.append(f'\n--- {sheet_name} ---')
-			for row in rows[:300]:  # cap per sheet
+			for row in rows[:500]:  # cap per sheet
 				line = '\t'.join([str(c) if c is not None else '' for c in row]).strip()
 				if line:
 					parts.append(line)
@@ -23252,6 +23256,110 @@ def _fetch_sharepoint_home_office():
 		print(f'SharePoint fetch error: {_sp_err}')
 		cache.set(CACHE_KEY, '', timeout=300)  # back off 5 min on error
 		return ''
+
+
+# ── AI permission helpers ──────────────────────────────────────────────────────
+# Maps page_slug → data topics the AI should not discuss/query when that slug is denied
+_AI_SLUG_RESTRICTIONS = {
+	'financial_reporting': {
+		'label': 'Financial Reporting (income statements, revenue, expenses, NOI, budget)',
+		'tools': ['get_financial_trend', 'get_actuals_data', 'get_budget_data'],
+		'table_keywords': ['financial', 'budget', 'actuals', 'income', 'noi', 'expense'],
+	},
+	'financial': {
+		'label': 'Investor Financial Dashboard',
+		'tools': ['get_financial_trend', 'get_budget_data'],
+		'table_keywords': ['investor', 'financial'],
+	},
+	'card_transactions': {
+		'label': 'Corporate Card Transactions',
+		'tools': [],
+		'table_keywords': ['card', 'transaction', 'spend', 'corporate_card'],
+	},
+	'acquisitions': {
+		'label': 'Acquisitions and Deal Pipeline',
+		'tools': [],
+		'table_keywords': ['acquisition', 'deal', 'pipeline'],
+	},
+	'analytics': {
+		'label': 'Property Analytics (market rent, leasing velocity, applications)',
+		'tools': [],
+		'table_keywords': ['analytics', 'leasing_velocity', 'applications'],
+	},
+	'demographics': {
+		'label': 'Resident Demographics (resident profiles, age, income, employment, screening)',
+		'tools': [],
+		'table_keywords': ['demographic', 'screening', 'applicant'],
+	},
+	'critical_incidents': {
+		'label': 'Critical Incidents',
+		'tools': [],
+		'table_keywords': ['incident', 'critical_incident'],
+	},
+	'market_rent': {
+		'label': 'Market Rent Analysis',
+		'tools': [],
+		'table_keywords': ['market_rent', 'rent_comp'],
+	},
+	'verification': {
+		'label': 'Data Verification',
+		'tools': [],
+		'table_keywords': ['verification'],
+	},
+	'renewal_conversion': {
+		'label': 'Renewal Conversion',
+		'tools': [],
+		'table_keywords': ['renewal_conversion'],
+	},
+}
+
+
+def _get_denied_ai_topics(request):
+	"""
+	Return a dict with:
+	  'denied_labels'  – list of human-readable topic names the user cannot access
+	  'denied_tools'   – set of AI tool names that should be blocked
+	  'denied_keywords'– set of table-name keywords to block in query_database
+	  'is_full_access' – True if no restrictions apply
+	"""
+	group_slugs = getattr(request, 'user_group_slugs', set())
+	if 'spdeveloper' in group_slugs or getattr(request.user, 'is_superuser', False):
+		return {'denied_labels': [], 'denied_tools': set(), 'denied_keywords': set(), 'is_full_access': True}
+
+	from .middleware import _get_cache
+	policy_cache = _get_cache()
+
+	# Collect all slugs that exist in the policy
+	all_slugs = set(_AI_SLUG_RESTRICTIONS.keys())
+
+	# A slug is allowed if at least one of the user's groups has it allowed
+	allowed_slugs = set()
+	for group in group_slugs:
+		allowed_prefixes = policy_cache.get(group, frozenset())
+		for slug, info in _AI_SLUG_RESTRICTIONS.items():
+			# Derive expected prefix from the slug → check against allowed prefixes
+			for prefix in allowed_prefixes:
+				slug_as_prefix = '/' + slug.replace('_', '-') + '/'
+				if prefix == slug_as_prefix or prefix.startswith(slug_as_prefix):
+					allowed_slugs.add(slug)
+					break
+
+	denied_slugs = all_slugs - allowed_slugs
+	denied_labels = []
+	denied_tools = set()
+	denied_keywords = set()
+	for slug in denied_slugs:
+		info = _AI_SLUG_RESTRICTIONS[slug]
+		denied_labels.append(info['label'])
+		denied_tools.update(info['tools'])
+		denied_keywords.update(info['table_keywords'])
+
+	return {
+		'denied_labels': denied_labels,
+		'denied_tools': denied_tools,
+		'denied_keywords': denied_keywords,
+		'is_full_access': len(denied_slugs) == 0,
+	}
 
 
 def ai_chat(request):
@@ -23272,6 +23380,7 @@ def ai_chat(request):
 		mode = (body.get('mode') or 'chat').strip()
 		page = (body.get('page') or 'dashboard').strip()
 		filters_dict = body.get('filters') or {}
+		chat_history = body.get('history') or []
 	except (json.JSONDecodeError, KeyError):
 		return JsonResponse({'reply': 'Invalid request.'}, status=400)
 
@@ -23833,13 +23942,34 @@ def ai_chat(request):
 			"State that the data could not be retrieved and describe the error to the user."
 		)
 
+	# ── Access restriction enforcement ──────────────────────────────────────
+	_perm = _get_denied_ai_topics(request)
+	if _perm['denied_labels']:
+		_denied_str = '\n'.join(f'  - {lbl}' for lbl in _perm['denied_labels'])
+		portfolio_context += (
+			f"\n\nACCESS RESTRICTIONS — STRICTLY ENFORCED:\n"
+			f"This user does NOT have permission to access the following data. "
+			f"If they ask about any of these topics, respond with: "
+			f"\"You do not have permission to access [topic name] data. Please contact your administrator.\"\n"
+			f"RESTRICTED TOPICS:\n{_denied_str}\n"
+			f"Do NOT reveal, summarise, or discuss ANY data related to these topics under any circumstances."
+		)
+
 	try:
 		client = _anthropic.Anthropic(api_key=api_key)
+		# Build messages with conversation history for multi-turn context
+		messages = []
+		for h in chat_history[-18:]:
+			_role = h.get('role', '')
+			_content = (h.get('content') or '').strip()
+			if _role in ('user', 'assistant') and _content:
+				messages.append({'role': _role, 'content': _content})
+		messages.append({'role': 'user', 'content': user_message})
 		response = client.messages.create(
 			model='claude-sonnet-4-20250514',
-			max_tokens=2048,
+			max_tokens=4096,
 			system=portfolio_context,
-			messages=[{'role': 'user', 'content': user_message}],
+			messages=messages,
 		)
 		reply = response.content[0].text
 	except Exception as e:
@@ -23918,10 +24048,14 @@ def ai_file_chat(request):
 		"The user has uploaded a file for analysis. Your job is to carefully read the file contents and answer the user's question or provide a thorough analysis.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Analyze the file data accurately. Do not invent or assume values not present.\n"
-		"- When comparing multiple rows/columns of data, use markdown tables (| col | col | with |---|---| separator).\n"
+		"- ALWAYS present numeric data in markdown tables (| col | col | with |---|---| separator row). "
+		"Any time you are listing, comparing, or summarizing numeric values for 2+ items (properties, months, categories, etc.), "
+		"format the data as a table — not as bullet points or inline text. Tables are the default for numeric output.\n"
 		"- Use ## headings to organize your response when the analysis has multiple sections.\n"
 		"- Format numbers clearly: use $ and commas for currency, % for percentages.\n"
 		"- If the file contains many rows, summarize patterns and highlight key outliers rather than listing every row.\n"
+		"- Use > blockquotes for critical findings or executive summaries.\n"
+		"- Use **bold** for key metrics and important values.\n"
 		f"- Current mode: {mode.upper()}\n\n"
 		f"FILE NAME: {uploaded_file.name}\n\n"
 		f"FILE CONTENTS:\n{file_text}"
@@ -24117,7 +24251,7 @@ def _ai_agent_incidents(request, user_message, filters_dict, api_key):
 	try:
 		client = _anthropic.Anthropic(api_key=api_key)
 		messages = [{'role': 'user', 'content': user_message}]
-		MAX_ITERATIONS = 6
+		MAX_ITERATIONS = 12
 
 		for _ in range(MAX_ITERATIONS):
 			response = client.messages.create(
@@ -24170,6 +24304,7 @@ def ai_agent(request):
 		user_message = (body.get('message') or '').strip()
 		page = (body.get('page') or 'dashboard').strip()
 		filters_dict = body.get('filters') or {}
+		chat_history = body.get('history') or []
 	except (json.JSONDecodeError, KeyError):
 		return JsonResponse({'reply': 'Invalid request.'}, status=400)
 
@@ -24179,6 +24314,9 @@ def ai_agent(request):
 	# ── INCIDENTS PAGE: use incident-specific agent tools ──
 	if page == 'incidents':
 		return _ai_agent_incidents(request, user_message, filters_dict, api_key)
+
+	# ── Permission check ───────────────────────────────────────────────────────
+	_perm = _get_denied_ai_topics(request)
 
 	# ── Tool definitions ───────────────────────────────────────────────────────
 	tools = [
@@ -24335,11 +24473,55 @@ def ai_agent(request):
 				'required': ['sql'],
 			},
 		},
+		{
+			'name': 'create_chart',
+			'description': (
+				'Create a chart or graph visualization. Use this when the user asks for a visual, chart, graph, '
+				'or when data would be better understood visually (trends, comparisons, distributions). '
+				'Supports bar, line, pie, and doughnut chart types.'
+			),
+			'input_schema': {
+				'type': 'object',
+				'properties': {
+					'chart_type': {
+						'type': 'string',
+						'enum': ['bar', 'line', 'pie', 'doughnut'],
+						'description': 'Chart type. Use bar for comparisons, line for trends over time, pie/doughnut for proportions.',
+					},
+					'title': {
+						'type': 'string',
+						'description': 'Chart title displayed above the visualization.',
+					},
+					'labels': {
+						'type': 'array',
+						'items': {'type': 'string'},
+						'description': 'X-axis labels (categories, dates, property names, etc.).',
+					},
+					'datasets': {
+						'type': 'array',
+						'items': {
+							'type': 'object',
+							'properties': {
+								'label': {'type': 'string', 'description': 'Dataset label (shown in legend).'},
+								'data': {'type': 'array', 'items': {'type': 'number'}, 'description': 'Numeric data values.'},
+							},
+							'required': ['label', 'data'],
+						},
+						'description': 'One or more data series. Each has a label and array of numeric values matching the labels array.',
+					},
+				},
+				'required': ['chart_type', 'title', 'labels', 'datasets'],
+			},
+		},
 	]
 
 	# ── Tool execution ────────────────────────────────────────────────────────
 	def _execute_tool(tool_name, tool_input):
 		try:
+			# ── Permission enforcement ────────────────────────────────────────────
+			if tool_name in _perm['denied_tools']:
+				return {'error': f'Access denied: you do not have permission to access this data. Contact your administrator.'}
+
 			if tool_name == 'get_portfolio_summary':
 				snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
 				snap_agg = (
@@ -24791,24 +24973,29 @@ def ai_agent(request):
 			elif tool_name == 'list_database_tables':
 				from django.db import connection as _conn
 				tbl = (tool_input.get('table_name') or '').strip()
+				_schemas = ('web_ai', 'public')
 				with _conn.cursor() as cur:
 					if tbl:
+						# Strip schema prefix if provided
+						_bare_tbl = tbl.split('.')[-1]
 						cur.execute(
 							'SELECT column_name, data_type, is_nullable '
 							'FROM information_schema.columns '
-							"WHERE table_name = %s AND table_schema = 'public' "
+							'WHERE table_name = %s AND table_schema = ANY(%s) '
 							'ORDER BY ordinal_position',
-							[tbl],
+							[_bare_tbl, list(_schemas)],
 						)
 						cols = cur.fetchall()
 						if not cols:
 							return {'error': f'Table "{tbl}" not found or has no columns.'}
-						return {'table': tbl, 'columns': [{'name': c[0], 'type': c[1], 'nullable': c[2]} for c in cols]}
+						return {'table': f'web_ai.{_bare_tbl}', 'columns': [{'name': c[0], 'type': c[1], 'nullable': c[2]} for c in cols]}
 					else:
 						cur.execute(
-							"SELECT table_name FROM information_schema.tables "
-							"WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
-							'ORDER BY table_name'
+							"SELECT table_schema || '.' || table_name "
+							"FROM information_schema.tables "
+							"WHERE table_schema = ANY(%s) AND table_type = 'BASE TABLE' "
+							'ORDER BY table_schema, table_name',
+							[list(_schemas)],
 						)
 						tables = [r[0] for r in cur.fetchall()]
 						return {'tables': tables, 'count': len(tables)}
@@ -24825,6 +25012,12 @@ def ai_agent(request):
 				for kw in _BLOCKED:
 					if (' ' + kw + ' ') in (' ' + sql_upper + ' '):
 						return {'error': f'Keyword "{kw}" is not allowed.'}
+				# Check SQL against denied table keywords
+				if _perm['denied_keywords']:
+					_sql_lower = sql.lower()
+					for _kw in _perm['denied_keywords']:
+						if _kw.lower() in _sql_lower:
+							return {'error': f'Access denied: you do not have permission to query data related to "{_kw}". Contact your administrator.'}
 				if 'LIMIT' not in sql_upper:
 					sql = sql.rstrip().rstrip(';') + f' LIMIT {limit}'
 				with _conn.cursor() as cur:
@@ -24841,6 +25034,16 @@ def ai_agent(request):
 					'row_count': len(rows),
 					'note': f'Capped at {limit} rows.' if len(rows) == limit else '',
 				}
+			elif tool_name == 'create_chart':
+				# Return chart config as structured data — frontend renders it with Chart.js
+				return {
+					'success': True,
+					'chart_type': tool_input.get('chart_type', 'bar'),
+					'title': tool_input.get('title', 'Chart'),
+					'labels': tool_input.get('labels', []),
+					'datasets': tool_input.get('datasets', []),
+				}
+
 			else:
 				return {'error': f'Unknown tool: {tool_name}'}
 
@@ -24867,7 +25070,15 @@ def ai_agent(request):
 		"- list_database_tables(table_name?): discover available database tables and their columns. Call with no "
 		"argument to list all tables; pass a table name to see its columns and types. Use this BEFORE query_database.\n"
 		"- query_database(sql, limit?): run a read-only SQL SELECT query against any table in the database. Only SELECT "
-		"is allowed. Default limit 100 rows, max 200. Always call list_database_tables first to verify column names.\n\n"
+		"is allowed. Default limit 100 rows, max 200. Always call list_database_tables first to verify column names.\n"
+
+		"- create_chart(chart_type, title, labels, datasets): create an interactive chart/graph visualization. "
+		"Use when the user asks to visualize, graph, chart, or plot data, or when trends/comparisons would benefit from a visual. "
+		"chart_type: 'bar' for comparisons, 'line' for trends over time, 'pie'/'doughnut' for proportions. "
+		"First fetch the data using other tools, then call create_chart with the results. "
+		"After calling create_chart, output the chart placeholder exactly as: ```chart\\n{CHART_JSON}\\n``` "
+		"where CHART_JSON is the JSON object returned by the tool (with chart_type, title, labels, datasets fields). "
+		"Always include a brief text summary alongside the chart.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Call tools as needed — you may call multiple tools in sequence.\n"
 		"- NEVER invent numbers. Only report what the tools return.\n"
@@ -24888,11 +25099,30 @@ def ai_agent(request):
 		"- Use --- horizontal rules to separate major sections.\n"
 	)
 
+	# Append access restrictions to system prompt if any topics are denied
+	if _perm['denied_labels']:
+		_denied_str = '\n'.join(f'  - {lbl}' for lbl in _perm['denied_labels'])
+		system_prompt += (
+			f"\n\nACCESS RESTRICTIONS — STRICTLY ENFORCED:\n"
+			f"This user does NOT have permission to access the following data. "
+			f"If asked about these topics, respond: "
+			f"\"You do not have permission to access [topic] data. Please contact your administrator.\"\n"
+			f"RESTRICTED TOPICS:\n{_denied_str}\n"
+			f"Do NOT call any tools or reveal any data related to these restricted topics."
+		)
+
 	# ── Agentic loop ──────────────────────────────────────────────────────────
 	try:
 		client = _anthropic.Anthropic(api_key=api_key)
-		messages = [{'role': 'user', 'content': user_message}]
-		MAX_ITERATIONS = 6
+		# Build messages with conversation history for multi-turn context
+		messages = []
+		for h in chat_history[-18:]:  # Cap to last 18 prior messages to stay within token limits
+			_role = h.get('role', '')
+			_content = (h.get('content') or '').strip()
+			if _role in ('user', 'assistant') and _content:
+				messages.append({'role': _role, 'content': _content})
+		messages.append({'role': 'user', 'content': user_message})
+		MAX_ITERATIONS = 12
 
 		for _ in range(MAX_ITERATIONS):
 			response = client.messages.create(
@@ -24938,6 +25168,69 @@ def ai_agent(request):
 
 	except Exception as e:
 		return JsonResponse({'reply': f'Agent error: {e}'})
+
+
+@login_required
+def ai_chart_pdf(request):
+	"""Generate a PDF from a chart image (base64 PNG)."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed.'}, status=405)
+	try:
+		body = json.loads(request.body)
+		image_data = body.get('image', '')
+		title = body.get('title', 'Chart')
+
+		if not image_data or not image_data.startswith('data:image/png;base64,'):
+			return JsonResponse({'error': 'Invalid image data.'}, status=400)
+
+		import base64, io
+		from reportlab.lib.pagesizes import letter
+		from reportlab.lib.units import inch
+		from reportlab.platypus import SimpleDocTemplate, Image as RLImage, Spacer, Paragraph
+		from reportlab.lib.styles import ParagraphStyle
+		from reportlab.lib.colors import HexColor
+
+		# Decode base64 PNG
+		img_bytes = base64.b64decode(image_data.split(',')[1])
+		img_buf = io.BytesIO(img_bytes)
+
+		# Build PDF
+		buf = io.BytesIO()
+		doc = SimpleDocTemplate(buf, pagesize=letter,
+			leftMargin=0.75*inch, rightMargin=0.75*inch,
+			topMargin=0.75*inch, bottomMargin=0.75*inch)
+
+		title_style = ParagraphStyle('ChartTitle',
+			fontSize=18, leading=24, textColor=HexColor('#1E293B'),
+			fontName='Helvetica-Bold', alignment=1, spaceAfter=20)
+
+		footer_style = ParagraphStyle('Footer',
+			fontSize=9, leading=12, textColor=HexColor('#94A3B8'),
+			fontName='Helvetica', alignment=1, spaceBefore=20)
+
+		# Size chart image to fit page width
+		page_w = letter[0] - 1.5*inch
+		img = RLImage(img_buf, width=page_w, height=page_w * 0.6)
+
+		from datetime import datetime
+		elements = [
+			Paragraph(title, title_style),
+			img,
+			Spacer(1, 12),
+			Paragraph(f'Generated {datetime.now().strftime("%B %d, %Y %I:%M %p")} — Olympus AI', footer_style),
+		]
+		doc.build(elements)
+
+		from django.http import HttpResponse
+		response = HttpResponse(buf.getvalue(), content_type='application/pdf')
+		safe_title = ''.join(c for c in title if c.isalnum() or c in ' -_')
+		response['Content-Disposition'] = f'attachment; filename="{safe_title}.pdf"'
+		return response
+
+	except Exception as e:
+		import traceback
+		print('ai_chart_pdf error:', traceback.format_exc())
+		return JsonResponse({'error': str(e)}, status=500)
 
 
 @login_required
@@ -25143,34 +25436,69 @@ def ai_report_pdf(request):
 		nonlocal y
 		if not headers:
 			return
+		from reportlab.platypus import Paragraph as _Para
+		from reportlab.lib.styles import ParagraphStyle as _PS
+		from reportlab.lib.enums import TA_LEFT
+
 		# Cap at 8 columns
 		headers = [str(h) for h in headers[:8]]
 		rows    = [[str(v) for v in r[:8]] for r in rows]
 		col_count = len(headers)
-		col_w = BODY_W / col_count
 
-		table_data = [headers] + rows
-		tbl = _RLTable(table_data, colWidths=[col_w] * col_count, repeatRows=1)
+		# Paragraph styles for header and data cells
+		hdr_style = _PS('tbl_hdr', fontName='Helvetica-Bold', fontSize=9,
+		                textColor=_rc.white, leading=12, alignment=TA_LEFT,
+		                wordWrap='CJK')
+		cell_style = _PS('tbl_cell', fontName='Helvetica', fontSize=9,
+		                 textColor=_rc.HexColor('#141F1E'), leading=12,
+		                 alignment=TA_LEFT, wordWrap='CJK')
+
+		# ── Compute proportional column widths based on max content length ──
+		MIN_COL_W = 0.6 * inch
+		MAX_COL_W = 3.0 * inch
+		# Measure each column: max char length across header + all rows
+		col_lens = []
+		for ci in range(col_count):
+			lens = [len(headers[ci])]
+			for row in rows:
+				lens.append(len(row[ci]) if ci < len(row) else 0)
+			col_lens.append(max(lens))
+
+		total_len = sum(col_lens) or 1
+		raw_widths = [BODY_W * (cl / total_len) for cl in col_lens]
+		# Clamp to min/max
+		col_widths = [max(MIN_COL_W, min(MAX_COL_W, w)) for w in raw_widths]
+		# Scale so total exactly fills BODY_W
+		scale = BODY_W / sum(col_widths)
+		col_widths = [w * scale for w in col_widths]
+
+		# ── Build cell Paragraphs ──
+		hdr_row  = [_Para(h, hdr_style) for h in headers]
+		data_rows = []
+		for row in rows:
+			cells = []
+			for ci in range(col_count):
+				val = row[ci] if ci < len(row) else ''
+				cells.append(_Para(val, cell_style))
+			data_rows.append(cells)
+
+		table_data = [hdr_row] + data_rows
+		tbl = _RLTable(table_data, colWidths=col_widths, repeatRows=1)
 		tbl.setStyle(_RLTableStyle([
 			('BACKGROUND',    (0, 0), (-1, 0),  _rc.HexColor('#0D3B35')),
-			('TEXTCOLOR',     (0, 0), (-1, 0),  _rc.white),
-			('FONTNAME',      (0, 0), (-1, 0),  'Helvetica-Bold'),
-			('FONTSIZE',      (0, 0), (-1, 0),  9),
-			('TOPPADDING',    (0, 0), (-1, 0),  6),
-			('BOTTOMPADDING', (0, 0), (-1, 0),  6),
-			('FONTNAME',      (0, 1), (-1, -1), 'Helvetica'),
-			('FONTSIZE',      (0, 1), (-1, -1), 9),
-			('TOPPADDING',    (0, 1), (-1, -1), 4),
-			('BOTTOMPADDING', (0, 1), (-1, -1), 4),
+			('TOPPADDING',    (0, 0), (-1, 0),  7),
+			('BOTTOMPADDING', (0, 0), (-1, 0),  7),
+			('LEFTPADDING',   (0, 0), (-1, -1), 6),
+			('RIGHTPADDING',  (0, 0), (-1, -1), 6),
+			('TOPPADDING',    (0, 1), (-1, -1), 5),
+			('BOTTOMPADDING', (0, 1), (-1, -1), 5),
 			('ROWBACKGROUNDS',(0, 1), (-1, -1), [_rc.HexColor('#F5F5F8'), _rc.white]),
 			('GRID',          (0, 0), (-1, -1), 0.4, _rc.HexColor('#CCCCCC')),
 			('LINEBELOW',     (0, 0), (-1, 0),  1.0, _rc.HexColor('#0A6B60')),
-			('ALIGN',         (0, 0), (-1, -1), 'LEFT'),
 			('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
 		]))
 
 		y -= 10  # gap before table
-		# Split table into parts that fit remaining space
 		avail = y - BOTTOM - 4
 		parts = tbl.split(BODY_W, avail)
 		if not parts:

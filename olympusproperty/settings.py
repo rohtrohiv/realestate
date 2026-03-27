@@ -29,6 +29,9 @@ ENV = os.getenv("DJANGO_ENV", "production")
 
 ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",")
 
+# Allow larger POST bodies for chart image uploads (base64 PNGs)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
+
 # CSRF_TRUSTED_ORIGINS = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
 
 CSRF_TRUSTED_ORIGINS = [

@@ -34,11 +34,8 @@
       <button class="ai-tab active" data-mode="chat" style="--tab-color:#2E86C1" onclick="setMode('chat',this)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>Chat
       </button>
-      <button class="ai-tab" data-mode="analyze" style="--tab-color:#8B5CF6" onclick="setMode('analyze',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Analyze
-      </button>
-      <button class="ai-tab" data-mode="agent" style="--tab-color:#F97316" onclick="setMode('agent',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Agent
+      <button class="ai-tab" data-mode="agent" style="--tab-color:#8B5CF6" onclick="setMode('agent',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>Agent
       </button>
     </div>
 
@@ -73,7 +70,7 @@
         </div>
         <div>
           <div class="ai-empty-title" id="modeTitle">Chat Mode</div>
-          <div class="ai-empty-desc" id="modeDesc">Ask questions about your portfolio data and get instant answers.</div>
+          <div class="ai-empty-desc" id="modeDesc">Ask anything about your portfolio — occupancy, financials, draft emails, run queries, and more.</div>
         </div>
       </div>
     </div>
@@ -119,7 +116,9 @@ let aiOpen = false;
 let activeMode = 'chat';
 
 // ── Per-mode chat histories ──
-const chatHistories = { chat: '', analyze: '', agent: '' };
+const chatHistories = { chat: '', agent: '' };
+// ── Per-mode structured message history (for API context) ──
+const messageHistories = { chat: [], agent: [] };
 
 function saveCurrentHistory() {
   const msgs = document.getElementById('aiMessages');
@@ -154,76 +153,59 @@ function getCurrentPage(){
 
 // ── Base mode labels / colors / descriptions (shared across pages) ──
 const modeBase = {
-  chat:    { label: 'Chat',    color: '#2E86C1', summary: 'Ask direct questions and get exact answers from your portfolio — occupancy, rents, staff contacts, move-ins, and more.' },
-  analyze: { label: 'Analyze', color: '#8B5CF6', summary: 'Deep analysis of trends, risks, and opportunities. Generates formatted reports you can download as PDF.' },
-  agent:   { label: 'Agent',   color: '#F97316', summary: 'AI autonomously runs multiple queries to answer complex multi-step questions across your full portfolio.' },
+  chat:  { label: 'Chat',  color: '#2E86C1', summary: 'Ask questions about your portfolio — occupancy, financials, staff contacts, property details, and more.' },
+  agent: { label: 'Agent', color: '#8B5CF6', summary: 'Execute actions — draft emails, generate reports, query databases, and analyze uploaded files. Results can be downloaded as PDF or Excel.' },
 };
 
 // ── Page-specific quick actions per mode ──
 const pageActions = {
   dashboard: {
-    chat:    { desc: 'Ask questions about portfolio occupancy, rents, leasing, staff contacts, and more.',
-               quick: ['What is our current occupancy rate?', 'Which properties have the lowest occupancy?', 'Summarize move-ins and move-outs this month'] },
-    analyze: { desc: 'Deep analysis of occupancy trends, exposure risk, revenue performance, and renewal opportunities.',
-               quick: ['Analyze occupancy trends over the last 6 months', 'Which properties have the highest exposure risk?', 'Generate a monthly portfolio performance report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy', 'Compare top 3 vs bottom 3 properties by revenue'] },
+    chat:  { desc: 'Ask anything about portfolio occupancy, rents, leasing, staff contacts, and financials.',
+             quick: ['What is our current occupancy rate?', 'Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy'] },
+    agent: { desc: 'Generate reports, draft emails, query databases, or upload files for analysis.',
+             quick: ['Generate a monthly portfolio performance report', 'Draft an email summarizing portfolio performance', 'Which properties have the highest exposure risk?'] },
   },
   overview: {
-    chat:    { desc: 'Ask high-level questions about overall portfolio health, trends, and key metrics.',
-               quick: ['How is portfolio performance trending?', 'What are the biggest risks right now?', 'Compare this month to last month'] },
-    analyze: { desc: 'Executive-level analysis of portfolio health, growth, regional performance, and YoY comparisons.',
-               quick: ['Portfolio health score and key risks', 'Year-over-year occupancy comparison', 'Generate a quarterly portfolio trend report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which properties are underperforming vs portfolio average?', 'Find the biggest risks across the portfolio right now', 'Which regional manager has the best occupancy performance?'] },
+    chat:  { desc: 'Ask high-level questions about portfolio health, trends, key metrics, and regional performance.',
+             quick: ['How is portfolio performance trending?', 'Which properties are underperforming vs the portfolio average?', 'Which regional manager has the best occupancy performance?'] },
+    agent: { desc: 'Generate executive reports, draft emails, or run custom queries on portfolio data.',
+             quick: ['Generate a quarterly portfolio trend report', 'Draft an email with portfolio health score and key risks', 'Year-over-year occupancy comparison report'] },
   },
   financial: {
-    chat:    { desc: 'Ask questions about revenue, delinquency, expenses, and financial performance.',
-               quick: ['What is total portfolio revenue this month?', 'Which properties have the highest delinquency?', 'Show revenue breakdown by investor'] },
-    analyze: { desc: 'Financial trend analysis, delinquency risk flags, income vs budget comparisons, and investor reports.',
-               quick: ['Revenue trend analysis — last 6 months', 'Generate a monthly revenue and delinquency report', 'Income growth vs prior year comparison'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which properties have the worst delinquency trend over 3 months?', 'Find properties where revenue is declining and occupancy is also falling', 'Rank all properties by NOI per unit and flag outliers'] },
+    chat:  { desc: 'Ask about revenue, delinquency, expenses, NOI, and financial performance across the portfolio.',
+             quick: ['What is total portfolio revenue this month?', 'Which properties have the worst delinquency trend over 3 months?', 'Rank all properties by NOI per unit and flag outliers'] },
+    agent: { desc: 'Generate financial reports, draft emails, or run budget/actuals queries.',
+             quick: ['Generate a monthly revenue and delinquency report', 'Revenue trend analysis — last 6 months', 'Income growth vs prior year comparison report'] },
   },
   demographics: {
-    chat:    { desc: 'Ask questions about resident profiles, income, age, employment, and screening.',
-               quick: ['What is the average resident age across the portfolio?', 'Summarize income distribution for residents', 'What is the employment rate for current residents?'] },
-    analyze: { desc: 'Demographic trend analysis, screening risk flags, affordability analysis, and resident profile reports.',
-               quick: ['How do demographics vary across properties?', 'Income-to-rent affordability analysis', 'Generate a resident demographic profile report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which properties have the highest concentration of screening risk flags?', 'Find communities where income-to-rent affordability is most stretched', 'Compare resident age and income profiles across top 5 properties'] },
+    chat:  { desc: 'Ask about resident profiles, income, age, employment, screening, and affordability.',
+             quick: ['What is the average resident age across the portfolio?', 'Which properties have the highest screening risk flags?', 'Find communities where income-to-rent affordability is most stretched'] },
+    agent: { desc: 'Generate demographic reports, draft emails, or analyze uploaded resident data.',
+             quick: ['Generate a resident demographic profile report', 'Income-to-rent affordability analysis report', 'How do demographics vary across properties?'] },
   },
   cards: {
-    chat:    { desc: 'Ask questions about corporate card transactions, vendors, and spending by property.',
-               quick: ['What is total card spend this month?', 'Which property has the highest spending?', 'Top spending categories this month'] },
-    analyze: { desc: 'Spending pattern analysis, trend identification, anomaly detection, and expense reports.',
-               quick: ['Spending trend — last 3 months', 'Unusual or high-value transactions to review', 'Generate a property-by-property expense summary report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Find unusual or high-value card transactions that need review', 'Which properties are overspending vs their unit count?', 'Identify the fastest-growing spend categories over the last 3 months'] },
+    chat:  { desc: 'Ask about corporate card transactions, vendors, and spending patterns by property.',
+             quick: ['What is total card spend this month?', 'Find unusual or high-value transactions that need review', 'Which properties are overspending vs their unit count?'] },
+    agent: { desc: 'Generate expense reports, draft emails, or analyze uploaded transaction data.',
+             quick: ['Generate a property-by-property expense summary report', 'Spending trend report — last 3 months', 'Identify the fastest-growing spend categories over 3 months'] },
   },
   analytics: {
-    chat:    { desc: 'Ask questions about leasing velocity, market rent, renewals, and property analytics.',
-               quick: ['How does effective rent compare to market rent?', 'Which properties have the best leasing velocity?', 'Show application and denial trends'] },
-    analyze: { desc: 'Advanced analytics on market positioning, leasing performance, turn times, and benchmarking reports.',
-               quick: ['Market rent vs effective rent gap analysis', 'Leasing performance — best and worst properties', 'Generate a leasing analytics and pipeline report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
+    chat:  { desc: 'Ask about leasing velocity, market rent, renewals, turn times, and property analytics.',
+             quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
+    agent: { desc: 'Generate leasing analytics reports, draft emails, or run custom property queries.',
+             quick: ['Generate a leasing analytics and pipeline report', 'Market rent vs effective rent gap analysis report', 'Leasing performance — best and worst properties report'] },
   },
   acquisitions: {
-    chat:    { desc: 'Ask questions about acquisitions activity, AUM, IRR, and portfolio composition.',
-               quick: ['What is our total AUM and how many active assets?', 'Which state has the most units in the portfolio?', 'What is the average exit IRR across realized deals?'] },
-    analyze: { desc: 'Acquisition pipeline analysis, equity deployment trends, hold periods, return profiles, and investor reports.',
-               quick: ['Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?', 'Generate a debt maturity and LTV risk report'] },
-    agent:   { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-               quick: ['Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure', 'Compare IRR performance across vintages and identify best performers'] },
+    chat:  { desc: 'Ask about acquisitions activity, AUM, IRR, equity deployment, and portfolio composition.',
+             quick: ['What is our total AUM and how many active assets?', 'Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure'] },
+    agent: { desc: 'Generate acquisition reports, draft emails, or run custom investment queries.',
+             quick: ['Generate a debt maturity and LTV risk report', 'Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?'] },
   },
   incidents: {
-    chat:    { desc: 'Ask questions about critical incidents — status, properties affected, and resolution times.',
-               quick: ['How many pending incidents do we have right now?', 'Which properties have the most critical incidents?', 'What is the average days to resolve an incident?'] },
-    analyze: { desc: 'Incident pattern analysis, recurring issue identification, at-risk properties, and compliance reports.',
-               quick: ['Which issue types are most common?', 'Are incidents trending up or down this quarter?', 'Generate a weekly incident summary report'] },
-    agent:   { desc: 'Agent autonomously queries your incident database to answer complex questions.',
-               quick: ['Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times', 'Compare incident rates across states and identify hotspots'] },
+    chat:  { desc: 'Ask about critical incidents — status, properties affected, resolution times, and patterns.',
+             quick: ['How many pending incidents do we have right now?', 'Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times'] },
+    agent: { desc: 'Generate incident reports, draft emails, or analyze uploaded incident data.',
+             quick: ['Generate a weekly incident summary report', 'Which issue types are most common?', 'Are incidents trending up or down this quarter?'] },
   },
 };
 
@@ -346,9 +328,8 @@ function showModeBanner(mode) {
   const text   = document.getElementById('aiModeBannerText');
   const icon   = document.getElementById('aiModeBannerIcon');
   const modeIcons = {
-    chat:    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
+    ask:     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
     analyze: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
-    agent:   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
   };
   icon.innerHTML = modeIcons[mode] || '';
   icon.style.color = base.color;
@@ -373,10 +354,10 @@ function setMode(mode, el){
   document.querySelectorAll('.ai-tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
   const cfg = getModeConfig(mode);
-  document.getElementById('activeModeLbl').textContent = cfg.label;
-  document.getElementById('modeTitle').textContent     = cfg.label;
+  document.getElementById('activeModeLbl').textContent = cfg.label + ' Mode';
+  document.getElementById('modeTitle').textContent     = cfg.label + ' Mode';
   document.getElementById('modeDesc').textContent      = cfg.desc;
-  document.getElementById('aiInput').placeholder       = cfg.label + ' — type your question…';
+  document.getElementById('aiInput').placeholder       = mode === 'chat' ? 'Ask about your portfolio data…' : 'Ask the agent to do something…';
   restoreHistory(mode);
   renderQuickBtns();
   showModeBanner(mode);
@@ -400,6 +381,17 @@ function renderMarkdown(text) {
   // Escape HTML first to prevent XSS
   let html = text
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // Chart blocks (```chart ... ```) — extract before generic code blocks
+  html = html.replace(/```chart\n?([\s\S]*?)```/g, (_, chartJson) => {
+    const cid = 'aichart-' + Math.random().toString(36).slice(2, 10);
+    return `<div class="ai-chart-wrap" data-chart-id="${cid}" data-chart-config="${chartJson.trim().replace(/"/g, '&quot;')}">
+      <canvas id="${cid}"></canvas>
+      <button class="ai-chart-dl" onclick="downloadChartPDF('${cid}')">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Download PDF
+      </button>
+    </div>`;
+  });
   // Code blocks (``` ... ```) — handle before inline code
   html = html.replace(/```[\w]*\n?([\s\S]*?)```/g, (_, code) =>
     `<pre><code>${code.trim()}</code></pre>`);
@@ -451,11 +443,163 @@ function renderMarkdown(text) {
     }).join('');
     return `<div class="ai-table-wrap"><table class="ai-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table></div>`;
   });
+  // Links — [text](url)
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (match, linkText, url) => {
+    return `<a href="${url}" target="_blank" rel="noopener">${linkText}</a>`;
+  });
   // Paragraphs — wrap lines not already in a block tag
-  html = html.replace(/^(?!<[houpl]|<hr|<pre|<div)(.+)$/gm, '<p>$1</p>');
+  html = html.replace(/^(?!<[houpl]|<hr|<pre|<div|<a)(.+)$/gm, '<p>$1</p>');
   // Clean up blank lines
   html = html.replace(/\n{2,}/g, '\n').replace(/^\n+|\n+$/g, '');
   return html;
+}
+
+// ── Chart rendering colors (dark-theme friendly, high contrast) ──
+const chartColors = [
+  '#60A5FA', '#A78BFA', '#34D399', '#FBBF24', '#F87171',
+  '#38BDF8', '#F472B6', '#2DD4BF', '#FB923C', '#A3E635',
+];
+const chartBgColors = [
+  'rgba(96,165,250,.30)', 'rgba(167,139,250,.30)', 'rgba(52,211,153,.30)',
+  'rgba(251,191,36,.30)', 'rgba(248,113,113,.30)', 'rgba(56,189,248,.30)',
+  'rgba(244,114,182,.30)', 'rgba(45,212,191,.30)', 'rgba(251,146,60,.30)',
+  'rgba(163,230,53,.30)',
+];
+
+function _ensureDataLabels() {
+  if (window.ChartDataLabels && !Chart._dlRegistered) {
+    Chart.register(ChartDataLabels);
+    Chart._dlRegistered = true;
+  }
+}
+
+function buildChartConfig(cfg, forPDF) {
+  _ensureDataLabels();
+  const hasDL = !!window.ChartDataLabels;
+  const isPie = cfg.chart_type === 'pie' || cfg.chart_type === 'doughnut';
+  const isLine = cfg.chart_type === 'line';
+  const textColor = forPDF ? '#1E293B' : '#E2E8F0';
+  const subColor  = forPDF ? '#475569' : '#94A3B8';
+  const gridColor = forPDF ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)';
+  const bgColor   = forPDF ? '#FFFFFF' : undefined;
+
+  const datasets = (cfg.datasets || []).map((ds, i) => ({
+    label: ds.label,
+    data: ds.data,
+    backgroundColor: isPie ? chartColors.slice(0, ds.data.length) : (isLine ? chartBgColors[i % chartBgColors.length] : chartColors.slice(0, ds.data.length)),
+    borderColor: isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length],
+    borderWidth: isLine ? 3 : 2,
+    tension: 0.3,
+    fill: isLine,
+    pointRadius: isLine ? 5 : 0,
+    pointBackgroundColor: chartColors[i % chartColors.length],
+    pointBorderColor: forPDF ? '#fff' : '#1E293B',
+    pointBorderWidth: 2,
+    pointHoverRadius: 7,
+    barPercentage: 0.7,
+    borderRadius: isPie ? 0 : 4,
+  }));
+
+  return {
+    type: cfg.chart_type || 'bar',
+    data: { labels: cfg.labels || [], datasets },
+    plugins: hasDL ? [ChartDataLabels] : [],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: forPDF ? false : { duration: 600 },
+      layout: { padding: { top: 10, bottom: 5, left: 5, right: 5 } },
+      plugins: {
+        title: { display: true, text: cfg.title || '', color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
+        legend: { labels: { color: subColor, font: { size: forPDF ? 13 : 11 }, usePointStyle: true, pointStyle: 'circle', padding: 16 } },
+        datalabels: hasDL ? {
+          display: true,
+          color: forPDF ? '#1E293B' : '#E2E8F0',
+          font: { size: forPDF ? 12 : 10, weight: '600' },
+          anchor: isPie ? 'center' : 'end',
+          align: isPie ? 'center' : 'top',
+          offset: isPie ? 0 : 4,
+          formatter: (val) => {
+            if (val >= 1000000) return '$' + (val/1000000).toFixed(1) + 'M';
+            if (val >= 1000) return val >= 10000 ? '$' + (val/1000).toFixed(0) + 'K' : val.toLocaleString();
+            if (val % 1 !== 0) return val.toFixed(1) + (cfg.title?.toLowerCase().includes('occupanc') || cfg.title?.toLowerCase().includes('rate') || cfg.title?.toLowerCase().includes('%') ? '%' : '');
+            return val.toLocaleString();
+          },
+        } : { display: false },
+      },
+      scales: isPie ? {} : {
+        x: {
+          ticks: { color: subColor, font: { size: forPDF ? 12 : 10 }, maxRotation: 45, minRotation: 0 },
+          grid: { color: gridColor },
+        },
+        y: {
+          ticks: { color: subColor, font: { size: forPDF ? 12 : 10 } },
+          grid: { color: gridColor },
+          beginAtZero: false,
+        },
+      },
+    },
+  };
+}
+
+function initCharts(container) {
+  container.querySelectorAll('.ai-chart-wrap[data-chart-config]').forEach(wrap => {
+    const cid = wrap.dataset.chartId;
+    const canvas = document.getElementById(cid);
+    if (!canvas || canvas._chartInit) return;
+    canvas._chartInit = true;
+    try {
+      const cfg = JSON.parse(wrap.dataset.chartConfig);
+      new Chart(canvas, buildChartConfig(cfg, false));
+    } catch(e) { console.error('Chart init error:', e); }
+  });
+}
+
+async function downloadChartPDF(chartId) {
+  const canvas = document.getElementById(chartId);
+  if (!canvas) return;
+  const btn = canvas.closest('.ai-chart-wrap').querySelector('.ai-chart-dl');
+  const origText = btn.innerHTML;
+  btn.innerHTML = 'Generating…';
+  btn.disabled = true;
+  try {
+    const wrap = canvas.closest('.ai-chart-wrap');
+    const cfg = JSON.parse(wrap.dataset.chartConfig || '{}');
+
+    // Render a high-res chart in a hidden DOM element for reliable Chart.js rendering
+    const tmpDiv = document.createElement('div');
+    tmpDiv.style.cssText = 'position:fixed;left:-9999px;top:0;width:1200px;height:700px;background:#fff;';
+    const offCanvas = document.createElement('canvas');
+    tmpDiv.appendChild(offCanvas);
+    document.body.appendChild(tmpDiv);
+
+    const pdfChart = new Chart(offCanvas, buildChartConfig(cfg, true));
+    await new Promise(r => setTimeout(r, 400));
+
+    const imgData = offCanvas.toDataURL('image/png', 1.0);
+    pdfChart.destroy();
+    document.body.removeChild(tmpDiv);
+
+    const resp = await fetch('/ai-chart-pdf/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({ image: imgData, title: cfg.title || 'Chart' }),
+    });
+    if (!resp.ok) throw new Error('PDF generation failed');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (cfg.title || 'chart').replace(/[^a-zA-Z0-9 ]/g, '') + '.pdf';
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch(e) {
+    console.error('Chart PDF error:', e);
+    alert('Failed to download chart PDF.');
+  } finally {
+    btn.innerHTML = origText;
+    btn.disabled = false;
+  }
 }
 
 function appendMsg(role, text, rawHtml=false){
@@ -467,15 +611,15 @@ function appendMsg(role, text, rawHtml=false){
   if(role === 'assistant'){
     const rendered = renderMarkdown(text);
     const escapedContent = text.replace(/"/g,'&quot;');
-    const pdfBtn = (activeMode === 'analyze')
+    const downloadBtns = (activeMode === 'agent')
       ? `<div class="ai-download-btns">
            <button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${escapedContent}">
              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-             Download PDF
+             PDF
            </button>
            <button class="ai-excel-btn" onclick="downloadReportExcel(this)" data-content="${escapedContent}">
              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 8l4 8M12 8l-4 8M16 8v8"/></svg>
-             Download Excel
+             Excel
            </button>
          </div>`
       : '';
@@ -484,13 +628,15 @@ function appendMsg(role, text, rawHtml=false){
       ${getModeConfig(activeMode).label}
     </div>
     <div class="bubble bubble-asst">${rendered}</div>
-    ${pdfBtn}`;
+    ${downloadBtns}`;
   } else {
     const userContent = rawHtml ? text : text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     div.innerHTML = `<div class="bubble bubble-user">${userContent}</div>`;
   }
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
+  // Initialize any charts in the newly appended message
+  if (role === 'assistant') setTimeout(() => initCharts(div), 50);
 }
 
 async function downloadReportPDF(btn){
@@ -606,21 +752,29 @@ async function sendAI(prefill){
   const typingDiv = document.createElement('div');
   typingDiv.className = 'msg-asst';
   typingDiv.id        = typingId;
-  const isAgent = activeMode === 'agent';
   const hasFile = !!attachedFile;
-  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${hasFile ? '📄 Reading file…' : isAgent ? '⚡ Agent is working…' : 'Olympus AI is thinking…'}</div>`;
+  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${hasFile ? '📄 Reading file…' : 'Olympus AI is thinking…'}</div>`;
   msgs.appendChild(typingDiv);
   msgs.scrollTop = msgs.scrollHeight;
+
+  // Track user message in structured history
+  const userMsg = msg || (hasFile ? 'Analyze this file and summarize the key insights.' : '');
+  messageHistories[activeMode].push({ role: 'user', content: userMsg });
+
+  // Cap history to last 20 messages (10 turns) to avoid token overflow
+  const hist = messageHistories[activeMode];
+  if (hist.length > 20) messageHistories[activeMode] = hist.slice(hist.length - 20);
 
   try {
     let resp;
     if (hasFile) {
       const formData = new FormData();
       formData.append('file', attachedFile);
-      formData.append('message', msg || 'Analyze this file and summarize the key insights.');
+      formData.append('message', userMsg);
       formData.append('mode', activeMode);
       formData.append('page', getCurrentPage());
       formData.append('filters', JSON.stringify(getPageFilters()));
+      formData.append('history', JSON.stringify(messageHistories[activeMode].slice(0, -1)));
       clearFile();
       resp = await fetch('/ai-file-chat/', {
         method: 'POST',
@@ -628,16 +782,20 @@ async function sendAI(prefill){
         body: formData,
       });
     } else {
-      const endpoint = isAgent ? '/ai-agent/' : '/ai-chat/';
+      // Chat mode → /ai-chat/ (contextual Q&A), Agent mode → /ai-agent/ (actions, reports, queries)
+      const endpoint = activeMode === 'agent' ? '/ai-agent/' : '/ai-chat/';
       resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
-        body: JSON.stringify({ message: msg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters() })
+        body: JSON.stringify({ message: userMsg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters(), history: messageHistories[activeMode].slice(0, -1) })
       });
     }
     const data = await resp.json();
     document.getElementById(typingId)?.remove();
-    appendMsg('assistant', data.reply || 'No response received.');
+    const reply = data.reply || 'No response received.';
+    appendMsg('assistant', reply);
+    // Track assistant reply in structured history
+    messageHistories[activeMode].push({ role: 'assistant', content: reply });
   } catch(err) {
     document.getElementById(typingId)?.remove();
     appendMsg('assistant', 'Connection error — please try again.');
