@@ -5524,7 +5524,8 @@ def _prepare_occupancy_drill_query(request):
 
 	dedup_columns = list(alias_to_source.values())
 	property_number_col = (
-			_find_exact_column(columns, 'property_number')
+			_find_exact_column(columns, 'property_code')
+			or _find_exact_column(columns, 'property_number')
 			or _find_column_by_keywords(columns, ['property', 'number'])
 	)
 	property_name_col = (
@@ -7917,7 +7918,8 @@ def _prepare_exposure_drill_query(request):
 		select_parts.append(f"{_quote_ident(col)} AS {_quote_ident(alias)}")
 
 	property_number_col = (
-		_find_exact_column(columns, 'property_number')
+		_find_exact_column(columns, 'property_code')
+		or _find_exact_column(columns, 'property_number')
 		or _find_column_by_keywords(columns, ['property', 'number'])
 	)
 	property_name_col = (

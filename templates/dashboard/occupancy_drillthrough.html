@@ -107,7 +107,7 @@
       </button>
     </div>
   </div>
-  <strong>{{ metrics.units_available|default:'--' }}</strong>
+  <strong>{{ metrics.units_available|default_if_none:'--' }}</strong>
   {% if metrics.yoy.units_available %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.units_available.up %}yoy-down{% else %}yoy-up{% endif %}">
@@ -161,7 +161,7 @@
       </button>
     </div>
   </div>
-  <strong>{{ metrics.vacant_ready_30_days|default:'--' }}</strong>
+  <strong>{{ metrics.vacant_ready_30_days|default_if_none:'--' }}</strong>
   {% if metrics.yoy.vacant_ready_30_days %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.vacant_ready_30_days.up %}yoy-down{% else %}yoy-up{% endif %}">
