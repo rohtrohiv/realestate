@@ -6104,6 +6104,34 @@ def occupancy_drillthrough(request):
 	return render(request, 'dashboard/occupancy_drillthrough.html', context)
 
 
+def _build_moveout_property_count_reason(community, regional_manager, regional_vp, start_date, end_date, rls_active, allowed_numbers):
+	parts = ['Communities with move-out records in the view']
+	if start_date and end_date:
+		parts.append(f'move-out dates between {start_date} and {end_date}')
+	elif start_date:
+		parts.append(f'move-out dates on or after {start_date}')
+	elif end_date:
+		parts.append(f'move-out dates on or before {end_date}')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	if regional_manager:
+		rm_vals = regional_manager if isinstance(regional_manager, list) else [regional_manager]
+		rm_vals = [v for v in rm_vals if v]
+		if rm_vals:
+			parts.append(f'regional manager in ({", ".join(rm_vals)})')
+	if regional_vp:
+		vp_vals = regional_vp if isinstance(regional_vp, list) else [regional_vp]
+		vp_vals = [v for v in vp_vals if v]
+		if vp_vals:
+			parts.append(f'regional VP in ({", ".join(vp_vals)})')
+	if rls_active and allowed_numbers:
+		parts.append(f'scoped to {len(allowed_numbers)} RLS-allowed propert{"y" if len(allowed_numbers)==1 else "ies"}')
+	return ', '.join(parts) + '. Property codes sourced from vw_property_source_of_truth via community name match.'
+
+
 @login_required
 def move_out_reasons_drillthrough(request):
 	"""Move-Out Reasons drill-through page.
@@ -6167,9 +6195,9 @@ def move_out_reasons_drillthrough(request):
 		pass
 
 	# Read filters from request
-	community = request.GET.get('community', '')
-	regional_vp = request.GET.get('regional_vp', '')
-	regional_manager = request.GET.get('regional_manager', '')
+	community = [v.strip() for v in request.GET.getlist('community') if v.strip()]
+	regional_vp = [v.strip() for v in request.GET.getlist('regional_vp') if v.strip()]
+	regional_manager = [v.strip() for v in request.GET.getlist('regional_manager') if v.strip()]
 	start_date = request.GET.get('start_date', '')
 	end_date = request.GET.get('end_date', '')
 
@@ -6185,14 +6213,26 @@ def move_out_reasons_drillthrough(request):
 	filter_clauses = []
 	params: List[str] = []
 	if community:
-		filter_clauses.append('community_name = %s')
-		params.append(community)
+		# Each display name may have a property code prefix (e.g. "180-Carrington Oaks") that
+		# the DB column may not have. Build a set of both the display value and the stripped name.
+		import re as _re
+		_comm_vals = []
+		for _cv in community:
+			_comm_vals.append(_cv)
+			_stripped = _re.sub(r'^\d+-', '', _cv).strip()
+			if _stripped and _stripped != _cv:
+				_comm_vals.append(_stripped)
+		_comm_ph = ','.join(['%s'] * len(_comm_vals))
+		filter_clauses.append(f'LOWER(TRIM(community_name)) IN ({_comm_ph})')
+		params.extend([v.lower() for v in _comm_vals])
 	if regional_vp:
-		filter_clauses.append('"Regional VP  | Sr. VP" = %s')
-		params.append(regional_vp)
+		_vp_ph = ','.join(['%s'] * len(regional_vp))
+		filter_clauses.append(f'"Regional VP  | Sr. VP" IN ({_vp_ph})')
+		params.extend(regional_vp)
 	if regional_manager:
-		filter_clauses.append('regional_area_manager = %s')
-		params.append(regional_manager)
+		_rm_ph = ','.join(['%s'] * len(regional_manager))
+		filter_clauses.append(f'regional_area_manager IN ({_rm_ph})')
+		params.extend(regional_manager)
 	# Use Move-Out Date as the date filter column
 	if start_date:
 		filter_clauses.append('"Move-Out Date" >= %s')
@@ -6213,13 +6253,30 @@ def move_out_reasons_drillthrough(request):
 	with connection.cursor() as cursor:
 		# distinct options for filters
 		try:
-			community_sql = 'SELECT DISTINCT community_name FROM "web_ai"."move_out_reasons_drill_through" WHERE community_name IS NOT NULL'
+			_raw_comm_sql = 'SELECT DISTINCT community_name FROM "web_ai"."move_out_reasons_drill_through" WHERE community_name IS NOT NULL'
+			_raw_comm_params = rls_filter_params if rls_combined_clause else []
 			if rls_combined_clause:
-				community_sql += f" AND {rls_combined_clause}"
-			community_sql += ' ORDER BY community_name'
-			cursor.execute(community_sql, rls_filter_params if rls_combined_clause else [])
-			communities = [row[0] for row in cursor.fetchall()]
-		except Exception:
+				_raw_comm_sql += f' AND {rls_combined_clause}'
+			_comm_sql = f"""
+				SELECT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND raw.name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || raw.name
+						ELSE raw.name
+					END AS display_name
+				FROM ({_raw_comm_sql}) raw(name)
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(raw.name))
+				ORDER BY display_name
+			"""
+			cursor.execute(_comm_sql, _raw_comm_params)
+			communities = [row[0] for row in cursor.fetchall() if row[0]]
+		except Exception as _ce:
+			print('Move-out community list failed:', _ce)
 			communities = []
 		try:
 			vp_sql = 'SELECT DISTINCT "Regional VP  | Sr. VP" FROM "web_ai"."move_out_reasons_drill_through" WHERE "Regional VP  | Sr. VP" IS NOT NULL'
@@ -6239,6 +6296,30 @@ def move_out_reasons_drillthrough(request):
 			regional_managers = [row[0] for row in cursor.fetchall()]
 		except Exception:
 			regional_managers = []
+		# Filtered property list for modal — uses ALL active filters so it matches the data shown
+		try:
+			_filt_raw_sql = f'SELECT DISTINCT community_name FROM "web_ai"."move_out_reasons_drill_through"{where_sql}'
+			_filt_list_sql = f"""
+				SELECT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND raw.name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || raw.name
+						ELSE raw.name
+					END AS display_name
+				FROM ({_filt_raw_sql}) raw(name)
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(raw.name))
+				ORDER BY display_name
+			"""
+			cursor.execute(_filt_list_sql, list(params))
+			filtered_property_list = [row[0] for row in cursor.fetchall() if row[0]]
+		except Exception as _fpe:
+			print('Move-out filtered property list failed:', _fpe)
+			filtered_property_list = communities
 
 		# Count for pagination
 		try:
@@ -6543,11 +6624,11 @@ def move_out_reasons_drillthrough(request):
 		_mo_period = f"Through {end_date}"
 	_mo_active_filters = []
 	if community:
-		_mo_active_filters.append({'key': 'community', 'values': [community]})
+		_mo_active_filters.append({'key': 'community', 'values': community})
 	if regional_vp:
-		_mo_active_filters.append({'key': 'regional_vp', 'values': [regional_vp]})
+		_mo_active_filters.append({'key': 'regional_vp', 'values': regional_vp})
 	if regional_manager:
-		_mo_active_filters.append({'key': 'regional_manager', 'values': [regional_manager]})
+		_mo_active_filters.append({'key': 'regional_manager', 'values': regional_manager})
 	mo_service_card_json = json.dumps({
 		'datasource': 'web_ai.move_out_reasons_drill_through',
 		'all_columns': _mo_mv_columns,
@@ -6580,12 +6661,12 @@ def move_out_reasons_drillthrough(request):
 			'end_date': end_date,
 		},
 		'filter_blocks': [
-			{'key': 'community', 'label': 'Community', 'options': communities, 'selected': community},
-			{'key': 'regional_manager', 'label': 'Regional Manager', 'options': regional_managers, 'selected': regional_manager},
-			{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'options': regional_vps, 'selected': regional_vp},
+			{'key': 'community', 'label': 'Community', 'options': communities, 'selected': community, 'multi': True},
+			{'key': 'regional_manager', 'label': 'Regional Manager', 'options': regional_managers, 'selected': regional_manager, 'multi': True},
+			{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'options': regional_vps, 'selected': regional_vp, 'multi': True},
 		],
 		'filter_options': {'community': communities, 'regional_vp': regional_vps, 'regional_manager': regional_managers},
-		'property_list': communities,
+		'property_list': filtered_property_list,
 		'export_url': export_url,
 		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
 		'drill_reset_url': base_drill_url,
@@ -6595,6 +6676,15 @@ def move_out_reasons_drillthrough(request):
 		'no_property_access': no_property_access,
 		'state_breakdown_json': json.dumps(metrics.get('state_breakdown', {})),
 		'category_state_breakdown_json': json.dumps(metrics.get('category_state_breakdown', {})),
+		'property_list_sc_source': 'web_ai.move_out_reasons_drill_through  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_logic': (
+			'DISTINCT community_name from the move-out reasons view with RLS filters applied, '
+			'then LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on '
+			'normalised community name to prepend the property code.'
+		),
+		'property_list_sc_count_reason': _build_moveout_property_count_reason(
+			community, regional_manager, regional_vp, start_date, end_date, rls_active, allowed_numbers
+		),
 	}
 
 	context = _apply_sso_context(context, request)
@@ -7799,6 +7889,34 @@ def _prepare_exposure_drill_query(request):
 	}
 
 
+def _build_exposure_property_count_reason(active_filters, rls_active, allowed_numbers, allowed_names):
+	"""Build a human-readable explanation of why the property modal shows its count."""
+	parts = ['Communities with at least one unit in the occupancy view']
+	community = active_filters.get('community') or active_filters.get('community_name')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	investor = active_filters.get('investor')
+	if investor:
+		vals = investor if isinstance(investor, list) else [investor]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'investor = {", ".join(vals)}')
+	rm = active_filters.get('regional_manager')
+	if rm:
+		vals = rm if isinstance(rm, list) else [rm]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'regional manager = {", ".join(vals)}')
+	if rls_active:
+		n = len(allowed_numbers or []) + len(allowed_names or [])
+		if n:
+			parts.append(f'scoped to {n} RLS-allowed propert{"y" if n==1 else "ies"}')
+	return '. '.join(parts) + '.'
+
+
 def _build_exposure_drill_context(request):
 	"""Build complete context for exposure drill-through view."""
 	query_info = _prepare_exposure_drill_query(request)
@@ -8093,6 +8211,9 @@ def _build_exposure_drill_context(request):
 		'exposure_trend_json': exposure_trend_json,
 		'ntv_pipeline_json': ntv_pipeline_json,
 		'concession_json': concession_json,
+		'property_list_sc_source': 'web_ai.total_unit_occupancy_drill_through',
+		'property_list_sc_logic': 'DISTINCT community_name from the unit occupancy view, filtered by the same active filters applied to the page (RLS, investor, regional manager, community). Each row in this view represents one unit; distinct community names are extracted to build the property list.',
+		'property_list_sc_count_reason': _build_exposure_property_count_reason(active_filters, rls_active, allowed_numbers_info, allowed_names_info),
 	}
 
 
@@ -8221,7 +8342,6 @@ DELINQUENCY_DRILL_PAGE_SIZE = 200
 
 DELINQUENCY_FILTER_FIELDS = [
 	{'key': 'community', 'label': 'Community', 'keywords': ['community'], 'multi': True},
-	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name'], 'multi': True, 'exact_match': True},
 	{'key': 'regional_manager', 'label': 'Regional Manager', 'keywords': ['regional', 'manager'], 'multi': True},
 	{'key': 'regional_vp', 'label': 'Regional VP | Sr. VP', 'keywords': ['regional', 'vp'], 'multi': True},
 	{'key': 'investor', 'label': 'Investor', 'keywords': ['equity', 'partner'], 'multi': True},
@@ -9543,17 +9663,35 @@ def _build_delinquency_drill_context(request):
 			if not _pn_col:
 				return []
 			_pn_ident = _quote_ident(_pn_col)
-			_pl_sql = (
+			# Step 1: get distinct raw names from the delinquency view with active filters
+			_raw_sql = (
 				f"SELECT DISTINCT {_pn_ident} FROM {DELINQUENCY_DRILL_VIEW}"
 				f" WHERE {_pn_ident} IS NOT NULL AND TRIM({_pn_ident}::text) <> ''"
 			)
 			if filter_clauses:
-				_pl_sql += ' AND ' + ' AND '.join(filter_clauses)
-			_pl_sql += f" ORDER BY {_pn_ident}"
+				_raw_sql += ' AND ' + ' AND '.join(filter_clauses)
+			# Step 2: join to vw_property_source_of_truth to prepend property code
+			_pl_sql = f"""
+				SELECT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND raw.name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || raw.name
+						ELSE raw.name
+					END AS display_name
+				FROM ({_raw_sql}) raw(name)
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(raw.name))
+				ORDER BY display_name
+			"""
 			with connection.cursor() as cur:
 				cur.execute(_pl_sql, filter_params)
-				return [r[0] for r in cur.fetchall()]
-		except Exception:
+				return [r[0] for r in cur.fetchall() if r[0]]
+		except Exception as _ple:
+			print('Delinquency property list failed:', _ple)
 			return []
 
 	def _task_snapshot_dates():
@@ -10094,7 +10232,38 @@ def _build_delinquency_drill_context(request):
 		'snapshot_dates_json': _snapshot_dates_json,
 		'selected_snapshot_date': active_filters.get('snapshot_date', ''),
 		'property_summary_json': _property_summary_json,
+		'property_list_sc_source': 'web_ai.delinquency_drill_through  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_logic': (
+			'DISTINCT community_name from the delinquency view with active filters applied, '
+			'then LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on '
+			'normalised community name to prepend the property code.'
+		),
+		'property_list_sc_count_reason': _build_del_property_count_reason(
+			active_filters, rls_active, allowed_names_info
+		),
 	}
+
+
+def _build_del_property_count_reason(active_filters, rls_active, allowed_names):
+	parts = ['Communities with delinquency records matching the active snapshot date and filters']
+	snap = active_filters.get('snapshot_date', '')
+	if snap:
+		parts.append(f'snapshot date = {snap}')
+	community = active_filters.get('community') or active_filters.get('property_name')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	rm = active_filters.get('regional_manager')
+	if rm:
+		vals = rm if isinstance(rm, list) else [rm]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'regional manager = {", ".join(vals)}')
+	if rls_active and allowed_names:
+		parts.append(f'scoped to {len(allowed_names)} RLS-allowed propert{"y" if len(allowed_names)==1 else "ies"}')
+	return ', '.join(parts) + '.'
 
 
 @login_required
@@ -10897,6 +11066,33 @@ def _prepare_service_request_drill_query(request):
 	}
 
 
+def _build_sr_property_count_reason(active_filters, rls_active, allowed_names, allowed_numbers):
+	parts = ['Communities with units in the occupancy view']
+	community = active_filters.get('community_name') or active_filters.get('property_name')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	rm = active_filters.get('regional_manager')
+	if rm:
+		vals = rm if isinstance(rm, list) else [rm]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'regional manager = {", ".join(vals)}')
+	investor = active_filters.get('investor')
+	if investor:
+		vals = investor if isinstance(investor, list) else [investor]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'investor = {", ".join(vals)}')
+	if rls_active:
+		n = len(allowed_names or []) or len(allowed_numbers or [])
+		if n:
+			parts.append(f'scoped to {n} RLS-allowed propert{"y" if n==1 else "ies"}')
+	return ', '.join(parts) + '.'
+
+
 def _build_service_request_drill_context(request):
 	"""Build complete context for service request drill-through view."""
 	query_info = _prepare_service_request_drill_query(request)
@@ -11055,56 +11251,72 @@ def _build_service_request_drill_context(request):
 	elif sr_start_display:
 		sr_period_display = sr_start_display
 
-	# --- Subtitle: portfolio property count and total units from total_unit_occupancy_drill_through ---
-	# Use the same data source as the Property Dashboard so counts match (73 properties, 17,670 units).
+	# --- Property list (modal) from SR view with all active filters applied ---
 	sr_num_properties = 0
 	sr_unit_count = 0
 	sr_property_list = []
+	sr_property_unit_map = {}
 	try:
-		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
-		_plist_sql = (
-			"SELECT DISTINCT community_name FROM " + _occ_view
-			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
-		)
-		_plist_params = []
-		if rls_active:
-			if allowed_names_info:
-				_plist_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-				_plist_params.extend(allowed_names_info)
-			elif not allowed_names_info:
-				_plist_sql += ' AND 1=0'
-		_plist_sql += ' ORDER BY community_name'
-		with connection.cursor() as cur:
-			cur.execute(_plist_sql, _plist_params)
-			sr_property_list = [r[0] for r in cur.fetchall()]
+		_comm_col = _find_column_by_keywords(columns, ['community'])
+		if _comm_col:
+			_comm_ident = _quote_ident(_comm_col)
+			_prop_where = (' WHERE ' + ' AND '.join(filter_clauses)) if filter_clauses else ''
+			_filt_raw_sql = f'SELECT DISTINCT {_comm_ident} FROM {SERVICE_REQUEST_DRILL_VIEW}{_prop_where}'
+			_prop_list_sql = f"""
+				SELECT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND raw.name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || raw.name
+						ELSE raw.name
+					END AS display_name
+				FROM ({_filt_raw_sql}) raw(name)
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(raw.name))
+				WHERE raw.name IS NOT NULL AND TRIM(raw.name::text) <> ''
+				ORDER BY display_name
+			"""
+			with connection.cursor() as cur:
+				cur.execute(_prop_list_sql, list(filter_params))
+				sr_property_list = [r[0] for r in cur.fetchall() if r[0]]
 		sr_num_properties = len(sr_property_list)
-		# Unit count = total rows in the same view (each row = 1 unit)
-		_ucount_sql = (
-			"SELECT COUNT(*) FROM " + _occ_view
-			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
-		)
-		if rls_active and allowed_names_info:
-			_ucount_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-		elif rls_active and not allowed_names_info:
-			_ucount_sql += ' AND 1=0'
-		with connection.cursor() as cur:
-			cur.execute(_ucount_sql, _plist_params)
-			sr_unit_count = cur.fetchone()[0] or 0
-		# Per-property unit count map for dynamic header updates
-		_uprop_sql = (
-			"SELECT community_name, COUNT(*) FROM " + _occ_view
-			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
-		)
-		if rls_active and allowed_names_info:
-			_uprop_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-		elif rls_active and not allowed_names_info:
-			_uprop_sql += ' AND 1=0'
-		_uprop_sql += ' GROUP BY community_name'
-		with connection.cursor() as cur:
-			cur.execute(_uprop_sql, _plist_params)
-			sr_property_unit_map = {r[0]: int(r[1] or 0) for r in cur.fetchall() if r[0]}
 	except Exception as _pe:
-		print('SR portfolio stats failed:', _pe)
+		print('SR property list failed:', _pe)
+
+	# --- Unit count + per-property map from occupancy view (each row = 1 unit) ---
+	# Scope to communities present in the filtered SR property list.
+	try:
+		import re as _re_sr
+		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
+		_occ_params = []
+		_occ_where = "WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
+		if sr_property_list:
+			# Strip property-code prefix (e.g. "119-Olympus Waterford" → "Olympus Waterford")
+			_raw_names = list({_re_sr.sub(r'^\d+-', '', n).strip() for n in sr_property_list if n})
+			_placeholders = ','.join(['%s'] * len(_raw_names))
+			_occ_where += f' AND TRIM(community_name::text) IN ({_placeholders})'
+			_occ_params.extend(_raw_names)
+		elif rls_active:
+			if allowed_names_info:
+				_placeholders = ','.join(['%s'] * len(allowed_names_info))
+				_occ_where += f' AND TRIM(community_name::text) IN ({_placeholders})'
+				_occ_params.extend(allowed_names_info)
+			else:
+				_occ_where += ' AND 1=0'
+		with connection.cursor() as cur:
+			cur.execute(f'SELECT COUNT(*) FROM {_occ_view} {_occ_where}', _occ_params)
+			sr_unit_count = cur.fetchone()[0] or 0
+		with connection.cursor() as cur:
+			cur.execute(
+				f'SELECT community_name, COUNT(*) FROM {_occ_view} {_occ_where} GROUP BY community_name',
+				_occ_params,
+			)
+			sr_property_unit_map = {r[0]: int(r[1] or 0) for r in cur.fetchall() if r[0]}
+	except Exception as _ue:
+		print('SR unit count failed:', _ue)
 	summary['unit_count'] = sr_unit_count
 
 	# --- YoY comparison: compute prior-year metrics using the same SQL with shifted dates ---
@@ -11458,6 +11670,16 @@ def _build_service_request_drill_context(request):
 		'sr_extended_json': sr_extended_json,
 		'backlog_trend': _sr_backlog_trend,
 		'move_in_alert': _sr_move_in_alert,
+		'property_list_sc_source': 'web_ai.total_unit_occupancy_drill_through',
+		'property_list_sc_logic': (
+			'DISTINCT community_name from the unit occupancy view, restricted by RLS '
+			'(allowed_names list). Each row represents one unit; distinct community names '
+			'are extracted. community_name values already include the property code prefix '
+			'(e.g. "119-Olympus Waterford") as stored in the view.'
+		),
+		'property_list_sc_count_reason': _build_sr_property_count_reason(
+			active_filters, rls_active, allowed_names_info, allowed_numbers_info
+		),
 	}
 
 
@@ -12628,39 +12850,40 @@ def _build_avg_turn_time_drill_context(request):
 			'multi': is_multi,
 		})
 
-	# --- Property list & unit count from dashboard source (total_unit_occupancy_drill_through) ---
-	# This view only has property_name (no property_number), so RLS uses property_name only.
+	# --- Property list from avg turn time view with all active filters applied ---
 	property_list = []
 	total_properties = 0
 	portfolio_unit_count = 0
 	try:
-		_occ_view = 'web_ai.total_unit_occupancy_drill_through'
-		_plist_sql = (
-			"SELECT DISTINCT community_name FROM " + _occ_view
-			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
-		)
-		_plist_params = []
-		if rls_active and allowed_names_info:
-			_plist_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-			_plist_params.extend(allowed_names_info)
-		elif rls_active and not allowed_names_info:
-			_plist_sql += ' AND 1=0'
-		_plist_sql += ' ORDER BY community_name'
-		with connection.cursor() as cur:
-			cur.execute(_plist_sql, _plist_params)
-			property_list = [r[0] for r in cur.fetchall()]
+		_comm_col = _find_column_by_keywords(columns, ['community'])
+		if _comm_col:
+			_comm_ident = _quote_ident(_comm_col)
+			_prop_where = (' WHERE ' + ' AND '.join(filter_clauses)) if filter_clauses else ''
+			_filt_raw_sql = f'SELECT DISTINCT {_comm_ident} FROM {AVG_TURN_TIME_DRILL_VIEW}{_prop_where}'
+			_prop_list_sql = f"""
+				SELECT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND raw.name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || raw.name
+						ELSE raw.name
+					END AS display_name
+				FROM ({_filt_raw_sql}) raw(name)
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(raw.name))
+				WHERE raw.name IS NOT NULL AND TRIM(raw.name::text) <> ''
+				ORDER BY display_name
+			"""
+			with connection.cursor() as cur:
+				cur.execute(_prop_list_sql, list(filter_params))
+				property_list = [r[0] for r in cur.fetchall() if r[0]]
 		total_properties = len(property_list)
-		# Unit count = total rows in the same view (each row = 1 unit)
-		_ucount_sql = (
-			"SELECT COUNT(*) FROM " + _occ_view
-			+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
-		)
-		if rls_active and allowed_names_info:
-			_ucount_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_names_info))})"
-		elif rls_active and not allowed_names_info:
-			_ucount_sql += ' AND 1=0'
+		_ucount_sql = f'SELECT COUNT(*) FROM {AVG_TURN_TIME_DRILL_VIEW}{_prop_where}'
 		with connection.cursor() as cur:
-			cur.execute(_ucount_sql, _plist_params)
+			cur.execute(_ucount_sql, list(filter_params))
 			portfolio_unit_count = cur.fetchone()[0] or 0
 	except Exception as _att_exc:
 		print('Avg turn time property list/unit count failed:', _att_exc)
@@ -12933,7 +13156,37 @@ def _build_avg_turn_time_drill_context(request):
 		'units_in_turn_json': units_in_turn_json,
 		'total_cost_of_turn_json': total_cost_of_turn_json,
 		'att_service_card_json': att_service_card_json,
+		'property_list_sc_source': 'web_ai.total_unit_occupancy_drill_through  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_logic': (
+			'DISTINCT community_name from the occupancy view, LEFT JOIN to vw_property_source_of_truth '
+			'(is_current_flag = \'Y\') on normalised community name to prepend the property code. '
+			'RLS filters applied via allowed community name list.'
+		),
+		'property_list_sc_count_reason': _build_att_property_count_reason(
+			active_filters, rls_active, allowed_names_info
+		),
 	}
+
+
+def _build_att_property_count_reason(active_filters, rls_active, allowed_names):
+	parts = ['Communities with turn records in the avg turn time view']
+	start = active_filters.get('start_date', '')
+	end = active_filters.get('end_date', '')
+	if start and end:
+		parts.append(f'move-out dates between {start} and {end}')
+	elif start:
+		parts.append(f'move-out dates on or after {start}')
+	elif end:
+		parts.append(f'move-out dates on or before {end}')
+	community = active_filters.get('community') or active_filters.get('property_name')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	if rls_active and allowed_names:
+		parts.append(f'scoped to {len(allowed_names)} RLS-allowed propert{"y" if len(allowed_names)==1 else "ies"}')
+	return ', '.join(parts) + '.'
 
 
 @login_required
@@ -13633,6 +13886,27 @@ def _format_trade_out_value(index, value):
 	return text if text else '-'
 
 
+def _build_tradeout_property_count_reason(filters, rls_active, allowed_numbers):
+	parts = ['Communities with trade-out records in the view']
+	start = filters.get('start_date') or filters.get('start_date_display', '')
+	end = filters.get('end_date') or filters.get('end_date_display', '')
+	if start and end:
+		parts.append(f'lease start dates between {start} and {end}')
+	elif start:
+		parts.append(f'lease start dates on or after {start}')
+	elif end:
+		parts.append(f'lease start dates on or before {end}')
+	community = filters.get('community')
+	if community:
+		vals = community if isinstance(community, list) else [community]
+		vals = [v for v in vals if v]
+		if vals:
+			parts.append(f'filtered to {len(vals)} selected communit{"y" if len(vals)==1 else "ies"}')
+	if rls_active and allowed_numbers:
+		parts.append(f'scoped to {len(allowed_numbers)} RLS-allowed propert{"y" if len(allowed_numbers)==1 else "ies"}')
+	return ', '.join(parts) + '. Property codes sourced from vw_property_source_of_truth via community name match.'
+
+
 @login_required
 def trade_out_drillthrough_view(request):
 	"""View for trade-out drill-through page showing renewal vs new lease trade-out analysis."""
@@ -14131,17 +14405,38 @@ def trade_out_drillthrough_view(request):
 		cursor.execute(investor_sql, investor_params)
 		investors = [row[0] for row in cursor.fetchall()]
 
-		# Property list for modal
+		# Property list for modal — cross-reference with vw_property_source_of_truth
+		# to prepend the property code (e.g. "119-Olympus Waterford")
 		property_list = []
 		total_properties = 0
 		try:
-			prop_clauses = ["community_name IS NOT NULL", "TRIM(community_name::text) <> ''"]
-			prop_clauses.extend(where_clauses)
-			prop_sql = "SELECT DISTINCT community_name FROM web_ai.trade_out_drill_through WHERE " + ' AND '.join(prop_clauses) + " ORDER BY community_name"
+			prop_clauses = ["t.community_name IS NOT NULL", "TRIM(t.community_name::text) <> ''"]
+			prop_clauses.extend([c.replace('community_name', 't.community_name')
+				.replace('equity_partner', 't.equity_partner')
+				.replace('regional_area_manager', 't.regional_area_manager')
+				.replace('regional_vp', 't.regional_vp')
+				.replace('"Regional VP  | Sr. VP"', 't."Regional VP  | Sr. VP"')
+				for c in where_clauses])
+			prop_sql = """
+				SELECT DISTINCT
+					CASE
+						WHEN sot.property_code IS NOT NULL
+							AND t.community_name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
+							THEN CAST(sot.property_code AS TEXT) || '-' || t.community_name
+						ELSE t.community_name
+					END AS display_name
+				FROM web_ai.trade_out_drill_through t
+				LEFT JOIN (
+					SELECT property_code, community_name
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
+				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(t.community_name))
+				WHERE """ + ' AND '.join(prop_clauses) + " ORDER BY display_name"
 			cursor.execute(prop_sql, params)
-			property_list = [r[0] for r in cursor.fetchall()]
+			property_list = [r[0] for r in cursor.fetchall() if r[0]]
 			total_properties = len(property_list)
-		except Exception:
+		except Exception as _plist_exc:
+			print('Trade out property list failed:', _plist_exc)
 			property_list = []
 			total_properties = 0
 
@@ -14564,6 +14859,12 @@ def trade_out_drillthrough_view(request):
 		'property_list': property_list,
 		'total_properties': total_properties,
 		'property_snapshot_json': property_snapshot_json,
+		'property_list_sc_source': 'web_ai.trade_out_drill_through  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_logic': 'DISTINCT community_name from the trade-out view, LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on normalised community name to obtain the property code. Active filters (date range, community, investor, regional manager, RLS) are applied before deduplication.',
+		'property_list_sc_count_reason': _build_tradeout_property_count_reason(
+			{'start_date': start_date, 'end_date': end_date, 'community': community_list},
+			rls_active, allowed_numbers,
+		),
 	}
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
@@ -17545,6 +17846,21 @@ def property_snapshots_api(request):
 # OCCUPANCY EOM DRILL-THROUGH
 # ─────────────────────────────────────────────────────────────────────────────────
 
+def _build_eom_property_count_reason(community, regional_vp, regional_manager, investor, rls_active, allowed_numbers):
+	parts = ['Properties with occupancy data in the lease trend analysis model']
+	if community:
+		parts.append(f'community = {community}')
+	if regional_vp:
+		parts.append(f'regional VP = {regional_vp}')
+	if regional_manager:
+		parts.append(f'regional manager = {regional_manager}')
+	if investor:
+		parts.append(f'investor = {investor}')
+	if rls_active and allowed_numbers:
+		parts.append(f'scoped to {len(allowed_numbers)} RLS-allowed propert{"y" if len(allowed_numbers)==1 else "ies"}')
+	return ', '.join(parts) + '.'
+
+
 def occupancy_eom_drillthrough_view(request):
 	"""
 	Occupancy End-of-Month drill-through view.
@@ -17699,12 +18015,34 @@ def occupancy_eom_drillthrough_view(request):
 	communities = base_queryset.values_list('property_name', flat=True).distinct().order_by('property_name')
 	regional_vps = base_queryset.values_list('regional_director', flat=True).distinct().order_by('regional_director')
 	regional_managers = base_queryset.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager')
-	
+
 	# Filter out None/empty values
 	investors = [i for i in investors if i]
 	communities = [c for c in communities if c]
 	regional_vps = [r for r in regional_vps if r]
 	regional_managers = [r for r in regional_managers if r]
+
+	# Build property_list with "NNN-Name" format for modal
+	_prop_pairs = (
+		base_queryset
+		.exclude(property_name__isnull=True).exclude(property_name='')
+		.values('property_number', 'property_name')
+		.distinct()
+		.order_by('property_name')
+	)
+	_eom_property_list = []
+	for _pp in _prop_pairs:
+		_num = _pp.get('property_number')
+		_name = (_pp.get('property_name') or '').strip()
+		if not _name:
+			continue
+		if _num and not _name.startswith(f'{_num}-'):
+			_eom_property_list.append(f'{_num}-{_name}')
+		else:
+			_eom_property_list.append(_name)
+	# Deduplicate preserving order
+	_seen = set()
+	_eom_property_list = [x for x in _eom_property_list if not (x in _seen or _seen.add(x))]
 	
 	context = {
 		'property_rows': property_rows,
@@ -17718,7 +18056,7 @@ def occupancy_eom_drillthrough_view(request):
 		'communities': communities,
 		'regional_vps': regional_vps,
 		'regional_managers': regional_managers,
-		'property_list': communities,
+		'property_list': _eom_property_list,
 		'total_properties': len(property_rows),
 		'total_periods': len(sorted_periods),
 		'dashboard_return_url': reverse('dashboard'),
@@ -17727,6 +18065,15 @@ def occupancy_eom_drillthrough_view(request):
 		'allowed_property_names': allowed_names,
 		'no_property_access': no_property_access,
 		'drillthrough_page_title': 'Occupancy EOM',
+		'property_list_sc_source': 'OlympusLeaseTrendAnalysis (web_ai.olympus_lease_kpis_trend_monthly)',
+		'property_list_sc_logic': (
+			'DISTINCT (property_number, property_name) pairs from the lease trend analysis model, '
+			'filtered by RLS (property_number / property_name). Property code is prepended as '
+			'"NNN-Name" using the property_number field directly from the model.'
+		),
+		'property_list_sc_count_reason': _build_eom_property_count_reason(
+			community, regional_vp, regional_manager, investor, rls_active, allowed_numbers
+		),
 	}
 
 	# ── Developer service card ──
@@ -20348,8 +20695,16 @@ def renewal_tracking_drillthrough(request):
 		_prop_list_params.append(filters['expiry_end'])
 	_prop_list_where_sql = ' AND '.join(_prop_list_where) if _prop_list_where else '1=1'
 	_prop_list_sql = f"""
-	SELECT dip.property_name AS prop_name,
-	       SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number
+	SELECT
+		CASE
+			WHEN dip.property_number IS NOT NULL AND dip.property_name IS NOT NULL
+				AND dip.property_name NOT LIKE CAST(dip.property_number AS TEXT) || '-%%'
+				THEN CAST(dip.property_number AS TEXT) || '-' || dip.property_name
+			WHEN dip.property_name IS NOT NULL
+				THEN dip.property_name
+			ELSE NULL
+		END AS prop_name,
+		dip.property_number AS property_number
 	FROM web_ai.vw_fact_lease fl
 	LEFT JOIN (
 		SELECT property_code AS property_number, community_name AS property_name
@@ -20358,7 +20713,7 @@ def renewal_tracking_drillthrough(request):
 	) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	WHERE fl.occupancy_status IN ('Current resident', 'Former resident')
 	  AND {_prop_list_where_sql}
-	GROUP BY prop_name, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+	GROUP BY prop_name, dip.property_number
 	ORDER BY prop_name
 	"""
 	_prop_list = []
@@ -20366,8 +20721,11 @@ def renewal_tracking_drillthrough(request):
 	with connection.cursor() as _plc:
 		_plc.execute(_prop_list_sql, _prop_list_params)
 		for r in _plc.fetchall():
+			if r[0] is None and r[1] is None:
+				continue
 			_prop_list.append({'name': r[0] or f'Property {r[1]}', 'property_number': r[1], 'units': 0})
-			_prop_num_set.add(r[1])
+			if r[1] is not None:
+				_prop_num_set.add(r[1])
 	# Get actual total_units from latest snapshot
 	if _prop_num_set:
 		_latest_snap = OlympusLeaseTrendAnalysis.objects.order_by('-snapshotdate').values_list('snapshotdate', flat=True).first()
@@ -20385,6 +20743,21 @@ def renewal_tracking_drillthrough(request):
 				_total_units_sum += p['units']
 			total_property_units = _total_units_sum
 	_property_count = len(_prop_list)
+	# Property list for modal — name already includes "NNN-" prefix from SQL
+	_ren_property_list = [p['name'] for p in _prop_list]
+	# Build count reason for developer service card
+	_ren_sc_parts = ['Communities that have Current or Former residents in vw_fact_lease']
+	_exp_s = filters.get('expiry_start', '')
+	_exp_e = filters.get('expiry_end', '')
+	if _exp_s and _exp_e:
+		_ren_sc_parts.append(f'with lease end dates between {_exp_s} and {_exp_e}')
+	elif _exp_s:
+		_ren_sc_parts.append(f'with lease end dates on or after {_exp_s}')
+	elif _exp_e:
+		_ren_sc_parts.append(f'with lease end dates on or before {_exp_e}')
+	if prop_nums:
+		_ren_sc_parts.append(f'scoped to {len(prop_nums)} RLS-allowed propert{"y" if len(prop_nums)==1 else "ies"}')
+	_ren_property_list_sc_count_reason = ', '.join(_ren_sc_parts) + '. Only communities with a matching record in vw_property_source_of_truth (is_current_flag = \'Y\') are included; unmatched leases are excluded.'
 	# Remove property_number from JSON output
 	for p in _prop_list:
 		p.pop('property_number', None)
@@ -20908,7 +21281,11 @@ def renewal_tracking_drillthrough(request):
 		'kpi_yoy': _kpi_yoy,
 		'monthly_breakdowns': monthly_breakdowns,
 		'property_count': _property_count,
+		'property_list': _ren_property_list,
 		'property_list_json': json.dumps(_prop_list),
+		'property_list_sc_source': 'web_ai.vw_fact_lease  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_logic': 'LEFT JOIN on property_number (extracted via SPLIT_PART on site_id_property_unit_number). Filters occupancy_status IN (\'Current resident\', \'Former resident\') and the active expiry date range. Community names and property codes come from vw_property_source_of_truth (is_current_flag = \'Y\'). If community_name already includes the property code prefix (e.g. 119-Name), it is used as-is; otherwise the code is prepended.',
+		'property_list_sc_count_reason': _ren_property_list_sc_count_reason,
 		'prop_detail_json': _prop_detail_json,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'missing_properties_json': _build_renewal_missing_properties_json(prop_nums if prop_nums else []),

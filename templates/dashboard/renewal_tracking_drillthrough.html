@@ -9,13 +9,7 @@
     {{ expiry_start_display }} &ndash; {{ expiry_end_display }} &nbsp;&middot;&nbsp;
   {% endif %}
   {% if property_count > 1 %}
-    <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
-      <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-prop-popup').style.display=document.getElementById('ren-prop-popup').style.display==='block'?'none':'block';">{{ property_count }} Properties</span>
-      <div id="ren-prop-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:280px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
-        <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Properties <span style="color:#6D6A63;font-weight:500;">({{ property_count }})</span></div>
-        <div id="ren-prop-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
-      </div>
-    </span>
+    <span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_count }} Properties</span>
   {% elif property_count == 1 %}
     <span id="ren-single-prop-name">{{ property_display }}</span>
   {% endif %}
@@ -36,32 +30,20 @@
     var el = document.getElementById('ren-single-prop-name');
     if(el) el.textContent = propData[0].name;
   }
-  // Sort by name
-  var byName = propData.slice().sort(function(a,b){ return a.name.localeCompare(b.name); });
+  // Sort by units desc for units popup
   var byUnits = propData.slice().sort(function(a,b){ return b.units - a.units; });
-  // Render properties popup
-  var ph = '';
-  byName.forEach(function(p){
-    ph += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;border-bottom:1px solid #F8FAFC;">';
-    ph += '<span style="color:#1D1B18;">' + p.name + '</span>';
-    ph += '<span style="color:#6D6A63;font-weight:600;">' + p.units + ' units</span></div>';
-  });
-  var propBody = document.getElementById('ren-prop-popup-body');
-  if(propBody) propBody.innerHTML = ph;
   // Render units popup (sorted by units desc)
   var uh = '';
-  byUnits.forEach(function(p,i){
+  byUnits.forEach(function(p){
     uh += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #F8FAFC;">';
     uh += '<span style="color:#1D1B18;">' + p.name + '</span>';
     uh += '<span style="color:#1D1B18;font-weight:700;">' + p.units.toLocaleString() + '</span></div>';
   });
   var unitsBody = document.getElementById('ren-units-popup-body');
   if(unitsBody) unitsBody.innerHTML = uh;
-  // Close popups on click outside
+  // Close units popup on click outside
   document.addEventListener('click', function(e){
-    var pp = document.getElementById('ren-prop-popup');
     var up = document.getElementById('ren-units-popup');
-    if(pp && pp.style.display === 'block' && !pp.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) pp.style.display = 'none';
     if(up && up.style.display === 'block' && !up.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) up.style.display = 'none';
   });
 })();
@@ -886,6 +868,7 @@ switchChartMode('trend');
 {% endblock %}
 
 {% block extra_drillthrough_scripts %}
+{% include "dashboard/partials/_property_list_modal.html" %}
 <script>
 document.addEventListener('DOMContentLoaded', function(){
   /* ── Build column-label → data-col-index map (stable across reorder) ── */
