@@ -5120,6 +5120,39 @@ def _fetch_occupancy_filter_options(
 		unit_condition_filter = f" AND {unit_condition_ident} IS NOT NULL AND TRIM({unit_condition_ident}::text) <> ''"
 
 	for field in OCCUPANCY_FILTER_FIELDS:
+		# For community_name, use olympus_lease_trend_analysis + recap join so all 76 properties
+		# appear in the dropdown (including recap-mapped properties like Coronado on Briarwood)
+		if field['key'] == 'community_name':
+			try:
+				_comm_sql = """
+					SELECT DISTINCT a.community_name
+					FROM web_ai.olympus_lease_trend_analysis a
+					LEFT JOIN analytics.dim_map_recap_finincials_property b
+						ON a.property_code = b.property_mapped_id
+						AND b.property_id != b.property_mapped_id
+					WHERE a.equity_partner NOT ILIKE 'Livcor'
+					  AND a.community_name IS NOT NULL
+					  AND TRIM(a.community_name) <> ''
+					  AND a.snapshot_date = (
+					      SELECT MAX(snapshot_date)
+					      FROM web_ai.olympus_lease_trend_analysis
+					      WHERE equity_partner NOT ILIKE 'Livcor'
+					  )
+				"""
+				_comm_params = []
+				if rls_active and allowed_numbers:
+					_comm_sql += " AND COALESCE(b.property_id, a.property_code) = ANY(%s)"
+					_comm_params.append(list(allowed_numbers))
+				_comm_sql += " ORDER BY a.community_name ASC LIMIT 400"
+				with connection.cursor() as cur:
+					cur.execute(_comm_sql, _comm_params)
+					vals = [row[0] for row in cur.fetchall()]
+			except Exception as exc:
+				print(f"Occupancy drill community filter from lease trend failed:", exc)
+				vals = []
+			options[field['key']] = [str(v).strip() for v in vals if v]
+			continue
+
 		col = _find_column_by_keywords(columns, field['keywords'])
 		if not col:
 			options[field['key']] = []
