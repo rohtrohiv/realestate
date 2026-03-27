@@ -1070,9 +1070,8 @@ def financial_reporting(request):
 	}
 
 	context = _apply_sso_context(context, request)
-	# NOTE: financial_dashboard.html is the canonical template (served at /investor/).
-	# financial_reporting.html is a legacy duplicate — do NOT add features there.
-	response = render(request, 'dashboard/financial_reporting.html', context)
+	# Consolidated: both routes now use financial_dashboard.html
+	response = render(request, 'dashboard/financial_dashboard.html', context)
 	response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
 	response['Pragma'] = 'no-cache'
 	return response
@@ -31085,73 +31084,111 @@ def lease_audit(request):
 	elif rls_active and not allowed_names:
 		return render(request, 'dashboard/lease_audit.html', {'no_access': True})
 
-	base_filter = "WHERE equity_partner NOT ILIKE '%%LivCor%%'" + rls_clause
+	# Build property name map from property_stage
+	prop_name_map = {}
+	try:
+		with connection.cursor() as cur:
+			cur.execute("""
+				SELECT DISTINCT property_id, property_name
+				FROM web_ai.real_estate_owned_managed_property_stage
+				WHERE property_name IS NOT NULL
+			""")
+			for r in cur.fetchall():
+				prop_name_map[str(r[0])] = r[1]
+	except Exception:
+		pass
+
+	def _clean_money(val):
+		"""Convert money string like '$1,234.00' to float."""
+		if val is None:
+			return 0.0
+		s = str(val).replace('$', '').replace(',', '').strip()
+		if s.startswith('(') and s.endswith(')'):
+			s = '-' + s[1:-1]
+		try:
+			return float(s)
+		except Exception:
+			return 0.0
 
 	try:
 		with connection.cursor() as cur:
-			# ── Below Market units (loss-to-lease) ──
-			cur.execute(f'''
-				SELECT community_name, unit, "Resident Name",
-					   "Effective Rent"::numeric AS eff_rent,
-					   "Market Rent"::numeric AS mkt_rent,
-					   ("Market Rent"::numeric - "Effective Rent"::numeric) AS gap,
-					   "Lease End", "Lease Start", "Floor Plan",
-					   "Vacant Status", type
-				FROM total_unit_occupancy_drill_through
-				{base_filter}
-				  AND "Effective Rent"::numeric > 0
-				  AND "Market Rent"::numeric > 0
-				  AND "Effective Rent"::numeric < "Market Rent"::numeric
-				ORDER BY ("Market Rent"::numeric - "Effective Rent"::numeric) DESC
-			''', rls_params)
-			below_market_rows = cur.fetchall()
+			# ── Below Market units from fact_lease (current residents, rent < market) ──
+			rls_fact = ''
+			rls_fact_params = []
+			if rls_active and allowed_names:
+				rls_fact = " AND p.property_name = ANY(%s)"
+				rls_fact_params = [list(allowed_names)]
 
-			# ── Expired Leases (occupied, lease ended, no vacant status) ──
 			cur.execute(f'''
-				SELECT community_name, unit, "Resident Name",
-					   "Effective Rent"::numeric AS eff_rent,
-					   "Market Rent"::numeric AS mkt_rent,
-					   ("Market Rent"::numeric - "Effective Rent"::numeric) AS gap,
-					   "Lease End", "Lease Start", "Floor Plan",
-					   "Vacant Status", type
-				FROM total_unit_occupancy_drill_through
-				{base_filter}
-				  AND "Lease End" < CURRENT_DATE
-				  AND ("Vacant Status" IS NULL OR TRIM("Vacant Status") = '')
-				ORDER BY "Lease End" ASC
-			''', rls_params)
-			expired_rows = cur.fetchall()
+				SELECT p.property_name,
+				       SPLIT_PART(fl.site_id_property_unit_number, '-', 3) || '-' || SPLIT_PART(fl.site_id_property_unit_number, '-', 4) AS unit,
+				       fl.household_name,
+				       fl.lease_rent,
+				       fl.market_plus_addl,
+				       fl.lease_start_date,
+				       fl.lease_end_date,
+				       fl.floor_plan,
+				       fl.occupancy_status,
+				       fl.renewal_start_date,
+				       fl.notice_given_date,
+				       fl.lease_term
+				FROM analytics.fact_lease fl
+				JOIN web_ai.real_estate_owned_managed_property_stage p
+				  ON p.property_id = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+				  AND p.type = 'Owned/Managed'
+				WHERE fl.occupancy_status = 'Current resident'
+				  AND p.equity_partner NOT ILIKE '%%livcor%%'
+				  AND p.equity_partner NOT ILIKE '%%BX%%'
+				  AND p.equity_partner NOT ILIKE '%%blackstone%%'
+				  AND p.disposition_date IS NULL
+				  {rls_fact}
+			''', rls_fact_params)
+			all_rows = cur.fetchall()
 
-			# ── Missing Charges (amenity value null/0 but peers have amenities) ──
-			cur.execute(f'''
-				WITH prop_amenity AS (
-					SELECT community_name, "Floor Plan",
-						   AVG("Amenity Value"::numeric) AS avg_amenity,
-						   COUNT(*) FILTER (WHERE "Amenity Value"::numeric > 0) AS units_with_amenity
-					FROM total_unit_occupancy_drill_through
-					{base_filter}
-					  AND "Amenity Value" IS NOT NULL
-					GROUP BY community_name, "Floor Plan"
-				)
-				SELECT t.community_name, t.unit, t."Resident Name",
-					   t."Effective Rent"::numeric AS eff_rent,
-					   t."Market Rent"::numeric AS mkt_rent,
-					   0 AS gap,
-					   t."Lease End", t."Lease Start", t."Floor Plan",
-					   t."Vacant Status", t.type
-				FROM total_unit_occupancy_drill_through t
-				JOIN prop_amenity pa ON pa.community_name = t.community_name
-					AND pa."Floor Plan" = t."Floor Plan"
-				WHERE t.equity_partner NOT ILIKE '%%LivCor%%'
-				  {'AND t.community_name = ANY(%s)' if rls_params else ''}
-				  AND (t."Amenity Value" IS NULL OR t."Amenity Value"::numeric = 0)
-				  AND pa.units_with_amenity > 0
-				ORDER BY t.community_name, t.unit
-			''', rls_params)
-			missing_charge_rows = cur.fetchall()
+		# Parse and categorize
+		below_market_rows = []
+		expired_rows = []
+		for r in all_rows:
+			prop = r[0] or ''
+			unit = r[1] or ''
+			resident = r[2] or ''
+			rent = _clean_money(r[3])
+			market = _clean_money(r[4])
+			lease_start = r[5]
+			lease_end = r[6]
+			floor_plan = r[7] or ''
+			occ_status = r[8] or ''
+			renewal_start = r[9]
+			notice_date = r[10]
+			lease_term = r[11] or ''
+			gap = market - rent
 
-		# ── KPI calculations ──
-		total_revenue_at_risk = sum(float(r[5]) for r in below_market_rows if r[5])
+			# Below market: rent > 0, market > 0, rent < market
+			if rent > 0 and market > 0 and rent < market:
+				below_market_rows.append((prop, unit, resident, rent, market, gap, lease_end, lease_start, floor_plan, renewal_start, notice_date))
+
+			# Expired lease: lease_end < today, no renewal
+			if lease_end and hasattr(lease_end, 'date'):
+				lease_end_d = lease_end
+			elif lease_end:
+				try:
+					from datetime import datetime as _dt
+					lease_end_d = _dt.strptime(str(lease_end)[:10], '%Y-%m-%d').date()
+				except Exception:
+					lease_end_d = None
+			else:
+				lease_end_d = None
+
+			if lease_end_d and lease_end_d < date.today() and not renewal_start:
+				expired_rows.append((prop, unit, resident, rent, market, gap, lease_end, lease_start, floor_plan, renewal_start, notice_date))
+
+		# Sort
+		below_market_rows.sort(key=lambda x: x[5], reverse=True)
+		expired_rows.sort(key=lambda x: x[6] if x[6] else '')
+		missing_charge_rows = []  # Not available in fact_lease
+
+			# ── KPI calculations ──
+		total_revenue_at_risk = sum(r[5] for r in below_market_rows)
 		units_below_market = len(below_market_rows)
 		expired_count = len(expired_rows)
 		avg_ltl = round(total_revenue_at_risk / units_below_market, 0) if units_below_market else 0
@@ -31159,7 +31196,7 @@ def lease_audit(request):
 		# ── Loss-to-lease histogram ──
 		buckets = {'$0-50': 0, '$50-100': 0, '$100-200': 0, '$200-500': 0, '$500+': 0}
 		for r in below_market_rows:
-			gap = float(r[5]) if r[5] else 0
+			gap = r[5]
 			if gap <= 50:
 				buckets['$0-50'] += 1
 			elif gap <= 100:
@@ -31177,7 +31214,7 @@ def lease_audit(request):
 		prop_ltl = {}
 		for r in below_market_rows:
 			prop = r[0] or 'Unknown'
-			prop_ltl[prop] = prop_ltl.get(prop, 0) + float(r[5] or 0)
+			prop_ltl[prop] = prop_ltl.get(prop, 0) + r[5]
 		sorted_ltl = sorted(prop_ltl.items(), key=lambda x: x[1], reverse=True)[:10]
 		ltl_prop_labels = [x[0] for x in sorted_ltl]
 		ltl_prop_values = [round(x[1], 0) for x in sorted_ltl]
@@ -31191,25 +31228,35 @@ def lease_audit(request):
 		expired_prop_labels = [x[0] for x in sorted_expired]
 		expired_prop_values = [x[1] for x in sorted_expired]
 
-		# ── Build combined unit detail table (sorted by gap desc) ──
+		# ── Build combined unit detail table ──
 		seen_keys = set()
 		detail_rows = []
+
+		def _fmt_date(d):
+			if d and hasattr(d, 'strftime'):
+				return d.strftime('%m/%d/%Y')
+			return str(d or '')
 
 		for r in below_market_rows:
 			key = (r[0], r[1])
 			status = 'Below Market'
-			if r[6] and hasattr(r[6], 'isoformat'):
-				if r[6] < date.today() and (not r[9] or str(r[9]).strip() == ''):
-					status = 'Below Market / MTM'
+			lease_end = r[6]
+			if lease_end and hasattr(lease_end, 'date') if not hasattr(lease_end, 'year') else hasattr(lease_end, 'year'):
+				try:
+					if lease_end < date.today() and not r[9]:
+						status = 'Below Market / MTM'
+				except Exception:
+					pass
 			seen_keys.add(key)
 			detail_rows.append({
 				'property': r[0] or '',
 				'unit': r[1] or '',
 				'resident': r[2] or '',
-				'eff_rent': float(r[3]) if r[3] else 0,
-				'mkt_rent': float(r[4]) if r[4] else 0,
-				'gap': float(r[5]) if r[5] else 0,
-				'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
+				'eff_rent': r[3],
+				'mkt_rent': r[4],
+				'gap': r[5],
+				'lease_end': _fmt_date(r[6]),
+				'floor_plan': r[8] or '',
 				'status': status,
 			})
 
@@ -31221,26 +31268,12 @@ def lease_audit(request):
 					'property': r[0] or '',
 					'unit': r[1] or '',
 					'resident': r[2] or '',
-					'eff_rent': float(r[3]) if r[3] else 0,
-					'mkt_rent': float(r[4]) if r[4] else 0,
-					'gap': float(r[5]) if r[5] else 0,
-					'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
+					'eff_rent': r[3],
+					'mkt_rent': r[4],
+					'gap': r[5],
+					'lease_end': _fmt_date(r[6]),
+					'floor_plan': r[8] or '',
 					'status': 'Expired / MTM',
-				})
-
-		for r in missing_charge_rows:
-			key = (r[0], r[1])
-			if key not in seen_keys:
-				seen_keys.add(key)
-				detail_rows.append({
-					'property': r[0] or '',
-					'unit': r[1] or '',
-					'resident': r[2] or '',
-					'eff_rent': float(r[3]) if r[3] else 0,
-					'mkt_rent': float(r[4]) if r[4] else 0,
-					'gap': 0,
-					'lease_end': r[6].strftime('%m/%d/%Y') if r[6] and hasattr(r[6], 'strftime') else str(r[6] or ''),
-					'status': 'Missing Charges',
 				})
 
 		detail_rows.sort(key=lambda x: x['gap'], reverse=True)
@@ -31251,7 +31284,7 @@ def lease_audit(request):
 			'units_below_market': units_below_market,
 			'expired_count': expired_count,
 			'avg_ltl': avg_ltl,
-			'missing_charge_count': len(missing_charge_rows),
+			'total_current_residents': len(all_rows),
 			'histogram_labels': json.dumps(histogram_labels),
 			'histogram_values': json.dumps(histogram_values),
 			'ltl_prop_labels': json.dumps(ltl_prop_labels),
@@ -31264,7 +31297,7 @@ def lease_audit(request):
 		return render(request, 'dashboard/lease_audit.html', context)
 
 	except Exception:
-		logging.exception('lease_audit view error')
+		import traceback; traceback.print_exc()
 		return render(request, 'dashboard/lease_audit.html', {'no_data': True})
 
 

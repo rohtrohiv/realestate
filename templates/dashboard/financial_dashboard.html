@@ -8,6 +8,11 @@
 <style>
 body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-serif; }
 #root { min-height: calc(100vh - 80px); }
+@media print {
+  button, input[type="text"], .topbar, header { display: none !important; }
+  body { background: #fff !important; font-size: 11px; }
+  div[style*="padding: 24px 32px"] { padding: 12px 16px !important; }
+}
 </style>
 {% endblock %}
 
@@ -21,6 +26,7 @@ body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-s
 <script src="{% static 'prop-types.min.js' %}"></script>
 <script src="{% static 'Recharts.js' %}"></script>
 <script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone@7.26.10/babel.min.js"></script>
 <script>const __FINANCIAL_DATA__ = {{ financial_data_json|safe }};</script>
 <script type="text/babel">
@@ -92,9 +98,10 @@ function App(){
           return(<a key={y} href={url.toString()} style={{fontSize:11,fontWeight:active?700:400,color:active?C.gold:C.txL,textDecoration:"none",letterSpacing:"0.5px",padding:"2px 8px",borderRadius:4,background:active?"rgba(196,155,75,0.12)":"transparent"}}>{y}</a>);
         })}
       </div>
-      <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,fontSize:12}}>
         <span style={{color:view.page==="portfolio"?C.gold:C.blue,cursor:"pointer",fontWeight:view.page==="portfolio"?600:400}} onClick={()=>go("portfolio")}>Portfolio</span>
         {prop&&<><span style={{color:C.txL}}>›</span><span style={{color:C.gold,fontWeight:600}}>{prop.short}</span></>}
+        <button onClick={()=>window.print()} style={{padding:"5px 14px",borderRadius:6,border:"1px solid #E5E3DA",background:"#fff",fontSize:11,fontWeight:600,color:C.navy,cursor:"pointer",display:"flex",alignItems:"center",gap:5,fontFamily:"inherit",marginLeft:8}}>{"\uD83D\uDDA8"} Print / PDF</button>
       </div>
     </div>
     <div style={{padding:"24px 32px 60px"}}>
@@ -451,8 +458,13 @@ function Portfolio({onSelect}){
   const[tblCol,setTblCol]=useState("noi");
   const[insightsOpen,setInsightsOpen]=useState(false);
   const[tblDir,setTblDir]=useState("desc");
+  const[tblQ,setTblQ]=useState("");
   const[mapMetrics,setMapMetrics]=useState(["noi"]);
   const doTblSort=col=>{if(tblCol===col)setTblDir(d=>d==="desc"?"asc":"desc");else{setTblCol(col);setTblDir("desc");}};
+  const[dlOpen,setDlOpen]=useState(false);
+  const _buildRows=()=>{const hdr=["Property","Units","Revenue","OpEx","NOI","Margin","Interest","CapEx","Net Income","Adj NCF","Rev/Unit","NOI/Unit"];const rows=tableSorted.map(pr=>{const k=pr.kpis;return[pr.name,pr.units,k.rev,k.opex,k.noi,k.noi_margin,k.interest,k.capex,k.ni,k.ancf,k.rev_pu,k.noi_pu];});return{hdr,rows};};
+  const doDownloadCSV=()=>{const{hdr,rows}=_buildRows();const csv=hdr.join(",")+"\n"+rows.map(r=>r.map(v=>typeof v==="string"?'"'+v+'"':v).join(",")).join("\n");const b=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="property_comparison.csv";a.click();setDlOpen(false);};
+  const doDownloadXlsx=()=>{const{hdr,rows}=_buildRows();const data=[hdr,...rows];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Property Comparison");XLSX.writeFile(wb,"property_comparison.xlsx");setDlOpen(false);};
 
   const tblCols=[
     {id:"name",label:"Property",get:p=>p.name,type:"str"},
@@ -472,13 +484,15 @@ function Portfolio({onSelect}){
 
   const tableSorted=useMemo(()=>{
     const col=tblCols.find(c=>c.id===tblCol)||tblCols[4];
-    const s=[...props].sort((a,b)=>{
+    let s=[...props];
+    if(tblQ.trim()){const q=tblQ.toLowerCase();s=s.filter(p=>p.name.toLowerCase().includes(q));}
+    s.sort((a,b)=>{
       const av=col.get(a),bv=col.get(b);
       if(col.type==="str")return tblDir==="asc"?String(av).localeCompare(String(bv)):String(bv).localeCompare(String(av));
       return tblDir==="desc"?bv-av:av-bv;
     });
     return s;
-  },[tblCol,tblDir]);
+  },[tblCol,tblDir,tblQ]);
 
   const KPI_OPTS=[
     {id:"noi",label:"NOI",get:k=>k.noi,fmt:f$},
@@ -596,7 +610,23 @@ function Portfolio({onSelect}){
       </div>
     ))}
 
-    <Card title="Property Comparison" sub="Click any column to sort" noPad>
+    <Card title="" noPad>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"22px 24px 14px",flexWrap:"wrap",gap:10}}>
+        <div>
+          <div style={{fontSize:13.5,fontWeight:650,color:C.navy}}>Property Comparison</div>
+          <div style={{fontSize:11,color:C.txL,marginTop:2}}>Click any column to sort &middot; {tableSorted.length} of {props.length} properties</div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <input value={tblQ} onChange={e=>setTblQ(e.target.value)} placeholder="Search properties..." style={{padding:"7px 14px",borderRadius:8,border:"1px solid #E5E3DA",fontSize:13,width:220,outline:"none",background:"#fff",fontFamily:"inherit"}}/>
+          <div style={{position:"relative",display:"inline-block"}}>
+            <button onClick={()=>setDlOpen(!dlOpen)} style={{padding:"7px 16px",borderRadius:8,border:"none",background:C.navy,color:"#fff",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:4}}>Download <span style={{fontSize:10,marginLeft:2}}>{dlOpen?"\u25B2":"\u25BC"}</span></button>
+            {dlOpen&&<div style={{position:"absolute",top:"100%",right:0,marginTop:4,background:"#fff",border:"1px solid #E5E3DA",borderRadius:8,boxShadow:"0 4px 12px rgba(0,0,0,.12)",zIndex:10,minWidth:150,overflow:"hidden"}}>
+              <div onClick={doDownloadXlsx} style={{padding:"9px 14px",fontSize:12,cursor:"pointer",display:"flex",alignItems:"center",gap:8,color:"#1D1B18"}} onMouseEnter={e=>e.currentTarget.style.background="#F5F5F0"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}><span style={{color:"#22915A",fontWeight:700}}>&#9634;</span> Excel (.xlsx)</div>
+              <div onClick={doDownloadCSV} style={{padding:"9px 14px",fontSize:12,cursor:"pointer",display:"flex",alignItems:"center",gap:8,color:"#1D1B18",borderTop:"1px solid #F0F0EB"}} onMouseEnter={e=>e.currentTarget.style.background="#F5F5F0"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}><span style={{color:"#273B56",fontWeight:700}}>&#9776;</span> CSV (.csv)</div>
+            </div>}
+          </div>
+        </div>
+      </div>
       <div style={{overflowX:"auto",padding:"0 0 8px"}}>
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:1100}}>
           <thead><tr>
@@ -637,16 +667,6 @@ function Portfolio({onSelect}){
       </div>
     </Card>
 
-    {/* Map + Top Markets row */}
-    <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:18,alignItems:"start"}}>
-      <Card title="Geographic Distribution" sub={`Active portfolio by state · Hover for detail`}>
-        <div style={{display:"flex",gap:5,marginBottom:12,flexWrap:"wrap"}}>
-          {MAP_METRICS.map(m=>{const sel=mapMetrics.includes(m.id);return(<button key={m.id} onClick={()=>setMapMetrics(prev=>sel?prev.length>1?prev.filter(x=>x!==m.id):prev:[...prev,m.id])} style={{padding:"5px 12px",fontSize:10.5,fontWeight:sel?650:400,background:sel?C.navy:"transparent",color:sel?"#fff":C.txM,border:`1px solid ${sel?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",transition:"all .15s"}}>{m.label}</button>);})}
-        </div>
-        <USMap props={props} onSelect={onSelect} metrics={mapMetrics}/>
-      </Card>
-      <TopMarkets props={props} onSelect={onSelect}/>
-    </div>
   </div>);
 }
 
