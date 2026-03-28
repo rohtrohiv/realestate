@@ -2746,9 +2746,8 @@ function _drillTurnTimeDetail(propName) {
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = propName;
-  window._unitDetailMode = false;
-  window._revenueBreakdownMode = false;
-  window._delinquencyDetailMode = false;
+  _clearDetailModes();
+  window._turnTimeMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
@@ -2828,9 +2827,8 @@ function _drillServiceRequestDetail(propNameOrNames) {
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
-  window._unitDetailMode = false;
-  window._revenueBreakdownMode = false;
-  window._delinquencyDetailMode = false;
+  _clearDetailModes();
+  window._serviceRequestMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
@@ -2953,8 +2951,7 @@ function _drillDelinquencyDetail(propNameOrNames) {
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
-  window._unitDetailMode = false;
-  window._revenueBreakdownMode = false;
+  _clearDetailModes();
   window._delinquencyDetailMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
@@ -3087,8 +3084,7 @@ function _drillExposureDetail(propNameOrNames) {
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
-  window._unitDetailMode = false;
-  window._revenueBreakdownMode = false;
+  _clearDetailModes();
   window._exposureDetailMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
@@ -3210,7 +3206,7 @@ function _drillRevenueDetail(names) {
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
-  window._unitDetailMode = false;  // Not unit detail mode
+  _clearDetailModes();
   window._revenueBreakdownMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
@@ -3653,20 +3649,46 @@ function emailSnapshot() {
 }
 
 // ── Context-aware detail export: revenue breakdown, unit detail, OR trade out leases ──
+function _clearDetailModes() {
+  window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._delinquencyDetailMode = false;
+  window._exposureDetailMode = false;
+  window._serviceRequestMode = false;
+  window._turnTimeMode = false;
+}
+function _isSpecialDetailMode() {
+  return window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode || window._serviceRequestMode || window._turnTimeMode;
+}
 function exportDetailExcel() {
   if (window._revenueBreakdownMode && window._revenueBreakdownData) { _exportRevenueBreakdown(); return; }
   if (window._delinquencyDetailMode && window._delinquencyDetailData) { _exportDelinquencyDetail(); return; }
+  if (_isSpecialDetailMode()) { _exportRenderedDetail(); return; }
   if (window._unitDetailMode) { _exportUnitDetailCsv(); }
   else { exportToLeaseExcel(); }
 }
 function emailDetailEml() {
-  if (window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode) {
-    // For revenue/delinquency/exposure/service request detail, generate email from the rendered HTML
-    _emailRenderedDetail();
-    return;
-  }
+  if (_isSpecialDetailMode()) { _emailRenderedDetail(); return; }
   if (window._unitDetailMode) { _emailUnitDetailEml(); }
   else { emailToLeases(); }
+}
+function _exportRenderedDetail() {
+  // Generic export: capture the detail table HTML and export as xlsx from rendered data
+  var title = document.getElementById('ov-unit-detail-title').textContent || 'Detail';
+  var asOf = (_getAsOfParam() || '').replace(/\//g, '-');
+  var body = document.getElementById('ov-unit-detail-body');
+  if (!body) return;
+  // Find all tables in the body and export first one
+  var tables = body.querySelectorAll('table');
+  if (!tables.length) return;
+  var wb = XLSX.utils.book_new();
+  tables.forEach(function(tbl, i) {
+    var ws = XLSX.utils.table_to_sheet(tbl);
+    var tabName = (i === 0 ? title : title + ' (' + (i+1) + ')').substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, tabName);
+  });
+  var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.xlsx';
+  XLSX.writeFile(wb, fn);
 }
 function _emailRenderedDetail() {
   var title = document.getElementById('ov-unit-detail-title').textContent || 'Detail';
@@ -4118,9 +4140,7 @@ function sortUnitDetail(key) {
 }
 
 function drillTradeOutLeases(propertyName) {
-  window._unitDetailMode = false;
-  window._revenueBreakdownMode = false;
-  window._delinquencyDetailMode = false;
+  _clearDetailModes();
   window._toLeaseIncludeProperty = false;
   window._toLeasePropertyName = propertyName;
   document.getElementById('toLeaseActions').style.display = 'inline';
