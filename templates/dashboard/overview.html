@@ -4275,8 +4275,12 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
-  document.getElementById('ov-unit-detail-title').textContent = propertyName;
+  document.getElementById('ov-unit-detail-title').textContent = propertyName + ' \u2014 Renewal Detail';
   document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  _clearDetailModes();
+  window._unitDetailMode = true;
+  window._toLeasePropertyName = propertyName;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
@@ -4336,6 +4340,17 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
       }
       tbl += '</tbody></table>';
       body.innerHTML += tbl;
+      // Store mapped data for export
+      window._toLeaseData = data.units.map(function(u) {
+        return {
+          property: propertyName, unit: u.unit_number || '', floor_plan: u.floor_plan || '',
+          status: u.status || '', lease_start: u.lease_start_date || '',
+          lease_end: u.scheduled_lease_end || '', move_in: '', move_out: u.moved_out_date || '',
+          eff_rent: u.lease_rent, mkt_rent: u.new_rent, resident: u.resident_name || '', leased: ''
+        };
+      });
+      window._toLeaseSumHtml = '';
+      window._toLeaseIncludeProperty = false;
     })
     .catch(function(err) {
       loading.style.display = 'none';
