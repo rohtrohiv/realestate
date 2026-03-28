@@ -16145,7 +16145,7 @@ def dashboard(request):
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through_v2'
-					' WHERE "Fiscal As Of month Year" = (SELECT MAX("Fiscal As Of month Year") FROM web_ai.delinquency_drill_through_v2)' + _enr_wh,
+					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through_v2 ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
 					_enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
@@ -17063,11 +17063,22 @@ def property_snapshots_api(request):
 			_del_where.append('community_name IN (' + ','.join(['%%s'] * len(comm_list)) + ')')
 			_del_params.extend(comm_list)
 		_del_w = ' WHERE ' + ' AND '.join(_del_where)
+		# Determine fiscal period from as_of param or latest
+		_del_period = None
+		if _snap_as_of:
+			try:
+				_del_dt = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
+				_del_period = f'{_del_dt.month:02d}{_del_dt.year}'
+			except (ValueError, TypeError):
+				pass
+		_del_period_sql = f"'{_del_period}'" if _del_period else (
+			"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+			" ORDER BY SUBSTRING(\"Fiscal As Of month Year\" FROM 3) || SUBSTRING(\"Fiscal As Of month Year\" FROM 1 FOR 2) DESC LIMIT 1)")
 		with connection.cursor() as _cur:
 			_cur.execute(
 				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric), COUNT(DISTINCT unit_number)'
 				f' FROM web_ai.delinquency_drill_through_v2{_del_w}'
-				f' AND "Fiscal As Of month Year" = (SELECT MAX("Fiscal As Of month Year") FROM web_ai.delinquency_drill_through_v2)'
+				f' AND "Fiscal As Of month Year" = {_del_period_sql}'
 				f' GROUP BY community_name ORDER BY community_name',
 				_del_params
 			)
@@ -19261,14 +19272,27 @@ def delinquency_detail_api(request):
 	# Use same source as top-level: delinquency_drill_through
 	# Filter to the same fiscal period the top-level uses
 	with connection.cursor() as cur:
-		# Find the fiscal period that matches the as-of date
-		# The top-level uses MAX("Fiscal As Of month Year") from the view
+		# Find the fiscal period matching the as-of month
+		# fiscal_period format is MMYYYY — match to as_of month/year
+		_target_period = f'{as_of_date.month:02d}{as_of_date.year}'
 		cur.execute("""
-			SELECT MAX("Fiscal As Of month Year")
+			SELECT "Fiscal As Of month Year"
 			FROM web_ai.delinquency_drill_through_v2
-			WHERE community_name = %s
-		""", [prop_name])
-		_fiscal_period = cur.fetchone()[0]
+			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
+			LIMIT 1
+		""", [prop_name, _target_period])
+		_row = cur.fetchone()
+		if not _row:
+			# Fall back to latest available period
+			cur.execute("""
+				SELECT "Fiscal As Of month Year"
+				FROM web_ai.delinquency_drill_through_v2
+				WHERE community_name = %s
+				ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC
+				LIMIT 1
+			""", [prop_name])
+			_row = cur.fetchone()
+		_fiscal_period = _row[0] if _row else None
 		if not _fiscal_period:
 			return JsonResponse({'units': [], 'totals': {}, 'property_name': prop_name, 'as_of': _as_of, 'fiscal_as_of': None})
 
