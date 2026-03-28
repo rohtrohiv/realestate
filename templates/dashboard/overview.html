@@ -301,10 +301,16 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 /* ── Clickable health cards ── */
-.hc-link { text-decoration: none; color: inherit; display: flex; flex-direction: column; border-radius: 14px; transition: transform .15s; }
+.hc-link { text-decoration: none; color: inherit; display: flex; flex-direction: column; border-radius: 14px; transition: transform .15s; position: relative; }
 .hc-link > div { flex: 1; min-height: 0; overflow: hidden; }
 .hc-link:hover { transform: translateY(-2px); }
 .hc-link:hover > div { box-shadow: 0 6px 20px rgba(0,0,0,.12) !important; }
+.hc-link::after { content: ''; position: absolute; top: 8px; right: 8px; width: 14px; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E") no-repeat center; opacity: 0.5; transition: opacity .2s; pointer-events: none; }
+.hc-link:hover::after { opacity: 1; }
+#hcTradeOutCard { position: relative; cursor: pointer; transition: transform .15s; }
+#hcTradeOutCard:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,.12) !important; }
+#hcTradeOutCard::after { content: ''; position: absolute; top: 8px; right: 8px; width: 14px; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E") no-repeat center; opacity: 0.5; transition: opacity .2s; pointer-events: none; }
+#hcTradeOutCard:hover::after { opacity: 1; }
 .hc-sub-truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* ── At-risk badge ── */
 .at-risk-badge { display: inline-block; background: #FEE2E2; color: #DC2626; font-size: 9px; font-weight: 700; padding: 1px 7px; border-radius: 10px; margin-top: 5px; }
@@ -333,9 +339,7 @@
       <div style="flex:1;">
         <div class="page-title-text">Portfolio Overview</div>
         <div style="font-size:12px;color:var(--t2);margin-top:2px;">
-          {{ period_display }}
           {% if property_list|length > 1 %}
-            &nbsp;&middot;&nbsp;
             <span onclick="document.getElementById('ov-prop-units-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:var(--sky);font-weight:600;">
               <span id="ssPropertyCount">{{ property_list|length }}</span> Communit{{ property_list|length|pluralize:"y,ies" }}
             </span>
@@ -518,7 +522,7 @@
       </a>
 
       <!-- Trade Out -->
-      <div class="health-card" id="hcTradeOutCard" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
+      <div class="health-card" id="hcTradeOutCard" onclick="window.location.href='/drillthrough/trade-out/';" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Trade Out</div>
           <button onclick="event.preventDefault();event.stopPropagation();toggleToFilters();" title="Filter trade out data" style="background:none;border:none;cursor:pointer;padding:2px;color:#94A3B8;transition:color .2s;" onmouseover="this.style.color='#273B56'" onmouseout="this.style.color=_toFiltersActive()?'#6D28D9':'#94A3B8'">
@@ -534,9 +538,6 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openTradeOutSnapshot();" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
-          <a href="/drillthrough/trade-out/" class="kpi-prop-btn" onclick="event.stopPropagation();" title="Open Trade Out drill-through page" style="text-decoration:none;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </a>
         </div>
         {% if avg_trade_out is not None %}
         <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:{% if avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if avg_trade_out >= 0 %}+{% endif %}${{ avg_trade_out|floatformat:0 }}</div>
@@ -1207,6 +1208,10 @@ function _asOfQS() {
 function changeAsOf(val) {
   var params = new URLSearchParams(window.location.search);
   if (val) { params.set('as_of', val); } else { params.delete('as_of'); }
+  // Preserve the current ranking tab
+  if (window._perfCurrentKey && window._perfCurrentKey !== 'occupancy') {
+    params.set('rank', window._perfCurrentKey);
+  }
   window.location.href = window.location.pathname + '?' + params.toString();
 }
 
@@ -2030,13 +2035,17 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         }
     }
     if (primaryKey === 'exposure') {
-        var expVacant = data['exposure_vacant'];
-        var expNtv    = data['exposure_ntv'];
-        var expTotal  = data['exposure_total'];
-        if (expVacant !== undefined && expNtv !== undefined) {
-            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + expVacant + ' vacant &middot; ' + expNtv + ' NTV';
-            if (expTotal) extraHtml += ' &middot; ' + expTotal + ' units';
-            extraHtml += '</div>';
+        var expVacant   = data['exposure_vacant'];
+        var expNtv      = data['exposure_ntv'];
+        var expExpiring = data['exposure_expiring'];
+        var expTotal    = data['exposure_total'];
+        if (expVacant !== undefined || expNtv !== undefined) {
+            var parts = [];
+            if (expVacant) parts.push(expVacant + ' vacant');
+            if (expNtv) parts.push(expNtv + ' NTV');
+            if (expExpiring) parts.push(expExpiring + ' expiring');
+            if (expTotal) parts.push(expTotal + ' units');
+            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + parts.join(' &middot; ') + '</div>';
         }
     }
     if (primaryKey === 'renewal_conversion') {
@@ -2122,6 +2131,14 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    // Restore ranking tab from URL param
+    var _rankParam = new URLSearchParams(window.location.search).get('rank');
+    if (_rankParam && PERF_CFG[_rankParam]) {
+        _perfCurrentKey = _rankParam;
+        document.querySelectorAll('.rank-pill').forEach(function(p) {
+            p.classList.toggle('active', p.getAttribute('data-perf') === _rankParam);
+        });
+    }
     if (_snapshotData && !_perfRendered) {
         _perfRendered = true;
         renderPerformers(_perfCurrentKey || 'occupancy');
@@ -2133,7 +2150,9 @@ document.addEventListener('DOMContentLoaded', function() {
 <style>
 #ov-property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
 #ov-property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
-#ov-property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px; }
+#ov-property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px;cursor:move; }
+.draggable-modal { transition: none !important; }
+.draggable-modal.dragging { opacity: 0.95; box-shadow: 0 30px 80px rgba(0,0,0,0.35) !important; }
 #ov-property-snapshot-modal .snap-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
 #ov-property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
 #ov-property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
@@ -2212,6 +2231,7 @@ document.addEventListener('DOMContentLoaded', function() {
           Email
         </button>
       </div>
+      <div id="toSnapReconNote" style="display:none;font-size:11px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;margin-bottom:8px;line-height:1.5;"></div>
     <table id="ov-snapshot-table">
       <thead><tr>
         <th style="width:40px;">#</th>
@@ -2328,11 +2348,19 @@ function renderOvSnapshotTable(rows) {
     var eName = r.name.replace(/'/g, "\\'");
     var eNameAttr = r.name.replace(/"/g,'&quot;');
     var isRevenue = _ovSnapCurrentKey === 'revenue';
-    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue;
+    var isExposure = _ovSnapCurrentKey === 'exposure';
+    var isDelinquency = _ovSnapCurrentKey === 'delinquency';
+    var isServiceReq = _ovSnapCurrentKey === 'service_requests';
+    var isTurnTime = _ovSnapCurrentKey === 'avg_turn_time';
+    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue || isExposure || isDelinquency || isServiceReq || isTurnTime;
     var drillFn = '';
     if (hasExpirations) drillFn = 'drillRenewalUnits(\'' + eName + '\',' + (r.expirations||0) + ')';
     else if (isTradeOut) drillFn = 'drillTradeOutLeases(\'' + eName + '\')';
     else if (isRevenue) drillFn = '_drillRevenueDetail([\'' + eName + '\'])';
+    else if (isExposure) drillFn = '_drillExposureDetail(\'' + eName + '\')';
+    else if (isDelinquency) drillFn = '_drillDelinquencyDetail(\'' + eName + '\')';
+    else if (isServiceReq) drillFn = '_drillServiceRequestDetail(\'' + eName + '\')';
+    else if (_ovSnapCurrentKey === 'avg_turn_time') drillFn = '_drillTurnTimeDetail(\'' + eName + '\')';
     else if (hasUnitDrill) drillFn = 'drillUnitDetail(\'' + eName + '\')';
     var showArrow = hasExpirations || isTradeOut || hasUnitDrill;
     var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
@@ -2363,7 +2391,7 @@ function renderOvSnapshotTable(rows) {
   html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
   html += '<td></td>';
   var footerVal = isPercent ? (sumVal / sorted.length).toFixed(2) : sumVal.toLocaleString(undefined, {maximumFractionDigits: 0});
-  var footerLabel = isPercent ? 'Average' : 'Total';
+  var footerLabel = 'Total';
 
   if (hasExpirations) {
     var totalConv = sumExp > 0 ? (sumRenewed / sumExp * 100).toFixed(2) : '0.00';
@@ -2379,8 +2407,12 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
   } else {
-    html += '<td>' + footerLabel + ' (' + sorted.length + ')</td>';
-    html += '<td style="text-align:right;">' + prefix + footerVal + unit + '</td>';
+    html += '<td>Total (' + sorted.length + ')</td>';
+    if (isPercent) {
+      html += '<td style="text-align:right;">' + prefix + (sumVal / sorted.length).toFixed(2) + unit + '</td>';
+    } else {
+      html += '<td style="text-align:right;">' + prefix + sumVal.toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
+    }
   }
   html += '</tr>';
 
@@ -2543,6 +2575,29 @@ function openTradeOutSnapshot() {
         _snapshotData.trade_out = {label: 'Trade Out Analysis', unit: '', prefix: '$', rows: data.rows};
         renderOvSnapshotTable(data.rows);
       }
+      // Show reconciliation note if community counts differ
+      var recon = data.reconciliation;
+      var reconEl = document.getElementById('toSnapReconNote');
+      if (reconEl && recon && recon.kpi_count && recon.to_count !== recon.kpi_count) {
+        var diff = recon.kpi_count - recon.to_count;
+        var note = '<span style="color:#6D6A63;">Showing ' + recon.to_count + ' of ' + recon.kpi_count + ' portfolio communities';
+        if (diff > 0) note += ' (' + diff + ' fewer due to ';
+        else note += ' (' + Math.abs(diff) + ' more due to ';
+        if (recon.combined && recon.combined.length > 0) {
+          note += recon.combined.length + ' combined communit' + (recon.combined.length === 1 ? 'y' : 'ies') + ': ';
+          note += recon.combined.map(function(c) { return c.trade_out_name + ' = ' + c.kpi_names.join(' + '); }).join('; ');
+          if (recon.diff_explained) note += ' \u2014 fully reconciled';
+        }
+        var noActivity = diff - (recon.combined ? recon.combined.reduce(function(s,c){ return s + c.kpi_names.length - 1; }, 0) : 0);
+        if (noActivity > 0) {
+          note += (recon.combined && recon.combined.length ? '; ' : '') + noActivity + ' with no trade out activity this month';
+        }
+        note += ')</span>';
+        reconEl.innerHTML = note;
+        reconEl.style.display = 'block';
+      } else if (reconEl) {
+        reconEl.style.display = 'none';
+      }
       document.getElementById('ov-property-snapshot-modal').style.display = 'flex';
     });
 }
@@ -2636,94 +2691,594 @@ function drillSelectedProperties() {
     _drillSelectedRenewalUnits(names);
   } else if (key === 'revenue') {
     _drillRevenueDetail(names);
+  } else if (key === 'exposure') {
+    _drillExposureDetail(names[0]);
+  } else if (key === 'delinquency') {
+    _drillDelinquencyDetail(names);
+  } else if (key === 'service_requests') {
+    _drillServiceRequestDetail(names);
+  } else if (key === 'avg_turn_time') {
+    _drillTurnTimeDetail(names[0]);
   } else {
     _drillSelectedUnitDetail(names);
   }
 }
+function _drillTurnTimeDetail(propName) {
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = propName + ' \u2014 Turn Time';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  window._toLeasePropertyName = propName;
+  window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._delinquencyDetailMode = false;
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var asOf = _getAsOfParam();
+  if (!asOf) {
+    var _sdd = '{{ snapshot_date_display|default:"" }}';
+    var _parts = _sdd.split('/');
+    if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
+  }
+
+  fetch('/api/turn-time-detail/?as_of=' + asOf + '&property_name=' + encodeURIComponent(propName))
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.turns || !data.turns.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No completed turns this month</div>';
+        document.getElementById('ov-unit-detail-count').textContent = '0 turns';
+        return;
+      }
+
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' turns \u00B7 ' + data.month_label;
+
+      // Summary
+      var avgColor = data.avg_turn <= 10 ? '#22915A' : data.avg_turn <= 14 ? '#D47820' : '#D44040';
+      var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
+      h += '<div style="font-weight:600;font-size:11px;color:#64748B;margin-bottom:4px;">' + data.month_label + ' \u2014 Completed Turns</div>';
+      h += '<div style="display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;">';
+      h += '<span style="color:#1E3A5F;"><strong style="font-size:14px;">' + data.count + '</strong> Turns</span>';
+      h += '<span style="color:' + avgColor + ';">Avg: <strong style="font-size:14px;">' + data.avg_turn + 'd</strong></span>';
+      h += '<span style="color:#374151;">Median: <strong>' + data.median_turn + 'd</strong></span>';
+      h += '</div></div>';
+
+      // Table
+      var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+      tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;z-index:1;">';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Ready Date</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move In</th>';
+      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Days to Turn</th>';
+      tbl += '</tr></thead><tbody>';
+
+      data.turns.forEach(function(t) {
+        var tc = t.turn_days <= 7 ? '#22915A' : t.turn_days <= 14 ? '#D47820' : '#D44040';
+        tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+        tbl += '<td style="padding:4px 8px;font-weight:600;">' + t.unit + '</td>';
+        tbl += '<td style="padding:4px 8px;">' + t.floor_plan + '</td>';
+        tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.move_out + '</td>';
+        tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.ready_date + '</td>';
+        tbl += '<td style="padding:4px 8px;font-size:11px;">' + (t.move_in || '\u2014') + '</td>';
+        tbl += '<td style="padding:4px 8px;text-align:right;font-weight:700;color:' + tc + ';">' + t.turn_days + 'd</td>';
+        tbl += '</tr>';
+      });
+      tbl += '</tbody></table>';
+      tbl += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: web_ai.avg_turn_time_drill_through \u00B7 Turns completed (Make Ready Date) in ' + data.month_label + '</div>';
+
+      body.innerHTML = h + tbl;
+    })
+    .catch(function() {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading turn time data.</div>';
+    });
+}
+
+function _drillServiceRequestDetail(propNameOrNames) {
+  var names = Array.isArray(propNameOrNames) ? propNameOrNames : [propNameOrNames];
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Service Requests';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
+  window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._delinquencyDetailMode = false;
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var asOf = _getAsOfParam();
+  if (!asOf) {
+    var _sdd = '{{ snapshot_date_display|default:"" }}';
+    var _parts = _sdd.split('/');
+    if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
+  }
+
+  var allResults = [];
+  var pending = names.length;
+  names.forEach(function(name) {
+    fetch('/api/service-request-detail/?as_of=' + asOf + '&property_name=' + encodeURIComponent(name))
+      .then(function(r) { return r.json(); })
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
+        pending--;
+        if (pending <= 0) _renderSRSections(allResults, names, asOf);
+      });
+  });
+}
+
+function _renderSRSection(data) {
+  if (!data || !data.requests || !data.requests.length) {
+    return '<div style="text-align:center;padding:12px;color:#6D6A63;">No service requests opened this month</div>';
+  }
+  // Summary
+  var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+  h += '<div style="font-weight:600;font-size:11px;color:#64748B;margin-bottom:4px;">' + (data.month_label || '') + '</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;">';
+  h += '<span style="color:#1E3A5F;"><strong style="font-size:14px;">' + data.total_opened + '</strong> Opened</span>';
+  h += '<span style="color:#22915A;"><strong style="font-size:14px;">' + data.total_closed + '</strong> Closed</span>';
+  if (data.still_open > 0) h += '<span style="color:#D47820;"><strong style="font-size:14px;">' + data.still_open + '</strong> Still Open</span>';
+  var crColor = data.close_rate >= 90 ? '#22915A' : data.close_rate >= 70 ? '#D47820' : '#D44040';
+  h += '<span style="color:' + crColor + ';font-weight:700;">' + data.close_rate + '% close rate</span>';
+  h += '</div>';
+  if (data.median_close_days !== null || data.avg_close_days !== null) {
+    h += '<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:4px;">';
+    if (data.median_close_days !== null) h += '<span style="color:#374151;">Median close: <strong>' + data.median_close_days + 'd</strong></span>';
+    if (data.avg_close_days !== null) h += '<span style="color:#94A3B8;">Avg: ' + data.avg_close_days + 'd</span>';
+    h += '</div>';
+  }
+  h += '</div>';
+
+  // Table
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
+  tbl += '<thead><tr style="background:#F9FAFB;">';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Request #</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Category</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Status</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Opened</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Closed</th>';
+  tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Days to Close</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Assigned</th>';
+  tbl += '</tr></thead><tbody>';
+  data.requests.forEach(function(r) {
+    var done = r.status === 'Complete';
+    var dtc = r.days_to_close;
+    var dtcText = done && dtc !== null ? dtc + 'd' : '\u2014';
+    var dtcColor = done ? (dtc <= 3 ? '#22915A' : dtc <= 7 ? '#D47820' : '#D44040') : '#94A3B8';
+    var sc = done ? '#22915A' : r.status === 'In progress' ? '#2E86C1' : '#6D6A63';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    tbl += '<td style="padding:3px 8px;font-weight:600;font-size:11px;">' + r.request_id + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + r.unit + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + r.category + '</td>';
+    tbl += '<td style="padding:3px 8px;color:' + sc + ';font-size:11px;font-weight:600;">' + r.status + '</td>';
+    tbl += '<td style="padding:3px 8px;font-size:11px;">' + r.opened + '</td>';
+    tbl += '<td style="padding:3px 8px;font-size:11px;">' + (r.closed || '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + dtcColor + ';">' + dtcText + '</td>';
+    tbl += '<td style="padding:3px 8px;color:#6D6A63;font-size:11px;">' + r.assigned_to + '</td>';
+    tbl += '</tr>';
+  });
+  tbl += '</tbody></table>';
+  return h + tbl;
+}
+
+function _renderSRSections(results, names, asOf) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
+
+  var resultMap = {};
+  results.forEach(function(r) { resultMap[r.name] = r.data; });
+
+  var html = '';
+  var grandTotal = 0;
+  names.forEach(function(name, i) {
+    var data = resultMap[name];
+    if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
+    html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
+    html += _renderSRSection(data);
+    if (data && data.count) grandTotal += data.count;
+  });
+
+  if (names.length > 1) {
+    html += '<div style="border-top:3px solid #273B56;margin-top:16px;padding-top:12px;">';
+    html += '<div style="font-size:14px;font-weight:700;color:#1E3A5F;">Combined: ' + grandTotal + ' open requests across ' + names.length + ' properties</div>';
+    html += '</div>';
+  }
+
+  html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: web_ai.service_request_drill_through \u00B7 Open as of ' + asOf + '</div>';
+  document.getElementById('ov-unit-detail-count').textContent = grandTotal + ' open requests';
+  body.innerHTML = html;
+}
+
+function _drillDelinquencyDetail(propNameOrNames) {
+  var names = Array.isArray(propNameOrNames) ? propNameOrNames : [propNameOrNames];
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Delinquency Detail';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
+  window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._delinquencyDetailMode = true;
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var asOf = _getAsOfParam();
+  if (!asOf) {
+    var _sdd = '{{ snapshot_date_display|default:"" }}';
+    var _parts = _sdd.split('/');
+    if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
+  }
+
+  // Fetch each property separately
+  var allResults = [];
+  var pending = names.length;
+  names.forEach(function(name) {
+    fetch('/api/delinquency-detail/?as_of=' + asOf + '&property_name=' + encodeURIComponent(name))
+      .then(function(r) { return r.json(); })
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
+        pending--;
+        if (pending <= 0) _renderDelinquencySections(allResults, names, asOf);
+      });
+  });
+}
+
+function _renderDelinquencySection(data, propName) {
+  if (!data || !data.units || !data.units.length) {
+    return '<div style="text-align:center;padding:12px;color:#22915A;font-weight:600;">No delinquent balances \u2014 all current</div>';
+  }
+  var t = data.totals;
+  var h = '<div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+  h += '<div style="font-weight:700;font-size:13px;color:#991B1B;">Total Past Due: $' + t.past_due.toLocaleString(undefined,{maximumFractionDigits:0}) + '</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px;">';
+  h += '<span>' + data.count + ' units with balance &gt; $0</span>';
+  h += '<span style="color:#6D6A63;">' + data.total_units + ' total on file</span>';
+  h += '</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;padding-top:6px;border-top:1px solid #FECACA;">';
+  h += '<span style="color:#D47820;"><strong>0\u201330:</strong> $' + t.current.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span>';
+  h += '<span style="color:#D44040;"><strong>31\u201360:</strong> $' + t.d30.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span>';
+  h += '<span style="color:#B91C1C;"><strong>61\u201390:</strong> $' + t.d60.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span>';
+  h += '<span style="color:#7F1D1D;"><strong>90+:</strong> $' + t.d90.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span>';
+  h += '</div></div>';
+
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
+  tbl += '<thead><tr style="background:#F9FAFB;">';
+  tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+  tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Resident</th>';
+  tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Status</th>';
+  tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Total Due</th>';
+  tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">0\u201330</th>';
+  tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">31\u201360</th>';
+  tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">61\u201390</th>';
+  tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">90+</th>';
+  tbl += '</tr></thead><tbody>';
+  data.units.forEach(function(u) {
+    var tc = u.total > 1000 ? '#7F1D1D' : u.total > 500 ? '#B91C1C' : '#D44040';
+    var sc = u.status === 'Current resident' ? '#22915A' : '#D47820';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    tbl += '<td style="padding:3px 8px;font-weight:600;">' + u.unit + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + u.resident + '</td>';
+    tbl += '<td style="padding:3px 8px;color:' + sc + ';font-size:11px;">' + u.status + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;font-weight:700;color:' + tc + ';">$' + u.total.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;color:#D47820;">' + (u.current > 0 ? '$' + u.current.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;color:#D44040;">' + (u.d30 > 0 ? '$' + u.d30.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;color:#B91C1C;">' + (u.d60 > 0 ? '$' + u.d60.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;color:#7F1D1D;">' + (u.d90 > 0 ? '$' + u.d90.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '</tr>';
+  });
+  tbl += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#FEF2F2;">';
+  tbl += '<td style="padding:5px 8px;">Total (' + data.count + ')</td><td></td><td></td>';
+  tbl += '<td style="padding:5px 8px;text-align:right;">$' + t.past_due.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  tbl += '<td style="padding:5px 8px;text-align:right;">$' + t.current.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  tbl += '<td style="padding:5px 8px;text-align:right;">$' + t.d30.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  tbl += '<td style="padding:5px 8px;text-align:right;">$' + t.d60.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  tbl += '<td style="padding:5px 8px;text-align:right;">$' + t.d90.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  tbl += '</tr></tbody></table>';
+  return h + tbl;
+}
+
+function _renderDelinquencySections(results, names, asOf) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
+
+  // Sort results to match the order of names
+  var resultMap = {};
+  results.forEach(function(r) { resultMap[r.name] = r.data; });
+
+  var html = '';
+  var grandPastDue = 0, grandCount = 0;
+  var allData = [];
+
+  names.forEach(function(name, i) {
+    var data = resultMap[name];
+    if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
+    html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
+    html += _renderDelinquencySection(data, name);
+    if (data && data.totals) { grandPastDue += data.totals.past_due; grandCount += data.count; }
+    if (data) allData.push(data);
+  });
+
+  // Grand total for multi-property
+  if (names.length > 1) {
+    html += '<div style="border-top:3px solid #273B56;margin-top:16px;padding-top:12px;">';
+    html += '<table style="font-size:14px;font-weight:700;width:100%;">';
+    html += '<tr><td style="color:#991B1B;">Combined Total Past Due (' + names.length + ' properties)</td>';
+    html += '<td style="text-align:right;color:#991B1B;">$' + grandPastDue.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+    html += '</table></div>';
+  }
+
+  html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: web_ai.delinquency_drill_through</div>';
+
+  document.getElementById('ov-unit-detail-count').textContent = grandCount + ' delinquent units';
+  window._delinquencyDetailData = allData.length === 1 ? allData[0] : {multi: true, results: allData, names: names};
+  body.innerHTML = html;
+}
+
+function _drillExposureDetail(propName) {
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  document.getElementById('ov-unit-detail-title').textContent = propName + ' \u2014 Exposure Detail';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  window._toLeasePropertyName = propName;
+  window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._exposureDetailMode = true;
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var asOf = _getAsOfParam();
+  if (!asOf) {
+    // snapshot_date_display is MM/DD/YYYY, convert to YYYY-MM-DD
+    var _sdd = '{{ snapshot_date_display|default:"" }}';
+    var _parts = _sdd.split('/');
+    if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
+  }
+
+  fetch('/api/exposure-pit/?as_of=' + asOf + '&property_name=' + encodeURIComponent(propName))
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.units || !data.units.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#22915A;font-weight:600;">No exposed units \u2014 0% exposure</div>';
+        return;
+      }
+
+      var totalUnits = (data.totals && data.totals[propName]) || 0;
+      var exposed = data.units.length;
+      var vacant = 0, ntv = 0, expiring = 0;
+      data.units.forEach(function(u) {
+        if (u.status === 'Vacant') vacant++;
+        else if (u.status === 'NTV') ntv++;
+        else if (u.status === 'Expiring') expiring++;
+      });
+      var expPct = totalUnits > 0 ? (exposed / totalUnits * 100).toFixed(1) : '0.0';
+      var expColor = expPct > 10 ? '#D44040' : expPct > 7 ? '#D47820' : '#22915A';
+
+      document.getElementById('ov-unit-detail-count').textContent = exposed + ' exposed of ' + totalUnits + ' units';
+
+      // Summary header
+      var h = '<div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
+      h += '<div style="font-weight:700;font-size:13px;color:#991B1B;">Exposure: <span style="color:' + expColor + ';">' + expPct + '%</span> \u2014 Through ' + data.exp_end + '</div>';
+      h += '<div style="display:flex;gap:16px;margin-top:4px;">';
+      h += '<span style="color:#D44040;"><strong>' + vacant + '</strong> Vacant</span>';
+      h += '<span style="color:#D47820;"><strong>' + ntv + '</strong> NTV</span>';
+      if (expiring > 0) h += '<span style="color:#2E86C1;"><strong>' + expiring + '</strong> Expiring in window</span>';
+      h += '<span style="color:#6D6A63;">' + totalUnits + ' total units</span>';
+      h += '</div></div>';
+
+      // Table — exposed units only
+      var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+      tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;z-index:1;">';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Exposure Type</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Notice Date</th>';
+      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Days Until</th>';
+      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+      tbl += '</tr></thead><tbody>';
+
+      var statusColors = {'Vacant':'#D44040', 'NTV':'#D47820', 'Expiring':'#2E86C1'};
+      data.units.forEach(function(u) {
+        var sc = statusColors[u.status] || '#374151';
+        tbl += '<tr>';
+        tbl += '<td style="padding:4px 8px;">' + u.unit + '</td>';
+        tbl += '<td style="padding:4px 8px;">' + u.floor_plan + '</td>';
+        tbl += '<td style="padding:4px 8px;font-weight:600;color:' + sc + ';">' + u.status + '</td>';
+        tbl += '<td style="padding:4px 8px;">' + u.lease_end + '</td>';
+        tbl += '<td style="padding:4px 8px;">' + (u.move_out || u.scheduled_move_out || '') + '</td>';
+        tbl += '<td style="padding:4px 8px;">' + u.notice_date + '</td>';
+        tbl += '<td style="padding:4px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
+        tbl += '<td style="padding:4px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+        tbl += '<td style="padding:4px 8px;color:#6D6A63;">' + u.resident + '</td>';
+        tbl += '</tr>';
+      });
+      tbl += '</tbody></table>';
+
+      window._exposureDetailData = data;
+      body.innerHTML = h + tbl;
+    })
+    .catch(function() {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading exposure data.</div>';
+    });
+}
+
 function _drillRevenueDetail(names) {
   if (!names.length) return;
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
   var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
-  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' — Revenue Detail';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Revenue Breakdown';
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
+  window._unitDetailMode = false;  // Not unit detail mode
+  window._revenueBreakdownMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
+  // Hide occ badges
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
   panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 
-  // Look up KPI total_rental_income for these properties
+  // KPI revenue for reconciliation
   var kpiRevMap = {};
-  var kpiTotal = 0;
   if (_snapshotData.revenue && _snapshotData.revenue.rows) {
-    _snapshotData.revenue.rows.forEach(function(r) {
-      kpiRevMap[r.name] = r.value;
-    });
+    _snapshotData.revenue.rows.forEach(function(r) { kpiRevMap[r.name] = r.value; });
   }
+  var kpiTotal = 0;
   names.forEach(function(n) { kpiTotal += (kpiRevMap[n] || 0); });
 
-  // Fetch unit-level PIT data
-  var allUnits = [];
-  var pending = names.length;
-  names.forEach(function(name) {
-    fetch('/api/unit-detail/?property_name=' + encodeURIComponent(name) + _asOfQS())
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (data.units) allUnits = allUnits.concat(data.units);
-        pending--;
-        if (pending <= 0) _finishRevenueDrill(allUnits, names, kpiRevMap, kpiTotal);
-      })
-      .catch(function() {
-        pending--;
-        if (pending <= 0) _finishRevenueDrill(allUnits, names, kpiRevMap, kpiTotal);
+  // Fetch GL breakdown
+  var params = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
+  fetch('/api/revenue-breakdown/?' + params + _asOfQS())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.lines || !data.lines.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No income statement data found for this period.</div>';
+        document.getElementById('ov-unit-detail-count').textContent = data.month || '';
+        return;
+      }
+
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' line items \u00B7 ' + data.month;
+
+      // Group all lines by property
+      var propLines = {};
+      var propOrder = [];
+      data.lines.forEach(function(l) {
+        if (!propLines[l.property]) { propLines[l.property] = []; propOrder.push(l.property); }
+        propLines[l.property].push(l);
       });
-  });
 
-  function _finishRevenueDrill(units, propNames, revMap, kpiTot) {
-    loading.style.display = 'none';
-    if (!units.length) {
-      body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No unit data found.</div>';
-      return;
-    }
+      var html = '';
 
-    // Calculate lease rent totals
-    var leaseRentTotal = 0, occupiedCount = 0, vacantCount = 0;
-    units.forEach(function(u) {
-      var s = (u.status || '').toLowerCase();
-      if (u.eff_rent && s !== 'vacant') leaseRentTotal += u.eff_rent;
-      if (s === 'current resident' || s.indexOf('ntv') >= 0) occupiedCount++;
-      else vacantCount++;
+      // Render each property as its own section
+      propOrder.forEach(function(propName, pi) {
+        var lines = propLines[propName];
+        var propKpi = kpiRevMap[propName] || 0;
+        var propGl = lines.reduce(function(s, l) { return s + l.amount; }, 0);
+        var propReconciles = Math.abs(propGl - propKpi) < 2;
+
+        if (pi > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
+
+        // Property header
+        html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + propName + '</div>';
+
+        // Reconciliation
+        html += '<div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
+        html += '<div style="font-weight:600;font-size:12px;color:#1E3A5F;margin-bottom:4px;">Revenue Breakdown (Month-End Snapshot)</div>';
+        html += '<table style="font-size:12px;border-collapse:collapse;">';
+        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">KPI Revenue:</td><td style="font-weight:700;">$' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">Income Statement:</td><td style="font-weight:700;">$' + propGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        if (propReconciles) {
+          html += '<td style="padding-left:10px;color:#22915A;font-weight:600;font-size:11px;">Reconciled</td>';
+        } else {
+          var d = propGl - propKpi;
+          html += '<td style="padding-left:10px;color:#D44040;font-size:11px;">Diff: ' + (d>=0?'+':'') + '$' + d.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        }
+        html += '</tr></table></div>';
+
+        // Group by subcategory within this property
+        var subGroups = {};
+        var subOrder = [];
+        lines.forEach(function(l) {
+          var sub = l.subcategory || 'Other';
+          if (!subGroups[sub]) { subGroups[sub] = []; subOrder.push(sub); }
+          subGroups[sub].push(l);
+        });
+
+        // Table
+        html += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
+        html += '<thead><tr style="background:#F9FAFB;">';
+        html += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Account</th>';
+        html += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Description</th>';
+        html += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Amount</th>';
+        html += '</tr></thead><tbody>';
+
+        subOrder.forEach(function(sub) {
+          var gl = subGroups[sub];
+          var subTotal = gl.reduce(function(s, l) { return s + l.amount; }, 0);
+          var subColor = sub === 'Operating Revenue' ? '#22915A' : sub === 'Adjustment' ? '#D47820' : '#2E86C1';
+          html += '<tr style="background:#F1F5F9;"><td colspan="3" style="padding:5px 8px;font-weight:700;font-size:11px;color:' + subColor + ';text-transform:uppercase;letter-spacing:.05em;">' + sub + ' <span style="float:right;">$' + subTotal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span></td></tr>';
+          gl.forEach(function(l) {
+            var ac = l.amount >= 0 ? '#374151' : '#D44040';
+            html += '<tr><td style="padding:3px 8px;color:#6D6A63;font-size:11px;font-family:monospace;">' + l.account_code + '</td>';
+            html += '<td style="padding:3px 8px;">' + l.account_name + '</td>';
+            html += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + ac + ';">$' + l.amount.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+          });
+        });
+
+        html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F0F9FF;">';
+        html += '<td></td><td style="padding:6px 8px;">Total Rental Income</td>';
+        html += '<td style="padding:6px 8px;text-align:right;font-size:13px;">$' + propGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        html += '</tbody></table>';
+      });
+
+      // Grand total if multiple properties
+      if (propOrder.length > 1) {
+        var grandGl = data.total;
+        html += '<div style="border-top:3px solid #273B56;margin-top:20px;padding-top:12px;">';
+        html += '<table style="font-size:14px;font-weight:700;width:100%;">';
+        html += '<tr><td style="color:#1E3A5F;">Combined Total Rental Income (' + propOrder.length + ' properties)</td>';
+        html += '<td style="text-align:right;">$' + grandGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        html += '<tr><td style="font-size:12px;color:#64748B;font-weight:500;">KPI Revenue Total</td>';
+        html += '<td style="text-align:right;font-size:12px;color:#64748B;font-weight:500;">$' + kpiTotal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        html += '</table></div>';
+      }
+
+      // Source note
+      html += '<div style="color:#94A3B8;font-size:10px;margin-top:10px;">Source: web_ai.income_statement_actual \u2014 GL account detail for ' + data.month + '</div>';
+
+      // Store for export
+      window._revenueBreakdownData = data;
+      window._revenueBreakdownKpi = kpiTotal;
+      window._revenueBreakdownKpiMap = kpiRevMap;
+      body.innerHTML = html;
+    })
+    .catch(function(err) {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading revenue data.</div>';
     });
-
-    var variance = kpiTot - leaseRentTotal;
-    var variancePct = leaseRentTotal > 0 ? ((variance / leaseRentTotal) * 100).toFixed(1) : '0.0';
-
-    // Build reconciliation header
-    var hdr = '<div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
-    hdr += '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;">';
-    hdr += '<span><strong>KPI Revenue:</strong> $' + kpiTot.toLocaleString(undefined, {maximumFractionDigits: 0}) + '</span>';
-    hdr += '<span><strong>Sum of Lease Rents:</strong> $' + leaseRentTotal.toLocaleString(undefined, {maximumFractionDigits: 0}) + '</span>';
-    if (Math.abs(variance) > 0) {
-      var vColor = variance >= 0 ? '#22915A' : '#D44040';
-      hdr += '<span style="color:' + vColor + ';"><strong>Variance:</strong> ' + (variance >= 0 ? '+' : '') + '$' + variance.toLocaleString(undefined, {maximumFractionDigits: 0}) + ' (' + variancePct + '%)</span>';
-    }
-    hdr += '</div>';
-    hdr += '<div style="color:#64748B;font-size:11px;margin-top:4px;">KPI Revenue = total_rental_income from month-end billing snapshot. Lease Rents = sum of effective_rent from active leases. Variance reflects concessions, fees, prorations, and billing adjustments.</div>';
-    hdr += '</div>';
-
-    document.getElementById('ov-unit-detail-count').textContent = units.length + ' units';
-
-    window._toLeaseData = units;
-    window._toLeaseSumHtml = hdr;
-    window._toLeaseSortKey = 'eff_rent';
-    window._toLeaseSortAsc = false;
-    window._toLeaseIncludeProperty = propNames.length > 1;
-    window._unitDetailMode = true;
-    renderUnitDetailTable();
-  }
 }
 
 function _drillSelectedUnitDetail(names) {
@@ -2760,6 +3315,7 @@ function _drillSelectedUnitDetail(names) {
           window._toLeaseSortAsc = true;
           window._toLeaseIncludeProperty = true;
           window._unitDetailMode = true;
+          window._revenueBreakdownMode = false;
           renderUnitDetailTable();
         }
       })
@@ -2797,7 +3353,23 @@ function _drillSelectedRenewalUnits(names) {
     fetch('/api/renewal-conversion-units/?property_name=' + encodeURIComponent(name) + _asOfQS())
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        if (data.units) allUnits = allUnits.concat(data.units);
+        // Map renewal API fields to renderUnitDetailTable format
+        if (data.units) {
+          data.units.forEach(function(u) {
+            u.property = name;
+            u.unit = u.unit_number || '';
+            u.floor_plan = u.floor_plan || '';
+            u.lease_start = u.lease_start_date || '';
+            u.lease_end = u.scheduled_lease_end || '';
+            u.move_in = '';
+            u.move_out = u.moved_out_date || '';
+            u.eff_rent = u.lease_rent;
+            u.mkt_rent = u.new_rent;
+            u.resident = u.resident_name || '';
+            u.leased = '';
+          });
+          allUnits = allUnits.concat(data.units);
+        }
         pending--;
         if (pending <= 0) {
           loading.style.display = 'none';
@@ -2812,6 +3384,7 @@ function _drillSelectedRenewalUnits(names) {
           window._toLeaseSortAsc = true;
           window._toLeaseIncludeProperty = true;
           window._unitDetailMode = true;
+          window._revenueBreakdownMode = false;
           renderUnitDetailTable();
         }
       })
@@ -3019,8 +3592,10 @@ function emailSnapshot() {
   URL.revokeObjectURL(url);
 }
 
-// ── Context-aware detail export: unit detail OR trade out leases ──
+// ── Context-aware detail export: revenue breakdown, unit detail, OR trade out leases ──
 function exportDetailExcel() {
+  if (window._revenueBreakdownMode && window._revenueBreakdownData) { _exportRevenueBreakdown(); return; }
+  if (window._delinquencyDetailMode && window._delinquencyDetailData) { _exportDelinquencyDetail(); return; }
   if (window._unitDetailMode) { _exportUnitDetailCsv(); }
   else { exportToLeaseExcel(); }
 }
@@ -3028,6 +3603,88 @@ function emailDetailEml() {
   if (window._unitDetailMode) { _emailUnitDetailEml(); }
   else { emailToLeases(); }
 }
+function _exportDelinquencyDetail() {
+  var dd = window._delinquencyDetailData;
+  if (!dd) return;
+  var asOf = (_getAsOfParam() || '').replace(/\//g, '-');
+  var hdr = ['Unit', 'Resident', 'Status', 'Total Due', '0-30', '31-60', '61-90', '90+'];
+  var wb = XLSX.utils.book_new();
+  var cols = [{wch:12},{wch:30},{wch:18},{wch:12},{wch:12},{wch:12},{wch:12},{wch:12}];
+
+  // Handle multi-property
+  var datasets = dd.multi ? dd.results : [dd];
+  var propNames = dd.multi ? dd.names : [dd.property_name];
+
+  datasets.forEach(function(d, i) {
+    if (!d || !d.units) return;
+    var t = d.totals;
+    var propName = d.property_name || propNames[i] || 'Property';
+    var data = [
+      [propName + ' \u2014 Delinquency Detail'],
+      ['As of: ' + asOf, '', 'Fiscal snapshot: ' + (d.fiscal_as_of || '')],
+      ['Total Past Due: $' + t.past_due.toLocaleString(undefined,{maximumFractionDigits:0}), '', d.count + ' delinquent units'],
+      [],
+      hdr
+    ];
+    d.units.forEach(function(u) {
+      data.push([u.unit, u.resident, u.status, u.total, u.current, u.d30, u.d60, u.d90]);
+    });
+    data.push(['Total (' + d.count + ')', '', '', t.past_due, t.current, t.d30, t.d60, t.d90]);
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = cols;
+    XLSX.utils.book_append_sheet(wb, ws, propName.substring(0, 31));
+  });
+
+  var filename = datasets.length === 1
+    ? (propNames[0] || 'Delinquency').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_Delinquency_' + asOf + '.xlsx'
+    : 'Delinquency_' + datasets.length + '_Properties_' + asOf + '.xlsx';
+  XLSX.writeFile(wb, filename);
+}
+
+function _exportRevenueBreakdown() {
+  var rd = window._revenueBreakdownData;
+  if (!rd || !rd.lines || !rd.lines.length) return;
+  var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
+  var kpiMap = window._revenueBreakdownKpiMap || {};
+  var wb = XLSX.utils.book_new();
+  var hdr = ['Account Code', 'Account Name', 'Subcategory', 'Amount'];
+
+  // Group lines by property
+  var propLines = {};
+  var propOrder = [];
+  rd.lines.forEach(function(l) {
+    if (!propLines[l.property]) { propLines[l.property] = []; propOrder.push(l.property); }
+    propLines[l.property].push(l);
+  });
+
+  // One tab per property
+  propOrder.forEach(function(propName) {
+    var lines = propLines[propName];
+    var propKpi = kpiMap[propName] || 0;
+    var propGl = lines.reduce(function(s, l) { return s + l.amount; }, 0);
+    var data = [
+      [propName + ' \u2014 Revenue Breakdown'],
+      ['As of: ' + asOf],
+      ['KPI Revenue: $' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0})],
+      ['Income Statement Total: $' + propGl.toLocaleString(undefined,{maximumFractionDigits:0})],
+      [],
+      hdr
+    ];
+    lines.forEach(function(l) { data.push([l.account_code, l.account_name, l.subcategory, l.amount]); });
+    data.push(['', '', 'Total Rental Income', propGl]);
+
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{ wch: 14 }, { wch: 35 }, { wch: 20 }, { wch: 14 }];
+    var tabName = propName.substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, tabName);
+  });
+
+  var filename = propOrder.length === 1
+    ? propOrder[0].replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_Revenue_' + asOf + '.xlsx'
+    : 'Revenue_Breakdown_' + propOrder.length + '_Properties_' + asOf + '.xlsx';
+  XLSX.writeFile(wb, filename);
+}
+
 function _exportUnitDetailCsv() {
   var units = window._toLeaseData || [];
   if (!units.length) return;
@@ -3220,7 +3877,9 @@ function _updateOccBadge() {
   var inlineEl = document.getElementById('ov-unit-detail-occ-inline');
   var detailEl = document.getElementById('ov-unit-detail-occ');
   var units = window._toLeaseData || [];
-  if (!units.length || !window._unitDetailMode) {
+  // Only show occupancy badge for Total Units / Occupancy contexts, not renewal or others
+  var _occContext = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy';
+  if (!units.length || !window._unitDetailMode || !_occContext) {
     if (inlineEl) inlineEl.style.display = 'none';
     if (detailEl) detailEl.style.display = 'none';
     return;
@@ -3270,22 +3929,26 @@ function _updateOccBadge() {
     inlineEl.textContent = pct + '% Occ \u00B7 ' + occupied + ' occupied \u00B7 ' + vacant + ' vacant';
   }
 
-  // Detail summary bar below title
+  // Detail summary bar — only show for non-occupancy contexts (revenue sets _toLeaseSumHtml directly)
   if (detailEl) {
-    var h = '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:12px;padding:7px 12px;background:#F9FAFB;border-radius:8px;border:1px solid #E5E7EB;">';
-    h += '<span style="color:#374151;">Rent: <strong>$' + totalRent.toLocaleString(undefined, {maximumFractionDigits:0}) + '</strong></span>';
-    h += '<span style="color:#6D6A63;">Avg $' + avgRent.toLocaleString() + '/unit</span>';
-    if (ntv > 0) h += '<span style="color:#D47820;">' + ntv + ' NTV</span>';
-    if (vacancyLoss > 0) h += '<span style="color:#D44040;">Vacancy Loss: <strong>$' + vacancyLoss.toLocaleString(undefined,{maximumFractionDigits:0}) + '/mo</strong></span>';
-    if (expiring30 > 0 || expiring60 > 0) {
-      h += '<span style="color:#D47820;">Expiring:';
-      if (expiring30 > 0) h += ' <strong>' + expiring30 + '</strong> in 30d';
-      if (expiring60 > expiring30) h += (expiring30 > 0 ? ',' : '') + ' <strong>' + expiring60 + '</strong> in 60d';
-      h += '</span>';
+    if (_ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy') {
+      detailEl.style.display = 'none';
+    } else {
+      var h = '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:12px;padding:7px 12px;background:#F9FAFB;border-radius:8px;border:1px solid #E5E7EB;">';
+      h += '<span style="color:#374151;">Rent: <strong>$' + totalRent.toLocaleString(undefined, {maximumFractionDigits:0}) + '</strong></span>';
+      h += '<span style="color:#6D6A63;">Avg $' + avgRent.toLocaleString() + '/unit</span>';
+      if (ntv > 0) h += '<span style="color:#D47820;">' + ntv + ' NTV</span>';
+      if (vacancyLoss > 0) h += '<span style="color:#D44040;">Vacancy Loss: <strong>$' + vacancyLoss.toLocaleString(undefined,{maximumFractionDigits:0}) + '/mo</strong></span>';
+      if (expiring30 > 0 || expiring60 > 0) {
+        h += '<span style="color:#D47820;">Expiring:';
+        if (expiring30 > 0) h += ' <strong>' + expiring30 + '</strong> in 30d';
+        if (expiring60 > expiring30) h += (expiring30 > 0 ? ',' : '') + ' <strong>' + expiring60 + '</strong> in 60d';
+        h += '</span>';
+      }
+      h += '</div>';
+      detailEl.style.display = 'block';
+      detailEl.innerHTML = h;
     }
-    h += '</div>';
-    detailEl.style.display = 'block';
-    detailEl.innerHTML = h;
   }
 }
 
@@ -3362,6 +4025,8 @@ function sortUnitDetail(key) {
 
 function drillTradeOutLeases(propertyName) {
   window._unitDetailMode = false;
+  window._revenueBreakdownMode = false;
+  window._delinquencyDetailMode = false;
   window._toLeaseIncludeProperty = false;
   window._toLeasePropertyName = propertyName;
   document.getElementById('toLeaseActions').style.display = 'inline';
@@ -3457,8 +4122,15 @@ function renderToLeaseTable() {
     tbl += '<td style="padding:5px 6px;"><span style="background:' + typeBg + ';color:' + typeColor + ';padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;">' + l.type + '</span>' + tagHtml + '</td>';
     tbl += '<td style="padding:5px 6px;color:#6D6A63;">' + l.floor_plan + '</td>';
     tbl += '<td style="padding:5px 6px;">' + l.start + '</td>';
-    tbl += '<td style="padding:5px 6px;text-align:right;">' + (l.prev_rent !== null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
-    tbl += '<td style="padding:5px 6px;text-align:center;color:#6D6A63;">' + (l.prev_term || '--') + '</td>';
+    var _prVal = l.prev_rent;
+    var _prDisp = _prVal !== null ? '$' + _prVal.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--';
+    var _prStyle = 'padding:5px 6px;text-align:right;';
+    // Flag $0 prev rent when prev term exists (likely employee/model/data gap)
+    if (_prVal === 0 && l.prev_term && l.prev_term > 0) { _prStyle += 'background:#FEF3C7;color:#92400E;'; _prDisp = '$0.00 *'; }
+    tbl += '<td style="' + _prStyle + '">' + _prDisp + '</td>';
+    var _ptStyle = 'padding:5px 6px;text-align:center;color:#6D6A63;';
+    if (_prVal === 0 && l.prev_term && l.prev_term > 0) _ptStyle += 'background:#FEF3C7;color:#92400E;';
+    tbl += '<td style="' + _ptStyle + '">' + (l.prev_term || '--') + '</td>';
     tbl += '<td style="padding:6px 8px;text-align:right;">' + (l.curr_rent !== null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
     tbl += '<td style="padding:6px 8px;text-align:center;color:#6D6A63;">' + (l.term || '--') + '</td>';
     tbl += '<td style="padding:6px 8px;text-align:right;color:#6D6A63;">' + (l.prev_conc !== null && l.prev_conc !== undefined ? '$' + l.prev_conc.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '--') + '</td>';
@@ -4025,4 +4697,105 @@ function openPerfCard(key) {
 }
 </script>
 {% endif %}
+
+<script>
+// ── Draggable modals ──
+(function() {
+  function makeDraggable(modal, handle) {
+    if (!modal || !handle) return;
+    var isDragging = false, startX, startY, origX, origY;
+
+    handle.addEventListener('mousedown', function(e) {
+      // Don't drag if clicking buttons, inputs, or links
+      if (e.target.closest('button, input, select, a, .snap-close')) return;
+      isDragging = true;
+      modal.classList.add('draggable-modal', 'dragging');
+      // Get current position
+      var rect = modal.getBoundingClientRect();
+      // Switch from centered flex to absolute positioning
+      if (!modal.dataset.dragged) {
+        modal.style.position = 'fixed';
+        modal.style.left = rect.left + 'px';
+        modal.style.top = rect.top + 'px';
+        modal.style.margin = '0';
+        modal.dataset.dragged = '1';
+      }
+      startX = e.clientX;
+      startY = e.clientY;
+      origX = parseInt(modal.style.left) || rect.left;
+      origY = parseInt(modal.style.top) || rect.top;
+      e.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function(e) {
+      if (!isDragging) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      var newX = origX + dx;
+      var newY = origY + dy;
+      // Keep within viewport
+      var w = modal.offsetWidth || 680;
+      var h = modal.offsetHeight || 400;
+      newX = Math.max(0, Math.min(newX, window.innerWidth - w));
+      newY = Math.max(0, Math.min(newY, window.innerHeight - 40));
+      modal.style.left = newX + 'px';
+      modal.style.top = newY + 'px';
+    });
+
+    document.addEventListener('mouseup', function() {
+      if (isDragging) {
+        isDragging = false;
+        modal.classList.remove('dragging');
+      }
+    });
+  }
+
+  // Reset position when modal opens (so it re-centers)
+  function resetDragPosition(modal) {
+    if (modal && modal.dataset.dragged) {
+      modal.style.position = '';
+      modal.style.left = '';
+      modal.style.top = '';
+      modal.style.margin = '';
+      delete modal.dataset.dragged;
+      modal.classList.remove('draggable-modal');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function() {
+    // Snapshot modal
+    var snapContent = document.querySelector('#ov-property-snapshot-modal .snap-content');
+    var snapHandle = document.querySelector('#ov-property-snapshot-modal .snap-header');
+    makeDraggable(snapContent, snapHandle);
+
+    // Communities modal
+    var commModal = document.querySelector('#ov-prop-units-modal > div');
+    var commHandle = commModal ? commModal.querySelector('h2') : null;
+    if (commHandle) {
+      commHandle.style.cursor = 'move';
+      makeDraggable(commModal, commHandle);
+    }
+
+    // Service card modal
+    var scModal = document.querySelector('#serviceCardModal > div');
+    var scHandle = scModal ? scModal.querySelector('div:first-child') : null;
+    if (scHandle) {
+      scHandle.style.cursor = 'move';
+      makeDraggable(scModal, scHandle);
+    }
+
+    // Reset positions when modals are opened
+    var _origOpenSnap = window.openOvPropertySnapshot;
+    window.openOvPropertySnapshot = function() {
+      resetDragPosition(snapContent);
+      return _origOpenSnap.apply(this, arguments);
+    };
+    var _origOpenTO = window.openTradeOutSnapshot;
+    window.openTradeOutSnapshot = function() {
+      resetDragPosition(snapContent);
+      return _origOpenTO.apply(this, arguments);
+    };
+  });
+})();
+</script>
 {% endblock %}
