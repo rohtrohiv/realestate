@@ -3635,8 +3635,42 @@ function exportDetailExcel() {
   else { exportToLeaseExcel(); }
 }
 function emailDetailEml() {
+  if (window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode) {
+    // For revenue/delinquency/exposure/service request detail, generate email from the rendered HTML
+    _emailRenderedDetail();
+    return;
+  }
   if (window._unitDetailMode) { _emailUnitDetailEml(); }
   else { emailToLeases(); }
+}
+function _emailRenderedDetail() {
+  var title = document.getElementById('ov-unit-detail-title').textContent || 'Detail';
+  var body = document.getElementById('ov-unit-detail-body');
+  if (!body) return;
+  var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
+
+  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+  h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+  h += '<h2 style="margin:0;font-size:18px;">' + title + '</h2>';
+  h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
+  h += '<div style="padding:16px 20px;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;">';
+  h += body.innerHTML;
+  h += '</div></div>';
+
+  var subject = title + ' - ' + asOf;
+  var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+  var eml = 'Subject: ' + subject + '\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+  eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+  eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+  eml += '<html><body>' + h + '</body></html>\r\n';
+  eml += '--' + boundary + '--\r\n';
+
+  var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.eml';
+  var blob = new Blob([eml], {type: 'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = fn; a.click();
+  URL.revokeObjectURL(url);
 }
 function _exportDelinquencyDetail() {
   var dd = window._delinquencyDetailData;
