@@ -23,8 +23,9 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 
 
 /* ── Page wrapper ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 .demo-wrap {
-    padding: 0 24px 48px;
+    padding: 0;
     max-width: none;
 }
 
@@ -363,6 +364,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     <div>
       <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Demographics</div>
       <div class="page-title-text">Demographics Analytics</div>
+      {% include 'dashboard/partials/_insights_subheader.html' %}
     </div>
     <div class="dash-actions">
       {% if not no_property_access %}
@@ -638,12 +640,12 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
           <div class="mini-kpi">
             <div class="mini-kpi-label">Current</div>
             <div class="mini-kpi-value">{{ resident_types.current|intcomma }}</div>
-            <span class="badge badge-success">{% widthratio resident_types.current total_residents 100 %}%</span>
+            <span class="badge badge-success">{% widthratio resident_types.current total_all_residents 100 %}%</span>
           </div>
           <div class="mini-kpi">
             <div class="mini-kpi-label">Former</div>
             <div class="mini-kpi-value">{{ resident_types.former|intcomma }}</div>
-            <span class="badge badge-neutral">{% widthratio resident_types.former total_residents 100 %}%</span>
+            <span class="badge badge-neutral">{% widthratio resident_types.former total_all_residents 100 %}%</span>
           </div>
         </div>
       </div>

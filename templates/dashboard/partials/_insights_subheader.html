@@ -1,0 +1,65 @@
+{% load humanize %}
+{# Shared subheader for Insights & Analytics pages #}
+<div style="font-size:12px;color:#6D6A63;margin-top:2px;">
+  <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
+    {{ insights_communities }} Communit{{ insights_communities|pluralize:"y,ies" }}
+  </span>
+  &middot; {{ insights_units|intcomma }} Units
+  &middot;
+  <span style="display:inline-flex;align-items:center;gap:4px;">
+    As of
+    {% if insights_as_of_options %}
+    <select onchange="var p=new URLSearchParams(window.location.search);if(this.value){p.set('as_of',this.value)}else{p.delete('as_of')};window.location.href=window.location.pathname+'?'+p.toString();"
+      style="background:transparent;border:none;border-bottom:1px dotted #4A90D9;border-radius:0;color:#4A90D9;font-size:inherit;font-weight:600;padding:0 2px 1px;cursor:pointer;outline:none;font-family:inherit;">
+      {% for opt in insights_as_of_options %}
+        <option value="{{ opt.value }}" {% if insights_selected_as_of == opt.value %}selected{% elif not insights_selected_as_of and forloop.first %}selected{% endif %}>{{ opt.label }}</option>
+      {% endfor %}
+    </select>
+    {% else %}
+    <span style="font-weight:600;">{{ insights_as_of }}</span>
+    {% endif %}
+  </span>
+</div>
+
+{# Community list modal #}
+<div id="insightsCommunityModal" style="position:fixed;inset:0;z-index:1100;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;" onclick="if(event.target===this)this.style.display='none'">
+  <div style="background:#fff;border-radius:14px;width:520px;max-width:94vw;max-height:80vh;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <h3 style="margin:0;font-size:18px;font-weight:700;color:#1D1B18;">Communities <span style="font-size:14px;color:#6D6A63;font-weight:500;">({{ insights_communities }})</span></h3>
+      <button onclick="document.getElementById('insightsCommunityModal').style.display='none'" style="background:none;border:none;font-size:22px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:12px 24px;">
+      <input id="insightsCommSearch" type="text" placeholder="Search communities..." oninput="var q=this.value.toLowerCase();document.querySelectorAll('.ins-comm-row').forEach(function(r){r.style.display=r.dataset.name.toLowerCase().includes(q)?'':'none'});"
+        style="width:100%;padding:8px 14px;border-radius:8px;border:1px solid #ECEAE5;font-size:13px;outline:none;box-sizing:border-box;font-family:'DM Sans',system-ui,sans-serif;" />
+    </div>
+    <div style="max-height:400px;overflow-y:auto;padding:0 24px 16px;">
+      <table style="width:100%;border-collapse:collapse;">
+        <thead>
+          <tr style="background:#F9F8F5;">
+            <th style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Code</th>
+            <th style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Community</th>
+            <th style="padding:8px 12px;text-align:right;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Units</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in insights_community_list %}
+          <tr class="ins-comm-row" data-name="{{ p.property_name }}" style="border-bottom:1px solid #F5F5F0;">
+            <td style="padding:8px 12px;font-size:13px;color:#6D6A63;">{{ p.property_number }}</td>
+            <td style="padding:8px 12px;font-size:13px;">{{ p.property_name }}</td>
+            <td style="padding:8px 12px;font-size:13px;text-align:right;font-weight:600;">{{ p.total_units|intcomma }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="3" style="padding:16px;text-align:center;color:#6D6A63;">No communities found</td></tr>
+          {% endfor %}
+          {% if insights_community_list %}
+          <tr style="background:#F9F8F5;font-weight:700;">
+            <td style="padding:8px 12px;"></td>
+            <td style="padding:8px 12px;font-size:13px;">Total ({{ insights_communities }})</td>
+            <td style="padding:8px 12px;font-size:13px;text-align:right;">{{ insights_units|intcomma }}</td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

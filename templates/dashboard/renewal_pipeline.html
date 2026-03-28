@@ -5,7 +5,7 @@
 {% block extra_head %}
 <style>
 :root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
-body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
+body { font-family:'DM Sans',system-ui,sans-serif!important;background:var(--page-bg)!important; }
 .ia-wrap { padding:0 24px 48px;max-width:none; }
 .ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
 .ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
@@ -90,12 +90,14 @@ body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var
   {% else %}
 
   <!-- Header -->
-  <div class="ia-hdr">
+  <div class="ia-header" style="background:#fff;border-bottom:1px solid var(--bdr,#ECEAE5);padding:10px 32px;margin:0 -24px 28px;position:sticky;top:0;z-index:50;display:flex;align-items:center;justify-content:space-between;">
     <div>
-      <div class="ia-title">Renewal Pipeline</div>
-      <div class="ia-sub">Next 90 days &middot; lease expirations, renewal decisions, and rent movement</div>
+      <div style="font-size:13px;font-weight:700;color:#273B56;text-transform:uppercase;letter-spacing:.06em;">RENEWAL PIPELINE</div>
+      {% include 'dashboard/partials/_insights_subheader.html' %}
     </div>
-    <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+    </div>
   </div>
 
   <!-- KPI Cards -->
