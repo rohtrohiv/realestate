@@ -1049,6 +1049,7 @@ def financial_reporting(request):
 		'total_communities': len(community_data),
 		'period_options': period_options,  # For year/quarter dropdowns
 		'month_options': month_options,  # Pre-formatted month options
+		'month_options_json': json.dumps(month_options),
 		'investors': investors,
 		'regional_managers': managers,
 		'all_communities': communities_list,

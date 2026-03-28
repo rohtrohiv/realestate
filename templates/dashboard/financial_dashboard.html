@@ -6,6 +6,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-serif; }
 #root { min-height: calc(100vh - 80px); }
 @media print {
@@ -28,7 +29,10 @@ body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-s
 <script src="https://d3js.org/d3.v7.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone@7.26.10/babel.min.js"></script>
-<script>const __FINANCIAL_DATA__ = {{ financial_data_json|safe }};</script>
+<script>
+const __FINANCIAL_DATA__ = {{ financial_data_json|safe }};
+const __TOTAL_UNITS__ = {{ total_units|default:"0" }};
+</script>
 <script type="text/babel">
 {% verbatim %}
 const {useState,useMemo,useRef,useEffect} = React;
@@ -89,19 +93,27 @@ function App(){
   const prop=view.propId?D.props.find(p=>p.id===view.propId):null;
 
   return(<div style={{background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
-    <div style={{background:"#fff",borderBottom:`1px solid ${C.border}`,padding:"10px 32px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-      <div style={{display:"flex",alignItems:"center",gap:12}}>
-        <div style={{fontSize:11,color:C.txL,letterSpacing:"1px",textTransform:"uppercase"}}>Financial Dashboard</div>
-        {(D.available_years||[]).map(y=>{
-          const active=y===D.selected_year;
-          const url=new URL(window.location.href);url.searchParams.set('year',y);
-          return(<a key={y} href={url.toString()} style={{fontSize:11,fontWeight:active?700:400,color:active?C.gold:C.txL,textDecoration:"none",letterSpacing:"0.5px",padding:"2px 8px",borderRadius:4,background:active?"rgba(196,155,75,0.12)":"transparent"}}>{y}</a>);
-        })}
-      </div>
-      <div style={{display:"flex",alignItems:"center",gap:12,fontSize:12}}>
-        <span style={{color:view.page==="portfolio"?C.gold:C.blue,cursor:"pointer",fontWeight:view.page==="portfolio"?600:400}} onClick={()=>go("portfolio")}>Portfolio</span>
-        {prop&&<><span style={{color:C.txL}}>›</span><span style={{color:C.gold,fontWeight:600}}>{prop.short}</span></>}
-        <button onClick={()=>window.print()} style={{padding:"5px 14px",borderRadius:6,border:"1px solid #E5E3DA",background:"#fff",fontSize:11,fontWeight:600,color:C.navy,cursor:"pointer",display:"flex",alignItems:"center",gap:5,fontFamily:"inherit",marginLeft:8}}>{"\uD83D\uDDA8"} Print / PDF</button>
+    <div style={{background:"#fff",borderBottom:`1px solid ${C.border}`,padding:"10px 32px",margin:"0 -24px 28px",position:"sticky",top:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+      <div style={{display:"flex",alignItems:"center",width:"100%",justifyContent:"space-between"}}>
+        <div style={{flex:1}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#C69214",textTransform:"uppercase",letterSpacing:".06em",marginTop:2}}>Financial Reporting</div>
+          <div style={{fontSize:12,color:"#6D6A63",marginTop:2}}>
+            <span style={{fontWeight:600,color:"#3B7DD8",textDecoration:"underline",textDecorationStyle:"dotted",cursor:"pointer"}} onClick={()=>go("portfolio")}>{D.props.length} Communit{D.props.length===1?"y":"ies"}</span>
+            {" \u00B7 "}{(__TOTAL_UNITS__||D.props.reduce((s,p)=>s+(p.units||0),0)).toLocaleString()}{" Units"}
+            {prop&&<><span style={{color:"#A8A49D"}}>{" \u00B7 "}</span><span style={{color:"#C69214",fontWeight:600}}>{prop.short}</span></>}
+            {" \u00B7 As of "}
+            <select onChange={e=>{const url=new URL(window.location.href);url.searchParams.set('year',e.target.value);window.location.href=url.toString()}} value={D.selected_year||""} style={{background:"transparent",border:"none",borderBottom:"1px dotted #3B7DD8",borderRadius:0,color:"#3B7DD8",fontSize:"inherit",fontWeight:600,padding:"0 2px 1px",cursor:"pointer",outline:"none",fontFamily:"inherit"}}>
+              {(D.available_years||[]).map(y=><option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+          <button onClick={()=>window.print()} style={{display:"flex",alignItems:"center",gap:5,padding:"6px 14px",borderRadius:8,background:"#fff",border:"1px solid #ECEAE5",color:"#6D6A63",fontSize:12,fontWeight:500,cursor:"pointer",fontFamily:"'DM Sans',system-ui,sans-serif",transition:"border-color .15s, color .15s"}} onMouseEnter={e=>{e.currentTarget.style.borderColor="#273B56";e.currentTarget.style.color="#273B56"}} onMouseLeave={e=>{e.currentTarget.style.borderColor="#ECEAE5";e.currentTarget.style.color="#6D6A63"}}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            Print / PDF
+          </button>
+        </div>
+        <div style={{flex:1}}></div>
       </div>
     </div>
     <div style={{padding:"24px 32px 60px"}}>

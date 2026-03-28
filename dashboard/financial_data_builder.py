@@ -448,8 +448,8 @@ def build_financial_data(investor_exclude='LivCor', year=None):
         IncomeStatementSummary.objects.values_list('property_code', flat=True).distinct()
     )
 
-    # Properties with actuals or budget (not summary-only)
-    all_prop_codes = actual_props | budget_props
+    # Properties with actuals or budget (not summary-only); discard blank codes
+    all_prop_codes = (actual_props | budget_props) - {'', None}
 
     # Filter out LivCor if requested
     if investor_exclude:
@@ -572,12 +572,20 @@ def build_financial_data(investor_exclude='LivCor', year=None):
         '143': '142',   # Olympus Falcon Landing
     }
 
-    # Properties with no lease trend entry — hardcode units from Portfolio Excel
-    _MANUAL_UNITS = {
-        '139': 384,     # Coronado on Briarwood (acquired Nov 2025, no trend data yet)
-        '810': 291,     # Terra Apartments (total_units null in actuals, name mismatch in Excel)
-        '804': 216,     # WCW Olympus Bozeman (listed as "Avion Apartments" in Excel, name mismatch)
-    }
+    # Load unit counts from single source of truth (vw_property_source_of_truth)
+    _sot_units = {}  # property_code (str) -> unit_count (int)
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT property_code, unit_count "
+                "FROM web_ai.vw_property_source_of_truth "
+                "WHERE property_code IS NOT NULL AND unit_count IS NOT NULL"
+            )
+            for _pcode, _ucount in _cur.fetchall():
+                _sot_units[str(int(_pcode))] = int(_ucount)
+    except Exception:
+        logger.warning('build_financial_data: failed to load units from vw_property_source_of_truth', exc_info=True)
 
     props = []
     portfolio_totals = defaultdict(float)
@@ -591,7 +599,7 @@ def build_financial_data(investor_exclude='LivCor', year=None):
         info_a = prop_info_from_actuals.get(code, {})
         info_b = prop_info_from_budget.get(code, {})
         pname = meta.get('name') or info_a.get('name') or info_b.get('name') or f'Property {code}'
-        units = meta.get('units') or info_a.get('units') or info_b.get('units') or _MANUAL_UNITS.get(code, 0)
+        units = _sot_units.get(code) or meta.get('units') or info_a.get('units') or info_b.get('units') or 0
         sqft = info_a.get('sqft') or info_b.get('sqft') or 0
         location = prop_location.get(code, {})
         city = location.get('city', '')
