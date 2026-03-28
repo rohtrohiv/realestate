@@ -3616,9 +3616,12 @@ function emailSnapshot() {
 
   var hasOcc = emailRows[0] && emailRows[0].occupied !== undefined;
   var hasExp = emailRows[0] && emailRows[0].expirations !== undefined;
+  var hasDel = emailRows[0] && emailRows[0].d0_30 !== undefined;
+  var hasSR = emailRows[0] && emailRows[0].opened !== undefined && emailRows[0].closed !== undefined;
+  var _dp = hasDel ? '$' : prefix;
 
   var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
-  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">';
+  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
   h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
   h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Community' + selLabel + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of {{ snapshot_date_display }}</p></div>';
@@ -3626,7 +3629,10 @@ function emailSnapshot() {
   h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Community</th>';
   if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
   if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
-  h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Value</th></tr>';
+  if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
+  if (hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Opened</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Closed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Avg Days</th>';
+  if (!hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
+  h += '</tr>';
 
   var sorted = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
   for (var i = 0; i < sorted.length; i++) {
@@ -3635,7 +3641,14 @@ function emailSnapshot() {
     h += '<tr style="background:' + bg + ';"><td style="padding:4px 8px;">' + (r.code||'') + '</td><td style="padding:4px 8px;">' + r.name + '</td>';
     if (hasOcc) h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupied||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.vacant||0).toLocaleString() + '</td>';
     if (hasExp) h += '<td style="padding:4px 8px;text-align:right;">' + (r.expirations||0) + '</td><td style="padding:4px 8px;text-align:right;">' + (r.renewed||0) + '</td>';
-    h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits:2}) : r.value) + unit + '</td></tr>';
+    if (hasDel) h += '<td style="padding:4px 8px;text-align:right;">' + (r.d0_30 > 0 ? '$' + r.d0_30.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d31_60 > 0 ? '$' + r.d31_60.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d61_90 > 0 ? '$' + r.d61_90.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d90_plus > 0 ? '$' + r.d90_plus.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    if (hasSR) {
+      h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + r.opened + '</td>';
+      h += '<td style="padding:4px 8px;text-align:right;color:#22915A;">' + r.closed + '</td>';
+      h += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+    }
+    if (!hasSR) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
+    h += '</tr>';
   }
   h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>';
 
