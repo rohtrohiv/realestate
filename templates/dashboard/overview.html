@@ -3673,19 +3673,24 @@ function emailDetailEml() {
   else { emailToLeases(); }
 }
 function _exportRenderedDetail() {
-  // Generic export: capture the detail table HTML and export as xlsx from rendered data
   var title = document.getElementById('ov-unit-detail-title').textContent || 'Detail';
   var asOf = (_getAsOfParam() || '').replace(/\//g, '-');
   var body = document.getElementById('ov-unit-detail-body');
   if (!body) return;
-  // Find all tables in the body and export first one
   var tables = body.querySelectorAll('table');
   if (!tables.length) return;
   var wb = XLSX.utils.book_new();
+  // Try to find property name headers before each table
+  var propHeaders = body.querySelectorAll('div[style*="font-size:15px"][style*="font-weight:700"]');
   tables.forEach(function(tbl, i) {
     var ws = XLSX.utils.table_to_sheet(tbl);
-    var tabName = (i === 0 ? title : title + ' (' + (i+1) + ')').substring(0, 31);
-    XLSX.utils.book_append_sheet(wb, ws, tabName);
+    var tabName = title;
+    if (propHeaders.length > i && propHeaders[i].textContent) {
+      tabName = propHeaders[i].textContent.trim();
+    } else if (i > 0) {
+      tabName = title + ' (' + (i+1) + ')';
+    }
+    XLSX.utils.book_append_sheet(wb, ws, tabName.substring(0, 31));
   });
   var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.xlsx';
   XLSX.writeFile(wb, fn);
