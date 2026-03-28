@@ -41,15 +41,7 @@
   .brand-logo{height:55px;width:auto;flex:0 0 auto;display:block}
   .brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'DM Sans',system-ui,sans-serif}
 
-    /* HAMBURGER */
-  .hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
-  .hamburger .bar{position:absolute;width:18px;height:2px;background:var(--nav-text);transition:.25s}
-  .hamburger .bar:nth-child(1){transform:translateY(-5px)}
-  .hamburger .bar:nth-child(2){transform:translateY(0)}
-  .hamburger .bar:nth-child(3){transform:translateY(5px)}
-  .hamburger.open .bar:nth-child(1){transform:rotate(45deg)}
-  .hamburger.open .bar:nth-child(2){opacity:0}
-  .hamburger.open .bar:nth-child(3){transform:rotate(-45deg)}
+    /* HAMBURGER — removed */
 
     /* NAV */
   .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -137,21 +129,8 @@
     font-size:13px;
   }
   
-  /* Overlay / drawer (hidden by default) */
-  /* Drawer and overlay start below the fixed topbar */
-  .overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:200}
-  .drawer{
-    position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;background:var(--nav-bg);color:var(--nav-text);
-    transform:translateX(-100%);transition:.25s;box-shadow:2px 0 20px rgba(0,0,0,.25);padding:12px 12px 18px 12px;
-    overflow:auto;z-index:210;
-  }
-  .drawer.open{transform:translateX(0)}
-  .overlay.open{display:block}
-  .drawer .big-item{
-    display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;
-    padding:10px 6px;border-radius:4px;font-family:'DM Sans',system-ui,sans-serif
-  }
-  .drawer .big-item:hover{background:#2A474B}
+  /* Loading overlay */
+  /* Drawer/overlay — removed */
   /* Global full-page loading overlay used across the app */
   .loading-overlay{position:fixed;inset:0;background:rgba(3,11,12,0.45);display:none;align-items:center;justify-content:center;z-index:1100}
   .loading-box{background:rgba(255,255,255,0.98);padding:12px 16px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 8px 40px rgba(2,6,8,0.35)}
@@ -240,29 +219,7 @@
   }
   .nav-dropdown:hover .dropdown-arrow { transform: rotate(180deg); }
 
-  /* ===== DRAWER GROUPED SECTIONS ===== */
-  .drawer-group-label {
-    font-size: 10px;
-    font-weight: 800;
-    letter-spacing: .12em;
-    text-transform: uppercase;
-    color: rgba(89,230,246,0.7);
-    padding: 14px 6px 4px 6px;
-    font-family: 'DM Sans', system-ui, sans-serif;
-  }
-  .drawer-group-label:first-child { padding-top: 4px; }
-  .drawer .big-item.drawer-child {
-    font-size: 15px;
-    font-weight: 600;
-    padding: 8px 6px 8px 14px;
-    opacity: 0.9;
-  }
-  .drawer .big-item.drawer-child:hover { opacity: 1; }
-  .drawer .big-item.drawer-child.nav-child-active {
-    border-left: 3px solid #59E6F6;
-    padding-left: 11px;
-    opacity: 1;
-  }
+  /* Drawer group styles — removed */
   </style>
   {% block extra_head %}{% endblock %}
 
@@ -514,11 +471,6 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-            <!-- Hamburger -->
-            <button class="hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false" aria-controls="overlay">
-                <span class="bar"></span><span class="bar"></span><span class="bar"></span>
-            </button>
-
             <!-- Filter toggle (was here but now floating) -->
 
             <!-- Brand -->
@@ -666,51 +618,7 @@
         <div class="loading-text">Loading…</div>
       </div>
     </div>
-  <!-- Overlay drawer (minimal) -->
-  <div class="overlay" id="overlay" aria-hidden="true">
-    <nav class="drawer" id="drawer" aria-label="Main Menu">
-
-      <div class="drawer-group-label">Dashboard</div>
-      <a href="/overview/" class="big-item drawer-child">Portfolio Overview</a>
-      <a href="/dashboard" class="big-item drawer-child">Property Dashboard</a>
-
-      <div class="drawer-group-label">Operations</div>
-      <a href="/processes/" class="big-item drawer-child">Processes</a>
-      <a href="/critical-incidents/" class="big-item drawer-child">Critical Incidents</a>
-
-      <div class="drawer-group-label">Financials</div>
-      <a href="/financial/" class="big-item drawer-child">Financial Reporting</a>
-      <a href="/card-transactions/" class="big-item drawer-child">Corporate Card</a>
-      <a href="/expenses/" class="big-item drawer-child">Expenses</a>
-
-      <div class="drawer-group-label">Acquisitions</div>
-      <a href="/acquisitions/" class="big-item drawer-child">Acquisitions</a>
-
-      <div class="drawer-group-label">Data &amp; Validation</div>
-      <a href="/verification/" class="big-item drawer-child">Verification</a>
-      <a href="/overview-verification/" class="big-item drawer-child">Dashboard Verification</a>
-
-      <div class="drawer-group-label">Insights &amp; Analytics</div>
-      <a href="/demographics/" class="big-item drawer-child">Demographics</a>
-      <a href="/market-rent/" class="big-item drawer-child">Market Rent</a>
-      <a href="/insights/move-out-analysis/" class="big-item drawer-child">Move-Out Analysis</a>
-      <a href="/insights/reputation/" class="big-item drawer-child">Reputation &amp; Reviews</a>
-      <a href="/insights/revenue/" class="big-item drawer-child">Revenue Optimization</a>
-      <a href="/insights/market-benchmarking/" class="big-item drawer-child">Market Benchmarking</a>
-      <a href="/insights/renewal-pipeline/" class="big-item drawer-child">Renewal Pipeline</a>
-      <a href="/insights/capex/" class="big-item drawer-child">Capital Expenditures</a>
-      <a href="/insights/insurance/" class="big-item drawer-child">Insurance &amp; Taxes</a>
-      <a href="/insights/payroll/" class="big-item drawer-child">Payroll &amp; Staffing</a>
-      <a href="/insights/investor/" class="big-item drawer-child">Investor Summary</a>
-      <a href="/insights/lease-audit/" class="big-item drawer-child">Lease Audit</a>
-
-      {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-      <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:14px 6px 6px">
-      <div class="drawer-group-label">Admin</div>
-      <a href="/access-management/" class="big-item drawer-child">&#9881; Access Management</a>
-      {% endif %}
-    </nav>
-  </div>
+  <!-- Sidebar/drawer removed — all navigation via top menu -->
 
   <main class="container">
     {% block content %}{% endblock %}
@@ -757,50 +665,10 @@
           break;
         }
       }
-      // Highlight active child in drawer
-      document.querySelectorAll('.drawer .drawer-child').forEach(a => {
-        const href = a.getAttribute('href');
-        if (href && (path.startsWith(href) || path === href.replace(/\/$/, '')))
-          a.classList.add('nav-child-active');
-      });
+      // Drawer highlight — removed
     })();
 
-    // Hamburger / overlay drawer (adapted from dashboard)
-    (function(){
-      const hamburger = document.getElementById('hamburger');
-      const overlay = document.getElementById('overlay');
-      const drawer = document.getElementById('drawer');
-      const sidebar = document.querySelector('.sidebar');
-
-      function setMenu(open){
-        if(!hamburger) return;
-        hamburger.classList.toggle('open', open);
-        if(overlay) overlay.classList.toggle('open', open);
-        if(drawer) drawer.classList.toggle('open', open);
-        // Expose drawer-open at document level for layout consumption
-        document.documentElement.classList.toggle('drawer-open', open);
-        hamburger.setAttribute('aria-expanded', open);
-        if(overlay) overlay.setAttribute('aria-hidden', !open);
-
-        // Adjust main content when drawer is open (safe guards)
-        const mainEl = document.querySelector('.main');
-        if(mainEl) mainEl.classList.toggle('drawer-open', open);
-
-        const chartsContainer = document.querySelector('.charts-container');
-        if (chartsContainer) chartsContainer.classList.toggle('drawer-open', open);
-
-        const propertyTableParent = document.querySelector('div[style*="width:100%"][style*="margin-top"]');
-        if (propertyTableParent) propertyTableParent.classList.toggle('drawer-open', open);
-      }
-
-      if(hamburger){
-        hamburger.addEventListener('click', e=>{ e.stopPropagation(); setMenu(!overlay || !overlay.classList.contains('open')); });
-      }
-      if(overlay){
-        overlay.addEventListener('click', e=>{ if(e.target===overlay) setMenu(false); });
-      }
-      document.addEventListener('keydown', e=>{ if(e.key==='Escape') setMenu(false); });
-    })();
+    // Hamburger / overlay drawer — removed
 
     // Profile panel toggle with outside click close
     (function(){
