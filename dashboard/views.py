@@ -18474,6 +18474,21 @@ def demographics_analytics(request):
 	# Get filter parameters
 	property_filter = [p for p in request.GET.getlist('property') if p]
 	status_filter = request.GET.get('status', 'current')  # current, former, all
+	state_filter = request.GET.get('state', '').strip()
+
+	# If state filter is set, resolve to property names
+	if state_filter and not property_filter:
+		try:
+			with connection.cursor() as _sf_cur:
+				_sf_cur.execute(
+					"SELECT DISTINCT community_name FROM web_ai.vw_property_source_of_truth"
+					" WHERE state = %s AND community_name IS NOT NULL"
+					" AND equity_partner NOT ILIKE '%%livcor%%'",
+					[state_filter],
+				)
+				property_filter = [r[0] for r in _sf_cur.fetchall()]
+		except Exception:
+			pass
 
 	# Base queryset restricted by RLS before applying user filters
 	# Exclude test/support accounts (materialized view is read-only)
@@ -18483,6 +18498,7 @@ def demographics_analytics(request):
 		| Q(first_name__iregex=r'^(test|testing)$')
 		| Q(last_name__iregex=r'^(test|testing)$')
 		| Q(first_name__iexact='Bee', last_name__iexact='Rosemary')
+		| Q(equity_partner__icontains='livcor')
 	)
 	if rls_active:
 		if allowed_names:
@@ -18833,8 +18849,56 @@ def demographics_analytics(request):
 		'allowed_property_numbers': allowed_numbers,
 		'allowed_property_names': allowed_names,
 		'no_property_access': no_property_access,
+		'state_filter': state_filter,
 	}
 
+	# ── State heat map data ────────────────────────────────────────────────
+	try:
+		with connection.cursor() as _sm_cur:
+			_sm_sql = (
+				"SELECT p.state,"
+				" COUNT(DISTINCT d.resident_member_id) AS residents,"
+				" ROUND(AVG(CASE WHEN d.age >= 18 AND d.age <= 99 THEN d.age END)::numeric, 1) AS avg_age,"
+				" ROUND(AVG(CASE WHEN d.current_employment_estimated_annual_income > 0"
+				"   AND d.current_employment_estimated_annual_income <= 300000"
+				"   THEN d.current_employment_estimated_annual_income END)::numeric) AS avg_income,"
+				" ROUND(100.0 * COUNT(DISTINCT CASE WHEN d.current_employment_name IS NOT NULL"
+				"   AND d.current_employment_name != ''"
+				"   AND LOWER(d.current_employment_name) NOT IN ('unemployed','none','n/a')"
+				"   THEN d.resident_member_id END)"
+				"   / NULLIF(COUNT(DISTINCT d.resident_member_id), 0), 1) AS emp_rate,"
+				" ROUND(AVG(CASE WHEN d.ledger_balance > 0 THEN d.ledger_balance END)::numeric, 0) AS avg_balance,"
+				" COUNT(DISTINCT d.community_name) AS properties"
+				" FROM web_ai.demographics d"
+				" JOIN web_ai.vw_property_source_of_truth p ON d.community_name = p.community_name"
+				" WHERE d.lease_level_occupancy_status ILIKE '%%Current%%'"
+				" AND p.equity_partner NOT ILIKE '%%livcor%%'"
+				" AND p.state IS NOT NULL"
+			)
+			_sm_params = []
+			if status_filter == 'former':
+				_sm_sql = _sm_sql.replace("ILIKE '%%Current%%'", "ILIKE '%%Former%%'")
+			if rls_active and allowed_names:
+				_sm_sql += " AND d.community_name IN (" + ','.join(['%s'] * len(allowed_names)) + ")"
+				_sm_params.extend(allowed_names)
+			_sm_sql += " GROUP BY p.state ORDER BY residents DESC"
+			_sm_cur.execute(_sm_sql, _sm_params)
+			_state_data = {}
+			for r in _sm_cur.fetchall():
+				_state_data[r[0]] = {
+					'residents': int(r[1]),
+					'avg_age': float(r[2]) if r[2] else 0,
+					'avg_income': int(r[3]) if r[3] else 0,
+					'emp_rate': float(r[4]) if r[4] else 0,
+					'avg_balance': int(r[5]) if r[5] else 0,
+					'properties': int(r[6]),
+				}
+			context['state_map_json'] = json.dumps(_state_data)
+	except Exception as _sm_exc:
+		print(f'State map data error: {_sm_exc}')
+		context['state_map_json'] = '{}'
+
+	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context = _apply_sso_context(context, request)
 	return render(request, 'dashboard/demographics.html', context)
 
@@ -31744,10 +31808,14 @@ def revenue_optimization(request):
 		allowed_names = sorted(allowed_name_set)
 		rls_active = True
 
-	rls_clause = ''
+	# Exclude Livcor properties via subquery (table has no equity_partner column)
+	livcor_clause = (" AND asset_name NOT IN ("
+		"SELECT community_name FROM web_ai.vw_property_source_of_truth "
+		"WHERE equity_partner ILIKE '%%livcor%%' AND community_name IS NOT NULL)")
+	rls_clause = livcor_clause
 	rls_params = []
 	if rls_active and allowed_names:
-		rls_clause = ' AND asset_name = ANY(%s)'
+		rls_clause += ' AND asset_name = ANY(%s)'
 		rls_params = [list(allowed_names)]
 	elif rls_active and not allowed_names:
 		return render(request, 'dashboard/revenue_optimization.html', {
@@ -31756,7 +31824,7 @@ def revenue_optimization(request):
 
 	# ── Latest period ──
 	with connection.cursor() as cur:
-		cur.execute("SELECT MAX(period) FROM web_ai.private_rental_income_property WHERE total_rental_actual IS NOT NULL AND total_rental_actual <> 0")
+		cur.execute(f"SELECT MAX(period) FROM web_ai.private_rental_income_property WHERE total_rental_actual IS NOT NULL AND total_rental_actual <> 0 {livcor_clause}")
 		latest_period = cur.fetchone()[0]
 
 	if not latest_period:
@@ -32327,6 +32395,7 @@ def moveout_analysis(request):
 		'stacked_unknown_json': _json.dumps(stacked_unknown),
 		'property_table': property_table,
 		'date_from': date_from, 'date_to': date_to,
+		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 	}
 	return render(request, 'dashboard/moveout_analysis.html', context)
 
@@ -32546,7 +32615,7 @@ def renewal_pipeline(request):
 	_new_num = "REPLACE(REPLACE(r.new_rent::text, '$', ''), ',', '')::numeric"
 	_pct_inc = f"CASE WHEN {_actual_num} > 0 THEN ({_new_num} - {_actual_num}) / {_actual_num} * 100 ELSE NULL END"
 	_dol_inc = f"({_new_num} - {_actual_num})"
-	_base_where = "r.import_type = 'Current'"
+	_base_where = "r.import_type = 'Current' AND p.equity_partner NOT ILIKE '%%livcor%%'"
 
 	with connection.cursor() as cur:
 		# ── 1. KPI Cards ──
