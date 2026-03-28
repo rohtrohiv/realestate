@@ -14,7 +14,13 @@ body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var
 .ia-grid-4 { grid-template-columns:repeat(4,1fr); }
 .ia-grid-3 { grid-template-columns:repeat(3,1fr); }
 .ia-grid-2 { grid-template-columns:repeat(2,1fr); }
-.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;position:relative;transition:box-shadow .2s,transform .15s;border-top:3px solid var(--card-accent, var(--accent)); }
+.ia-card:hover { box-shadow:0 6px 20px color-mix(in srgb, var(--card-accent, var(--accent)) 18%, transparent);transform:translateY(-2px);background:color-mix(in srgb, var(--card-accent, var(--accent)) 6%, #fff); }
+.ia-card-top { display:flex;align-items:center;justify-content:space-between;margin-bottom:8px; }
+.ia-card-icon-wrap { width:30px;height:30px;border-radius:8px;background:color-mix(in srgb, var(--card-accent, var(--accent)) 12%, #fff);display:flex;align-items:center;justify-content:center;color:var(--card-accent, var(--accent));flex-shrink:0; }
+.ia-kpi-tip-wrap { position:relative;cursor:pointer; }
+.ia-kpi-tip { display:none;position:absolute;right:0;top:calc(100% + 8px);background:#1C2C4A;color:#E2E8F0;font-size:12px;line-height:1.5;padding:10px 14px;border-radius:8px;width:220px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:100;text-transform:none;letter-spacing:0;font-weight:400;pointer-events:none; }
+.ia-kpi-tip-wrap:hover .ia-kpi-tip { display:block; }
 .ia-card-hdr { display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px; }
 .ia-card-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
 .ia-card-value { font-size:32px;font-weight:800;color:var(--text);line-height:1.1; }
@@ -26,7 +32,8 @@ body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var
 .ia-yoy { font-size:12px;font-weight:700;margin-top:4px; }
 .ia-yoy.up { color:#D44040; }
 .ia-yoy.down { color:#22915A; }
-.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
+.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;transition:box-shadow .2s,transform .15s; }
+.ia-chart-card:hover { box-shadow:0 6px 20px rgba(39,59,86,.08);transform:translateY(-2px); }
 .ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
 .ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
 .ia-chart-wrap { position:relative;height:280px; }
@@ -80,26 +87,58 @@ body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var
 
   <!-- KPI Cards -->
   <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
-    <div class="ia-card">
-      <div class="ia-card-label">Total Move-Outs</div>
+    <div class="ia-card" style="--card-accent:#2E86C1;">
+      <div class="ia-card-top">
+        <div class="ia-card-label">Total Move-Outs</div>
+        <div class="ia-kpi-tip-wrap">
+          <div class="ia-card-icon-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </div>
+          <span class="ia-kpi-tip">Total number of resident move-outs during the selected date range, excluding LivCor properties.</span>
+        </div>
+      </div>
       <div class="ia-card-value blue">{{ total_moveouts|intcomma }}</div>
       <div class="ia-yoy {% if yoy_direction == 'up' %}up{% elif yoy_direction == 'down' %}down{% else %}{% endif %}">
         {% if yoy_direction == 'up' %}&#9650;{% elif yoy_direction == 'down' %}&#9660;{% else %}&#8212;{% endif %}
         {{ yoy_change }}% YoY
       </div>
     </div>
-    <div class="ia-card">
-      <div class="ia-card-label">Top Reason</div>
+    <div class="ia-card" style="--card-accent:#8E7CC3;">
+      <div class="ia-card-top">
+        <div class="ia-card-label">Top Reason</div>
+        <div class="ia-kpi-tip-wrap">
+          <div class="ia-card-icon-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+          </div>
+          <span class="ia-kpi-tip">The most frequently reported move-out reason category during the selected period.</span>
+        </div>
+      </div>
       <div class="ia-card-value" style="font-size:22px;">{{ top_reason }}</div>
       <div class="ia-card-sub">{{ top_reason_count|intcomma }} occurrences</div>
     </div>
-    <div class="ia-card">
-      <div class="ia-card-label">Controllable %</div>
+    <div class="ia-card" style="--card-accent:{% if controllable_pct > 15 %}#D44040{% elif controllable_pct > 10 %}#D47820{% else %}#22915A{% endif %};">
+      <div class="ia-card-top">
+        <div class="ia-card-label">Controllable %</div>
+        <div class="ia-kpi-tip-wrap">
+          <div class="ia-card-icon-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+          </div>
+          <span class="ia-kpi-tip">Percentage of move-outs categorized as controllable (Dissatisfied, Affordability, Skip/Evict). Lower is better.</span>
+        </div>
+      </div>
       <div class="ia-card-value {% if controllable_pct > 15 %}red{% elif controllable_pct > 10 %}orange{% else %}green{% endif %}">{{ controllable_pct }}%</div>
       <div class="ia-card-sub">Of known-reason move-outs</div>
     </div>
-    <div class="ia-card">
-      <div class="ia-card-label">Avg Tenure</div>
+    <div class="ia-card" style="--card-accent:#48C9B0;">
+      <div class="ia-card-top">
+        <div class="ia-card-label">Avg Tenure</div>
+        <div class="ia-kpi-tip-wrap">
+          <div class="ia-card-icon-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </div>
+          <span class="ia-kpi-tip">Average length of residency (lease start to move-out date) in months, calculated from vw_fact_lease.</span>
+        </div>
+      </div>
       <div class="ia-card-value blue">{{ avg_tenure_months }} mo</div>
       <div class="ia-card-sub">Average residency before move-out</div>
     </div>
@@ -173,7 +212,7 @@ body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-  var COLORS = ['#273B56','#3B82F6','#22915A','#D47820','#D44040','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1'];
+  var COLORS = ['#1C2C4A','#4A7FB5','#6BA3BE','#8CBCCC','#A7CFD9','#2D5F4A','#5B8A72','#89AD9B','#B8816E','#D4A68C'];
   var gridColor = '#F0EDE8';
   Chart.defaults.font.family = "'DM Sans', system-ui, sans-serif";
   Chart.defaults.font.size = 11;
@@ -216,8 +255,8 @@ document.addEventListener('DOMContentLoaded', function() {
         datasets: [{
           label: 'Move-Outs',
           data: trendData,
-          borderColor: '#273B56',
-          backgroundColor: 'rgba(39,59,86,.08)',
+          borderColor: '#1C2C4A',
+          backgroundColor: 'rgba(28,44,74,.06)',
           borderWidth: 2.5,
           fill: true,
           tension: 0.3,
@@ -252,9 +291,9 @@ document.addEventListener('DOMContentLoaded', function() {
       data: {
         labels: stackLabels,
         datasets: [
-          { label: 'Controllable', data: stackCtrl, backgroundColor: '#D44040', borderRadius: 4 },
-          { label: 'Uncontrollable', data: stackUnctrl, backgroundColor: '#3B82F6', borderRadius: 4 },
-          { label: 'Unknown/Other', data: stackUnk, backgroundColor: '#E5E7EB', borderRadius: 4 },
+          { label: 'Controllable', data: stackCtrl, backgroundColor: '#B8816E', borderRadius: 4 },
+          { label: 'Uncontrollable', data: stackUnctrl, backgroundColor: '#4A7FB5', borderRadius: 4 },
+          { label: 'Unknown/Other', data: stackUnk, backgroundColor: '#DDE3E8', borderRadius: 4 },
         ]
       },
       options: {
@@ -284,4 +323,138 @@ function toggleAllRows() {
   btn.textContent = isExpanded ? 'See all ' + rows.length + ' properties' : 'Show fewer';
 }
 </script>
+
+{% if is_developer %}
+<div id="moServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
+        <h3 id="moScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('moServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="moScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+(function(){
+  var gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+
+  var sc = {
+    total_moveouts: {
+      title: 'Total Move-Outs',
+      formula: 'SUM(move_out_count) from olympus_lease_moveout_reasons_trend_monthly',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['move_out_count', 'enddateofmonth', 'equity_partner'],
+      filters: ['Date range: {{ date_from }} to {{ date_to }}', 'Excludes LivCor (equity_partner NOT ILIKE livcor)', 'YoY compares against same range minus 365 days'],
+      notes: 'Total move-out events across all non-LivCor properties. YoY change compares against the equivalent prior-year period.'
+    },
+    top_reason: {
+      title: 'Top Reason',
+      formula: 'SUM(move_out_count) GROUP BY moveout_category, ORDER BY count DESC LIMIT 1',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['moveout_category', 'move_out_count'],
+      filters: ['Excludes blank/null/undefined categories', 'Date range: {{ date_from }} to {{ date_to }}', 'Excludes LivCor'],
+      notes: 'The move-out reason category with the highest total count during the selected period.'
+    },
+    controllable_pct: {
+      title: 'Controllable %',
+      formula: 'SUM(controllable move-outs) / SUM(known-reason move-outs) × 100',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['moveout_category', 'move_out_count'],
+      filters: ['Controllable: Dissatisfied, Affordability, Skip/Evict/ForcedMove', 'Uncontrollable: Employment, Home Purchase, Military, Transfer, Familial Change, COVID, Health', 'Excludes blank/unknown categories from denominator', 'Excludes LivCor'],
+      notes: 'Percentage of move-outs due to controllable reasons. Red > 15%, Orange > 10%, Green ≤ 10%.'
+    },
+    avg_tenure: {
+      title: 'Avg Tenure',
+      formula: 'AVG(moved_out_date - lease_start_date) / 30.44 from vw_fact_lease',
+      tables: ['web_ai.vw_fact_lease', 'web_ai.vw_property_source_of_truth'],
+      fields: ['lease_start_date', 'moved_out_date', 'property_code', 'equity_partner'],
+      filters: ['Date range: moved_out_date within {{ date_from }} to {{ date_to }}', 'Valid leases only: start < end, duration 1–3650 days', 'Excludes LivCor (via property source of truth join)'],
+      notes: 'Average residency duration in months for residents who moved out during the selected period. Calculated from individual lease records, not the monthly aggregated table.'
+    },
+    donut_chart: {
+      title: 'Move-Out Categories',
+      formula: 'SUM(move_out_count) GROUP BY moveout_category, TOP 10',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['moveout_category', 'move_out_count'],
+      filters: ['Top 10 categories by count', 'Excludes blank/undefined categories', 'Excludes LivCor'],
+      notes: 'Donut chart showing the top 10 move-out reason categories and their relative proportions.'
+    },
+    monthly_trend: {
+      title: 'Monthly Trend',
+      formula: 'SUM(move_out_count) GROUP BY month',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['enddateofmonth', 'move_out_count'],
+      filters: ['Date range: {{ date_from }} to {{ date_to }}', 'Excludes LivCor'],
+      notes: 'Line chart showing total move-outs per month over the selected period.'
+    },
+    stacked_chart: {
+      title: 'Controllable vs Uncontrollable',
+      formula: 'SUM(move_out_count) GROUP BY month, category_type (controllable/uncontrollable/unknown)',
+      tables: ['web_ai.olympus_lease_moveout_reasons_trend_monthly'],
+      fields: ['enddateofmonth', 'moveout_category', 'move_out_count'],
+      filters: ['Controllable: Dissatisfied, Affordability, Skip/Evict', 'Uncontrollable: Employment, Home Purchase, Military, Transfer, etc.', 'Unknown: all other categories', 'Excludes LivCor'],
+      notes: 'Stacked bar chart showing monthly breakdown of move-outs by controllability type.'
+    }
+  };
+
+  function openMoServiceCard(key) {
+    var card = sc[key];
+    if (!card) return;
+    document.getElementById('moScTitle').textContent = card.title;
+    var html = '<table style="width:100%;border-collapse:collapse;">';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + card.formula + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + card.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + card.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(' , ') + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + card.filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + card.notes + '</td></tr>';
+    html += '</table>';
+    document.getElementById('moScBody').innerHTML = html;
+    document.getElementById('moServiceCardModal').style.display = 'flex';
+  }
+
+  // Inject gear buttons into KPI cards
+  var kpiMap = {'Total Move-Outs':'total_moveouts','Top Reason':'top_reason','Controllable %':'controllable_pct','Avg Tenure':'avg_tenure'};
+  document.querySelectorAll('.ia-card').forEach(function(card) {
+    var label = card.querySelector('.ia-card-label');
+    if (!label) return;
+    var key = kpiMap[label.textContent.trim()];
+    if (!key) return;
+    var btn = document.createElement('button');
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card: ' + label.textContent.trim();
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openMoServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    card.appendChild(btn);
+    card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+
+  // Inject gear into chart cards
+  var chartMap = {'Move-Out Categories':'donut_chart','Monthly Trend':'monthly_trend','Controllable vs Uncontrollable':'stacked_chart'};
+  document.querySelectorAll('.ia-chart-card').forEach(function(card) {
+    var title = card.querySelector('.ia-chart-title');
+    if (!title) return;
+    var key = chartMap[title.textContent.trim()];
+    if (!key) return;
+    var btn = document.createElement('button');
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card: ' + title.textContent.trim();
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openMoServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    card.style.position = 'relative';
+    card.appendChild(btn);
+    card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+
+  // Close on backdrop click
+  document.getElementById('moServiceCardModal').addEventListener('click', function(e) {
+    if (e.target === this) this.style.display = 'none';
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}
