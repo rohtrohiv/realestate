@@ -17041,8 +17041,50 @@ def property_snapshots_api(request):
 	except Exception as _att_exc:
 		print(f'[SNAPSHOT] avg_turn_time drill-through fallback failed: {_att_exc}')
 
-	# Service requests: use the KPI count (set at line ~16999) — no override needed.
-	# The KPI service_request field represents the monthly count which matches the overview card.
+	# Service requests: override with monthly opened/closed/avg from drill-through
+	try:
+		# Determine the month window from the KPI date
+		_sr_month_start = latest.replace(day=1) if latest else None
+		if _sr_month_start:
+			_sr_ts_start = datetime(_sr_month_start.year, _sr_month_start.month, _sr_month_start.day, 0, 0, 0)
+			_sr_ts_end = datetime(latest.year, latest.month, latest.day, 23, 59, 59)
+			_sr_rls = ["status NOT IN ('Canceled', 'On hold')"]
+			_sr_p = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_sr_rls.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+					_sr_p.extend(allowed_property_names)
+				else:
+					_sr_rls.append('1=0')
+			_sr_rls.append("LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'")
+			_sr_w = ' AND '.join(_sr_rls)
+			with connection.cursor() as _sr_cur:
+				_sr_cur.execute(f"""
+					SELECT community_name,
+						COUNT(DISTINCT request_number) AS opened,
+						COUNT(DISTINCT request_number) FILTER (WHERE status = 'Complete') AS closed,
+						ROUND(AVG(CASE WHEN status = 'Complete' AND completed_date_time IS NOT NULL
+							THEN GREATEST(0, EXTRACT(EPOCH FROM (completed_date_time - created_date)) / 86400)
+							END)::numeric, 1) AS avg_days
+					FROM web_ai.service_request_drill_through
+					WHERE created_date >= %s AND created_date <= %s AND {_sr_w}
+					GROUP BY community_name
+					ORDER BY community_name
+				""", [_sr_ts_start, _sr_ts_end] + _sr_p)
+				_sr_rows = []
+				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
+					_pn = (_pn or '').strip()
+					if _pn and _opened:
+						_sr_rows.append({
+							'name': _pn, 'code': _name_to_code.get(_pn, ''),
+							'value': int(_opened),
+							'opened': int(_opened), 'closed': int(_closed or 0),
+							'avg_days': float(_avg) if _avg is not None else None,
+						})
+				if _sr_rows:
+					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
+	except Exception as _sr_exc:
+		print(f'Service request monthly override failed: {_sr_exc}')
 
 	# ── Override delinquency with SUM(total_delinquent) from drill-through ──
 	try:

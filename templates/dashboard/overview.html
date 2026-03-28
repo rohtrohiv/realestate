@@ -2321,6 +2321,7 @@ function renderOvSnapshotTable(rows) {
   var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
   var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
   var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
+  var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
   var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
 
   // Update table header
@@ -2330,6 +2331,8 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (hasServiceReq) {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
   } else if (hasDelinquency) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
@@ -2392,9 +2395,14 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;color:#D44040;">' + (_d3160 > 0 ? '$' + _d3160.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
       html += '<td style="text-align:right;color:#B91C1C;">' + (_d6190 > 0 ? '$' + _d6190.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
       html += '<td style="text-align:right;color:#7F1D1D;">' + (_d90p > 0 ? '$' + _d90p.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    } else if (hasServiceReq) {
+      html += '<td style="text-align:right;font-weight:600;">' + r.opened + '</td>';
+      html += '<td style="text-align:right;color:#22915A;">' + r.closed + '</td>';
+      html += '<td style="text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+      html += '</tr>';
     }
 
-    html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+    if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
   }
 
   // Footer row
@@ -2416,6 +2424,14 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
+  } else if (hasServiceReq) {
+    var _srOpened = 0, _srClosed = 0, _srDaysSum = 0, _srDaysCount = 0;
+    sorted.forEach(function(r) { _srOpened += r.opened; _srClosed += r.closed; if (r.avg_days !== null && r.closed > 0) { _srDaysSum += r.avg_days * r.closed; _srDaysCount += r.closed; } });
+    var _srAvg = _srDaysCount > 0 ? (_srDaysSum / _srDaysCount).toFixed(1) + 'd' : '\u2014';
+    html += '<td>Total (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;font-weight:700;">' + _srOpened.toLocaleString() + '</td>';
+    html += '<td style="text-align:right;color:#22915A;">' + _srClosed.toLocaleString() + '</td>';
+    html += '<td style="text-align:right;color:#6D6A63;">' + _srAvg + '</td>';
   } else if (hasDelinquency) {
     var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
     sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
