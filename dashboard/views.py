@@ -16886,6 +16886,7 @@ def dashboard(request):
 		table_html = render_to_string('dashboard/partials/_property_table.html', context=context, request=request)
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/dashboard.html', context)
 
 

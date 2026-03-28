@@ -87,7 +87,7 @@ div[style*="width:100%"].drawer-open {
     background:#273B56;
     border:1px solid rgba(255,255,255,.15);
     color:#fff;font-size:13px;font-weight:600;
-    font-family:'DM Sans',Inter,sans-serif;
+    font-family:'DM Sans',system-ui,sans-serif;
     cursor:pointer;box-shadow:0 4px 16px rgba(39,59,86,.35);
     z-index:90;transition:left .28s ease, transform .18s, box-shadow .2s;
     white-space:nowrap;
@@ -581,12 +581,14 @@ select[multiple] option:checked {
    ═══════════════════════════════════════════ */
 
 /* Body font */
-body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; background: var(--page-bg) !important; }
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: var(--page-bg) !important; }
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 
 /* ── Page header ── */
 .dash-header {
     background: #fff; border-bottom: 1px solid var(--bdr);
-    padding: 10px 16px; margin-bottom: 24px; width: 100%;
+    padding: 10px 32px; margin: 0 -24px 28px;
+    position: sticky; top: 0; z-index: 50;
     display: flex; align-items: center; justify-content: space-between;
 }
 .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
@@ -772,7 +774,7 @@ a.card.kpi:hover, div.card.kpi:hover {
 .highlight-search { background: #fef9c3; color: #0B3A3F; }
 
 /* Container */
-.container { padding: 0 24px 48px !important; }
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 
 /* Loading spinner */
 .loading-spinner { border-top-color: var(--aqua) !important; }
@@ -1231,14 +1233,7 @@ a.card.kpi:hover, div.card.kpi:hover {
               <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Property Dashboard</div>
               <div class="page-title-text">Property Dashboard</div>
             </div>
-            <div class="dash-sub">
-              {{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
-              {% if property_list %}
-                <span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">
-                  {% if property_list|length == 1 %}{{ property_list.0 }}{% else %}{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}{% endif %}
-                </span>
-              {% else %}{{ kpi.total_properties }} Properties{% endif %}
-              &nbsp;·&nbsp;{{ kpi.total_units|default:"—"|intcomma }} Units
+            {% include 'dashboard/partials/_insights_subheader.html' %}
             </div>
           </div>
 
