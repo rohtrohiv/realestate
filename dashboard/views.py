@@ -18408,18 +18408,19 @@ def demographics_analytics(request):
 	# Calculate key metrics
 	total_residents = queryset.values('resident_member_id').distinct().count()
 	
-	# Age statistics (age is now IntegerField)
-	age_stats = queryset.filter(age__isnull=False, age__gt=0, age__lte=99).aggregate(
+	# Age statistics — adults only (18+) to exclude children listed as occupants
+	age_stats = queryset.filter(age__isnull=False, age__gte=18, age__lte=99).aggregate(
 		avg_age=Avg('age'),
 		min_age=Min('age'),
 		max_age=Max('age')
 	)
 	
-	# Income statistics (now DecimalField - can aggregate directly)
+	# Income statistics — cap at $300K to exclude bad data entry (e.g. commas entered as zeros)
+	_INCOME_CAP = 300000
 	income_stats = queryset.filter(
 		current_employment_estimated_annual_income__isnull=False,
 		current_employment_estimated_annual_income__gt=0,
-		current_employment_estimated_annual_income__lte=5000000,
+		current_employment_estimated_annual_income__lte=_INCOME_CAP,
 	).aggregate(
 		avg_income=Avg('current_employment_estimated_annual_income'),
 		min_income=Min('current_employment_estimated_annual_income'),
@@ -18449,10 +18450,10 @@ def demographics_analytics(request):
 	except Exception:
 		age_buckets = {'18-25': 0, '26-35': 0, '36-45': 0, '46-55': 0, '56-65': 0, '66+': 0}
 	
-	# Employment status
+	# Employment status (deduplicate by resident_member_id to match total_residents count)
 	employment_data = {
-		'employed': queryset.filter(current_employment_name__isnull=False).exclude(current_employment_name='').count(),
-		'income_reported': queryset.filter(current_employment_estimated_annual_income__isnull=False).count(),
+		'employed': queryset.filter(current_employment_name__isnull=False).exclude(current_employment_name='').exclude(current_employment_name__iexact='unemployed').exclude(current_employment_name__iexact='none').exclude(current_employment_name__iexact='n/a').values('resident_member_id').distinct().count(),
+		'income_reported': queryset.filter(current_employment_estimated_annual_income__isnull=False, current_employment_estimated_annual_income__gt=0, current_employment_estimated_annual_income__lte=_INCOME_CAP).values('resident_member_id').distinct().count(),
 	}
 	
 	# Marital status distribution
@@ -18469,10 +18470,10 @@ def demographics_analytics(request):
 		count=Count('site_id_property_unit_number')
 	).order_by('-count')
 	
-	# Income ranges (income is now DecimalField)
+	# Income ranges — capped at $300K to exclude bad data
 	income_ranges = {}
 	try:
-		qs_with_income = queryset.filter(current_employment_estimated_annual_income__isnull=False)
+		qs_with_income = queryset.filter(current_employment_estimated_annual_income__isnull=False, current_employment_estimated_annual_income__gt=0, current_employment_estimated_annual_income__lte=_INCOME_CAP)
 		income_ranges = {
 			'<30k': qs_with_income.filter(current_employment_estimated_annual_income__lt=30000).count(),
 			'30k-50k': qs_with_income.filter(current_employment_estimated_annual_income__gte=30000, current_employment_estimated_annual_income__lt=50000).count(),
@@ -18484,11 +18485,15 @@ def demographics_analytics(request):
 		income_ranges = {'<30k': 0, '30k-50k': 0, '50k-75k': 0, '75k-100k': 0, '100k+': 0}
 	
 	# Lease signer vs occupant
+	_current_count = base_queryset.filter(lease_level_occupancy_status__icontains='Current').values('resident_member_id').distinct().count()
+	_former_count = base_queryset.filter(lease_level_occupancy_status__icontains='Former').values('resident_member_id').distinct().count()
 	resident_types = {
-		'lease_signers': queryset.filter(lease_signer='Yes').count(),
-		'occupants': queryset.filter(occupant='Yes').count(),
-		'co_signers': queryset.filter(co_signer='Yes').count(),
-		'guarantors': queryset.filter(guarantor='Yes').count(),
+		'lease_signers': queryset.filter(lease_signer='Yes').values('resident_member_id').distinct().count(),
+		'occupants': queryset.filter(occupant='Yes').values('resident_member_id').distinct().count(),
+		'co_signers': queryset.filter(co_signer='Yes').values('resident_member_id').distinct().count(),
+		'guarantors': queryset.filter(guarantor='Yes').values('resident_member_id').distinct().count(),
+		'current': _current_count,
+		'former': _former_count,
 	}
 	
 	# Screening history
@@ -18569,7 +18574,7 @@ def demographics_analytics(request):
 	income_by_property = list(
 		queryset.filter(
 			current_employment_estimated_annual_income__gt=0,
-			current_employment_estimated_annual_income__lte=5000000,
+			current_employment_estimated_annual_income__lte=_INCOME_CAP,
 			community_name__isnull=False,
 		).exclude(community_name='')
 		.values('community_name')
@@ -18586,12 +18591,16 @@ def demographics_analytics(request):
 	)
 
 	# Top employers (exclude blanks and corporate placeholders)
-	top_employers = list(
-		queryset.filter(
-			current_employment_name__isnull=False,
-		).exclude(current_employment_name='')
+	# Exclude non-employer entries from the Top Employers chart
+	_emp_qs = (
+		queryset.filter(current_employment_name__isnull=False)
+		.exclude(current_employment_name='')
 		.exclude(current_employment_name__startswith='*')
-		.values('current_employment_name')
+	)
+	for _ne in ['retired', 'student', 'unemployed', 'self employed', 'self', 'n/a', 'none', 'disabled', 'homemaker', 'stay at home']:
+		_emp_qs = _emp_qs.exclude(current_employment_name__iexact=_ne)
+	top_employers = list(
+		_emp_qs.values('current_employment_name')
 		.annotate(count=Count('resident_member_id'))
 		.order_by('-count')[:15]
 	)
@@ -18698,6 +18707,7 @@ def demographics_analytics(request):
 	
 	context = {
 		'total_residents': total_residents,
+		'total_all_residents': _current_count + _former_count,
 		'age_stats': age_stats,
 		'income_stats': income_stats,
 		'gender_dist': gender_dist,
@@ -31440,8 +31450,29 @@ def moveout_analysis(request):
 		known_total = int(cur.fetchone()[0] or 0)
 		controllable_pct = round(controllable_count / known_total * 100, 1) if known_total else 0.0
 
-		# ── KPI 4: Avg tenure (not available in monthly table, skip)
+		# ── KPI 4: Avg tenure — calculated from vw_fact_lease (lease_start_date to moved_out_date)
 		avg_tenure_months = 0.0
+		try:
+			_tenure_sql = (
+				"SELECT ROUND(AVG(f.moved_out_date::date - f.lease_start_date::date)::numeric / 30.44, 1)"
+				" FROM web_ai.vw_fact_lease f"
+				" JOIN web_ai.vw_property_source_of_truth p ON f.property_code = p.property_code"
+				" WHERE f.moved_out_date IS NOT NULL AND f.lease_start_date IS NOT NULL"
+				" AND f.moved_out_date >= %s AND f.moved_out_date <= %s"
+				" AND f.lease_start_date < f.moved_out_date"
+				" AND (f.moved_out_date::date - f.lease_start_date::date) BETWEEN 1 AND 3650"
+				" AND p.equity_partner NOT ILIKE '%%livcor%%'"
+			)
+			_tenure_params = [date_from, date_to]
+			if rls_active and allowed_names:
+				_tenure_sql += " AND p.community_name IN (" + ','.join(['%s'] * len(allowed_names)) + ")"
+				_tenure_params.extend(allowed_names)
+			cur.execute(_tenure_sql, _tenure_params)
+			_t = cur.fetchone()[0]
+			if _t is not None:
+				avg_tenure_months = float(_t)
+		except Exception as _tenure_exc:
+			print(f'Tenure calc error: {_tenure_exc}')
 
 		# ── Chart 1: Donut — top 10 categories
 		cur.execute(f"""
@@ -31499,11 +31530,34 @@ def moveout_analysis(request):
 		""", base_params)
 		prop_top_reasons = {r[0]: r[1] for r in cur.fetchall()}
 
+	# Pre-fetch per-property avg tenure from vw_fact_lease
+	_prop_tenure = {}
+	try:
+		with connection.cursor() as _tc:
+			_tc.execute(
+				"SELECT p.community_name,"
+				" ROUND(AVG(f.moved_out_date::date - f.lease_start_date::date)::numeric / 30.44, 1)"
+				" FROM web_ai.vw_fact_lease f"
+				" JOIN web_ai.vw_property_source_of_truth p ON f.property_code = p.property_code"
+				" WHERE f.moved_out_date IS NOT NULL AND f.lease_start_date IS NOT NULL"
+				" AND f.moved_out_date >= %s AND f.moved_out_date <= %s"
+				" AND f.lease_start_date < f.moved_out_date"
+				" AND (f.moved_out_date::date - f.lease_start_date::date) BETWEEN 1 AND 3650"
+				" AND p.equity_partner NOT ILIKE '%%livcor%%'"
+				" GROUP BY p.community_name",
+				[date_from, date_to],
+			)
+			for _pn, _pt in _tc.fetchall():
+				if _pn and _pt is not None:
+					_prop_tenure[_pn] = float(_pt)
+	except Exception:
+		pass
+
 	property_table = []
 	for r in prop_rows:
 		pname, total, ctrl, known = r[0], int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)
 		cpct = round(float(ctrl) / float(known) * 100, 1) if known > 0 else 0.0
-		tenure = 0.0
+		tenure = _prop_tenure.get(pname, 0.0)
 		risk = 'high' if cpct > 15 else ('watch' if cpct > 10 else 'ok')
 		property_table.append({
 			'name': pname, 'total': total, 'controllable_pct': cpct,
