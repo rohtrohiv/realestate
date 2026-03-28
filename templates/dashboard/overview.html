@@ -3138,8 +3138,10 @@ function _renderExposureSection(data, propName) {
   h += '<span style="color:#6D6A63;">' + totalUnits + ' total units</span>';
   h += '</div></div>';
 
-  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
-  tbl += '<thead><tr style="background:#F9FAFB;">';
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  tbl += '<thead>';
+  tbl += '<tr><th colspan="9" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  tbl += '<tr style="background:#F9FAFB;">';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Floor Plan</th>';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Type</th>';
@@ -3458,7 +3460,8 @@ function showSelectedToLeases() {
   var names = _getSelectedPropertyNames();
   if (!names.length) return;
   window._toLeaseIncludeProperty = true;
-  window._toLeasePropertyName = null;
+  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
+  window._toLeaseSelectedNames = names;
   document.getElementById('toLeaseActions').style.display = 'inline';
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
@@ -3680,17 +3683,16 @@ function _exportRenderedDetail() {
   var tables = body.querySelectorAll('table');
   if (!tables.length) return;
   var wb = XLSX.utils.book_new();
-  // Try to find property name headers before each table
-  var propHeaders = body.querySelectorAll('div[style*="font-size:15px"][style*="font-weight:700"]');
+  var usedNames = {};
   tables.forEach(function(tbl, i) {
     var ws = XLSX.utils.table_to_sheet(tbl);
-    var tabName = title;
-    if (propHeaders.length > i && propHeaders[i].textContent) {
-      tabName = propHeaders[i].textContent.trim();
-    } else if (i > 0) {
-      tabName = title + ' (' + (i+1) + ')';
-    }
-    XLSX.utils.book_append_sheet(wb, ws, tabName.substring(0, 31));
+    var tabName = tbl.getAttribute('data-property') || title;
+    if (i > 0 && tabName === title) tabName = title + ' (' + (i+1) + ')';
+    tabName = tabName.substring(0, 31);
+    // Ensure unique tab names
+    if (usedNames[tabName]) { tabName = tabName.substring(0, 28) + ' ' + (i+1); }
+    usedNames[tabName] = true;
+    XLSX.utils.book_append_sheet(wb, ws, tabName);
   });
   var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.xlsx';
   XLSX.writeFile(wb, fn);
@@ -3931,17 +3933,29 @@ function _toLeaseExportParams() {
 }
 
 function exportToLeaseExcel() {
-  var url = window._toLeasePropertyName
-    ? '/api/trade-out-export/?scope=property&' + _toLeaseExportParams()
-    : '/api/trade-out-export/?' + _toFilterParams();
-  window.open(url, '_blank');
+  if (window._toLeasePropertyName) {
+    // Single property — server-side export
+    window.open('/api/trade-out-export/?scope=property&' + _toLeaseExportParams(), '_blank');
+  } else if (window._toLeaseSelectedNames && window._toLeaseSelectedNames.length) {
+    // Multi-select — export the filtered client-side data from the rendered table
+    _exportRenderedDetail();
+  } else {
+    // All leases — server-side export
+    window.open('/api/trade-out-export/?' + _toFilterParams(), '_blank');
+  }
 }
 
 function emailToLeases() {
-  var url = window._toLeasePropertyName
-    ? '/api/trade-out-email-outlook-leases/?property_name=' + encodeURIComponent(window._toLeasePropertyName) + '&' + _toFilterParams()
-    : '/api/trade-out-email-outlook-leases/?' + _toFilterParams();
-  window.location.href = url;
+  if (window._toLeasePropertyName) {
+    // Single property
+    window.location.href = '/api/trade-out-email-outlook-leases/?property_name=' + encodeURIComponent(window._toLeasePropertyName) + '&' + _toFilterParams();
+  } else if (window._toLeaseSelectedNames && window._toLeaseSelectedNames.length) {
+    // Multi-select — email the rendered detail
+    _emailRenderedDetail();
+  } else {
+    // All leases
+    window.location.href = '/api/trade-out-email-outlook-leases/?' + _toFilterParams();
+  }
 }
 
 // ── Unit Detail drill-down (Total Units / Occupancy) ──
