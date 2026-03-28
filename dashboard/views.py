@@ -70,6 +70,66 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 logger = logging.getLogger(__name__)
 
 
+def _get_insights_subheader(request=None):
+	"""Return common subheader context for Insights & Analytics pages (communities, units, as-of date options)."""
+	try:
+		from django.db.models import Max, Count, Sum
+		snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+
+		# Build available month options (last 24 months)
+		available_dates = list(
+			kpi_qs.filter(total_rental_income__isnull=False)
+			.values_list('enddateofmonth', flat=True)
+			.distinct().order_by('-enddateofmonth')[:24]
+		)
+
+		# Handle as_of URL param
+		selected_as_of = None
+		if request:
+			_as_of_param = request.GET.get('as_of', '')
+			if _as_of_param:
+				try:
+					from datetime import datetime as _dt
+					_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
+					if _parsed in available_dates:
+						selected_as_of = _parsed
+				except (ValueError, TypeError):
+					pass
+
+		latest_kpi = selected_as_of or (available_dates[0] if available_dates else None)
+		latest_snap = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
+		display_date = latest_kpi or latest_snap
+		if display_date:
+			closest = snap_qs.filter(snapshotdate__lte=display_date).aggregate(latest=Max('snapshotdate'))['latest']
+			display_date = closest or latest_snap
+		snap = snap_qs.filter(snapshotdate=display_date) if display_date else snap_qs.none()
+		agg = snap.aggregate(props=Count('property_number', distinct=True), units=Sum('total_units'))
+
+		# Build community list for modal
+		community_list = list(
+			snap.values('property_number', 'property_name', 'total_units')
+			.order_by('property_name')
+			.distinct()
+		)
+
+		return {
+			'insights_communities': agg.get('props') or 0,
+			'insights_units': agg.get('units') or 0,
+			'insights_as_of': display_date.strftime('%b %Y') if display_date else '',
+			'insights_as_of_full': display_date.strftime('%m/%d/%Y') if display_date else '',
+			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
+			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
+			'insights_community_list': community_list,
+		}
+	except Exception as e:
+		print(f'_get_insights_subheader error: {e}')
+		return {
+			'insights_communities': 0, 'insights_units': 0, 'insights_as_of': '', 'insights_as_of_full': '',
+			'insights_as_of_options': [], 'insights_selected_as_of': '', 'insights_community_list': [],
+		}
+
+
 def _get_user_group_slugs(request) -> set:
     """
     UUID-safe group slug resolution for access decisions.
@@ -18900,6 +18960,7 @@ def demographics_analytics(request):
 
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/demographics.html', context)
 
 
@@ -31978,6 +32039,7 @@ def revenue_optimization(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/revenue_optimization.html', context)
 
 
@@ -32151,6 +32213,7 @@ def market_benchmarking(request):
 		'property_rows': property_rows,
 		'no_access': False,
 	})
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/market_benchmarking.html', ctx)
 
 
@@ -32397,6 +32460,7 @@ def moveout_analysis(request):
 		'date_from': date_from, 'date_to': date_to,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/moveout_analysis.html', context)
 
 
@@ -32558,6 +32622,7 @@ def reputation_analytics(request):
 		'bottom5_labels': _json.dumps(bottom5_labels),
 		'bottom5_values': _json.dumps(bottom5_values),
 	}
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/reputation_analytics.html', ctx)
 
 
@@ -32869,6 +32934,7 @@ def renewal_pipeline(request):
 		'at_risk_residents': at_risk_residents,
 		'tenure_data': tenure_data,
 	})
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/renewal_pipeline.html', ctx)
 
 
@@ -33331,6 +33397,7 @@ def insurance_tax_dashboard(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/insurance_tax_dashboard.html', context)
 
 
@@ -33594,6 +33661,7 @@ def capex_tracker(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/capex_tracker.html', context)
 
 
@@ -33848,6 +33916,7 @@ def lease_audit(request):
 			'detail_rows': detail_rows,
 			'detail_count': detail_count,
 		}
+		context.update(_get_insights_subheader(request))
 		return render(request, 'dashboard/lease_audit.html', context)
 
 	except Exception:
@@ -34139,6 +34208,7 @@ def investor_asset_summary(request):
 		'maturity_timeline_json': json.dumps(maturity_timeline[:20]),
 		'table_rows': table_rows,
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/investor_asset_summary.html', context)
 
 
@@ -34436,4 +34506,5 @@ def payroll_staffing(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/payroll_staffing.html', context)
