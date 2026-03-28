@@ -3603,12 +3603,24 @@ function emailSnapshot() {
   var label = kpi.label || _ovSnapCurrentKey;
   var unit = kpi.unit || '';
   var prefix = kpi.prefix || '';
-  var hasOcc = kpi.rows[0] && kpi.rows[0].occupied !== undefined;
-  var hasExp = kpi.rows[0] && kpi.rows[0].expirations !== undefined;
 
+  // Filter to selected properties if any
+  var selected = _getSelectedPropertyNames();
+  var emailRows = kpi.rows;
+  if (selected.length > 0) {
+    var selSet = {};
+    selected.forEach(function(n) { selSet[n] = true; });
+    emailRows = kpi.rows.filter(function(r) { return selSet[r.name]; });
+  }
+  if (!emailRows.length) emailRows = kpi.rows;
+
+  var hasOcc = emailRows[0] && emailRows[0].occupied !== undefined;
+  var hasExp = emailRows[0] && emailRows[0].expirations !== undefined;
+
+  var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
   var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">';
   h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
-  h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Community</h2>';
+  h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Community' + selLabel + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of {{ snapshot_date_display }}</p></div>';
   h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
   h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Community</th>';
@@ -3616,7 +3628,7 @@ function emailSnapshot() {
   if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
   h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Value</th></tr>';
 
-  var sorted = kpi.rows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  var sorted = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
   for (var i = 0; i < sorted.length; i++) {
     var r = sorted[i];
     var bg = i % 2 ? '#F9FAFB' : '#fff';
@@ -3630,10 +3642,18 @@ function emailSnapshot() {
   // Build filename for .eml
   var asOfDate = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
   var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
-  var emlFilename = labelClean + '_By_Community_' + asOfDate + '.eml';
+  var emlFilename;
+  if (selected.length === 1) {
+    var r0 = emailRows[0];
+    emlFilename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.eml';
+  } else if (selected.length > 1) {
+    emlFilename = 'Selected_' + labelClean + '_By_Community_' + asOfDate + '.eml';
+  } else {
+    emlFilename = labelClean + '_By_Community_' + asOfDate + '.eml';
+  }
 
   // Build .eml
-  var subject = label + ' by Community - ' + asOfDate;
+  var subject = label + ' by Community' + selLabel + ' - ' + asOfDate;
   var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
   var eml = 'Subject: ' + subject + '\r\n';
   eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';
