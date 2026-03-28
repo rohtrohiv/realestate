@@ -2727,7 +2727,7 @@ function drillSelectedProperties() {
   } else if (key === 'revenue') {
     _drillRevenueDetail(names);
   } else if (key === 'exposure') {
-    _drillExposureDetail(names[0]);
+    _drillExposureDetail(names);
   } else if (key === 'delinquency') {
     _drillDelinquencyDetail(names);
   } else if (key === 'service_requests') {
@@ -3077,14 +3077,16 @@ function _renderDelinquencySections(results, names, asOf) {
   body.innerHTML = html;
 }
 
-function _drillExposureDetail(propName) {
+function _drillExposureDetail(propNameOrNames) {
+  var names = Array.isArray(propNameOrNames) ? propNameOrNames : [propNameOrNames];
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
-  document.getElementById('ov-unit-detail-title').textContent = propName + ' \u2014 Exposure Detail';
+  var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Exposure Detail';
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
-  window._toLeasePropertyName = propName;
+  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
   window._unitDetailMode = false;
   window._revenueBreakdownMode = false;
   window._exposureDetailMode = true;
@@ -3097,82 +3099,105 @@ function _drillExposureDetail(propName) {
 
   var asOf = _getAsOfParam();
   if (!asOf) {
-    // snapshot_date_display is MM/DD/YYYY, convert to YYYY-MM-DD
     var _sdd = '{{ snapshot_date_display|default:"" }}';
     var _parts = _sdd.split('/');
     if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
   }
 
-  fetch('/api/exposure-pit/?as_of=' + asOf + '&property_name=' + encodeURIComponent(propName))
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      loading.style.display = 'none';
-      if (!data.units || !data.units.length) {
-        body.innerHTML = '<div style="text-align:center;padding:20px;color:#22915A;font-weight:600;">No exposed units \u2014 0% exposure</div>';
-        return;
-      }
-
-      var totalUnits = (data.totals && data.totals[propName]) || 0;
-      var exposed = data.units.length;
-      var vacant = 0, ntv = 0, expiring = 0;
-      data.units.forEach(function(u) {
-        if (u.status === 'Vacant') vacant++;
-        else if (u.status === 'NTV') ntv++;
-        else if (u.status === 'Expiring') expiring++;
+  var allResults = [];
+  var pending = names.length;
+  names.forEach(function(name) {
+    fetch('/api/exposure-pit/?as_of=' + asOf + '&property_name=' + encodeURIComponent(name))
+      .then(function(r) { return r.json(); })
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
+        pending--;
+        if (pending <= 0) _renderExposureSections(allResults, names, asOf);
       });
-      var expPct = totalUnits > 0 ? (exposed / totalUnits * 100).toFixed(1) : '0.0';
-      var expColor = expPct > 10 ? '#D44040' : expPct > 7 ? '#D47820' : '#22915A';
+  });
+}
 
-      document.getElementById('ov-unit-detail-count').textContent = exposed + ' exposed of ' + totalUnits + ' units';
+function _renderExposureSection(data, propName) {
+  if (!data || !data.units || !data.units.length) {
+    return '<div style="text-align:center;padding:12px;color:#22915A;font-weight:600;">No exposed units \u2014 0% exposure</div>';
+  }
+  var totalUnits = (data.totals && data.totals[propName]) || 0;
+  var exposed = data.units.length;
+  var vacant = 0, ntv = 0, expiring = 0;
+  data.units.forEach(function(u) {
+    if (u.status === 'Vacant') vacant++;
+    else if (u.status === 'NTV') ntv++;
+    else if (u.status === 'Expiring') expiring++;
+  });
+  var expPct = totalUnits > 0 ? (exposed / totalUnits * 100).toFixed(1) : '0.0';
+  var expColor = expPct > 10 ? '#D44040' : expPct > 7 ? '#D47820' : '#22915A';
 
-      // Summary header
-      var h = '<div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
-      h += '<div style="font-weight:700;font-size:13px;color:#991B1B;">Exposure: <span style="color:' + expColor + ';">' + expPct + '%</span> \u2014 Through ' + data.exp_end + '</div>';
-      h += '<div style="display:flex;gap:16px;margin-top:4px;">';
-      h += '<span style="color:#D44040;"><strong>' + vacant + '</strong> Vacant</span>';
-      h += '<span style="color:#D47820;"><strong>' + ntv + '</strong> NTV</span>';
-      if (expiring > 0) h += '<span style="color:#2E86C1;"><strong>' + expiring + '</strong> Expiring in window</span>';
-      h += '<span style="color:#6D6A63;">' + totalUnits + ' total units</span>';
-      h += '</div></div>';
+  var h = '<div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+  h += '<div style="font-weight:700;font-size:13px;color:#991B1B;">Exposure: <span style="color:' + expColor + ';">' + expPct + '%</span> \u2014 Through ' + data.exp_end + '</div>';
+  h += '<div style="display:flex;gap:14px;margin-top:4px;">';
+  h += '<span style="color:#D44040;"><strong>' + vacant + '</strong> Vacant</span>';
+  h += '<span style="color:#D47820;"><strong>' + ntv + '</strong> NTV</span>';
+  if (expiring > 0) h += '<span style="color:#2E86C1;"><strong>' + expiring + '</strong> Expiring</span>';
+  h += '<span style="color:#6D6A63;">' + totalUnits + ' total units</span>';
+  h += '</div></div>';
 
-      // Table — exposed units only
-      var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
-      tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;z-index:1;">';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Exposure Type</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Notice Date</th>';
-      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Days Until</th>';
-      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
-      tbl += '</tr></thead><tbody>';
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
+  tbl += '<thead><tr style="background:#F9FAFB;">';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Floor Plan</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Type</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Lease End</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Move Out</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Notice</th>';
+  tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Days</th>';
+  tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Rent</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Resident</th>';
+  tbl += '</tr></thead><tbody>';
+  var sc = {'Vacant':'#D44040', 'NTV':'#D47820', 'Expiring':'#2E86C1'};
+  data.units.forEach(function(u) {
+    tbl += '<tr><td style="padding:3px 8px;">' + u.unit + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + u.floor_plan + '</td>';
+    tbl += '<td style="padding:3px 8px;font-weight:600;color:' + (sc[u.status]||'#374151') + ';">' + u.status + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + u.lease_end + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + (u.move_out || u.scheduled_move_out || '') + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + u.notice_date + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + u.resident + '</td></tr>';
+  });
+  tbl += '</tbody></table>';
+  return h + tbl;
+}
 
-      var statusColors = {'Vacant':'#D44040', 'NTV':'#D47820', 'Expiring':'#2E86C1'};
-      data.units.forEach(function(u) {
-        var sc = statusColors[u.status] || '#374151';
-        tbl += '<tr>';
-        tbl += '<td style="padding:4px 8px;">' + u.unit + '</td>';
-        tbl += '<td style="padding:4px 8px;">' + u.floor_plan + '</td>';
-        tbl += '<td style="padding:4px 8px;font-weight:600;color:' + sc + ';">' + u.status + '</td>';
-        tbl += '<td style="padding:4px 8px;">' + u.lease_end + '</td>';
-        tbl += '<td style="padding:4px 8px;">' + (u.move_out || u.scheduled_move_out || '') + '</td>';
-        tbl += '<td style="padding:4px 8px;">' + u.notice_date + '</td>';
-        tbl += '<td style="padding:4px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
-        tbl += '<td style="padding:4px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
-        tbl += '<td style="padding:4px 8px;color:#6D6A63;">' + u.resident + '</td>';
-        tbl += '</tr>';
-      });
-      tbl += '</tbody></table>';
+function _renderExposureSections(results, names, asOf) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
 
-      window._exposureDetailData = data;
-      body.innerHTML = h + tbl;
-    })
-    .catch(function() {
-      loading.style.display = 'none';
-      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading exposure data.</div>';
-    });
+  var resultMap = {};
+  results.forEach(function(r) { resultMap[r.name] = r.data; });
+
+  var html = '';
+  var grandExposed = 0, grandTotal = 0;
+  names.forEach(function(name, i) {
+    var data = resultMap[name];
+    if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
+    html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
+    html += _renderExposureSection(data, name);
+    if (data && data.units) grandExposed += data.units.length;
+    if (data && data.totals && data.totals[name]) grandTotal += data.totals[name];
+  });
+
+  if (names.length > 1) {
+    var grandPct = grandTotal > 0 ? (grandExposed / grandTotal * 100).toFixed(1) : '0.0';
+    html += '<div style="border-top:3px solid #273B56;margin-top:16px;padding-top:12px;">';
+    html += '<div style="font-size:14px;font-weight:700;color:#991B1B;">Combined: ' + grandExposed + ' exposed of ' + grandTotal + ' units (' + grandPct + '%)</div>';
+    html += '</div>';
+  }
+
+  document.getElementById('ov-unit-detail-count').textContent = grandExposed + ' exposed of ' + grandTotal + ' units';
+  body.innerHTML = html;
 }
 
 function _drillRevenueDetail(names) {
