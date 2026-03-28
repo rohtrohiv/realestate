@@ -17064,7 +17064,7 @@ def property_snapshots_api(request):
 			_del_where.append('community_name IN (' + ','.join(['%%s'] * len(comm_list)) + ')')
 			_del_params.extend(comm_list)
 		_del_w = ' WHERE ' + ' AND '.join(_del_where)
-		# Determine fiscal period from as_of param or latest
+		# Determine fiscal period from as_of param, or from the KPI date already resolved
 		_del_period = None
 		if _snap_as_of:
 			try:
@@ -17072,22 +17072,35 @@ def property_snapshots_api(request):
 				_del_period = f'{_del_dt.month:02d}{_del_dt.year}'
 			except (ValueError, TypeError):
 				pass
+		if not _del_period and latest:
+			# Use the KPI date already resolved at top of function (respects as_of or defaults to latest with revenue)
+			_del_period = f'{latest.month:02d}{latest.year}'
 		_del_period_sql = f"'{_del_period}'" if _del_period else (
 			"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
 			" ORDER BY SUBSTRING(\"Fiscal As Of month Year\" FROM 3) || SUBSTRING(\"Fiscal As Of month Year\" FROM 1 FOR 2) DESC LIMIT 1)")
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric), COUNT(DISTINCT unit_number)'
+				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric),'
+				f' COUNT(DISTINCT unit_number),'
+				f' SUM("0-30 Days"::numeric), SUM("30-60 Days"::numeric),'
+				f' SUM("60-90 Days"::numeric), SUM("90 plus days"::numeric)'
 				f' FROM web_ai.delinquency_drill_through_v2{_del_w}'
 				f' AND "Fiscal As Of month Year" = {_del_period_sql}'
 				f' GROUP BY community_name ORDER BY community_name',
 				_del_params
 			)
 			_del_rows = []
-			for _pn, _total, _units in _cur.fetchall():
+			for _pn, _total, _units, _d030, _d3060, _d6090, _d90p in _cur.fetchall():
 				_pn = (_pn or '').strip()
 				if _pn and _total is not None and float(_total) > 0:
-					_del_rows.append({'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_total), 2), 'count': int(_units or 0)})
+					_del_rows.append({
+						'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_total), 2),
+						'count': int(_units or 0),
+						'd0_30': round(float(_d030 or 0), 2),
+						'd31_60': round(float(_d3060 or 0), 2),
+						'd61_90': round(float(_d6090 or 0), 2),
+						'd90_plus': round(float(_d90p or 0), 2),
+					})
 			if _del_rows:
 				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:

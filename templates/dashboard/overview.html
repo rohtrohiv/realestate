@@ -2320,6 +2320,7 @@ function renderOvSnapshotTable(rows) {
   // Check if rows have extra detail fields
   var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
   var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
+  var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
   var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
 
   // Update table header
@@ -2329,6 +2330,8 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (hasDelinquency) {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
@@ -2342,7 +2345,8 @@ function renderOvSnapshotTable(rows) {
   for (var i = 0; i < sorted.length; i++) {
     var r = sorted[i];
     var rankCls = i < 3 ? 'ov-snap-rank top3' : 'ov-snap-rank';
-    var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
+    var _dp = hasDelinquency ? '$' : prefix;
+    var displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
     sumVal += (parseFloat(r.value) || 0);
 
     var eName = r.name.replace(/'/g, "\\'");
@@ -2382,6 +2386,12 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + (r.occupied || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + (r.vacant || 0).toLocaleString() + '</td>';
+    } else if (hasDelinquency) {
+      var _d030 = r.d0_30 || 0, _d3160 = r.d31_60 || 0, _d6190 = r.d61_90 || 0, _d90p = r.d90_plus || 0;
+      html += '<td style="text-align:right;color:#D47820;">' + (_d030 > 0 ? '$' + _d030.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+      html += '<td style="text-align:right;color:#D44040;">' + (_d3160 > 0 ? '$' + _d3160.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+      html += '<td style="text-align:right;color:#B91C1C;">' + (_d6190 > 0 ? '$' + _d6190.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+      html += '<td style="text-align:right;color:#7F1D1D;">' + (_d90p > 0 ? '$' + _d90p.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
     }
 
     html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
@@ -2406,6 +2416,15 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
+  } else if (hasDelinquency) {
+    var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
+    sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
+    html += '<td>Total (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;">$' + _ft030.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + _ft3160.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
   } else {
     html += '<td>Total (' + sorted.length + ')</td>';
     if (isPercent) {
