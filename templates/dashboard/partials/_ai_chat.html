@@ -1,10 +1,20 @@
 {% load static %}
-<!-- ── Olympus AI floating button ── -->
-<button class="ai-float-btn" id="aiToggle" onclick="toggleAI()" title="Olympus AI">
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-  <span class="ai-btn-label">Olympus AI</span>
+<!-- ── Olympus AI floating button (voice-first) ── -->
+<button class="ai-float-btn" id="aiToggle" onclick="ollyVoiceToggle()" title="Talk to Olly">
+  <svg id="aiToggleIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+  <span class="ai-btn-label" id="aiToggleLabel">Olympus AI</span>
   <span class="ai-dot" id="aiDot"></span>
 </button>
+
+<!-- ── Olly response overlay (replaces panel for voice mode) ── -->
+<div id="ollyOverlay">
+  <button class="olly-close" onclick="closeOllyOverlay()">&times;</button>
+  <div class="olly-hdr">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+    Olly
+  </div>
+  <div class="olly-body" id="ollyOverlayBody"></div>
+</div>
 
 <!-- ── AI Panel ── -->
 <div id="aiPanel">
@@ -961,22 +971,50 @@ async function sendAI(prefill){
   }
 }
 
-// ── Voice Chat (Browser STT + AI text + Browser TTS for speed) ──
+// ── Voice-First Olly (conversation loop) ──
 var _isListening = false;
 var _speechRec = null;
 var _handsFree = false;
-var _currentAudio = null;
+var _ollyConversationActive = false;
 var _voiceTranscript = '';
 var _silenceTimeout = null;
+var _idleTimeout = null;
 var _sttSupported = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+var _IDLE_DURATION = 30000; // 30 seconds of no speech → end conversation
 
-function toggleVoiceInput() {
+// Main entry point: toggle Olly voice conversation
+function ollyVoiceToggle() {
+  if (_ollyConversationActive) {
+    _endConversation();
+  } else {
+    _beginConversation();
+  }
+}
+
+function _beginConversation() {
   if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
-  if (_isListening) { _stopVoice(); } else { _startVoice(); }
+  _ollyConversationActive = true;
+  var btn = document.getElementById('aiToggle');
+  btn.classList.add('voice-active');
+  document.getElementById('aiToggleLabel').textContent = 'Listening...';
+  _playTone(660, 80);
+  setTimeout(function() { _playTone(880, 80); }, 120);
+  _startVoice();
+}
+
+function _endConversation() {
+  _ollyConversationActive = false;
+  _stopVoice();
+  clearTimeout(_idleTimeout);
+  var btn = document.getElementById('aiToggle');
+  btn.classList.remove('voice-active', 'voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
+  stopOllyAudio();
+  _playTone(440, 100);
 }
 
 function _startVoice() {
-  if (_isListening) return;
+  if (_isListening || !_ollyConversationActive) return;
   var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   _speechRec = new SpeechRec();
   _speechRec.continuous = true;
@@ -984,30 +1022,33 @@ function _startVoice() {
   _speechRec.lang = 'en-US';
   _voiceTranscript = '';
   _isListening = true;
-  document.getElementById('aiMicBtn').classList.add('listening');
-  document.getElementById('aiInput').placeholder = 'Listening... speak naturally';
-  _playTone(660, 80);
+
+  var btn = document.getElementById('aiToggle');
+  btn.classList.add('voice-active');
+  btn.classList.remove('voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Listening...';
+
+  // Start idle timer
+  _resetIdleTimer();
 
   _speechRec.onresult = function(e) {
     var full = '';
     for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
     _voiceTranscript = full.trim();
-    document.getElementById('aiInput').value = _voiceTranscript;
-    document.getElementById('aiSend').classList.toggle('ready', _voiceTranscript.length > 0);
-    // Reset silence timer on every result
+    _resetIdleTimer(); // Reset idle on any speech
+    // Auto-send after 1.8s of silence following speech
     clearTimeout(_silenceTimeout);
     if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
-      _silenceTimeout = setTimeout(function() { _stopVoiceAndSend(); }, 1800);
+      _silenceTimeout = setTimeout(function() { _processVoice(); }, 1800);
     }
   };
   _speechRec.onend = function() {
-    if (_isListening) {
-      // Restart if it stopped unexpectedly (browser timeout)
+    if (_isListening && _ollyConversationActive) {
       try { _speechRec.start(); } catch(ex) { _isListening = false; }
     }
   };
   _speechRec.onerror = function(e) {
-    if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('STT error:', e.error);
+    if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('STT:', e.error);
   };
   try { _speechRec.start(); } catch(ex) {}
 }
@@ -1016,18 +1057,100 @@ function _stopVoice() {
   _isListening = false;
   clearTimeout(_silenceTimeout);
   if (_speechRec) { try { _speechRec.stop(); } catch(ex) {} }
-  document.getElementById('aiMicBtn').classList.remove('listening');
-  document.getElementById('aiInput').placeholder = 'Ask about your portfolio data…';
-  _playTone(880, 80);
 }
 
-function _stopVoiceAndSend() {
-  _stopVoice();
-  if (_voiceTranscript) {
-    sendAI(_voiceTranscript);
-    _voiceTranscript = '';
+function _resetIdleTimer() {
+  clearTimeout(_idleTimeout);
+  if (_ollyConversationActive) {
+    _idleTimeout = setTimeout(function() {
+      // Conversation went idle
+      _endConversation();
+    }, _IDLE_DURATION);
   }
 }
+
+function _processVoice() {
+  if (!_voiceTranscript) return;
+  var text = _voiceTranscript;
+  _voiceTranscript = '';
+  _stopVoice();
+
+  // Show thinking state
+  var btn = document.getElementById('aiToggle');
+  btn.classList.remove('voice-active');
+  btn.classList.add('voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Thinking...';
+
+  // Send to AI
+  _sendToOlly(text);
+}
+
+async function _sendToOlly(text) {
+  try {
+    var endpoint = '/ai-chat/';
+    var resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({
+        message: text,
+        mode: 'chat',
+        page: getCurrentPage(),
+        filters: getPageFilters(),
+        history: messageHistories.chat.slice(-18)
+      })
+    });
+    var data = await resp.json();
+    var reply = data.reply || 'Sorry, I didn\'t catch that.';
+
+    // Save to message history
+    messageHistories.chat.push({ role: 'user', content: text });
+    messageHistories.chat.push({ role: 'assistant', content: reply });
+    if (messageHistories.chat.length > 20) messageHistories.chat = messageHistories.chat.slice(-20);
+
+    // Show response overlay
+    _showOllyResponse(reply);
+
+    // Speak the response, then resume listening
+    speakText(reply);
+  } catch(e) {
+    document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
+    _showOllyToast('Connection error. Try again.');
+    if (_ollyConversationActive) setTimeout(function() { _startVoice(); }, 1000);
+  }
+}
+
+function _showOllyResponse(text) {
+  var overlay = document.getElementById('ollyOverlay');
+  var body = document.getElementById('ollyOverlayBody');
+  body.innerHTML = renderMarkdown(text);
+  overlay.style.display = 'block';
+  // Auto-detect email buttons
+  setTimeout(function() { _addEmailButtons(overlay); }, 100);
+  // Auto-hide after 20 seconds for short responses, longer for long ones
+  var hideDelay = text.length > 500 ? 60000 : 20000;
+  clearTimeout(window._ollyOverlayTimer);
+  window._ollyOverlayTimer = setTimeout(function() { closeOllyOverlay(); }, hideDelay);
+}
+
+function closeOllyOverlay() {
+  document.getElementById('ollyOverlay').style.display = 'none';
+  clearTimeout(window._ollyOverlayTimer);
+}
+
+function _showOllyToast(text) {
+  var existing = document.getElementById('ollyQuickToast');
+  if (existing) existing.remove();
+  var toast = document.createElement('div');
+  toast.id = 'ollyQuickToast';
+  toast.style.cssText = 'position:fixed;bottom:100px;right:24px;z-index:9998;background:#1C2C4A;color:#F7FAFC;padding:12px 18px;border-radius:10px;font-size:13px;font-family:DM Sans,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;transition:opacity .3s;';
+  toast.textContent = text;
+  document.body.appendChild(toast);
+  setTimeout(function() { toast.style.opacity = '1'; }, 50);
+  setTimeout(function() { toast.style.opacity = '0'; setTimeout(function() { toast.remove(); }, 300); }, 5000);
+}
+
+// Legacy functions for panel compatibility
+function toggleVoiceInput() { ollyVoiceToggle(); }
 
 
 
@@ -1060,16 +1183,14 @@ function _playTone(freq, dur) {
 
 var _ollyAudio = null;
 function speakText(text) {
-  // Stop any current speech
   if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
     .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
     .replace(/\n{2,}/g, '. ').replace(/\n/g, ' ').trim();
-  if (!clean) return;
+  if (!clean) { _resumeListening(); return; }
 
-  // Use OpenAI TTS for natural voice
   fetch('/ai-tts/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
@@ -1079,30 +1200,31 @@ function speakText(text) {
   .then(function(data) {
     if (data.audio) {
       _ollyAudio = new Audio('data:audio/mp3;base64,' + data.audio);
-      _ollyAudio.onended = function() {
-        _ollyAudio = null;
-        if (_handsFree) setTimeout(function() { _startVoice(); }, 500);
-      };
-      _ollyAudio.play().catch(function() {});
+      _ollyAudio.onended = function() { _ollyAudio = null; _resumeListening(); };
+      _ollyAudio.play().catch(function() { _browserSpeak(clean); });
     } else {
-      // Fallback to browser TTS
       _browserSpeak(clean);
     }
   })
-  .catch(function() {
-    // Fallback to browser TTS
-    _browserSpeak(clean);
-  });
+  .catch(function() { _browserSpeak(clean); });
 }
 
 function _browserSpeak(text) {
-  if (!('speechSynthesis' in window)) return;
+  if (!('speechSynthesis' in window)) { _resumeListening(); return; }
   var utter = new SpeechSynthesisUtterance(text.substring(0, 2000));
   utter.rate = 1.05;
-  utter.onend = function() {
-    if (_handsFree) setTimeout(function() { _startVoice(); }, 500);
-  };
+  var voices = speechSynthesis.getVoices();
+  var nice = voices.find(function(v) { return v.name.includes('Google US English') || v.name.includes('Zira'); });
+  if (nice) utter.voice = nice;
+  utter.onend = function() { _resumeListening(); };
   speechSynthesis.speak(utter);
+}
+
+function _resumeListening() {
+  // After Olly finishes speaking, resume listening if conversation is active
+  if (_ollyConversationActive) {
+    setTimeout(function() { _startVoice(); }, 500);
+  }
 }
 
 function stopOllyAudio() {
