@@ -312,12 +312,14 @@ def _parse_balance_sheet_csv(path=None):
             # Check if this is a total row
             total_key = _BS_TOTAL_KEYS.get(label)
             if total_key:
-                summary[total_key] = {'current': current, 'prior': prior, 'change': change}
-                # Parent-level totals (Total Assets, Total Liabilities, etc.)
-                # go only into summary; sub-section totals close the current section
+                # Only record the first occurrence of each summary key (multi-entity blocks repeat totals)
+                if total_key not in summary:
+                    summary[total_key] = {'current': current, 'prior': prior, 'change': change}
                 if label in ('Total Assets', 'Total Liabilities',
                              'Total Equity', 'Total Liabilities & Equity'):
                     _flush_section()
+                    if label == 'Total Liabilities & Equity':
+                        break  # Stop at end of first complete balance sheet
                 else:
                     section_total = {'label': label, 'current': current, 'prior': prior, 'change': change}
                     _flush_section()
@@ -342,6 +344,16 @@ def _parse_balance_sheet_csv(path=None):
 
         _flush_section()
 
+        # Synthesize missing subtotals by summing items
+        for sec in sections:
+            if not sec.get('total') and sec['items']:
+                sec['total'] = {
+                    'label': f"Total {sec['name']}",
+                    'current': sum(it['current'] for it in sec['items']),
+                    'prior': sum(it['prior'] for it in sec['items']),
+                    'change': sum(it['change'] for it in sec['items']),
+                }
+
         slug = _slugify(prop_name)
         result[slug] = {
             'property_name': prop_name,
@@ -357,15 +369,17 @@ def _parse_balance_sheet_csv(path=None):
     return result
 
 
-def build_financial_data(investor_exclude='LivCor', year=None):
+def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None):
     """
     Build the complete financial data dict (D) for the React SPA.
 
     Args:
         investor_exclude: investor name to exclude (default 'LivCor')
         year: filter actuals to a specific year (int); None = all years
+        as_of_month: optional (year, month) tuple to filter actuals up to that month
 
-    Returns dict with keys: portfolio, props, selected_year, available_years
+    Returns dict with keys: portfolio, props, selected_year, available_years,
+        as_of, available_months, selected_month
     """
     # ── 1. Gather property metadata ───────────────────────────────────────
     # From latest OlympusLeaseTrendAnalysis snapshot
@@ -494,7 +508,7 @@ def build_financial_data(investor_exclude='LivCor', year=None):
             }
 
     # ── 4. Load all actual data (non-MTD) ─────────────────────────────────
-    # Determine available years and resolve selected year
+    # Determine available years and months
     available_years = sorted(
         IncomeStatementActual.objects.filter(
             property_code__in=all_prop_codes, is_mtd=False
@@ -504,14 +518,58 @@ def build_financial_data(investor_exclude='LivCor', year=None):
     if year is None or year not in available_years:
         year = available_years[0] if available_years else None
 
+    # Build available months for the selected year (descending)
+    available_months_raw = sorted(
+        IncomeStatementActual.objects.filter(
+            property_code__in=all_prop_codes, is_mtd=False, year=year
+        ).values_list('month', flat=True).distinct(),
+        reverse=True,
+    )
+    _MONTH_NAMES = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    available_months = [{'value': m, 'label': f'{_MONTH_NAMES[m]} {year}'} for m in available_months_raw]
+
+    # Resolve selected month
+    if as_of_month:
+        sel_year, sel_month = as_of_month
+        if sel_year != year:
+            sel_month = available_months_raw[0] if available_months_raw else None
+        elif sel_month not in available_months_raw:
+            sel_month = available_months_raw[0] if available_months_raw else None
+    else:
+        sel_month = available_months_raw[0] if available_months_raw else None
+
     actuals_qs = IncomeStatementActual.objects.filter(
         property_code__in=all_prop_codes, is_mtd=False
     )
     if year is not None:
         actuals_qs = actuals_qs.filter(year=year)
+    if sel_month is not None:
+        actuals_qs = actuals_qs.filter(month__lte=sel_month)
 
     actual_rows = list(
         actuals_qs.values(
+            'property_code', 'year', 'month',
+            'account_code', 'account_name',
+            'category', 'subcategory',
+            'is_summary_line', 'amount',
+        ).order_by('property_code', 'year', 'month', 'category', 'subcategory', 'account_code')
+    )
+
+    # ── 4b. Trailing 12-month actuals for chart data (unfiltered by month) ──
+    _t12_qs = IncomeStatementActual.objects.filter(
+        property_code__in=all_prop_codes, is_mtd=False
+    )
+    # Get the latest month endpoint
+    _end_ym = (year or 2026) * 12 + (sel_month or 12)
+    _start_ym = _end_ym - 11
+    _t12_rows = list(
+        _t12_qs.filter(
+            year__gte=_start_ym // 12 - 1  # broad filter, refined below
+        ).extra(
+            where=["(year * 12 + month) >= %s AND (year * 12 + month) <= %s"],
+            params=[_start_ym, _end_ym],
+        ).values(
             'property_code', 'year', 'month',
             'account_code', 'account_name',
             'category', 'subcategory',
@@ -553,6 +611,10 @@ def build_financial_data(investor_exclude='LivCor', year=None):
     actual_by_prop = defaultdict(list)
     for r in actual_rows:
         actual_by_prop[r['property_code']].append(r)
+
+    t12_by_prop = defaultdict(list)
+    for r in _t12_rows:
+        t12_by_prop[r['property_code']].append(r)
 
     budget_by_prop = defaultdict(list)
     for r in budget_rows:
@@ -613,9 +675,11 @@ def build_financial_data(investor_exclude='LivCor', year=None):
         if not prop_actuals and not prop_budget:
             continue
 
+        prop_t12 = t12_by_prop.get(code, [])
         prop_data = _build_property(
             code, pname, units, sqft, city, state, meta,
             prop_actuals, prop_budget, prop_summary,
+            t12_rows=prop_t12,
         )
 
         # Attach balance sheet data (match by slugified property name)
@@ -676,16 +740,30 @@ def build_financial_data(investor_exclude='LivCor', year=None):
         },
     }
 
+    # Determine the latest as-of month from actuals
+    latest_as_of = None
+    try:
+        latest_rec = IncomeStatementActual.objects.filter(
+            is_mtd=False, property_code__in=all_prop_codes
+        ).order_by('-as_of_date').values_list('as_of_date', flat=True).first()
+        if latest_rec:
+            latest_as_of = latest_rec.strftime('%b %Y')
+    except Exception:
+        pass
+
     return {
         'portfolio': portfolio,
         'props': props,
         'selected_year': year,
         'available_years': available_years,
+        'selected_month': sel_month,
+        'available_months': available_months,
+        'as_of': f'{_MONTH_NAMES[sel_month]} {year}' if sel_month else latest_as_of,
     }
 
 
 def _build_property(code, name, units, sqft, city, state, meta,
-                    actual_rows, budget_rows, summary_rows):
+                    actual_rows, budget_rows, summary_rows, t12_rows=None):
     """Build a single property's data dict."""
     # ── Determine actual period (trailing 12 months) ──────────────────────
     actual_months = sorted(set((r['year'], r['month']) for r in actual_rows))
@@ -695,8 +773,10 @@ def _build_property(code, name, units, sqft, city, state, meta,
     # ── KPIs from actuals (sum over trailing 12 months) ───────────────────
     kpis = _build_kpis(actual_rows, units)
 
-    # ── Monthly chart data ────────────────────────────────────────────────
-    chart = _build_chart(actual_rows, actual_months)
+    # ── Monthly chart data (use trailing 12 months if available) ──────────
+    chart_rows = t12_rows if t12_rows else actual_rows
+    chart_months = sorted(set((r['year'], r['month']) for r in chart_rows))
+    chart = _build_chart(chart_rows, chart_months)
 
     # ── Expense categories & monthly breakdown ────────────────────────────
     exp_cats, exp_mo = _build_expense_breakdown(actual_rows, actual_months)
