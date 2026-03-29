@@ -1,0 +1,374 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Property Tax | Olympus{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.pt-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+
+.pt-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+}
+.pt-title { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; }
+.pt-sub { font-size: 12px; color: #6D6A63; margin-top: 2px; }
+
+.pt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 24px; }
+.pt-kpi {
+  background: #fff; border: 1px solid #ECEAE5; border-top: 3px solid #273B56;
+  border-radius: 14px; padding: 16px 18px;
+}
+.pt-kpi.accent { border-top-color: #C69214; }
+.pt-kpi-label { font-size: 11px; color: #6D6A63; text-transform: uppercase; letter-spacing: .07em; font-weight: 600; margin-bottom: 6px; }
+.pt-kpi-value { font-size: 22px; font-weight: 700; color: #273B56; }
+.pt-kpi-sub { font-size: 11px; color: #A8A49D; margin-top: 4px; }
+
+.pt-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+.pt-card {
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+  padding: 20px 22px; overflow: hidden;
+}
+.pt-card-title { font-size: 13.5px; font-weight: 650; color: #273B56; margin-bottom: 4px; }
+.pt-card-sub { font-size: 11px; color: #A8A49D; margin-bottom: 14px; }
+.pt-chart-box { position: relative; height: 280px; }
+.pt-chart-box canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
+
+.pt-table-wrap {
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+  overflow: hidden;
+}
+.pt-table-header {
+  padding: 18px 22px 12px; display: flex; justify-content: space-between;
+  align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.pt-table-title { font-size: 13.5px; font-weight: 650; color: #273B56; }
+.pt-table-sub { font-size: 11px; color: #A8A49D; margin-top: 2px; }
+.pt-search {
+  padding: 7px 14px; border-radius: 8px; border: 1px solid #ECEAE5;
+  font-size: 13px; width: 220px; outline: none; background: #fff; font-family: inherit;
+}
+.pt-search:focus { border-color: #273B56; }
+
+.pt-table { width: 100%; border-collapse: collapse; }
+.pt-table th {
+  padding: 9px 12px; text-align: left; font-size: 9.5px; font-weight: 600;
+  color: #A8A49D; text-transform: uppercase; letter-spacing: 1.2px;
+  border-bottom: 2px solid #ECEAE5; background: #F9F8F5;
+  cursor: pointer; user-select: none; white-space: nowrap;
+  position: sticky; top: 0; z-index: 1;
+}
+.pt-table th:hover { color: #273B56; }
+.pt-table td {
+  padding: 8px 12px; font-size: 12px; color: #6D6A63;
+  border-bottom: 1px solid #F3F2EE; white-space: nowrap;
+}
+.pt-table tr:hover td { background: #F9F8F5; }
+.pt-table td.bold { font-weight: 600; color: #1D1B18; }
+.pt-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pt-table td.gold { color: #C69214; font-weight: 600; }
+
+.pt-toggle {
+  padding: 5px 14px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  letter-spacing: .04em; color: #6D6A63; background: transparent;
+  border: none; cursor: pointer; transition: all .18s; font-family: 'DM Sans', system-ui, sans-serif;
+}
+.pt-toggle.active { background: #273B56; color: #fff; box-shadow: 0 1px 4px rgba(39,59,86,.2); }
+.pt-toggle:not(.active):hover { color: #273B56; }
+
+@media (max-width: 1100px) { .pt-charts { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-root">
+  <div class="pt-header">
+    <div class="pt-title">Property Tax</div>
+    <div class="pt-sub">Tax appeal savings across the portfolio</div>
+  </div>
+
+  {% if error %}
+    <div style="padding:24px;color:#CC3D3D;">{{ error }}</div>
+  {% else %}
+
+  <div id="ptApp"></div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+var D = {{ data_json|safe }};
+
+(function(){
+  var K = D.kpi || {};
+  var root = document.getElementById('ptApp');
+  if (!root || !K.total_savings) return;
+
+  function fM(n) { return n >= 1e6 ? '$' + (n/1e6).toFixed(1) + 'M' : n >= 1e3 ? '$' + Math.round(n/1e3) + 'K' : '$' + n; }
+  function fD(n) { return '$' + Math.round(n).toLocaleString(); }
+
+  // KPIs
+  var html = '<div class="pt-kpis">';
+  html += '<div class="pt-kpi accent"><div class="pt-kpi-label">Total Appeal Savings</div><div class="pt-kpi-value">' + fM(K.total_savings) + '</div><div class="pt-kpi-sub">Since 2016</div></div>';
+  html += '<div class="pt-kpi"><div class="pt-kpi-label">Total Appeals</div><div class="pt-kpi-value">' + K.total_appeals + '</div><div class="pt-kpi-sub">Across ' + K.unique_properties + ' properties</div></div>';
+  html += '<div class="pt-kpi"><div class="pt-kpi-label">Avg Savings / Appeal</div><div class="pt-kpi-value">' + fD(K.avg_savings_per_appeal) + '</div></div>';
+  html += '<div class="pt-kpi"><div class="pt-kpi-label">States</div><div class="pt-kpi-value">' + K.unique_states + '</div><div class="pt-kpi-sub">' + D.by_state.labels.join(', ') + '</div></div>';
+  html += '</div>';
+
+  // Charts
+  html += '<div class="pt-charts">';
+  html += '<div class="pt-card"><div class="pt-card-title">Appeal Savings by Year</div><div class="pt-card-sub">Annual tax savings from successful appeals</div><div class="pt-chart-box"><canvas id="cTaxYear"></canvas></div></div>';
+  html += '<div class="pt-card"><div class="pt-card-title">Savings by State</div><div class="pt-card-sub">Total appeal savings by state</div><div class="pt-chart-box"><canvas id="cTaxState"></canvas></div></div>';
+  html += '</div>';
+
+  // ── 2026 Tax Expense Section ──
+  if (D.tax_expense && D.tax_expense.length > 0) {
+    html += '<div style="margin-top:8px;margin-bottom:8px;border-top:2px solid #ECEAE5;padding-top:24px;">';
+    html += '<div style="font-size:15px;font-weight:700;color:#273B56;margin-bottom:4px;">2026 Budgeted Property Tax</div>';
+    html += '<div style="font-size:12px;color:#A8A49D;margin-bottom:18px;">Full year budgeted ad valorem tax expense</div>';
+
+    // KPIs
+    html += '<div class="pt-kpis" style="margin-bottom:18px;">';
+    html += '<div class="pt-kpi accent"><div class="pt-kpi-label">Total Budgeted Tax</div><div class="pt-kpi-value">' + fM(K.tax_expense_total) + '</div><div class="pt-kpi-sub">2026 full year</div></div>';
+    html += '<div class="pt-kpi"><div class="pt-kpi-label">Properties</div><div class="pt-kpi-value">' + K.tax_expense_props + '</div></div>';
+    html += '<div class="pt-kpi"><div class="pt-kpi-label">Avg Tax / Unit</div><div class="pt-kpi-value">' + fD(K.tax_expense_avg_pu) + '</div><div class="pt-kpi-sub">Portfolio weighted avg</div></div>';
+    html += '</div>';
+
+    // Tax expense by state chart
+    if (D.tax_expense_by_state && D.tax_expense_by_state.labels.length > 0) {
+      html += '<div class="pt-charts" style="margin-bottom:18px;">';
+      html += '<div class="pt-card"><div class="pt-card-title">Budgeted Tax by State</div><div class="pt-card-sub">2026 full year budget by state</div><div class="pt-chart-box"><canvas id="cTaxExpState"></canvas></div></div>';
+      html += '<div class="pt-card"><div class="pt-card-title">Highest Tax per Unit</div><div class="pt-card-sub">Top 15 communities by tax/unit</div><div class="pt-chart-box"><canvas id="cTaxPU"></canvas></div></div>';
+      html += '</div>';
+    }
+
+    // Tax expense table
+    html += '<div class="pt-table-wrap">';
+    html += '<div class="pt-table-header"><div><div class="pt-table-title">Tax Expense by Community</div><div class="pt-table-sub">' + D.tax_expense.length + ' communities</div></div>';
+    html += '<input type="text" class="pt-search" id="ptTaxSearch" placeholder="Search communities..."></div>';
+    html += '<div style="overflow:auto;max-height:70vh"><table class="pt-table"><thead><tr>';
+    html += '<th onclick="sortTax(0)">Community</th><th onclick="sortTax(1)">State</th><th onclick="sortTax(2)">City</th><th onclick="sortTax(3)" style="text-align:right">Units</th><th onclick="sortTax(4)" style="text-align:right">Tax Expense</th><th onclick="sortTax(5)" style="text-align:right">Tax / Unit</th>';
+    html += '</tr></thead><tbody id="ptTaxBody"></tbody></table></div></div>';
+    html += '</div>';
+  }
+
+  // Property table with active/sold toggle
+  var activeCount = D.properties.filter(function(p){return p.active}).length;
+  var soldCount = D.properties.length - activeCount;
+
+  html += '<div class="pt-table-wrap">';
+  html += '<div class="pt-table-header"><div><div class="pt-table-title">Property Appeal History</div><div class="pt-table-sub" id="ptTableSub">' + activeCount + ' active properties</div></div>';
+  html += '<div style="display:flex;align-items:center;gap:10px;">';
+  html += '<div style="display:inline-flex;background:#F1F0ED;border-radius:8px;padding:2px;border:1px solid #ECEAE5;">';
+  html += '<button class="pt-toggle active" id="ptToggleActive" onclick="setPtFilter(\'active\')">Active (' + activeCount + ')</button>';
+  html += '<button class="pt-toggle" id="ptToggleSold" onclick="setPtFilter(\'sold\')">Sold (' + soldCount + ')</button>';
+  html += '<button class="pt-toggle" id="ptToggleAll" onclick="setPtFilter(\'all\')">All (' + D.properties.length + ')</button>';
+  html += '</div>';
+  html += '<input type="text" class="pt-search" id="ptSearch" placeholder="Search properties...">';
+  html += '</div></div>';
+  html += '<div style="overflow:auto;max-height:70vh"><table class="pt-table"><thead><tr>';
+  html += '<th onclick="sortPt(0)">Property</th><th onclick="sortPt(1)">Status</th><th onclick="sortPt(2)">State</th><th onclick="sortPt(3)">County</th><th onclick="sortPt(4)" style="text-align:right">Total Savings</th><th onclick="sortPt(5)" style="text-align:right">Appeals</th><th onclick="sortPt(6)">Years</th>';
+  html += '</tr></thead><tbody id="ptBody"></tbody></table></div></div>';
+
+  root.innerHTML = html;
+
+  // Render table
+  var sortCol = 4, sortDir = -1;
+  var statusFilter = 'active';
+
+  window.setPtFilter = function(mode) {
+    statusFilter = mode;
+    document.getElementById('ptToggleActive').className = 'pt-toggle' + (mode === 'active' ? ' active' : '');
+    document.getElementById('ptToggleSold').className = 'pt-toggle' + (mode === 'sold' ? ' active' : '');
+    document.getElementById('ptToggleAll').className = 'pt-toggle' + (mode === 'all' ? ' active' : '');
+    var sub = document.getElementById('ptTableSub');
+    if (mode === 'active') sub.textContent = activeCount + ' active properties';
+    else if (mode === 'sold') sub.textContent = soldCount + ' sold properties';
+    else sub.textContent = D.properties.length + ' properties';
+    renderTable(document.getElementById('ptSearch').value);
+  };
+
+  function renderTable(filter) {
+    var f = (filter || '').toLowerCase();
+    var props = D.properties.filter(function(p) {
+      if (statusFilter === 'active' && !p.active) return false;
+      if (statusFilter === 'sold' && p.active) return false;
+      if (f && p.name.toLowerCase().indexOf(f) === -1 && p.state.toLowerCase().indexOf(f) === -1 && p.county.toLowerCase().indexOf(f) === -1) return false;
+      return true;
+    });
+    props.sort(function(a, b) {
+      var va, vb;
+      if (sortCol === 0) { va = a.name; vb = b.name; }
+      else if (sortCol === 1) { va = a.active ? 'Active' : 'Sold'; vb = b.active ? 'Active' : 'Sold'; }
+      else if (sortCol === 2) { va = a.state; vb = b.state; }
+      else if (sortCol === 3) { va = a.county; vb = b.county; }
+      else if (sortCol === 4) { va = a.savings; vb = b.savings; }
+      else if (sortCol === 5) { va = a.appeals; vb = b.appeals; }
+      else { va = a.years[0] || 0; vb = b.years[0] || 0; }
+      if (va < vb) return -sortDir; if (va > vb) return sortDir; return 0;
+    });
+    var h = '';
+    props.forEach(function(p) {
+      var statusColor = p.active ? '#2B8E52' : '#A8A49D';
+      var statusLabel = p.active ? 'Active' : 'Sold';
+      h += '<tr>';
+      h += '<td class="bold">' + p.name + '</td>';
+      h += '<td><span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:600;background:' + statusColor + '18;color:' + statusColor + '">' + statusLabel + '</span></td>';
+      h += '<td>' + p.state + '</td>';
+      h += '<td>' + p.county + '</td>';
+      h += '<td class="num gold">' + fD(p.savings) + '</td>';
+      h += '<td class="num">' + p.appeals + '</td>';
+      h += '<td>' + p.years.join(', ') + '</td>';
+      h += '</tr>';
+    });
+    document.getElementById('ptBody').innerHTML = h;
+  }
+  renderTable('');
+
+  window.sortPt = function(col) {
+    if (sortCol === col) sortDir *= -1; else { sortCol = col; sortDir = col >= 4 ? -1 : 1; }
+    renderTable(document.getElementById('ptSearch').value);
+  };
+  document.getElementById('ptSearch').addEventListener('input', function() { renderTable(this.value); });
+
+  // Charts
+  var gold = '#C69214', navy = '#273B56';
+  var GR = { color: 'rgba(0,0,0,.04)' };
+  var NG = { display: false };
+
+  new Chart(document.getElementById('cTaxYear'), {
+    type: 'bar',
+    data: {
+      labels: D.by_year.labels,
+      datasets: [{
+        label: 'Savings',
+        data: D.by_year.data,
+        backgroundColor: navy + '33',
+        borderColor: navy,
+        borderWidth: 1.5,
+        borderRadius: 6,
+        barPercentage: 0.65
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return '  ' + fD(c.raw); } } } },
+      scales: {
+        y: { grid: GR, ticks: { callback: function(v) { return fM(v); }, font: { size: 10 }, padding: 5 }, border: { display: false } },
+        x: { grid: NG, ticks: { font: { size: 10 } }, border: { display: false } }
+      }
+    }
+  });
+
+  // ── Tax Expense table + charts ──
+  if (D.tax_expense && D.tax_expense.length > 0) {
+    var taxSortCol = 4, taxSortDir = -1;
+    function renderTaxTable(filter) {
+      var f = (filter || '').toLowerCase();
+      var items = D.tax_expense.filter(function(t) {
+        return !f || t.name.toLowerCase().indexOf(f) !== -1 || t.state.toLowerCase().indexOf(f) !== -1 || t.city.toLowerCase().indexOf(f) !== -1;
+      });
+      items.sort(function(a, b) {
+        var va, vb;
+        if (taxSortCol === 0) { va = a.name; vb = b.name; }
+        else if (taxSortCol === 1) { va = a.state; vb = b.state; }
+        else if (taxSortCol === 2) { va = a.city; vb = b.city; }
+        else if (taxSortCol === 3) { va = a.units; vb = b.units; }
+        else if (taxSortCol === 4) { va = a.tax; vb = b.tax; }
+        else { va = a.tax_pu; vb = b.tax_pu; }
+        if (typeof va === 'string') return taxSortDir === 1 ? va.localeCompare(vb) : vb.localeCompare(va);
+        return taxSortDir === -1 ? vb - va : va - vb;
+      });
+      var h = '';
+      items.forEach(function(t) {
+        h += '<tr>';
+        h += '<td class="bold">' + t.name + '</td>';
+        h += '<td>' + t.state + '</td>';
+        h += '<td>' + t.city + '</td>';
+        h += '<td class="num">' + (t.units || '–') + '</td>';
+        h += '<td class="num gold">' + fD(t.tax) + '</td>';
+        h += '<td class="num" style="font-weight:600;color:#273B56">' + fD(t.tax_pu) + '</td>';
+        h += '</tr>';
+      });
+      var el = document.getElementById('ptTaxBody');
+      if (el) el.innerHTML = h;
+    }
+    renderTaxTable('');
+    window.sortTax = function(col) {
+      if (taxSortCol === col) taxSortDir *= -1; else { taxSortCol = col; taxSortDir = col >= 3 ? -1 : 1; }
+      renderTaxTable(document.getElementById('ptTaxSearch') ? document.getElementById('ptTaxSearch').value : '');
+    };
+    var taxSearchEl = document.getElementById('ptTaxSearch');
+    if (taxSearchEl) taxSearchEl.addEventListener('input', function() { renderTaxTable(this.value); });
+
+    // Tax expense by state chart
+    if (D.tax_expense_by_state && document.getElementById('cTaxExpState')) {
+      new Chart(document.getElementById('cTaxExpState'), {
+        type: 'bar',
+        data: {
+          labels: D.tax_expense_by_state.labels,
+          datasets: [{ label: 'Tax Expense', data: D.tax_expense_by_state.data, backgroundColor: navy + '33', borderColor: navy, borderWidth: 1.5, borderRadius: 6, barPercentage: 0.65 }]
+        },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return '  ' + fD(c.raw); } } } },
+          scales: {
+            x: { grid: GR, ticks: { callback: function(v) { return fM(v); }, font: { size: 10 }, padding: 5 }, border: { display: false } },
+            y: { grid: NG, ticks: { font: { size: 11, weight: '600' } }, border: { display: false } }
+          }
+        }
+      });
+    }
+
+    // Top 15 tax per unit chart
+    if (document.getElementById('cTaxPU')) {
+      var top15 = D.tax_expense.slice().sort(function(a,b){return b.tax_pu - a.tax_pu}).slice(0,15);
+      new Chart(document.getElementById('cTaxPU'), {
+        type: 'bar',
+        data: {
+          labels: top15.map(function(t){return t.name.length > 20 ? t.name.substring(0,18) + '...' : t.name}),
+          datasets: [{ label: 'Tax/Unit', data: top15.map(function(t){return t.tax_pu}), backgroundColor: '#CC3D3D33', borderColor: '#CC3D3D', borderWidth: 1.5, borderRadius: 6, barPercentage: 0.65 }]
+        },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return '  $' + c.raw.toLocaleString() + '/unit'; } } } },
+          scales: {
+            x: { grid: GR, ticks: { callback: function(v) { return '$' + v.toLocaleString(); }, font: { size: 10 }, padding: 5 }, border: { display: false } },
+            y: { grid: NG, ticks: { font: { size: 10 } }, border: { display: false } }
+          }
+        }
+      });
+    }
+  }
+
+  new Chart(document.getElementById('cTaxState'), {
+    type: 'bar',
+    data: {
+      labels: D.by_state.labels,
+      datasets: [{
+        label: 'Savings',
+        data: D.by_state.data,
+        backgroundColor: gold + '33',
+        borderColor: gold,
+        borderWidth: 1.5,
+        borderRadius: 6,
+        barPercentage: 0.65
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return '  ' + fD(c.raw); } } } },
+      scales: {
+        x: { grid: GR, ticks: { callback: function(v) { return fM(v); }, font: { size: 10 }, padding: 5 }, border: { display: false } },
+        y: { grid: NG, ticks: { font: { size: 11, weight: '600' } }, border: { display: false } }
+      }
+    }
+  });
+})();
+</script>
+{% endblock %}

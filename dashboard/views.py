@@ -70,6 +70,66 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 logger = logging.getLogger(__name__)
 
 
+def _get_insights_subheader(request=None):
+	"""Return common subheader context for Insights & Analytics pages (communities, units, as-of date options)."""
+	try:
+		from django.db.models import Max, Count, Sum
+		snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+
+		# Build available month options (last 24 months)
+		available_dates = list(
+			kpi_qs.filter(total_rental_income__isnull=False)
+			.values_list('enddateofmonth', flat=True)
+			.distinct().order_by('-enddateofmonth')[:24]
+		)
+
+		# Handle as_of URL param
+		selected_as_of = None
+		if request:
+			_as_of_param = request.GET.get('as_of', '')
+			if _as_of_param:
+				try:
+					from datetime import datetime as _dt
+					_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
+					if _parsed in available_dates:
+						selected_as_of = _parsed
+				except (ValueError, TypeError):
+					pass
+
+		latest_kpi = selected_as_of or (available_dates[0] if available_dates else None)
+		latest_snap = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
+		display_date = latest_kpi or latest_snap
+		if display_date:
+			closest = snap_qs.filter(snapshotdate__lte=display_date).aggregate(latest=Max('snapshotdate'))['latest']
+			display_date = closest or latest_snap
+		snap = snap_qs.filter(snapshotdate=display_date) if display_date else snap_qs.none()
+		agg = snap.aggregate(props=Count('property_number', distinct=True), units=Sum('total_units'))
+
+		# Build community list for modal
+		community_list = list(
+			snap.values('property_number', 'property_name', 'total_units')
+			.order_by('property_name')
+			.distinct()
+		)
+
+		return {
+			'insights_communities': agg.get('props') or 0,
+			'insights_units': agg.get('units') or 0,
+			'insights_as_of': display_date.strftime('%b %Y') if display_date else '',
+			'insights_as_of_full': display_date.strftime('%m/%d/%Y') if display_date else '',
+			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
+			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
+			'insights_community_list': community_list,
+		}
+	except Exception as e:
+		print(f'_get_insights_subheader error: {e}')
+		return {
+			'insights_communities': 0, 'insights_units': 0, 'insights_as_of': '', 'insights_as_of_full': '',
+			'insights_as_of_options': [], 'insights_selected_as_of': '', 'insights_community_list': [],
+		}
+
+
 def _get_user_group_slugs(request) -> set:
     """
     UUID-safe group slug resolution for access decisions.
@@ -1022,14 +1082,26 @@ def financial_reporting(request):
 	from dashboard.financial_data_builder import build_financial_data
 	_req_year = request.GET.get('year')
 	_sel_year = int(_req_year) if _req_year and _req_year.isdigit() else None
-	cache_key = f'financial_reporting_d_object_{_sel_year or "default"}'
+	_req_month = request.GET.get('month')
+	_sel_month_tuple = None
+	if _req_month and '-' in _req_month:
+		try:
+			_m_parts = _req_month.split('-')
+			_sel_month_tuple = (int(_m_parts[0]), int(_m_parts[1]))
+			if _sel_year is None:
+				_sel_year = _sel_month_tuple[0]
+		except (ValueError, IndexError):
+			pass
+	print(f"financial_reporting: _req_year={_req_year}, _sel_year={_sel_year}, _req_month={_req_month}, _sel_month_tuple={_sel_month_tuple}")
+	cache_key = f'financial_reporting_d_object_{_sel_year or "default"}_{_req_month or "latest"}'
 	# Force rebuild if ?rebuild=1 in URL
 	if request.GET.get('rebuild') == '1':
 		cache.delete(cache_key)
 	financial_data_json = cache.get(cache_key)
+	print(f"financial_reporting: cache_key={cache_key}, cached={'YES' if financial_data_json else 'NO'}")
 	if financial_data_json is None:
 		try:
-			financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year)
+			financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year, as_of_month=_sel_month_tuple)
 			financial_data_json = json.dumps(financial_data, cls=DjangoJSONEncoder)
 			cache.set(cache_key, financial_data_json, 1800)  # 30 min
 			print(f"financial_reporting: built D object with {len(financial_data.get('props', []))} properties ({len(financial_data_json)//1024} KB)")
@@ -16826,6 +16898,7 @@ def dashboard(request):
 		table_html = render_to_string('dashboard/partials/_property_table.html', context=context, request=request)
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/dashboard.html', context)
 
 
@@ -18954,6 +19027,7 @@ def demographics_analytics(request):
 
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/demographics.html', context)
 
 
@@ -27473,7 +27547,7 @@ def expense_portal(request):
     return render(request, 'dashboard/expenses.html', context)
 
 @login_required
-def investor_dashboard(request):
+def financial_dashboard(request):
     """Investor Financial Dashboard — canonical view at /investor/.
 
     Uses financial_dashboard.html (the active template).
@@ -27487,18 +27561,28 @@ def investor_dashboard(request):
     # Use cached dynamic data from database tables (30-min cache)
     _req_year = request.GET.get('year')
     _sel_year = int(_req_year) if _req_year and _req_year.isdigit() else None
-    cache_key = f'financial_reporting_d_object_{_sel_year or "default"}'
+    _req_month = request.GET.get('month')
+    _sel_month_tuple = None
+    if _req_month and '-' in _req_month:
+        try:
+            _m_parts = _req_month.split('-')
+            _sel_month_tuple = (int(_m_parts[0]), int(_m_parts[1]))
+            if _sel_year is None:
+                _sel_year = _sel_month_tuple[0]
+        except (ValueError, IndexError):
+            pass
+    cache_key = f'financial_reporting_d_object_{_sel_year or "default"}_{_req_month or "latest"}'
     if request.GET.get('rebuild') == '1':
         cache.delete(cache_key)
     financial_data_json = cache.get(cache_key)
     if financial_data_json is None:
         try:
-            financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year)
+            financial_data = build_financial_data(investor_exclude='LivCor', year=_sel_year, as_of_month=_sel_month_tuple)
             financial_data_json = _json.dumps(financial_data, cls=DjangoJSONEncoder)
             cache.set(cache_key, financial_data_json, 1800)  # 30 min
-            print(f"investor_dashboard: built D object with {len(financial_data.get('props', []))} properties")
+            print(f"financial_dashboard: built D object with {len(financial_data.get('props', []))} properties")
         except Exception as exc:
-            print(f"investor_dashboard: failed to build financial data: {exc}")
+            print(f"financial_dashboard: failed to build financial data: {exc}")
             import traceback
             traceback.print_exc()
             # Fallback to static file
@@ -27510,11 +27594,24 @@ def investor_dashboard(request):
             except FileNotFoundError:
                 financial_data_json = '{}'
     else:
-        print("investor_dashboard: using cached D object")
+        print("financial_dashboard: using cached D object")
+
+    # Compute total_units from source of truth
+    _total_units = 0
+    try:
+        from dashboard.models import OlympusLeaseTrendAnalysis
+        from django.db.models import Sum, Max
+        _t_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='LivCor')
+        _t_latest = _t_qs.aggregate(latest=Max('snapshotdate'))['latest']
+        if _t_latest:
+            _total_units = _t_qs.filter(snapshotdate=_t_latest).aggregate(tu=Sum('total_units'))['tu'] or 0
+    except Exception:
+        pass
 
     context = {
         'page_title': 'Financial Reporting',
         'financial_data_json': financial_data_json,
+        'total_units': _total_units,
     }
     return render(request, 'dashboard/financial_dashboard.html', context)
 
@@ -27578,7 +27675,7 @@ def budget_builder_save(request):
 
 
 @login_required
-def investor_dashboard_data(request):
+def financial_dashboard_data(request):
     """API endpoint: return financial dashboard JSON data."""
     import os
     data_path = os.path.join(
@@ -28840,6 +28937,530 @@ def acquisitions_dashboard(request):
 		'pipeline_deals_json': json.dumps(pipeline_deals),
 	})
 
+
+
+@login_required
+def market_research_page(request):
+	"""Market research page powered by Perplexity AI."""
+	return render(request, 'dashboard/market_research.html', {
+		'page_title': 'Market Research',
+	})
+
+
+@login_required
+def property_tax_dashboard(request):
+	"""Property Tax Appeal Savings dashboard."""
+	import json as _json
+	from collections import defaultdict
+	from django.core.cache import cache
+
+	cache_key = 'property_tax_dashboard_data'
+	data = cache.get(cache_key)
+
+	if data is None:
+		import openpyxl
+		EXCEL_PATH = r'Z:\Property Tax\Appeal Savings (1).xlsx'
+
+		try:
+			wb = openpyxl.load_workbook(EXCEL_PATH, read_only=True, data_only=True)
+			ws = wb['Sheet1']
+		except Exception as exc:
+			return render(request, 'dashboard/property_tax.html', {
+				'page_title': 'Property Tax',
+				'error': f'Could not read Excel: {exc}',
+				'data_json': '{}',
+			})
+
+		# Build name mapping from SOT
+		import re as _re
+		_sot_names = {}
+		_sot_norm = {}
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute('SELECT community_name FROM web_ai.vw_property_source_of_truth WHERE community_name IS NOT NULL')
+				for _r in _cur.fetchall():
+					_n = _r[0].strip()
+					_sot_names[_n.lower()] = _n
+		except Exception:
+			pass
+
+		def _norm_name(s):
+			s = s.lower().strip()
+			s = _re.sub(r'\s*\(\d+\s*units?\)', '', s)
+			s = _re.sub(r'\s*(apartments?|apts?\.?)\s*$', '', s)
+			s = _re.sub(r'[@/]', ' at ', s)
+			s = _re.sub(r'[^a-z0-9 ]', '', s)
+			return ' '.join(s.split())
+
+		for _n, _actual in list(_sot_names.items()):
+			_sot_norm[_norm_name(_actual)] = _actual
+
+		# Manual overrides for names that can't be fuzzy matched
+		_MANUAL_MAP = {
+			'Alleia': 'Alleia Luxury',
+			'Alta Chandler at the Park': 'Olympus Chandler at the Park',
+			'Creekside at Hudson Oaks': 'Olympus Hudson Oaks',
+			'Fifteen Miami': 'Fifteen',
+			'Harbour Island': 'Olympus Harbour Island',
+			'Hawthorne Apartments': 'The Hawthorne',
+			'Mosaic Apartments': 'The Mosaic',
+			'Olympus Katy Ranch': 'Katy Ranch',
+			'Ranch @ Shadow Lake': 'The Ranch at Shadow Lake',
+			'SandshellatFossilCrk': 'Sandshell at Fossil Creek',
+			'Tradewnds Willowbrk': 'Tradewinds at Willowbrook',
+			'Village at Apison Pike': 'The Village at Apison Pike',
+			'Walden/ChathamCenter': 'Walden at Chatham Center',
+			'Legends@Ridgeview Rn': 'The Legends at White Oak',
+		}
+
+		def _resolve_name(raw):
+			raw = raw.strip()
+			if raw in _MANUAL_MAP:
+				return _MANUAL_MAP[raw]
+			low = raw.lower()
+			if low in _sot_names:
+				return _sot_names[low]
+			normed = _norm_name(raw)
+			if normed in _sot_norm:
+				return _sot_norm[normed]
+			# Fuzzy: match first significant word + any second word
+			words = normed.split()
+			if words:
+				for sn, actual in _sot_norm.items():
+					sw = sn.split()
+					if sw and words[0] == sw[0] and len(words[0]) > 3:
+						if len(words) < 2 or any(w in sn for w in words[1:2]):
+							return actual
+			return raw
+
+		# Build active property set from stage table (no disposition date)
+		_active_names = set()
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute("""
+					SELECT community_name FROM web_ai.vw_property_source_of_truth
+					WHERE original_sold_date IS NULL AND community_name IS NOT NULL
+				""")
+				for _r in _cur.fetchall():
+					_active_names.add(_r[0].strip().lower())
+		except Exception:
+			pass
+
+		rows = []
+		by_year = defaultdict(float)
+		by_state = defaultdict(float)
+		by_property = defaultdict(lambda: {'savings': 0, 'count': 0, 'state': '', 'county': '', 'years': [], 'active': False})
+		by_resolution = defaultdict(float)
+		by_level = defaultdict(float)
+
+		for row in ws.iter_rows(min_row=2, values_only=True):
+			if not row[0]:
+				continue
+			site = _resolve_name(str(row[2] or ''))
+			state = (str(row[3] or '')).strip()
+			county = (str(row[5] or '')).strip()
+			year = int(row[7]) if row[7] else None
+			level = (str(row[9] or '')).strip()
+			resolution = (str(row[10] or '')).strip()
+			savings = float(row[11] or 0)
+			savings_date = str(row[12] or '')[:10] if row[12] else ''
+
+			rows.append({
+				'site': site,
+				'state': state,
+				'county': county,
+				'year': year,
+				'level': level,
+				'resolution': resolution,
+				'savings': savings,
+				'date': savings_date,
+			})
+
+			if year:
+				by_year[year] += savings
+			by_state[state] += savings
+			by_property[site]['savings'] += savings
+			by_property[site]['count'] += 1
+			by_property[site]['state'] = state
+			by_property[site]['county'] = county
+			by_property[site]['active'] = site.lower() in _active_names
+			if year and year not in by_property[site]['years']:
+				by_property[site]['years'].append(year)
+			by_resolution[resolution] += savings
+			by_level[level] += savings
+
+		wb.close()
+
+		total_savings = sum(r['savings'] for r in rows)
+		unique_properties = len(by_property)
+		unique_states = len(by_state)
+		total_appeals = len(rows)
+
+		# Sort by_year
+		year_labels = sorted(by_year.keys())
+		year_data = [round(by_year[y]) for y in year_labels]
+
+		# Sort by_state descending
+		state_sorted = sorted(by_state.items(), key=lambda x: -x[1])
+		state_labels = [s[0] for s in state_sorted]
+		state_data = [round(s[1]) for s in state_sorted]
+
+		# Top properties by savings, separated by active/sold
+		prop_list = []
+		for name, info in sorted(by_property.items(), key=lambda x: -x[1]['savings']):
+			prop_list.append({
+				'name': name,
+				'state': info['state'],
+				'county': info['county'],
+				'savings': round(info['savings']),
+				'appeals': info['count'],
+				'years': sorted(info['years']),
+				'active': info['active'],
+			})
+
+		# By appeal level
+		level_sorted = sorted(by_level.items(), key=lambda x: -x[1])
+		level_labels = [l[0] for l in level_sorted]
+		level_data = [round(l[1]) for l in level_sorted]
+
+		# ── 2026 Property Tax Expense from Income Statement ──
+		tax_expense_list = []
+		tax_expense_total = 0
+		try:
+			from dashboard.models import BudgetLineItem
+			from django.db.models import Sum
+			tax_by_prop = BudgetLineItem.objects.filter(
+				year=2026,
+				account_code__in=['6720', '6720.01.01', '6721'],
+			).values('property_code', 'property_name').annotate(
+				total=Sum('amount')
+			).order_by('-total')
+
+			# Get units/city/state from SOT
+			_sot_lookup = {}
+			with connection.cursor() as _cur:
+				_cur.execute(
+					'SELECT property_code, community_name, unit_count, city, state '
+					'FROM web_ai.vw_property_source_of_truth '
+					'WHERE property_code IS NOT NULL '
+					'AND (equity_partner IS NULL OR equity_partner NOT ILIKE %s)',
+					['%LivCor%']
+				)
+				for _r in _cur.fetchall():
+					_sot_lookup[str(int(_r[0]))] = {
+						'name': _r[1] or '', 'units': _r[2] or 0,
+						'city': _r[3] or '', 'state': _r[4] or '',
+					}
+
+			for t in tax_by_prop:
+				code = t['property_code']
+				amount = float(t['total'] or 0)
+				if not code or amount == 0:
+					continue
+				sot = _sot_lookup.get(code, {})
+				if not sot:
+					continue  # Skip properties not in SOT (includes LivCor)
+				units = sot.get('units', 0)
+				tax_expense_list.append({
+					'name': sot.get('name') or t['property_name'] or f'Property {code}',
+					'code': code,
+					'state': sot.get('state', ''),
+					'city': sot.get('city', ''),
+					'units': units,
+					'tax': round(amount),
+					'tax_pu': round(amount / units) if units else 0,
+				})
+				tax_expense_total += amount
+		except Exception as _exc:
+			print(f'property_tax: tax expense load failed: {_exc}')
+
+		# Tax expense by state
+		_tax_by_state = defaultdict(float)
+		for te in tax_expense_list:
+			_tax_by_state[te['state']] += te['tax']
+		tax_state_sorted = sorted(_tax_by_state.items(), key=lambda x: -x[1])
+
+		data = {
+			'kpi': {
+				'total_savings': round(total_savings),
+				'total_appeals': total_appeals,
+				'unique_properties': unique_properties,
+				'unique_states': unique_states,
+				'avg_savings_per_appeal': round(total_savings / total_appeals) if total_appeals else 0,
+				'tax_expense_total': round(tax_expense_total),
+				'tax_expense_props': len(tax_expense_list),
+				'tax_expense_avg_pu': round(tax_expense_total / sum(t['units'] for t in tax_expense_list)) if tax_expense_list else 0,
+			},
+			'by_year': {'labels': year_labels, 'data': year_data},
+			'by_state': {'labels': state_labels, 'data': state_data},
+			'by_level': {'labels': level_labels, 'data': level_data},
+			'properties': prop_list,
+			'rows': rows,
+			'tax_expense': tax_expense_list,
+			'tax_expense_by_state': {'labels': [s[0] for s in tax_state_sorted], 'data': [round(s[1]) for s in tax_state_sorted]},
+		}
+		cache.set(cache_key, data, 3600)
+
+	return render(request, 'dashboard/property_tax.html', {
+		'page_title': 'Property Tax',
+		'data_json': _json.dumps(data),
+	})
+
+
+@login_required
+def market_research_api(request):
+	"""Proxy API for Perplexity AI search + internal portfolio context."""
+	import json as _json
+	import requests
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		body = _json.loads(request.body)
+		query = body.get('query', '').strip()
+	except (ValueError, AttributeError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	if not query:
+		return JsonResponse({'error': 'Query is required'}, status=400)
+
+	# ── Pull internal portfolio context matching the query location ──
+	portfolio_context = _get_portfolio_context(query)
+
+	PPLX_API_KEY = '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'
+
+	try:
+		resp = requests.post(
+			'https://api.perplexity.ai/chat/completions',
+			headers={
+				'Authorization': f'Bearer {PPLX_API_KEY}',
+				'Content-Type': 'application/json',
+			},
+			json={
+				'model': 'sonar',
+				'messages': [
+					{
+						'role': 'system',
+						'content': (
+							'You are a real estate market research analyst. '
+							'Provide concise, data-driven answers about multifamily real estate markets, '
+							'cap rates, rent trends, demographics, economic indicators, and investment comps. '
+							'Always cite your sources. Format numbers clearly.'
+						),
+					},
+					{'role': 'user', 'content': query},
+				],
+			},
+			timeout=30,
+		)
+		resp.raise_for_status()
+		data = resp.json()
+		answer = data.get('choices', [{}])[0].get('message', {}).get('content', '')
+		citations = data.get('citations', [])
+		return JsonResponse({
+			'answer': answer,
+			'citations': citations,
+			'portfolio': portfolio_context,
+		})
+	except requests.exceptions.Timeout:
+		return JsonResponse({'error': 'Perplexity API timed out'}, status=504)
+	except requests.exceptions.RequestException as exc:
+		return JsonResponse({'error': f'Perplexity API error: {exc}'}, status=502)
+
+
+def _get_portfolio_context(query):
+	"""Extract location from query and return matching internal portfolio data."""
+	import json as _json
+	from django.db.models import Avg, Sum, Max
+
+	query_lower = query.lower()
+
+	# State abbreviation → full name mapping for detection
+	_STATES = {
+		'alabama': 'AL', 'alaska': 'AK', 'arizona': 'AZ', 'arkansas': 'AR', 'california': 'CA',
+		'colorado': 'CO', 'connecticut': 'CT', 'delaware': 'DE', 'florida': 'FL', 'georgia': 'GA',
+		'hawaii': 'HI', 'idaho': 'ID', 'illinois': 'IL', 'indiana': 'IN', 'iowa': 'IA',
+		'kansas': 'KS', 'kentucky': 'KY', 'louisiana': 'LA', 'maine': 'ME', 'maryland': 'MD',
+		'massachusetts': 'MA', 'michigan': 'MI', 'minnesota': 'MN', 'mississippi': 'MS',
+		'missouri': 'MO', 'montana': 'MT', 'nebraska': 'NE', 'nevada': 'NV', 'new hampshire': 'NH',
+		'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC',
+		'north dakota': 'ND', 'ohio': 'OH', 'oklahoma': 'OK', 'oregon': 'OR', 'pennsylvania': 'PA',
+		'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD', 'tennessee': 'TN',
+		'texas': 'TX', 'utah': 'UT', 'vermont': 'VT', 'virginia': 'VA', 'washington': 'WA',
+		'west virginia': 'WV', 'wisconsin': 'WI', 'wyoming': 'WY',
+	}
+	_ABBR_TO_STATE = {v.lower(): v for v in _STATES.values()}
+
+	# Try to get the financial data from cache
+	try:
+		fin_json = cache.get('financial_reporting_d_object_2026_latest') or cache.get('financial_reporting_d_object_None_latest')
+		if not fin_json:
+			from dashboard.financial_data_builder import build_financial_data
+			fin = build_financial_data(investor_exclude='LivCor')
+		else:
+			fin = _json.loads(fin_json)
+	except Exception:
+		return None
+
+	props = fin.get('props', [])
+	if not props:
+		return None
+
+	# Detect cities and states mentioned in the query
+	matched_cities = set()
+	matched_states = set()
+
+	# Get all unique cities/states from our portfolio
+	portfolio_cities = {}  # lower city → actual city
+	portfolio_states = set()
+	for p in props:
+		city = (p.get('city') or '').strip()
+		state = (p.get('state') or '').strip()
+		if city:
+			portfolio_cities[city.lower()] = city
+		if state:
+			portfolio_states.add(state.upper())
+
+	# Match cities from query
+	for city_lower, city_actual in portfolio_cities.items():
+		if city_lower in query_lower:
+			matched_cities.add(city_actual)
+
+	# Match states from query (full name or abbreviation)
+	for state_name, abbr in _STATES.items():
+		if state_name in query_lower:
+			if abbr in portfolio_states:
+				matched_states.add(abbr)
+	for abbr_lower, abbr in _ABBR_TO_STATE.items():
+		# Match 2-letter abbreviations with word boundaries
+		import re
+		if re.search(r'\b' + re.escape(abbr_lower) + r'\b', query_lower):
+			if abbr in portfolio_states:
+				matched_states.add(abbr)
+
+	# Also check common metro area names
+	_METRO_MAP = {
+		'tampa bay': ['Tampa', 'St. Petersburg', 'Clearwater'],
+		'dallas fort worth': ['Dallas', 'Fort Worth', 'Arlington', 'Plano', 'Frisco'],
+		'dfw': ['Dallas', 'Fort Worth', 'Arlington', 'Plano', 'Frisco'],
+		'phoenix metro': ['Phoenix', 'Scottsdale', 'Tempe', 'Mesa', 'Chandler', 'Gilbert', 'Glendale'],
+		'denver metro': ['Denver', 'Aurora', 'Lakewood', 'Westminster', 'Thornton'],
+		'salt lake': ['Salt Lake City', 'West Jordan', 'Sandy', 'Draper'],
+		'boise metro': ['Boise', 'Meridian', 'Nampa', 'Eagle'],
+	}
+	for metro_key, metro_cities in _METRO_MAP.items():
+		if metro_key in query_lower:
+			for mc in metro_cities:
+				if mc.lower() in portfolio_cities:
+					matched_cities.add(portfolio_cities[mc.lower()])
+
+	# Filter properties
+	matching_props = []
+	for p in props:
+		city = (p.get('city') or '').strip()
+		state = (p.get('state') or '').strip().upper()
+		if city in matched_cities or state in matched_states:
+			matching_props.append(p)
+
+	if not matching_props:
+		return None
+
+	# Build summary
+	total_units = sum(p.get('units', 0) for p in matching_props)
+	total_rev = sum(p.get('kpis', {}).get('rev', 0) for p in matching_props)
+	total_noi = sum(p.get('kpis', {}).get('noi', 0) for p in matching_props)
+	total_opex = sum(p.get('kpis', {}).get('opex', 0) for p in matching_props)
+	avg_noi_margin = round(total_noi / total_rev * 100, 1) if total_rev else 0
+	avg_opex_ratio = round(total_opex / total_rev * 100, 1) if total_rev else 0
+	avg_rev_pu = round(total_rev / total_units) if total_units else 0
+	avg_noi_pu = round(total_noi / total_units) if total_units else 0
+
+	# Get occupancy and rent data from OlympusLeaseTrendAnalysis
+	occ_data = {}
+	try:
+		from dashboard.models import OlympusLeaseTrendAnalysis
+		prop_numbers = []
+		for p in matching_props:
+			# Extract numeric code from the property
+			code = p.get('id', '')
+			# Try to find the property number from the D object or source of truth
+			for fp in props:
+				if fp.get('id') == code:
+					break
+		# Get property numbers from source of truth by city/state
+		from django.db import connection as _conn
+		with _conn.cursor() as _cur:
+			city_list = list(matched_cities)
+			state_list = list(matched_states)
+			conditions = []
+			params = []
+			if city_list:
+				conditions.append('city IN (%s)' % ','.join(['%s'] * len(city_list)))
+				params.extend(city_list)
+			if state_list:
+				conditions.append('state IN (%s)' % ','.join(['%s'] * len(state_list)))
+				params.extend(state_list)
+			if conditions:
+				_cur.execute(
+					'SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE (' + ' OR '.join(conditions) + ') AND (equity_partner IS NULL OR equity_partner NOT ILIKE %s)',
+					params + ['%LivCor%']
+				)
+				prop_numbers = [int(r[0]) for r in _cur.fetchall() if r[0]]
+
+		if prop_numbers:
+			latest_snap = OlympusLeaseTrendAnalysis.objects.filter(
+				property_number__in=prop_numbers
+			).aggregate(d=Max('snapshotdate'))['d']
+			if latest_snap:
+				trend_qs = OlympusLeaseTrendAnalysis.objects.filter(
+					property_number__in=prop_numbers, snapshotdate=latest_snap
+				)
+				agg = trend_qs.filter(percentage_occupacy__gt=0).aggregate(
+					avg_occ=Avg('percentage_occupacy'),
+					avg_market_rent=Avg('market_rent'),
+					avg_effective_rent=Avg('effective_rent'),
+				)
+				occ_data = {
+					'avg_occupancy': round(agg['avg_occ'] or 0, 1),
+					'avg_market_rent': round(agg['avg_market_rent'] or 0),
+					'avg_effective_rent': round(agg['avg_effective_rent'] or 0),
+				}
+	except Exception as exc:
+		print(f'market_research: occupancy data failed: {exc}')
+
+	# Build property list for display
+	prop_list = []
+	for p in matching_props:
+		k = p.get('kpis', {})
+		prop_list.append({
+			'name': p.get('name', ''),
+			'city': p.get('city', ''),
+			'state': p.get('state', ''),
+			'units': p.get('units', 0),
+			'rev': k.get('rev', 0),
+			'noi': k.get('noi', 0),
+			'noi_margin': k.get('noi_margin', 0),
+			'rev_pu': k.get('rev_pu', 0),
+			'noi_pu': k.get('noi_pu', 0),
+			'opex_ratio': k.get('opex_ratio', 0),
+		})
+
+	location_label = ', '.join(sorted(matched_cities)) if matched_cities else ', '.join(sorted(matched_states))
+
+	return {
+		'location': location_label,
+		'property_count': len(matching_props),
+		'total_units': total_units,
+		'avg_noi_margin': avg_noi_margin,
+		'avg_opex_ratio': avg_opex_ratio,
+		'avg_rev_pu': avg_rev_pu,
+		'avg_noi_pu': avg_noi_pu,
+		'total_rev': total_rev,
+		'total_noi': total_noi,
+		'properties': prop_list,
+		**occ_data,
+	}
 
 
 @login_required
@@ -32210,6 +32831,7 @@ def revenue_optimization(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/revenue_optimization.html', context)
 
 
@@ -32383,6 +33005,7 @@ def market_benchmarking(request):
 		'property_rows': property_rows,
 		'no_access': False,
 	})
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/market_benchmarking.html', ctx)
 
 
@@ -32629,6 +33252,7 @@ def moveout_analysis(request):
 		'date_from': date_from, 'date_to': date_to,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/moveout_analysis.html', context)
 
 
@@ -32790,6 +33414,7 @@ def reputation_analytics(request):
 		'bottom5_labels': _json.dumps(bottom5_labels),
 		'bottom5_values': _json.dumps(bottom5_values),
 	}
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/reputation_analytics.html', ctx)
 
 
@@ -33101,6 +33726,7 @@ def renewal_pipeline(request):
 		'at_risk_residents': at_risk_residents,
 		'tenure_data': tenure_data,
 	})
+	ctx.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/renewal_pipeline.html', ctx)
 
 
@@ -33563,6 +34189,7 @@ def insurance_tax_dashboard(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/insurance_tax_dashboard.html', context)
 
 
@@ -33826,6 +34453,7 @@ def capex_tracker(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/capex_tracker.html', context)
 
 
@@ -34080,6 +34708,7 @@ def lease_audit(request):
 			'detail_rows': detail_rows,
 			'detail_count': detail_count,
 		}
+		context.update(_get_insights_subheader(request))
 		return render(request, 'dashboard/lease_audit.html', context)
 
 	except Exception:
@@ -34116,7 +34745,7 @@ def investor_asset_summary(request):
 			prop_cols = [d[0] for d in cur.description]
 			properties = [dict(zip(prop_cols, row)) for row in cur.fetchall()]
 
-			# ── 2. Loan maturity dates ──
+			# ── 2. Loan maturity dates + rates ──
 			cur.execute("""
 				SELECT property_name, MAX(maturity_date) AS maturity_date
 				FROM web_ai.real_estate_owned_managed_properties_loan_details
@@ -34127,9 +34756,31 @@ def investor_asset_summary(request):
 				if r[0] and r[1]:
 					maturity_map[r[0].strip()] = r[1]
 
-			# ── 3. NOI from income_statement_summary (latest annual, account = 'Net Operating Income') ──
+			# Loan rates
 			cur.execute("""
-				SELECT property_name,
+				SELECT property_name, rate
+				FROM web_ai.real_estate_owned_managed_properties_loan_details
+				WHERE rate IS NOT NULL AND rate != ''
+			""")
+			rate_map = {}
+			for r in cur.fetchall():
+				if not r[0] or not r[1]:
+					continue
+				try:
+					rv = float(r[1])
+					if rv <= 0:
+						continue
+					pct = round(rv * 100, 2) if rv < 1 else round(rv, 2)
+					name = r[0].strip()
+					# Keep the highest rate per property
+					if name not in rate_map or pct > rate_map[name]:
+						rate_map[name] = pct
+				except (ValueError, TypeError):
+					pass
+
+			# ── 3. NOI from income_statement_summary (latest annual) — keyed by property_code ──
+			cur.execute("""
+				SELECT property_code,
 				       SUM(amount) AS noi
 				FROM web_ai.income_statement_summary
 				WHERE period_type = 'annual'
@@ -34138,16 +34789,16 @@ def investor_asset_summary(request):
 				      SELECT MAX(year) FROM web_ai.income_statement_summary
 				      WHERE period_type = 'annual' AND account_name = 'Net Operating Income'
 				  )
-				GROUP BY property_name
+				GROUP BY property_code
 			""")
 			noi_map = {}
 			for r in cur.fetchall():
 				if r[0] and r[1] is not None:
 					noi_map[r[0].strip()] = float(r[1])
 
-			# ── 4. Occupancy + rent from lease trend (latest snapshot) ──
+			# ── 4. Occupancy + rent from lease trend (latest snapshot) — keyed by property_code ──
 			cur.execute("""
-				SELECT community_name, percentage_occupacy, effective_rent, market_rent
+				SELECT property_code, percentage_occupacy, effective_rent, market_rent
 				FROM olympus_lease_trend_analysis
 				WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM olympus_lease_trend_analysis)
 				  AND equity_partner NOT ILIKE '%%livcor%%'
@@ -34158,35 +34809,35 @@ def investor_asset_summary(request):
 			delinq_map = {}
 			exposure_map = {}
 			for r in cur.fetchall():
-				pname = (r[0] or '').strip()
-				if not pname:
+				pid = int(r[0]) if r[0] else None
+				if not pid:
 					continue
 				if r[1] is not None:
-					occ_map[pname] = float(r[1])
+					occ_map[pid] = float(r[1])
 				if r[2] is not None:
-					eff_rent_map[pname] = float(r[2])
+					eff_rent_map[pid] = float(r[2])
 				if r[3] is not None:
-					mkt_rent_map[pname] = float(r[3])
+					mkt_rent_map[pid] = float(r[3])
 
-			# ── 4b. Delinquency from KPI table (latest month) ──
+			# ── 4b. Delinquency from KPI table (latest month) — keyed by property_code ──
 			try:
 				cur.execute("""
-					SELECT community_name, delinquency
+					SELECT property_code, delinquency
 					FROM olympus_lease_kpis_trend_monthly
 					WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM olympus_lease_kpis_trend_monthly)
 					  AND equity_partner NOT ILIKE '%%livcor%%'
 					  AND delinquency IS NOT NULL
 				""")
 				for r in cur.fetchall():
-					pname = (r[0] or '').strip()
-					if pname and r[1] is not None:
-						delinq_map[pname] = float(r[1])
+					pid = int(r[0]) if r[0] else None
+					if pid and r[1] is not None:
+						delinq_map[pid] = float(r[1])
 			except Exception:
 				pass
 
-			# ── 5. Revenue from income_statement_actual (trailing 12 months) ──
+			# ── 5. Revenue from income_statement_actual (trailing 12 months) — keyed by property_code ──
 			cur.execute("""
-				SELECT property_name, SUM(amount) AS revenue
+				SELECT property_code, SUM(amount) AS revenue
 				FROM web_ai.income_statement_actual
 				WHERE subcategory = 'Operating Revenue'
 				  AND is_summary_line = false
@@ -34194,16 +34845,16 @@ def investor_asset_summary(request):
 				      (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) * 12 +
 				      (SELECT MAX(month) FROM web_ai.income_statement_actual WHERE year = (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) AND amount IS NOT NULL)
 				  ) - 11
-				GROUP BY property_name
+				GROUP BY property_code
 			""")
 			revenue_map = {}
 			for r in cur.fetchall():
 				if r[0] and r[1] is not None:
 					revenue_map[r[0].strip()] = float(r[1])
 
-			# ── 6. Total expenses for expense ratio ──
+			# ── 6. Total expenses for expense ratio — keyed by property_code ──
 			cur.execute("""
-				SELECT property_name, SUM(amount) AS total_expense
+				SELECT property_code, SUM(amount) AS total_expense
 				FROM web_ai.income_statement_actual
 				WHERE category = 'Expense'
 				  AND is_summary_line = false
@@ -34211,7 +34862,7 @@ def investor_asset_summary(request):
 				      (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) * 12 +
 				      (SELECT MAX(month) FROM web_ai.income_statement_actual WHERE year = (SELECT MAX(year) FROM web_ai.income_statement_actual WHERE amount IS NOT NULL) AND amount IS NOT NULL)
 				  ) - 11
-				GROUP BY property_name
+				GROUP BY property_code
 			""")
 			expense_map = {}
 			for r in cur.fetchall():
@@ -34275,30 +34926,83 @@ def investor_asset_summary(request):
 	bar_values_val = [round(float(p['estimated_value'] or 0) / 1e6, 2) for p in top10]
 	bar_values_debt = [round(float(p['current_total_loan_balance'] or 0) / 1e6, 2) for p in top10]
 
+	# ── SOT name lookup + recap code mapping ──
+	_sot_name_map = {}  # property_id -> SOT community_name
+	_sot_alt_codes = {}  # property_id -> list of alternate property_codes (for recap lookups)
+	try:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				'SELECT property_code, community_name FROM web_ai.vw_property_source_of_truth '
+				'WHERE property_code IS NOT NULL AND community_name IS NOT NULL'
+			)
+			_name_to_codes = {}
+			for _r in _cur.fetchall():
+				_code = int(_r[0])
+				_name = _r[1].strip()
+				_sot_name_map[_code] = _name
+				_name_to_codes.setdefault(_name, []).append(_code)
+			# For each property, find all codes that share the same name
+			for _name, _codes in _name_to_codes.items():
+				for _c in _codes:
+					_sot_alt_codes[_c] = [x for x in _codes if x != _c]
+	except Exception:
+		pass
+
 	# ── Property detail table rows ──
 	table_rows = []
 	for p in properties:
-		pname = (p['property_name'] or '').strip()
-		noi = noi_map.get(pname)
-		occ = occ_map.get(pname)
-		mat = maturity_map.get(pname)
+		pid = p.get('property_id')
+		pname_stage = (p['property_name'] or '').strip()
+		pname = _sot_name_map.get(pid, pname_stage)
+		code_str = str(pid) if pid else ''
+		# Try primary code, then alternate recap codes
+		alt_codes = _sot_alt_codes.get(pid, [])
+		def _try_int(m):
+			v = m.get(pid)
+			if v is None:
+				for ac in alt_codes:
+					v = m.get(ac)
+					if v is not None:
+						break
+			return v
+		def _try_str(m):
+			v = m.get(code_str)
+			if v is None:
+				for ac in alt_codes:
+					v = m.get(str(ac))
+					if v is not None:
+						break
+			return v
+		noi = _try_str(noi_map)
+		occ = _try_int(occ_map)
+		mat = maturity_map.get(pname_stage) or maturity_map.get(pname)
 		units = int(p['unit_count'] or 0)
-		rev = revenue_map.get(pname)
-		exp = expense_map.get(pname)
-		eff_rent = eff_rent_map.get(pname)
-		mkt_rent = mkt_rent_map.get(pname)
-		delinq = delinq_map.get(pname)
-		expos = exposure_map.get(pname)
+		rev = _try_str(revenue_map)
+		exp = _try_str(expense_map)
+		eff_rent = _try_int(eff_rent_map)
+		mkt_rent = _try_int(mkt_rent_map)
+		delinq = _try_int(delinq_map)
+		expos = _try_int(exposure_map)
 		ev = float(p['estimated_value'] or 0)
 		debt = float(p['current_total_loan_balance'] or 0)
 		expense_ratio = round(exp / rev * 100, 1) if rev and exp and rev > 0 else None
 		rev_per_unit = round(rev / units) if rev and units > 0 else None
 		noi_per_unit = round(noi / units) if noi and units > 0 else None
+		acq_date = p.get('acquisition_date')
+		acq_str = acq_date.strftime('%m/%d/%Y') if acq_date else '\u2014'
+		loan_rate = rate_map.get(pname) or rate_map.get(pname_stage)
+		if not loan_rate:
+			for _alt_name in [_sot_name_map.get(ac) for ac in alt_codes]:
+				if _alt_name:
+					loan_rate = rate_map.get(_alt_name)
+					if loan_rate:
+						break
 		table_rows.append({
 			'name': pname,
 			'city': (p['city'] or '').strip(),
 			'state': (p['state'] or '').strip(),
 			'units': units,
+			'acquisition_date': acq_str,
 			'purchase_price': float(p['purchase_price'] or 0),
 			'estimated_value': ev,
 			'noi': noi,
@@ -34306,6 +35010,7 @@ def investor_asset_summary(request):
 			'cap_rate': float(p['going_in_cap_rate'] or 0),
 			'occupancy': occ,
 			'debt': debt,
+			'loan_rate': loan_rate,
 			'equity': float(p['net_equity'] or 0),
 			'maturity_date': mat.strftime('%m/%d/%Y') if mat else '\u2014',
 			'irr': float(p['irr']) if p.get('irr') else None,
@@ -34321,7 +35026,7 @@ def investor_asset_summary(request):
 
 	# ── Operational KPIs ──
 	total_units = sum(int(p['unit_count'] or 0) for p in properties)
-	occ_values = [v for v in occ_map.values() if v is not None]
+	occ_values = [v for v in occ_map.values() if v is not None and v > 0]
 	avg_occupancy = round(sum(occ_values) / len(occ_values), 1) if occ_values else 0
 	total_revenue = sum(revenue_map.values())
 	total_noi = sum(v for v in noi_map.values() if v is not None)
@@ -34350,13 +35055,53 @@ def investor_asset_summary(request):
 		except Exception:
 			pass
 
+	# Match Portfolio Overview counts (from OlympusLeaseTrendAnalysis, excluding LivCor)
+	try:
+		from dashboard.models import OlympusLeaseTrendAnalysis
+		_ov_snap = OlympusLeaseTrendAnalysis.objects.aggregate(d=Max('snapshotdate'))['d']
+		_ov_qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=_ov_snap).exclude(investor__iexact='LivCor')
+		_ov_agg = _ov_qs.aggregate(total=Sum('total_units'), count=Count('property_number', distinct=True))
+		_ov_prop_count = _ov_agg['count'] or len(properties)
+		_ov_total_units = _ov_agg['total'] or total_units
+	except Exception:
+		_ov_prop_count = len(properties)
+		_ov_total_units = total_units
+
+	# ── Load financial data (income statement + balance sheet) for each property ──
+	_fin_data = {}
+	try:
+		from dashboard.financial_data_builder import build_financial_data
+		_fin = build_financial_data(investor_exclude='LivCor')
+		for _fp in _fin.get('props', []):
+			# Flat summary: headers + sub totals + totals + grand lines, single total column
+			# Also include item lines under DEBT SERVICE (for mortgage principal reduction)
+			_stmt_flat = []
+			_in_debt = False
+			for _line in (_fp.get('stmt') or []):
+				t = _line.get('t', '')
+				n = _line.get('n', '')
+				if t == 'hdr':
+					_in_debt = 'DEBT' in n.upper()
+				if t in ('hdr', 'sub', 'total', 'grand'):
+					_stmt_flat.append({'n': n, 't': t, 'a': _line.get('a', 0)})
+				elif t == 'item' and _in_debt and _line.get('a', 0) != 0:
+					_stmt_flat.append({'n': n, 't': 'sub', 'a': _line.get('a', 0)})
+			_fin_data[_fp['name']] = {
+				'stmt': _stmt_flat,
+				'period': _fp.get('period', ''),
+				'bs': _fp.get('bs'),
+				'kpis': _fp.get('kpis', {}),
+			}
+	except Exception as _exc:
+		logger.warning('investor_asset_summary: financial data load failed: %s', _exc)
+
 	context = {
 		'total_value': total_value,
 		'total_equity': total_equity,
 		'total_debt': total_debt,
 		'weighted_avg_cap': weighted_avg_cap,
-		'property_count': len(properties),
-		'total_units': total_units,
+		'property_count': _ov_prop_count,
+		'total_units': _ov_total_units,
 		'avg_occupancy': avg_occupancy,
 		'total_revenue': total_revenue,
 		'total_noi': total_noi,
@@ -34370,7 +35115,10 @@ def investor_asset_summary(request):
 		'maturity_values': json.dumps(list(mat_buckets.values())),
 		'maturity_timeline_json': json.dumps(maturity_timeline[:20]),
 		'table_rows': table_rows,
+		'table_rows_json': json.dumps(table_rows),
+		'fin_data_json': json.dumps(_fin_data),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/investor_asset_summary.html', context)
 
 
@@ -34668,4 +35416,5 @@ def payroll_staffing(request):
 		'property_details': property_details,
 		'property_count': len(property_details),
 	}
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/payroll_staffing.html', context)

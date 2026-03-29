@@ -25,9 +25,9 @@
 .card-dark {
   background: #FFFFFF; border: 1px solid #ECEAE5;
   border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
-  transition: box-shadow .2s, transform .2s, background .25s;
+  transition: box-shadow .2s, transform .15s, background .25s;
 }
-.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.1); transform: translateY(-2px); }
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.08); transform: translateY(-2px); }
 
 /* ── KPI grid — 4 columns ── */
 .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr) !important; gap: 12px; margin: 0 0 24px; }
@@ -113,7 +113,7 @@
       Lease Audit
     </div>
     <div class="page-title-text">Lease Audit / Revenue Assurance</div>
-    <div class="la-header-sub">Identifies revenue leakage from below-market rents, expired leases, and missing charges</div>
+    {% include 'dashboard/partials/_insights_subheader.html' %}
   </div>
 
   {% if no_access %}

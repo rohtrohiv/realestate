@@ -3,303 +3,474 @@
 {% block title %}Investor Asset Summary — Olympus{% endblock %}
 
 {% block extra_head %}
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root { --page-bg:#FDFCFA;--card-bg:#FFFFFF;--border:#ECEAE5;--text:#1D1B18;--muted:#6D6A63;--radius:12px;--gap:16px;--accent:#273B56; }
-body { font-family:'DM Sans',Inter,system-ui,sans-serif!important;background:var(--page-bg)!important; }
-.ia-wrap { padding:0 24px 48px;max-width:none; }
-.ia-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:24px; }
-.ia-title { font-size:22px;font-weight:800;color:var(--text);text-transform:uppercase;letter-spacing:.04em; }
-.ia-sub { font-size:13px;color:var(--muted);margin-top:2px; }
-.ia-section-label { font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin:24px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border); }
-.ia-grid { display:grid;gap:var(--gap); }
-.ia-grid-4 { grid-template-columns:repeat(4,1fr); }
-.ia-grid-3 { grid-template-columns:repeat(3,1fr); }
-.ia-grid-2 { grid-template-columns:repeat(2,1fr); }
-.ia-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:18px 22px;transition:box-shadow .2s,transform .2s; }
-.ia-card:hover { box-shadow:0 6px 20px rgba(39,59,86,.1);transform:translateY(-2px); }
-.ia-card-label { font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
-.ia-card-value { font-size:26px;font-weight:800;color:var(--text);line-height:1.1;margin-top:6px; }
-.ia-card-value.blue { color:#273B56; } .ia-card-value.green { color:#22915A; }
-.ia-card-value.red { color:#D44040; } .ia-card-value.orange { color:#D47820; }
-.ia-card-value.teal { color:#0EA5E9; }
-.ia-card-sub { font-size:11px;color:var(--muted);margin-top:4px; }
-.ia-chart-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px; }
-.ia-chart-title { font-size:15px;font-weight:700;color:var(--text); }
-.ia-chart-sub { font-size:12px;color:var(--muted);margin-top:2px;margin-bottom:16px; }
-.ia-chart-wrap { position:relative;height:300px; }
-.ia-table-card { background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:20px 24px;margin-top:var(--gap); }
-.ia-table-hdr { display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px; }
-.ia-table-title { font-size:16px;font-weight:700;color:var(--text); }
-.ia-table-count { font-size:12px;color:var(--muted); }
-.ia-table-wrap { overflow:auto; }
-.ia-table { width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap; }
-.ia-table th { text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:7px 8px;border-bottom:2px solid var(--border);position:sticky;top:0;background:#fff;z-index:1; }
-.ia-table th.r { text-align:right; }
-.ia-table td { padding:8px 8px;border-bottom:1px solid #F5F5F0;color:var(--text); }
-.ia-table td.r { text-align:right;font-variant-numeric:tabular-nums; }
-.ia-table tr:hover td { background:#FAFAF5; }
-.ia-table .prop-name { font-weight:600;color:var(--accent);max-width:180px;overflow:hidden;text-overflow:ellipsis; }
-.occ-badge { font-weight:600;padding:2px 7px;border-radius:10px;font-size:10px; }
-.occ-hi { color:#22915A;background:#F0FDF4; } .occ-mid { color:#D47820;background:#FFF7ED; } .occ-lo { color:#D44040;background:#FEF2F2; }
-.ia-search { padding:7px 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;width:240px;outline:none;background:#fff; }
-.ia-search:focus { border-color:var(--accent);box-shadow:0 0 0 2px rgba(39,59,86,.12); }
-.kpi-icon { width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:16px; }
-.ia-print-btn { padding:7px 16px;border-radius:8px;border:1px solid var(--border);background:#fff;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;display:inline-flex;align-items:center;gap:6px; }
-.ia-print-btn:hover { background:#F5F5F0; }
-@media print { .ia-print-btn,.ia-search,.ia-hdr a { display:none!important; } .ia-card:hover { transform:none;box-shadow:none; } }
-@media(max-width:1100px){ .ia-grid-4{grid-template-columns:repeat(2,1fr);} .ia-grid-3{grid-template-columns:1fr 1fr;} }
-@media(max-width:700px){ .ia-grid-4,.ia-grid-3,.ia-grid-2{grid-template-columns:1fr;} }
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+:root { --navy:#273B56;--gold:#C69214;--green:#22915A;--red:#CC3D3D;--orange:#D47820;--bg:#FDFCFA;--card:#fff;--bdr:#ECEAE5;--bdrL:#F3F2EE;--t1:#1D1B18;--t2:#6D6A63;--t3:#A8A49D;--alt:#F9F8F5; }
+body { font-family:'Inter','DM Sans',system-ui,sans-serif!important;background:var(--bg)!important; }
+
+/* Header */
+.rpt-hdr {
+  background:#fff;border-bottom:1px solid var(--bdr);
+  padding:10px 32px;margin:0 -24px 28px;
+  position:sticky;top:0;z-index:50;
+}
+.rpt-title { font-size:13px;font-weight:700;color:var(--gold);text-transform:uppercase;letter-spacing:.06em; }
+.rpt-sub { font-size:12px;color:var(--t2);margin-top:2px; }
+.rpt-print { display:flex;align-items:center;gap:5px;padding:6px 14px;background:#fff;border:1px solid var(--bdr);border-radius:8px;font-size:12px;font-weight:500;color:var(--t2);cursor:pointer;font-family:inherit;transition:border-color .15s,color .15s; }
+.rpt-print:hover { border-color:var(--navy);color:var(--navy); }
+
+/* Report body */
+.rpt { max-width:none; }
+.rpt-section { margin-bottom:32px; }
+.rpt-section-title {
+  font-family:'EB Garamond',Georgia,serif;font-size:17px;font-weight:600;color:var(--navy);
+  padding-bottom:8px;border-bottom:2px solid var(--navy);margin-bottom:16px;
+}
+
+/* Executive strip */
+.rpt-strip {
+  display:grid;grid-template-columns:repeat(6,1fr);gap:0;
+  border:1px solid var(--bdr);border-radius:10px;overflow:hidden;background:var(--card);margin-bottom:32px;
+}
+.rpt-strip-item { padding:14px 16px;border-right:1px solid var(--bdrL);text-align:center; }
+.rpt-strip-item:last-child { border-right:none; }
+.rpt-strip-label { font-size:8.5px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--t3); }
+.rpt-strip-val { font-size:17px;font-weight:700;color:var(--navy);margin-top:4px;line-height:1; }
+.rpt-strip-val.green { color:var(--green); }
+.rpt-strip-val.red { color:var(--red); }
+.rpt-strip-val.gold { color:var(--gold); }
+
+/* Report table */
+.rpt-table-wrap {
+  background:var(--card);border:1px solid var(--bdr);border-radius:10px;overflow:hidden;
+}
+.rpt-table-bar {
+  padding:14px 20px 10px;display:flex;align-items:center;justify-content:space-between;
+  border-bottom:1px solid var(--bdrL);
+}
+.rpt-table-info { font-size:11px;color:var(--t3); }
+.rpt-search {
+  padding:6px 12px;border-radius:6px;border:1px solid var(--bdr);font-size:11.5px;
+  width:220px;outline:none;background:#fff;font-family:inherit;
+}
+.rpt-search:focus { border-color:var(--navy); }
+
+table.rpt-tbl { width:100%;border-collapse:collapse; }
+table.rpt-tbl thead { position:sticky;top:0;z-index:2; }
+table.rpt-tbl th {
+  font-family:'Inter',sans-serif;font-size:8px;font-weight:600;text-transform:uppercase;
+  letter-spacing:.08em;color:var(--t3);padding:8px 10px;
+  border-bottom:2px solid var(--bdr);background:var(--alt);
+  text-align:left;white-space:nowrap;cursor:pointer;user-select:none;
+}
+table.rpt-tbl th:hover { color:var(--navy); }
+table.rpt-tbl th.r { text-align:right; }
+table.rpt-tbl td {
+  font-family:'Inter',sans-serif;font-size:11px;padding:6px 10px;
+  border-bottom:1px solid var(--bdrL);color:var(--t1);
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+table.rpt-tbl td.r { text-align:right; }
+table.rpt-tbl td.name { font-weight:600;color:var(--navy);max-width:200px;overflow:hidden;text-overflow:ellipsis; }
+table.rpt-tbl td.loc { color:var(--t2);font-size:10.5px; }
+table.rpt-tbl td.muted { color:var(--t3); }
+table.rpt-tbl tr:hover td { background:var(--alt); }
+table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:var(--navy);background:var(--alt);font-size:11px; }
+
+.occ { font-weight:600;padding:2px 6px;border-radius:8px;font-size:10px;display:inline-block; }
+.occ-hi { color:#22915A;background:#F0FDF4; }
+.occ-mid { color:#D47820;background:#FFF7ED; }
+.occ-lo { color:#D44040;background:#FEF2F2; }
+.del-hi { color:#D44040;font-weight:600; }
+.del-mid { color:#D47820;font-weight:600; }
+.del-lo { color:#22915A;font-weight:600; }
+
+/* Print */
+@media print {
+  @page { size:landscape;margin:8mm; }
+  * { -webkit-print-color-adjust:exact!important;print-color-adjust:exact!important; }
+  body { padding:0!important;font-size:8px!important;background:#fff!important;line-height:1.2!important; }
+  .container { padding:0!important;max-width:none!important; }
+  .topbar,nav,.rpt-print,.rpt-search,#rptPropModal { display:none!important; }
+
+  .rpt-hdr { position:static!important;margin:0 0 6px!important;padding:4px 0!important;border-bottom:1.5px solid #273B56!important; }
+  .rpt-hdr select { display:none!important; }
+  .rpt-title { font-size:10px!important; }
+  .rpt-sub { font-size:8px!important; }
+
+  .rpt-strip { grid-template-columns:repeat(9,1fr)!important;border:1px solid #ddd!important;border-radius:4px!important;margin-bottom:6px!important; }
+  .rpt-strip-item { padding:4px 3px!important; }
+  .rpt-strip-val { font-size:9px!important;margin-top:1px!important; }
+  .rpt-strip-label { font-size:5.5px!important;margin-bottom:1px!important; }
+
+  #finStatements { margin-top:6px!important; }
+  #finStatements > div { display:grid!important;grid-template-columns:1fr 1fr!important;gap:6px!important; }
+  #finStatements > div > div { border:1px solid #ddd!important;border-radius:4px!important;overflow:hidden!important; }
+  #finStatements > div > div > div:first-child { padding:4px 8px 2px!important; }
+  #finStatements > div > div > div:first-child > div:first-child { font-size:10px!important; }
+  #finStatements > div > div > div:first-child > div:last-child { font-size:7px!important;margin-top:0!important;margin-bottom:0!important; }
+  #finStatements table { font-size:7.5px!important;width:100%!important; }
+  #finStatements td, #finStatements th { padding:2px 5px!important;white-space:nowrap!important; }
+  #finStatements thead th { font-size:6px!important; }
+}
+@media(max-width:1200px){ .rpt-strip{grid-template-columns:repeat(5,1fr);} }
+@media(max-width:800px){ .rpt-strip{grid-template-columns:repeat(3,1fr);} }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="ia-wrap">
+<div class="rpt">
 
-  {% if error %}
-  <div style="text-align:center;padding:80px 24px;color:var(--muted);">
-    <h3 style="margin:0 0 8px;font-size:18px;color:var(--text);">Error Loading Data</h3>
+{% if error %}
+  <div style="text-align:center;padding:80px 24px;color:var(--t2);">
+    <h3 style="margin:0 0 8px;font-size:18px;color:var(--t1);">Error Loading Data</h3>
     <p style="margin:0;font-size:13px;">{{ error }}</p>
   </div>
-  {% else %}
+{% else %}
 
-  <!-- Header -->
-  <div class="ia-hdr">
-    <div>
-      <div class="ia-title">Investor Asset Summary</div>
-      <div class="ia-sub">Executive portfolio snapshot &mdash; {{ property_count }} properties &bull; {{ total_units|intcomma }} units</div>
+
+<!-- Header -->
+<div class="rpt-hdr">
+  <div style="display:flex;align-items:center;width:100%;justify-content:space-between;">
+    <div style="flex:1;">
+      <div class="rpt-title">Investor Asset Summary</div>
+      <div class="rpt-sub">
+        <span onclick="document.getElementById('rptPropModal').style.display='flex'" style="font-weight:600;color:#3B7DD8;text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_count }} Communit{{ property_count|pluralize:"y,ies" }}</span>
+        &nbsp;&middot;&nbsp; {{ total_units|intcomma }} Units
+        &nbsp;&middot;&nbsp;
+        <select id="communityFilter" onchange="filterCommunity(this.value)" style="background:transparent;border:none;border-bottom:1px dotted #3B7DD8;border-radius:0;color:#3B7DD8;font-size:inherit;font-weight:600;padding:0 2px 1px;cursor:pointer;outline:none;font-family:inherit;">
+          <option value="">All Communities</option>
+          {% for row in table_rows %}
+          <option value="{{ row.name }}">{{ row.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
     </div>
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button class="ia-print-btn" onclick="window.print()">&#128424; Print / PDF</button>
-      <a href="/dashboard/" style="font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;">&#8249; Back to Dashboard</a>
+    <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+      <button class="rpt-print" onclick="printReport()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        Print / PDF
+      </button>
     </div>
+    <div style="flex:1;"></div>
   </div>
+</div>
 
-  <!-- ── Financial KPIs ── -->
-  <div class="ia-section-label">Financial Overview</div>
-  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Total Portfolio Value</div>
-        <div class="kpi-icon" style="background:rgba(39,59,86,.08);color:#273B56;">&#127970;</div>
-      </div>
-      <div class="ia-card-value blue">${{ total_value|floatformat:0|intcomma }}</div>
-      <div class="ia-card-sub">Estimated value across {{ property_count }} assets</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Total Equity</div>
-        <div class="kpi-icon" style="background:rgba(34,145,90,.08);color:#22915A;">&#128200;</div>
-      </div>
-      <div class="ia-card-value green">${{ total_equity|floatformat:0|intcomma }}</div>
-      <div class="ia-card-sub">Net equity position</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Total Debt</div>
-        <div class="kpi-icon" style="background:rgba(212,64,64,.08);color:#D44040;">&#128179;</div>
-      </div>
-      <div class="ia-card-value red">${{ total_debt|floatformat:0|intcomma }}</div>
-      <div class="ia-card-sub">Outstanding loan balances</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Total NOI (T-12)</div>
-        <div class="kpi-icon" style="background:rgba(212,120,32,.08);color:#D47820;">&#128176;</div>
-      </div>
-      <div class="ia-card-value orange">${{ total_noi|floatformat:0|intcomma }}</div>
-      <div class="ia-card-sub">Trailing 12-month net operating income</div>
-    </div>
+<!-- KPI Cards (column-based) -->
+<div class="rpt-strip" id="kpiStrip" style="grid-template-columns:repeat(9,1fr);">
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Community</div>
+    <div class="rpt-strip-val" id="kpiCommunity" style="font-size:14px;">{{ property_count }} Communities</div>
   </div>
-
-  <!-- ── Operational KPIs ── -->
-  <div class="ia-section-label">Operational Performance</div>
-  <div class="ia-grid ia-grid-4" style="margin-bottom:var(--gap);">
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Portfolio Occupancy</div>
-        <div class="kpi-icon" style="background:rgba(14,165,233,.08);color:#0EA5E9;">&#127968;</div>
-      </div>
-      <div class="ia-card-value teal">{{ avg_occupancy }}%</div>
-      <div class="ia-card-sub">Average across {{ property_count }} properties</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Avg Delinquency</div>
-        <div class="kpi-icon" style="background:rgba(212,64,64,.08);color:#D44040;">&#9888;</div>
-      </div>
-      <div class="ia-card-value {% if avg_delinquency > 3 %}red{% elif avg_delinquency > 1.5 %}orange{% else %}green{% endif %}">{{ avg_delinquency }}%</div>
-      <div class="ia-card-sub">Portfolio average delinquency rate</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Wtd Avg Cap Rate</div>
-        <div class="kpi-icon" style="background:rgba(212,120,32,.08);color:#D47820;">&#128202;</div>
-      </div>
-      <div class="ia-card-value orange">{{ weighted_avg_cap }}%</div>
-      <div class="ia-card-sub">Value-weighted going-in cap rate</div>
-    </div>
-    <div class="ia-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div class="ia-card-label">Annual Revenue</div>
-        <div class="kpi-icon" style="background:rgba(34,145,90,.08);color:#22915A;">&#128178;</div>
-      </div>
-      <div class="ia-card-value green">${{ total_revenue|floatformat:0|intcomma }}</div>
-      <div class="ia-card-sub">Trailing 12-month operating revenue</div>
-    </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Location</div>
+    <div class="rpt-strip-val" id="kpiLocation" style="font-size:14px;">&mdash;</div>
   </div>
-
-  <!-- ── Charts Row 1: Portfolio Composition + Value vs Debt ── -->
-  <div class="ia-grid ia-grid-3" style="margin-bottom:var(--gap);">
-    <div class="ia-chart-card">
-      <div class="ia-chart-title">Portfolio by State</div>
-      <div class="ia-chart-sub">Unit count distribution</div>
-      <div class="ia-chart-wrap" style="height:280px;">
-        <canvas id="stateDonut"></canvas>
-      </div>
-    </div>
-    <div class="ia-chart-card">
-      <div class="ia-chart-title">Asset Value vs Debt</div>
-      <div class="ia-chart-sub">Top 10 by estimated value ($M)</div>
-      <div class="ia-chart-wrap" style="height:280px;">
-        <canvas id="valueDebtBar"></canvas>
-      </div>
-    </div>
-    <div class="ia-chart-card">
-      <div class="ia-chart-title">Debt Maturity Timeline</div>
-      <div class="ia-chart-sub">Number of loans maturing by period</div>
-      <div class="ia-chart-wrap" style="height:280px;">
-        <canvas id="maturityBar"></canvas>
-      </div>
-    </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Acquired</div>
+    <div class="rpt-strip-val" id="kpiAcquired" style="font-size:14px;">&mdash;</div>
   </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Units</div>
+    <div class="rpt-strip-val" id="kpiUnits">{{ total_units|intcomma }}</div>
+  </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Occupancy</div>
+    <div class="rpt-strip-val" id="kpiOcc">{{ avg_occupancy }}%</div>
+  </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Loan Balance</div>
+    <div class="rpt-strip-val" id="kpiDebt" style="font-size:14px;">${{ total_debt|floatformat:0|intcomma }}</div>
+  </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Rate</div>
+    <div class="rpt-strip-val" id="kpiRate">&mdash;</div>
+  </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Maturity</div>
+    <div class="rpt-strip-val" id="kpiMaturity" style="font-size:14px;">&mdash;</div>
+  </div>
+  <div class="rpt-strip-item">
+    <div class="rpt-strip-label">Delinquency</div>
+    <div class="rpt-strip-val" id="kpiDelinq">{{ avg_delinquency }}%</div>
+  </div>
+</div>
 
-  <!-- ── Property Detail Table ── -->
-  <div class="ia-table-card">
-    <div class="ia-table-hdr">
+<!-- Financial Statements (shown when community selected) -->
+<div id="finStatements" style="display:none;margin-top:24px;"></div>
+
+<!-- Community List Modal -->
+<div id="rptPropModal" style="display:none;position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;background:rgba(0,0,0,0.4);" onclick="if(event.target===this)this.style.display='none'">
+  <div style="background:#fff;border-radius:14px;width:90%;max-width:600px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.15);">
+    <div style="padding:18px 24px 14px;border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:center;flex-shrink:0;">
       <div>
-        <div class="ia-table-title">Property Detail</div>
-        <div class="ia-table-count">{{ table_rows|length }} properties sorted by estimated value</div>
+        <div style="font-size:15px;font-weight:700;color:var(--navy);">Portfolio Communities</div>
+        <div style="font-size:11px;color:var(--t3);margin-top:2px;">{{ property_count }} communities &middot; {{ total_units|intcomma }} units</div>
       </div>
-      <input type="text" class="ia-search" id="propSearch" placeholder="Search properties...">
+      <button onclick="document.getElementById('rptPropModal').style.display='none'" style="background:none;border:none;font-size:20px;color:var(--t3);cursor:pointer;padding:4px 8px;">&times;</button>
     </div>
-    <div class="ia-table-wrap">
-      <table class="ia-table" id="propTable">
+    <div style="padding:10px 24px;border-bottom:1px solid var(--bdrL);flex-shrink:0;">
+      <input type="text" id="rptModalSearch" placeholder="Search communities..." style="padding:7px 12px;border-radius:6px;border:1px solid var(--bdr);font-size:12px;width:100%;outline:none;font-family:inherit;" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#rptModalList tr').forEach(function(r){r.style.display=r.textContent.toLowerCase().includes(q)?'':'none';});">
+    </div>
+    <div style="overflow:auto;flex:1;">
+      <table style="width:100%;border-collapse:collapse;">
         <thead>
-          <tr>
-            <th>Property</th>
-            <th>City / State</th>
-            <th class="r">Units</th>
-            <th class="r">Est. Value</th>
-            <th class="r">NOI</th>
-            <th class="r">NOI/Unit</th>
-            <th class="r">Cap Rate</th>
-            <th class="r">Occupancy</th>
-            <th class="r">Eff. Rent</th>
-            <th class="r">Delinq.</th>
-            <th class="r">Debt</th>
-            <th class="r">Equity</th>
-            <th class="r">Maturity</th>
+          <tr style="background:var(--alt);">
+            <th style="padding:7px 14px;text-align:left;font-size:8.5px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--t3);border-bottom:2px solid var(--bdr);">Community</th>
+            <th style="padding:7px 14px;text-align:left;font-size:8.5px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--t3);border-bottom:2px solid var(--bdr);">Location</th>
+            <th style="padding:7px 14px;text-align:right;font-size:8.5px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--t3);border-bottom:2px solid var(--bdr);">Units</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="rptModalList">
           {% for row in table_rows %}
           <tr>
-            <td class="prop-name" title="{{ row.name }}">{{ row.name }}</td>
-            <td>{{ row.city }}, {{ row.state }}</td>
-            <td class="r">{{ row.units|intcomma }}</td>
-            <td class="r">{% if row.estimated_value %}${{ row.estimated_value|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
-            <td class="r">{% if row.noi is not None %}${{ row.noi|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
-            <td class="r">{% if row.noi_per_unit is not None %}${{ row.noi_per_unit|intcomma }}{% else %}&mdash;{% endif %}</td>
-            <td class="r">{% if row.cap_rate %}{{ row.cap_rate }}%{% else %}&mdash;{% endif %}</td>
-            <td class="r">
-              {% if row.occupancy is not None %}
-                <span class="occ-badge {% if row.occupancy >= 95 %}occ-hi{% elif row.occupancy >= 90 %}occ-mid{% else %}occ-lo{% endif %}">{{ row.occupancy|floatformat:1 }}%</span>
-              {% else %}&mdash;{% endif %}
-            </td>
-            <td class="r">{% if row.eff_rent is not None %}${{ row.eff_rent|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>
-            <td class="r">
-              {% if row.delinquency is not None %}
-                <span style="color:{% if row.delinquency > 3 %}#D44040{% elif row.delinquency > 1.5 %}#D47820{% else %}#22915A{% endif %};font-weight:600;">{{ row.delinquency|floatformat:1 }}%</span>
-              {% else %}&mdash;{% endif %}
-            </td>
-            <td class="r">${{ row.debt|floatformat:0|intcomma }}</td>
-            <td class="r">${{ row.equity|floatformat:0|intcomma }}</td>
-            <td class="r">{{ row.maturity_date }}</td>
+            <td style="padding:6px 14px;font-size:12px;font-weight:600;color:var(--navy);border-bottom:1px solid var(--bdrL);">{{ row.name }}</td>
+            <td style="padding:6px 14px;font-size:11px;color:var(--t2);border-bottom:1px solid var(--bdrL);">{{ row.city }}, {{ row.state }}</td>
+            <td style="padding:6px 14px;font-size:12px;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--bdrL);">{{ row.units|intcomma }}</td>
           </tr>
           {% endfor %}
         </tbody>
         <tfoot>
-          <tr style="font-weight:700;border-top:2px solid var(--border);">
-            <td>TOTAL</td>
-            <td></td>
-            <td class="r">{{ total_units|intcomma }}</td>
-            <td class="r">${{ total_value|floatformat:0|intcomma }}</td>
-            <td class="r">${{ total_noi|floatformat:0|intcomma }}</td>
-            <td class="r"></td>
-            <td class="r">{{ weighted_avg_cap }}%</td>
-            <td class="r"><span class="occ-badge {% if avg_occupancy >= 95 %}occ-hi{% elif avg_occupancy >= 90 %}occ-mid{% else %}occ-lo{% endif %}">{{ avg_occupancy }}%</span></td>
-            <td class="r"></td>
-            <td class="r"></td>
-            <td class="r">${{ total_debt|floatformat:0|intcomma }}</td>
-            <td class="r">${{ total_equity|floatformat:0|intcomma }}</td>
-            <td class="r"></td>
+          <tr style="background:var(--alt);">
+            <td style="padding:8px 14px;font-size:12px;font-weight:700;color:var(--navy);border-top:2px solid var(--bdr);">Total</td>
+            <td style="padding:8px 14px;border-top:2px solid var(--bdr);"></td>
+            <td style="padding:8px 14px;font-size:12px;font-weight:700;color:var(--navy);text-align:right;font-variant-numeric:tabular-nums;border-top:2px solid var(--bdr);">{{ total_units|intcomma }}</td>
           </tr>
         </tfoot>
       </table>
     </div>
   </div>
+</div>
 
-  {% endif %}
+{% endif %}
 </div>
 {% endblock %}
 
-{% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+{% block ai_widget %}{% endblock %}
+
+{% block extra_scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-  var P = ['#273B56','#22915A','#D47820','#D44040','#6366F1','#0EA5E9','#8B5CF6','#EC4899','#14B8A6','#F59E0B','#64748B','#10B981'];
+  var ROWS = {{ table_rows_json|safe }};
+  var FIN = {{ fin_data_json|safe }};
+  var TOTALS = {
+    community: '{{ property_count }} Communities',
+    location: '\u2014',
+    acquired: '\u2014',
+    units: '{{ total_units|intcomma }}',
+    occupancy: '{{ avg_occupancy }}%',
+    debt: '${{ total_debt|floatformat:0|intcomma }}',
+    rate: '\u2014',
+    maturity: '\u2014',
+    delinquency: '{{ avg_delinquency }}%'
+  };
 
-  // State Donut
-  var sL = {{ state_labels|safe }}, sV = {{ state_values|safe }};
-  new Chart(document.getElementById('stateDonut'), {
-    type: 'doughnut',
-    data: { labels: sL, datasets: [{ data: sV, backgroundColor: P.slice(0, sL.length), borderWidth: 2, borderColor: '#fff' }] },
-    options: { responsive:true, maintainAspectRatio:false, cutout:'55%',
-      plugins: { legend: { position:'right', labels: { font:{size:11,family:"'DM Sans',sans-serif"}, padding:8, usePointStyle:true, pointStyleWidth:10 } },
-        tooltip: { callbacks: { label: function(c){ var t=c.dataset.data.reduce(function(a,b){return a+b},0); return ' '+c.label+': '+c.raw.toLocaleString()+' units ('+(c.raw/t*100).toFixed(1)+'%)'; } } }
+  function fD(n) {
+    if (n == null || n === 0) return '\u2014';
+    return '$' + Math.round(n).toLocaleString();
+  }
+
+  function updateKpis(name) {
+    if (!name) {
+      // Portfolio totals
+      document.getElementById('kpiCommunity').textContent = TOTALS.community;
+      document.getElementById('kpiLocation').textContent = TOTALS.location;
+      document.getElementById('kpiAcquired').textContent = TOTALS.acquired;
+      document.getElementById('kpiUnits').textContent = TOTALS.units;
+      document.getElementById('kpiOcc').textContent = TOTALS.occupancy;
+      document.getElementById('kpiDebt').textContent = TOTALS.debt;
+      document.getElementById('kpiRate').textContent = TOTALS.rate;
+      document.getElementById('kpiMaturity').textContent = TOTALS.maturity;
+      document.getElementById('kpiDelinq').textContent = TOTALS.delinquency;
+      return;
+    }
+    var row = ROWS.find(function(r) { return r.name === name; });
+    if (!row) return;
+    document.getElementById('kpiCommunity').textContent = row.name;
+    document.getElementById('kpiLocation').textContent = (row.city && row.state) ? row.city + ', ' + row.state : '\u2014';
+    document.getElementById('kpiAcquired').textContent = row.acquisition_date || '\u2014';
+    document.getElementById('kpiUnits').textContent = row.units ? row.units.toLocaleString() : '\u2014';
+    document.getElementById('kpiOcc').textContent = row.occupancy != null ? row.occupancy.toFixed(1) + '%' : '\u2014';
+    document.getElementById('kpiDebt').textContent = row.debt ? fD(row.debt) : '\u2014';
+    document.getElementById('kpiRate').textContent = row.loan_rate ? row.loan_rate + '%' : '\u2014';
+    document.getElementById('kpiMaturity').textContent = row.maturity_date || '\u2014';
+    document.getElementById('kpiDelinq').textContent = row.delinquency != null ? row.delinquency.toFixed(1) + '%' : '\u2014';
+
+    // Color coding
+    var occEl = document.getElementById('kpiOcc');
+    occEl.className = 'rpt-strip-val';
+    if (row.occupancy >= 95) occEl.classList.add('green');
+    else if (row.occupancy < 90) occEl.classList.add('red');
+
+    var delEl = document.getElementById('kpiDelinq');
+    delEl.className = 'rpt-strip-val';
+    if (row.delinquency > 3) delEl.classList.add('red');
+    else if (row.delinquency <= 1.5) delEl.classList.add('green');
+  }
+
+  function fV(v) {
+    if (v == null || v === 0) return '\u2014';
+    var a = Math.abs(v), s = v < 0 ? '-' : '';
+    return s + '$' + Math.round(a).toLocaleString();
+  }
+
+  function renderStatements(name) {
+    var el = document.getElementById('finStatements');
+    if (!name || !FIN[name]) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+
+    var f = FIN[name];
+    var navy = '#273B56', gold = '#C69214', red = '#CC3D3D', alt = '#F9F8F5', bdr = '#ECEAE5', bdrL = '#F3F2EE', t1 = '#1D1B18', t2 = '#6D6A63', t3 = '#A8A49D';
+
+    var secColors = {'REVENUE':navy,'OPERATING EXPENSES':'#D47820','INTEREST EXPENSE':t3,'PARTNERSHIP & OTHER EXPENSES':t3,'CAPITAL EXPENDITURES':t3};
+    var grandHighlight = {'Net Operating Income':true,'Net Income':true,'Adjusted Net Cash Flow':true};
+
+    var h = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">';
+
+    // ── Income Statement ──
+    h += '<div style="background:#fff;border:1px solid ' + bdr + ';border-radius:10px;overflow:hidden;">';
+    h += '<div style="padding:16px 20px 12px;border-bottom:1px solid ' + bdrL + ';">';
+    h += '<div style="font-family:\'EB Garamond\',Georgia,serif;font-size:15px;font-weight:600;color:' + navy + ';">Income Statement</div>';
+    h += '<div style="font-size:10px;color:' + t3 + ';margin-top:2px;">' + (f.period || '') + '</div>';
+    h += '</div>';
+    h += '<table style="width:100%;border-collapse:collapse;">';
+    h += '<thead><tr><th style="padding:7px 14px;text-align:left;font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Account</th>';
+    h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + navy + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Total</th></tr></thead>';
+    h += '<tbody>';
+    (f.stmt || []).forEach(function(line) {
+      if (line.t === 'hdr') {
+        var sc = secColors[line.n] || navy;
+        h += '<tr><td colspan="2" style="padding:10px 14px 4px;font-size:11px;font-weight:700;color:' + sc + ';border-bottom:2px solid ' + sc + ';letter-spacing:.03em;text-transform:uppercase;">' + line.n + '</td></tr>';
+      } else if (line.t === 'sub') {
+        h += '<tr>';
+        h += '<td style="padding:5px 14px 5px 28px;font-size:10.5px;color:' + t2 + ';border-bottom:1px solid ' + bdrL + ';">' + line.n + '</td>';
+        h += '<td style="padding:5px 14px;text-align:right;font-size:10.5px;color:' + (line.a < 0 ? red : t2) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        h += '</tr>';
+      } else if (line.t === 'total') {
+        h += '<tr style="background:' + alt + ';">';
+        h += '<td style="padding:6px 14px 6px 20px;font-size:11px;font-weight:600;color:' + navy + ';border-bottom:1.5px solid ' + bdr + ';">' + line.n + '</td>';
+        h += '<td style="padding:6px 14px;text-align:right;font-size:11px;font-weight:600;color:' + (line.a < 0 ? red : navy) + ';border-bottom:1.5px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        h += '</tr>';
+      } else if (line.t === 'grand') {
+        // Skip Adjusted Net Cash Flow if it matches Net Income
+        if (line.n === 'Adjusted Net Cash Flow') {
+          var niLine = (f.stmt || []).find(function(l) { return l.t === 'grand' && l.n === 'Net Income'; });
+          if (niLine && niLine.a === line.a) return;
+        }
+        var hl = grandHighlight[line.n];
+        var bg = hl ? 'rgba(198,146,20,.06)' : 'transparent';
+        var clr = hl ? gold : navy;
+        h += '<tr style="background:' + bg + ';">';
+        h += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + clr + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + line.n + '</td>';
+        h += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (line.a < 0 ? red : clr) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        h += '</tr>';
       }
-    }
-  });
+    });
+    h += '</tbody></table></div>';
 
-  // Value vs Debt
-  var bL = {{ bar_labels|safe }}, bV = {{ bar_values_val|safe }}, bD = {{ bar_values_debt|safe }};
-  new Chart(document.getElementById('valueDebtBar'), {
-    type: 'bar',
-    data: { labels: bL, datasets: [
-      { label:'Value ($M)', data:bV, backgroundColor:'#273B56', borderRadius:3 },
-      { label:'Debt ($M)', data:bD, backgroundColor:'#D44040', borderRadius:3 }
-    ] },
-    options: { indexAxis:'y', responsive:true, maintainAspectRatio:false,
-      scales: { x:{stacked:true,grid:{color:'#F0F0EB'},ticks:{font:{size:11},callback:function(v){return '$'+v+'M';}}}, y:{stacked:true,grid:{display:false},ticks:{font:{size:10,family:"'DM Sans',sans-serif"}}} },
-      plugins: { legend:{position:'top',labels:{font:{size:11,family:"'DM Sans',sans-serif"},usePointStyle:true,pointStyleWidth:10}}, tooltip:{callbacks:{label:function(c){return ' '+c.dataset.label+': $'+c.raw.toFixed(1)+'M';}}} }
-    }
-  });
+    // ── Balance Sheet ──
+    var bsParentColors = {'Assets':navy,'Liabilities':'#D47820','Equity':'#1B8F7E'};
+    h += '<div style="background:#fff;border:1px solid ' + bdr + ';border-radius:10px;overflow:hidden;">';
+    if (f.bs) {
+      h += '<div style="padding:16px 20px 12px;border-bottom:1px solid ' + bdrL + ';">';
+      h += '<div style="font-family:\'EB Garamond\',Georgia,serif;font-size:15px;font-weight:600;color:' + navy + ';">Balance Sheet</div>';
+      h += '<div style="font-size:10px;color:' + t3 + ';margin-top:2px;">As of ' + (f.bs.as_of || '') + '</div>';
+      h += '</div>';
+      h += '<table style="width:100%;border-collapse:collapse;">';
+      h += '<thead><tr>';
+      h += '<th style="padding:7px 14px;text-align:left;font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Account</th>';
+      h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + navy + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Current</th>';
+      h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Prior Month</th>';
+      h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Change</th>';
+      h += '</tr></thead><tbody>';
 
-  // Debt Maturity Timeline
-  var mL = {{ maturity_labels|safe }}, mV = {{ maturity_values|safe }};
-  var mColors = mV.map(function(v,i){ return i===0?'#D44040':i===1?'#D47820':i===2?'#F59E0B':'#22915A'; });
-  new Chart(document.getElementById('maturityBar'), {
-    type: 'bar',
-    data: { labels: mL, datasets: [{ data: mV, backgroundColor: mColors, borderRadius: 4, barPercentage: 0.6 }] },
-    options: { responsive:true, maintainAspectRatio:false,
-      scales: { y:{grid:{color:'#F0F0EB'},ticks:{font:{size:11},stepSize:1}}, x:{grid:{display:false},ticks:{font:{size:11}}} },
-      plugins: { legend:{display:false}, tooltip:{callbacks:{label:function(c){return c.raw+' loan'+(c.raw!==1?'s':'');}}} }
-    }
-  });
+      var parentToGrand = {
+        'Assets': {k:'total_assets',l:'Total Assets'},
+        'Liabilities': {k:'total_liabilities',l:'Total Liabilities'},
+        'Equity': {k:'total_equity',l:'Total Equity'}
+      };
 
-  // Table Search
-  var s=document.getElementById('propSearch'), tb=document.querySelector('#propTable tbody');
-  if(s&&tb){ s.addEventListener('input',function(){ var q=this.value.toLowerCase(); tb.querySelectorAll('tr').forEach(function(r){ r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'; }); }); }
+      function renderGrandRow(gr, accent) {
+        var d = (f.bs.summary || {})[gr.k];
+        if (!d) return '';
+        var out = '<tr style="background:rgba(198,146,20,.06);">';
+        out += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + accent + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + gr.l + '</td>';
+        out += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (d.current < 0 ? red : accent) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.current) + '</td>';
+        out += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + t3 + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.prior) + '</td>';
+        var chg = d.change;
+        var cc = chg > 0 ? '#22915A' : chg < 0 ? red : t3;
+        out += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:700;color:' + cc + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
+        out += '</tr>';
+        return out;
+      }
+
+      var lastParent = '';
+      var sections = f.bs.sections || [];
+      sections.forEach(function(sec, si) {
+        if (!sec.total) return;
+        var parentChanged = sec.parent !== lastParent;
+        // If parent is changing and we had a previous parent, render its grand total first
+        if (parentChanged && lastParent && parentToGrand[lastParent]) {
+          h += renderGrandRow(parentToGrand[lastParent], bsParentColors[lastParent] || navy);
+        }
+        // Parent header
+        if (parentChanged) {
+          var pc = bsParentColors[sec.parent] || navy;
+          h += '<tr><td colspan="4" style="padding:10px 14px 4px;font-size:11px;font-weight:700;color:' + pc + ';border-bottom:2px solid ' + pc + ';letter-spacing:.03em;text-transform:uppercase;">' + sec.parent + '</td></tr>';
+          lastParent = sec.parent;
+        }
+        // Section total row
+        var st = sec.total;
+        h += '<tr style="background:' + alt + ';">';
+        h += '<td style="padding:6px 14px 6px 24px;font-size:11px;font-weight:600;color:' + navy + ';border-bottom:1px solid ' + bdrL + ';">' + sec.name + '</td>';
+        h += '<td style="padding:6px 14px;text-align:right;font-size:11px;font-weight:600;color:' + (st.current < 0 ? red : navy) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.current) + '</td>';
+        h += '<td style="padding:6px 14px;text-align:right;font-size:10.5px;color:' + t3 + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.prior) + '</td>';
+        var chg = st.change;
+        var cc = chg > 0 ? '#22915A' : chg < 0 ? red : t3;
+        h += '<td style="padding:6px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + cc + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
+        h += '</tr>';
+      });
+      // Render last parent's grand total
+      if (lastParent && parentToGrand[lastParent]) {
+        h += renderGrandRow(parentToGrand[lastParent], bsParentColors[lastParent] || navy);
+      }
+      // Total Liabilities & Equity
+      var tle = (f.bs.summary || {}).total_liabilities_equity;
+      if (tle) {
+        h += '<tr style="background:rgba(198,146,20,.06);">';
+        h += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';">Total Liabilities & Equity</td>';
+        h += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.current) + '</td>';
+        h += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + t3 + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.prior) + '</td>';
+        var chgTle = tle.change;
+        var ccTle = chgTle > 0 ? '#22915A' : chgTle < 0 ? red : t3;
+        h += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:700;color:' + ccTle + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chgTle > 0 ? '+' : '') + fV(chgTle) + '</td>';
+        h += '</tr>';
+      }
+
+      h += '</tbody></table>';
+    } else {
+      h += '<div style="padding:40px 20px;text-align:center;color:' + t3 + ';font-size:12px;">No balance sheet data available</div>';
+    }
+    h += '</div>';
+
+    h += '</div>';
+
+    el.innerHTML = h;
+    el.style.display = 'block';
+  }
+
+  window.filterCommunity = function(val) {
+    updateKpis(val);
+    renderStatements(val);
+  };
+
+  window.printReport = function() {
+    window.print();
+  };
 });
 </script>
 {% endblock %}

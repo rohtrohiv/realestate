@@ -1,0 +1,487 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Market Research | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.mr-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; max-width: none; margin: 0; }
+
+.mr-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 32px;
+  position: sticky; top: 0; z-index: 50;
+}
+.mr-title { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; }
+.mr-subtitle { font-size: 12px; color: #6D6A63; margin-top: 2px; }
+
+/* ── Search ── */
+.mr-search-wrap {
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+  padding: 6px 6px 6px 20px; display: flex; align-items: center; gap: 8px;
+  margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.04);
+  transition: border-color .2s, box-shadow .2s;
+}
+.mr-search-wrap:focus-within { border-color: #273B56; box-shadow: 0 2px 12px rgba(39,59,86,.1); }
+.mr-input {
+  flex: 1; padding: 10px 0; border: none; font-size: 14px;
+  font-family: inherit; outline: none; background: transparent; color: #1D1B18;
+}
+.mr-input::placeholder { color: #A8A49D; }
+.mr-btn {
+  padding: 10px 22px; border-radius: 10px; border: none;
+  background: #273B56; color: #fff; font-size: 12.5px;
+  font-weight: 600; cursor: pointer; font-family: inherit;
+  transition: background .15s; white-space: nowrap; flex-shrink: 0;
+}
+.mr-btn:hover { background: #1d2d42; }
+.mr-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── Suggestion chips ── */
+.mr-suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
+.mr-chip {
+  padding: 7px 16px; border-radius: 20px; border: 1px solid #ECEAE5;
+  background: #fff; color: #6D6A63; font-size: 11.5px;
+  cursor: pointer; font-family: inherit; transition: all .15s;
+}
+.mr-chip:hover { border-color: #273B56; color: #273B56; background: rgba(39,59,86,.04); }
+
+/* ── Results ── */
+.mr-result {
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+  margin-bottom: 18px; overflow: hidden;
+  box-shadow: 0 1px 4px rgba(0,0,0,.04);
+  transition: box-shadow .2s;
+}
+.mr-result:hover { box-shadow: 0 3px 12px rgba(0,0,0,.07); }
+.mr-result-header {
+  padding: 16px 24px 12px; border-bottom: 1px solid #F3F2EE;
+  display: flex; align-items: center; gap: 10px;
+}
+.mr-result-icon {
+  width: 28px; height: 28px; border-radius: 8px; background: rgba(39,59,86,.06);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.mr-result-q {
+  font-size: 13px; color: #273B56; font-weight: 600; line-height: 1.3;
+}
+.mr-result-body { padding: 20px 24px; }
+
+/* ── Markdown rendering ── */
+.mr-prose { font-size: 13px; color: #1D1B18; line-height: 1.75; }
+.mr-prose h1, .mr-prose h2, .mr-prose h3 {
+  font-weight: 700; color: #273B56; margin: 18px 0 8px; line-height: 1.3;
+}
+.mr-prose h1 { font-size: 16px; }
+.mr-prose h2 { font-size: 14px; }
+.mr-prose h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .03em; }
+.mr-prose p { margin: 0 0 12px; }
+.mr-prose strong { color: #273B56; font-weight: 600; }
+.mr-prose em { color: #6D6A63; }
+.mr-prose ul, .mr-prose ol { margin: 8px 0 12px 20px; padding: 0; }
+.mr-prose li { margin-bottom: 4px; }
+.mr-prose table {
+  width: 100%; border-collapse: collapse; margin: 12px 0 16px;
+  font-size: 12px;
+}
+.mr-prose thead th {
+  padding: 8px 12px; text-align: left; font-size: 10px; font-weight: 600;
+  color: #6D6A63; text-transform: uppercase; letter-spacing: .06em;
+  border-bottom: 2px solid #ECEAE5; background: #F9F8F5;
+}
+.mr-prose tbody td {
+  padding: 7px 12px; border-bottom: 1px solid #F3F2EE; color: #1D1B18;
+  vertical-align: top;
+}
+.mr-prose tbody tr:hover td { background: #FDFCFA; }
+.mr-prose code {
+  background: #F3F2EE; padding: 1px 5px; border-radius: 4px;
+  font-size: 11.5px; font-family: 'JetBrains Mono', monospace;
+}
+.mr-prose blockquote {
+  border-left: 3px solid #C69214; margin: 12px 0; padding: 8px 16px;
+  background: rgba(198,146,20,.04); color: #6D6A63; font-style: italic;
+}
+.mr-prose a { color: #3B7DD8; text-decoration: none; }
+.mr-prose a:hover { text-decoration: underline; }
+.mr-cite-sup {
+  color: #3B7DD8; font-size: 9px; vertical-align: super;
+  text-decoration: none; font-weight: 600;
+}
+
+/* ── Citations ── */
+.mr-citations {
+  padding: 14px 24px 16px; border-top: 1px solid #F3F2EE; background: #FDFCFA;
+}
+.mr-citations-label {
+  font-size: 9px; color: #A8A49D; text-transform: uppercase;
+  letter-spacing: .08em; font-weight: 600; margin-bottom: 6px;
+}
+.mr-cite-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.mr-cite {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 6px; background: #fff;
+  border: 1px solid #ECEAE5; font-size: 10.5px; color: #3B7DD8;
+  text-decoration: none; transition: all .12s;
+}
+.mr-cite:hover { border-color: #3B7DD8; background: rgba(59,125,216,.04); }
+.mr-cite-num {
+  width: 16px; height: 16px; border-radius: 4px; background: rgba(59,125,216,.1);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; font-weight: 700; color: #3B7DD8;
+}
+
+/* ── Loading & empty ── */
+.mr-loading {
+  display: flex; align-items: center; gap: 12px;
+  color: #6D6A63; font-size: 13px; padding: 24px;
+  background: #fff; border: 1px solid #ECEAE5; border-radius: 14px;
+  margin-bottom: 18px;
+}
+.mr-spinner {
+  width: 20px; height: 20px; border: 2.5px solid #ECEAE5;
+  border-top-color: #273B56; border-radius: 50%;
+  animation: mr-spin .7s linear infinite; flex-shrink: 0;
+}
+@keyframes mr-spin { to { transform: rotate(360deg); } }
+
+/* ── Portfolio context panel ── */
+.mr-portfolio {
+  background: #273B56; border-radius: 12px; padding: 20px 24px;
+  margin-bottom: 16px; color: #fff;
+}
+.mr-portfolio-header {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 14px;
+}
+.mr-portfolio-badge {
+  padding: 3px 10px; border-radius: 6px; background: rgba(198,146,20,.2);
+  color: #E3B94A; font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .08em;
+}
+.mr-portfolio-loc { font-size: 14px; font-weight: 600; }
+.mr-portfolio-kpis {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px; margin-bottom: 16px;
+}
+.mr-kpi {
+  background: rgba(255,255,255,.08); border-radius: 8px; padding: 10px 12px;
+}
+.mr-kpi-label { font-size: 9px; color: rgba(255,255,255,.5); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+.mr-kpi-value { font-size: 17px; font-weight: 700; margin-top: 2px; }
+.mr-kpi-sub { font-size: 10px; color: rgba(255,255,255,.4); margin-top: 1px; }
+.mr-portfolio-props { margin-top: 4px; }
+.mr-portfolio-props summary {
+  font-size: 11px; color: rgba(255,255,255,.5); cursor: pointer;
+  font-weight: 500; padding: 4px 0;
+}
+.mr-portfolio-props summary:hover { color: rgba(255,255,255,.7); }
+.mr-prop-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.mr-prop-table th {
+  padding: 5px 8px; font-size: 9px; font-weight: 600; color: rgba(255,255,255,.4);
+  text-transform: uppercase; letter-spacing: .06em; text-align: left;
+  border-bottom: 1px solid rgba(255,255,255,.1);
+}
+.mr-prop-table td {
+  padding: 5px 8px; font-size: 11px; color: rgba(255,255,255,.8);
+  border-bottom: 1px solid rgba(255,255,255,.06);
+}
+.mr-prop-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.mr-empty { text-align: center; padding: 80px 20px; }
+.mr-empty-icon { font-size: 40px; margin-bottom: 16px; opacity: .3; }
+.mr-empty-title { font-size: 15px; font-weight: 600; color: #273B56; margin-bottom: 6px; }
+.mr-empty-text { font-size: 12.5px; color: #A8A49D; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="mr-root">
+  <div class="mr-header">
+    <div class="mr-title">Market Research</div>
+    <div class="mr-subtitle">Powered by Perplexity AI &middot; Real-time market intelligence</div>
+  </div>
+
+  <div class="mr-search-wrap">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49D" stroke-width="2" style="flex-shrink:0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input id="mr-input" class="mr-input" type="text" placeholder="Ask about any real estate market, trends, cap rates, demographics..." autocomplete="off">
+    <button id="mr-btn" class="mr-btn" onclick="doSearch()">
+      <span style="display:flex;align-items:center;gap:6px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        Search
+      </span>
+    </button>
+  </div>
+
+  <div id="mr-suggestions" class="mr-suggestions">
+    <button class="mr-chip" onclick="fillQuery(this.textContent)">Average cap rates for multifamily in Phoenix 2025</button>
+    <button class="mr-chip" onclick="fillQuery(this.textContent)">Rent growth trends in Tampa Bay metro</button>
+    <button class="mr-chip" onclick="fillQuery(this.textContent)">Top multifamily markets for investment in 2026</button>
+    <button class="mr-chip" onclick="fillQuery(this.textContent)">Population growth in Boise Idaho last 5 years</button>
+    <button class="mr-chip" onclick="fillQuery(this.textContent)">New multifamily construction pipeline in Denver</button>
+  </div>
+
+  <div id="mr-results"></div>
+
+  <div id="mr-empty" class="mr-empty">
+    <div class="mr-empty-icon">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#A8A49D" stroke-width="1.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    </div>
+    <div class="mr-empty-title">Real-time market intelligence</div>
+    <div class="mr-empty-text">Ask about cap rates, rent trends, demographics, construction pipelines, and more</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+var mrInput = document.getElementById('mr-input');
+var mrBtn = document.getElementById('mr-btn');
+var mrResults = document.getElementById('mr-results');
+var mrEmpty = document.getElementById('mr-empty');
+var mrSuggestions = document.getElementById('mr-suggestions');
+
+function renderMd(text) {
+  // Lightweight markdown renderer
+  var lines = text.split('\n');
+  var html = '';
+  var inTable = false;
+  var inList = false;
+  var listType = '';
+
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+
+    // Table detection: line with pipes
+    if (line.trim().match(/^\|(.+)\|$/)) {
+      // Skip separator rows (|---|---|)
+      if (line.trim().match(/^\|[\s\-:|]+\|$/)) continue;
+      var cells = line.trim().replace(/^\||\|$/g, '').split('|').map(function(c) { return c.trim(); });
+      if (!inTable) {
+        html += '<table><thead><tr>';
+        cells.forEach(function(c) { html += '<th>' + inlineMd(c) + '</th>'; });
+        html += '</tr></thead><tbody>';
+        inTable = true;
+        // Check if next line is separator
+        if (i + 1 < lines.length && lines[i + 1].trim().match(/^\|[\s\-:|]+\|$/)) {
+          i++; // skip separator
+        }
+      } else {
+        html += '<tr>';
+        cells.forEach(function(c) { html += '<td>' + inlineMd(c) + '</td>'; });
+        html += '</tr>';
+      }
+      continue;
+    } else if (inTable) {
+      html += '</tbody></table>';
+      inTable = false;
+    }
+
+    // Headers
+    if (line.match(/^### /)) { closeList(); html += '<h3>' + inlineMd(line.slice(4)) + '</h3>'; continue; }
+    if (line.match(/^## /)) { closeList(); html += '<h2>' + inlineMd(line.slice(3)) + '</h2>'; continue; }
+    if (line.match(/^# /)) { closeList(); html += '<h1>' + inlineMd(line.slice(2)) + '</h1>'; continue; }
+
+    // Unordered list
+    if (line.match(/^\s*[-*]\s+/)) {
+      if (!inList || listType !== 'ul') { closeList(); html += '<ul>'; inList = true; listType = 'ul'; }
+      html += '<li>' + inlineMd(line.replace(/^\s*[-*]\s+/, '')) + '</li>';
+      continue;
+    }
+    // Ordered list
+    if (line.match(/^\s*\d+\.\s+/)) {
+      if (!inList || listType !== 'ol') { closeList(); html += '<ol>'; inList = true; listType = 'ol'; }
+      html += '<li>' + inlineMd(line.replace(/^\s*\d+\.\s+/, '')) + '</li>';
+      continue;
+    }
+
+    // Close list if not a list item
+    closeList();
+
+    // Blockquote
+    if (line.match(/^>\s*/)) { html += '<blockquote>' + inlineMd(line.replace(/^>\s*/, '')) + '</blockquote>'; continue; }
+
+    // Empty line
+    if (line.trim() === '') { continue; }
+
+    // Paragraph
+    html += '<p>' + inlineMd(line) + '</p>';
+  }
+
+  if (inTable) html += '</tbody></table>';
+  closeList();
+  return html;
+
+  function closeList() {
+    if (inList) { html += '</' + listType + '>'; inList = false; listType = ''; }
+  }
+
+  function inlineMd(s) {
+    return s
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .replace(/`(.+?)`/g, '<code>$1</code>')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  }
+}
+
+function fillQuery(text) {
+  mrInput.value = text;
+  mrInput.focus();
+}
+
+mrInput.addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    doSearch();
+  }
+});
+
+function doSearch() {
+  var query = mrInput.value.trim();
+  if (!query) return;
+
+  mrBtn.disabled = true;
+  mrEmpty.style.display = 'none';
+  mrSuggestions.style.display = 'none';
+
+  var loadingEl = document.createElement('div');
+  loadingEl.className = 'mr-loading';
+  loadingEl.id = 'mr-loading';
+  loadingEl.innerHTML = '<div class="mr-spinner"></div> Researching <strong>' + query.substring(0, 60) + (query.length > 60 ? '...' : '') + '</strong>';
+  mrResults.prepend(loadingEl);
+
+  fetch('/api/market-research/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': getCookie('csrftoken'),
+    },
+    body: JSON.stringify({ query: query }),
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(data) {
+    var loading = document.getElementById('mr-loading');
+    if (loading) loading.remove();
+
+    if (data.error) {
+      addResult(query, 'Error: ' + data.error, [], null);
+    } else {
+      addResult(query, data.answer, data.citations || [], data.portfolio || null);
+    }
+
+    mrInput.value = '';
+    mrBtn.disabled = false;
+  })
+  .catch(function(err) {
+    var loading = document.getElementById('mr-loading');
+    if (loading) loading.remove();
+    addResult(query, 'Request failed: ' + err.message, []);
+    mrBtn.disabled = false;
+  });
+}
+
+function fmtDollar(n) {
+  if (n == null) return '–';
+  var a = Math.abs(n), s = n < 0 ? '-' : '';
+  if (a >= 1e6) return s + '$' + (a / 1e6).toFixed(1) + 'M';
+  if (a >= 1e3) return s + '$' + Math.round(a / 1e3) + 'K';
+  return s + '$' + a;
+}
+
+function buildPortfolioHtml(pf) {
+  if (!pf) return '';
+  var h = '<div class="mr-portfolio">';
+  h += '<div class="mr-portfolio-header">';
+  h += '<span class="mr-portfolio-badge">Your Portfolio</span>';
+  h += '<span class="mr-portfolio-loc">' + pf.location + '</span>';
+  h += '</div>';
+
+  h += '<div class="mr-portfolio-kpis">';
+  h += '<div class="mr-kpi"><div class="mr-kpi-label">Properties</div><div class="mr-kpi-value">' + pf.property_count + '</div><div class="mr-kpi-sub">' + (pf.total_units || 0).toLocaleString() + ' units</div></div>';
+  h += '<div class="mr-kpi"><div class="mr-kpi-label">NOI Margin</div><div class="mr-kpi-value">' + pf.avg_noi_margin + '%</div><div class="mr-kpi-sub">' + fmtDollar(pf.total_noi) + ' NOI</div></div>';
+  h += '<div class="mr-kpi"><div class="mr-kpi-label">Rev / Unit</div><div class="mr-kpi-value">' + fmtDollar(pf.avg_rev_pu) + '</div><div class="mr-kpi-sub">' + fmtDollar(pf.total_rev) + ' total rev</div></div>';
+  h += '<div class="mr-kpi"><div class="mr-kpi-label">OpEx Ratio</div><div class="mr-kpi-value">' + pf.avg_opex_ratio + '%</div></div>';
+  if (pf.avg_occupancy) {
+    h += '<div class="mr-kpi"><div class="mr-kpi-label">Occupancy</div><div class="mr-kpi-value">' + pf.avg_occupancy + '%</div></div>';
+  }
+  if (pf.avg_effective_rent) {
+    h += '<div class="mr-kpi"><div class="mr-kpi-label">Avg Eff. Rent</div><div class="mr-kpi-value">$' + pf.avg_effective_rent.toLocaleString() + '</div>' + (pf.avg_market_rent ? '<div class="mr-kpi-sub">Market: $' + pf.avg_market_rent.toLocaleString() + '</div>' : '') + '</div>';
+  }
+  h += '</div>';
+
+  // Property breakdown
+  if (pf.properties && pf.properties.length > 0) {
+    h += '<details class="mr-portfolio-props"><summary>' + pf.properties.length + ' properties in this market</summary>';
+    h += '<table class="mr-prop-table"><thead><tr><th>Property</th><th>City</th><th>Units</th><th style="text-align:right">Revenue</th><th style="text-align:right">NOI</th><th style="text-align:right">Margin</th><th style="text-align:right">Rev/Unit</th></tr></thead><tbody>';
+    pf.properties.forEach(function(p) {
+      h += '<tr>';
+      h += '<td>' + p.name + '</td>';
+      h += '<td>' + p.city + '</td>';
+      h += '<td class="num">' + p.units + '</td>';
+      h += '<td class="num">' + fmtDollar(p.rev) + '</td>';
+      h += '<td class="num">' + fmtDollar(p.noi) + '</td>';
+      h += '<td class="num">' + p.noi_margin + '%</td>';
+      h += '<td class="num">' + fmtDollar(p.rev_pu) + '</td>';
+      h += '</tr>';
+    });
+    h += '</tbody></table></details>';
+  }
+
+  h += '</div>';
+  return h;
+}
+
+function addResult(query, answer, citations, portfolio) {
+  var wrapper = document.createElement('div');
+
+  // Portfolio context panel (above the result)
+  if (portfolio) {
+    wrapper.innerHTML = buildPortfolioHtml(portfolio);
+  }
+
+  var div = document.createElement('div');
+  div.className = 'mr-result';
+
+  // Replace citation markers with superscript links
+  var processed = answer;
+  if (citations && citations.length > 0) {
+    citations.forEach(function(url, i) {
+      var marker = '[' + (i + 1) + ']';
+      var link = '<a class="mr-cite-sup" href="' + url + '" target="_blank" rel="noopener"><sup>' + (i + 1) + '</sup></a>';
+      processed = processed.split(marker).join(link);
+    });
+  }
+
+  var rendered = renderMd(processed);
+
+  var citationsHtml = '';
+  if (citations && citations.length > 0) {
+    citationsHtml = '<div class="mr-citations"><div class="mr-citations-label">Sources</div><div class="mr-cite-list">';
+    citations.forEach(function(url, i) {
+      var hostname = 'Source';
+      try { hostname = new URL(url).hostname.replace('www.', ''); } catch(e) {}
+      citationsHtml += '<a class="mr-cite" href="' + url + '" target="_blank" rel="noopener"><span class="mr-cite-num">' + (i + 1) + '</span>' + hostname + '</a>';
+    });
+    citationsHtml += '</div></div>';
+  }
+
+  div.innerHTML =
+    '<div class="mr-result-header">' +
+      '<div class="mr-result-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#273B56" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>' +
+      '<div class="mr-result-q">' + query + '</div>' +
+    '</div>' +
+    '<div class="mr-result-body"><div class="mr-prose">' + rendered + '</div></div>' +
+    citationsHtml;
+
+  wrapper.appendChild(div);
+  mrResults.prepend(wrapper);
+}
+
+function getCookie(name) {
+  var value = '; ' + document.cookie;
+  var parts = value.split('; ' + name + '=');
+  if (parts.length === 2) return parts.pop().split(';').shift();
+  return '';
+}
+</script>
+{% endblock %}

@@ -519,9 +519,15 @@
                 </div>
               </div>
 
-              <!-- 3. Acquisitions (standalone) -->
+              <!-- 3. Acquisitions -->
               <div class="nav-dropdown" id="g-acquisitions">
-                <a href="/acquisitions/" class="topbar-link" style="text-decoration:none;">Acquisitions</a>
+                <span class="topbar-link">Acquisitions <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/acquisitions/">Dashboard</a>
+                    <a href="/acquisitions/market-research/">Market Research</a>
+                  </div>
+                </div>
               </div>
 
               <!-- 4. Data & Validation -->
@@ -548,7 +554,7 @@
                     <a href="/insights/market-benchmarking/">Market Benchmarking</a>
                     <a href="/insights/renewal-pipeline/">Renewal Pipeline</a>
                     <a href="/insights/capex/">Capital Expenditures</a>
-                    <a href="/insights/insurance/">Insurance & Taxes</a>
+                    <a href="/insights/property-tax/">Property Tax</a>
                     <a href="/insights/payroll/">Payroll & Staffing</a>
                     <a href="/insights/investor/">Investor Summary</a>
                     <a href="/insights/lease-audit/">Lease Audit</a>
@@ -647,7 +653,7 @@
         [['/overview/', '/dashboard'], 'g-dashboard'],
         [['/processes/', '/process-detail/', '/critical-incidents/'], 'g-operations'],
         [['/financial/', '/card-transactions/', '/expenses/'], 'g-finance'],
-        [['/acquisitions/'], 'g-acquisitions'],
+        [['/acquisitions/', '/acquisitions/market-research/'], 'g-acquisitions'],
         [['/verification/', '/overview-verification/'], 'g-data'],
         [['/demographics/', '/market-rent/', '/insights/'], 'g-insights'],
         [['/access-management/'], 'g-admin'],
@@ -659,7 +665,9 @@
           // Highlight matching child link inside the inner wrapper
           const children = grp ? grp.querySelectorAll('.nav-dropdown-content-inner a') : [];
           children.forEach(a => {
-            if (path.startsWith(a.getAttribute('href')) || path === a.getAttribute('href').replace(/\/$/, ''))
+            const href = a.getAttribute('href').replace(/\/$/, '');
+            const p = path.replace(/\/$/, '');
+            if (p === href || (p.startsWith(href + '/') && href.split('/').length > 2))
               a.classList.add('nav-child-active');
           });
           break;
