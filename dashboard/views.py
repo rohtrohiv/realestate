@@ -25340,6 +25340,8 @@ def ai_chat(request):
 			'contact', 'email', 'phone', 'supervisor', 'manager at', 'business manager',
 			'staff at', 'team at', 'employees at', 'works at', 'report to', 'reports to',
 			'maintenance', 'leasing', 'how many people', 'headcount', 'tenure',
+			'send', 'draft', 'write to', 'email to', 'message to', 'tell him', 'tell her',
+			'let him know', 'let her know', 'reach out',
 		])
 		# Also trigger on proper names (capitalized words that aren't common words)
 		import re
@@ -25347,12 +25349,31 @@ def ai_chat(request):
 		_common = {'How', 'What', 'Where', 'When', 'Who', 'Which', 'Can', 'Does', 'Are', 'The', 'And', 'For', 'Our', 'Get', 'Show', 'Tell', 'Find', 'Give', 'Let', 'Not', 'But', 'Has', 'Have', 'This', 'That', 'From', 'With', 'All', 'Any'}
 		_names_to_search = [n for n in _proper_names if n not in _common]
 
+		# Voice transcription name corrections (common misheard names)
+		_voice_name_map = {
+			'nahal': 'nehal', 'neil': 'nehal', 'nahel': 'nehal',
+			'teresa': 'theresa', 'crystal': 'cristal', 'christina': 'cristina',
+			'steven': 'stephen', 'john': 'jon', 'mike': 'michael',
+			'rob': 'robert', 'bob': 'robert', 'bill': 'william',
+			'dan': 'daniel', 'dave': 'david', 'nick': 'nicholas',
+			'tom': 'thomas', 'chris': 'christopher', 'matt': 'matthew',
+			'alex': 'alexander', 'sam': 'samuel', 'ben': 'benjamin',
+			'pat': 'patricia', 'liz': 'elizabeth', 'kate': 'katherine',
+		}
+
 		if _is_people_q or _names_to_search:
 			from django.db.models import Q
 			_emp_q = Q()
-			# Search by names found in the message
+			# Search by names found in the message + voice variations
 			for name in _names_to_search:
 				_emp_q |= Q(first_name__icontains=name) | Q(last_name__icontains=name) | Q(preferred_name__icontains=name)
+				# Also try voice correction
+				_alt = _voice_name_map.get(name.lower())
+				if _alt:
+					_emp_q |= Q(first_name__icontains=_alt) | Q(last_name__icontains=_alt) | Q(preferred_name__icontains=_alt)
+			# Also search by email prefix
+			for name in _names_to_search:
+				_emp_q |= Q(email__istartswith=name.lower())
 			# Search by property name if mentioned
 			_prop_words = re.findall(r'at\s+(.+?)(?:\?|$|\.|\,)', user_message, re.IGNORECASE)
 			for pw in _prop_words:
@@ -25948,6 +25969,30 @@ def ai_chat(request):
 			f"- Use tables ONLY when comparing 3+ items. Otherwise use plain text.\n"
 			f"- NEVER invent numbers. If data isn't available, say so.\n\n"
 
+			f"EMAIL CAPABILITY:\n"
+			f"- You CAN compose emails. When asked to send/email/write to someone, draft the full email.\n"
+			f"- Format the email clearly with To:, Subject:, and Body: labels so the system can detect it.\n"
+			f"- Example format:\n"
+			f"  To: nehal.patel@olympusproperty.com\n"
+			f"  Subject: Portfolio Update\n"
+			f"  Body: Hi Nehal, ...\n"
+			f"- Always look up the person's email from the EMPLOYEE LOOKUP RESULTS before drafting.\n"
+			f"- If you find the employee, use their exact email address.\n"
+			f"- ALWAYS sign the email with: {request.user.first_name} {request.user.last_name}\n"
+			f"- NEVER use '[Your name]' — always use: {request.user.first_name}\n"
+			f"- CRITICAL: Keep the email body COMPLETELY SEPARATE from your conversation text.\n"
+			f"- Show the draft ONCE with To:/Subject:/Body: labels. Outlook opens automatically.\n"
+			f"- Say briefly: 'Draft sent to Outlook for [name] — edit and send from there.'\n"
+			f"- Do NOT read back the email content. Just say who it's to and what it's about.\n"
+			f"- If the user asks to edit (add CC, change subject, etc), tell them: 'Go ahead and edit it in the Outlook window that is already open.'\n"
+			f"- Do NOT show the email with To:/Subject:/Body: labels again for edits. Only show it ONCE for the initial draft.\n"
+			f"- NEVER open a second draft. One draft per email conversation.\n\n"
+
+			f"NAME RECOGNITION:\n"
+			f"- Voice input may misspell names. If you see employee lookup results, use those.\n"
+			f"- If no employee is found and the name seems like a person, ask: 'I couldn't find that name in our directory. Could you spell it for me?'\n"
+			f"- Common voice mistakes: Nahal→Nehal, Neil→Nehal, Crystal→Cristal, Theresa→Teresa\n\n"
+
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
 			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
@@ -25995,7 +26040,13 @@ def ai_chat(request):
 			f"  | Name     | 94.5%     | $150K   | Good   |\n"
 			f"- Use > blockquotes for critical findings or executive summaries.\n"
 			f"- Use bullet lists for action items and recommendations.\n"
-			f"- Use --- horizontal rules to separate major sections."
+			f"- Use --- horizontal rules to separate major sections.\n\n"
+			f"CHARTS: When the user asks for a chart, graph, visualization, or trend plot, generate a Chart.js config inside a ```chart code block. Format:\n"
+			f'```chart\n'
+			f'{{"type":"line","data":{{"labels":["Jan","Feb","Mar"],"datasets":[{{"label":"Occupancy","data":[94.1,94.5,94.9],"borderColor":"#22915A","fill":false}}]}},"options":{{"responsive":true}}}}\n'
+			f'```\n'
+			f"Supported types: line, bar, doughnut, pie. Use real data from the portfolio context above. "
+			f"Always include a title in the text before the chart block. Keep colors meaningful (green=good, red=bad, blue=neutral)."
 		)
 	except Exception as _ctx_exc:
 		import traceback as _tb
@@ -26095,17 +26146,30 @@ def ai_chat(request):
 		_up2.total_messages = OllyMessage.objects.filter(conversation__user=request.user, role='user').count()
 		_up2.last_active = _tz.now()
 		_up2.save(update_fields=['total_conversations', 'total_messages', 'last_active', 'updated_at'])
+		# Auto-learn: if user corrects a name spelling, save it
+		_spell_patterns = re.findall(r'(?:spell|spelled|spelt|it\'?s|name is|actually)\s+([A-Z][a-z]+)', user_message)
+		for _corrected in _spell_patterns:
+			OllyKnowledge.objects.update_or_create(
+				category='correction', title=f'Name spelling: {_corrected}',
+				defaults={
+					'content': f'When someone says a name that sounds like "{_corrected}", the correct spelling is "{_corrected}". Learned from {request.user.first_name or request.user.username}.',
+					'source_user': request.user,
+					'source_conversation': conv,
+				}
+			)
 	except Exception as _save_exc:
 		print(f'[OLLY] Error saving conversation: {_save_exc}')
 
 	return JsonResponse({'reply': reply})
 
 
-@login_required
+@csrf_exempt
 def ai_tts(request):
 	"""Text-to-speech endpoint: converts text to natural speech using OpenAI TTS."""
 	if request.method != 'POST':
 		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
 	from django.conf import settings as _settings
 	import openai as _openai, base64
 

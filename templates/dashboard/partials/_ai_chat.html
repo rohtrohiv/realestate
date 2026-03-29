@@ -12,6 +12,11 @@
   <div class="olly-hdr">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
     Olly
+    <label style="margin-left:auto;cursor:pointer;display:flex;align-items:center;gap:4px;font-size:10px;color:#94A3B8;text-transform:none;letter-spacing:0;" title="Drop or paste images too">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <input type="file" id="ollyFileInput" accept=".png,.jpg,.jpeg,.gif,.webp,.xlsx,.csv,.txt,.pdf" style="display:none;" onchange="if(this.files[0]) _attachFile(this.files[0]);">
+      Upload
+    </label>
   </div>
   <div class="olly-body" id="ollyOverlayBody"></div>
 </div>
@@ -525,34 +530,84 @@ function renderMarkdown(text) {
   return html;
 }
 
-// ── Outlook email compose ──
+// ── Outlook email compose (desktop app via mailto:) ──
 function composeOutlookEmail(to, subject, body) {
-  // Try Outlook Web first (opens in new tab with draft)
-  var outlookUrl = 'https://outlook.office.com/mail/deeplink/compose?to=' + encodeURIComponent(to || '')
-    + '&subject=' + encodeURIComponent(subject || '')
+  var mailto = 'mailto:' + encodeURIComponent(to || '')
+    + '?subject=' + encodeURIComponent(subject || '')
     + '&body=' + encodeURIComponent(body || '');
-  window.open(outlookUrl, '_blank');
+  window.location.href = mailto;
 }
 
-// Auto-detect email drafts in AI responses and add compose button
+// Detect email drafts — ask permission first time, then open Outlook
+var _emailOpened = false;
+var _EMAIL_PERM_KEY = 'olly_email_permitted';
+
 function _addEmailButtons(container) {
+  if (_emailOpened) return;
   var text = container.innerText || '';
-  // Look for patterns like "To: email@..." and "Subject: ..."
-  var toMatch = text.match(/(?:To|Email|Recipient)[:\s]+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+  var toMatch = text.match(/To[:\s]+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
   var subMatch = text.match(/Subject[:\s]+(.+?)(?:\n|$)/i);
-  if (toMatch) {
-    var to = toMatch[1];
-    var subject = subMatch ? subMatch[1].trim() : '';
-    // Extract body — everything after "Body:" or the main content
-    var bodyMatch = text.match(/(?:Body|Message)[:\s]+([\s\S]+?)(?:\n\n---|\n\nWant me|$)/i);
-    var body = bodyMatch ? bodyMatch[1].trim() : '';
-    var btn = document.createElement('div');
-    btn.style.cssText = 'margin-top:8px;';
-    btn.innerHTML = '<button onclick="composeOutlookEmail(\'' + to.replace(/'/g, "\\'") + '\',\'' + subject.replace(/'/g, "\\'") + '\',\'' + body.replace(/'/g, "\\'").replace(/\n/g, '\\n') + '\')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:rgba(46,134,193,.08);cursor:pointer;transition:all .15s;" onmouseover="this.style.background=\'rgba(46,134,193,.15)\'" onmouseout="this.style.background=\'rgba(46,134,193,.08)\'">'
-      + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>'
-      + 'Open in Outlook</button>';
-    container.appendChild(btn);
+  if (!toMatch) return;
+
+  var to = toMatch[1];
+  var subject = subMatch ? subMatch[1].trim() : '';
+  var bodyMatch = text.match(/Body[:\s]+([\s\S]+?)(?:\n\n---|\n\nHere'?s|\n\nReady|\n\nDraft opened|\n\nWant|\n\nI'?ve|\n\nLet me|\n\nShould|$)/i);
+  var body = bodyMatch ? bodyMatch[1].trim() : '';
+  body = body.replace(/\*\*/g, '').replace(/\*/g, '').replace(/^#+\s*/gm, '');
+
+  // Only open Outlook ONCE per conversation — edits happen in the existing Outlook window
+  if (_emailOpened) {
+    var note2 = document.createElement('div');
+    note2.style.cssText = 'margin-top:10px;padding:8px 14px;background:rgba(232,183,74,.1);border:1px solid rgba(232,183,74,.3);border-radius:8px;font-size:12px;color:#E8B74A;';
+    note2.textContent = 'Edit the draft already open in Outlook — I can\'t update it from here yet.';
+    container.appendChild(note2);
+    return;
   }
+  _emailOpened = true;
+
+  // First time? Ask permission
+  if (!localStorage.getItem(_EMAIL_PERM_KEY)) {
+    var permDiv = document.createElement('div');
+    permDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(46,134,193,.1);border:1px solid rgba(46,134,193,.3);border-radius:12px;font-size:13px;color:#CBD5E1;';
+    permDiv.innerHTML = '<div style="font-weight:600;color:#E8B74A;margin-bottom:8px;">Can I open this in Outlook for you?</div>'
+      + '<p style="margin:0 0 12px;line-height:1.5;">I\'d like to compose emails in your Outlook app so you can review, edit, and send them directly.</p>'
+      + '<div style="display:flex;gap:10px;">'
+      + '<button id="_emailPermYes" style="padding:8px 20px;border-radius:8px;border:none;background:#22915A;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Yes, always</button>'
+      + '<button id="_emailPermOnce" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#CBD5E1;font-size:12px;font-weight:600;cursor:pointer;">Just this once</button>'
+      + '<button id="_emailPermNo" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#94A3B8;font-size:12px;font-weight:600;cursor:pointer;">No thanks</button>'
+      + '</div>';
+    container.appendChild(permDiv);
+
+    document.getElementById('_emailPermYes').onclick = function() {
+      localStorage.setItem(_EMAIL_PERM_KEY, 'always');
+      permDiv.remove();
+      composeOutlookEmail(to, subject, body);
+      _showEmailConfirm(container);
+    };
+    document.getElementById('_emailPermOnce').onclick = function() {
+      permDiv.remove();
+      composeOutlookEmail(to, subject, body);
+      _showEmailConfirm(container);
+    };
+    document.getElementById('_emailPermNo').onclick = function() {
+      permDiv.remove();
+      _emailOpened = false;
+    };
+    setTimeout(function() { _emailOpened = false; }, 30000);
+    return;
+  }
+
+  // Already permitted — open directly
+  composeOutlookEmail(to, subject, body);
+  _showEmailConfirm(container);
+  setTimeout(function() { _emailOpened = false; }, 5000);
+}
+
+function _showEmailConfirm(container) {
+  var note = document.createElement('div');
+  note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
+  note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Draft opened in Outlook — edit and send from there.';
+  container.appendChild(note);
 }
 
 // ── Chart rendering colors (dark-theme friendly, high contrast) ──
@@ -841,6 +896,30 @@ function _attachFile(file) {
   nameEl.textContent = file.name;
   preview.style.display = 'flex';
   document.getElementById('aiUploadBtn').classList.add('has-file');
+  // If in voice conversation mode (no panel), auto-send the image
+  if (_ollyConversationActive && isImage) {
+    _showOllyToast('Got your image — analyzing...');
+    var formData = new FormData();
+    formData.append('file', file);
+    formData.append('message', 'What do you see in this image? Describe it and any data or insights.');
+    formData.append('mode', 'chat');
+    formData.append('page', getCurrentPage());
+    formData.append('filters', JSON.stringify(getPageFilters()));
+    formData.append('history', JSON.stringify(messageHistories.chat.slice(-18)));
+    attachedFile = null;
+    fetch('/ai-file-chat/', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+      body: formData,
+    }).then(function(r) { return r.json(); }).then(function(data) {
+      var reply = data.reply || 'I couldn\'t analyze that image.';
+      _showOllyResponse(reply);
+      speakText(reply);
+      messageHistories.chat.push({ role: 'user', content: '[Image uploaded]' });
+      messageHistories.chat.push({ role: 'assistant', content: reply });
+    }).catch(function() { _showOllyToast('Error analyzing image.'); });
+    return;
+  }
   const aiInput = document.getElementById('aiInput');
   if (!aiInput.value.trim()) {
     aiInput.value = isImage ? 'What is in this image?' : 'Analyze this file and summarize the key insights.';
@@ -887,8 +966,7 @@ function clearFile() {
 
 // ── Paste support (Ctrl+V images) ──
 document.addEventListener('paste', function(e) {
-  // Only handle if AI panel is open
-  if (!aiOpen) return;
+  // Handle paste if panel is open OR conversation is active
   var items = (e.clipboardData || e.originalEvent.clipboardData).items;
   for (var i = 0; i < items.length; i++) {
     if (items[i].type.indexOf('image') !== -1) {
@@ -980,7 +1058,8 @@ var _voiceTranscript = '';
 var _silenceTimeout = null;
 var _idleTimeout = null;
 var _sttSupported = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
-var _IDLE_DURATION = 30000; // 30 seconds of no speech → end conversation
+var _IDLE_DURATION = 60000; // 60 seconds of silence AFTER Olly finishes speaking → ask if done
+var _askedIfDone = false;
 
 // Main entry point: toggle Olly voice conversation
 function ollyVoiceToggle() {
@@ -1014,7 +1093,7 @@ function _endConversation() {
 }
 
 function _startVoice() {
-  if (_isListening || !_ollyConversationActive) return;
+  if (_isListening || !_ollyConversationActive || _ollyAudio) return;
   var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   _speechRec = new SpeechRec();
   _speechRec.continuous = true;
@@ -1061,10 +1140,24 @@ function _stopVoice() {
 
 function _resetIdleTimer() {
   clearTimeout(_idleTimeout);
+  _askedIfDone = false;
   if (_ollyConversationActive) {
     _idleTimeout = setTimeout(function() {
-      // Conversation went idle
-      _endConversation();
+      if (!_ollyConversationActive || _ollyAudio) return;
+      if (!_askedIfDone) {
+        // First timeout — ask if they need anything else
+        _askedIfDone = true;
+        _stopVoice();
+        speakText("Is there anything else I can help with?");
+        _showOllyResponse("Is there anything else I can help with?");
+        // Give them another 30 seconds to respond
+        _idleTimeout = setTimeout(function() {
+          if (_ollyConversationActive && _askedIfDone) {
+            speakText("Alright, I'll be here if you need me. Just say Hey Olly.");
+            setTimeout(function() { _endConversation(); }, 4000);
+          }
+        }, 30000);
+      }
     }, _IDLE_DURATION);
   }
 }
@@ -1073,7 +1166,31 @@ function _processVoice() {
   if (!_voiceTranscript) return;
   var text = _voiceTranscript;
   _voiceTranscript = '';
+
+  // ── Voice commands Olly handles directly (no AI call needed) ──
+  var cmd = text.toLowerCase().trim();
+  if (cmd.includes('close') && (cmd.includes('window') || cmd.includes('overlay') || cmd.includes('that') || cmd.includes('this') || cmd === 'close' || cmd === 'close it')) {
+    closeOllyOverlay();
+    _resetIdleTimer();
+    return;
+  }
+  if (cmd === 'stop' || cmd === 'stop talking' || cmd === 'shut up' || cmd === 'be quiet' || cmd === 'never mind') {
+    stopOllyAudio();
+    closeOllyOverlay();
+    _resetIdleTimer();
+    return;
+  }
+  if (cmd === 'goodbye' || cmd === 'bye' || cmd === 'bye olly' || cmd === 'goodbye olly' || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done')) {
+    closeOllyOverlay();
+    speakText("Alright, I'll be here if you need me!");
+    setTimeout(function() { _endConversation(); }, 3000);
+    return;
+  }
+
   _stopVoice();
+
+  // Pause idle timer while thinking/speaking
+  clearTimeout(_idleTimeout);
 
   // Show thinking state
   var btn = document.getElementById('aiToggle');
@@ -1122,17 +1239,34 @@ async function _sendToOlly(text) {
 function _showOllyResponse(text) {
   var overlay = document.getElementById('ollyOverlay');
   var body = document.getElementById('ollyOverlayBody');
-  body.innerHTML = renderMarkdown(text);
+  var rendered = renderMarkdown(text);
+  body.innerHTML = rendered;
+  // Expand overlay for charts or long content
+  var hasChart = text.includes('```chart');
+  var hasTable = rendered.includes('<table');
+  if (hasChart || hasTable || text.length > 800) {
+    overlay.style.maxWidth = '720px';
+    overlay.style.maxHeight = '80vh';
+  } else {
+    overlay.style.maxWidth = '480px';
+    overlay.style.maxHeight = '60vh';
+  }
   overlay.style.display = 'block';
-  // Auto-detect email buttons
-  setTimeout(function() { _addEmailButtons(overlay); }, 100);
-  // Auto-hide after 20 seconds for short responses, longer for long ones
-  var hideDelay = text.length > 500 ? 60000 : 20000;
-  clearTimeout(window._ollyOverlayTimer);
-  window._ollyOverlayTimer = setTimeout(function() { closeOllyOverlay(); }, hideDelay);
+  // Init charts and email buttons
+  setTimeout(function() { initCharts(overlay); }, 100);
+  setTimeout(function() { _addEmailButtons(overlay); }, 150);
+  // Do NOT auto-hide — user closes with X button
 }
 
+// Drag-and-drop on the whole page for voice mode
+document.addEventListener('dragover', function(e) { e.preventDefault(); });
+document.addEventListener('drop', function(e) {
+  e.preventDefault();
+  if (e.dataTransfer.files.length > 0) _attachFile(e.dataTransfer.files[0]);
+});
+
 function closeOllyOverlay() {
+  _emailOpened = false; // Reset email flag when overlay closes
   document.getElementById('ollyOverlay').style.display = 'none';
   clearTimeout(window._ollyOverlayTimer);
 }
@@ -1184,7 +1318,6 @@ function _playTone(freq, dur) {
 var _ollyAudio = null;
 function speakText(text) {
   if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
     .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
@@ -1196,42 +1329,139 @@ function speakText(text) {
     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
     body: JSON.stringify({ text: clean })
   })
-  .then(function(r) { return r.json(); })
+  .then(function(r) {
+    if (!r.ok) { console.error('Olly TTS HTTP error:', r.status, r.statusText); return null; }
+    return r.json();
+  })
   .then(function(data) {
-    if (data.audio) {
+    if (data && data.audio) {
+      console.log('Olly: playing Nova voice (' + data.audio.length + ' bytes)');
+      // Make sure browser TTS is stopped before playing Nova
+      // Cancel any stale browser TTS just in case
+      try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch(ex) {}
       _ollyAudio = new Audio('data:audio/mp3;base64,' + data.audio);
       _ollyAudio.onended = function() { _ollyAudio = null; _resumeListening(); };
-      _ollyAudio.play().catch(function() { _browserSpeak(clean); });
+      _ollyAudio.onerror = function(e) { console.error('Olly audio error:', e); _ollyAudio = null; _resumeListening(); };
+      _ollyAudio.play().then(function() {
+        console.log('Olly: Nova audio playing');
+      }).catch(function(e) {
+        console.error('Olly play blocked:', e.message);
+        _resumeListening();
+      });
     } else {
-      _browserSpeak(clean);
+      console.warn('Olly TTS failed, response:', data);
+      _resumeListening();
     }
   })
-  .catch(function() { _browserSpeak(clean); });
+  .catch(function(e) { console.error('Olly TTS fetch error:', e); _resumeListening(); });
 }
 
-function _browserSpeak(text) {
-  if (!('speechSynthesis' in window)) { _resumeListening(); return; }
-  var utter = new SpeechSynthesisUtterance(text.substring(0, 2000));
-  utter.rate = 1.05;
-  var voices = speechSynthesis.getVoices();
-  var nice = voices.find(function(v) { return v.name.includes('Google US English') || v.name.includes('Zira'); });
-  if (nice) utter.voice = nice;
-  utter.onend = function() { _resumeListening(); };
-  speechSynthesis.speak(utter);
-}
+// Browser TTS removed — Nova voice only
 
 function _resumeListening() {
-  // After Olly finishes speaking, resume listening if conversation is active
-  if (_ollyConversationActive) {
-    setTimeout(function() { _startVoice(); }, 500);
+  // After Olly finishes speaking, resume listening and reset idle timer
+  if (_ollyConversationActive && !_ollyAudio) {
+    _resetIdleTimer();
+    var btn = document.getElementById('aiToggle');
+    if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
+    setTimeout(function() {
+      if (!_ollyAudio && _ollyConversationActive) _startVoice();
+    }, 800);
   }
 }
 
 function stopOllyAudio() {
   if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
-if ('speechSynthesis' in window) speechSynthesis.getVoices();
+// Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
+
+// ── "Hey Olly" Wake Word Detection ──
+var _wakeWordRec = null;
+var _wakeWordActive = false;
+
+function _startWakeWordListener() {
+  if (!_sttSupported || _wakeWordActive || _ollyConversationActive || _isListening || _ollyAudio) return;
+  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  _wakeWordRec = new SpeechRec();
+  _wakeWordRec.continuous = true;
+  _wakeWordRec.interimResults = true;
+  _wakeWordRec.lang = 'en-US';
+  _wakeWordActive = true;
+  console.log('Olly: wake word listener started — say "Hey Olly"');
+
+  _wakeWordRec.onresult = function(e) {
+    for (var i = e.resultIndex; i < e.results.length; i++) {
+      var t = e.results[i][0].transcript.toLowerCase().replace(/[^a-z\s]/g, '');
+      console.log('Olly wake word heard:', t);
+      if (t.includes('hey olly') || t.includes('hey oli') || t.includes('hey ally') ||
+          t.includes('hey holly') || t.includes('hey all') || t.includes('a olly') ||
+          t.includes('hey only') || t.includes('hey ollie') || t.includes('hey olli')) {
+        console.log('Olly: WAKE WORD DETECTED!');
+        _stopWakeWordListener();
+        _playTone(660, 80);
+        setTimeout(function() { _playTone(880, 80); }, 120);
+        _beginConversation();
+        return;
+      }
+    }
+  };
+
+  _wakeWordRec.onend = function() {
+    if (_wakeWordActive && !_ollyConversationActive && !_isListening) {
+      setTimeout(function() { try { _wakeWordRec.start(); } catch(ex) {} }, 500);
+    }
+  };
+
+  _wakeWordRec.onerror = function(e) {
+    console.warn('Olly wake word error:', e.error);
+    if (e.error === 'not-allowed') {
+      _wakeWordActive = false;
+      console.warn('Olly: mic permission denied — click the Olympus AI button to grant access, then "Hey Olly" will work');
+      return;
+    }
+    if (_wakeWordActive && !_ollyConversationActive) {
+      setTimeout(function() { try { _wakeWordRec.start(); } catch(ex) {} }, 2000);
+    }
+  };
+
+  try { _wakeWordRec.start(); } catch(ex) { _wakeWordActive = false; console.error('Olly: could not start wake word', ex); }
+}
+
+function _stopWakeWordListener() {
+  _wakeWordActive = false;
+  if (_wakeWordRec) { try { _wakeWordRec.stop(); } catch(ex) {} }
+}
+
+// When conversation ends, start wake word listener after idle period
+var _origEndConversation = _endConversation;
+_endConversation = function() {
+  _origEndConversation();
+  // Wait 60 seconds of idle before listening for wake word again
+  setTimeout(function() {
+    if (!_ollyConversationActive && !_isListening && !_ollyAudio) {
+      _startWakeWordListener();
+    }
+  }, 60000);
+};
+
+// Request mic permission on page load, then start wake word AFTER greeting finishes
+(function() {
+  if (!_sttSupported) return;
+  navigator.mediaDevices.getUserMedia({ audio: true })
+    .then(function(stream) {
+      stream.getTracks().forEach(function(t) { t.stop(); });
+      console.log('Olly: mic permission granted');
+      // Wait long enough for greeting to finish speaking (10s)
+      setTimeout(function() {
+        if (!_ollyConversationActive && !_isListening && !_ollyAudio) {
+          _startWakeWordListener();
+        }
+      }, 15000);
+    })
+    .catch(function(e) {
+      console.warn('Olly: mic permission denied —', e.message);
+    });
+})();
 
 // ── Panel resize ──
 (function(){
