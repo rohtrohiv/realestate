@@ -131,8 +131,16 @@ def sso_profile_context(request):
 		'groups': group_uuids,
 	}
 
+	# Olly AI access tier
+	try:
+		from dashboard.views import _get_olly_tier
+		olly_tier = _get_olly_tier(request.user)
+	except Exception:
+		olly_tier = 'none'
+
 	return {
 		'sso_group_names': sso_group_names,
 		'sso_profile': sso_profile,
 		'IDLE_SESSION_TIMEOUT': getattr(settings, 'IDLE_SESSION_TIMEOUT', 1800),
+		'olly_tier': olly_tier,
 	}

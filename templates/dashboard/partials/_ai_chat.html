@@ -1,6 +1,6 @@
 {% load static %}
-<!-- ── Olympus AI floating button (voice-first) ── -->
-<button class="ai-float-btn" id="aiToggle" onclick="ollyVoiceToggle()" title="Talk to Olly">
+<!-- ── Olympus AI floating button ── -->
+<button class="ai-float-btn" id="aiToggle" onclick="_ollyTier==='voice'?ollyVoiceToggle():toggleAI()" title="{{ olly_tier|default:'none' }}" >
   <svg id="aiToggleIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
   <span class="ai-btn-label" id="aiToggleLabel">Olympus AI</span>
   <span class="ai-dot" id="aiDot"></span>
@@ -149,7 +149,8 @@
 </div>
 
 <script>
-// ── Olympus AI Panel ──
+// ── Olympus AI — tier: {{ olly_tier|default:"none" }} ──
+var _ollyTier = '{{ olly_tier|default:"none" }}';
 let aiOpen = false;
 let activeMode = 'chat';
 

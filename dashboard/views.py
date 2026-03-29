@@ -25187,6 +25187,47 @@ def _get_denied_ai_topics(request):
 	}
 
 
+def _get_olly_tier(user):
+	"""Determine the AI access tier for a user: 'voice', 'panel', or 'none'.
+
+	Priority: user-level override > job title match > property match > default (none).
+	"""
+	from dashboard.models import OllyAccessTier, OllyEmployee
+
+	# 1. Check user-level override
+	try:
+		user_tier = OllyAccessTier.objects.get(user=user)
+		return user_tier.tier
+	except OllyAccessTier.DoesNotExist:
+		pass
+
+	# 2. Look up employee record to match group rules
+	emp = None
+	if user.email:
+		emp = OllyEmployee.objects.filter(email__iexact=user.email, employment_status='Active').first()
+	if not emp and user.first_name and user.last_name:
+		emp = OllyEmployee.objects.filter(
+			first_name__iexact=user.first_name, last_name__iexact=user.last_name,
+			employment_status='Active'
+		).first()
+
+	if emp:
+		# 3. Check job title patterns
+		title_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(job_title_pattern='')
+		for rule in title_rules:
+			if rule.job_title_pattern.lower() in emp.job_title.lower():
+				return rule.tier
+
+		# 4. Check property name patterns
+		prop_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(property_name_pattern='')
+		for rule in prop_rules:
+			if rule.property_name_pattern.lower() in emp.property_name.lower():
+				return rule.tier
+
+	# 5. Default — no access
+	return 'none'
+
+
 def ai_greeting(request):
 	"""Returns a personalized greeting for Olly based on the logged-in user."""
 	from dashboard.models import OllyEmployee, OllyUserProfile, OllyConversation
@@ -25955,6 +25996,7 @@ def ai_chat(request):
 		_wants_financials = any(w in _msg_lower for w in ['income statement', 'p&l', 'actual', 'yoy', 'year over year', 'revenue trend', 'expense trend', 'noi'])
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
+		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
 
 		portfolio_context = (
 			f"You are Olly, the AI assistant for Olympus Property Management.\n"
@@ -26002,8 +26044,13 @@ def ai_chat(request):
 			f"{_current_section}\n"
 		)
 
-		# Only include detailed sections when relevant to the question
-		if _wants_property_detail:
+		# Always include trends and historical data — Olly has full access
+		portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
+		portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
+		portfolio_context += f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
+
+		# Include detailed sections when relevant to the question
+		if _wants_property_detail or _wants_trends:
 			portfolio_context += f"PER-PROPERTY DATA ({snap_date}):\n{prop_section}\n\n"
 		if _wants_staff:
 			portfolio_context += f"STAFF DIRECTORY:\n{staff_section}\n\n"
@@ -26012,16 +26059,9 @@ def ai_chat(request):
 			portfolio_context += (prop_renewal_section + '\n' if prop_renewal_section else '')
 		if _wants_budget:
 			portfolio_context += (budget_section if budget_section else '')
-		if _wants_financials:
-			portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
-			portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
+		if _wants_financials or _wants_trends:
 			portfolio_context += (actuals_section if actuals_section else '')
 			portfolio_context += (yoy_section if yoy_section else '')
-		if not (_wants_staff or _wants_budget or _wants_financials or _wants_property_detail):
-			# For general questions, include trends but not per-property detail
-			portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
-			portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
-			portfolio_context += f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
 
 		# Inject learned knowledge, user preferences, and employee lookups
 		if _employee_context:

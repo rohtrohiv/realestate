@@ -1813,3 +1813,45 @@ class OllyEmployee(models.Model):
     @property
     def full_name(self):
         return f"{self.preferred_name or self.first_name} {self.last_name}"
+
+
+class OllyAccessTier(models.Model):
+    """Controls which AI experience each user gets.
+
+    Tiers:
+    - none:  No AI access at all
+    - panel: Old Olympus AI panel (text chat, file upload, no voice)
+    - voice: Full Olly voice experience (voice-first, Nova TTS, wake word, email)
+
+    Access can be set per-user or per-group (job title pattern).
+    User-level overrides group-level.
+    """
+    TIER_CHOICES = [
+        ('none', 'No AI Access'),
+        ('panel', 'Olympus AI Panel (text only)'),
+        ('voice', 'Olly Voice (full experience)'),
+    ]
+
+    # Per-user assignment (takes priority)
+    user = models.OneToOneField('auth.User', on_delete=models.CASCADE, null=True, blank=True, related_name='olly_access')
+
+    # Group-based assignment (by job title pattern)
+    job_title_pattern = models.CharField(max_length=255, blank=True, default='',
+        help_text='Match employees by job title (case-insensitive contains). e.g. "VP", "Director", "Regional"')
+    property_name_pattern = models.CharField(max_length=255, blank=True, default='',
+        help_text='Match employees by property name. e.g. "Olympus Property Corp" for home office')
+
+    tier = models.CharField(max_length=10, choices=TIER_CHOICES, default='none')
+    granted_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'olly_access_tier'
+        ordering = ['-tier', 'job_title_pattern']
+
+    def __str__(self):
+        if self.user:
+            return f"{self.user.get_full_name() or self.user.username} → {self.tier}"
+        return f"[{self.job_title_pattern or self.property_name_pattern}] → {self.tier}"
