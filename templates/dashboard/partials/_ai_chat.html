@@ -1145,20 +1145,9 @@ function _resetIdleTimer() {
   if (_ollyConversationActive) {
     _idleTimeout = setTimeout(function() {
       if (!_ollyConversationActive || _ollyAudio) return;
-      if (!_askedIfDone) {
-        // First timeout — ask if they need anything else
-        _askedIfDone = true;
-        _stopVoice();
-        speakText("Is there anything else I can help with?");
-        _showOllyResponse("Is there anything else I can help with?");
-        // Give them another 30 seconds to respond
-        _idleTimeout = setTimeout(function() {
-          if (_ollyConversationActive && _askedIfDone) {
-            speakText("Alright, I'll be here if you need me. Just say Hey Olly.");
-            setTimeout(function() { _endConversation(); }, 4000);
-          }
-        }, 30000);
-      }
+      // Just end quietly — no "anything else?" nagging
+      closeOllyOverlay();
+      _endConversation();
     }, _IDLE_DURATION);
   }
 }
@@ -1181,10 +1170,11 @@ function _processVoice() {
     _resetIdleTimer();
     return;
   }
-  if (cmd === 'goodbye' || cmd === 'bye' || cmd === 'bye olly' || cmd === 'goodbye olly' || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done')) {
+  if (cmd.includes('goodbye') || cmd.includes('bye') || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done') || cmd.includes('no thank') || cmd.includes('no thanks') || cmd.includes('nope') || cmd.includes('nothing else') || cmd.includes('all good') || cmd.includes('that\'s it') || cmd.includes('that is it') || cmd.includes('we\'re good') || cmd.includes('go away')) {
     closeOllyOverlay();
-    speakText("Alright, I'll be here if you need me!");
-    setTimeout(function() { _endConversation(); }, 3000);
+    stopOllyAudio();
+    speakText("Talk to you later! Just say Hey Olly when you need me.");
+    setTimeout(function() { _endConversation(); }, 4000);
     return;
   }
 
@@ -1225,11 +1215,27 @@ async function _sendToOlly(text) {
     messageHistories.chat.push({ role: 'assistant', content: reply });
     if (messageHistories.chat.length > 20) messageHistories.chat = messageHistories.chat.slice(-20);
 
-    // Show response overlay
+    // Show response overlay (full content with charts, tables, etc.)
     _showOllyResponse(reply);
 
-    // Speak the response, then resume listening
-    speakText(reply);
+    // Speak only a brief summary — strip charts, tables, code blocks, and long lists
+    var spokenText = reply
+      .replace(/```chart[\s\S]*?```/g, '')          // Remove chart blocks
+      .replace(/```[\s\S]*?```/g, '')                // Remove code blocks
+      .replace(/\|[^\n]+\|/g, '')                    // Remove table rows
+      .replace(/\|-+[\s|]*-+\|/g, '')                // Remove table separators
+      .replace(/^\s*[-*]\s+.+$/gm, function(line) {  // Keep max 3 bullet points
+        return line;
+      })
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    // Cap spoken text to first ~500 chars for voice (rest is visual)
+    if (spokenText.length > 500) {
+      var cutoff = spokenText.lastIndexOf('.', 500);
+      if (cutoff < 200) cutoff = 500;
+      spokenText = spokenText.substring(0, cutoff + 1);
+    }
+    speakText(spokenText);
   } catch(e) {
     document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
     _showOllyToast('Connection error. Try again.');
@@ -1408,8 +1414,10 @@ function _startWakeWordListener() {
   };
 
   _wakeWordRec.onend = function() {
-    if (_wakeWordActive && !_ollyConversationActive && !_isListening) {
-      setTimeout(function() { try { _wakeWordRec.start(); } catch(ex) {} }, 500);
+    if (_wakeWordActive && !_ollyConversationActive && !_isListening && !_ollyAudio) {
+      setTimeout(function() {
+        if (!_ollyAudio && !_ollyConversationActive) { try { _wakeWordRec.start(); } catch(ex) {} }
+      }, 2000);
     }
   };
 

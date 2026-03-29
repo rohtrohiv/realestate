@@ -25448,6 +25448,50 @@ def ai_chat(request):
 	except Exception as _emp_exc:
 		print(f'[OLLY] Employee lookup error: {_emp_exc}')
 
+	# ── Auto property history lookup: pull monthly occupancy for mentioned properties ──
+	_property_history = ''
+	try:
+		_msg_lower_ph = user_message.lower()
+		if any(w in _msg_lower_ph for w in ['trend', 'chart', 'graph', 'history', 'last 3', 'last 6', 'last 12', 'over time', 'month']):
+			from dashboard.models import OlympusLeaseTrendAnalysis as _OLTA
+			from django.db.models.functions import TruncMonth
+			# Find property names mentioned in the message
+			_all_props = list(_OLTA.objects.values_list('property_name', flat=True).distinct())
+			_mentioned = []
+			for pn in _all_props:
+				if pn and pn.lower() in _msg_lower_ph:
+					_mentioned.append(pn)
+				elif pn and len(pn) > 4:
+					# Fuzzy: check if key words match
+					_words = pn.lower().split()
+					if any(w in _msg_lower_ph for w in _words if len(w) > 3):
+						_mentioned.append(pn)
+			# Cap at 5 properties
+			_mentioned = _mentioned[:5]
+			if _mentioned:
+				_ph_lines = []
+				for pn in _mentioned:
+					_ph_rows = (
+						_OLTA.objects
+						.filter(property_name=pn, percentage_occupacy__gt=0)
+						.exclude(investor__iexact='Livcor')
+						.annotate(month=TruncMonth('snapshotdate'))
+						.values('month')
+						.annotate(avg_occ=Avg('percentage_occupacy'), avg_units=Avg('total_units'), avg_occupied=Avg('occupied_units'))
+						.order_by('-month')[:12]
+					)
+					if _ph_rows:
+						_ph_lines.append(f"\n{pn} — MONTHLY OCCUPANCY (last 12 months):")
+						for r in reversed(list(_ph_rows)):
+							_occ = round(float(r['avg_occ']), 1)
+							_units = int(r['avg_units'] or 0)
+							_occupied = int(r['avg_occupied'] or 0)
+							_ph_lines.append(f"  {r['month'].strftime('%b %Y')}: {_occ}% ({_occupied}/{_units} units)")
+				if _ph_lines:
+					_property_history = '\n'.join(_ph_lines) + '\n\n'
+	except Exception as _ph_exc:
+		print(f'[OLLY] Property history lookup error: {_ph_exc}')
+
 	# ── INCIDENTS PAGE: build incident-specific context instead of portfolio data ──
 	if page == 'incidents':
 		return _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, filter_context)
@@ -26045,6 +26089,8 @@ def ai_chat(request):
 		)
 
 		# Always include trends and historical data — Olly has full access
+		if _property_history:
+			portfolio_context += f"PROPERTY-SPECIFIC MONTHLY DATA:\n{_property_history}\n"
 		portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
 		portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
 		portfolio_context += f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
@@ -26081,12 +26127,18 @@ def ai_chat(request):
 			f"- Use > blockquotes for critical findings or executive summaries.\n"
 			f"- Use bullet lists for action items and recommendations.\n"
 			f"- Use --- horizontal rules to separate major sections.\n\n"
-			f"CHARTS: When the user asks for a chart, graph, visualization, or trend plot, generate a Chart.js config inside a ```chart code block. Format:\n"
+			f"CHARTS: When asked for a chart/graph/trend, generate a Chart.js config in a ```chart code block.\n"
+			f"CRITICAL CHART RULES:\n"
+			f"- Percentages as whole numbers: 94.3 NOT 0.943\n"
+			f"- Revenue in millions: 29.8 NOT 29800000\n"
+			f"- Set y-axis min/max close to data range (don't start at 0 for percentages)\n"
+			f"- Do NOT use callback functions in options — only static JSON values\n"
+			f"- Keep it simple: type, labels, datasets, basic options only\n"
+			f"Example:\n"
 			f'```chart\n'
-			f'{{"type":"line","data":{{"labels":["Jan","Feb","Mar"],"datasets":[{{"label":"Occupancy","data":[94.1,94.5,94.9],"borderColor":"#22915A","fill":false}}]}},"options":{{"responsive":true}}}}\n'
+			f'{{"type":"line","data":{{"labels":["Dec 25","Jan 26","Feb 26"],"datasets":[{{"label":"Occupancy %","data":[93.5,94.0,94.3],"borderColor":"#22915A","fill":false,"tension":0.3}}]}},"options":{{"responsive":true,"scales":{{"y":{{"min":92,"max":96}}}}}}}}\n'
 			f'```\n'
-			f"Supported types: line, bar, doughnut, pie. Use real data from the portfolio context above. "
-			f"Always include a title in the text before the chart block. Keep colors meaningful (green=good, red=bad, blue=neutral)."
+			f"Types: line, bar, doughnut, pie. Use REAL data from the trends above. Colors: green=#22915A, red=#D44040, blue=#2E86C1, gold=#E8B74A."
 		)
 	except Exception as _ctx_exc:
 		import traceback as _tb
@@ -26147,9 +26199,33 @@ def ai_chat(request):
 						_end = len(portfolio_context)
 					portfolio_context = portfolio_context[:_idx] + f'[{_strip_marker} — omitted to fit context window]\n\n' + portfolio_context[_end:]
 
+		# Pick model based on question complexity:
+		# - Haiku: simple lookups, greetings, quick facts (~1s)
+		# - Sonnet: charts, emails, comparisons, most questions (~3s)
+		# - Opus: deep analysis, strategy, multi-property comparisons (~8s but thorough)
+		_is_deep = any(w in _msg_lower for w in [
+			'deep dive', 'deep analysis', 'thorough', 'comprehensive', 'strategy',
+			'what should we', 'recommend', 'action plan', 'root cause', 'investigate',
+			'across all', 'every property', 'full breakdown', 'executive summary',
+		])
+		_is_complex = _is_deep or any(w in _msg_lower for w in [
+			'chart', 'graph', 'compare', 'analyze', 'report', 'breakdown', 'detail',
+			'explain', 'why', 'email', 'draft', 'trend', 'history', 'budget',
+			'income statement', 'yoy', 'all properties', 'top 10', 'bottom 10',
+		])
+		if _is_deep:
+			_model = 'claude-opus-4-20250514'
+			_max_tok = 2000
+		elif _is_complex:
+			_model = 'claude-sonnet-4-20250514'
+			_max_tok = 1000
+		else:
+			_model = 'claude-haiku-4-5-20251001'
+			_max_tok = 600
+
 		response = client.messages.create(
-			model='claude-sonnet-4-20250514',
-			max_tokens=1500,
+			model=_model,
+			max_tokens=_max_tok,
 			system=portfolio_context,
 			messages=messages,
 		)
