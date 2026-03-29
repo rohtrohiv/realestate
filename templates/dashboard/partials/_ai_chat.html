@@ -1343,7 +1343,8 @@ function speakText(text) {
   .then(function(data) {
     if (data && data.audio) {
       console.log('Olly: playing Nova voice (' + data.audio.length + ' bytes)');
-      // Make sure browser TTS is stopped before playing Nova
+      // Stop wake word listener while Olly speaks to prevent feedback loop
+      _stopWakeWordListener();
       // Cancel any stale browser TTS just in case
       try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch(ex) {}
       _ollyAudio = new Audio('data:audio/mp3;base64,' + data.audio);
@@ -1397,6 +1398,8 @@ function _startWakeWordListener() {
   console.log('Olly: wake word listener started — say "Hey Olly"');
 
   _wakeWordRec.onresult = function(e) {
+    // Ignore wake word while Olly is speaking to prevent feedback loop
+    if (_ollyAudio || _ollyConversationActive) return;
     for (var i = e.resultIndex; i < e.results.length; i++) {
       var t = e.results[i][0].transcript.toLowerCase().replace(/[^a-z\s]/g, '');
       console.log('Olly wake word heard:', t);

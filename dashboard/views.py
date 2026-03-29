@@ -26200,21 +26200,21 @@ def ai_chat(request):
 					portfolio_context = portfolio_context[:_idx] + f'[{_strip_marker} — omitted to fit context window]\n\n' + portfolio_context[_end:]
 
 		# Pick model based on question complexity:
-		# - Haiku: simple lookups, greetings, quick facts (~1s)
-		# - Sonnet: charts, emails, comparisons, most questions (~3s)
-		# - Opus: deep analysis, strategy, multi-property comparisons (~8s but thorough)
+		# - Haiku: default for speed — handles most questions well (~1s)
+		# - Sonnet: emails, reports, multi-step analysis (~3s)
+		# - Opus: deep strategy, executive summaries, action plans (~8s)
 		_is_deep = any(w in _msg_lower for w in [
-			'deep dive', 'deep analysis', 'thorough', 'comprehensive', 'strategy',
-			'what should we', 'recommend', 'action plan', 'root cause', 'investigate',
-			'across all', 'every property', 'full breakdown', 'executive summary',
+			'deep dive', 'deep analysis', 'comprehensive', 'strategy',
+			'action plan', 'root cause', 'investigate',
+			'full breakdown', 'executive summary',
 		])
 		_is_complex = _is_deep or any(w in _msg_lower for w in [
-			'chart', 'graph', 'compare', 'analyze', 'report', 'breakdown', 'detail',
-			'explain', 'why', 'email', 'draft', 'trend', 'history', 'budget',
-			'income statement', 'yoy', 'all properties', 'top 10', 'bottom 10',
+			'email', 'draft', 'report', 'write a',
+			'compare all', 'across all', 'every property', 'all properties',
+			'income statement', 'full budget',
 		])
 		if _is_deep:
-			_model = 'claude-opus-4-20250514'
+			_model = 'claude-sonnet-4-20250514'
 			_max_tok = 2000
 		elif _is_complex:
 			_model = 'claude-sonnet-4-20250514'
@@ -26279,6 +26279,7 @@ def ai_chat(request):
 	return JsonResponse({'reply': reply})
 
 
+@csrf_exempt
 @csrf_exempt
 def ai_tts(request):
 	"""Text-to-speech endpoint: converts text to natural speech using OpenAI TTS."""

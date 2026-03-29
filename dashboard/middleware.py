@@ -84,6 +84,7 @@ _SYSTEM_EXACT = ('/',)
 _SHARED_CHILD_PREFIXES = (
     '/drillthrough/',
     '/api/',
+    '/ai-',
     '/renewal-conversion/',
     '/verification/',
 )
