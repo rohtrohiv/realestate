@@ -36116,3 +36116,819 @@ def payroll_staffing(request):
 	}
 	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/payroll_staffing.html', context)
+
+
+
+@login_required
+def monday_reports_knock(request):
+	"""Weekly Knock CRM report -- activity, engagement & conversion data."""
+	from django.db import connection
+
+	context = {
+		'week_start': None,
+		'week_end': None,
+		'prior_week_start': None,
+		'prior_week_end': None,
+		'total_leads': 0,
+		'total_prospects': 0,
+		'total_followups': 0,
+		'total_visits': 0,
+		'total_leases': 0,
+		'total_appointments': 0,
+		'avg_engagement': 0,
+		'prior_total_leads': 0,
+		'prior_total_prospects': 0,
+		'prior_total_followups': 0,
+		'prior_total_visits': 0,
+		'prior_total_leases': 0,
+		'prior_total_appointments': 0,
+		'prior_avg_engagement': 0,
+		'properties': [],
+	}
+
+	with connection.cursor() as cursor:
+		# ---- Determine the two most recent weeks ----
+		cursor.execute(
+			'SELECT DISTINCT "EndDate" '
+			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'ORDER BY "EndDate" DESC LIMIT 2'
+		)
+		week_rows = cursor.fetchall()
+		if not week_rows:
+			return render(request, 'dashboard/monday_reports_knock.html', context)
+
+		latest_end = week_rows[0][0]
+		prior_end = week_rows[1][0] if len(week_rows) > 1 else None
+
+		# Get corresponding start dates
+		cursor.execute(
+			'SELECT DISTINCT "StartDate", "EndDate" '
+			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'WHERE "EndDate" = %s LIMIT 1',
+			[latest_end],
+		)
+		row = cursor.fetchone()
+		week_start, week_end = row[0], row[1]
+
+		prior_week_start, prior_week_end = None, None
+		if prior_end:
+			cursor.execute(
+				'SELECT DISTINCT "StartDate", "EndDate" '
+				'FROM analytics.fact_knock_activity_feed_stage_weekly '
+				'WHERE "EndDate" = %s LIMIT 1',
+				[prior_end],
+			)
+			row = cursor.fetchone()
+			if row:
+				prior_week_start, prior_week_end = row[0], row[1]
+
+		# ---- Latest week activity (property-level summary rows where Agent = '-') ----
+		cursor.execute(
+			'SELECT "Property", "Leads", "Prospects", "Prospect/Lead", "Followups", '
+			'"Email", "Bulk_Email", "Call", "Text", "Visits", "WalkIn", '
+			'"ApptsSched", "Appts", "UnitsShown", "Leases", "Referrals", '
+			'"Followups/Prospect", "Email/Prospect", "BulkEmail/Prospect", '
+			'"Call/Prospect", "Text/Prospect", "OnesiteID" '
+			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'WHERE "EndDate" = %s AND "Agent" = %s',
+			[latest_end, '-'],
+		)
+		activity_cols = [c[0] for c in cursor.description]
+		latest_activity = {
+			row[0]: dict(zip(activity_cols, row))
+			for row in cursor.fetchall()
+		}
+
+		# ---- Prior week activity ----
+		prior_activity = {}
+		if prior_end:
+			cursor.execute(
+				'SELECT "Property", "Leads", "Prospects", "Followups", '
+				'"Email", "Call", "Text", "Visits", "WalkIn", '
+				'"ApptsSched", "Leases", "Referrals", "OnesiteID" '
+				'FROM analytics.fact_knock_activity_feed_stage_weekly '
+				'WHERE "EndDate" = %s AND "Agent" = %s',
+				[prior_end, '-'],
+			)
+			prior_activity = {
+				row[0]: dict(zip([c[0] for c in cursor.description], row))
+				for row in cursor.fetchall()
+			}
+
+		# ---- Manager mapping (fallback: RAM → Regional Director → Senior Regional → Business Manager) ----
+		cursor.execute(
+			'SELECT DISTINCT community_name, regional_area_manager, regional_director, senior_regional, business_manager '
+			'FROM web_ai.olympus_lease_kpis_trend_monthly '
+			'WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)'
+		)
+		regional_map = {}
+		for r in cursor.fetchall():
+			name = r[0]
+			manager = r[1] or r[2] or r[3] or r[4] or ''
+			if name and manager:
+				regional_map[name] = manager
+		# Fallback: source of truth (RAM → VP → BM)
+		cursor.execute(
+			'SELECT community_name, regional_area_manager, regional_vp_sr_vp, business_manager '
+			'FROM web_ai.vw_property_source_of_truth WHERE is_current_flag = %s',
+			['Y']
+		)
+		for r in cursor.fetchall():
+			if r[0] not in regional_map:
+				mgr = r[1] or r[2] or r[3] or ''
+				if mgr:
+					regional_map[r[0]] = mgr
+
+		# ---- Property code mapping from source of truth ----
+		cursor.execute(
+			'SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth '
+			'WHERE is_current_flag = %s AND property_code IS NOT NULL '
+			'ORDER BY community_name, property_code',
+			['Y']
+		)
+		pms_map = {}
+		for r in cursor.fetchall():
+			if r[0] not in pms_map:  # keep first (lowest) code per name
+				pms_map[r[0]] = r[1]
+		# Knock uses slightly different names — map codes and managers
+		_knock_alias = {
+			'Alleia Luxury Apartments': 'Alleia Luxury',
+			'Fusion Apartments': 'Fusion',
+		}
+		# Combined properties in Knock (no single prop code — leave blank)
+		_knock_combined = {
+			'Cedar Park & Canyon Falls Townhomes': 'Cedar Park',
+			'Olympus Encantada': 'Olympus Encantada - San Pedro',
+			'Olympus Alameda': 'Olympus Alameda - Phase l',
+		}
+		# Map single-name aliases (have a code)
+		for kn, sot in _knock_alias.items():
+			if sot in pms_map and kn not in pms_map:
+				pms_map[kn] = pms_map[sot]
+			if sot in regional_map and kn not in regional_map:
+				regional_map[kn] = regional_map[sot]
+		# Map combined properties (manager only, no code)
+		for kn, sot in _knock_combined.items():
+			if sot in regional_map and kn not in regional_map:
+				regional_map[kn] = regional_map[sot]
+
+		# ---- Engagement (latest week) ----
+		cursor.execute(
+			'SELECT "Property", "Recent Score", "Average Score", '
+			'"Average Followup", "Green", "Red" '
+			'FROM analytics.fact_knock_engagement_feed '
+			'WHERE "EndDate" = %s',
+			[latest_end],
+		)
+		engagement = {
+			row[0]: {
+				'recent_score': row[1] or 0,
+				'average_score': row[2] or 0,
+				'average_followup': row[3] or 0,
+				'green': row[4] or 0,
+				'red': row[5] or 0,
+			}
+			for row in cursor.fetchall()
+		}
+
+		# ---- Prior week engagement ----
+		prior_engagement = {}
+		if prior_end:
+			cursor.execute(
+				'SELECT "Property", "Recent Score" '
+				'FROM analytics.fact_knock_engagement_feed '
+				'WHERE "EndDate" = %s',
+				[prior_end],
+			)
+			prior_engagement = {
+				row[0]: row[1] or 0
+				for row in cursor.fetchall()
+			}
+
+		# ---- Conversion (latest snapshot date) ----
+		cursor.execute(
+			'SELECT MAX("SnapShotDate") FROM analytics.fact_knock_conversion_feed_stage'
+		)
+		latest_snap = cursor.fetchone()[0]
+
+		conversion = {}
+		if latest_snap:
+			cursor.execute(
+				'SELECT property_name, lead, "Prospect", "Visits", "Lease", '
+				'"Prospect_Visit_%%", "Visit_Lease_%%", "Prospect_Lease_%%" '
+				'FROM analytics.fact_knock_conversion_feed_stage '
+				'WHERE "SnapShotDate" = %s AND property_name != %s',
+				[latest_snap, 'Total'],
+			)
+			conversion = {
+				row[0]: {
+					'conv_leads': row[1] or 0,
+					'conv_prospects': row[2] or 0,
+					'conv_visits': row[3] or 0,
+					'conv_leases': row[4] or 0,
+					'prospect_visit_pct': row[5] or 0,
+					'visit_lease_pct': row[6] or 0,
+					'prospect_lease_pct': row[7] or 0,
+				}
+				for row in cursor.fetchall()
+			}
+
+	# ---- Build property list ----
+	properties = []
+	total_leads = total_prospects = total_followups = 0
+	total_visits = total_leases = total_appointments = 0
+	prior_total_leads = prior_total_prospects = prior_total_followups = 0
+	prior_total_visits = prior_total_leases = prior_total_appointments = 0
+	engagement_sum = 0.0
+	engagement_count = 0
+	prior_engagement_sum = 0.0
+	prior_engagement_count = 0
+
+	for prop_name, act in latest_activity.items():
+		leads = int(act.get('Leads') or 0)
+		prospects = int(act.get('Prospects') or 0)
+		prospect_lead_pct = act.get('Prospect/Lead') or 0
+		followups = int(act.get('Followups') or 0)
+		emails = int(act.get('Email') or 0)
+		bulk_email = int(act.get('Bulk_Email') or 0)
+		calls = int(act.get('Call') or 0)
+		texts = int(act.get('Text') or 0)
+		visits = int(act.get('Visits') or 0)
+		walkins = int(act.get('WalkIn') or 0)
+		appts_sched = int(act.get('ApptsSched') or 0)
+		shows = int(act.get('Appts') or 0)
+		units_shown = int(act.get('UnitsShown') or 0)
+		leases = int(act.get('Leases') or 0)
+		referrals = int(act.get('Referrals') or 0)
+		fu_per_prospect = act.get('Followups/Prospect') or 0
+		email_per_prospect = act.get('Email/Prospect') or 0
+		bulkemail_per_prospect = act.get('BulkEmail/Prospect') or 0
+		call_per_prospect = act.get('Call/Prospect') or 0
+		text_per_prospect = act.get('Text/Prospect') or 0
+		prop_id = pms_map.get(prop_name) or ''
+
+		total_leads += leads
+		total_prospects += prospects
+		total_followups += followups
+		total_visits += visits
+		total_leases += leases
+		total_appointments += appts_sched
+
+		eng = engagement.get(prop_name, {})
+		recent_score = eng.get('recent_score', 0)
+		if recent_score and recent_score > 0:
+			engagement_sum += recent_score
+			engagement_count += 1
+
+		conv = conversion.get(prop_name, {})
+		regional = regional_map.get(prop_name, '')
+
+		# Prior week values
+		prior = prior_activity.get(prop_name, {})
+		p_leads = int(prior.get('Leads') or 0)
+		p_prospects = int(prior.get('Prospects') or 0)
+		p_followups = int(prior.get('Followups') or 0)
+		p_visits = int(prior.get('Visits') or 0)
+		p_leases = int(prior.get('Leases') or 0)
+		p_appts = int(prior.get('ApptsSched') or 0)
+
+		prior_total_leads += p_leads
+		prior_total_prospects += p_prospects
+		prior_total_followups += p_followups
+		prior_total_visits += p_visits
+		prior_total_leases += p_leases
+		prior_total_appointments += p_appts
+
+		p_eng = prior_engagement.get(prop_name, 0) or 0
+		if p_eng > 0:
+			prior_engagement_sum += p_eng
+			prior_engagement_count += 1
+
+		# Format per-prospect ratios for display
+		def _fmt_ratio(v):
+			if v is None or v == 0: return '0.0'
+			try: return str(round(float(v) / 100, 1)) if float(v) > 5 else str(round(float(v), 1))
+			except (ValueError, TypeError): return '0.0'
+
+		properties.append({
+			'property': prop_name,
+			'regional': regional,
+			'prop_id': prop_id,
+			'engagement': round(float(recent_score), 1) if recent_score else None,
+			'prospects': prospects,
+			'followups': followups,
+			'email': emails,
+			'bulk_email': bulk_email,
+			'call': calls,
+			'text': texts,
+			'visits': visits,
+			'walkin': walkins,
+			'appointments': appts_sched,
+			'shows': shows,
+			'gross_leases': leases,
+			'fu_per_prospect': _fmt_ratio(fu_per_prospect),
+			'email_per_prospect': _fmt_ratio(email_per_prospect),
+			'bulkemail_per_prospect': _fmt_ratio(bulkemail_per_prospect),
+			'call_per_prospect': _fmt_ratio(call_per_prospect),
+			'text_per_prospect': _fmt_ratio(text_per_prospect),
+			# Extra fields
+			'leads': leads,
+			'referrals': referrals,
+			'leases': leases,
+			'recent_score': round(float(recent_score), 1) if recent_score else None,
+			'avg_engagement_score': round(float(eng.get('average_score', 0)), 1),
+			'avg_followup': eng.get('average_followup', 0),
+			'green': int(eng.get('green', 0)),
+			'red': int(eng.get('red', 0)),
+			'conv_lead': conv.get('conv_leads'),
+			'conv_prospect': conv.get('conv_prospects'),
+			'conv_visit': conv.get('conv_visits'),
+			'conv_lease': conv.get('conv_leases'),
+			'conv_prospect_visit_pct': conv.get('prospect_visit_pct', 0),
+			'conv_visit_lease_pct': conv.get('visit_lease_pct', 0),
+			'conv_prospect_lease_pct': conv.get('prospect_lease_pct', 0),
+			# WoW changes
+			'wow_leads': leads - p_leads,
+			'wow_visits': visits - p_visits,
+			'wow_leases': leases - p_leases,
+			'wow_engagement': round(float(recent_score or 0) - float(p_eng or 0), 1),
+		})
+
+	# ── EliseAI data for LivCor properties ──
+	# Load from the latest agent_reporting CSV that matches the same week
+	import csv, glob, os as _os
+	_elise_dir = r'C:\Users\Administrator\Downloads\EliseAI'
+	_elise_pattern = _os.path.join(_elise_dir, 'agent_reporting_user_*_%s_%s_*.csv' % (
+		week_start.strftime('%Y-%m-%d'), week_end.strftime('%Y-%m-%d')))
+	_elise_files = sorted(glob.glob(_elise_pattern))
+	# Also try Z: drive
+	if not _elise_files:
+		_elise_dir_z = r'Z:\Monday Reports\EliseAI Reports'
+		_elise_pattern_z = _os.path.join(_elise_dir_z, 'agent_reporting_user_*_%s_%s_*.csv' % (
+			week_start.strftime('%Y-%m-%d'), week_end.strftime('%Y-%m-%d')))
+		_elise_files = sorted(glob.glob(_elise_pattern_z))
+	# Pick the file that has BUILDING_NAME column
+	_elise_file = None
+	for _ef_path in _elise_files:
+		with open(_ef_path, 'r', encoding='utf-8-sig') as _ef_check:
+			_hdr = _ef_check.readline()
+			if 'BUILDING_NAME' in _hdr:
+				_elise_file = _ef_path
+				break
+	if not _elise_file and _elise_files:
+		_elise_file = _elise_files[0]  # fallback
+
+	_knock_props = {p['property'] for p in properties}
+	if _elise_file:
+		try:
+			with open(_elise_file, 'r', encoding='utf-8-sig') as _ef:
+				_ereader = csv.DictReader(_ef)
+				_elise_by_bldg = {}
+				for _er in _ereader:
+					_bn = _er.get('BUILDING_NAME', '')
+					if _bn not in _elise_by_bldg:
+						_elise_by_bldg[_bn] = {'leads': 0, 'emails': 0, 'sms': 0, 'tours_booked': 0,
+							'tours_attended': 0, 'leases': 0, 'tasks': 0, 'inbound': 0, 'outbound': 0}
+					d = _elise_by_bldg[_bn]
+					d['leads'] += int(_er.get('AGENT_ASSISTED_LEADS') or 0)
+					d['emails'] += int(_er.get('MESSAGES_SENT_EMAIL') or 0)
+					d['sms'] += int(_er.get('MESSAGES_SENT_SMS') or 0)
+					d['tours_booked'] += int(_er.get('TOURS_BOOKED') or 0)
+					d['tours_attended'] += int(_er.get('TOURS_ATTENDED') or 0)
+					d['leases'] += int(_er.get('LEASES_SIGNED') or 0)
+					d['tasks'] += int(_er.get('RESOLVED_TASKS') or 0)
+					d['inbound'] += int(_er.get('INBOUND_CALLS') or 0)
+					d['outbound'] += int(_er.get('OUTBOUND_CALLS') or 0)
+
+			# Identify LivCor properties from KPI table
+			with connection.cursor() as _lc_cur:
+				_lc_cur.execute(
+					"SELECT DISTINCT community_name FROM web_ai.olympus_lease_kpis_trend_monthly "
+					"WHERE equity_partner ILIKE '%%livcor%%'")
+				_livcor_names = {r[0] for r in _lc_cur.fetchall()}
+
+			# Add LivCor properties from EliseAI (skip ones already in Knock)
+			for _bn, _ed in _elise_by_bldg.items():
+				if _bn in _knock_props:
+					continue
+				# Include if it's a known LivCor property OR has EliseAI data
+				_is_livcor = _bn in _livcor_names or any(_bn in ln or ln in _bn for ln in _livcor_names)
+				_has_data = _ed['leads'] > 0 or _ed['emails'] > 0 or _ed['tours_booked'] > 0 or _ed['leases'] > 0
+				if not _is_livcor and not _has_data:
+					continue
+				_calls = _ed['inbound'] + _ed['outbound']
+				_followups = _ed['tasks']
+				_prospects = _ed['leads']
+				total_leads += _prospects
+				total_prospects += _prospects
+				total_followups += _followups
+				total_visits += _ed['tours_attended']
+				total_leases += _ed['leases']
+				total_appointments += _ed['tours_booked']
+
+				properties.append({
+					'property': _bn,
+					'regional': regional_map.get(_bn, ''),
+					'prop_id': pms_map.get(_bn, ''),
+					'engagement': None,  # N/A for EliseAI
+					'prospects': _prospects,
+					'followups': _followups,
+					'email': _ed['emails'],
+					'bulk_email': None,  # N/A
+					'call': _calls,
+					'text': _ed['sms'],
+					'visits': _ed['tours_attended'],
+					'walkin': None,  # N/A
+					'appointments': _ed['tours_booked'],
+					'shows': _ed['tours_attended'],
+					'gross_leases': _ed['leases'],
+					'fu_per_prospect': str(round(_followups / _prospects, 1)) if _prospects else '0.0',
+					'email_per_prospect': str(round(_ed['emails'] / _prospects, 1)) if _prospects else '0.0',
+					'bulkemail_per_prospect': 'N/A',
+					'call_per_prospect': str(round(_calls / _prospects, 1)) if _prospects else '0.0',
+					'text_per_prospect': str(round(_ed['sms'] / _prospects, 1)) if _prospects else '0.0',
+					'leads': _prospects,
+					'referrals': 0,
+					'leases': _ed['leases'],
+					'recent_score': None,
+					'avg_engagement_score': 0,
+					'avg_followup': 0,
+					'green': 0,
+					'red': 0,
+					'conv_lead': None,
+					'conv_prospect': None,
+					'conv_visit': None,
+					'conv_lease': None,
+					'conv_prospect_visit_pct': 0,
+					'conv_visit_lease_pct': 0,
+					'conv_prospect_lease_pct': 0,
+					'wow_leads': 0,
+					'wow_visits': 0,
+					'wow_leases': 0,
+					'wow_engagement': 0,
+					'source': 'EliseAI',
+				})
+		except Exception as _elise_exc:
+			print(f'[MONDAY_REPORT] EliseAI load failed: {_elise_exc}')
+
+	# ── Fallback: use EliseAIMetrics DB table if CSV didn't add LivCor properties ──
+	_knock_props_final = {p['property'] for p in properties}
+	try:
+		from dashboard.models import EliseAIMetrics
+		_elise_dates = list(EliseAIMetrics.objects.values_list('report_end', flat=True).distinct().order_by('-report_end')[:2])
+		if _elise_dates:
+			_latest_elise_end = _elise_dates[0]
+			_prior_elise_end = _elise_dates[1] if len(_elise_dates) > 1 else None
+			_elise_rows = EliseAIMetrics.objects.filter(report_end=_latest_elise_end)
+			# Build prior week lookup
+			_elise_prior = {}
+			if _prior_elise_end:
+				for _ep in EliseAIMetrics.objects.filter(report_end=_prior_elise_end):
+					_elise_prior[_ep.property_name] = _ep
+			for _em in _elise_rows:
+				if _em.property_name in _knock_props_final:
+					continue  # Already in the report from Knock or CSV
+				_prospects = _em.engaged_leads or _em.leads or 0
+				if _prospects == 0 and _em.tours_booked == 0 and _em.leases_signed == 0:
+					continue  # No activity
+				_followups = _em.follow_ups
+				_emails = _em.lead_messages_email_sms
+				# Calculate engagement score: engaged leads / total interests
+				_eng_score = round(_em.engaged_leads / _em.interests * 100, 1) if _em.interests else None
+				total_leads += _em.leads
+				total_prospects += _prospects
+				total_followups += _followups
+				total_visits += _em.tours_attended
+				total_leases += _em.leases_signed
+				total_appointments += _em.tours_booked
+				if _eng_score and _eng_score > 0:
+					engagement_sum += _eng_score
+					engagement_count += 1
+
+				properties.append({
+					'property': _em.property_name,
+					'regional': regional_map.get(_em.property_name, ''),
+					'prop_id': pms_map.get(_em.property_name, ''),
+					'engagement': _eng_score,
+					'prospects': _prospects,
+					'followups': _followups,
+					'email': _emails,
+					'bulk_email': 0,
+					'call': 0,
+					'text': 0,
+					'visits': _em.tours_attended,
+					'walkin': 0,
+					'appointments': _em.tours_booked,
+					'shows': _em.tours_attended,
+					'gross_leases': _em.leases_signed,
+					'fu_per_prospect': str(round(_followups / _prospects, 1)) if _prospects else '0.0',
+					'email_per_prospect': str(round(_emails / _prospects, 1)) if _prospects else '0.0',
+					'bulkemail_per_prospect': '0.0',
+					'call_per_prospect': '0.0',
+					'text_per_prospect': '0.0',
+					'leads': _em.leads,
+					'referrals': _em.cross_sell_leads,
+					'leases': _em.leases_signed,
+					'recent_score': _eng_score,
+					'avg_engagement_score': _eng_score or 0,
+					'avg_followup': 0,
+					'green': 0, 'red': 0,
+					'conv_lead': None, 'conv_prospect': None,
+					'conv_visit': None, 'conv_lease': None,
+					'conv_prospect_visit_pct': 0,
+					'conv_visit_lease_pct': 0,
+					'conv_prospect_lease_pct': 0,
+					'wow_leads': _em.leads - (_elise_prior.get(_em.property_name).leads if _elise_prior.get(_em.property_name) else 0),
+					'wow_visits': _em.tours_attended - (_elise_prior.get(_em.property_name).tours_attended if _elise_prior.get(_em.property_name) else 0),
+					'wow_leases': _em.leases_signed - (_elise_prior.get(_em.property_name).leases_signed if _elise_prior.get(_em.property_name) else 0),
+					'wow_engagement': round(_eng_score - (round(_elise_prior.get(_em.property_name).engaged_leads / _elise_prior.get(_em.property_name).interests * 100, 1) if _elise_prior.get(_em.property_name) and _elise_prior.get(_em.property_name).interests else 0), 1) if _eng_score else 0,
+					'source': 'EliseAI',
+				})
+	except Exception as _edb_exc:
+		print(f'[MONDAY_REPORT] EliseAI DB fallback failed: {_edb_exc}')
+
+	# Sort by engagement score descending (N/A engagement goes to bottom)
+	properties.sort(key=lambda p: p.get('engagement') or 0, reverse=True)
+
+	avg_engagement = round(engagement_sum / engagement_count, 1) if engagement_count else 0
+	prior_avg_engagement = round(prior_engagement_sum / prior_engagement_count, 1) if prior_engagement_count else 0
+
+	context = {
+		'week_start': week_start,
+		'week_end': week_end,
+		'prior_week_start': prior_week_start,
+		'prior_week_end': prior_week_end,
+		'total_leads': total_leads,
+		'total_prospects': total_prospects,
+		'total_followups': total_followups,
+		'total_visits': total_visits,
+		'total_leases': total_leases,
+		'total_appointments': total_appointments,
+		'avg_engagement': avg_engagement,
+		'prior_total_leads': prior_total_leads,
+		'prior_total_prospects': prior_total_prospects,
+		'prior_total_followups': prior_total_followups,
+		'prior_total_visits': prior_total_visits,
+		'prior_total_leases': prior_total_leases,
+		'prior_total_appointments': prior_total_appointments,
+		'prior_avg_engagement': prior_avg_engagement,
+		'properties': properties,
+		'properties_json': json.dumps(properties),
+	}
+
+	return render(request, 'dashboard/monday_reports_knock.html', context)
+
+
+@login_required
+def monday_reports_knock_export(request):
+	"""Export Knock Monday Report as styled Excel file."""
+	import io
+	from django.http import HttpResponse
+	import openpyxl
+	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+	from openpyxl.utils import get_column_letter
+	from django.db import connection
+
+	with connection.cursor() as cursor:
+		cursor.execute('SELECT DISTINCT "EndDate" FROM analytics.fact_knock_activity_feed_stage_weekly ORDER BY "EndDate" DESC LIMIT 2')
+		week_rows = cursor.fetchall()
+		latest_end = week_rows[0][0]
+		prior_end = week_rows[1][0] if len(week_rows) > 1 else None
+		cursor.execute('SELECT DISTINCT "StartDate", "EndDate" FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s LIMIT 1', [latest_end])
+		row = cursor.fetchone()
+		week_start, week_end = row[0], row[1]
+
+		# Prior week activity for WoW
+		prior_activity = {}
+		if prior_end:
+			cursor.execute(
+				'SELECT "Property", "Prospects", "Followups", "Visits", "ApptsSched", "Leases" '
+				'FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
+				[prior_end, '-'])
+			prior_activity = {r[0]: {'Prospects': r[1], 'Followups': r[2], 'Visits': r[3], 'ApptsSched': r[4], 'Leases': r[5]} for r in cursor.fetchall()}
+		# Prior engagement
+		prior_engagement = {}
+		if prior_end:
+			cursor.execute('SELECT "Property", "Average Score" FROM analytics.fact_knock_engagement_feed WHERE "EndDate" = %s', [prior_end])
+			prior_engagement = {r[0]: r[1] for r in cursor.fetchall()}
+
+		cursor.execute(
+			'SELECT "Property", "Leads", "Prospects", "Followups", "Email", "Bulk_Email", "Call", "Text", '
+			'"Visits", "WalkIn", "ApptsSched", "Appts", "Leases", '
+			'"Followups/Prospect", "Email/Prospect", "BulkEmail/Prospect", "Call/Prospect", "Text/Prospect" '
+			'FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
+			[latest_end, '-'])
+		act_cols = [c[0] for c in cursor.description]
+		activity = {r[0]: dict(zip(act_cols, r)) for r in cursor.fetchall()}
+
+		cursor.execute('SELECT "Property", "Average Score" FROM analytics.fact_knock_engagement_feed WHERE "EndDate" = %s', [latest_end])
+		engagement = {r[0]: r[1] for r in cursor.fetchall()}
+
+		cursor.execute(
+			'SELECT DISTINCT community_name, regional_area_manager, regional_director, senior_regional, business_manager '
+			'FROM web_ai.olympus_lease_kpis_trend_monthly '
+			'WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)')
+		regional_map = {}
+		for r in cursor.fetchall():
+			mgr = r[1] or r[2] or r[3] or r[4] or ''
+			if r[0] and mgr: regional_map[r[0]] = mgr
+		cursor.execute('SELECT community_name, regional_area_manager, regional_vp_sr_vp, business_manager FROM web_ai.vw_property_source_of_truth WHERE is_current_flag = %s', ['Y'])
+		for r in cursor.fetchall():
+			if r[0] not in regional_map:
+				mgr = r[1] or r[2] or r[3] or ''
+				if mgr: regional_map[r[0]] = mgr
+
+		cursor.execute('SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth WHERE is_current_flag = %s AND property_code IS NOT NULL ORDER BY community_name, property_code', ['Y'])
+		pms_map = {}
+		for r in cursor.fetchall():
+			if r[0] not in pms_map: pms_map[r[0]] = r[1]
+		for kn, sot in {'Alleia Luxury Apartments': 'Alleia Luxury', 'Fusion Apartments': 'Fusion'}.items():
+			if sot in pms_map and kn not in pms_map: pms_map[kn] = pms_map[sot]
+			if sot in regional_map and kn not in regional_map: regional_map[kn] = regional_map[sot]
+		for kn, sot in {'Cedar Park & Canyon Falls Townhomes': 'Cedar Park', 'Olympus Encantada': 'Olympus Encantada - San Pedro', 'Olympus Alameda': 'Olympus Alameda - Phase l'}.items():
+			if sot in regional_map and kn not in regional_map: regional_map[kn] = regional_map[sot]
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = 'Knock'
+
+	# Styles
+	blue_fill = PatternFill('solid', fgColor='BFD7FF')
+	green_fill = PatternFill('solid', fgColor='C6F6D5')
+	yellow_fill = PatternFill('solid', fgColor='FEFCBF')
+	red_fill = PatternFill('solid', fgColor='FC8181')
+	call_green = PatternFill('solid', fgColor='68D391')
+	orange_fill = PatternFill('solid', fgColor='FBD38D')
+	eng_g = PatternFill('solid', fgColor='C6F6D5')
+	eng_y = PatternFill('solid', fgColor='FEFCBF')
+	eng_o = PatternFill('solid', fgColor='FEEBC8')
+	eng_r = PatternFill('solid', fgColor='FED7D7')
+	hdr_dk = PatternFill('solid', fgColor='4A5568')
+	hdr_bl = PatternFill('solid', fgColor='B3D4FC')
+	hdr_rd = PatternFill('solid', fgColor='FC8181')
+	hdr_gn = PatternFill('solid', fgColor='C6F6D5')
+	hdr_yl = PatternFill('solid', fgColor='FEFCBF')
+	hdr_ob = PatternFill('solid', fgColor='FEEBC8')
+	wf = Font(bold=True, color='FFFFFF', size=9)
+	df = Font(bold=True, color='1A202C', size=9)
+	ha = Alignment(horizontal='center', vertical='center', wrap_text=True)
+	tb = Border(left=Side('thin', 'CBD5E0'), right=Side('thin', 'CBD5E0'), top=Side('thin', 'CBD5E0'), bottom=Side('thin', 'CBD5E0'))
+	ml = Border(left=Side('medium', '1A202C'), right=Side('thin', 'CBD5E0'), top=Side('thin', 'CBD5E0'), bottom=Side('thin', 'CBD5E0'))
+	mr = Border(left=Side('thin', 'CBD5E0'), right=Side('medium', '1A202C'), top=Side('thin', 'CBD5E0'), bottom=Side('thin', 'CBD5E0'))
+	mb = Border(left=Side('medium', '1A202C'), right=Side('medium', '1A202C'), top=Side('thin', 'CBD5E0'), bottom=Side('thin', 'CBD5E0'))
+
+	# Compute KPI totals
+	_t_prospects = sum(int(a.get('Prospects') or 0) for a in activity.values())
+	_t_followups = sum(int(a.get('Followups') or 0) for a in activity.values())
+	_t_visits = sum(int(a.get('Visits') or 0) for a in activity.values())
+	_t_appts = sum(int(a.get('ApptsSched') or 0) for a in activity.values())
+	_t_leases = sum(int(a.get('Leases') or 0) for a in activity.values())
+	_eng_vals = [v for v in engagement.values() if v and v > 0]
+	_avg_eng = round(sum(_eng_vals) / len(_eng_vals), 1) if _eng_vals else 0
+
+	# Prior KPI totals
+	_pt_prospects = sum(int(a.get('Prospects') or 0) for a in prior_activity.values())
+	_pt_followups = sum(int(a.get('Followups') or 0) for a in prior_activity.values())
+	_pt_visits = sum(int(a.get('Visits') or 0) for a in prior_activity.values())
+	_pt_appts = sum(int(a.get('ApptsSched') or 0) for a in prior_activity.values())
+	_pt_leases = sum(int(a.get('Leases') or 0) for a in prior_activity.values())
+	_peng_vals = [v for v in prior_engagement.values() if v and v > 0]
+	_pavg_eng = round(sum(_peng_vals) / len(_peng_vals), 1) if _peng_vals else 0
+
+	# Row 1: Title
+	ws.merge_cells('A1:T1')
+	ws['A1'] = f'Knock Monday Report {week_start.strftime("%m/%d/%Y")} \u2013 {week_end.strftime("%m/%d/%Y")}'
+	ws['A1'].font = Font(bold=True, size=14, color='1A202C')
+
+	# Row 2: KPI labels
+	# Row 3: KPI values
+	# Row 4: Prior values
+	kpi_lbl_font = Font(bold=True, size=8, color='6D6A63')
+	kpi_val_font = Font(bold=True, size=14, color='1A202C')
+	kpi_prior_up = Font(bold=True, size=9, color='22915A')
+	kpi_prior_dn = Font(bold=True, size=9, color='D44040')
+	kpi_prior_flat = Font(bold=True, size=9, color='94A3B8')
+	kpis = [
+		('A', 'PROSPECTS', _t_prospects, _pt_prospects),
+		('D', 'FOLLOW-UPS', _t_followups, _pt_followups),
+		('G', 'VISITS', _t_visits, _pt_visits),
+		('J', 'APPOINTMENTS', _t_appts, _pt_appts),
+		('M', 'GROSS LEASES', _t_leases, _pt_leases),
+		('P', 'AVG ENGAGEMENT', f'{_avg_eng}%', _pavg_eng),
+	]
+	for col_letter, label, value, prior in kpis:
+		ws[f'{col_letter}2'].value = label
+		ws[f'{col_letter}2'].font = kpi_lbl_font
+		ws[f'{col_letter}3'].value = value
+		ws[f'{col_letter}3'].font = kpi_val_font
+		# Prior row
+		if isinstance(value, str):
+			arrow = '\u25B2' if _avg_eng > _pavg_eng else '\u25BC' if _avg_eng < _pavg_eng else '\u2014'
+			ws[f'{col_letter}4'].value = f'{arrow} {prior}% prior'
+			ws[f'{col_letter}4'].font = kpi_prior_up if _avg_eng > _pavg_eng else kpi_prior_dn if _avg_eng < _pavg_eng else kpi_prior_flat
+		else:
+			cur_v = value if isinstance(value, (int, float)) else 0
+			arrow = '\u25B2' if cur_v > prior else '\u25BC' if cur_v < prior else '\u2014'
+			ws[f'{col_letter}4'].value = f'{arrow} {prior:,} prior'
+			ws[f'{col_letter}4'].font = kpi_prior_up if cur_v > prior else kpi_prior_dn if cur_v < prior else kpi_prior_flat
+
+	HR = 6  # header row
+	DR = 7  # first data row
+
+	# Headers
+	hdrs = ['Property', 'Regional', 'Prop ID', 'Engagement', 'Prospect',
+		'Follow-ups', 'Email', 'Bulk Email', 'Call', 'Text',
+		'Visits', 'Walk-In', 'Appts', 'Shows',
+		'Gross Leases', 'FU/Prosp', 'Email/Prosp', 'BulkEm/Prosp', 'Call/Prosp', 'Text/Prosp']
+	hfills = [hdr_dk]*5 + [hdr_bl, hdr_bl, hdr_rd, hdr_bl, hdr_bl] + [hdr_gn]*4 + [hdr_dk] + [hdr_yl, hdr_yl, hdr_ob, hdr_yl, hdr_yl]
+	hfonts = [wf]*5 + [df]*5 + [df]*4 + [wf] + [df]*5
+	for ci, h in enumerate(hdrs, 1):
+		c = ws.cell(row=HR, column=ci, value=h)
+		c.font = hfonts[ci-1]; c.fill = hfills[ci-1]; c.alignment = ha; c.border = tb
+	# Thick borders on headers
+	for ci in [3]: ws.cell(HR, ci).border = mr
+	for ci in [4]: ws.cell(HR, ci).border = mb
+	for ci in [5]: ws.cell(HR, ci).border = mr
+	for ci in [6]: ws.cell(HR, ci).border = ml
+	for ci in [10]: ws.cell(HR, ci).border = mr
+	for ci in [11]: ws.cell(HR, ci).border = ml
+	for ci in [14]: ws.cell(HR, ci).border = mr
+	for ci in [15]: ws.cell(HR, ci).border = mb
+	for ci in [16]: ws.cell(HR, ci).border = ml
+	for ci in [20]: ws.cell(HR, ci).border = mr
+
+	widths = [28, 20, 8, 12, 9, 11, 8, 10, 7, 7, 7, 8, 7, 7, 11, 9, 11, 12, 9, 10]
+	for ci, w in enumerate(widths, 1):
+		ws.column_dimensions[get_column_letter(ci)].width = w
+
+	def _fr(v):
+		if v is None or v == 0: return 0.0
+		try:
+			f = float(v)
+			return round(f / 100, 1) if f > 5 else round(f, 1)
+		except (ValueError, TypeError): return 0.0
+
+	nf = Font(size=10, color='1A202C')
+	bf = Font(size=10, color='1A202C', bold=True)
+	props = sorted(activity.items(), key=lambda x: engagement.get(x[0], 0), reverse=True)
+
+	for ri, (pn, act) in enumerate(props, DR):
+		eng = engagement.get(pn, 0)
+		vals = [pn, regional_map.get(pn, ''), pms_map.get(pn, ''),
+			round(float(eng), 1) / 100 if eng else None,
+			int(act.get('Prospects') or 0), int(act.get('Followups') or 0), int(act.get('Email') or 0),
+			int(act.get('Bulk_Email') or 0), int(act.get('Call') or 0), int(act.get('Text') or 0),
+			int(act.get('Visits') or 0), int(act.get('WalkIn') or 0),
+			int(act.get('ApptsSched') or 0), int(act.get('Appts') or 0), int(act.get('Leases') or 0),
+			_fr(act.get('Followups/Prospect')), _fr(act.get('Email/Prospect')),
+			_fr(act.get('BulkEmail/Prospect')), _fr(act.get('Call/Prospect')), _fr(act.get('Text/Prospect'))]
+
+		for ci, v in enumerate(vals, 1):
+			c = ws.cell(row=ri, column=ci, value=v if v != '' else None)
+			c.font = nf; c.border = tb
+			if ci >= 4: c.alignment = Alignment(horizontal='right')
+			if ci == 4 and v is not None:
+				c.number_format = '0.0%'
+				pct = v * 100
+				if pct >= 97: c.fill = eng_g
+				elif pct >= 93: c.fill = eng_y
+				elif pct >= 88: c.fill = eng_o
+				else: c.fill = eng_r
+				c.font = Font(size=10, color='1A202C', bold=True)
+			if 6 <= ci <= 10: c.fill = blue_fill
+			if ci == 8 and v and v > 0: c.fill = red_fill
+			if ci == 9 and v and v > 0: c.fill = call_green
+			if 11 <= ci <= 14: c.fill = green_fill
+			if ci == 15: c.font = bf
+			if 16 <= ci <= 20: c.fill = yellow_fill
+			if ci == 18 and v and v > 0: c.fill = orange_fill
+			# Group borders
+			if ci == 3: c.border = mr
+			elif ci == 4: c.border = mb
+			elif ci == 5: c.border = mr
+			elif ci == 6: c.border = ml
+			elif ci == 10: c.border = mr
+			elif ci == 11: c.border = ml
+			elif ci == 14: c.border = mr
+			elif ci == 15: c.border = mb
+			elif ci == 16: c.border = ml
+			elif ci == 20: c.border = mr
+
+	ws.auto_filter.ref = f'A{HR}:T{HR + len(props)}'
+	ws.freeze_panes = f'A{DR}'
+
+	# Add 3-traffic-light icon set conditional formatting on engagement column
+	from openpyxl.formatting.rule import IconSet, FormatObject, IconSetRule
+	eng_range = f'D{DR}:D{DR + len(props) - 1}'
+	icon_rule = IconSetRule(
+		'3TrafficLights1', 'num', [0, 0.88, 0.95],
+		showValue=True, reverse=False,
+	)
+	ws.conditional_formatting.add(eng_range, icon_rule)
+
+	buf = io.BytesIO()
+	wb.save(buf); buf.seek(0)
+	fn = f'Knock_Monday_Report_{week_start.strftime("%m.%d.%Y")}_{week_end.strftime("%m.%d.%Y")}.xlsx'
+	resp = HttpResponse(buf.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+	resp['Content-Disposition'] = f'attachment; filename="{fn}"'
+	return resp

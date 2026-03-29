@@ -1853,5 +1853,47 @@ class OllyAccessTier(models.Model):
 
     def __str__(self):
         if self.user:
-            return f"{self.user.get_full_name() or self.user.username} → {self.tier}"
-        return f"[{self.job_title_pattern or self.property_name_pattern}] → {self.tier}"
+            return f"{self.user.get_full_name() or self.user.username} -> {self.tier}"
+        return f"[{self.job_title_pattern or self.property_name_pattern}] -> {self.tier}"
+
+
+class EliseAIMetrics(models.Model):
+    """EliseAI leasing metrics by property — imported from CSV export.
+    Used to supplement Knock data for LivCor/Yardi properties in the Monday report.
+    """
+    property_name = models.CharField(max_length=255)
+    report_start = models.DateField(null=True, blank=True)
+    report_end = models.DateField(null=True, blank=True)
+    interests = models.IntegerField(default=0)
+    engaged_leads = models.IntegerField(default=0)
+    leads = models.IntegerField(default=0)
+    tours_booked = models.IntegerField(default=0)
+    tours_attended = models.IntegerField(default=0)
+    applications = models.IntegerField(default=0)
+    leases_signed = models.IntegerField(default=0)
+    follow_ups = models.IntegerField(default=0)
+    lead_messages = models.IntegerField(default=0)
+    lead_messages_email_sms = models.IntegerField(default=0)
+    ai_messages = models.IntegerField(default=0)
+    ai_tours_booked = models.IntegerField(default=0)
+    ai_tours_attended = models.IntegerField(default=0)
+    ai_leases_signed = models.IntegerField(default=0)
+    cross_sell_leads = models.IntegerField(default=0)
+    re_engaged_leads = models.IntegerField(default=0)
+    hours_saved = models.FloatField(default=0)
+    lead_engaged_rate = models.CharField(max_length=20, blank=True, default='')
+    lead_booked_tour_rate = models.CharField(max_length=20, blank=True, default='')
+    lead_attended_tour_rate = models.CharField(max_length=20, blank=True, default='')
+    lead_signed_rate = models.CharField(max_length=20, blank=True, default='')
+    imported_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'elise_ai_metrics'
+        ordering = ['property_name']
+        indexes = [
+            models.Index(fields=['property_name']),
+            models.Index(fields=['report_end']),
+        ]
+
+    def __str__(self):
+        return f"{self.property_name} ({self.report_end})"
