@@ -94,6 +94,7 @@ urlpatterns = [
     path('verification/renewal-tracking/', views.data_verification_renewal_tracking_api, name='data_verification_renewal_tracking'),
     path('monday-reports/', views.monday_reports_knock, name='monday_reports_knock'),
     path('monday-reports/knock-export/', views.monday_reports_knock_export, name='monday_reports_knock_export'),
+    path('monday-reports/weekly/', views.monday_reports_weekly, name='monday_reports_weekly'),
     path('critical-incidents/', views.critical_incidents, name='critical_incidents'),
     path('critical-incidents/email-report/', views.critical_incident_email_report, name='critical_incident_email_report'),
     path('critical-incidents/toggle-critical/', views.toggle_incident_critical, name='toggle_incident_critical'),

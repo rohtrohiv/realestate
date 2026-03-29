@@ -36272,6 +36272,68 @@ def monday_reports_knock(request):
 			if sot in regional_map and kn not in regional_map:
 				regional_map[kn] = regional_map[sot]
 
+		# Dynamic regional mapping from employee DB
+		# Strategy: find the most common supervisor at each property — that's the BM
+		# The BM's supervisor is the Regional
+		try:
+			from dashboard.models import OllyEmployee
+			from django.db.models import Count
+			# Get most common supervisor per property (= BM or site lead)
+			_prop_supervisors = (
+				OllyEmployee.objects.filter(employment_status='Active')
+				.exclude(property_name='').exclude(property_name__icontains='Corp')
+				.values('property_name', 'supervisor_name')
+				.annotate(cnt=Count('id'))
+				.order_by('property_name', '-cnt')
+			)
+			_prop_bm = {}  # property -> most common supervisor (= BM)
+			for _ps in _prop_supervisors:
+				_pn = (_ps['property_name'] or '').strip()
+				if _pn and _pn not in _prop_bm:
+					_prop_bm[_pn] = (_ps['supervisor_name'] or '').strip()
+			# Now find each BM's supervisor (= Regional)
+			for _pn, _bm_name in _prop_bm.items():
+				if _pn in regional_map:
+					continue
+				if not _bm_name:
+					continue
+				# Find the BM in the employee DB to get their supervisor
+				_bm_parts = _bm_name.split()
+				_bm_first = _bm_parts[0] if _bm_parts else ''
+				_bm_last = _bm_parts[-1] if _bm_parts else ''
+				_bm_emp = OllyEmployee.objects.filter(
+					employment_status='Active',
+					first_name__icontains=_bm_first,
+					last_name__icontains=_bm_last,
+				).first()
+				if _bm_emp and _bm_emp.supervisor_name:
+					_sup = _bm_emp.supervisor_name.strip()
+					_parts = _sup.split()
+					_sup_clean = (_parts[0] + ' ' + _parts[2]) if len(_parts) == 3 and len(_parts[1]) <= 2 else _sup
+					regional_map[_pn] = _sup_clean
+		except Exception as _rm_exc:
+			print(f'[REPORT] Dynamic regional mapping error: {_rm_exc}')
+
+		# EliseAI combined/alias property names
+		_elise_name_alias = {
+			'Mirador and Stovall at River City': 'Mirador',
+		}
+		for _alias, _real in _elise_name_alias.items():
+			if _alias not in regional_map and _real in regional_map:
+				regional_map[_alias] = regional_map[_real]
+			if _alias not in pms_map and _real in pms_map:
+				pms_map[_alias] = pms_map[_real]
+
+		# New properties from Home Office spreadsheet (not yet in SOT or employee DB)
+		_new_prop_regionals = {
+			'Stonepointe University Place': 'Lindsay Jacobs',
+			'The Overlook at Quarry Hill': 'Kathy Ball',
+			'The Rowan at Southwest Austin': 'Kathy Ball',
+		}
+		for _np, _nr in _new_prop_regionals.items():
+			if _np not in regional_map:
+				regional_map[_np] = _nr
+
 		# ---- Engagement (latest week) ----
 		cursor.execute(
 			'SELECT "Property", "Recent Score", "Average Score", '
@@ -36454,9 +36516,16 @@ def monday_reports_knock(request):
 			'wow_engagement': round(float(recent_score or 0) - float(p_eng or 0), 1),
 		})
 
-	# ── EliseAI data for LivCor properties ──
-	# Load from the latest agent_reporting CSV that matches the same week
+	# ── EliseAI data for LivCor properties (CSV fallback — skipped if DB has data) ──
+	# DB fallback below is the primary source now
 	import csv, glob, os as _os
+	_skip_csv_elise = False
+	try:
+		from dashboard.models import EliseAIMetrics as _EAM_check
+		if _EAM_check.objects.exists():
+			_skip_csv_elise = True  # Use DB instead
+	except Exception:
+		pass
 	_elise_dir = r'C:\Users\Administrator\Downloads\EliseAI'
 	_elise_pattern = _os.path.join(_elise_dir, 'agent_reporting_user_*_%s_%s_*.csv' % (
 		week_start.strftime('%Y-%m-%d'), week_end.strftime('%Y-%m-%d')))
@@ -36479,7 +36548,7 @@ def monday_reports_knock(request):
 		_elise_file = _elise_files[0]  # fallback
 
 	_knock_props = {p['property'] for p in properties}
-	if _elise_file:
+	if _elise_file and not _skip_csv_elise:
 		try:
 			with open(_elise_file, 'r', encoding='utf-8-sig') as _ef:
 				_ereader = csv.DictReader(_ef)
@@ -36594,7 +36663,10 @@ def monday_reports_knock(request):
 				_followups = _em.follow_ups
 				_emails = _em.lead_messages_email_sms
 				# Calculate engagement score: engaged leads / total interests
-				_eng_score = round(_em.engaged_leads / _em.interests * 100, 1) if _em.interests else None
+				try:
+					_eng_score = round(float(_em.lead_engaged_rate.replace('%', '')), 1) if _em.lead_engaged_rate else None
+				except (ValueError, TypeError):
+					_eng_score = None
 				total_leads += _em.leads
 				total_prospects += _prospects
 				total_followups += _followups
@@ -36680,6 +36752,12 @@ def monday_reports_knock(request):
 
 
 @login_required
+def monday_reports_weekly(request):
+	"""Weekly Report (Sat–Fri) — combined Knock + EliseAI leasing activity."""
+	return render(request, 'dashboard/monday_reports_weekly.html', {})
+
+
+@login_required
 def monday_reports_knock_export(request):
 	"""Export Knock Monday Report as styled Excel file."""
 	import io
@@ -36747,6 +36825,42 @@ def monday_reports_knock_export(request):
 			if sot in regional_map and kn not in regional_map: regional_map[kn] = regional_map[sot]
 		for kn, sot in {'Cedar Park & Canyon Falls Townhomes': 'Cedar Park', 'Olympus Encantada': 'Olympus Encantada - San Pedro', 'Olympus Alameda': 'Olympus Alameda - Phase l'}.items():
 			if sot in regional_map and kn not in regional_map: regional_map[kn] = regional_map[sot]
+
+		# Dynamic regional mapping from employee DB
+		try:
+			from dashboard.models import OllyEmployee
+			from django.db.models import Count
+			_prop_supervisors = (
+				OllyEmployee.objects.filter(employment_status='Active')
+				.exclude(property_name='').exclude(property_name__icontains='Corp')
+				.values('property_name', 'supervisor_name')
+				.annotate(cnt=Count('id'))
+				.order_by('property_name', '-cnt')
+			)
+			_prop_bm = {}
+			for _ps in _prop_supervisors:
+				_pn = (_ps['property_name'] or '').strip()
+				if _pn and _pn not in _prop_bm:
+					_prop_bm[_pn] = (_ps['supervisor_name'] or '').strip()
+			for _pn, _bm_name in _prop_bm.items():
+				if _pn in regional_map or not _bm_name:
+					continue
+				_bm_parts = _bm_name.split()
+				_bm_emp = OllyEmployee.objects.filter(
+					employment_status='Active',
+					first_name__icontains=_bm_parts[0] if _bm_parts else '',
+					last_name__icontains=_bm_parts[-1] if _bm_parts else '',
+				).first()
+				if _bm_emp and _bm_emp.supervisor_name:
+					_parts = _bm_emp.supervisor_name.strip().split()
+					regional_map[_pn] = (_parts[0] + ' ' + _parts[2]) if len(_parts) == 3 and len(_parts[1]) <= 2 else _bm_emp.supervisor_name.strip()
+		except Exception:
+			pass
+		# Alias and new property regionals
+		if 'Mirador' in regional_map and 'Mirador and Stovall at River City' not in regional_map:
+			regional_map['Mirador and Stovall at River City'] = regional_map['Mirador']
+		for _np, _nr in {'Stonepointe University Place': 'Lindsay Jacobs', 'The Overlook at Quarry Hill': 'Kathy Ball', 'The Rowan at Southwest Austin': 'Kathy Ball'}.items():
+			if _np not in regional_map: regional_map[_np] = _nr
 
 	wb = openpyxl.Workbook()
 	ws = wb.active
@@ -36870,6 +36984,36 @@ def monday_reports_knock_export(request):
 
 	nf = Font(size=10, color='1A202C')
 	bf = Font(size=10, color='1A202C', bold=True)
+	# Add EliseAI properties to the export
+	try:
+		from dashboard.models import EliseAIMetrics
+		_elise_dates = list(EliseAIMetrics.objects.values_list('report_end', flat=True).distinct().order_by('-report_end')[:1])
+		if _elise_dates:
+			for _em in EliseAIMetrics.objects.filter(report_end=_elise_dates[0]):
+				if _em.property_name in activity:
+					continue
+				_prospects = _em.engaged_leads or _em.leads or 0
+				if _prospects == 0 and _em.tours_booked == 0 and _em.leases_signed == 0:
+					continue
+				try:
+					_eng_score = round(float(_em.lead_engaged_rate.replace('%', '')), 1) if _em.lead_engaged_rate else 0
+				except (ValueError, TypeError):
+					_eng_score = 0
+				engagement[_em.property_name] = _eng_score
+				activity[_em.property_name] = {
+					'Prospects': _prospects, 'Followups': _em.follow_ups,
+					'Email': _em.lead_messages_email_sms, 'Bulk_Email': 0,
+					'Call': 0, 'Text': 0,
+					'Visits': _em.tours_attended, 'WalkIn': 0,
+					'ApptsSched': _em.tours_booked, 'Appts': _em.tours_attended,
+					'Leases': _em.leases_signed,
+					'Followups/Prospect': round(_em.follow_ups / _prospects, 1) if _prospects else 0,
+					'Email/Prospect': round(_em.lead_messages_email_sms / _prospects, 1) if _prospects else 0,
+					'BulkEmail/Prospect': 0, 'Call/Prospect': 0, 'Text/Prospect': 0,
+				}
+	except Exception as _ex_elise:
+		print(f'[EXPORT] EliseAI merge failed: {_ex_elise}')
+
 	props = sorted(activity.items(), key=lambda x: engagement.get(x[0], 0), reverse=True)
 
 	for ri, (pn, act) in enumerate(props, DR):

@@ -1073,6 +1073,7 @@ function ollyVoiceToggle() {
 
 function _beginConversation() {
   if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
+  sessionStorage.setItem('olly_voice_enabled', '1');
   _ollyConversationActive = true;
   var btn = document.getElementById('aiToggle');
   btn.classList.add('voice-active');
@@ -1456,14 +1457,15 @@ _endConversation = function() {
   }, 60000);
 };
 
-// Request mic permission on page load, then start wake word AFTER greeting finishes
+// Only request mic if user accepted the Olly intro dialog this session
+// The intro dialog sets 'olly_voice_enabled' in sessionStorage when user clicks "Yes"
 (function() {
   if (!_sttSupported) return;
+  if (!sessionStorage.getItem('olly_voice_enabled')) return;
   navigator.mediaDevices.getUserMedia({ audio: true })
     .then(function(stream) {
       stream.getTracks().forEach(function(t) { t.stop(); });
-      console.log('Olly: mic permission granted');
-      // Wait long enough for greeting to finish speaking (10s)
+      console.log('Olly: mic ready (voice enabled this session)');
       setTimeout(function() {
         if (!_ollyConversationActive && !_isListening && !_ollyAudio) {
           _startWakeWordListener();

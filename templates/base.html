@@ -197,6 +197,15 @@
   }
   .nav-dropdown-content-inner a:last-child { border-bottom: none; }
   .nav-dropdown-content-inner a:hover { background: rgba(89,230,246,0.12); }
+  /* Sub-menu (nested dropdown) */
+  .nav-sub-menu { position: relative; }
+  .nav-sub-trigger { display:block;padding:10px 18px;color:var(--nav-text);font-size:13px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);transition:background .15s; }
+  .nav-sub-trigger:hover { background: rgba(89,230,246,0.12); }
+  .nav-sub-content { display:none;position:absolute;left:100%;top:0;min-width:200px;background:var(--nav-bg);border-radius:0 10px 10px 0;box-shadow:4px 4px 16px rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);z-index:1001; }
+  .nav-sub-menu:hover .nav-sub-content { display:block; }
+  .nav-sub-content a { display:block;padding:10px 18px;color:var(--nav-text);font-size:13px;text-decoration:none;border-bottom:1px solid rgba(255,255,255,.06);transition:background .15s; }
+  .nav-sub-content a:last-child { border-bottom:none; }
+  .nav-sub-content a:hover { background:rgba(89,230,246,0.12); }
   .nav-dropdown-content-inner a.nav-child-active {
     background: rgba(89,230,246,0.18);
     border-left: 3px solid #59E6F6;
@@ -537,7 +546,13 @@
                   <div class="nav-dropdown-content-inner">
                     <a href="/processes/">Processes</a>
                     <a href="/critical-incidents/">Critical Incidents</a>
-                    <a href="/monday-reports/">Monday Reports</a>
+                    <div class="nav-sub-menu">
+                      <span class="nav-sub-trigger">Monday Reports <span style="float:right;opacity:.5;">&#9656;</span></span>
+                      <div class="nav-sub-content">
+                        <a href="/monday-reports/">Knock Report</a>
+                        <a href="/monday-reports/weekly/">Weekly Report (Sat–Fri)</a>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -981,6 +996,7 @@
             setTimeout(function() { modal.remove(); }, 300);
             localStorage.setItem(SETUP_KEY, 'true');
             sessionStorage.setItem('olly_greeted_' + new Date().toDateString(), '1');
+            sessionStorage.setItem('olly_voice_enabled', '1');
             // Fetch greeting and speak
             fetch('/ai-greeting/')
               .then(function(r) { return r.json(); })
