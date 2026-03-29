@@ -813,7 +813,10 @@
   // ── Olly intro dialog with self-diagnosis (voice tier only) ──
   (function() {
     var SETUP_KEY = 'olly_setup_passed';
-    // Only show setup if it hasn't passed before on this browser/device
+    var ASKED_KEY = 'olly_asked_this_session';
+    // User said "Not now" this session? Don't ask again
+    if (sessionStorage.getItem(ASKED_KEY)) return;
+    // Already passed setup? Skip to greeting
     if (localStorage.getItem(SETUP_KEY) === 'true') {
       // Setup already passed — just do the daily greeting
       var GREET_KEY = 'olly_greeted_' + new Date().toDateString();
@@ -884,7 +887,8 @@
     document.getElementById('ollySkip').onclick = function() {
       modal.style.opacity = '0';
       setTimeout(function() { modal.remove(); }, 300);
-      // Only skip for this session — setup will show again next time
+      // Skip for this entire session — won't ask again until browser closes
+      sessionStorage.setItem(ASKED_KEY, '1');
       sessionStorage.setItem('olly_greeted_' + new Date().toDateString(), '1');
     };
 
