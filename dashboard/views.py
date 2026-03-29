@@ -16841,6 +16841,21 @@ def property_snapshots_api(request):
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
 
+	# ── State filter: restrict to properties in selected state ──
+	_state_filter = request.GET.get('state', '').strip().upper()
+	_state_prop_nums = None
+	if _state_filter:
+		try:
+			with connection.cursor() as _sc:
+				_sc.execute(
+					"SELECT property_code FROM web_ai.vw_property_source_of_truth "
+					"WHERE UPPER(state) = %s AND property_code IS NOT NULL",
+					[_state_filter]
+				)
+				_state_prop_nums = [int(r[0]) for r in _sc.fetchall()]
+		except Exception:
+			_state_prop_nums = None
+
 	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
 	try:
 		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
@@ -16848,6 +16863,8 @@ def property_snapshots_api(request):
 			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
 		elif allowed_property_names is not None:
 			kpi_qs = kpi_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else kpi_qs.none()
+		if _state_prop_nums is not None:
+			kpi_qs = kpi_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else kpi_qs.none()
 		if inv_list:
 			kpi_qs = kpi_qs.filter(investor__in=inv_list)
 		if mgr_list:
@@ -17004,40 +17021,55 @@ def property_snapshots_api(request):
 	except Exception:
 		pass
 
-	# ── Override avg_turn_time with AVG(turn_time_measure_second) from drill-through ──
+	# ── Override avg_turn_time with AVG from drill-through, filtered to the selected month ──
 	try:
-		_att_where = ['turn_time_measure_second IS NOT NULL']
-		_att_params = []
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_att_where.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_att_params.extend(allowed_property_names)
-			else:
-				_att_where.append('1=0')
-		_att_where.append("LOWER(COALESCE(equity_partner, '')) NOT LIKE %s")
-		_att_params.append('%livcor%')
-		if inv_list:
-			_att_where.append('equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')')
-			_att_params.extend(inv_list)
-		if comm_list:
-			_att_where.append('community_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
-			_att_params.extend(comm_list)
-		_att_w = ' WHERE ' + ' AND '.join(_att_where)
-		with connection.cursor() as _cur:
-			_cur.execute(
-				'SELECT community_name, AVG(turn_time_measure_second) '
-				'FROM web_ai.avg_turn_time_drill_through'
-				+ _att_w +
-				' GROUP BY community_name ORDER BY community_name',
-				_att_params,
-			)
-			_att_rows = []
-			for _pn, _avg in _cur.fetchall():
-				_pn = (_pn or '').strip()
-				if _pn and _avg is not None:
-					_att_rows.append({'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_avg), 1)})
-		if _att_rows:
-			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
+		_att_month_start = latest.replace(day=1) if latest else None
+		if _att_month_start:
+			_att_ts_start = datetime(_att_month_start.year, _att_month_start.month, _att_month_start.day, 0, 0, 0)
+			_att_ts_end = datetime(latest.year, latest.month, latest.day, 23, 59, 59)
+			_att_where = ['turn_time_measure_second IS NOT NULL',
+						  '"Make Ready Date" >= %s', '"Make Ready Date" <= %s']
+			_att_params = [_att_ts_start, _att_ts_end]
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_att_where.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+					_att_params.extend(allowed_property_names)
+				else:
+					_att_where.append('1=0')
+			_att_where.append("LOWER(COALESCE(equity_partner, '')) NOT LIKE %s")
+			_att_params.append('%livcor%')
+			if inv_list:
+				_att_where.append('equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')')
+				_att_params.extend(inv_list)
+			if comm_list:
+				_att_where.append('community_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
+				_att_params.extend(comm_list)
+			_att_w = ' WHERE ' + ' AND '.join(_att_where)
+			with connection.cursor() as _cur:
+				# Subquery groups by unit first to avoid duplicate cost-line-item rows
+				_cur.execute(
+					'SELECT community_name, AVG(turn_days), MAX(prop_code) FROM ('
+					'  SELECT community_name, unit,'
+					'    MAX(turn_time_measure_second::numeric) AS turn_days,'
+					'    SPLIT_PART(MAX(property_code_with_community_name), \'-\', 1) AS prop_code'
+					'  FROM web_ai.avg_turn_time_drill_through'
+					+ _att_w +
+					'  GROUP BY community_name, unit'
+					') u GROUP BY community_name ORDER BY community_name',
+					_att_params,
+				)
+				_att_rows = []
+				for _pn, _avg, _att_code in _cur.fetchall():
+					_pn = (_pn or '').strip()
+					if not _pn or _avg is None:
+						continue
+					# Only include properties active in the portfolio for the selected period
+					if _pn not in _name_to_code:
+						continue
+					_code = _name_to_code[_pn]
+					_att_rows.append({'name': _pn, 'code': _code, 'value': round(float(_avg), 1)})
+			if _att_rows:
+				snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except Exception as _att_exc:
 		print(f'[SNAPSHOT] avg_turn_time drill-through fallback failed: {_att_exc}')
 
@@ -17074,13 +17106,17 @@ def property_snapshots_api(request):
 				_sr_rows = []
 				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
 					_pn = (_pn or '').strip()
-					if _pn and _opened:
-						_sr_rows.append({
-							'name': _pn, 'code': _name_to_code.get(_pn, ''),
-							'value': int(_opened),
-							'opened': int(_opened), 'closed': int(_closed or 0),
-							'avg_days': float(_avg) if _avg is not None else None,
-						})
+					if not _pn or not _opened:
+						continue
+					# Only include properties active in the portfolio for the selected period
+					if _pn not in _name_to_code:
+						continue
+					_sr_rows.append({
+						'name': _pn, 'code': _name_to_code[_pn],
+						'value': int(_opened),
+						'opened': int(_opened), 'closed': int(_closed or 0),
+						'avg_days': float(_avg) if _avg is not None else None,
+					})
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
@@ -17134,15 +17170,19 @@ def property_snapshots_api(request):
 			_del_rows = []
 			for _pn, _total, _units, _d030, _d3060, _d6090, _d90p in _cur.fetchall():
 				_pn = (_pn or '').strip()
-				if _pn and _total is not None and float(_total) > 0:
-					_del_rows.append({
-						'name': _pn, 'code': _name_to_code.get(_pn, ''), 'value': round(float(_total), 2),
-						'count': int(_units or 0),
-						'd0_30': round(float(_d030 or 0), 2),
-						'd31_60': round(float(_d3060 or 0), 2),
-						'd61_90': round(float(_d6090 or 0), 2),
-						'd90_plus': round(float(_d90p or 0), 2),
-					})
+				if not _pn or _total is None or float(_total) <= 0:
+					continue
+				# Only include properties active in the portfolio for the selected period
+				if _pn not in _name_to_code:
+					continue
+				_del_rows.append({
+					'name': _pn, 'code': _name_to_code[_pn], 'value': round(float(_total), 2),
+					'count': int(_units or 0),
+					'd0_30': round(float(_d030 or 0), 2),
+					'd31_60': round(float(_d3060 or 0), 2),
+					'd61_90': round(float(_d6090 or 0), 2),
+					'd90_plus': round(float(_d90p or 0), 2),
+				})
 			if _del_rows:
 				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:
@@ -17202,9 +17242,12 @@ def property_snapshots_api(request):
 					exp_rows = []
 					for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
 						if _pn and _tot and _tot > 0:
+							# Only include properties active in the portfolio (and state-filtered)
+							if _pn not in _name_to_code:
+								continue
 							exp_pct = round(_exp / _tot * 100, 2)
 							exp_rows.append({
-								'name': _pn, 'code': _pc or '', 'value': exp_pct,
+								'name': _pn, 'code': _name_to_code[_pn], 'value': exp_pct,
 								'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
 								'total': int(_tot),
 							})
@@ -17340,6 +17383,8 @@ def property_snapshots_api(request):
 			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
 		elif allowed_property_names is not None:
 			occ_qs = occ_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else occ_qs.none()
+		if _state_prop_nums is not None:
+			occ_qs = occ_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else occ_qs.none()
 		if inv_list:
 			occ_qs = occ_qs.filter(investor__in=inv_list)
 		if mgr_list:
@@ -17392,6 +17437,8 @@ def property_snapshots_api(request):
 			fin_qs = fin_qs.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
 		elif allowed_property_names is not None:
 			fin_qs = fin_qs.filter(community_name__in=allowed_property_names) if allowed_property_names else fin_qs.none()
+		if _state_prop_nums is not None:
+			fin_qs = fin_qs.filter(property_code__in=_state_prop_nums) if _state_prop_nums else fin_qs.none()
 		if inv_list:
 			fin_qs = fin_qs.filter(equity_partner__in=inv_list)
 		if mgr_list:
@@ -17722,6 +17769,13 @@ def property_snapshots_api(request):
 			ph = ','.join(['%s'] * len(comm_list))
 			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(comm_list)
+		# State filter: restrict trade out to state-filtered property codes
+		if _state_prop_nums is not None and _state_prop_nums:
+			ph = ','.join(['%s'] * len(_state_prop_nums))
+			_to_rls.append(f'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ({ph})')
+			_to_params.extend(_state_prop_nums)
+		elif _state_prop_nums is not None:
+			_to_rls.append('1=0')
 		_to_where = (' WHERE ' + ' AND '.join(_to_rls)) if _to_rls else ''
 		_to_sql = f"""
 			SELECT "Property_Name" AS property_name,
@@ -19214,7 +19268,9 @@ def exposure_pit_api(request):
 def turn_time_detail_api(request):
 	"""API: monthly turn time detail — turns completed in the selected month.
 
+	Turn = Move Out Date → Make Ready Date.  Days to Turn = Ready - MoveOut.
 	Groups by unit to avoid duplicate rows from cost line items.
+	Returns aging buckets, fastest/slowest, work-order count per unit.
 	"""
 	from django.http import JsonResponse
 	from django.db import connection
@@ -19240,9 +19296,9 @@ def turn_time_detail_api(request):
 				MAX("Floor Plan") AS floor_plan,
 				MAX("Previous Lease Move Out") AS move_out,
 				MAX("Make Ready Date") AS ready_date,
-				MAX(move_in_date) AS move_in,
 				MAX(turn_time_measure_second::numeric) AS turn_days,
-				MAX(number_of_make_ready_days::numeric) AS mr_days
+				COUNT(DISTINCT gl_code) FILTER (WHERE gl_code IS NOT NULL) AS wo_count,
+				STRING_AGG(DISTINCT cost_type, ', ') FILTER (WHERE cost_type IS NOT NULL) AS turn_type
 			FROM web_ai.avg_turn_time_drill_through
 			WHERE community_name = %s
 			  AND "Make Ready Date" >= %s AND "Make Ready Date" <= %s
@@ -19253,20 +19309,29 @@ def turn_time_detail_api(request):
 
 		turns = []
 		for r in cur.fetchall():
-			td = int(r[5]) if r[5] is not None else 0
+			td = int(r[4]) if r[4] is not None else 0
 			turns.append({
 				'unit': r[0] or '',
 				'floor_plan': r[1] or '',
 				'move_out': r[2].strftime('%m/%d/%Y') if r[2] else '',
 				'ready_date': r[3].strftime('%m/%d/%Y') if r[3] else '',
-				'move_in': r[4].strftime('%m/%d/%Y') if r[4] else '',
 				'turn_days': td,
+				'wo_count': r[5] or 0,
+				'turn_type': r[6] or '',
 			})
 
 	total = len(turns)
 	days_list = sorted(t['turn_days'] for t in turns)
 	avg_turn = round(sum(days_list) / total, 1) if total else 0
 	median_turn = days_list[len(days_list) // 2] if total else 0
+	fastest = min(days_list) if days_list else 0
+	slowest = max(days_list) if days_list else 0
+
+	# Aging buckets
+	b_0_3 = sum(1 for d in days_list if d <= 3)
+	b_4_7 = sum(1 for d in days_list if 4 <= d <= 7)
+	b_8_14 = sum(1 for d in days_list if 8 <= d <= 14)
+	b_15 = sum(1 for d in days_list if d >= 15)
 
 	return JsonResponse({
 		'turns': turns,
@@ -19276,7 +19341,123 @@ def turn_time_detail_api(request):
 		'count': total,
 		'avg_turn': avg_turn,
 		'median_turn': median_turn,
+		'fastest': fastest,
+		'slowest': slowest,
+		'buckets': {
+			'b_0_3': b_0_3,
+			'b_4_7': b_4_7,
+			'b_8_14': b_8_14,
+			'b_15': b_15,
+		},
 	})
+
+
+@login_required
+def kpi_trends_api(request):
+	"""API: 12-month trend data for all portfolio KPI cards."""
+	from django.http import JsonResponse
+	from .models import OlympusLeaseKpisTrendMonthly, OlympusLeaseTrendAnalysis
+	from django.db.models import Avg, Sum, Q
+	from django.db.models.functions import ExtractYear, ExtractMonth
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+	if allowed_property_numbers is not None:
+		qs = qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else qs.none()
+		snap_qs = snap_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else snap_qs.none()
+	elif allowed_property_names is not None:
+		qs = qs.filter(property_name__in=allowed_property_names) if allowed_property_names else qs.none()
+		snap_qs = snap_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else snap_qs.none()
+
+	# State filter
+	_st = request.GET.get('state', '').strip().upper()
+	if _st:
+		try:
+			with connection.cursor() as _sc:
+				_sc.execute("SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE UPPER(state)=%s AND property_code IS NOT NULL", [_st])
+				_sp = [int(r[0]) for r in _sc.fetchall()]
+			if _sp:
+				qs = qs.filter(property_number__in=_sp)
+				snap_qs = snap_qs.filter(property_number__in=_sp)
+			else:
+				qs = qs.none(); snap_qs = snap_qs.none()
+		except Exception:
+			pass
+
+	_as_of = request.GET.get('as_of', '').strip()
+	if _as_of:
+		try:
+			ref = datetime.strptime(_as_of, '%Y-%m-%d').date()
+		except (ValueError, TypeError):
+			ref = None
+	else:
+		ref = None
+	if ref is None:
+		ref = qs.filter(total_rental_income__isnull=False).aggregate(m=Max('enddateofmonth'))['m']
+	if not ref:
+		return JsonResponse({'labels': [], 'series': {}})
+
+	start = date(ref.year - 1, ref.month, 1) if ref.month <= 12 else date(ref.year, 1, 1)
+	rows = (
+		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref, total_rental_income__isnull=False)
+		.values('enddateofmonth')
+		.annotate(
+			avg_renewal=Avg('renewel_conversion', filter=Q(renewel_conversion__isnull=False)),
+			avg_exposure=Avg('exposure', filter=Q(exposure__isnull=False)),
+			avg_delinquency=Avg('delinquency', filter=Q(delinquency__gte=0, delinquency__lte=1)),
+			avg_service=Avg('service_request', filter=Q(service_request__isnull=False)),
+			avg_turn=Avg('average_turn_time', filter=Q(average_turn_time__isnull=False)),
+			total_revenue=Sum('total_rental_income'),
+		)
+		.order_by('enddateofmonth')
+	)
+	labels = []
+	series = {
+		'occupancy': [],
+		'renewal_conversion': [],
+		'exposure': [],
+		'delinquency': [],
+		'service_requests': [],
+		'avg_turn_time': [],
+		'revenue': [],
+	}
+
+	# Get occupancy trend: last snapshot per month from OlympusLeaseTrendAnalysis
+	occ_by_month = {}
+	try:
+		occ_rows = (
+			snap_qs.filter(snapshotdate__gte=start, snapshotdate__lte=ref, percentage_occupacy__gt=0)
+			.annotate(yr=ExtractYear('snapshotdate'), mo=ExtractMonth('snapshotdate'))
+			.values('yr', 'mo')
+			.annotate(
+				max_date=Max('snapshotdate'),
+			)
+			.order_by('yr', 'mo')
+		)
+		# For each month, get avg occupancy at the last snapshot date
+		for om in occ_rows:
+			last_dt = om['max_date']
+			avg_occ = snap_qs.filter(
+				snapshotdate=last_dt, percentage_occupacy__gt=0
+			).aggregate(avg=Avg('percentage_occupacy'))['avg']
+			if avg_occ is not None:
+				occ_by_month[(om['yr'], om['mo'])] = round(float(avg_occ), 1)
+	except Exception:
+		pass
+
+	for r in rows:
+		dt = r['enddateofmonth']
+		labels.append(dt.strftime('%b %y'))
+		series['occupancy'].append(occ_by_month.get((dt.year, dt.month), None))
+		series['renewal_conversion'].append(round(float(r['avg_renewal'] or 0) * 100, 1))
+		series['exposure'].append(round(float(r['avg_exposure'] or 0) * 100, 2))
+		series['delinquency'].append(round(float(r['avg_delinquency'] or 0) * 100, 2))
+		series['service_requests'].append(round(float(r['avg_service'] or 0)))
+		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
+		series['revenue'].append(round(float(r['total_revenue'] or 0) / 1_000_000, 1))
+
+	return JsonResponse({'labels': labels, 'series': series})
 
 
 @login_required
@@ -23359,6 +23540,28 @@ def overview_page(request):
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
 
+	# ── State filter: restrict to properties in the selected state ──
+	_state_filter = request.GET.get('state', '').strip().upper()
+	_state_property_numbers = None
+	if _state_filter:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"SELECT property_code FROM web_ai.vw_property_source_of_truth "
+					"WHERE UPPER(state) = %s AND property_code IS NOT NULL",
+					[_state_filter]
+				)
+				_state_property_numbers = [int(r[0]) for r in _cur.fetchall()]
+			if _state_property_numbers:
+				snap_qs = snap_qs.filter(property_number__in=_state_property_numbers)
+				kpi_qs = kpi_qs.filter(property_number__in=_state_property_numbers)
+			else:
+				snap_qs = snap_qs.none()
+				kpi_qs = kpi_qs.none()
+		except Exception as _st_exc:
+			print(f'[OVERVIEW] state filter failed: {_st_exc}')
+			_state_filter = ''
+
 	# ── Same-store property set from web_ai.vw_property_source_of_truth ──
 	# A property is "same store" for a given month if it was acquired BEFORE that
 	# month started AND was NOT sold during or before that month.
@@ -23834,6 +24037,14 @@ def overview_page(request):
 	else:
 		_occ_rls_filter = ''
 
+	# State filter for trends
+	if _state_filter and _state_property_numbers:
+		_st_ph = ','.join(['%s'] * len(_state_property_numbers))
+		_trend_rls_filter += f' AND COALESCE(b.property_id, k.property_code) IN ({_st_ph})'
+		_trend_rls_params_rev.extend(_state_property_numbers)
+		_occ_rls_filter += f' AND COALESCE(b.property_id, a.property_code) IN ({_st_ph})'
+		_trend_rls_params_occ.extend(_state_property_numbers)
+
 	rev_labels, rev_data = [], []
 	try:
 		with connection.cursor() as _cur:
@@ -24011,6 +24222,11 @@ def overview_page(request):
 					_plist_params.extend(allowed_property_names)
 				else:
 					_plist_sql += ' AND 1=0'
+			if _state_property_numbers:
+				_plist_sql += f" AND property_code IN ({','.join(['%s'] * len(_state_property_numbers))})"
+				_plist_params.extend(_state_property_numbers)
+			elif _state_filter:
+				_plist_sql += ' AND 1=0'
 			_plist_sql += ' GROUP BY community_name ORDER BY community_name'
 			# Build name->code map for enrichment
 			_comm_name_code = {}
@@ -24505,6 +24721,7 @@ def overview_page(request):
 		'revenue_by_property_json': json.dumps(_build_revenue_by_property(current_kpi)),
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
+		'state_filter': _state_filter,
 	}
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed)
 	try:
@@ -31715,6 +31932,21 @@ def overview_trends_api(request):
 		else:
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
+
+	# State filter
+	_st = request.GET.get('state', '').strip().upper()
+	if _st:
+		try:
+			with connection.cursor() as _sc:
+				_sc.execute("SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE UPPER(state)=%s AND property_code IS NOT NULL", [_st])
+				_sp = [int(r[0]) for r in _sc.fetchall()]
+			if _sp:
+				snap_qs = snap_qs.filter(property_number__in=_sp)
+				kpi_qs = kpi_qs.filter(property_number__in=_sp)
+			else:
+				snap_qs = snap_qs.none(); kpi_qs = kpi_qs.none()
+		except Exception:
+			pass
 
 	latest_kpi_date = (
 		kpi_qs.filter(total_rental_income__isnull=False)

@@ -159,6 +159,19 @@
 /* ── Action icon row under card titles ── */
 .hc-action-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .hc-action-icon { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+/* ── KPI trend modal ── */
+#kpiTrendModal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
+#kpiTrendModal .ktp-content { background:#fff;border-radius:14px;width:1100px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:500px;min-height:300px; }
+#kpiTrendModal .ktp-header { flex-shrink:0;padding:24px 32px 16px 32px;cursor:move; }
+#kpiTrendModal .ktp-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
+#kpiTrendModal .ktp-close:hover { color:#D44040; }
+#kpiTrendModal h2 { margin:0 0 4px;color:#1E3A5F;font-size:20px;font-weight:700; }
+#kpiTrendModal .ktp-sub { font-size:13px;color:#6D6A63;font-weight:500; }
+#kpiTrendModal .ktp-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
+#kpiTrendModal .ktp-tabs { display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px; }
+#kpiTrendModal .ktp-tab { padding:5px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #D1D5DB;color:#64748B;background:#fff;cursor:pointer;transition:all .15s; }
+#kpiTrendModal .ktp-tab:hover { background:#F8FAFC;border-color:#94A3B8; }
+#kpiTrendModal .ktp-tab.active { background:#273B56;color:#fff;border-color:#273B56; }
 
 /* ── Bar chart container ── */
 .bar-chart-wrap { height: 130px; margin-bottom: 20px; position: relative; }
@@ -363,6 +376,14 @@
           {% elif snapshot_date_display %}
             &nbsp;&middot;&nbsp; <span id="ssAsOfDate" style="color:var(--t3);">As of {{ snapshot_date_display }}</span>
           {% endif %}
+          {% if state_filter %}
+            &nbsp;&middot;&nbsp;
+            <span style="display:inline-flex;align-items:center;gap:4px;background:#6D28D9;color:#fff;font-size:11px;font-weight:600;padding:3px 10px 3px 10px;border-radius:12px;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              {{ state_filter }}
+              <button onclick="clearStateFilter();" style="background:none;border:none;color:#fff;cursor:pointer;font-size:14px;line-height:1;padding:0 0 0 2px;opacity:.8;" title="Clear state filter">&times;</button>
+            </span>
+          {% endif %}
         </div>
       </div>
       <!-- Center: Same/All toggle + Print -->
@@ -462,6 +483,9 @@
           <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('occupancy');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          <button class="kpi-prop-btn" onclick="openKpiTrend('occupancy',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+          </button>
       </div>
       <div class="kpi-value" id="kpiOccupancy">{{ avg_occupancy }}%</div>
       <div class="kpi-change">
@@ -481,6 +505,9 @@
           </div>
           <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('revenue');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+          <button class="kpi-prop-btn" onclick="openKpiTrend('revenue',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
       </div>
       <div class="kpi-value" id="kpiRevenue">${{ total_revenue_m }}M</div>
@@ -507,6 +534,9 @@
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('renewal_conversion',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
         <div id="hcRenewal" style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
@@ -537,6 +567,9 @@
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openTradeOutSnapshot();" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('renewal_conversion',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
         {% if avg_trade_out is not None %}
@@ -582,6 +615,9 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('exposure');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('exposure',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+          </button>
         </div>
         <div id="hcExposure" style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
@@ -606,6 +642,9 @@
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('delinquency');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('delinquency',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
         <div id="hcDelinquency" style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
@@ -632,6 +671,9 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('service_requests');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('service_requests',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+          </button>
         </div>
         <div id="hcService" style="font-size:24px;font-weight:700;color:#1E3A5F;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ total_service|intcomma }}</div>
         {% if health_yoy.service_requests %}
@@ -657,6 +699,9 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('avg_turn_time');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('avg_turn_time',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+          </button>
         </div>
         <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
         {% if health_yoy.avg_turn_time %}
@@ -670,6 +715,24 @@
       </div>
       </a>
 
+    </div>
+  </div>
+
+  <!-- KPI Trend Modal -->
+  <div id="kpiTrendModal" onmousedown="if(event.target===this)closeKpiTrend();">
+    <div class="ktp-content">
+      <div class="ktp-header">
+        <button class="ktp-close" onclick="closeKpiTrend();">&times;</button>
+        <h2 id="kpiTrendTitle">12-Month Trend</h2>
+        <div class="ktp-sub" id="kpiTrendSub"></div>
+      </div>
+      <div class="ktp-body">
+        <div class="ktp-tabs" id="kpiTrendTabs"></div>
+        <div style="position:relative;height:340px;">
+          <canvas id="kpiTrendCanvas"></canvas>
+        </div>
+        <div id="kpiTrendSummary" style="margin-top:16px;"></div>
+      </div>
     </div>
   </div>
 
@@ -869,9 +932,6 @@
             <option value="concessions">Avg Concessions ($)</option>
             <option value="properties">Property Count</option>
           </select>
-          <button id="mapZoomIn"   title="Zoom in"   class="kpi-prop-btn" style="width:28px;height:28px;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;border-radius:6px;">+</button>
-          <button id="mapZoomOut"  title="Zoom out"  class="kpi-prop-btn" style="width:28px;height:28px;font-size:18px;font-weight:400;display:flex;align-items:center;justify-content:center;border-radius:6px;">−</button>
-          <button id="mapResetZoom" title="Reset zoom" class="kpi-prop-btn" style="width:28px;height:28px;font-size:13px;display:flex;align-items:center;justify-content:center;border-radius:6px;">↺</button>
           <button title="Data source info" onclick="openHeatMapServiceCard()" class="kpi-prop-btn chart-gear-btn" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
           </button>
@@ -1202,7 +1262,22 @@ function _getAsOfParam() {
 }
 function _asOfQS() {
   var v = _getAsOfParam();
-  return v ? '&as_of=' + v : '';
+  var qs = v ? '&as_of=' + v : '';
+  var st = _getStateParam();
+  if (st) qs += '&state=' + st;
+  return qs;
+}
+function _getStateParam() {
+  return new URLSearchParams(window.location.search).get('state') || '';
+}
+function _stateQS() {
+  var st = _getStateParam();
+  return st ? '&state=' + st : '';
+}
+function clearStateFilter() {
+  var params = new URLSearchParams(window.location.search);
+  params.delete('state');
+  window.location.search = params.toString();
 }
 
 function changeAsOf(val) {
@@ -1550,14 +1625,7 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
 
   const tooltip = document.getElementById('mapTooltip');
   let usTopoData = null;
-  let mapZoom    = null;
   let mapSvg     = null;
-
-  function resetMapZoom() {
-    if (mapSvg && mapZoom) {
-      mapSvg.transition().duration(400).call(mapZoom.transform, d3.zoomIdentity);
-    }
-  }
 
   function drawMap(metric) {
     if (!usTopoData) return;
@@ -1590,13 +1658,7 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
       .style('width', '100%').style('height', '100%');
 
     const g = mapSvg.append('g');
-
-    // ── Zoom behaviour ──
-    mapZoom = d3.zoom()
-      .scaleExtent([1, 8])
-      .on('zoom', event => g.attr('transform', event.transform));
-    mapSvg.call(mapZoom);
-    mapSvg.on('dblclick.zoom', null);
+    const _activeState = _getStateParam();
 
     // ── States ──
     const showLabels = false;
@@ -1613,8 +1675,14 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
           const v = getVal(d, metric);
           return v != null ? colorScale(v) : '#ECEAE5';
         })
-        .attr('stroke', '#fff')
-        .attr('stroke-width', 0.6)
+        .attr('stroke', feature => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          return (_activeState && abbr === _activeState) ? '#6D28D9' : '#fff';
+        })
+        .attr('stroke-width', feature => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          return (_activeState && abbr === _activeState) ? 2.5 : 0.6;
+        })
         .style('cursor', feature => {
           const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
           return (abbr && idx[abbr]) ? 'pointer' : 'default';
@@ -1642,7 +1710,20 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
           tooltip.style.left = tx + 'px';
           tooltip.style.top  = ty + 'px';
         })
-        .on('mouseleave', () => { tooltip.style.display = 'none'; });
+        .on('mouseleave', () => { tooltip.style.display = 'none'; })
+        .on('click', (event, feature) => {
+          const abbr = FIPS_TO_ABBR[String(feature.id).padStart(2,'0')];
+          const d = abbr ? idx[abbr] : null;
+          if (!d) return;
+          // Navigate with state filter, preserving as_of
+          var params = new URLSearchParams(window.location.search);
+          if (params.get('state') === abbr) {
+            params.delete('state');  // Toggle off if already selected
+          } else {
+            params.set('state', abbr);
+          }
+          window.location.search = params.toString();
+        });
 
     // State borders
     g.append('path')
@@ -1680,15 +1761,6 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
     document.getElementById('legendLow').textContent  = vals.length ? cfg.fmt(minV) : '';
     document.getElementById('legendHigh').textContent = vals.length ? cfg.fmt(maxV) : '';
   }
-
-  // Zoom in / out / reset buttons
-  document.getElementById('mapZoomIn').addEventListener('click', () => {
-    if (mapSvg && mapZoom) mapSvg.transition().duration(300).call(mapZoom.scaleBy, 1.5);
-  });
-  document.getElementById('mapZoomOut').addEventListener('click', () => {
-    if (mapSvg && mapZoom) mapSvg.transition().duration(300).call(mapZoom.scaleBy, 1 / 1.5);
-  });
-  document.getElementById('mapResetZoom').addEventListener('click', resetMapZoom);
 
   // Fetch US topojson once then draw
   fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
@@ -1790,7 +1862,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // ── Trend lookback fetch ──
 function fetchTrendData(months) {
-  fetch('/api/overview-trends/?months=' + months)
+  fetch('/api/overview-trends/?months=' + months + _stateQS())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       if (_chartRev && data.revenue_trend) {
@@ -1860,7 +1932,7 @@ var PERF_CFG = {
     renewal_conversion:    { label:'Renewal Conversion',   better:'high', unit:'%',     prefix:'' },
     trade_out:             { label:'Trade Out Analysis',   better:'high', unit:'',      prefix:'$' },
     service_requests:      { label:'Service Requests',     better:'low',  unit:' days', prefix:'' },
-    avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'', decimals:0 },
+    avg_turn_time:         { label:'Avg Turn Time',        better:'low',  unit:' days', prefix:'', decimals:1 },
     delinquency:           { label:'Delinquency',          better:'low',  unit:'',      prefix:'$', decimals:0 },
     executed_rent_yoy:     { label:'Executed Rent YoY',    better:'high', unit:'%',     prefix:'' },
     in_place_rent_per_sqft:{ label:'In-Place Rent/SqFt',  better:'high', unit:'',      prefix:'$' },
@@ -2130,6 +2202,12 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
     '</div>';
 }
 
+var _rankToTrendKey = {occupancy:'occupancy',revenue:'revenue',renewal_conversion:'renewal_conversion',exposure:'exposure',delinquency:'delinquency',service_requests:'service_requests',avg_turn_time:'avg_turn_time',trade_out:'renewal_conversion',executed_rent_yoy:'revenue',in_place_rent_per_sqft:'revenue',yoy_operating_revenue:'revenue',yoy_expense:'revenue',noi_percent_revenue:'revenue'};
+function _openRankingTrend(btnEl) {
+    var trendKey = _rankToTrendKey[_perfCurrentKey] || 'occupancy';
+    openKpiTrend(trendKey, btnEl);
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     // Restore ranking tab from URL param
     var _rankParam = new URLSearchParams(window.location.search).get('rank');
@@ -2272,6 +2350,147 @@ document.addEventListener('DOMContentLoaded', function() {
 var _ovSnapSortKey = 'value', _ovSnapSortAsc = false, _ovSnapCurrentKey = '';
 var _snapSelected = new Set();
 
+// ── KPI Trend Chart ──
+var _kpiTrendCache = null;
+var _kpiTrendChart = null;
+var _kpiTrendCfg = {
+  occupancy:          {label:'Avg Occupancy',      unit:'%',color:'#E8B74A',decimals:1},
+  revenue:            {label:'Monthly Revenue',    unit:'M',color:'#7DCEA0',decimals:1,prefix:'$'},
+  renewal_conversion: {label:'Renewal Conversion', unit:'%',color:'#22915A',decimals:1},
+  exposure:           {label:'Exposure (8 Wks)',   unit:'%',color:'#D47820',decimals:2},
+  delinquency:        {label:'Delinquency',        unit:'%',color:'#D44040',decimals:2},
+  service_requests:   {label:'Service Requests',   unit:'',color:'#2E86C1',decimals:0},
+  avg_turn_time:      {label:'Avg Turn Time',      unit:' days',color:'#6D28D9',decimals:1},
+};
+
+var _kpiTrendCacheAsOf = null;
+var _kpiTrendActiveKey = null;
+
+function openKpiTrend(key, btnEl) {
+  var modal = document.getElementById('kpiTrendModal');
+  var cfg = _kpiTrendCfg[key];
+  if (!cfg) return;
+  _kpiTrendActiveKey = key;
+  document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
+  var asOfDisplay = _getAsOfParam() || '{{ snapshot_date_display|default:"" }}';
+  document.getElementById('kpiTrendSub').textContent = 'As of ' + asOfDisplay;
+  // Build tabs
+  var tabsHtml = '';
+  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  for (var i = 0; i < tabKeys.length; i++) {
+    var tk = tabKeys[i];
+    var tc = _kpiTrendCfg[tk];
+    var cls = tk === key ? ' active' : '';
+    tabsHtml += '<button class="ktp-tab' + cls + '" onclick="switchKpiTrend(\'' + tk + '\');">' + tc.label + '</button>';
+  }
+  document.getElementById('kpiTrendTabs').innerHTML = tabsHtml;
+  modal.style.display = 'flex';
+  var asOf = _getAsOfParam() || '';
+  if (_kpiTrendCache && _kpiTrendCacheAsOf === asOf) {
+    _renderKpiTrend(key, cfg);
+  } else {
+    _kpiTrendCache = null;
+    document.getElementById('kpiTrendSummary').innerHTML = '';
+    fetch('/api/kpi-trends/?as_of=' + asOf + _stateQS())
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        _kpiTrendCache = data;
+        _kpiTrendCacheAsOf = asOf;
+        _renderKpiTrend(key, cfg);
+      })
+      .catch(function() {
+        modal.style.display = 'none';
+      });
+  }
+}
+
+function switchKpiTrend(key) {
+  var cfg = _kpiTrendCfg[key];
+  if (!cfg) return;
+  _kpiTrendActiveKey = key;
+  document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
+  // Update tab active state
+  var tabs = document.querySelectorAll('#kpiTrendTabs .ktp-tab');
+  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  tabs.forEach(function(t, i) {
+    t.classList.toggle('active', tabKeys[i] === key);
+  });
+  if (_kpiTrendCache) _renderKpiTrend(key, cfg);
+}
+
+function _renderKpiTrend(key, cfg) {
+  var canvas = document.getElementById('kpiTrendCanvas');
+  if (_kpiTrendChart) { _kpiTrendChart.destroy(); _kpiTrendChart = null; }
+  var labels = _kpiTrendCache.labels || [];
+  var data = (_kpiTrendCache.series || {})[key] || [];
+  if (!data.length) return;
+  var pre = cfg.prefix || '';
+  var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
+  _kpiTrendChart = new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: labels,
+      datasets: [{
+        label: cfg.label,
+        data: data,
+        borderColor: cfg.color,
+        backgroundColor: cfg.color + '18',
+        borderWidth: 2.5,
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        pointBackgroundColor: cfg.color,
+        tension: 0.3,
+        fill: true,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1E3A5F',
+          titleFont: { size: 13 },
+          bodyFont: { size: 13 },
+          padding: 10,
+          callbacks: {
+            label: function(ctx) { return ' ' + pre + parseFloat(ctx.parsed.y).toFixed(dec) + cfg.unit; }
+          }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
+        y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: function(v) { return pre + parseFloat(v).toFixed(dec) + cfg.unit; }, font: { size: 11 } } }
+      }
+    }
+  });
+
+  // Summary stats
+  var min = Math.min.apply(null, data);
+  var max = Math.max.apply(null, data);
+  var avg = data.reduce(function(s,v){return s+v;},0) / data.length;
+  var first = data[0];
+  var last = data[data.length - 1];
+  var change = last - first;
+  var changeColor = change >= 0 ? '#22915A' : '#D44040';
+  // For "lower is better" metrics, flip the color
+  if (['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) {
+    changeColor = change <= 0 ? '#22915A' : '#D44040';
+  }
+  var changeSign = change >= 0 ? '+' : '';
+  var h = '<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:12px 16px;background:#F8FAFC;border-radius:8px;border:1px solid #E5E7EB;">';
+  h += '<div><span style="color:#64748B;">Low:</span> <strong>' + pre + min.toFixed(dec) + cfg.unit + '</strong></div>';
+  h += '<div><span style="color:#64748B;">High:</span> <strong>' + pre + max.toFixed(dec) + cfg.unit + '</strong></div>';
+  h += '<div><span style="color:#64748B;">Avg:</span> <strong>' + pre + avg.toFixed(dec) + cfg.unit + '</strong></div>';
+  h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
+  h += '<div><span style="color:#64748B;">Current:</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong></div>';
+  h += '</div>';
+  document.getElementById('kpiTrendSummary').innerHTML = h;
+}
+
+function closeKpiTrend() {
+  document.getElementById('kpiTrendModal').style.display = 'none';
+}
+
 function openOvPropertySnapshot(kpiKey) {
   _ovSnapCurrentKey = kpiKey;
   _ovSnapSortKey = 'value';
@@ -2369,7 +2588,7 @@ function renderOvSnapshotTable(rows) {
     else if (isServiceReq) drillFn = '_drillServiceRequestDetail(\'' + eName + '\')';
     else if (_ovSnapCurrentKey === 'avg_turn_time') drillFn = '_drillTurnTimeDetail(\'' + eName + '\')';
     else if (hasUnitDrill) drillFn = 'drillUnitDetail(\'' + eName + '\')';
-    var showArrow = hasExpirations || isTradeOut || hasUnitDrill;
+    var showArrow = hasExpirations || isTradeOut || hasUnitDrill || drillFn;
     var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
     html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
     html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
@@ -2733,19 +2952,22 @@ function drillSelectedProperties() {
   } else if (key === 'service_requests') {
     _drillServiceRequestDetail(names);
   } else if (key === 'avg_turn_time') {
-    _drillTurnTimeDetail(names[0]);
+    _drillTurnTimeDetail(names);
   } else {
     _drillSelectedUnitDetail(names);
   }
 }
-function _drillTurnTimeDetail(propName) {
+function _drillTurnTimeDetail(propNameOrNames) {
+  var names = Array.isArray(propNameOrNames) ? propNameOrNames : [propNameOrNames];
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
-  document.getElementById('ov-unit-detail-title').textContent = propName + ' \u2014 Turn Time';
+  var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Turn Time';
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
-  window._toLeasePropertyName = propName;
+  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
+  window._toLeaseSelectedNames = names.length > 1 ? names : null;
   _clearDetailModes();
   window._turnTimeMode = true;
   panel.style.display = 'block';
@@ -2762,59 +2984,84 @@ function _drillTurnTimeDetail(propName) {
     if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
   }
 
-  fetch('/api/turn-time-detail/?as_of=' + asOf + '&property_name=' + encodeURIComponent(propName))
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      loading.style.display = 'none';
-      if (!data.turns || !data.turns.length) {
-        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No completed turns this month</div>';
-        document.getElementById('ov-unit-detail-count').textContent = '0 turns';
-        return;
-      }
-
-      document.getElementById('ov-unit-detail-count').textContent = data.count + ' turns \u00B7 ' + data.month_label;
-
-      // Summary
-      var avgColor = data.avg_turn <= 10 ? '#22915A' : data.avg_turn <= 14 ? '#D47820' : '#D44040';
-      var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
-      h += '<div style="font-weight:600;font-size:11px;color:#64748B;margin-bottom:4px;">' + data.month_label + ' \u2014 Completed Turns</div>';
-      h += '<div style="display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;">';
-      h += '<span style="color:#1E3A5F;"><strong style="font-size:14px;">' + data.count + '</strong> Turns</span>';
-      h += '<span style="color:' + avgColor + ';">Avg: <strong style="font-size:14px;">' + data.avg_turn + 'd</strong></span>';
-      h += '<span style="color:#374151;">Median: <strong>' + data.median_turn + 'd</strong></span>';
-      h += '</div></div>';
-
-      // Table
-      var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
-      tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;z-index:1;">';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Ready Date</th>';
-      tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move In</th>';
-      tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Days to Turn</th>';
-      tbl += '</tr></thead><tbody>';
-
-      data.turns.forEach(function(t) {
-        var tc = t.turn_days <= 7 ? '#22915A' : t.turn_days <= 14 ? '#D47820' : '#D44040';
-        tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
-        tbl += '<td style="padding:4px 8px;font-weight:600;">' + t.unit + '</td>';
-        tbl += '<td style="padding:4px 8px;">' + t.floor_plan + '</td>';
-        tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.move_out + '</td>';
-        tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.ready_date + '</td>';
-        tbl += '<td style="padding:4px 8px;font-size:11px;">' + (t.move_in || '\u2014') + '</td>';
-        tbl += '<td style="padding:4px 8px;text-align:right;font-weight:700;color:' + tc + ';">' + t.turn_days + 'd</td>';
-        tbl += '</tr>';
+  var allResults = [];
+  var pending = names.length;
+  names.forEach(function(name) {
+    fetch('/api/turn-time-detail/?as_of=' + asOf + '&property_name=' + encodeURIComponent(name))
+      .then(function(r) { return r.json(); })
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
+        pending--;
+        if (pending <= 0) _renderTTSections(allResults, names, asOf);
       });
-      tbl += '</tbody></table>';
-      tbl += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: web_ai.avg_turn_time_drill_through \u00B7 Turns completed (Make Ready Date) in ' + data.month_label + '</div>';
-
-      body.innerHTML = h + tbl;
-    })
-    .catch(function() {
-      loading.style.display = 'none';
-      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading turn time data.</div>';
+  });
+}
+function _renderTTSections(allResults, names, asOf) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
+  var byName = {};
+  allResults.forEach(function(r) { byName[r.name] = r.data; });
+  var totalTurns = 0;
+  var html = '';
+  names.forEach(function(propName) {
+    var data = byName[propName];
+    if (!data || !data.turns || !data.turns.length) {
+      html += '<div style="margin-bottom:16px;"><div style="font-weight:700;font-size:13px;color:#1E3A5F;padding:6px 0;">' + propName + '</div>';
+      html += '<div style="color:#6D6A63;font-size:12px;padding:4px 0;">No completed turns this month</div></div>';
+      return;
+    }
+    totalTurns += data.count;
+    var b = data.buckets || {};
+    // Summary card
+    var avgColor = data.avg_turn <= 7 ? '#22915A' : data.avg_turn <= 14 ? '#D47820' : '#D44040';
+    var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:12px 14px;margin-bottom:10px;font-size:12px;line-height:1.8;">';
+    h += '<div style="font-weight:600;font-size:11px;color:#64748B;margin-bottom:2px;">' + data.month_label + ' \u2014 Completed Turns</div>';
+    // Row 1: count, avg, median
+    h += '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;">';
+    h += '<span style="color:#1E3A5F;"><strong style="font-size:15px;">' + data.count + '</strong> Turns</span>';
+    h += '<span style="color:' + avgColor + ';">Avg: <strong style="font-size:15px;">' + data.avg_turn + 'd</strong></span>';
+    h += '<span style="color:#374151;">Median: <strong>' + data.median_turn + 'd</strong></span>';
+    h += '<span style="color:#22915A;">Fastest: <strong>' + data.fastest + 'd</strong></span>';
+    h += '<span style="color:#D44040;">Slowest: <strong>' + data.slowest + 'd</strong></span>';
+    h += '</div>';
+    // Row 2: aging buckets
+    h += '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;padding-top:6px;border-top:1px solid #BFDBFE;">';
+    h += '<span style="color:#22915A;"><strong>0\u20133d:</strong> ' + (b.b_0_3||0) + '</span>';
+    h += '<span style="color:#2E86C1;"><strong>4\u20137d:</strong> ' + (b.b_4_7||0) + '</span>';
+    h += '<span style="color:#D47820;"><strong>8\u201314d:</strong> ' + (b.b_8_14||0) + '</span>';
+    h += '<span style="color:#D44040;"><strong>15+d:</strong> ' + (b.b_15||0) + '</span>';
+    h += '</div></div>';
+    // Table with data-property and property name header
+    var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+    tbl += '<thead>';
+    tbl += '<tr><th colspan="6" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+    tbl += '<tr style="background:#F9FAFB;">';
+    tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+    tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+    tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Ready Date</th>';
+    tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Days to Turn</th>';
+    tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;">Turn Type</th>';
+    tbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;">WO Count</th>';
+    tbl += '</tr></thead><tbody>';
+    data.turns.forEach(function(t) {
+      var tc = t.turn_days <= 3 ? '#22915A' : t.turn_days <= 7 ? '#2E86C1' : t.turn_days <= 14 ? '#D47820' : '#D44040';
+      tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+      tbl += '<td style="padding:4px 8px;font-weight:600;">' + t.unit + '</td>';
+      tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.move_out + '</td>';
+      tbl += '<td style="padding:4px 8px;font-size:11px;">' + t.ready_date + '</td>';
+      tbl += '<td style="padding:4px 8px;text-align:right;font-weight:700;color:' + tc + ';">' + t.turn_days + 'd</td>';
+      tbl += '<td style="padding:4px 8px;font-size:11px;color:#6D6A63;">' + (t.turn_type || '\u2014') + '</td>';
+      tbl += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (t.wo_count || '\u2014') + '</td>';
+      tbl += '</tr>';
     });
+    tbl += '</tbody></table>';
+    html += h + tbl;
+  });
+  html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Turn = Move Out \u2192 Make Ready Date \u00B7 Source: web_ai.avg_turn_time_drill_through</div>';
+  body.innerHTML = html;
+  document.getElementById('ov-unit-detail-count').textContent = totalTurns + ' turns';
 }
 
 function _drillServiceRequestDetail(propNameOrNames) {
@@ -2857,10 +3104,11 @@ function _drillServiceRequestDetail(propNameOrNames) {
   });
 }
 
-function _renderSRSection(data) {
+function _renderSRSection(data, propName) {
   if (!data || !data.requests || !data.requests.length) {
     return '<div style="text-align:center;padding:12px;color:#6D6A63;">No service requests opened this month</div>';
   }
+  propName = propName || data.property_name || '';
   // Summary
   var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
   h += '<div style="font-weight:600;font-size:11px;color:#64748B;margin-bottom:4px;">' + (data.month_label || '') + '</div>';
@@ -2880,8 +3128,10 @@ function _renderSRSection(data) {
   h += '</div>';
 
   // Table
-  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
-  tbl += '<thead><tr style="background:#F9FAFB;">';
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  tbl += '<thead>';
+  tbl += '<tr><th colspan="8" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  tbl += '<tr style="background:#F9FAFB;">';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Request #</th>';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
   tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Category</th>';
@@ -2926,7 +3176,7 @@ function _renderSRSections(results, names, asOf) {
     var data = resultMap[name];
     if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
     html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
-    html += _renderSRSection(data);
+    html += _renderSRSection(data, name);
     if (data && data.count) grandTotal += data.count;
   });
 
@@ -3000,8 +3250,10 @@ function _renderDelinquencySection(data, propName) {
   h += '<span style="color:#7F1D1D;"><strong>90+:</strong> $' + t.d90.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span>';
   h += '</div></div>';
 
-  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
-  tbl += '<thead><tr style="background:#F9FAFB;">';
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  tbl += '<thead>';
+  tbl += '<tr><th colspan="8" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  tbl += '<tr style="background:#F9FAFB;">';
   tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
   tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Resident</th>';
   tbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Status</th>';
@@ -4411,6 +4663,7 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
 }
 
 document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('kpiTrendModal').style.display === 'flex') closeKpiTrend();
   if (e.key === 'Escape' && document.getElementById('toFilterModal').style.display === 'flex') closeToFilters();
   if (e.key === 'Escape' && document.getElementById('ov-property-snapshot-modal').style.display === 'flex') closeOvSnapshot();
 });
@@ -4965,7 +5218,17 @@ function openPerfCard(key) {
       makeDraggable(scModal, scHandle);
     }
 
+    // KPI Trend modal
+    var trendContent = document.querySelector('#kpiTrendModal .ktp-content');
+    var trendHandle = document.querySelector('#kpiTrendModal .ktp-header');
+    makeDraggable(trendContent, trendHandle);
+
     // Reset positions when modals are opened
+    var _origOpenTrend = window.openKpiTrend;
+    window.openKpiTrend = function() {
+      resetDragPosition(trendContent);
+      return _origOpenTrend.apply(this, arguments);
+    };
     var _origOpenSnap = window.openOvPropertySnapshot;
     window.openOvPropertySnapshot = function() {
       resetDragPosition(snapContent);

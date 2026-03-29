@@ -2,7 +2,8 @@
   "permissions": {
     "allow": [
       "Bash(head -50 \"c:/Users/NehalPatel/Downloads/olympus_financial_dashboard \\(1\\).jsx\")",
-      "Bash(grep -n \"^const C\\\\|^const f$\\\\|^const fP\\\\|^const fN\\\\|^const fF\\\\|^const PAL\\\\|^const Metric\\\\|^const Card\\\\|^const Tip\\\\|^const Tag\\\\|^const Insight\\\\|^function Metric\\\\|^function Card\" \"c:/Users/NehalPatel/Downloads/olympus_financial_dashboard \\(1\\).jsx\")"
+      "Bash(grep -n \"^const C\\\\|^const f$\\\\|^const fP\\\\|^const fN\\\\|^const fF\\\\|^const PAL\\\\|^const Metric\\\\|^const Card\\\\|^const Tip\\\\|^const Tag\\\\|^const Insight\\\\|^function Metric\\\\|^function Card\" \"c:/Users/NehalPatel/Downloads/olympus_financial_dashboard \\(1\\).jsx\")",
+      "Bash(find '/c/Users/Administrator/OneDrive - Olympus Property/Desktop/olympus-django-app/templates/dashboard' -type f -name *drill* -o -type f -name *through*)"
     ]
   }
 }
