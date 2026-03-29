@@ -1675,3 +1675,141 @@ class SiteVisit(models.Model):
 
     def __str__(self):
         return f"Site Visit: {self.property_name} on {self.visit_date:%Y-%m-%d}"
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Olly AI Memory System
+# ═══════════════════════════════════════════════════════════════════════
+
+class OllyConversation(models.Model):
+    """Stores every AI chat session for learning and audit trail."""
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='olly_conversations')
+    mode = models.CharField(max_length=20, default='chat')  # chat, agent, voice
+    page = models.CharField(max_length=50, default='overview')  # which page the conversation happened on
+    started_at = models.DateTimeField(auto_now_add=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    summary = models.TextField(blank=True, default='')  # AI-generated summary of the conversation
+    as_of_date = models.DateField(null=True, blank=True)  # page context date
+    state_filter = models.CharField(max_length=10, blank=True, default='')
+
+    class Meta:
+        db_table = 'olly_conversation'
+        ordering = ['-started_at']
+
+    def __str__(self):
+        return f"Conversation #{self.pk} by {self.user} at {self.started_at:%Y-%m-%d %H:%M}"
+
+
+class OllyMessage(models.Model):
+    """Individual messages within a conversation."""
+    ROLE_CHOICES = [('user', 'User'), ('assistant', 'Assistant')]
+    conversation = models.ForeignKey(OllyConversation, on_delete=models.CASCADE, related_name='messages')
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES)
+    content = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_voice = models.BooleanField(default=False)  # was this a voice message?
+    tokens_used = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'olly_message'
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"{self.role}: {self.content[:80]}..."
+
+
+class OllyKnowledge(models.Model):
+    """Company-wide knowledge that Olly learns from conversations.
+
+    Examples:
+    - "Sundance Creek was re-coded from 131 to 140 in the source system"
+    - "LivCor properties migrated to Yardi in June 2025"
+    - "Theresa prefers occupancy and delinquency focus"
+    - "Monthly board meetings happen on the 15th"
+    """
+    CATEGORY_CHOICES = [
+        ('company', 'Company Knowledge'),       # facts about the company
+        ('process', 'Business Process'),         # how things work
+        ('preference', 'User Preference'),       # how someone likes things
+        ('correction', 'Data Correction'),       # corrections to common mistakes
+        ('terminology', 'Company Terminology'),  # internal terms and definitions
+        ('contact', 'People & Contacts'),        # who does what
+        ('property', 'Property Knowledge'),      # property-specific facts
+    ]
+
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
+    title = models.CharField(max_length=255)  # short label
+    content = models.TextField()  # the actual knowledge
+    source_user = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True)
+    source_conversation = models.ForeignKey(OllyConversation, on_delete=models.SET_NULL, null=True, blank=True)
+    confidence = models.FloatField(default=1.0)  # 0-1, how confident Olly is in this knowledge
+    times_referenced = models.IntegerField(default=0)  # how often this has been used in responses
+    is_active = models.BooleanField(default=True)  # can be deactivated if wrong
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'olly_knowledge'
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"[{self.category}] {self.title}"
+
+
+class OllyUserProfile(models.Model):
+    """Per-user preferences and patterns that Olly learns over time."""
+    user = models.OneToOneField('auth.User', on_delete=models.CASCADE, related_name='olly_profile')
+    preferred_detail_level = models.CharField(max_length=20, default='concise',
+        choices=[('concise', 'Concise'), ('detailed', 'Detailed'), ('executive', 'Executive Summary')])
+    preferred_metrics = models.JSONField(default=list, blank=True)  # ['occupancy', 'delinquency']
+    common_questions = models.JSONField(default=list, blank=True)   # frequently asked topics
+    communication_style = models.TextField(blank=True, default='')  # notes about how they like responses
+    total_conversations = models.IntegerField(default=0)
+    total_messages = models.IntegerField(default=0)
+    last_active = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'olly_user_profile'
+
+    def __str__(self):
+        return f"Olly Profile: {self.user.get_full_name() or self.user.username}"
+
+
+class OllyEmployee(models.Model):
+    """Employee directory imported from Z:\\BI_Employees\\EmployeeListing.csv.
+
+    Updated daily. Used by Olly to answer questions about staff, contacts, org structure.
+    """
+    employee_number = models.CharField(max_length=20, unique=True)
+    first_name = models.CharField(max_length=100)
+    last_name = models.CharField(max_length=100)
+    preferred_name = models.CharField(max_length=100, blank=True, default='')
+    email = models.CharField(max_length=255, blank=True, default='')
+    job_title = models.CharField(max_length=255, blank=True, default='')
+    employment_status = models.CharField(max_length=30, default='Active')  # Active, Terminated, Leave of absence
+    supervisor_name = models.CharField(max_length=255, blank=True, default='')
+    property_code = models.CharField(max_length=20, blank=True, default='')  # Org Level 4 Code
+    property_name = models.CharField(max_length=255, blank=True, default='')  # Org Level 4
+    hire_date = models.DateField(null=True, blank=True)
+    original_hire_date = models.DateField(null=True, blank=True)
+    termination_date = models.DateField(null=True, blank=True)
+    tenure_years = models.FloatField(null=True, blank=True)  # Last Hire Years
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'olly_employee'
+        ordering = ['last_name', 'first_name']
+        indexes = [
+            models.Index(fields=['employment_status']),
+            models.Index(fields=['property_code']),
+            models.Index(fields=['property_name']),
+        ]
+
+    def __str__(self):
+        return f"{self.first_name} {self.last_name} - {self.job_title} ({self.employment_status})"
+
+    @property
+    def full_name(self):
+        return f"{self.preferred_name or self.first_name} {self.last_name}"

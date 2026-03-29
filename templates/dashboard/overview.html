@@ -1862,7 +1862,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // ── Trend lookback fetch ──
 function fetchTrendData(months) {
-  fetch('/api/overview-trends/?months=' + months + _stateQS())
+  fetch('/api/overview-trends/?months=' + months + _asOfQS())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       if (_chartRev && data.revenue_trend) {

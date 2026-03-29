@@ -25187,6 +25187,69 @@ def _get_denied_ai_topics(request):
 	}
 
 
+def ai_greeting(request):
+	"""Returns a personalized greeting for Olly based on the logged-in user."""
+	from dashboard.models import OllyEmployee, OllyUserProfile, OllyConversation
+
+	user = request.user
+	first_name = user.first_name or user.username
+	greeting_data = {'name': first_name, 'greeting': '', 'role': '', 'property': ''}
+
+	# Look up the user in the employee database
+	_emp = None
+	if user.email:
+		_emp = OllyEmployee.objects.filter(email__iexact=user.email, employment_status='Active').first()
+	if not _emp and user.first_name and user.last_name:
+		_emp = OllyEmployee.objects.filter(
+			first_name__iexact=user.first_name, last_name__iexact=user.last_name,
+			employment_status='Active'
+		).first()
+
+	if _emp:
+		greeting_data['role'] = _emp.job_title
+		greeting_data['property'] = _emp.property_name
+		greeting_data['supervisor'] = _emp.supervisor_name
+
+	# Build a contextual greeting based on time of day and role
+	from datetime import datetime as _dt
+	_hour = _dt.now().hour
+	if _hour < 12:
+		_tod = 'Good morning'
+	elif _hour < 17:
+		_tod = 'Good afternoon'
+	else:
+		_tod = 'Good evening'
+
+	# Get conversation count for returning vs new user
+	_conv_count = OllyConversation.objects.filter(user=user).count()
+
+	# Build the greeting
+	_role_hint = ''
+	if _emp:
+		if 'vp' in _emp.job_title.lower() or 'director' in _emp.job_title.lower() or 'sr' in _emp.job_title.lower():
+			_role_hint = "I have your portfolio performance summary ready. Want the highlights?"
+		elif 'business manager' in _emp.job_title.lower() or 'manager' in _emp.job_title.lower():
+			_role_hint = f"I can pull up the latest on {_emp.property_name} for you. What would you like to know?"
+		elif 'maintenance' in _emp.job_title.lower() or 'technician' in _emp.job_title.lower():
+			_role_hint = "Need to check on service requests or turn times?"
+		elif 'leasing' in _emp.job_title.lower():
+			_role_hint = "Want to see the latest occupancy and leasing activity?"
+		elif 'acquisition' in _emp.job_title.lower():
+			_role_hint = "I can help with market research or property analysis."
+		else:
+			_role_hint = "How can I help you today?"
+	else:
+		_role_hint = "How can I help you today?"
+
+	if _conv_count == 0:
+		greeting_data['greeting'] = f"{_tod}, {first_name}! I'm Olly, your AI assistant for Olympus Property. {_role_hint}"
+	else:
+		greeting_data['greeting'] = f"{_tod}, {first_name}! {_role_hint}"
+
+	return JsonResponse(greeting_data)
+
+
+@login_required
 def ai_chat(request):
 	"""Backend endpoint for the Olympus AI chat panel on the Overview page."""
 	if request.method != 'POST':
@@ -25232,22 +25295,136 @@ def ai_chat(request):
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
 
+	# ── Load Olly's learned knowledge for this user ──
+	from dashboard.models import OllyConversation, OllyMessage, OllyKnowledge, OllyUserProfile
+	_olly_knowledge = ''
+	_user_profile_notes = ''
+	try:
+		# Company knowledge (top 30 most-referenced active items)
+		_kb = OllyKnowledge.objects.filter(is_active=True).order_by('-times_referenced', '-updated_at')[:30]
+		if _kb:
+			_olly_knowledge = 'OLLY LEARNED KNOWLEDGE (from past conversations):\n' + '\n'.join(
+				f'- [{k.category}] {k.title}: {k.content}' for k in _kb
+			) + '\n\n'
+		# User profile
+		_up, _ = OllyUserProfile.objects.get_or_create(user=request.user)
+		if _up.communication_style:
+			_user_profile_notes = f'USER PREFERENCES ({request.user.first_name or request.user.username}): {_up.communication_style}\n'
+		if _up.preferred_metrics:
+			_user_profile_notes += f'Preferred metrics: {", ".join(_up.preferred_metrics)}\n'
+	except Exception:
+		pass
+
+	# ── Quick greeting shortcut — skip heavy context for simple greetings ──
+	_greeting_words = {'hello', 'hi', 'hey', 'hey olly', 'hey ally', 'good morning', 'good afternoon', 'good evening', 'howdy', 'what\'s up', 'sup'}
+	if user_message.lower().strip().rstrip('!.,?') in _greeting_words:
+		import anthropic as _greet_anthropic
+		try:
+			_gc = _greet_anthropic.Anthropic(api_key=api_key)
+			_gr = _gc.messages.create(
+				model='claude-sonnet-4-20250514',
+				max_tokens=150,
+				system="You are Olly, the friendly voice assistant for Olympus Property Management. Keep greetings warm, brief (1-2 sentences max), and offer to help. Use the user's name if known: " + (request.user.first_name or ''),
+				messages=[{'role': 'user', 'content': user_message}],
+			)
+			return JsonResponse({'reply': _gr.content[0].text})
+		except Exception:
+			return JsonResponse({'reply': f"Hey{(' ' + request.user.first_name) if request.user.first_name else ''}! How can I help you today?"})
+
+	# ── Auto employee lookup: detect people questions and search the database ──
+	_employee_context = ''
+	try:
+		_msg_lower = user_message.lower()
+		_is_people_q = any(w in _msg_lower for w in [
+			'who is', 'who are', 'who works', 'who manages', 'find me', 'look up',
+			'contact', 'email', 'phone', 'supervisor', 'manager at', 'business manager',
+			'staff at', 'team at', 'employees at', 'works at', 'report to', 'reports to',
+			'maintenance', 'leasing', 'how many people', 'headcount', 'tenure',
+		])
+		# Also trigger on proper names (capitalized words that aren't common words)
+		import re
+		_proper_names = re.findall(r'\b[A-Z][a-z]{2,}\b', user_message)
+		_common = {'How', 'What', 'Where', 'When', 'Who', 'Which', 'Can', 'Does', 'Are', 'The', 'And', 'For', 'Our', 'Get', 'Show', 'Tell', 'Find', 'Give', 'Let', 'Not', 'But', 'Has', 'Have', 'This', 'That', 'From', 'With', 'All', 'Any'}
+		_names_to_search = [n for n in _proper_names if n not in _common]
+
+		if _is_people_q or _names_to_search:
+			from django.db.models import Q
+			_emp_q = Q()
+			# Search by names found in the message
+			for name in _names_to_search:
+				_emp_q |= Q(first_name__icontains=name) | Q(last_name__icontains=name) | Q(preferred_name__icontains=name)
+			# Search by property name if mentioned
+			_prop_words = re.findall(r'at\s+(.+?)(?:\?|$|\.|\,)', user_message, re.IGNORECASE)
+			for pw in _prop_words:
+				pw = pw.strip()
+				_emp_q |= Q(property_name__icontains=pw)
+				# Fuzzy: also try common spelling variations
+				if 'capitol' in pw.lower():
+					_emp_q |= Q(property_name__icontains=pw.lower().replace('capitol', 'capital'))
+				elif 'capital' in pw.lower():
+					_emp_q |= Q(property_name__icontains=pw.lower().replace('capital', 'capitol'))
+			# Also search property name for any multi-word phrase in the message
+			for phrase in re.findall(r'(?:at|for|of)\s+([\w\s]{4,30})(?:\?|$|\.|\,)', user_message, re.IGNORECASE):
+				_emp_q |= Q(property_name__icontains=phrase.strip())
+			# Search by job title keywords
+			for jw in ['business manager', 'maintenance', 'leasing', 'regional', 'director', 'vp', 'technician', 'groundskeeper', 'porter', 'assistant']:
+				if jw in _msg_lower:
+					_emp_q |= Q(job_title__icontains=jw)
+
+			if _emp_q:
+				from dashboard.models import OllyEmployee
+				_emp_results = OllyEmployee.objects.filter(_emp_q, employment_status='Active').order_by('last_name', 'first_name')[:25]
+				if _emp_results:
+					_emp_lines = [f"EMPLOYEE LOOKUP RESULTS ({_emp_results.count()} matches):"]
+					for e in _emp_results:
+						_emp_lines.append(
+							f"- {e.full_name} | {e.job_title} | {e.property_name} (code {e.property_code}) | "
+							f"Email: {e.email} | Supervisor: {e.supervisor_name} | "
+							f"Hired: {e.hire_date} | Tenure: {e.tenure_years}yr"
+						)
+					_employee_context = '\n'.join(_emp_lines) + '\n\n'
+	except Exception as _emp_exc:
+		print(f'[OLLY] Employee lookup error: {_emp_exc}')
+
 	# ── INCIDENTS PAGE: build incident-specific context instead of portfolio data ──
 	if page == 'incidents':
 		return _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, filter_context)
 
-	# Build live portfolio context from DB
+	# Build portfolio context from DB, respecting as_of date
 	try:
 		from datetime import date as _date
 		from dashboard.models import OlympusLeaseMoveoutReasonsTrendMonthly as _MoveoutModel
 
-		# ── Current snapshot summary ──────────────────────────────────────────
-		snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
-		base_snap = (
-			OlympusLeaseTrendAnalysis.objects
-			.filter(snapshotdate=snap_latest)
-			.exclude(investor__iexact='Livcor')
-		)
+		# ── Determine the target date (as_of or latest) ──
+		_as_of_str = (filters_dict.get('as_of') or '').strip()
+		_as_of_date = None
+		if _as_of_str:
+			try:
+				_as_of_date = datetime.strptime(_as_of_str, '%Y-%m-%d').date()
+			except (ValueError, TypeError):
+				pass
+
+		# ── State filter ──
+		_ai_state = (filters_dict.get('state') or '').strip().upper()
+		_ai_state_props = None
+		if _ai_state:
+			try:
+				with connection.cursor() as _sc:
+					_sc.execute("SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE UPPER(state)=%s AND property_code IS NOT NULL", [_ai_state])
+					_ai_state_props = [int(r[0]) for r in _sc.fetchall()]
+			except Exception:
+				pass
+
+		# ── Snapshot summary ──────────────────────────────────────────
+		_snap_base = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+		if _ai_state_props:
+			_snap_base = _snap_base.filter(property_number__in=_ai_state_props)
+
+		if _as_of_date:
+			snap_latest = _snap_base.filter(snapshotdate__lte=_as_of_date).aggregate(latest=Max('snapshotdate'))['latest']
+		else:
+			snap_latest = _snap_base.aggregate(latest=Max('snapshotdate'))['latest']
+		base_snap = _snap_base.filter(snapshotdate=snap_latest) if snap_latest else _snap_base.none()
 
 		# Apply user-selected filters from the UI
 		_f_props = filters_dict.get('properties_list') or []
@@ -25269,14 +25446,15 @@ def ai_chat(request):
 			avg_occupancy=Avg('percentage_occupacy'),
 		)
 
-		# ── Current-month MTD move-ins/move-outs (sum of daily counts) ─────────
-		# total_move_ins/total_move_outs are daily counts per snapshot row — SUM across the month for MTD total
-		snap_month_start = snap_latest.replace(day=1)
+		# ── MTD move-ins/move-outs ─────────
+		snap_month_start = snap_latest.replace(day=1) if snap_latest else _date.today().replace(day=1)
 		_mtd_base = (
 			OlympusLeaseTrendAnalysis.objects
-			.filter(snapshotdate__gte=snap_month_start, snapshotdate__lte=snap_latest)
+			.filter(snapshotdate__gte=snap_month_start, snapshotdate__lte=(snap_latest or _date.today()))
 			.exclude(investor__iexact='Livcor')
 		)
+		if _ai_state_props:
+			_mtd_base = _mtd_base.filter(property_number__in=_ai_state_props)
 		if _f_props:
 			_mtd_base = _mtd_base.filter(property_name__in=_f_props)
 		elif _f_prop and 'Properties' not in _f_prop:
@@ -25287,13 +25465,18 @@ def ai_chat(request):
 			_mtd_base = _mtd_base.filter(regional_area_manager__iexact=_f_mgr)
 		mtd_agg = _mtd_base.aggregate(total_move_ins=Sum('total_move_ins'), total_move_outs=Sum('total_move_outs'))
 
-		# ── Latest complete KPI month ─────────────────────────────────────────
-		kpi_latest = (
-			OlympusLeaseKpisTrendMonthly.objects
-			.filter(total_rental_income__isnull=False)
-			.exclude(investor__iexact='Livcor')
-			.aggregate(latest=Max('enddateofmonth'))['latest']
-		)
+		# ── KPI month (as_of or latest) ─────────────────────────────────────────
+		_kpi_base = OlympusLeaseKpisTrendMonthly.objects.filter(total_rental_income__isnull=False).exclude(investor__iexact='Livcor')
+		if _ai_state_props:
+			_kpi_base = _kpi_base.filter(property_number__in=_ai_state_props)
+		if _as_of_date:
+			# Use the as_of date as the KPI date if it exists in the data
+			if _kpi_base.filter(enddateofmonth=_as_of_date).exists():
+				kpi_latest = _as_of_date
+			else:
+				kpi_latest = _kpi_base.filter(enddateofmonth__lte=_as_of_date).aggregate(latest=Max('enddateofmonth'))['latest']
+		else:
+			kpi_latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		# Build shared KPI filter kwargs matching the user-selected filters
 		_kpi_extra = {}
 		if _f_props:
@@ -25394,12 +25577,15 @@ def ai_chat(request):
 		prop_section  = '\n'.join(prop_lines)  if prop_lines  else '  (no property data available)'
 		staff_section = '\n\n'.join(staff_lines) if staff_lines else '  (no staff data available — check Excel file)'
 
-		# ── Monthly occupancy trend (trailing 12 months) ──────────────────────
+		# ── Monthly occupancy trend (trailing 12 months, capped at as_of) ──
 		from django.db.models.functions import TruncMonth as _TruncMonth
+		_occ_trend_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor').filter(percentage_occupacy__gt=0)
+		if _ai_state_props:
+			_occ_trend_qs = _occ_trend_qs.filter(property_number__in=_ai_state_props)
+		if _as_of_date:
+			_occ_trend_qs = _occ_trend_qs.filter(snapshotdate__lte=_as_of_date)
 		occ_trend = (
-			OlympusLeaseTrendAnalysis.objects
-			.exclude(investor__iexact='Livcor')
-			.filter(percentage_occupacy__gt=0)
+			_occ_trend_qs
 			.annotate(month=_TruncMonth('snapshotdate'))
 			.values('month')
 			.annotate(avg_occ=Avg('percentage_occupacy'))
@@ -25411,11 +25597,14 @@ def ai_chat(request):
 		]
 		occ_trend_section = '\n'.join(reversed(occ_trend_lines)) if occ_trend_lines else '  (no trend data)'
 
-		# ── Monthly KPI trend (trailing 12 months) ────────────────────────────
+		# ── Monthly KPI trend (trailing 12 months, capped at as_of) ──
+		_kpi_trend_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor').filter(total_rental_income__isnull=False)
+		if _ai_state_props:
+			_kpi_trend_qs = _kpi_trend_qs.filter(property_number__in=_ai_state_props)
+		if _as_of_date:
+			_kpi_trend_qs = _kpi_trend_qs.filter(enddateofmonth__lte=_as_of_date)
 		kpi_trend = (
-			OlympusLeaseKpisTrendMonthly.objects
-			.exclude(investor__iexact='Livcor')
-			.filter(total_rental_income__isnull=False)
+			_kpi_trend_qs
 			.values('enddateofmonth')
 			.annotate(
 				revenue=Sum('total_rental_income'),
@@ -25423,10 +25612,9 @@ def ai_chat(request):
 			)
 			.order_by('-enddateofmonth')[:12]
 		)
+		_kpi_del_qs = _kpi_trend_qs.filter(delinquency__gte=0, delinquency__lte=1)
 		kpi_del_trend = (
-			OlympusLeaseKpisTrendMonthly.objects
-			.exclude(investor__iexact='Livcor')
-			.filter(total_rental_income__isnull=False, delinquency__gte=0, delinquency__lte=1)
+			_kpi_del_qs
 			.values('enddateofmonth')
 			.annotate(avg_del=Avg('delinquency'))
 			.order_by('-enddateofmonth')[:12]
@@ -25694,60 +25882,112 @@ def ai_chat(request):
 			if home_office_data else ''
 		)
 
+		_state_context = f" Filtered to state: {_ai_state}." if _ai_state else ""
+
+		# If viewing a historical date, also fetch current metrics for comparison
+		_current_section = ''
+		if _as_of_date:
+			try:
+				_cur_snap_latest = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
+				if _ai_state_props:
+					_cur_snap_latest = _cur_snap_latest.filter(property_number__in=_ai_state_props)
+				_cur_snap_dt = _cur_snap_latest.aggregate(latest=Max('snapshotdate'))['latest']
+				_cur_snap_agg = _cur_snap_latest.filter(snapshotdate=_cur_snap_dt).aggregate(
+					total_properties=Count('property_number', distinct=True),
+					total_units=Sum('total_units'),
+					avg_occupancy=Avg('percentage_occupacy'),
+				) if _cur_snap_dt else {}
+				_cur_kpi_base = OlympusLeaseKpisTrendMonthly.objects.filter(total_rental_income__isnull=False).exclude(investor__iexact='Livcor')
+				if _ai_state_props:
+					_cur_kpi_base = _cur_kpi_base.filter(property_number__in=_ai_state_props)
+				_cur_kpi_dt = _cur_kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+				_cur_kpi_agg = _cur_kpi_base.filter(enddateofmonth=_cur_kpi_dt).aggregate(
+					total_revenue=Sum('total_rental_income'), avg_exposure=Avg('exposure'),
+				) if _cur_kpi_dt else {}
+				_cur_del_agg = _cur_kpi_base.filter(enddateofmonth=_cur_kpi_dt, delinquency__gte=0, delinquency__lte=1).aggregate(
+					avg_delinquency=Avg('delinquency'),
+				) if _cur_kpi_dt else {}
+				_cur_occ = round(float(_cur_snap_agg.get('avg_occupancy') or 0), 1)
+				_cur_rev = float(_cur_kpi_agg.get('total_revenue') or 0)
+				_cur_exp = round(float(_cur_kpi_agg.get('avg_exposure') or 0) * 100, 2)
+				_cur_del = round(float(_cur_del_agg.get('avg_delinquency') or 0) * 100, 2)
+				_current_section = (
+					f"\nCURRENT DATA (latest available, for comparison):\n"
+					f"- Snapshot: {_cur_snap_dt.strftime('%B %d, %Y') if _cur_snap_dt else 'N/A'} | KPI month: {_cur_kpi_dt.strftime('%B %Y') if _cur_kpi_dt else 'N/A'}\n"
+					f"- Properties: {_cur_snap_agg.get('total_properties', 0)} | Units: {_cur_snap_agg.get('total_units', 0):,}\n"
+					f"- Occupancy: {_cur_occ}% | Revenue: ${_cur_rev:,.0f}\n"
+					f"- Exposure: {_cur_exp}% | Delinquency: {_cur_del}%\n\n"
+				)
+			except Exception:
+				_current_section = ''
+
+		_time_context = (
+			f"The user's page is set to AS OF {_as_of_date.strftime('%B %d, %Y')}. "
+			f"The PRIMARY data below reflects that historical point in time. "
+			f"Current data is also provided separately for comparisons."
+		) if _as_of_date else f"CURRENT portfolio data as of {snap_date}."
+
+		# ── Determine which detail sections to include based on what the user is asking ──
+		_msg_lower = user_message.lower()
+		_wants_staff = any(w in _msg_lower for w in ['staff', 'contact', 'manager', 'phone', 'email', 'who is', 'employee', 'director'])
+		_wants_budget = any(w in _msg_lower for w in ['budget', 'forecast', 'capex', 'capital'])
+		_wants_financials = any(w in _msg_lower for w in ['income statement', 'p&l', 'actual', 'yoy', 'year over year', 'revenue trend', 'expense trend', 'noi'])
+		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
+		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
+
 		portfolio_context = (
-			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
-			f"You have access to live portfolio data as of {snap_date}.\n\n"
+			f"You are Olly, the AI assistant for Olympus Property Management.\n"
+			f"TIME: {_time_context}{_state_context}\n"
+			f"Filters: {filter_context} | Mode: {mode.upper()} | Page: {page_label}\n\n"
 
-			f"PORTFOLIO SUMMARY (Olympus-managed only, excludes Livcor):\n"
-			f"- Properties: {total_props} | Total Units: {total_units:,}\n"
-			f"- Current Avg Occupancy: {avg_occ}%  [snapshot date: {snap_date}]\n"
-			f"- Revenue ({kpi_month}): ${total_rev:,.0f}  [month: {kpi_month}]\n"
-			f"- Avg Exposure: {avg_exp}% | Avg Delinquency: {avg_del}%  [month: {kpi_month}]\n"
-			f"- Move-ins ({snap_cur_month} MTD, summed daily counts through {snap_date}): {snap_move_ins:,}\n"
-			f"- Move-outs ({snap_cur_month} MTD, summed daily counts through {snap_date}): {snap_move_outs:,}\n\n"
+			f"RESPONSE STYLE — THIS IS CRITICAL:\n"
+			f"- Be CONCISE. Lead with the key takeaway in 1-2 sentences.\n"
+			f"- Only give details the user asked for. Do NOT dump all metrics unprompted.\n"
+			f"- End with a short offer: 'Want me to dig deeper into any of this?'\n"
+			f"- For voice responses, keep it conversational and under 3-4 sentences unless they ask for detail.\n"
+			f"- Use tables ONLY when comparing 3+ items. Otherwise use plain text.\n"
+			f"- NEVER invent numbers. If data isn't available, say so.\n\n"
 
-			f"LEASING ACTIVITY ({kpi_month} – last complete month):\n"
-			f"- Lease Expirations: {total_expirations:,} | Renewals: {total_renewed:,} | Renewal Rate: {renewal_rate}%\n"
-			f"  (Note: renewal rate = renewed ÷ expirations; renewel_conversion field is often NULL in source data)\n"
-			f"- Service Requests: {total_sr:,}\n\n"
+			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
+			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
+			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
+			f"- Exposure: {avg_exp}% | Delinquency: {avg_del}%\n"
+			f"- Renewals ({kpi_month}): {total_renewed:,}/{total_expirations:,} ({renewal_rate}%) | SRs: {total_sr:,}\n"
+			f"- Move-ins MTD: {snap_move_ins:,} | Move-outs MTD: {snap_move_outs:,}\n"
+			f"{_current_section}\n"
+		)
 
-			f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
+		# Only include detailed sections when relevant to the question
+		if _wants_property_detail:
+			portfolio_context += f"PER-PROPERTY DATA ({snap_date}):\n{prop_section}\n\n"
+		if _wants_staff:
+			portfolio_context += f"STAFF DIRECTORY:\n{staff_section}\n\n"
+			portfolio_context += (home_office_section if home_office_section else '')
+		if _wants_renewal:
+			portfolio_context += (prop_renewal_section + '\n' if prop_renewal_section else '')
+		if _wants_budget:
+			portfolio_context += (budget_section if budget_section else '')
+		if _wants_financials:
+			portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
+			portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
+			portfolio_context += (actuals_section if actuals_section else '')
+			portfolio_context += (yoy_section if yoy_section else '')
+		if not (_wants_staff or _wants_budget or _wants_financials or _wants_property_detail):
+			# For general questions, include trends but not per-property detail
+			portfolio_context += f"OCCUPANCY TREND (12mo):\n{occ_trend_section}\n\n"
+			portfolio_context += f"FINANCIAL TREND (12mo):\n{kpi_trend_section}\n\n"
+			portfolio_context += f"MOVE-OUT REASONS ({kpi_month}):\n{moveout_section}\n\n"
 
-			f"MONTHLY OCCUPANCY TREND (last 12 months):\n{occ_trend_section}\n\n"
+		# Inject learned knowledge, user preferences, and employee lookups
+		if _employee_context:
+			portfolio_context += _employee_context
+		if _olly_knowledge:
+			portfolio_context += _olly_knowledge
+		if _user_profile_notes:
+			portfolio_context += _user_profile_notes + '\n'
 
-			f"MONTHLY FINANCIAL TREND (last 12 months):\n{kpi_trend_section}\n\n"
-
-			+ (prop_renewal_section + '\n' if prop_renewal_section else '')
-
-			+ f"ALL PROPERTIES – FINANCIAL, OCCUPANCY & LEASING (as of {snap_date}):\n"
-			f"(Move-ins/Move-outs/NTV/Apps are current month MTD counts from the snapshot)\n"
-			f"{prop_section}\n\n"
-
-			f"ALL PROPERTIES – STAFF & CONTACT DIRECTORY (from Excel roster, updated daily):\n{staff_section}\n\n"
-
-			+ (home_office_section if home_office_section else '')
-			+ (budget_section if budget_section else '')
-			+ (actuals_section if actuals_section else '')
-			+ (yoy_section if yoy_section else '')
-
-			+ f"CRITICAL INSTRUCTIONS — READ CAREFULLY:\n"
-			f"- NEVER invent, estimate, or assume numbers. ONLY report exact figures shown in the data above.\n"
-			f"- If a number is not present in the data above, say clearly 'this data is not available'.\n"
-			f"- ALWAYS state the data period with every metric you report (e.g. 'as of {snap_date}', 'for {kpi_month}').\n"
-			f"- When filters are applied, ONLY use data from the filtered subset — do not mix in portfolio-wide totals.\n"
-			f"- Active filters: {filter_context}\n"
-			f"- Current mode: {mode.upper()} | Current page: {page_label}\n"
-			f"- Tailor your response to what is most relevant on the {page_label} page.\n"
-			f"- For staff, employee, business manager, contact, and property information questions, use the STAFF & CONTACT DIRECTORY section AND the HOME OFFICE INFORMATION section from SharePoint (if available). The SharePoint data is authoritative for employee contacts, phone numbers, and roles.\n"
-			f"- Move-in/move-out counts are monthly totals (SUM of daily snapshot values). In the portfolio summary they are {snap_cur_month} MTD. In the per-property history they are full monthly totals.\n"
-			f"- Move-out reasons and renewals (expirations/renewed) are from the KPI table for {kpi_month}.\n"
-			f"- Format numbers clearly (percentages with %, revenue with $ and commas).\n"
-			f"- FORMATTING: When comparing multiple properties or showing multi-column data (e.g. occupancy rates across properties, revenue by property, delinquency rankings), present the data as a markdown table using | col | col | syntax with a separator row (|---|---|). Use tables only when there are 3+ data points being compared across 2+ attributes — not for single-value answers.\n"
-			f"- BUDGET DATA: You have annual budget data by property and account category. You can answer questions about budgeted revenue, expenses, NOI, CapEx, and compare across years/properties. Budget amounts are monthly breakdowns aggregated to annual totals.\n"
-			f"- ACTUAL INCOME STATEMENT: You have trailing 12-month actual P&L data (portfolio-wide). You can compare actual vs. budget, show monthly revenue/expense/NOI trends, and identify variances. MTD = month-to-date (partial month).\n"
-			f"- YoY INCOME STATEMENT SUMMARY: You have annual income statement totals from 2019-2025 plus current and prior YTD comparisons. Use this to answer year-over-year trend questions, growth rates, and YTD variance analysis.\n\n"
-			f"FORMATTING (your output renders as styled markdown):\n"
-			f"- Use ## headers for major sections and ### for subsections.\n"
+		portfolio_context += (
+			f"Format: use markdown (## headers, **bold** for key numbers, tables only for comparisons).\n"
 			f"- Use **bold** for key metrics, property names, and important values.\n"
 			f"- Present comparisons and multi-property data in markdown tables:\n"
 			f"  | Property | Occupancy | Revenue | Status |\n"
@@ -25790,17 +26030,243 @@ def ai_chat(request):
 			if _role in ('user', 'assistant') and _content:
 				messages.append({'role': _role, 'content': _content})
 		messages.append({'role': 'user', 'content': user_message})
+
+		# Guard: if context is too large, progressively strip sections
+		# ~4 chars per token → 180K tokens ≈ 720K chars; leave room for messages
+		_max_ctx_chars = 600_000
+		if len(portfolio_context) > _max_ctx_chars:
+			# Strip largest optional sections first
+			for _strip_marker in [
+				'ALL PROPERTIES – STAFF & CONTACT DIRECTORY',
+				'INCOME STATEMENT YEAR-OVER-YEAR SUMMARY',
+				'ACTUAL INCOME STATEMENT',
+				'BUDGET DATA',
+				'ALL PROPERTIES – FINANCIAL, OCCUPANCY & LEASING',
+				'PER-PROPERTY RENEWAL',
+			]:
+				if len(portfolio_context) <= _max_ctx_chars:
+					break
+				_idx = portfolio_context.find(_strip_marker)
+				if _idx > 0:
+					# Find end of this section (next double-newline section header or end)
+					_end = portfolio_context.find('\n\nCRITICAL INSTRUCTIONS', _idx)
+					if _end < 0:
+						_end = portfolio_context.find('\n\nALL PROPERTIES', _idx + len(_strip_marker))
+					if _end < 0:
+						_end = len(portfolio_context)
+					portfolio_context = portfolio_context[:_idx] + f'[{_strip_marker} — omitted to fit context window]\n\n' + portfolio_context[_end:]
+
 		response = client.messages.create(
 			model='claude-sonnet-4-20250514',
-			max_tokens=4096,
+			max_tokens=1500,
 			system=portfolio_context,
 			messages=messages,
 		)
 		reply = response.content[0].text
+		_output_tokens = response.usage.output_tokens if hasattr(response, 'usage') else 0
 	except Exception as e:
 		reply = f'Error communicating with AI: {e}'
+		_output_tokens = 0
+
+	# ── Save conversation to Olly's memory ──
+	try:
+		from django.utils import timezone as _tz
+		_as_of_str2 = (filters_dict.get('as_of') or '').strip()
+		_as_of_d2 = None
+		if _as_of_str2:
+			try: _as_of_d2 = datetime.strptime(_as_of_str2, '%Y-%m-%d').date()
+			except (ValueError, TypeError): pass
+		# Find or create a recent conversation (within last 30 min)
+		_recent_cutoff = _tz.now() - timedelta(minutes=30)
+		conv = OllyConversation.objects.filter(
+			user=request.user, mode=mode, started_at__gte=_recent_cutoff
+		).order_by('-started_at').first()
+		if not conv:
+			conv = OllyConversation.objects.create(
+				user=request.user, mode=mode, page=page,
+				as_of_date=_as_of_d2,
+				state_filter=(filters_dict.get('state') or ''),
+			)
+		OllyMessage.objects.create(conversation=conv, role='user', content=user_message)
+		OllyMessage.objects.create(conversation=conv, role='assistant', content=reply, tokens_used=_output_tokens)
+		# Update user profile stats
+		_up2, _ = OllyUserProfile.objects.get_or_create(user=request.user)
+		_up2.total_conversations = OllyConversation.objects.filter(user=request.user).count()
+		_up2.total_messages = OllyMessage.objects.filter(conversation__user=request.user, role='user').count()
+		_up2.last_active = _tz.now()
+		_up2.save(update_fields=['total_conversations', 'total_messages', 'last_active', 'updated_at'])
+	except Exception as _save_exc:
+		print(f'[OLLY] Error saving conversation: {_save_exc}')
 
 	return JsonResponse({'reply': reply})
+
+
+@login_required
+def ai_tts(request):
+	"""Text-to-speech endpoint: converts text to natural speech using OpenAI TTS."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	from django.conf import settings as _settings
+	import openai as _openai, base64
+
+	openai_key = getattr(_settings, 'OPENAI_API_KEY', '')
+	if not openai_key:
+		return JsonResponse({'error': 'OpenAI API key not configured'}, status=500)
+
+	try:
+		body = json.loads(request.body)
+		text = (body.get('text') or '').strip()
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'error': 'Invalid request'}, status=400)
+	if not text:
+		return JsonResponse({'error': 'No text provided'}, status=400)
+
+	# Clean markdown for speech
+	import re
+	clean = re.sub(r'\|', ', ', text)
+	clean = re.sub(r'#{1,6}\s*', '', clean)
+	clean = re.sub(r'\*\*', '', clean)
+	clean = re.sub(r'\*', '', clean)
+	clean = re.sub(r'`', '', clean)
+	clean = re.sub(r'---+', '', clean)
+	clean = re.sub(r'\n{2,}', '. ', clean)
+	clean = re.sub(r'\n', ' ', clean)
+	if len(clean) > 4000:
+		clean = clean[:4000] + '... I have more detail if you need it.'
+
+	try:
+		oai = _openai.OpenAI(api_key=openai_key)
+		tts_resp = oai.audio.speech.create(
+			model='tts-1',
+			voice='nova',
+			input=clean,
+			response_format='mp3',
+		)
+		audio_b64 = base64.b64encode(tts_resp.content).decode('utf-8')
+		return JsonResponse({'audio': audio_b64})
+	except Exception as e:
+		return JsonResponse({'error': f'TTS failed: {e}'}, status=500)
+
+
+@login_required
+def ai_voice_chat(request):
+	"""Voice chat endpoint: receives audio → Whisper STT → Claude → OpenAI TTS → returns audio + text."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+
+	import anthropic as _anthropic
+	from django.conf import settings as _settings
+	import openai as _openai
+	import tempfile, base64
+
+	openai_key = getattr(_settings, 'OPENAI_API_KEY', '')
+	anthropic_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+
+	if not openai_key:
+		return JsonResponse({'error': 'OpenAI API key not configured. Add OPENAI_API_KEY to your .env file.'}, status=500)
+	if not anthropic_key:
+		return JsonResponse({'error': 'Anthropic API key not configured.'}, status=500)
+
+	audio_file = request.FILES.get('audio')
+	if not audio_file:
+		return JsonResponse({'error': 'No audio received'}, status=400)
+
+	mode = (request.POST.get('mode') or 'chat').strip()
+	page = (request.POST.get('page') or 'overview').strip()
+	filters_json = request.POST.get('filters', '{}')
+	history_json = request.POST.get('history', '[]')
+	try:
+		filters_dict = json.loads(filters_json)
+		chat_history = json.loads(history_json)
+	except (json.JSONDecodeError, TypeError):
+		filters_dict = {}
+		chat_history = []
+
+	# Step 1: Whisper STT — transcribe audio to text
+	try:
+		oai = _openai.OpenAI(api_key=openai_key)
+		# Save uploaded audio to a temp file (Whisper needs a file-like with a name)
+		_ext = audio_file.name.rsplit('.', 1)[-1] if '.' in audio_file.name else 'webm'
+		with tempfile.NamedTemporaryFile(suffix=f'.{_ext}', delete=False) as tmp:
+			for chunk in audio_file.chunks():
+				tmp.write(chunk)
+			tmp_path = tmp.name
+
+		with open(tmp_path, 'rb') as f:
+			transcript_resp = oai.audio.transcriptions.create(
+				model='whisper-1',
+				file=f,
+				language='en',
+			)
+		user_text = transcript_resp.text.strip()
+		import os
+		os.unlink(tmp_path)
+	except Exception as e:
+		return JsonResponse({'error': f'Speech-to-text failed: {e}'}, status=500)
+
+	if not user_text:
+		return JsonResponse({'error': 'Could not understand audio. Please try again.'}, status=400)
+
+	# Step 2: Claude — get AI response (reuse the ai_chat logic)
+	# Build a minimal internal request to ai_chat
+	from django.test import RequestFactory as _RF
+	_factory = _RF()
+	_inner_req = _factory.post('/ai-chat/',
+		json.dumps({
+			'message': user_text,
+			'mode': mode,
+			'page': page,
+			'filters': filters_dict,
+			'history': chat_history,
+		}),
+		content_type='application/json'
+	)
+	_inner_req.user = request.user
+	try:
+		_inner_resp = ai_chat(_inner_req)
+		_inner_data = json.loads(_inner_resp.content)
+		ai_text = _inner_data.get('reply', 'No response.')
+	except Exception as e:
+		ai_text = f'Error getting AI response: {e}'
+
+	# Step 3: OpenAI TTS — convert response to speech
+	try:
+		# Clean text for speech (strip markdown)
+		import re
+		speech_text = re.sub(r'\|', ', ', ai_text)
+		speech_text = re.sub(r'#{1,6}\s*', '', speech_text)
+		speech_text = re.sub(r'\*\*', '', speech_text)
+		speech_text = re.sub(r'\*', '', speech_text)
+		speech_text = re.sub(r'`', '', speech_text)
+		speech_text = re.sub(r'---+', '', speech_text)
+		speech_text = re.sub(r'\n{2,}', '. ', speech_text)
+		speech_text = re.sub(r'\n', ' ', speech_text)
+		# Cap at 4000 chars for TTS
+		if len(speech_text) > 4000:
+			speech_text = speech_text[:4000] + '... I have more detail available if you ask.'
+
+		tts_resp = oai.audio.speech.create(
+			model='tts-1',
+			voice='nova',
+			input=speech_text,
+			response_format='mp3',
+		)
+		audio_bytes = tts_resp.content
+		audio_b64 = base64.b64encode(audio_bytes).decode('utf-8')
+	except Exception as e:
+		# If TTS fails, still return the text
+		return JsonResponse({
+			'user_text': user_text,
+			'reply': ai_text,
+			'audio': None,
+			'tts_error': str(e),
+		})
+
+	return JsonResponse({
+		'user_text': user_text,
+		'reply': ai_text,
+		'audio': audio_b64,
+	})
 
 
 @login_required
@@ -25861,13 +26327,55 @@ def ai_file_chat(request):
 				if len(rows) > 500:
 					parts.append(f'[Showing first 500 of {len(rows)} rows in this sheet]')
 			file_text = '\n'.join(parts)
+		elif filename.endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp')):
+			# Image file — use Claude vision
+			import base64
+			image_bytes = uploaded_file.read()
+			_mime_map = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}
+			_ext = '.' + filename.rsplit('.', 1)[-1]
+			image_media_type = _mime_map.get(_ext, 'image/png')
+			image_b64 = base64.b64encode(image_bytes).decode('utf-8')
+
+			system_prompt = (
+				"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+				"The user has shared an image. Analyze it thoroughly and answer their question.\n\n"
+				"INSTRUCTIONS:\n"
+				"- Describe what you see in detail.\n"
+				"- If it contains data, charts, or tables, extract and summarize the key information.\n"
+				"- ALWAYS present numeric data in markdown tables.\n"
+				"- Use ## headings and **bold** for key findings.\n"
+				f"- Current mode: {mode.upper()}\n"
+				f"- Image file: {uploaded_file.name}"
+			)
+			try:
+				client = _anthropic.Anthropic(api_key=api_key)
+				response = client.messages.create(
+					model='claude-sonnet-4-20250514',
+					max_tokens=2048,
+					system=system_prompt,
+					messages=[{
+						'role': 'user',
+						'content': [
+							{'type': 'image', 'source': {'type': 'base64', 'media_type': image_media_type, 'data': image_b64}},
+							{'type': 'text', 'text': user_message},
+						],
+					}],
+				)
+				return JsonResponse({'reply': response.content[0].text})
+			except Exception as e:
+				return JsonResponse({'reply': f'Error analyzing image: {e}'})
+
+		elif filename.endswith('.pdf'):
+			# PDF file — extract text
+			file_text = '[PDF file uploaded. Text extraction not yet supported. Please convert to .csv or .xlsx for analysis.]'
+
 		else:
-			return JsonResponse({'reply': 'Unsupported file type. Please upload an .xlsx, .xls, .csv, or .txt file.'})
+			return JsonResponse({'reply': 'Unsupported file type. Please upload an image (.png, .jpg, .gif, .webp), spreadsheet (.xlsx, .csv), or text file (.txt).'})
 
 	except Exception as parse_err:
 		return JsonResponse({'reply': f'Could not read file: {parse_err}'})
 
-	# ── Build system prompt ──
+	# ── Build system prompt (for text-based files) ──
 	system_prompt = (
 		"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
 		"The user has uploaded a file for analysis. Your job is to carefully read the file contents and answer the user's question or provide a thorough analysis.\n\n"
@@ -32569,13 +33077,22 @@ def overview_trends_api(request):
 		except Exception:
 			pass
 
-	latest_kpi_date = (
-		kpi_qs.filter(total_rental_income__isnull=False)
-		.aggregate(latest=Max('enddateofmonth'))['latest']
-	)
+	# Respect as_of param so trends align with the selected overview date
+	_as_of = request.GET.get('as_of', '').strip()
+	if _as_of:
+		try:
+			_as_of_date = datetime.strptime(_as_of, '%Y-%m-%d').date()
+			latest_kpi_date = _as_of_date
+		except (ValueError, TypeError):
+			latest_kpi_date = None
+	if not _as_of or latest_kpi_date is None:
+		latest_kpi_date = (
+			kpi_qs.filter(total_rental_income__isnull=False)
+			.aggregate(latest=Max('enddateofmonth'))['latest']
+		)
 	latest_snap_date = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
 
-	# Align both trends to the same end month (the earlier of the two latest dates)
+	# Align both trends to the same end month
 	aligned_end = None
 	if latest_kpi_date and latest_snap_date:
 		aligned_end = min(latest_kpi_date, latest_snap_date)

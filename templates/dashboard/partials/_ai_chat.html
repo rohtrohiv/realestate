@@ -50,6 +50,12 @@
       </button>
     </div>
 
+    <!-- Page context indicator -->
+    <div id="aiContextBar" style="display:none;padding:4px 16px;font-size:10px;color:#94A3B8;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.06);display:flex;align-items:center;gap:6px;">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span id="aiContextText">Using current portfolio context</span>
+    </div>
+
     <!-- Quick Actions bar (persistent, below tabs) -->
     <div class="ai-quick-bar">
       <button class="ai-quick-toggle" id="aiQuickToggle" onclick="toggleQuickBar()">
@@ -79,7 +85,8 @@
     <div class="ai-input-wrap">
       <!-- File attachment preview (shown when file selected) -->
       <div class="ai-file-preview" id="aiFilePreview" style="display:none;">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <img id="aiFileThumb" style="display:none;width:32px;height:32px;object-fit:cover;border-radius:4px;flex-shrink:0;" alt="preview"/>
+        <svg id="aiFileIcon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
         <span id="aiFileName" class="ai-file-name"></span>
         <button class="ai-file-remove" onclick="clearFile()" title="Remove file">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -87,9 +94,9 @@
       </div>
       <div class="ai-input-row">
         <!-- Hidden file input -->
-        <input type="file" id="aiFileInput" accept=".xlsx,.xls,.csv,.txt" style="display:none;" onchange="onFileSelected(this)"/>
+        <input type="file" id="aiFileInput" accept=".xlsx,.xls,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.pdf" style="display:none;" onchange="onFileSelected(this)"/>
         <!-- Upload button -->
-        <button class="ai-upload-btn" id="aiUploadBtn" onclick="document.getElementById('aiFileInput').click()" title="Upload file for analysis (.xlsx, .csv, .txt)">
+        <button class="ai-upload-btn" id="aiUploadBtn" onclick="document.getElementById('aiFileInput').click()" title="Upload file or image (.xlsx, .csv, .txt, .png, .jpg)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
             <polyline points="14 2 14 8 20 8"/>
@@ -100,11 +107,27 @@
         <input class="ai-input" id="aiInput" placeholder="Ask about your portfolio data…"
           oninput="document.getElementById('aiSend').classList.toggle('ready', this.value.trim().length>0)"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendAI();}"/>
+        <button class="ai-voice-btn" id="aiMicBtn" onclick="toggleVoiceInput()" title="Click to talk to Olly">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
+            <path d="M19 10v2a7 7 0 01-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
         <button class="ai-send" id="aiSend" onclick="sendAI()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         </button>
       </div>
-      <div class="ai-footer">Powered by Claude · Olympus AI</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px;">
+        <div class="ai-footer">Powered by Claude · Olympus AI</div>
+        <button id="aiHandsFreeBtn" onclick="toggleHandsFree()" title="Hands-free mode: continuous voice chat with 'Hey Olly' wake word"
+          style="background:none;border:none;cursor:pointer;color:#64748B;font-size:9px;font-weight:600;display:flex;align-items:center;gap:4px;padding:2px 6px;border-radius:6px;transition:all .2s;"
+          onmouseover="this.style.color='#E8B74A'" onmouseout="this.style.color=_handsFree?'#E8B74A':'#64748B'">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>
+          Hey Olly
+        </button>
+      </div>
     </div>
 
   </div>
@@ -255,6 +278,15 @@ function getPageFilters(){
   const status = params.get('status');
   if (status && status !== 'all') f.status = status.charAt(0).toUpperCase() + status.slice(1) + ' Residents';
 
+  // As-of date (overview page)
+  const asOf = params.get('as_of');
+  if (asOf) f.as_of = asOf;
+  // Also check the dropdown selector in case URL doesn't have it
+  if (!f.as_of) {
+    const asOfSel = document.getElementById('asOfSelect');
+    if (asOfSel && asOfSel.value) f.as_of = asOfSel.value;
+  }
+
   // Critical Incidents page filters
   const view = params.get('view');
   if (view) f.view_mode = view;
@@ -311,6 +343,35 @@ function toggleAI(){
   document.getElementById('aiDot').style.background  = aiOpen ? '#48C9B0' : '';
   document.getElementById('aiDot').style.boxShadow   = aiOpen ? '0 0 8px rgba(72,201,176,.5)' : '';
 }
+
+function _updateAiContextBar() {
+  var bar = document.getElementById('aiContextBar');
+  var text = document.getElementById('aiContextText');
+  if (!bar || !text) return;
+  var filters = getPageFilters();
+  var parts = [];
+  if (filters.as_of) {
+    try {
+      var d = new Date(filters.as_of + 'T00:00:00');
+      var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      parts.push('As of ' + months[d.getMonth()] + ' ' + d.getFullYear());
+    } catch(e) {
+      parts.push('As of ' + filters.as_of);
+    }
+  }
+  if (filters.state) parts.push('State: ' + filters.state);
+  if (filters.property && !filters.property.includes('Properties')) parts.push(filters.property);
+  else if (filters.properties_list && filters.properties_list.length > 1) parts.push(filters.properties_list.length + ' properties');
+  if (parts.length) {
+    text.textContent = 'Page context: ' + parts.join(' · ');
+    bar.style.display = 'flex';
+  } else {
+    text.textContent = 'Using current portfolio context';
+    bar.style.display = 'flex';
+  }
+}
+// Update context bar on load and when panel opens
+document.addEventListener('DOMContentLoaded', _updateAiContextBar);
 
 function toggleQuickBar(){
   const toggle = document.getElementById('aiQuickToggle');
@@ -452,6 +513,36 @@ function renderMarkdown(text) {
   // Clean up blank lines
   html = html.replace(/\n{2,}/g, '\n').replace(/^\n+|\n+$/g, '');
   return html;
+}
+
+// ── Outlook email compose ──
+function composeOutlookEmail(to, subject, body) {
+  // Try Outlook Web first (opens in new tab with draft)
+  var outlookUrl = 'https://outlook.office.com/mail/deeplink/compose?to=' + encodeURIComponent(to || '')
+    + '&subject=' + encodeURIComponent(subject || '')
+    + '&body=' + encodeURIComponent(body || '');
+  window.open(outlookUrl, '_blank');
+}
+
+// Auto-detect email drafts in AI responses and add compose button
+function _addEmailButtons(container) {
+  var text = container.innerText || '';
+  // Look for patterns like "To: email@..." and "Subject: ..."
+  var toMatch = text.match(/(?:To|Email|Recipient)[:\s]+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+  var subMatch = text.match(/Subject[:\s]+(.+?)(?:\n|$)/i);
+  if (toMatch) {
+    var to = toMatch[1];
+    var subject = subMatch ? subMatch[1].trim() : '';
+    // Extract body — everything after "Body:" or the main content
+    var bodyMatch = text.match(/(?:Body|Message)[:\s]+([\s\S]+?)(?:\n\n---|\n\nWant me|$)/i);
+    var body = bodyMatch ? bodyMatch[1].trim() : '';
+    var btn = document.createElement('div');
+    btn.style.cssText = 'margin-top:8px;';
+    btn.innerHTML = '<button onclick="composeOutlookEmail(\'' + to.replace(/'/g, "\\'") + '\',\'' + subject.replace(/'/g, "\\'") + '\',\'' + body.replace(/'/g, "\\'").replace(/\n/g, '\\n') + '\')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:rgba(46,134,193,.08);cursor:pointer;transition:all .15s;" onmouseover="this.style.background=\'rgba(46,134,193,.15)\'" onmouseout="this.style.background=\'rgba(46,134,193,.08)\'">'
+      + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>'
+      + 'Open in Outlook</button>';
+    container.appendChild(btn);
+  }
 }
 
 // ── Chart rendering colors (dark-theme friendly, high contrast) ──
@@ -623,20 +714,31 @@ function appendMsg(role, text, rawHtml=false){
            </button>
          </div>`
       : '';
+    const speakBtn = `<button class="ai-speak-btn" onclick="speakText(this.closest('.msg-asst').querySelector('.bubble-asst').innerText)" title="Read aloud">
+           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/></svg>
+         </button>`;
     div.innerHTML = `<div class="bubble-asst-label">
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
       ${getModeConfig(activeMode).label}
+      ${speakBtn}
     </div>
     <div class="bubble bubble-asst">${rendered}</div>
     ${downloadBtns}`;
+    // Auto-speak in hands-free mode
+    if (_handsFree) {
+      setTimeout(function() { speakText(div.querySelector('.bubble-asst').innerText); }, 200);
+    }
   } else {
     const userContent = rawHtml ? text : text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     div.innerHTML = `<div class="bubble bubble-user">${userContent}</div>`;
   }
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
-  // Initialize any charts in the newly appended message
-  if (role === 'assistant') setTimeout(() => initCharts(div), 50);
+  // Initialize any charts and detect email drafts in the newly appended message
+  if (role === 'assistant') {
+    setTimeout(() => initCharts(div), 50);
+    setTimeout(() => _addEmailButtons(div), 100);
+  }
 }
 
 async function downloadReportPDF(btn){
@@ -706,25 +808,37 @@ async function downloadReportExcel(btn){
 // ── File upload state ──
 let attachedFile = null;
 
-function onFileSelected(input) {
-  const file = input.files[0];
+function _attachFile(file) {
   if (!file) return;
   const maxMB = 5;
   if (file.size > maxMB * 1024 * 1024) {
     alert(`File too large. Please upload a file under ${maxMB}MB.`);
-    input.value = '';
     return;
   }
   attachedFile = file;
-  document.getElementById('aiFileName').textContent = file.name;
-  document.getElementById('aiFilePreview').style.display = 'flex';
+  const preview = document.getElementById('aiFilePreview');
+  const nameEl = document.getElementById('aiFileName');
+  const isImage = file.type.startsWith('image/');
+  // Show thumbnail for images
+  const thumb = document.getElementById('aiFileThumb');
+  if (isImage && thumb) {
+    const reader = new FileReader();
+    reader.onload = function(e) { thumb.src = e.target.result; thumb.style.display = 'block'; };
+    reader.readAsDataURL(file);
+  } else if (thumb) {
+    thumb.style.display = 'none';
+  }
+  nameEl.textContent = file.name;
+  preview.style.display = 'flex';
   document.getElementById('aiUploadBtn').classList.add('has-file');
-  // Suggest a prompt if input is empty
   const aiInput = document.getElementById('aiInput');
   if (!aiInput.value.trim()) {
-    aiInput.value = 'Analyze this file and summarize the key insights.';
+    aiInput.value = isImage ? 'What is in this image?' : 'Analyze this file and summarize the key insights.';
     document.getElementById('aiSend').classList.add('ready');
   }
+}
+function onFileSelected(input) {
+  _attachFile(input.files[0]);
 }
 
 function clearFile() {
@@ -732,7 +846,52 @@ function clearFile() {
   document.getElementById('aiFileInput').value = '';
   document.getElementById('aiFilePreview').style.display = 'none';
   document.getElementById('aiUploadBtn').classList.remove('has-file');
+  var thumb = document.getElementById('aiFileThumb');
+  if (thumb) { thumb.style.display = 'none'; thumb.src = ''; }
 }
+
+// ── Drag-and-drop support ──
+(function() {
+  var panel = document.getElementById('aiPanel');
+  if (!panel) return;
+  var dragCounter = 0;
+  panel.addEventListener('dragenter', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter++;
+    panel.classList.add('ai-dragover');
+  });
+  panel.addEventListener('dragleave', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter--;
+    if (dragCounter <= 0) { dragCounter = 0; panel.classList.remove('ai-dragover'); }
+  });
+  panel.addEventListener('dragover', function(e) { e.preventDefault(); e.stopPropagation(); });
+  panel.addEventListener('drop', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter = 0;
+    panel.classList.remove('ai-dragover');
+    var files = e.dataTransfer.files;
+    if (files.length > 0) _attachFile(files[0]);
+  });
+})();
+
+// ── Paste support (Ctrl+V images) ──
+document.addEventListener('paste', function(e) {
+  // Only handle if AI panel is open
+  if (!aiOpen) return;
+  var items = (e.clipboardData || e.originalEvent.clipboardData).items;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].type.indexOf('image') !== -1) {
+      e.preventDefault();
+      var blob = items[i].getAsFile();
+      // Give it a name
+      var ext = blob.type.split('/')[1] || 'png';
+      var file = new File([blob], 'pasted-image.' + ext, { type: blob.type });
+      _attachFile(file);
+      return;
+    }
+  }
+});
 
 async function sendAI(prefill){
   const input = document.getElementById('aiInput');
@@ -801,6 +960,156 @@ async function sendAI(prefill){
     appendMsg('assistant', 'Connection error — please try again.');
   }
 }
+
+// ── Voice Chat (Browser STT + AI text + Browser TTS for speed) ──
+var _isListening = false;
+var _speechRec = null;
+var _handsFree = false;
+var _currentAudio = null;
+var _voiceTranscript = '';
+var _silenceTimeout = null;
+var _sttSupported = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+
+function toggleVoiceInput() {
+  if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
+  if (_isListening) { _stopVoice(); } else { _startVoice(); }
+}
+
+function _startVoice() {
+  if (_isListening) return;
+  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  _speechRec = new SpeechRec();
+  _speechRec.continuous = true;
+  _speechRec.interimResults = true;
+  _speechRec.lang = 'en-US';
+  _voiceTranscript = '';
+  _isListening = true;
+  document.getElementById('aiMicBtn').classList.add('listening');
+  document.getElementById('aiInput').placeholder = 'Listening... speak naturally';
+  _playTone(660, 80);
+
+  _speechRec.onresult = function(e) {
+    var full = '';
+    for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
+    _voiceTranscript = full.trim();
+    document.getElementById('aiInput').value = _voiceTranscript;
+    document.getElementById('aiSend').classList.toggle('ready', _voiceTranscript.length > 0);
+    // Reset silence timer on every result
+    clearTimeout(_silenceTimeout);
+    if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
+      _silenceTimeout = setTimeout(function() { _stopVoiceAndSend(); }, 1800);
+    }
+  };
+  _speechRec.onend = function() {
+    if (_isListening) {
+      // Restart if it stopped unexpectedly (browser timeout)
+      try { _speechRec.start(); } catch(ex) { _isListening = false; }
+    }
+  };
+  _speechRec.onerror = function(e) {
+    if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('STT error:', e.error);
+  };
+  try { _speechRec.start(); } catch(ex) {}
+}
+
+function _stopVoice() {
+  _isListening = false;
+  clearTimeout(_silenceTimeout);
+  if (_speechRec) { try { _speechRec.stop(); } catch(ex) {} }
+  document.getElementById('aiMicBtn').classList.remove('listening');
+  document.getElementById('aiInput').placeholder = 'Ask about your portfolio data…';
+  _playTone(880, 80);
+}
+
+function _stopVoiceAndSend() {
+  _stopVoice();
+  if (_voiceTranscript) {
+    sendAI(_voiceTranscript);
+    _voiceTranscript = '';
+  }
+}
+
+
+
+function toggleHandsFree() {
+  _handsFree = !_handsFree;
+  var btn = document.getElementById('aiHandsFreeBtn');
+  btn.style.color = _handsFree ? '#E8B74A' : '#64748B';
+  btn.style.background = _handsFree ? 'rgba(232,183,74,.12)' : '';
+  if (_handsFree) {
+    if (!aiOpen) toggleAI();
+    _playTone(660, 80);
+    setTimeout(function() { _playTone(880, 80); }, 120);
+    setTimeout(function() { _startVoice(); }, 300);
+  } else {
+    _stopVoice();
+    stopOllyAudio();
+  }
+}
+
+function _playTone(freq, dur) {
+  try {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.frequency.value = freq; gain.gain.value = 0.08;
+    osc.start(); osc.stop(ctx.currentTime + dur / 1000);
+  } catch(e) {}
+}
+
+var _ollyAudio = null;
+function speakText(text) {
+  // Stop any current speech
+  if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+
+  var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
+    .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
+    .replace(/\n{2,}/g, '. ').replace(/\n/g, ' ').trim();
+  if (!clean) return;
+
+  // Use OpenAI TTS for natural voice
+  fetch('/ai-tts/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+    body: JSON.stringify({ text: clean })
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(data) {
+    if (data.audio) {
+      _ollyAudio = new Audio('data:audio/mp3;base64,' + data.audio);
+      _ollyAudio.onended = function() {
+        _ollyAudio = null;
+        if (_handsFree) setTimeout(function() { _startVoice(); }, 500);
+      };
+      _ollyAudio.play().catch(function() {});
+    } else {
+      // Fallback to browser TTS
+      _browserSpeak(clean);
+    }
+  })
+  .catch(function() {
+    // Fallback to browser TTS
+    _browserSpeak(clean);
+  });
+}
+
+function _browserSpeak(text) {
+  if (!('speechSynthesis' in window)) return;
+  var utter = new SpeechSynthesisUtterance(text.substring(0, 2000));
+  utter.rate = 1.05;
+  utter.onend = function() {
+    if (_handsFree) setTimeout(function() { _startVoice(); }, 500);
+  };
+  speechSynthesis.speak(utter);
+}
+
+function stopOllyAudio() {
+  if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+if ('speechSynthesis' in window) speechSynthesis.getVoices();
 
 // ── Panel resize ──
 (function(){

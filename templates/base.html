@@ -250,6 +250,9 @@
   }
   #aiPanel.open { width: 440px; } /* default; JS overrides with saved width */
   #aiPanel.resizing { transition: none !important; overflow: visible; }
+  #aiPanel.ai-dragover .ai-panel-inner { outline: 2px dashed #E8B74A; outline-offset: -4px; }
+  #aiPanel.ai-dragover .ai-messages::after { content: 'Drop file or image here'; position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(28,44,74,.85);color:#E8B74A;font-size:15px;font-weight:600;z-index:10;pointer-events:none;border-radius:8px; }
+  .ai-messages { position: relative; }
   .ai-panel-inner {
     width: 100%; height: 100%;
     background: linear-gradient(180deg, #1C2C4A 0%, #162240 100%);
@@ -330,7 +333,7 @@
   .msg-user { align-self: flex-end; max-width: 85%; }
   .msg-asst { align-self: flex-start; max-width: 95%; }
   .bubble { padding: 12px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.7; }
-  .bubble-user { background: rgba(13,118,110,.25); border: 1px solid rgba(13,118,110,.4); color: #F0FDF4; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
+  .bubble-user { background: rgba(28,44,74,.35); border: 1px solid rgba(28,44,74,.5); color: #F0FDF4; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
   .bubble-asst { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); color: #CBD5E1; border-radius: 12px 12px 12px 2px; }
   /* Markdown-rendered assistant bubbles */
   .bubble-asst.md-rendered { white-space: normal; }
@@ -355,6 +358,8 @@
   .bubble-asst.md-rendered blockquote { margin:8px 0; padding:8px 12px; border-left:3px solid #E8B74A; background:rgba(232,183,74,.08); border-radius:0 6px 6px 0; }
   .bubble-asst.md-rendered blockquote p { margin:2px 0; }
   .bubble-asst-label { font-size: 10px; color: #64748B; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; display: flex; align-items: center; gap: 5px; }
+  .ai-speak-btn { background:none;border:none;cursor:pointer;color:#64748B;padding:1px 3px;border-radius:4px;line-height:1;transition:all .2s;margin-left:auto; }
+  .ai-speak-btn:hover { color:#E8B74A;background:rgba(232,183,74,.12); }
   /* ── Markdown rendering inside assistant bubbles ── */
   .bubble-asst h1 { font-size: 16px; font-weight: 700; color: #F1F5F9; margin: 14px 0 6px; border-bottom: 1px solid rgba(255,255,255,.08); padding-bottom: 5px; }
   .bubble-asst h2 { font-size: 14.5px; font-weight: 700; color: #E2E8F0; margin: 12px 0 5px; }
@@ -407,6 +412,14 @@
   .ai-upload-btn.has-file { background: rgba(72,201,176,.12); color: #48C9B0; border-color: rgba(72,201,176,.3); }
   .ai-input { flex: 1; background: none; border: none; outline: none; color: #E2E8F0; font-size: 13px; font-family: 'DM Sans', sans-serif; padding: 10px 0; }
   .ai-input::placeholder { color: #475569; }
+  .ai-voice-btn {
+    width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid rgba(232,183,74,.4); cursor: pointer;
+    background: rgba(232,183,74,.1); color: #E8B74A;
+    display: flex; align-items: center; justify-content: center; transition: all .2s; flex-shrink: 0;
+  }
+  .ai-voice-btn:hover { color: #fff; background: rgba(232,183,74,.25); border-color: #E8B74A; }
+  .ai-voice-btn.listening { color: #fff; background: rgba(212,64,64,.3); border-color: #D44040; animation: micPulse 1.2s infinite; }
+  @keyframes micPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(212,64,64,.4); } 50% { box-shadow: 0 0 0 8px rgba(212,64,64,0); } }
   .ai-send {
     width: 36px; height: 36px; border-radius: 8px; border: none; cursor: pointer;
     background: rgba(255,255,255,.06); color: #475569;
@@ -749,6 +762,87 @@
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
   {% block ai_widget %}{% if user.is_authenticated %}{% include 'dashboard/partials/_ai_chat.html' %}{% endif %}{% endblock %}
   {% block extra_scripts %}{% endblock %}
+
+  {% if user.is_authenticated %}
+  <script>
+  // ── Olly auto-greeting on page load ──
+  (function() {
+    var GREET_KEY = 'olly_greeted_' + new Date().toDateString();
+    if (sessionStorage.getItem(GREET_KEY)) return;
+
+    // Preload voices
+    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+
+    // Fetch greeting immediately
+    fetch('/ai-greeting/')
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (!data.greeting) return;
+        sessionStorage.setItem(GREET_KEY, '1');
+
+        // Show toast immediately
+        var toast = document.createElement('div');
+        toast.id = 'ollyGreetToast';
+        toast.style.cssText = 'position:fixed;bottom:80px;right:24px;z-index:9999;background:linear-gradient(135deg,#1C2C4A 0%,#273B56 100%);color:#F7FAFC;padding:16px 22px;border-radius:14px;font-size:14px;font-family:DM Sans,system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.3);max-width:380px;line-height:1.6;opacity:0;transition:opacity .5s;display:flex;align-items:flex-start;gap:12px;cursor:pointer;border:1px solid rgba(232,183,74,.3);';
+        toast.innerHTML = '<div style="width:36px;height:36px;border-radius:50%;background:rgba(232,183,74,.15);display:flex;align-items:center;justify-content:center;flex-shrink:0;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#E8B74A" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></div><div><div style="font-weight:600;margin-bottom:2px;color:#E8B74A;font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Olly</div>' + data.greeting + '</div>';
+
+        // Click toast to speak it and open AI panel
+        toast.onclick = function() {
+          if ('speechSynthesis' in window) {
+            speechSynthesis.cancel();
+            var utter = new SpeechSynthesisUtterance(data.greeting);
+            utter.rate = 1.0;
+            var voices = speechSynthesis.getVoices();
+            var nice = voices.find(function(v) { return v.name.includes('Google US English') || v.name.includes('Zira') || v.name.includes('Samantha'); });
+            if (nice) utter.voice = nice;
+            speechSynthesis.speak(utter);
+          }
+          if (typeof toggleAI === 'function' && !aiOpen) toggleAI();
+          toast.style.opacity = '0';
+          setTimeout(function() { toast.remove(); }, 500);
+        };
+
+        document.body.appendChild(toast);
+        // Fade in after a short delay
+        setTimeout(function() { toast.style.opacity = '1'; }, 500);
+
+        // Try to speak automatically, then listen for response
+        try {
+          if ('speechSynthesis' in window) {
+            var utter = new SpeechSynthesisUtterance(data.greeting);
+            utter.rate = 1.0;
+            var voices = speechSynthesis.getVoices();
+            var nice = voices.find(function(v) { return v.name.includes('Google US English') || v.name.includes('Zira') || v.name.includes('Samantha'); });
+            if (nice) utter.voice = nice;
+            utter.onend = function() {
+              // After Olly finishes speaking, start listening
+              if (typeof toggleAI === 'function' && !aiOpen) toggleAI();
+              // Small delay then start recording
+              setTimeout(function() {
+                if (typeof _startRecording === 'function') {
+                  _startRecording();
+                  // Update toast to show listening state
+                  var t = document.getElementById('ollyGreetToast');
+                  if (t) {
+                    t.querySelector('div:last-child').innerHTML = '<div style="font-weight:600;margin-bottom:2px;color:#D44040;font-size:11px;text-transform:uppercase;letter-spacing:.08em;">Listening...</div>Go ahead, I\'m listening.';
+                  }
+                }
+              }, 500);
+            };
+            speechSynthesis.speak(utter);
+          }
+        } catch(e) {}
+
+        // Auto-dismiss after 20 seconds (longer to allow voice response)
+        setTimeout(function() {
+          var t = document.getElementById('ollyGreetToast');
+          if (t) { t.style.opacity = '0'; setTimeout(function() { t.remove(); }, 500); }
+        }, 20000);
+      })
+      .catch(function(e) { console.log('Olly greeting error:', e); });
+  })();
+  </script>
+  {% endif %}
 
   <!-- ── Session Timeout Modal ──────────────────────────────────────────── -->
   {% if user.is_authenticated %}
