@@ -88,31 +88,44 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
 
 /* Print */
 @media print {
-  @page { size:landscape;margin:8mm; }
+  @page { size:landscape;margin:10mm 12mm; }
   * { -webkit-print-color-adjust:exact!important;print-color-adjust:exact!important; }
-  body { padding:0!important;font-size:8px!important;background:#fff!important;line-height:1.2!important; }
+  body { padding:0!important;font-size:9px!important;background:#fff!important;line-height:1.3!important;font-family:'Inter','Helvetica Neue',Arial,sans-serif!important; }
   .container { padding:0!important;max-width:none!important; }
-  .topbar,nav,.rpt-print,.rpt-search,#rptPropModal { display:none!important; }
+  .topbar,nav,.rpt-print,.rpt-search,#rptPropModal,.rpt-hdr { display:none!important; }
 
-  .rpt-hdr { position:static!important;margin:0 0 6px!important;padding:4px 0!important;border-bottom:1.5px solid #273B56!important; }
-  .rpt-hdr select { display:none!important; }
-  .rpt-title { font-size:10px!important; }
-  .rpt-sub { font-size:8px!important; }
+  /* Show print header */
+  #printHeader { display:block!important;text-align:center;margin-bottom:10px!important;padding-bottom:8px!important;border-bottom:2px solid #273B56!important; }
 
-  .rpt-strip { grid-template-columns:repeat(9,1fr)!important;border:1px solid #ddd!important;border-radius:4px!important;margin-bottom:6px!important; }
-  .rpt-strip-item { padding:4px 3px!important; }
-  .rpt-strip-val { font-size:9px!important;margin-top:1px!important; }
-  .rpt-strip-label { font-size:5.5px!important;margin-bottom:1px!important; }
+  /* KPI strip — hide first 4 (Community, Location, Acquired, Units), show remaining 5 */
+  .rpt-strip {
+    grid-template-columns:repeat(5,1fr)!important;
+    border:none!important;border-radius:0!important;
+    margin-bottom:8px!important;padding:6px 0!important;
+    border-top:0.5px solid #ccc!important;border-bottom:0.5px solid #ccc!important;
+    background:transparent!important;
+  }
+  .rpt-strip-item { padding:2px 8px!important;border-right:0.5px solid #ddd!important;background:transparent!important; }
+  .rpt-strip-item:last-child { border-right:none!important; }
+  .rpt-strip-item:nth-child(-n+4) { display:none!important; }
+  .rpt-strip-val { font-size:11px!important;margin-top:1px!important;color:#1a1a1a!important; }
+  .rpt-strip-label { font-size:7px!important;margin-bottom:0!important;color:#888!important; }
 
-  #finStatements { margin-top:6px!important; }
-  #finStatements > div { display:grid!important;grid-template-columns:1fr 1fr!important;gap:6px!important; }
-  #finStatements > div > div { border:1px solid #ddd!important;border-radius:4px!important;overflow:hidden!important; }
-  #finStatements > div > div > div:first-child { padding:4px 8px 2px!important; }
-  #finStatements > div > div > div:first-child > div:first-child { font-size:10px!important; }
-  #finStatements > div > div > div:first-child > div:last-child { font-size:7px!important;margin-top:0!important;margin-bottom:0!important; }
-  #finStatements table { font-size:7.5px!important;width:100%!important; }
-  #finStatements td, #finStatements th { padding:2px 5px!important;white-space:nowrap!important; }
-  #finStatements thead th { font-size:6px!important; }
+  /* Financial statements — clean, no card borders */
+  #finStatements { margin-top:4px!important; }
+  #finStatements > div { display:grid!important;grid-template-columns:1fr 1fr!important;gap:16px!important; }
+  #finStatements > div > div { border:none!important;border-radius:0!important;overflow:hidden!important; }
+  #finStatements > div > div > div:first-child { padding:0 0 4px!important;border-bottom:1px solid #273B56!important;margin-bottom:4px!important; }
+  #finStatements > div > div > div:first-child > div:first-child { font-size:11px!important;font-weight:700!important;color:#273B56!important;font-family:'Georgia',serif!important; }
+  #finStatements > div > div > div:first-child > div:last-child { font-size:7px!important;margin-top:1px!important;color:#888!important; }
+  #finStatements table { font-size:8px!important;width:100%!important; }
+  #finStatements td, #finStatements th { padding:2px 6px!important;white-space:nowrap!important;border-color:#e0e0e0!important; }
+  #finStatements thead th { font-size:6.5px!important;color:#888!important;background:#f8f8f8!important; }
+  #finStatements tbody tr { background:transparent!important; }
+  #finStatements tbody td { color:#1a1a1a!important; }
+
+  /* Footer */
+  .print-footer { display:block!important; }
 }
 @media(max-width:1200px){ .rpt-strip{grid-template-columns:repeat(5,1fr);} }
 @media(max-width:800px){ .rpt-strip{grid-template-columns:repeat(3,1fr);} }
@@ -157,6 +170,9 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
   </div>
 </div>
 
+<!-- Print-only header (hidden on screen) -->
+<div id="printHeader" style="display:none;"></div>
+
 <!-- KPI Cards (column-based) -->
 <div class="rpt-strip" id="kpiStrip" style="grid-template-columns:repeat(9,1fr);">
   <div class="rpt-strip-item">
@@ -199,6 +215,15 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
 
 <!-- Financial Statements (shown when community selected) -->
 <div id="finStatements" style="display:none;margin-top:24px;"></div>
+
+<!-- Print footer (hidden on screen) -->
+<div class="print-footer" style="display:none;margin-top:12px;padding-top:6px;border-top:0.5px solid #ccc;font-size:7px;color:#999;letter-spacing:.05em;text-transform:uppercase;display:none;">
+  <div style="display:flex;justify-content:space-between;">
+    <span>Confidential</span>
+    <span>Investor Asset Summary</span>
+    <span id="printDate"></span>
+  </div>
+</div>
 
 <!-- Community List Modal -->
 <div id="rptPropModal" style="display:none;position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;background:rgba(0,0,0,0.4);" onclick="if(event.target===this)this.style.display='none'">
@@ -469,6 +494,24 @@ document.addEventListener('DOMContentLoaded', function() {
   };
 
   window.printReport = function() {
+    var community = document.getElementById('communityFilter').value;
+    var ph = document.getElementById('printHeader');
+    var pf = document.getElementById('printDate');
+
+    if (community) {
+      var row = ROWS.find(function(r) { return r.name === community; });
+      ph.innerHTML = '<div style="font-family:Georgia,serif;font-size:20px;font-weight:600;color:#1a1a1a;letter-spacing:-0.01em;">' + community + '</div>'
+        + '<div style="font-size:9px;color:#888;margin-top:3px;letter-spacing:.03em;">'
+        + (row ? row.city + ', ' + row.state + ' \u00B7 ' + row.units + ' Units' : '')
+        + (row && row.acquisition_date && row.acquisition_date !== '\u2014' ? ' \u00B7 Acquired ' + row.acquisition_date : '')
+        + '</div>';
+    } else {
+      ph.innerHTML = '<div style="font-family:Georgia,serif;font-size:20px;font-weight:600;color:#1a1a1a;">Investor Asset Summary</div>'
+        + '<div style="font-size:9px;color:#888;margin-top:3px;">' + TOTALS.units + ' Units</div>';
+    }
+
+    if (pf) pf.textContent = new Date().toLocaleDateString('en-US', {month: 'long', day: 'numeric', year: 'numeric'});
+
     window.print();
   };
 });

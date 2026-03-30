@@ -292,16 +292,27 @@ const adaptExp=e=>({
   pk:e.id,id:e.expense_number,
   submittedBy:e.submitted_by,
   property:e.property_name||(e.property_number?`Prop ${e.property_number}`:''),
+  propertyNumber:e.property_number||'',
   category:e.category,amount:parseFloat(e.amount)||0,
   date:e.expense_date||'',description:e.description,vendor:e.vendor||'',
+  expenseType:e.expense_type||'standard',
   receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,
+  attachments:e.attachments||[],
   status:e.status,approverNote:e.approver_note||'',
+  reviewedBy:e.reviewed_by||'',
+  reviewedAt:e.reviewed_at||'',
   submittedAt:e.submitted_at?e.submitted_at.slice(0,10):'',splitGroup:e.split_group_key||null,
   glCode:e.gl_code||'',
   paidDate:e.paid_date||null,
   paidReference:e.paid_reference||'',
+  mileageMiles:e.mileage_miles||null,
+  mileageRate:e.mileage_rate||null,
   mileageOrigin:e.mileage_origin||'',
   mileageDestination:e.mileage_destination||'',
+  perdiemCity:e.perdiem_city||'',
+  perdiemState:e.perdiem_state||'',
+  perdiemDays:e.perdiem_days||null,
+  perdiemRate:e.perdiem_daily_rate||null,
   comments:(e.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
   auditLog:(e.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
 });
@@ -531,6 +542,139 @@ const CommentThread=({comments,onAdd,userName,initials})=>{
 };
 
 // -- Policy warnings inline --
+// -- Expense Detail Modal --
+const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprove,onReject,onWithdraw,onResubmit,onMarkPaid})=>{
+  const[note,setNote]=useState('');
+  const[rejectNote,setRejectNote]=useState('');
+  const[showReject,setShowReject]=useState(false);
+  if(!item)return null;
+  const isRpt=isReport;
+  const amt=isRpt?item.items.reduce((s,i)=>s+i.amount,0):item.amount;
+  const isPending=item.status==='pending';
+  const isDraft=item.status==='draft';
+  const isRejected=item.status==='rejected';
+  const isApproved=item.status==='approved';
+  const isAdmin=role==='admin';
+  const canApprove=isAdmin&&isPending;
+
+  const DetailRow=({label,value,highlight})=>value?(<div style={{display:'flex',borderBottom:'1px solid #F3F2EE',padding:'8px 0'}}>
+    <div style={{width:140,flexShrink:0,fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em'}}>{label}</div>
+    <div style={{flex:1,fontSize:13,color:highlight||'#1D1B18',fontWeight:highlight?600:400}}>{value}</div>
+  </div>):null;
+
+  return(<div style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(0,0,0,0.45)'}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+    <div style={{background:'#fff',borderRadius:16,width:'95%',maxWidth:720,maxHeight:'90vh',display:'flex',flexDirection:'column',boxShadow:'0 20px 60px rgba(0,0,0,0.2)'}}>
+      {/* Header */}
+      <div style={{padding:'20px 24px 16px',borderBottom:'1px solid #ECEAE5',display:'flex',justifyContent:'space-between',alignItems:'flex-start',flexShrink:0}}>
+        <div>
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:4}}>
+            <span style={{fontSize:13,fontWeight:700,color:'#273B56'}}>{item.id}</span>
+            <StatusBadge s={item.status}/>
+            {isRpt&&<span className="badge badge-report" style={{fontSize:10,padding:'1px 6px'}}>Report</span>}
+          </div>
+          <div style={{fontSize:16,fontWeight:700,color:'#1D1B18'}}>{isRpt?item.title:item.description}</div>
+          <div style={{fontSize:12,color:'#A8A49D',marginTop:2}}>Submitted by {item.submittedBy}{item.submittedAt?' on '+fmtDate(item.submittedAt):''}</div>
+        </div>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <div style={{textAlign:'right'}}>
+            <div style={{fontSize:22,fontWeight:700,color:'#273B56'}}>{fmt(amt)}</div>
+          </div>
+          <button onClick={onClose} style={{background:'none',border:'none',fontSize:22,color:'#A8A49D',cursor:'pointer',padding:'4px 8px',lineHeight:1,marginLeft:8}}>&times;</button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div style={{overflow:'auto',flex:1,padding:'16px 24px'}}>
+        {/* Rejection note */}
+        {item.approverNote&&<div style={{fontSize:13,color:'#5A1A1A',background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:8,padding:'10px 14px',marginBottom:14}}><strong>Rejection Note:</strong> {item.approverNote}</div>}
+
+        {/* Expense details */}
+        {!isRpt&&<div style={{marginBottom:16}}>
+          <DetailRow label="Category" value={item.category}/>
+          <DetailRow label="Date" value={fmtDate(item.date)}/>
+          <DetailRow label="Property" value={item.property}/>
+          <DetailRow label="Description" value={item.description}/>
+          <DetailRow label="Vendor" value={item.vendor}/>
+          <DetailRow label="Amount" value={fmt(item.amount)} highlight="#273B56"/>
+          <DetailRow label="GL Code" value={item.glCode}/>
+          {/* Mileage details */}
+          {item.expenseType==='mileage'&&<>
+            <DetailRow label="Route" value={`${item.mileageOrigin} \u2192 ${item.mileageDestination}`}/>
+            <DetailRow label="Distance" value={item.mileageMiles?`${item.mileageMiles} miles @ $${item.mileageRate}/mile`:null}/>
+          </>}
+          {/* Per diem details */}
+          {item.expenseType==='per_diem'&&<>
+            <DetailRow label="Location" value={`${item.perdiemCity}, ${item.perdiemState}`}/>
+            <DetailRow label="Duration" value={item.perdiemDays?`${item.perdiemDays} days @ $${item.perdiemRate}/day`:null}/>
+          </>}
+          {/* Attachments */}
+          {item.attachments&&item.attachments.length>0&&<div style={{borderBottom:'1px solid #F3F2EE',padding:'8px 0'}}>
+            <div style={{width:140,fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Receipts</div>
+            {item.attachments.map((a,i)=><a key={i} href={a.url} target="_blank" rel="noopener" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:6,background:'#EEF3FB',border:'1px solid #C5D9F5',color:'#2D5A9E',fontSize:11,fontWeight:500,textDecoration:'none',marginRight:6}}><IcoClip/> {a.filename}</a>)}
+          </div>}
+          {!item.receiptName&&<DetailRow label="Receipt" value={<span style={{color:'#CC3D3D',fontSize:12}}>No receipt attached</span>}/>}
+        </div>}
+
+        {/* Report line items */}
+        {isRpt&&<div style={{marginBottom:16}}>
+          <div style={{fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:8}}>Line Items ({item.items.length})</div>
+          <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
+            <thead><tr style={{background:'#F9F8F5'}}>
+              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>#</th>
+              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Date</th>
+              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Category</th>
+              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Property</th>
+              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Description</th>
+              <th style={{padding:'7px 8px',textAlign:'right',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Amount</th>
+            </tr></thead>
+            <tbody>
+              {item.items.map((li,i)=><tr key={li.key} onMouseEnter={e=>e.currentTarget.style.background='#F9F8F5'} onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                <td style={{padding:'6px 8px',color:'#A8A49D',borderBottom:'1px solid #F3F2EE'}}>{i+1}</td>
+                <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE'}}>{fmtDate(li.date)}</td>
+                <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE'}}>{li.category}</td>
+                <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE'}}>{li.property}</td>
+                <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE',maxWidth:200}}>{li.description}</td>
+                <td style={{padding:'6px 8px',textAlign:'right',fontWeight:600,borderBottom:'1px solid #F3F2EE'}}>{fmt(li.amount)}</td>
+              </tr>)}
+            </tbody>
+            <tfoot><tr style={{background:'#F9F8F5'}}><td colSpan={5} style={{padding:'8px 8px',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>Total</td><td style={{padding:'8px 8px',textAlign:'right',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>{fmt(amt)}</td></tr></tfoot>
+          </table>
+        </div>}
+
+        {/* Audit trail */}
+        {item.auditLog&&item.auditLog.length>0&&<details style={{marginBottom:14}}>
+          <summary style={{fontSize:11,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.04em',cursor:'pointer',padding:'4px 0'}}>Audit Trail ({item.auditLog.length})</summary>
+          <div style={{marginTop:6}}>
+            {item.auditLog.map((a,i)=><div key={i} style={{fontSize:11,color:'#6D6A63',padding:'3px 0',borderBottom:'1px solid #F9F8F5'}}><span style={{fontWeight:500}}>{a.action}</span> by {a.by} {a.at?'on '+fmtTime(a.at):''}{a.note?' — '+a.note:''}</div>)}
+          </div>
+        </details>}
+
+        {/* Comments */}
+        <CommentThread comments={item.comments||[]} onAdd={c=>onAddComment(isRpt,item.id,c)} userName={user.name} initials={user.initials}/>
+      </div>
+
+      {/* Action bar */}
+      <div style={{padding:'14px 24px',borderTop:'1px solid #ECEAE5',display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0,background:'#FAFAF8',borderRadius:'0 0 16px 16px'}}>
+        <div style={{display:'flex',gap:8}}>
+          {isDraft&&onResubmit&&<button className="btn btn-warn btn-sm" onClick={()=>{onClose();onResubmit(item);}}>Edit & Submit</button>}
+          {isPending&&onWithdraw&&<button className="btn btn-secondary btn-sm" onClick={()=>{onWithdraw(isRpt?item.id:item.id);onClose();}}>Withdraw</button>}
+          {isRejected&&onResubmit&&<button className="btn btn-warn btn-sm" onClick={()=>{onClose();onResubmit(item);}}>Edit & Resubmit</button>}
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          {canApprove&&!showReject&&<button className="btn btn-sm" style={{background:'#22915A',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>{onApprove(isRpt,item,note);onClose();}}>Approve</button>}
+          {canApprove&&!showReject&&<button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>setShowReject(true)}>Reject</button>}
+          {showReject&&<>
+            <input value={rejectNote} onChange={e=>setRejectNote(e.target.value)} placeholder="Reason for rejection (required)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:260,fontFamily:'inherit'}}/>
+            <button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!rejectNote.trim()} onClick={()=>{onReject(isRpt,item,rejectNote);onClose();}}>Confirm Reject</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setShowReject(false)}>Cancel</button>
+          </>}
+          {isAdmin&&isApproved&&<button className="btn btn-sm" style={{background:'#273B56',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={()=>{onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk);onClose();}}>Mark Paid</button>}
+        </div>
+      </div>
+    </div>
+  </div>);
+};
+
 const PolicyWarnings=({category,amount,receiptName})=>{
   const warns=policyWarnings(category,amount,receiptName);
   if(!warns.length)return null;
@@ -552,7 +696,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
         <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{item.receiptName||'Attach'}</span></div></div>
       </div>
       <div className="form-group" style={{marginTop:10}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
-      <div className="form-group" style={{marginTop:8}}><label className="form-label">GL Code <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+      <div className="form-group" style={{marginTop:8}}><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
       <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName}/>
       <div style={{marginTop:10}}>
         <div className={'split-toggle-row'+(item.splitMode?' active':'')} onClick={()=>upd('splitMode',!item.splitMode)} style={{padding:'7px 10px'}}>
@@ -582,6 +726,8 @@ const App=()=>{
   const[dateFrom,setDateFrom]=useState('');
   const[dateTo,setDateTo]=useState('');
   const[toast,setToast]=useState(null);
+  const[detailItem,setDetailItem]=useState(null);
+  const[detailIsReport,setDetailIsReport]=useState(false);
   const[appNotes,setAppNotes]=useState({});
   const[selected,setSelected]=useState(new Set());
   const[sForm,setSForm]=useState({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:''});
@@ -650,6 +796,7 @@ const App=()=>{
     if(!sForm.amount||+sForm.amount<=0)errs.amount=1;
     if(!sForm.date)errs.date=1;
     if(!sForm.description.trim())errs.description=1;
+    if(!(sForm.glCode||'').trim())errs.glCode=1;
     const totalN=parseFloat(sForm.amount)||0;
     if(!sSplitMode&&!sForm.property)errs.property=1;
     if(sSplitMode){const alloc=sAllocRows.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);if(Math.abs(alloc-totalN)>0.01||sAllocRows.some(r=>!r.property))errs.split=1;}
@@ -696,7 +843,7 @@ const App=()=>{
     if(!rTitle.trim())errs.title=1;
     const validatedItems=rItems.map(item=>{
       const ie={};
-      if(!item.date)ie.date=1;if(!item.category)ie.category=1;if(!item.amount||+item.amount<=0)ie.amount=1;if(!item.description.trim())ie.description=1;
+      if(!item.date)ie.date=1;if(!item.category)ie.category=1;if(!item.amount||+item.amount<=0)ie.amount=1;if(!item.description.trim())ie.description=1;if(!(item.glCode||'').trim())ie.glCode=1;
       const tn=parseFloat(item.amount)||0;
       if(!item.splitMode&&!item.property)ie.property=1;
       if(item.splitMode){const alloc=item.allocations.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);if(Math.abs(alloc-tn)>0.01||item.allocations.some(r=>!r.property))ie.split=1;}
@@ -842,13 +989,25 @@ const App=()=>{
           </div>
         )}
         {!dataLoading&&view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} expTemplates={expTemplates} onSaveExpTemplate={saveExpTemplate} onDeleteExpTemplate={deleteExpTemplate} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}}/>}
-        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports} onExport={exportCSV}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
         {!dataLoading&&view==='perdiem'&&<PerDiemView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
         {!dataLoading&&view==='mileage'&&<MileageView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)} onExportMileage={exportMileage}/>}
         {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
+        {detailItem&&<ExpenseDetailModal
+          item={detailItem} isReport={detailIsReport}
+          onClose={()=>setDetailItem(null)}
+          onAddComment={(isR,id,c)=>addComment(isR,id,c)}
+          user={ROLES[role]||ROLES.employee}
+          role={role}
+          onApprove={(isR,item,note)=>{isR?approveRpt(item.pk,note):approveExp(item.pk,note);}}
+          onReject={(isR,item,note)=>{isR?rejectRpt(item.pk,note):rejectExp(item.pk,note);}}
+          onWithdraw={id=>{withdrawExp(id);}}
+          onResubmit={item=>{openResubmit(item);}}
+          onMarkPaid={(type,id,pk)=>{openMarkPaid(type,id,pk);}}
+        />}
         {paidModal&&(
           <div className="paid-modal-overlay" onClick={()=>setPaidModal(null)}>
             <div className="paid-modal" onClick={e=>e.stopPropagation()}>
@@ -924,7 +1083,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
               <div className="form-group"><label className="form-label">Expense date *</label><input className={'form-input'+(sErrors.date?' err':'')} type="date" value={sForm.date} onChange={e=>upd('date',e.target.value)}/></div>
               <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E'}}>{sForm.receiptName||'Attach receipt'}</span></div></div>
               <div className="form-group full"><label className="form-label">Description *</label><textarea className={'form-textarea'+(sErrors.description?' err':'')} placeholder="Describe the expense..." value={sForm.description} onChange={e=>upd('description',e.target.value)}/></div>
-              <div className="form-group full"><label className="form-label">GL Code <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label><input className="form-input" type="text" placeholder="e.g. 6200-Marketing" value={sForm.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+              <div className="form-group full"><label className="form-label">GL Code *</label><input className={'form-input'+(sErrors.glCode?' err':'')} type="text" placeholder="e.g. 6200-Marketing" value={sForm.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
               {warns.length>0&&<div className="form-group full">{warns.map((w,i)=><div key={i} className="policy-warn"><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}</div>}
               <div className="form-group full">
                 <div className={'split-toggle-row'+(sSplitMode?' active':'')} onClick={setSSplitMode}>
@@ -979,7 +1138,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
 };
 
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
   const allItems=[...exps,...rpts];
@@ -1020,7 +1179,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
                 const hasReceipt=isRpt?item.items.some(i=>i.receiptName):!!item.receiptName;
                 const isExp=expanded===item.id;
                 return[
-                  <tr key={item.id} className={isRpt?'report-row-bg':''} style={{cursor:'pointer'}} onClick={()=>setExpanded(isExp?null:item.id)}>
+                  <tr key={item.id} className={isRpt?'report-row-bg':''} style={{cursor:'pointer'}} onClick={()=>onOpenDetail(item,isRpt)}>
                     <td><span className="id-cell">{item.id}</span></td>
                     {isAdmin&&<td style={{fontWeight:500,fontSize:13}}>{item.submittedBy}</td>}
                     <td className="muted">{fmtDate(item.submittedAt||item.date)}</td>
@@ -1478,6 +1637,8 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
     if(!date)errs.date=1;
     if(!purpose.trim())errs.purpose=1;
     if(!hasValidSplits)errs.property=1;
+    if(!origin.trim())errs.origin=1;
+    if(!destination.trim())errs.destination=1;
     if(Object.keys(errs).length){setErrors(errs);return;}
     const route=origin&&destination?origin+' to '+destination:'';
     const baseDesc='Mileage reimbursement'+(route?' - '+route:'')+': '+milesN.toFixed(1)+' mi @ $'+rate.toFixed(2)+'/mi - '+purpose;
@@ -1517,7 +1678,7 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">From (optional)</label>
+            <label className="form-label">From *</label>
             <div style={{position:'relative'}}>
               <input ref={originRef} className="form-input" type="text" placeholder="Type address or property name..." value={origin} onChange={e=>{const v=e.target.value;setOrigin(v);setShowOriginPL(true);setOriginProp(null);clearTimeout(originTimer.current);originTimer.current=setTimeout(()=>searchGoogle(v,setOriginGoogleResults),300);}} onFocus={()=>setShowOriginPL(true)} onBlur={()=>setTimeout(()=>{setShowOriginPL(false);setOriginGoogleResults([]);},200)}/>
               {showOriginPL&&origin&&origin.length>=2&&(()=>{const pm=PROPERTY_LOCATIONS.filter(p=>p.label.toLowerCase().includes(origin.toLowerCase())||p.address.toLowerCase().includes(origin.toLowerCase())).slice(0,5);const gm=originGoogleResults.slice(0,5);if(!pm.length&&!gm.length)return null;return <div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #E5E7EB',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,0.12)',zIndex:1000,maxHeight:280,overflowY:'auto',marginTop:2}}>{pm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#6D28D9',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Properties</div>{pm.map((p,i)=><div key={'p'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setOrigin(p.address);setShowOriginPL(false);setOriginGoogleResults([]);setOriginProp(p.label);autoAllocate(p.label,destProp,splits);}} onMouseOver={e=>e.currentTarget.style.background='#F5F3FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{fontWeight:600,color:'#1C2C4A',fontSize:12}}>{p.label}</div><div style={{color:'#6D6A63',fontSize:10}}>{p.address}</div></div>)}</>:null}{gm.length?<><div style={{padding:'4px 12px',fontSize:10,color:'#2E86C1',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Addresses</div>{gm.map((g,i)=><div key={'g'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();setOrigin(g.desc);setShowOriginPL(false);setOriginGoogleResults([]);}} onMouseOver={e=>e.currentTarget.style.background='#EFF6FF'} onMouseOut={e=>e.currentTarget.style.background='#fff'}><div style={{color:'#374151'}}>{g.desc}</div></div>)}</>:null}</div>;})()}
@@ -1525,7 +1686,7 @@ const MileageView=({user,expenses,setExpenses,showToast,nextExpNum,onExportMilea
           </div>
           <div className="form-group">
             <label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-              <span>To (optional)</span>
+              <span>To *</span>
               {origin&&destination&&<button type="button" className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11,height:'auto',marginLeft:8}} onClick={calcMiles} disabled={calcLoading}>{calcLoading?'Calculating…':'Calculate miles'}</button>}
             </label>
             <div style={{position:'relative'}}>
