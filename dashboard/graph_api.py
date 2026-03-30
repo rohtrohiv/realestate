@@ -1,0 +1,285 @@
+"""
+Microsoft Graph API client for Olympus Olly AI.
+
+Provides:
+  - Access token management (with ~55-min cache)
+  - User lookup from Azure AD (real job titles, departments)
+  - SharePoint file search and content reading
+  - Employee enrichment (supplements OllyEmployee CSV data)
+"""
+import json
+import time
+import urllib.request
+import urllib.parse
+from django.conf import settings
+
+# ── Token cache ──────────────────────────────────────────────────────────────
+_token_cache = {'token': None, 'expires_at': 0}
+
+GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
+
+# Root SharePoint site id (Olympus Connection intranet)
+ROOT_SITE_ID = 'olympusproperty.sharepoint.com,93d4079c-69fa-40b7-bb2e-0ede998503e0,58d76797-259e-4927-ba10-05baa793d2b1'
+
+
+def get_access_token() -> str:
+    """Return a valid Graph API bearer token, refreshing if within 5 min of expiry."""
+    now = time.time()
+    if _token_cache['token'] and now < _token_cache['expires_at'] - 300:
+        return _token_cache['token']
+
+    tenant = getattr(settings, 'AZURE_TENANT_ID', '')
+    client_id = getattr(settings, 'AZURE_CLIENT_ID', '')
+    client_secret = getattr(settings, 'AZURE_CLIENT_SECRET', '')
+
+    if not all([tenant, client_id, client_secret]):
+        raise RuntimeError('Azure credentials not configured (AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET)')
+
+    data = urllib.parse.urlencode({
+        'grant_type': 'client_credentials',
+        'client_id': client_id,
+        'client_secret': client_secret,
+        'scope': 'https://graph.microsoft.com/.default',
+    }).encode()
+
+    req = urllib.request.Request(
+        f'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token',
+        data=data, method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        payload = json.loads(resp.read())
+
+    _token_cache['token'] = payload['access_token']
+    _token_cache['expires_at'] = now + payload.get('expires_in', 3600)
+    return _token_cache['token']
+
+
+def _graph(path: str, params: dict = None) -> dict:
+    """GET a Graph API endpoint and return parsed JSON."""
+    url = path if path.startswith('http') else f'{GRAPH_BASE}{path}'
+    if params:
+        url += ('&' if '?' in url else '?') + urllib.parse.urlencode(params)
+    token = get_access_token()
+    req = urllib.request.Request(url, headers={
+        'Authorization': f'Bearer {token}',
+        'Accept': 'application/json',
+        'ConsistencyLevel': 'eventual',
+    })
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read())
+
+
+# ── User lookup ───────────────────────────────────────────────────────────────
+
+def lookup_user_by_email(email: str) -> dict | None:
+    """Return Azure AD user profile for the given email, or None if not found."""
+    try:
+        encoded = urllib.parse.quote(f"mail eq '{email}'")
+        result = _graph(f'/users?$filter={encoded}&$select=displayName,mail,jobTitle,department,officeLocation,mobilePhone,businessPhones')
+        users = result.get('value', [])
+        return users[0] if users else None
+    except Exception:
+        return None
+
+
+def lookup_user_by_name(name: str) -> list[dict]:
+    """Search Azure AD users by display name (partial match). Returns up to 10 results."""
+    try:
+        result = _graph('/users', {
+            '$search': f'"displayName:{name}"',
+            '$select': 'displayName,mail,jobTitle,department,officeLocation',
+            '$top': 10,
+        })
+        return result.get('value', [])
+    except Exception:
+        return []
+
+
+def enrich_user_from_graph(email: str) -> dict:
+    """
+    Get the freshest user info from Azure AD.
+    Returns dict with: display_name, email, job_title, department, office, phone
+    Falls back to empty strings on any failure.
+    """
+    try:
+        user = lookup_user_by_email(email)
+        if not user:
+            return {}
+        phones = user.get('businessPhones', [])
+        return {
+            'display_name': user.get('displayName', ''),
+            'email': user.get('mail', ''),
+            'job_title': user.get('jobTitle', ''),
+            'department': user.get('department', ''),
+            'office': user.get('officeLocation', ''),
+            'phone': user.get('mobilePhone') or (phones[0] if phones else ''),
+        }
+    except Exception:
+        return {}
+
+
+# ── SharePoint ────────────────────────────────────────────────────────────────
+
+def search_sharepoint(query: str, top: int = 8) -> list[dict]:
+    """
+    Full-text search across all SharePoint files the app can access.
+    Returns list of dicts: name, webUrl, driveId, itemId, size, lastModified
+    """
+    try:
+        payload = json.dumps({
+            'requests': [{
+                'entityTypes': ['driveItem'],
+                'query': {'queryString': query},
+                'fields': ['name', 'webUrl', 'parentReference', 'size', 'lastModifiedDateTime'],
+                'size': top,
+            }]
+        }).encode()
+        token = get_access_token()
+        req = urllib.request.Request(
+            f'{GRAPH_BASE}/search/query',
+            data=payload,
+            headers={
+                'Authorization': f'Bearer {token}',
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+            },
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+
+        hits = []
+        for resp_item in result.get('value', []):
+            for hit in resp_item.get('hitsContainers', []):
+                for h in hit.get('hits', []):
+                    res = h.get('resource', {})
+                    parent = res.get('parentReference', {})
+                    hits.append({
+                        'name': res.get('name', ''),
+                        'webUrl': res.get('webUrl', ''),
+                        'driveId': parent.get('driveId', ''),
+                        'itemId': res.get('id', ''),
+                        'size': res.get('size', 0),
+                        'lastModified': res.get('lastModifiedDateTime', ''),
+                    })
+        return hits
+    except Exception:
+        return []
+
+
+def list_library(drive_id: str, folder_path: str = '') -> list[dict]:
+    """List files/folders in a SharePoint document library (top-level or sub-folder)."""
+    try:
+        if folder_path:
+            path = f'/drives/{drive_id}/root:/{urllib.parse.quote(folder_path)}:/children'
+        else:
+            path = f'/drives/{drive_id}/root/children'
+        result = _graph(path, {'$top': 50, '$select': 'name,size,folder,webUrl,lastModifiedDateTime'})
+        return result.get('value', [])
+    except Exception:
+        return []
+
+
+def read_file_text(drive_id: str, item_id: str, max_chars: int = 8000) -> str:
+    """
+    Download a SharePoint file and extract its text content.
+    Supports: .txt, .csv, .json, .md, .html, .xml
+    For .xlsx/.pdf, uses Graph API's text conversion where available.
+    Returns text string (truncated to max_chars).
+    """
+    try:
+        token = get_access_token()
+        # Try the text-content endpoint (works for most Office files & PDFs)
+        url = f'{GRAPH_BASE}/drives/{drive_id}/items/{item_id}/content'
+        req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            content_type = resp.headers.get('Content-Type', '')
+            raw = resp.read()
+
+        # Decode text formats directly
+        if any(ct in content_type for ct in ['text/', 'json', 'csv', 'xml']):
+            text = raw.decode('utf-8', errors='replace')
+            return text[:max_chars]
+
+        # For Excel, try to parse with openpyxl if available
+        if 'spreadsheet' in content_type or 'excel' in content_type:
+            try:
+                import io, openpyxl
+                wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+                lines = []
+                for sheet in wb.worksheets[:3]:  # first 3 sheets
+                    lines.append(f'[Sheet: {sheet.title}]')
+                    for row in sheet.iter_rows(max_row=100, values_only=True):
+                        row_str = '\t'.join(str(c) if c is not None else '' for c in row)
+                        if row_str.strip():
+                            lines.append(row_str)
+                return '\n'.join(lines)[:max_chars]
+            except ImportError:
+                pass
+
+        # For PDFs, try to extract via Graph's /content?format=text
+        if 'pdf' in content_type:
+            try:
+                url2 = f'{GRAPH_BASE}/drives/{drive_id}/items/{item_id}/content?format=text'
+                req2 = urllib.request.Request(url2, headers={'Authorization': f'Bearer {token}'})
+                with urllib.request.urlopen(req2, timeout=30) as resp2:
+                    return resp2.read().decode('utf-8', errors='replace')[:max_chars]
+            except Exception:
+                pass
+
+        return f'[File downloaded ({len(raw):,} bytes) but format not directly readable as text]'
+    except Exception as e:
+        return f'[Error reading file: {e}]'
+
+
+def get_file_download_url(drive_id: str, item_id: str) -> str:
+    """Return a short-lived download URL for a SharePoint file."""
+    try:
+        result = _graph(f'/drives/{drive_id}/items/{item_id}', {'$select': '@microsoft.graph.downloadUrl,webUrl'})
+        return result.get('@microsoft.graph.downloadUrl') or result.get('webUrl', '')
+    except Exception:
+        return ''
+
+
+# ── Olly integration helpers ──────────────────────────────────────────────────
+
+def olly_search_files(query: str) -> str:
+    """
+    Search SharePoint for files matching the query.
+    Returns a formatted string for inclusion in Olly's system prompt.
+    """
+    hits = search_sharepoint(query, top=5)
+    if not hits:
+        return f'SHAREPOINT SEARCH for "{query}": No files found.\n'
+    lines = [f'SHAREPOINT SEARCH for "{query}" ({len(hits)} results):']
+    for h in hits:
+        size_kb = h['size'] // 1024 if h['size'] else 0
+        modified = h['lastModified'][:10] if h['lastModified'] else ''
+        lines.append(f'- {h["name"]} ({size_kb} KB, modified {modified})')
+        lines.append(f'  URL: {h["webUrl"]}')
+        lines.append(f'  driveId: {h["driveId"]} | itemId: {h["itemId"]}')
+    return '\n'.join(lines) + '\n'
+
+
+def olly_read_file(drive_id: str, item_id: str, filename: str = '') -> str:
+    """
+    Read a SharePoint file and return its content formatted for Olly's context.
+    """
+    text = read_file_text(drive_id, item_id)
+    header = f'SHAREPOINT FILE CONTENT ({filename or item_id}):\n'
+    return header + text + '\n'
+
+
+def olly_enrich_user(email: str) -> str:
+    """
+    Get user info from Azure AD and format it for Olly's system prompt.
+    Returns empty string if lookup fails.
+    """
+    info = enrich_user_from_graph(email)
+    if not info:
+        return ''
+    parts = [f'AZURE AD PROFILE for {email}:']
+    for key, val in info.items():
+        if val:
+            parts.append(f'- {key.replace("_", " ").title()}: {val}')
+    return '\n'.join(parts) + '\n'

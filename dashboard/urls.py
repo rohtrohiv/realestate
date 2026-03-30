@@ -63,6 +63,7 @@ urlpatterns = [
     path('ai-file-chat/', views.ai_file_chat, name='ai_file_chat'),
     path('ai-voice/', views.ai_voice_chat, name='ai_voice_chat'),
     path('ai-tts/', views.ai_tts, name='ai_tts'),
+    path('ai-sharepoint/', views.ai_sharepoint, name='ai_sharepoint'),
     path('ai-report-pdf/', views.ai_report_pdf, name='ai_report_pdf'),
     path('ai-chart-pdf/', views.ai_chart_pdf, name='ai_chart_pdf'),
     path('ai-report-excel/', views.ai_report_excel, name='ai_report_excel'),

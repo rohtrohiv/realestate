@@ -25702,9 +25702,10 @@ def _ai_chat_inner(request):
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
 
-	# ── Look up current user's employee record ──
+	# ── Look up current user's employee record + enrich from Azure AD ──
 	from dashboard.models import OllyConversation, OllyMessage, OllyKnowledge, OllyUserProfile, OllyEmployee
 	_current_user_emp = None
+	_graph_user_info = {}
 	try:
 		if request.user.email:
 			_current_user_emp = OllyEmployee.objects.filter(email__iexact=request.user.email, employment_status='Active').first()
@@ -25713,6 +25714,13 @@ def _ai_chat_inner(request):
 				first_name__iexact=request.user.first_name, last_name__iexact=request.user.last_name,
 				employment_status='Active'
 			).first()
+	except Exception:
+		pass
+	# Enrich with fresh Azure AD data (real job title, department)
+	try:
+		from dashboard.graph_api import enrich_user_from_graph
+		if request.user.email:
+			_graph_user_info = enrich_user_from_graph(request.user.email)
 	except Exception:
 		pass
 
@@ -25829,6 +25837,23 @@ def _ai_chat_inner(request):
 							f"Hired: {e.hire_date} | Tenure: {e.tenure_years}yr"
 						)
 					_employee_context = '\n'.join(_emp_lines) + '\n\n'
+				# If no local results found, fall back to Azure AD lookup
+				if not _emp_results and _names_to_search:
+					try:
+						from dashboard.graph_api import lookup_user_by_name
+						_graph_results = []
+						for name in _names_to_search[:2]:
+							_graph_results.extend(lookup_user_by_name(name))
+						if _graph_results:
+							_graph_lines = [f'AZURE AD LOOKUP ({len(_graph_results)} results from Microsoft directory):']
+							for gu in _graph_results[:10]:
+								_graph_lines.append(
+									f'- {gu.get("displayName","")} | {gu.get("jobTitle","N/A")} | '
+									f'{gu.get("department","N/A")} | {gu.get("mail","")}'
+								)
+							_employee_context = '\n'.join(_graph_lines) + '\n\n'
+					except Exception:
+						pass
 	except Exception as _emp_exc:
 		print(f'[OLLY] Employee lookup error: {_emp_exc}')
 
@@ -26425,28 +26450,38 @@ def _ai_chat_inner(request):
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
+		_wants_sharepoint = any(w in _msg_lower for w in ['sharepoint', 'document', 'file', 'policy', 'procedure', 'onboarding', 'handbook', 'template', 'form', 'shared drive', 'folder', 'upload', 'read the', 'find the file', 'look up the file'])
 
-		# Build current user identity string
+		# Build current user identity string — Graph AD data takes priority over CSV
 		_cu = request.user
-		_cu_name = f"{_cu.first_name} {_cu.last_name}".strip() or _cu.username
-		_cu_email = _cu.email or ''
-		if _current_user_emp:
-			_cu_identity = (
-				f"CURRENT USER (the person you are speaking with right now):\n"
-				f"- Name: {_current_user_emp.first_name} {_current_user_emp.last_name}\n"
-				f"- Email: {_cu_email}\n"
-				f"- Job Title: {_current_user_emp.job_title}\n"
-				f"- Department/Property: {_current_user_emp.property_name}\n"
-				f"- Reports to: {_current_user_emp.supervisor_name}\n"
-				f"- Employment Status: {_current_user_emp.employment_status}\n\n"
-			)
-		else:
-			_cu_identity = (
-				f"CURRENT USER (the person you are speaking with right now):\n"
-				f"- Name: {_cu_name}\n"
-				f"- Email: {_cu_email}\n"
-				f"- Note: No employee record found — they may be a new employee or contractor.\n\n"
-			)
+		_cu_name = (
+			_graph_user_info.get('display_name')
+			or f"{_cu.first_name} {_cu.last_name}".strip()
+			or _cu.username
+		)
+		_cu_email = _graph_user_info.get('email') or _cu.email or ''
+		_cu_title = (
+			_graph_user_info.get('job_title')
+			or (_current_user_emp.job_title if _current_user_emp else '')
+		)
+		_cu_dept = (
+			_graph_user_info.get('department')
+			or (_current_user_emp.property_name if _current_user_emp else '')
+		)
+		_cu_office = _graph_user_info.get('office', '')
+		_cu_phone = _graph_user_info.get('phone', '')
+		_cu_supervisor = _current_user_emp.supervisor_name if _current_user_emp else ''
+		_cu_identity = (
+			f"CURRENT USER (the person you are speaking with right now):\n"
+			f"- Name: {_cu_name}\n"
+			f"- Email: {_cu_email}\n"
+			+ (f"- Job Title: {_cu_title}\n" if _cu_title else '')
+			+ (f"- Department: {_cu_dept}\n" if _cu_dept else '')
+			+ (f"- Office Location: {_cu_office}\n" if _cu_office else '')
+			+ (f"- Phone: {_cu_phone}\n" if _cu_phone else '')
+			+ (f"- Reports to: {_cu_supervisor}\n" if _cu_supervisor else '')
+			+ "\n"
+		)
 
 		portfolio_context = (
 			f"You are Olly, the AI assistant for Olympus Property Management.\n"
@@ -26516,6 +26551,29 @@ def _ai_chat_inner(request):
 		if _wants_financials or _wants_trends:
 			portfolio_context += (actuals_section if actuals_section else '')
 			portfolio_context += (yoy_section if yoy_section else '')
+		if _wants_sharepoint:
+			try:
+				from dashboard.graph_api import list_library, olly_search_files
+				_sp_context = 'SHAREPOINT ACCESS — You have access to the Olympus Connection SharePoint intranet.\n'
+				_sp_context += 'Available document libraries:\n'
+				_sp_context += '- Shared Documents (general files)\n'
+				_sp_context += '- Budgets (2025 and 2026 budget folders)\n'
+				_sp_context += '- Onboarding (employee onboarding materials)\n'
+				_sp_context += '- Audit Reports\n'
+				_sp_context += '- Shout Outs Reports\n\n'
+				_sp_context += 'To read a specific file, tell the user you can retrieve it and ask them to confirm.\n'
+				_sp_context += 'To list files in a library, you can say what is available.\n\n'
+				# List Budgets library so Olly knows what budget files exist
+				if 'budget' in _msg_lower:
+					_budget_drive = 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGNnj28LtzDR4ZIWeDH0-GS'
+					_budget_items = list_library(_budget_drive)
+					if _budget_items:
+						_sp_context += 'BUDGETS LIBRARY contents:\n'
+						for _bi in _budget_items:
+							_sp_context += f'- {_bi["name"]} ({"folder" if "folder" in _bi else f\"{_bi.get(\"size\",0)//1024} KB\"})\n'
+				portfolio_context += _sp_context
+			except Exception:
+				pass
 
 		# Inject learned knowledge, user preferences, and employee lookups
 		if _employee_context:
@@ -26749,6 +26807,57 @@ def ai_tts(request):
 		return JsonResponse({'audio': audio_b64})
 	except Exception as e:
 		return JsonResponse({'error': f'TTS failed: {e}'}, status=500)
+
+
+@login_required
+def ai_sharepoint(request):
+	"""SharePoint file browser/reader for Olly. Supports list and read actions."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	try:
+		body = json.loads(request.body)
+		action = body.get('action', 'list')  # 'list' | 'read' | 'search'
+		drive_id = body.get('drive_id', '')
+		item_id = body.get('item_id', '')
+		folder_path = body.get('folder_path', '')
+		query = body.get('query', '')
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'error': 'Invalid request'}, status=400)
+
+	try:
+		from dashboard.graph_api import list_library, read_file_text, search_sharepoint
+
+		if action == 'search':
+			hits = search_sharepoint(query or 'olympus', top=10)
+			return JsonResponse({'results': hits})
+
+		elif action == 'list':
+			if not drive_id:
+				# Return list of known drives
+				return JsonResponse({'drives': [
+					{'id': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGikqtiGs6QQ7Mau9W-tNbl', 'name': 'Shared Documents'},
+					{'id': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGNnj28LtzDR4ZIWeDH0-GS', 'name': 'Budgets'},
+					{'id': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rFI7f2Bh0QxS6axajKUwoyP', 'name': 'Onboarding'},
+					{'id': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rFGea-ivLOaQYAxlzgUzHEG', 'name': 'Audit Reports'},
+					{'id': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGVdICjJF8ARrhmL4gGAjZk', 'name': 'Shout Outs Reports'},
+				]})
+			items = list_library(drive_id, folder_path)
+			return JsonResponse({'items': items})
+
+		elif action == 'read':
+			if not drive_id or not item_id:
+				return JsonResponse({'error': 'drive_id and item_id required'}, status=400)
+			filename = body.get('filename', '')
+			text = read_file_text(drive_id, item_id)
+			return JsonResponse({'content': text, 'filename': filename})
+
+		else:
+			return JsonResponse({'error': f'Unknown action: {action}'}, status=400)
+
+	except Exception as e:
+		import traceback as _tb
+		print('[SHAREPOINT]', _tb.format_exc())
+		return JsonResponse({'error': str(e)}, status=500)
 
 
 @login_required
