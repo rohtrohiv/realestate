@@ -17227,8 +17227,24 @@ def dashboard(request):
 
 
 @login_required
-def property_snapshots_api(request):
-	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded)."""
+def property_snapshots_api(request, _as_of_date=None):
+	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded).
+
+	_as_of_date: optional date upper bound — when called from overview_page this is
+	             latest_kpi_date so rankings match the "As of MM/DD/YYYY" shown on the page.
+	             Can also be supplied via GET param 'as_of_date' (format: MM/DD/YYYY) for
+	             client-side AJAX calls so rankings refresh dynamically when the date changes.
+	"""
+	# If called via AJAX (GET param), parse the date from the request
+	if _as_of_date is None:
+		_as_of_str = request.GET.get('as_of_date', '').strip()
+		if _as_of_str:
+			try:
+				from datetime import datetime as _dt_parse
+				_as_of_date = _dt_parse.strptime(_as_of_str, '%m/%d/%Y').date()
+			except (ValueError, TypeError):
+				pass
+
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 	snap = {}
 	latest = None  # Will be set by the KPI query below; used by trade out snapshot
@@ -17281,6 +17297,12 @@ def property_snapshots_api(request):
 				pass
 		if latest is None:
 			latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
+		# Use last complete month (with revenue data) to match card values.
+		# If _as_of_date is provided, cap to that date so rankings match the overview "As of" date.
+		_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
+		if _as_of_date:
+			_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
+		latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		if latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
@@ -17467,6 +17489,46 @@ def property_snapshots_api(request):
 					_att_rows.append({'name': _pn, 'code': _code, 'value': round(float(_avg), 1)})
 			if _att_rows:
 				snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
+	except:
+		pass
+
+	# ── Override avg_turn_time with AVG(turn_time_measure_second) from drill-through ──
+	try:
+		_att_where = ['turn_time_measure_second IS NOT NULL']
+		_att_params = []
+		if allowed_property_names is not None:
+			if allowed_property_names:
+				_att_where.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_att_params.extend(allowed_property_names)
+			else:
+				_att_where.append('1=0')
+		_att_where.append("LOWER(COALESCE(equity_partner, '')) NOT LIKE %s")
+		_att_params.append('%livcor%')
+		if inv_list:
+			_att_where.append('equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')')
+			_att_params.extend(inv_list)
+		if comm_list:
+			_att_where.append('community_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
+			_att_params.extend(comm_list)
+		if _as_of_date:
+			_att_where.append('"Make Ready Date"::date <= %s')
+			_att_params.append(_as_of_date)
+		_att_w = ' WHERE ' + ' AND '.join(_att_where)
+		with connection.cursor() as _cur:
+			_cur.execute(
+				'SELECT community_name, AVG(turn_time_measure_second) '
+				'FROM web_ai.avg_turn_time_drill_through'
+				+ _att_w +
+				' GROUP BY community_name ORDER BY community_name',
+				_att_params,
+			)
+			_att_rows = []
+			for _pn, _avg in _cur.fetchall():
+				_pn = (_pn or '').strip()
+				if _pn and _avg is not None:
+					_att_rows.append({'name': _pn, 'value': round(float(_avg), 1)})
+		if _att_rows:
+			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except Exception as _att_exc:
 		print(f'[SNAPSHOT] avg_turn_time drill-through fallback failed: {_att_exc}')
 
@@ -17539,20 +17601,21 @@ def property_snapshots_api(request):
 			_del_where.append('community_name IN (' + ','.join(['%%s'] * len(comm_list)) + ')')
 			_del_params.extend(comm_list)
 		_del_w = ' WHERE ' + ' AND '.join(_del_where)
-		# Determine fiscal period from as_of param, or from the KPI date already resolved
-		_del_period = None
-		if _snap_as_of:
-			try:
-				_del_dt = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-				_del_period = f'{_del_dt.month:02d}{_del_dt.year}'
-			except (ValueError, TypeError):
-				pass
-		if not _del_period and latest:
-			# Use the KPI date already resolved at top of function (respects as_of or defaults to latest with revenue)
-			_del_period = f'{latest.month:02d}{latest.year}'
-		_del_period_sql = f"'{_del_period}'" if _del_period else (
-			"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
-			" ORDER BY SUBSTRING(\"Fiscal As Of month Year\" FROM 3) || SUBSTRING(\"Fiscal As Of month Year\" FROM 1 FOR 2) DESC LIMIT 1)")
+		# Find the latest fiscal period on or before _as_of_date.
+		# "Fiscal As Of month Year" is stored as MMYYYY text — use TO_DATE for chronological sort.
+		if _as_of_date:
+			_del_period_sql = (
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				" WHERE TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') <= %s"
+				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
+			)
+			_del_params_final = _del_params + [_as_of_date]
+		else:
+			_del_period_sql = (
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
+			)
+			_del_params_final = _del_params
 		with connection.cursor() as _cur:
 			_cur.execute(
 				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric),'
@@ -17562,7 +17625,7 @@ def property_snapshots_api(request):
 				f' FROM web_ai.delinquency_drill_through_v2{_del_w}'
 				f' AND "Fiscal As Of month Year" = {_del_period_sql}'
 				f' GROUP BY community_name ORDER BY community_name',
-				_del_params
+				_del_params_final
 			)
 			_del_rows = []
 			for _pn, _total, _units, _d030, _d3060, _d6090, _d90p in _cur.fetchall():
@@ -17682,7 +17745,8 @@ def property_snapshots_api(request):
 			pident_exp = _quote_ident(prop_col_exp)
 			tident = _quote_ident(unit_type_col)
 			mident = _quote_ident(move_out_col)
-			cutoff = (date.today() + timedelta(days=56)).strftime('%Y-%m-%d')
+			_exp_base = _as_of_date if _as_of_date else date.today()
+			cutoff = (_exp_base + timedelta(days=56)).strftime('%Y-%m-%d')
 			rls_clauses_exp = []
 			rls_params_exp = []
 			# None = full access (corporate/regional/developer); [] = no access.
@@ -17800,6 +17864,14 @@ def property_snapshots_api(request):
 			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
 				investor__icontains='livcor'
 			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
+		# Use the physical month close date (matching KPI period) for consistency.
+		# If _as_of_date is provided use it directly; otherwise look it up.
+		if _as_of_date:
+			_occ_kpi_date = _as_of_date
+		else:
+			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
+				investor__icontains='livcor'
+			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		if _occ_kpi_date:
 			occ_latest = occ_qs.filter(snapshotdate__lte=_occ_kpi_date).aggregate(latest=Max('snapshotdate'))['latest']
 		else:
@@ -17852,6 +17924,10 @@ def property_snapshots_api(request):
 				pass
 		if not fin_latest:
 			fin_latest = fin_qs.aggregate(latest=Max('month_end_date'))['latest']
+		_fin_base = fin_qs
+		if _as_of_date:
+			_fin_base = _fin_base.filter(month_end_date__lte=_as_of_date)
+		fin_latest = _fin_base.aggregate(latest=Max('month_end_date'))['latest']
 		if fin_latest:
 			# Query fields without the problematic noi_as_%_of_revenue column
 			# (the % in that db_column name breaks psycopg3 parameter parsing)
@@ -17942,6 +18018,8 @@ def property_snapshots_api(request):
 					curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
 			else:
 				curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
+			_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
+			curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if curr_latest:
 				prior_target = curr_latest.replace(year=curr_latest.year - 1)
 				# Find closest snapshot to the prior year date
@@ -17989,6 +18067,8 @@ def property_snapshots_api(request):
 					_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
 			else:
 				_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
+			_er_base = _er_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else _er_qs
+			_er_latest = _er_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if _er_latest:
 				_er_prior_target = _er_latest.replace(year=_er_latest.year - 1)
 				_er_prior_date = _er_qs.filter(snapshotdate__lte=_er_prior_target).aggregate(latest=Max('snapshotdate'))['latest']
@@ -18038,6 +18118,8 @@ def property_snapshots_api(request):
 					ipr_latest = ipr_qs.aggregate(latest=Max('snapshotdate'))['latest']
 			else:
 				ipr_latest = ipr_qs.aggregate(latest=Max('snapshotdate'))['latest']
+			_ipr_base = ipr_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ipr_qs
+			ipr_latest = _ipr_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if ipr_latest:
 				ipr_rows = []
 				for r in ipr_qs.filter(snapshotdate=ipr_latest).values('property_name', 'avg_amount_per_sqft'):
@@ -18079,6 +18161,8 @@ def property_snapshots_api(request):
 					pass
 			if not curr_month:
 				curr_month = fin_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			_fin_fb_base = fin_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else fin_qs
+			curr_month = _fin_fb_base.aggregate(latest=Max('enddateofmonth'))['latest']
 			if curr_month:
 				prior_month = curr_month.replace(year=curr_month.year - 1)
 				# Find closest prior year month
@@ -18136,7 +18220,7 @@ def property_snapshots_api(request):
 	try:
 		from django.db import connection as _to_conn
 		# Use the same as-of date as the page (latest KPI month with revenue)
-		_snap_ref = latest or date.today()
+		_snap_ref = _as_of_date or latest or date.today()
 		_snap_month_start = _snap_ref.replace(day=1)
 		if _snap_ref.month == 12:
 			_snap_month_end = date(_snap_ref.year + 1, 1, 1)
@@ -18145,7 +18229,6 @@ def property_snapshots_api(request):
 
 		_to_rls = [
 			'"Trade_Out_$" IS NOT NULL',
-
 			'"Current_lease_Lease_Start"::date >= %s',
 			'"Current_lease_Lease_Start"::date < %s',
 		]
@@ -18227,6 +18310,8 @@ def property_snapshots_api(request):
 				_yl = _yq.aggregate(latest=Max('enddateofmonth'))['latest']
 		else:
 			_yl = _yq.aggregate(latest=Max('enddateofmonth'))['latest']
+		_yq_base = _yq.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else _yq
+		_yl = _yq_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		if _yl:
 			_yp_target = _yl.replace(year=_yl.year - 1)
 			_yp = _yq.filter(enddateofmonth__lte=_yp_target).aggregate(latest=Max('enddateofmonth'))['latest']
@@ -18265,15 +18350,27 @@ def property_snapshots_api(request):
 				else:
 					_sr_py_where.append('1=0')
 			_sr_py_w = ' WHERE ' + ' AND '.join(_sr_py_where)
+			# Use _as_of_date as reference for prior-year window if provided
+			_sr_ref = _as_of_date if _as_of_date else None
 			with connection.cursor() as _cur:
-				_cur.execute(
-					f'SELECT community_name, AVG(days_open)'
-					f' FROM web_ai.service_request_drill_through{_sr_py_w}'
-					f" AND created_date < (CURRENT_DATE - INTERVAL '1 year')"
-					f" AND created_date >= (CURRENT_DATE - INTERVAL '2 years')"
-					f' GROUP BY community_name',
-					_sr_py_params
-				)
+				if _sr_ref:
+					_cur.execute(
+						f'SELECT community_name, AVG(days_open)'
+						f' FROM web_ai.service_request_drill_through{_sr_py_w}'
+						f" AND created_date < (%s - INTERVAL '1 year')"
+						f" AND created_date >= (%s - INTERVAL '2 years')"
+						f' GROUP BY community_name',
+						_sr_py_params + [_sr_ref, _sr_ref]
+					)
+				else:
+					_cur.execute(
+						f'SELECT community_name, AVG(days_open)'
+						f' FROM web_ai.service_request_drill_through{_sr_py_w}'
+						f" AND created_date < (CURRENT_DATE - INTERVAL '1 year')"
+						f" AND created_date >= (CURRENT_DATE - INTERVAL '2 years')"
+						f' GROUP BY community_name',
+						_sr_py_params
+					)
 				_sr_py = {(r[0] or '').strip(): round(float(r[1]), 2) for r in _cur.fetchall() if r[0] and r[1] is not None}
 			for row in snap['service_requests']['rows']:
 				pv = _sr_py.get(row['name'])
@@ -18305,6 +18402,8 @@ def property_snapshots_api(request):
 					_ol = _oq.aggregate(latest=Max('snapshotdate'))['latest']
 			else:
 				_ol = _oq.aggregate(latest=Max('snapshotdate'))['latest']
+			_oq_base = _oq.filter(snapshotdate__lte=_as_of_date) if _as_of_date else _oq
+			_ol = _oq_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if _ol:
 				_op_target = _ol.replace(year=_ol.year - 1)
 				_op = _oq.filter(snapshotdate__lte=_op_target).aggregate(latest=Max('snapshotdate'))['latest']
@@ -18347,6 +18446,8 @@ def property_snapshots_api(request):
 				_fl = _fq.aggregate(latest=Max('month_end_date'))['latest']
 		else:
 			_fl = _fq.aggregate(latest=Max('month_end_date'))['latest']
+		_fq_base = _fq.filter(month_end_date__lte=_as_of_date) if _as_of_date else _fq
+		_fl = _fq_base.aggregate(latest=Max('month_end_date'))['latest']
 		if _fl:
 			_fp_target = _fl.replace(year=_fl.year - 1)
 			_fp = _fq.filter(month_end_date__lte=_fp_target).aggregate(latest=Max('month_end_date'))['latest']
@@ -18432,6 +18533,84 @@ def property_snapshots_api(request):
 	for k, lbl, u in defaults:
 		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
 
+	# ── Data reference dates for gear icon "Data As Of" display ──
+	# Each metric has its own try/except so one failure cannot suppress others.
+	_snap_dates = {}
+	from datetime import date as _ddate
+	_ref_date = _as_of_date if _as_of_date else _ddate.today()
+	_ref_str  = _ref_date.strftime('%b %d, %Y')
+
+	# KPI ceiling date (used by occupancy + renewal_conversion)
+	try:
+		if _as_of_date:
+			_kd = _as_of_date
+		else:
+			_kd = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor').filter(
+				total_rental_income__isnull=False
+			).aggregate(m=Max('enddateofmonth'))['m']
+		if _kd:
+			_snap_dates['renewal_conversion'] = {'date': _kd.strftime('%b %Y'), 'field': 'enddateofmonth', 'table': 'web_ai.olympus_lease_kpis_trend_monthly'}
+	except Exception:
+		_kd = None
+
+	# Occupancy snapshot date
+	try:
+		_occ_qs_d = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		if _kd:
+			_od = _occ_qs_d.filter(snapshotdate__lte=_kd).aggregate(m=Max('snapshotdate'))['m']
+		else:
+			_od = _occ_qs_d.aggregate(m=Max('snapshotdate'))['m']
+		if _od:
+			_snap_dates['occupancy'] = {'date': _od.strftime('%b %d, %Y'), 'field': 'snapshot_date', 'table': 'web_ai.olympus_lease_trend_analysis'}
+	except Exception:
+		pass
+
+	# Finance scorecard date (5 metrics share this)
+	try:
+		_fin_qs_d = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
+		if _as_of_date:
+			_fin_qs_d = _fin_qs_d.filter(month_end_date__lte=_as_of_date)
+		_fd = _fin_qs_d.aggregate(m=Max('month_end_date'))['m']
+		if _fd:
+			_fd_str = _fd.strftime('%b %Y')
+			for _fk in ('executed_rent_yoy', 'in_place_rent_per_sqft', 'yoy_operating_revenue', 'yoy_expense', 'noi_percent_revenue'):
+				_snap_dates[_fk] = {'date': _fd_str, 'field': 'month_end_date', 'table': 'web_ai.finance_kpi_scorecard'}
+	except Exception:
+		pass
+
+	# Delinquency fiscal period (separate block — failure must not affect others)
+	try:
+		with connection.cursor() as _dc:
+			if _as_of_date:
+				_dc.execute(
+					"SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through "
+					"WHERE TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') <= %s "
+					"ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1",
+					[_as_of_date],
+				)
+			else:
+				_dc.execute(
+					"SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through "
+					"ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1"
+				)
+			_dr = _dc.fetchone()
+			if _dr and _dr[0]:
+				_del_period = _humanize_fiscal_label(str(_dr[0])).replace('-', ' ')
+				_snap_dates['delinquency'] = {'date': _del_period, 'field': '"Fiscal As Of month Year" (TO_DATE cast \u2264 As of date)', 'table': 'web_ai.delinquency_drill_through'}
+	except Exception:
+		# Fallback: show the reference date even if the exact fiscal period lookup fails
+		_snap_dates['delinquency'] = {'date': _ref_str, 'field': '"Fiscal As Of month Year" \u2264 As of date', 'table': 'web_ai.delinquency_drill_through'}
+
+	# Exposure, Trade Out, Service Requests, Avg Turn Time — no DB query needed
+	_snap_dates['exposure']         = {'date': f'As of {_ref_str}', 'field': 'move_out_date \u2264 As of date + 56 days', 'table': 'web_ai.total_unit_occupancy_drill_through'}
+	_snap_dates['trade_out']        = {'date': f'Rolling 12 months ending {_ref_str}', 'field': '"Current Lease Start Date" (12-month window)', 'table': 'web_ai.trade_out_drill_through'}
+	_snap_dates['service_requests'] = {'date': f'As of {_ref_str}', 'field': 'created_date \u2264 As of date (open requests only)', 'table': 'web_ai.service_request_drill_through'}
+	_snap_dates['avg_turn_time']    = {'date': f'As of {_ref_str}', 'field': '"Make Ready Date" \u2264 As of date', 'table': 'web_ai.avg_turn_time_drill_through'}
+
+	snap['_dates'] = _snap_dates
+	# Record which "as of" date this snapshot was built for so the client can verify alignment
+	snap['_as_of_date'] = _as_of_date.strftime('%m/%d/%Y') if _as_of_date else None
+
 	# ── Property info (city, state, units) from web_ai.vw_property_source_of_truth ──
 	try:
 		_pi = {}
@@ -18474,6 +18653,24 @@ def property_snapshots_api(request):
 		snap['_prop_info'] = _pi
 	except Exception:
 		pass
+
+	# ── Excluded LivCor property names (for gear icon Portfolio Coverage row) ──
+	try:
+		_livcor_snap = OlympusLeaseTrendAnalysis.objects.filter(
+			investor__iexact='livcor'
+		).aggregate(m=Max('snapshotdate'))['m']
+		if _livcor_snap:
+			_livcor_names = list(
+				OlympusLeaseTrendAnalysis.objects.filter(
+					investor__iexact='livcor',
+					snapshotdate=_livcor_snap,
+				).values_list('property_name', flat=True).distinct()
+			)
+			snap['_excluded_livcor'] = sorted(n for n in _livcor_names if n)
+		else:
+			snap['_excluded_livcor'] = []
+	except Exception:
+		snap['_excluded_livcor'] = []
 
 	return JsonResponse(snap)
 
@@ -25156,15 +25353,16 @@ def overview_page(request):
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
-		'is_developer': bool(_get_user_group_slugs(request) & {'spdeveloper', 'spcorporate'}),
+		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'revenue_by_property_json': json.dumps(_build_revenue_by_property(current_kpi)),
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
 	}
-	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed)
+	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed).
+	# Pass latest_kpi_date so all rankings are capped to the "As of MM/DD/YYYY" shown on the page.
 	try:
-		_snap_resp = property_snapshots_api(request)
+		_snap_resp = property_snapshots_api(request, _as_of_date=latest_kpi_date)
 		context['snapshot_data_json'] = _snap_resp.content.decode('utf-8')
 	except Exception:
 		context['snapshot_data_json'] = '{}'

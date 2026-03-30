@@ -1188,6 +1188,9 @@ const _allKpis = {
   trade_out_sub: '{% if trade_out_count %}{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive{% endif %}',
 };
 
+// ── Developer access flag (spdeveloper group) ──
+var _isDeveloper = {{ is_developer|yesno:"true,false" }};
+
 // ── Same/All toggle logic ──
 var _ssMode = 'all';
 var _chartRev = null;
@@ -1906,6 +1909,8 @@ function fetchTrendData(months) {
 <script>
 var _snapshotData = {{ snapshot_data_json|safe }};
 var _propInfoMap  = _snapshotData._prop_info || {};
+// The "As of" date shown at the top of the page — rankings must always match this date
+var _pageAsOfDate = "{{ snapshot_date_display }}";
 
 // Build a "total_units" snapshot from occupancy data
 if (_snapshotData.occupancy && _snapshotData.occupancy.rows) {
@@ -2189,7 +2194,7 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
             extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + posStr + '</div>';
         }
     }
-    var gearBtn = '<button class="perf-gear-btn" onclick="if(window.openPerfCard){event.stopPropagation();openPerfCard(\'' + primaryKey + '\');}" title="Data source info"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>';
+    var gearBtn = _isDeveloper ? '<button class="perf-gear-btn" onclick="if(window.openPerfCard){event.stopPropagation();openPerfCard(\'' + primaryKey + '\');}" title="Data source info"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>' : '';
     return '<div class="perf-card">' +
         '<div class="perf-card-top">' +
             '<div class="perf-card-name">' + name + '</div>' +
@@ -2200,6 +2205,56 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         extraHtml +
         gearBtn +
     '</div>';
+}
+
+// ── Helper: rebuild derived fields after _snapshotData is replaced ──
+function _rebuildSnapshotDerived() {
+    if (_snapshotData.occupancy && _snapshotData.occupancy.rows) {
+        _snapshotData.total_units = {
+            label: 'Total Units', unit: '', prefix: '',
+            rows: _snapshotData.occupancy.rows.map(function(r) {
+                return { name: r.name, value: r.total || 0 };
+            }).sort(function(a, b) { return b.value - a.value; })
+        };
+    }
+    _propInfoMap = _snapshotData._prop_info || {};
+}
+
+// ── Refresh rankings for a specific "As of" date ──
+// Called automatically when the page's "As of" date changes (e.g. same-store toggle).
+function _refreshRankingsForDate(dateStr) {
+    if (!dateStr || _snapFetching) return;
+    // Already showing the correct date — nothing to do
+    if (_snapshotData && _snapshotData._as_of_date === dateStr) {
+        if (!_perfRendered) { _perfRendered = true; renderPerformers(_perfCurrentKey || 'occupancy'); }
+        return;
+    }
+    _snapFetching = true;
+    // Forward any investor / community / manager filters that may be in the page URL
+    var baseParams = '?as_of_date=' + encodeURIComponent(dateStr);
+    var qs = window.location.search;
+    if (qs) {
+        var qParts = qs.replace(/^\?/, '').split('&');
+        qParts.forEach(function(p) {
+            var key = p.split('=')[0];
+            if (key === 'investor' || key === 'regional_manager' || key === 'community') {
+                baseParams += '&' + p;
+            }
+        });
+    }
+    fetch('/api/property-snapshots/' + baseParams, { credentials: 'same-origin' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+            _snapFetching = false;
+            if (!data) return;
+            var savedRevenue = _snapshotData.revenue; // preserve server-injected revenue
+            _snapshotData = data;
+            if (savedRevenue) _snapshotData.revenue = savedRevenue;
+            _rebuildSnapshotDerived();
+            _perfRendered = false;
+            renderPerformers(_perfCurrentKey || 'occupancy');
+        })
+        .catch(function() { _snapFetching = false; });
 }
 
 var _rankToTrendKey = {occupancy:'occupancy',revenue:'revenue',renewal_conversion:'renewal_conversion',exposure:'exposure',delinquency:'delinquency',service_requests:'service_requests',avg_turn_time:'avg_turn_time',trade_out:'renewal_conversion',executed_rent_yoy:'revenue',in_place_rent_per_sqft:'revenue',yoy_operating_revenue:'revenue',yoy_expense:'revenue',noi_percent_revenue:'revenue'};
@@ -2217,9 +2272,25 @@ document.addEventListener('DOMContentLoaded', function() {
             p.classList.toggle('active', p.getAttribute('data-perf') === _rankParam);
         });
     }
+    // Initial render using pre-embedded data
     if (_snapshotData && !_perfRendered) {
         _perfRendered = true;
         renderPerformers(_perfCurrentKey || 'occupancy');
+    }
+
+    // Watch the "As of MM/DD/YYYY" element at the top of the page.
+    // If it changes (e.g. same-store mode, filter update), re-fetch and re-render rankings.
+    var _asOfEl = document.getElementById('ssAsOfDate');
+    if (_asOfEl && window.MutationObserver) {
+        var _asOfObserver = new MutationObserver(function() {
+            var txt = _asOfEl.textContent || '';
+            var m = txt.match(/(\d{2}\/\d{2}\/\d{4})/);
+            if (m && m[1] !== _pageAsOfDate) {
+                _pageAsOfDate = m[1];
+                _refreshRankingsForDate(_pageAsOfDate);
+            }
+        });
+        _asOfObserver.observe(_asOfEl, { childList: true, subtree: true, characterData: true });
     }
 });
 </script>
@@ -4998,6 +5069,13 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // ── Ranking card service info (OV_PERF_CARDS) ──────────────────────────────
+// Helper: read the actual "as of" date string from live snapshot data
+function _perfAsOfStr(key) {
+  var d = _snapshotData && _snapshotData._dates && _snapshotData._dates[key];
+  if (!d) return _pageAsOfDate || 'As of date';
+  return typeof d === 'object' ? d.date : d;
+}
+
 var OV_PERF_CARDS = {
   occupancy: {
     title: 'Occupancy Ranking',
@@ -5006,108 +5084,178 @@ var OV_PERF_CARDS = {
     fields: ['occupied_units', 'total_units', 'community_name', 'snapshot_date', 'equity_partner'],
     filters: function() {
       var rows = _snapshotData && _snapshotData.occupancy ? _snapshotData.occupancy.rows : [];
-      return ['Excludes LivCor (equity_partner)', 'Latest snapshot_date', rows.length + ' properties ranked'];
+      return [
+        'Excludes LivCor (equity_partner)',
+        'snapshot_date \u2264 As of date \u2192 latest snapshot on or before ' + _perfAsOfStr('occupancy'),
+        rows.length + ' properties ranked'
+      ];
     },
-    yoy: 'YoY change vs prior year — current occupancy % (at snapshot date) minus occupancy % at closest snapshot ~1 year ago (web_ai.olympus_lease_trend_analysis). E.g. 94.2% now vs 93.7% PY = +0.5% YoY shown on card.',
+    yoy: 'YoY change vs prior year — current occupancy % (at snapshot_date) minus occupancy % at closest snapshot ~1 year ago (web_ai.olympus_lease_trend_analysis). E.g. 94.2% now vs 93.7% PY = +0.5% YoY shown on card.',
     notes: 'Percentage of units occupied per property. Ranked highest to lowest. Card shows occupied, vacant, and total unit counts.'
   },
   exposure: {
     title: 'Exposure (8 Weeks) Ranking',
     formula: '((Vacant Not Leased + NTV Not Leased) / total units) \u00d7 100',
     tables: ['web_ai.total_unit_occupancy_drill_through'],
-    fields: ['type', 'move_out_date', 'community_name', 'equity_partner'],
-    filters: ["type IN ('Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', 'NTV Not Leased')", 'move_out_date \u2264 today + 56 days (8-week window)', 'Excludes LivCor'],
-    yoy: 'Not available',
-    notes: 'Units at risk of being vacant and unleased within 8 weeks. Lower is better. Card shows vacant count, NTV count, and total units per property.'
+    fields: ['community_name', 'type', 'move_out_date', 'equity_partner'],
+    filters: function() {
+      var d = _perfAsOfStr('exposure').replace('As of ', '');
+      return [
+        "type IN ('Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', 'NTV Not Leased')",
+        'move_out_date \u2264 As of date + 56 days (8-week lookahead from ' + d + ')',
+        'Excludes LivCor'
+      ];
+    },
+    yoy: 'Not available \u2014 no prior year exposure data is enriched into ranking rows.',
+    notes: 'Units at risk of being vacant and unleased within 8 weeks from the As of date. Lower is better. Card shows vacant count, NTV count, and total units per property.'
   },
   renewal_conversion: {
     title: 'Renewal Conversion Ranking',
-    formula: 'renewel_conversion \u00d7 100',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'community_name'],
-    filters: ['Excludes LivCor', 'Latest enddateofmonth with data'],
-    yoy: 'Compares current month vs same month prior year',
-    notes: 'Percentage of eligible expiring leases renewed in the evaluated month. Denominator: ActualLeaseEnd on/after scheduled end month, or MTM with null ActualLeaseEnd. Numerator: renewed only if ActualLeaseEnd is in same month/year as ScheduledLeaseEnd. Rankings use the pre-aggregated renewel_conversion from the monthly KPI table.'
+    formula: 'COUNT(renewed) / COUNT(scheduled expirations) \u00d7 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.fact_lease_report', 'web_ai.vw_fact_lease'],
+    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'property_name', 'property_number'],
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'enddateofmonth \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('renewal_conversion'),
+        'Excludes properties acquired or sold during that month',
+        'ActualLeaseEnd IS NOT NULL and \u2265 start of ScheduledLeaseEnd month'
+      ];
+    },
+    yoy: 'Compares current month renewal % vs prior year closest month (source: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion).',
+    notes: 'Percentage of eligible expiring leases that were renewed in the KPI month. Primary source: analytics.fact_lease_report + web_ai.vw_fact_lease. Fallback: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion. Card shows renewed count and total expirations.'
   },
   trade_out: {
     title: 'Trade Out Ranking',
-    formula: 'AVG("Trade Out $"::numeric) GROUP BY community_name',
+    formula: 'AVG("Trade Out $"::numeric) GROUP BY community_name \u2014 rolling 12-month window',
     tables: ['web_ai.trade_out_drill_through'],
-    fields: ['"Trade Out $"', '"Trade Out %"', 'community_name', 'equity_partner'],
-    filters: ["equity_partner NOT ILIKE '%livcor%'", '"Trade Out $" IS NOT NULL'],
-    yoy: 'Not available — no year-over-year comparison is made. The \u25b2 (e.g. 8.2%) shown on the card is NOT a YoY value. It is AVG("Trade Out %") from web_ai.trade_out_drill_through — the average % rent difference between the new lease and the prior lease on the same unit (within the current period only).',
-    notes: 'Average dollar difference between new lease rent and prior lease rent per property. Higher is better. Card shows avg Trade Out %, lease count, and positive-trade-out count.'
+    fields: ['"Trade Out $"', '"Trade Out %"', '"Current Lease Start Date"', 'community_name', 'equity_partner'],
+    filters: function() {
+      var d = _perfAsOfStr('trade_out');
+      // Extract just the date portion (strip "Rolling 12 months ending " prefix if present)
+      var endDate = d.replace('Rolling 12 months ending ', '');
+      return [
+        "equity_partner NOT ILIKE '%livcor%'",
+        '"Trade Out $" IS NOT NULL',
+        '"Current Lease Start Date" in rolling 12-month window ending ' + endDate
+      ];
+    },
+    yoy: 'Not available \u2014 no year-over-year comparison is made. The \u25b2 (e.g. x.x%) shown on the card is NOT a YoY value. It is AVG("Trade Out %") \u2014 the average % rent difference between new and prior lease on the same unit, within the 12-month window.',
+    notes: 'Average dollar difference between new lease rent and prior lease rent per property, over the rolling 12-month window ending at the As of date. Higher is better. Card shows avg Trade Out %, lease count, and positive-trade-out count.'
   },
   service_requests: {
     title: 'Service Requests Ranking',
-    formula: "AVG(days_open) WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0",
+    formula: "AVG(days_open) WHERE status NOT IN ('Complete','Canceled') AND days_open > 0 AND created_date \u2264 As of date",
     tables: ['web_ai.service_request_drill_through'],
-    fields: ['days_open', 'status', 'community_name', 'equity_partner'],
-    filters: ["status NOT IN ('Complete', 'Canceled')", 'days_open > 0', 'Excludes LivCor'],
-    yoy: 'Prior year comparison available',
-    notes: 'Average days open for outstanding service requests per property. Lower is better. Card shows open request count.'
+    fields: ['days_open', 'status', 'created_date', 'community_name', 'equity_partner'],
+    filters: function() {
+      return [
+        "status NOT IN ('Complete', 'Canceled')",
+        'days_open > 0',
+        'created_date \u2264 As of date (' + _perfAsOfStr('service_requests') + ')',
+        'Excludes LivCor'
+      ];
+    },
+    yoy: 'Prior year window: avg days_open for requests created in [As of date \u2212 2 years, As of date \u2212 1 year]. YoY = current avg \u2212 prior year avg (positive = requests taking longer to resolve).',
+    notes: 'Average days open for outstanding service requests per property (created on or before the As of date). Lower is better. Card shows open request count.'
   },
   avg_turn_time: {
     title: 'Avg Turn Time Ranking',
     formula: 'AVG(turn_time_measure_second) WHERE turn_time_measure_second IS NOT NULL',
     tables: ['web_ai.avg_turn_time_drill_through'],
-    fields: ['turn_time_measure_second', 'community_name'],
-    filters: ['turn_time_measure_second IS NOT NULL', 'Excludes LivCor'],
-    yoy: 'Difference in avg turn time vs prior year — current avg days minus prior year avg (source: web_ai.avg_turn_time_drill_through current, web_ai.olympus_lease_kpis_trend_monthly.average_turn_time prior year). Positive = slower than prior year.',
-    notes: 'Average days to make a unit rent-ready after move-out. Lower is better. turn_time_measure_second stored in seconds, converted to days on display.'
+    fields: ['turn_time_measure_second', '"Make Ready Date"', 'community_name', 'equity_partner'],
+    filters: function() { return [
+      'turn_time_measure_second IS NOT NULL',
+      '"Make Ready Date"::date \u2264 ' + _perfAsOfStr('avg_turn_time'),
+      'Excludes LivCor'
+    ]; },
+    yoy: 'Difference in avg turn time vs prior year \u2014 current avg days minus prior year avg (source: web_ai.olympus_lease_kpis_trend_monthly.average_turn_time for prior year). Positive = slower than prior year.',
+    notes: 'Average days to make a unit rent-ready after move-out. Lower is better. Filtered to turns where "Make Ready Date" \u2264 As of date so only completed turns on or before the snapshot date are included.'
   },
   delinquency: {
     title: 'Delinquency Ranking',
-    formula: 'SUM(total_delinquent::numeric) WHERE total_delinquent > 0 AND period = latest month',
+    formula: 'SUM(total_delinquent::numeric) WHERE total_delinquent > 0 AND period = MAX period \u2264 As of date',
     tables: ['web_ai.delinquency_drill_through'],
-    fields: ['total_delinquent', 'unit_number', '"Fiscal As Of month Year"', 'community_name'],
-    filters: ['total_delinquent > 0', 'Fiscal period = latest available month', 'Excludes LivCor'],
-    yoy: 'Not available',
-    notes: 'Total delinquent balance per property for the latest fiscal month. Lower is better. Card shows delinquent unit count (COUNT DISTINCT unit_number).'
+    fields: ['total_delinquent', 'unit_number', '"Fiscal As Of month Year"', 'community_name', 'equity_partner'],
+    filters: function() {
+      return [
+        'total_delinquent > 0',
+        'TO_DATE("Fiscal As Of month Year", \'MMYYYY\') \u2264 As of date \u2192 latest period on or before ' + _perfAsOfStr('delinquency'),
+        '"Fiscal As Of month Year" = MAX matching period',
+        'Excludes LivCor'
+      ];
+    },
+    yoy: 'Not available \u2014 no prior year delinquency data is enriched into ranking rows.',
+    notes: 'Total delinquent balance per property for the latest fiscal period on or before the As of date. "Fiscal As Of month Year" stores values in MMYYYY format (e.g. "102023" = Oct 2023) and is cast via TO_DATE(\u2026, \'MMYYYY\') for proper date comparison. Lower is better.'
   },
   executed_rent_yoy: {
     title: 'Executed Rent YoY Ranking',
-    formula: 'executed_rent_yoy_percent (direct column value)',
-    tables: ['web_ai.finance_kpi_scorecard'],
-    fields: ['executed_rent_yoy_percent', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
-    filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'The main rank value (e.g. +2.5%) IS the YoY % itself (db_column: executed_rent_yoy_percent from web_ai.finance_kpi_scorecard). The card additionally shows current avg effective rent and $ change vs prior year — these come from web_ai.olympus_lease_trend_analysis (effective_rent column), comparing the current snapshot date against the closest snapshot ~1 year prior.',
-    notes: 'Year-over-year % change in executed (effective) rent. Python field: executed_rent_yoy (db_column: executed_rent_yoy_percent). Card shows current avg rent and $ change vs prior year.'
+    formula: 'executed_rent_yoy (db_column: executed_rent_yoy_percent) \u2014 direct column value',
+    tables: ['web_ai.finance_kpi_scorecard', 'web_ai.olympus_lease_trend_analysis'],
+    fields: ['executed_rent_yoy', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('executed_rent_yoy')
+      ];
+    },
+    yoy: 'The main rank value IS the YoY % itself (db_column: executed_rent_yoy_percent from web_ai.finance_kpi_scorecard). The card additionally shows current avg effective rent and $ change vs prior year \u2014 from web_ai.olympus_lease_trend_analysis (effective_rent), comparing snapshot \u2264 As of date against closest snapshot ~1 year prior.',
+    notes: 'Year-over-year % change in executed (effective) rent. Card shows current avg rent and $ change vs prior year.'
   },
   in_place_rent_per_sqft: {
     title: 'In-Place Rent / SqFt Ranking',
-    formula: 'in_place_rent_per_sqft (direct column value)',
+    formula: 'in_place_rent_per_sqft \u2014 direct column value ($/sqft)',
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['in_place_rent_per_sqft', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
-    filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'YoY % change displayed on card',
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('in_place_rent_per_sqft')
+      ];
+    },
+    yoy: 'YoY % change: (current in_place_rent_per_sqft \u2212 prior year value) / prior year \u00d7 100. Prior year = closest month_end_date ~1 year before As of date (web_ai.finance_kpi_scorecard).',
     notes: 'Current in-place rent divided by unit square footage ($/sqft). Higher is better.'
   },
   yoy_operating_revenue: {
     title: 'YoY Operating Revenue Ranking',
-    formula: 'yoy_operating_revenue (direct column value, as %)',
+    formula: 'yoy_operating_revenue \u2014 direct column value (as %)',
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['yoy_operating_revenue', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
-    filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('yoy_operating_revenue')
+      ];
+    },
+    yoy: 'This metric IS the YoY change \u2014 no further calc applied. The value in yoy_operating_revenue already represents % change vs prior year.',
     notes: 'Year-over-year % change in total operating revenue per property. Higher is better.'
   },
   yoy_expense: {
     title: 'YoY Expense Ranking',
-    formula: 'yoy_operating_expense (direct column value, as %)',
+    formula: 'yoy_operating_expense \u2014 direct column value (as %)',
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['yoy_operating_expense', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
-    filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'This metric IS the YoY change — no further YoY calc applied',
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('yoy_expense')
+      ];
+    },
+    yoy: 'This metric IS the YoY change \u2014 no further calc applied. The value in yoy_operating_expense already represents % change vs prior year.',
     notes: 'Year-over-year % change in operating expenses per property. Lower is better (expense growth should be minimised).'
   },
   noi_percent_revenue: {
     title: 'NOI as % of Revenue Ranking',
-    formula: 'noi_as_%_of_revenue (direct column value)',
+    formula: 'noi_as_%_of_revenue \u2014 direct column value',
     tables: ['web_ai.finance_kpi_scorecard'],
     fields: ['noi_as_%_of_revenue', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
-    filters: ['Excludes LivCor', 'Latest month_end_date'],
-    yoy: 'YoY change vs prior year — current NOI% minus prior year NOI% (source: web_ai.finance_kpi_scorecard, closest month ~1 year ago). E.g. 38.5% now vs 39.3% PY = -0.8% YoY shown on card.',
+    filters: function() {
+      return [
+        'Excludes LivCor',
+        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('noi_percent_revenue')
+      ];
+    },
+    yoy: 'YoY change vs prior year \u2014 current NOI% minus prior year NOI% (source: web_ai.finance_kpi_scorecard, closest month_end_date ~1 year before As of date). E.g. 38.5% now vs 39.3% PY = \u22120.8% YoY shown on card.',
     notes: 'Net Operating Income as % of total revenue. Python field: noi_percent_revenue (db_column: noi_as_%_of_revenue). Higher is better. Card shows revenue and implied NOI amounts.'
   }
 };
@@ -5124,7 +5272,45 @@ function openPerfCard(key) {
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
   var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Notes</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + notes + '</td></tr>';
+
+  // ── Portfolio Coverage row: inclusions + exclusions ──
+  var _covIncl = (_snapshotData && _snapshotData[key] && _snapshotData[key].rows) ? _snapshotData[key].rows : [];
+  var _covExcl = (_snapshotData && _snapshotData._excluded_livcor) ? _snapshotData._excluded_livcor : [];
+  var _covInclSorted = _covIncl.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  var _covHtml = '';
+  // Included (sorted A→Z)
+  _covHtml += '<div style="margin-bottom:10px;">';
+  _covHtml += '<strong style="color:#22915A;">\u2714 Included: ' + _covInclSorted.length + ' propert' + (_covInclSorted.length === 1 ? 'y' : 'ies') + ' ranked</strong>';
+  if (_covInclSorted.length > 0) {
+    _covHtml += '<details style="margin-top:4px;"><summary style="cursor:pointer;color:#6B7280;font-size:12px;">Show ' + _covInclSorted.length + ' included properties</summary>';
+    _covHtml += '<div style="max-height:160px;overflow-y:auto;margin-top:6px;font-size:11px;color:#374151;columns:2;column-gap:16px;">';
+    _covInclSorted.forEach(function(r){ _covHtml += '<div style="break-inside:avoid;padding:1px 0;">' + r.name + '</div>'; });
+    _covHtml += '</div></details>';
+  }
+  _covHtml += '</div>';
+  // Excluded
+  _covHtml += '<div>';
+  _covHtml += '<strong style="color:#D44040;">\u2716 Excluded (LivCor): ' + _covExcl.length + ' propert' + (_covExcl.length === 1 ? 'y' : 'ies') + '</strong>';
+  if (_covExcl.length > 0) {
+    _covHtml += '<details style="margin-top:4px;"><summary style="cursor:pointer;color:#6B7280;font-size:12px;">Show ' + _covExcl.length + ' excluded LivCor properties</summary>';
+    _covHtml += '<div style="max-height:160px;overflow-y:auto;margin-top:6px;font-size:11px;color:#9CA3AF;columns:2;column-gap:16px;">';
+    _covExcl.forEach(function(p){ _covHtml += '<div style="break-inside:avoid;padding:1px 0;">' + p + '</div>'; });
+    _covHtml += '</div></details>';
+  }
+  _covHtml += '</div>';
+  html += '<tr style="border-bottom:1px solid #F1F5F9;"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Portfolio<br>Coverage</td><td style="padding:8px 12px;">' + _covHtml + '</td></tr>';
+
+  var asOf = _snapshotData && _snapshotData._dates && _snapshotData._dates[key];
+  if (asOf) {
+    var asOfDate  = typeof asOf === 'object' ? asOf.date  : asOf;
+    var asOfField = typeof asOf === 'object' ? asOf.field : null;
+    var asOfTable = typeof asOf === 'object' ? asOf.table : null;
+    var asOfHtml  = '<span style="font-weight:700;">' + asOfDate + '</span>';
+    if (asOfField) asOfHtml += '&nbsp;&nbsp;<code style="font-size:11px;font-weight:400;color:#555;background:#E8F4FD;padding:2px 6px;border-radius:4px;">' + asOfField + '</code>';
+    if (asOfTable) asOfHtml += '<br><span style="font-size:11px;font-weight:400;color:#6D6A63;">' + asOfTable + '</span>';
+    html += '<tr style="background:#F0F9F4;"><td style="padding:8px 12px;font-weight:700;color:#22915A;vertical-align:top;">Data As Of</td><td style="padding:8px 12px;color:#22915A;">' + asOfHtml + '</td></tr>';
+  }
   html += '</table>';
   document.getElementById('scBody').innerHTML = html;
   document.getElementById('serviceCardModal').style.display = 'flex';
