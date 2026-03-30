@@ -25702,8 +25702,21 @@ def _ai_chat_inner(request):
 	if not user_message:
 		return JsonResponse({'reply': 'Please enter a message.'}, status=400)
 
+	# ── Look up current user's employee record ──
+	from dashboard.models import OllyConversation, OllyMessage, OllyKnowledge, OllyUserProfile, OllyEmployee
+	_current_user_emp = None
+	try:
+		if request.user.email:
+			_current_user_emp = OllyEmployee.objects.filter(email__iexact=request.user.email, employment_status='Active').first()
+		if not _current_user_emp and request.user.first_name and request.user.last_name:
+			_current_user_emp = OllyEmployee.objects.filter(
+				first_name__iexact=request.user.first_name, last_name__iexact=request.user.last_name,
+				employment_status='Active'
+			).first()
+	except Exception:
+		pass
+
 	# ── Load Olly's learned knowledge for this user ──
-	from dashboard.models import OllyConversation, OllyMessage, OllyKnowledge, OllyUserProfile
 	_olly_knowledge = ''
 	_user_profile_notes = ''
 	try:
@@ -25731,7 +25744,12 @@ def _ai_chat_inner(request):
 			_gr = _gc.messages.create(
 				model='claude-sonnet-4-20250514',
 				max_tokens=150,
-				system="You are Olly, the friendly voice assistant for Olympus Property Management. Keep greetings warm, brief (1-2 sentences max), and offer to help. Use the user's name if known: " + (request.user.first_name or ''),
+				system=(
+				"You are Olly, the friendly voice assistant for Olympus Property Management. "
+				"Keep greetings warm, brief (1-2 sentences max), and offer to help. "
+				f"The person you are talking to is: {request.user.first_name or ''} {request.user.last_name or ''}. "
+				+ (f"Their job title is: {_current_user_emp.job_title}. " if _current_user_emp else "")
+			),
 				messages=[{'role': 'user', 'content': user_message}],
 			)
 			return JsonResponse({'reply': _gr.content[0].text})
@@ -26408,11 +26426,35 @@ def _ai_chat_inner(request):
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
 
+		# Build current user identity string
+		_cu = request.user
+		_cu_name = f"{_cu.first_name} {_cu.last_name}".strip() or _cu.username
+		_cu_email = _cu.email or ''
+		if _current_user_emp:
+			_cu_identity = (
+				f"CURRENT USER (the person you are speaking with right now):\n"
+				f"- Name: {_current_user_emp.first_name} {_current_user_emp.last_name}\n"
+				f"- Email: {_cu_email}\n"
+				f"- Job Title: {_current_user_emp.job_title}\n"
+				f"- Department/Property: {_current_user_emp.property_name}\n"
+				f"- Reports to: {_current_user_emp.supervisor_name}\n"
+				f"- Employment Status: {_current_user_emp.employment_status}\n\n"
+			)
+		else:
+			_cu_identity = (
+				f"CURRENT USER (the person you are speaking with right now):\n"
+				f"- Name: {_cu_name}\n"
+				f"- Email: {_cu_email}\n"
+				f"- Note: No employee record found — they may be a new employee or contractor.\n\n"
+			)
+
 		portfolio_context = (
 			f"You are Olly, the AI assistant for Olympus Property Management.\n"
 			f"TIME: {_time_context}{_state_context}\n"
 			f"Filters: {filter_context} | Mode: {mode.upper()} | Page: {page_label}\n\n"
-
+		)
+		portfolio_context += _cu_identity
+		portfolio_context += (
 			f"RESPONSE STYLE — THIS IS CRITICAL:\n"
 			f"- Be CONCISE. Lead with the key takeaway in 1-2 sentences.\n"
 			f"- Only give details the user asked for. Do NOT dump all metrics unprompted.\n"
