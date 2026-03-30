@@ -1,10 +1,17 @@
 {% load humanize %}
 {# Shared subheader for Insights & Analytics pages #}
 <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
+  {% if insights_communities == 1 and insights_community_list %}
+  <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
+    {{ insights_community_list.0.property_name }}
+  </span>
+  &middot; {{ insights_community_list.0.total_units|intcomma }} Units
+  {% else %}
   <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
     {{ insights_communities }} Communit{{ insights_communities|pluralize:"y,ies" }}
   </span>
   &middot; {{ insights_units|intcomma }} Units
+  {% endif %}
   &middot;
   <span style="display:inline-flex;align-items:center;gap:4px;">
     As of

@@ -18827,6 +18827,32 @@ def demographics_analytics(request):
 		.order_by('-avg_income')[:20]
 	)
 
+	# Income distribution buckets (used when single community is selected)
+	single_community_name = property_filter[0] if len(property_filter) == 1 else None
+	_inc_qs = queryset.filter(
+		current_employment_estimated_annual_income__gt=0,
+		current_employment_estimated_annual_income__lte=_INCOME_CAP,
+	)
+	from django.db.models import Case, When, IntegerField
+	_buckets = {
+		'Under $25k': _inc_qs.filter(current_employment_estimated_annual_income__lt=25000).count(),
+		'$25k–$50k':  _inc_qs.filter(current_employment_estimated_annual_income__gte=25000,  current_employment_estimated_annual_income__lt=50000).count(),
+		'$50k–$75k':  _inc_qs.filter(current_employment_estimated_annual_income__gte=50000,  current_employment_estimated_annual_income__lt=75000).count(),
+		'$75k–$100k': _inc_qs.filter(current_employment_estimated_annual_income__gte=75000,  current_employment_estimated_annual_income__lt=100000).count(),
+		'$100k–$150k':_inc_qs.filter(current_employment_estimated_annual_income__gte=100000, current_employment_estimated_annual_income__lt=150000).count(),
+		'$150k+':     _inc_qs.filter(current_employment_estimated_annual_income__gte=150000).count(),
+	}
+	income_dist_chart = {
+		'labels': list(_buckets.keys()),
+		'datasets': [{
+			'label': 'Residents',
+			'data': list(_buckets.values()),
+			'backgroundColor': ['#3B6EA5','#2E86AB','#1D6A72','#0E555A','#273B56','#C69A58'],
+			'borderRadius': 4,
+			'borderSkipped': False,
+		}]
+	}
+
 	# Average ledger balance (only positive — amounts owed)
 	avg_balance = queryset.filter(
 		ledger_balance__isnull=False,
@@ -18967,6 +18993,8 @@ def demographics_analytics(request):
 		'gender_chart_json': json.dumps(gender_chart_data),
 		'income_chart_json': json.dumps(income_chart_data),
 		'income_by_prop_json': json.dumps(income_by_prop_chart),
+		'income_dist_json': json.dumps(income_dist_chart),
+		'single_community_name': single_community_name,
 		'top_employers_json': json.dumps(top_employers_chart),
 		'all_properties': list(all_properties),
 		'selected_properties': property_filter,
@@ -19028,6 +19056,19 @@ def demographics_analytics(request):
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+
+	# Override subheader community count/list to reflect active property filter
+	if property_filter:
+		from django.db.models import Max as _Max
+		_snap_qs = OlympusLeaseTrendAnalysis.objects.filter(property_name__in=property_filter)
+		_latest = _snap_qs.aggregate(latest=_Max('snapshotdate'))['latest']
+		if _latest:
+			_snap = _snap_qs.filter(snapshotdate=_latest)
+			_comm_list = list(_snap.values('property_number', 'property_name', 'total_units').order_by('property_name').distinct())
+			context['insights_communities'] = len(_comm_list)
+			context['insights_units'] = sum(r['total_units'] or 0 for r in _comm_list)
+			context['insights_community_list'] = _comm_list
+
 	return render(request, 'dashboard/demographics.html', context)
 
 
@@ -36753,8 +36794,285 @@ def monday_reports_knock(request):
 
 @login_required
 def monday_reports_weekly(request):
-	"""Weekly Report (Sat–Fri) — combined Knock + EliseAI leasing activity."""
-	return render(request, 'dashboard/monday_reports_weekly.html', {})
+	"""Weekly Report (Sat–Fri) — operational metrics from fact_weekly_report."""
+	from django.db import connection
+	from datetime import timedelta
+	from collections import OrderedDict
+
+	# ── Week selection ──
+	selected_week = request.GET.get('week')
+	filter_vp  = request.GET.getlist('vp')
+	filter_mgr = request.GET.getlist('mgr')
+	filter_inv = request.GET.getlist('investor')
+
+	with connection.cursor() as cursor:
+
+		# Available weeks = Fridays (DOW=5) in the daily snapshot table, most recent 26
+		cursor.execute(
+			"SELECT DISTINCT snapshot_date FROM web_ai.olympus_lease_trend_analysis "
+			"WHERE EXTRACT(DOW FROM snapshot_date) = 5 "
+			"ORDER BY snapshot_date DESC LIMIT 26"
+		)
+		available_weeks = [r[0] for r in cursor.fetchall()]
+
+		if not available_weeks:
+			return render(request, 'dashboard/monday_reports_weekly.html', {
+				'no_data': True, 'available_weeks': [],
+			})
+
+		# Resolve selected week
+		if selected_week:
+			try:
+				from datetime import date as _date
+				selected_week = _date.fromisoformat(selected_week)
+			except ValueError:
+				selected_week = available_weeks[0]
+		else:
+			selected_week = available_weeks[0]
+
+		if selected_week not in available_weeks:
+			selected_week = available_weeks[0]
+
+		week_end   = selected_week          # Friday
+		week_start = week_end - timedelta(days=6)  # Saturday
+
+		# ── Non-LivCor data from daily snapshot (excludes LivCor which has no live data) ──
+		cursor.execute('''
+			SELECT
+				property_code,
+				community_name,
+				total_units,
+				occupied_units,
+				percentage_occupacy,
+				COALESCE(visit, 0)                           AS visit,
+				COALESCE(applications, 0)                    AS applications,
+				COALESCE(cancelled, 0)                       AS cancelled,
+				COALESCE(denied, 0)                          AS denied,
+				COALESCE(vacant_units_without_down_admin, 0) AS vacant,
+				COALESCE(vacant_pre_leased, 0)               AS vac_pre,
+				COALESCE("NTV", 0)                           AS ntv,
+				COALESCE(occupied_pre_leased, 0)             AS occ_pre,
+				COALESCE(down, 0)                            AS down,
+				COALESCE(total_move_ins, 0)                  AS move_ins,
+				COALESCE(total_move_outs, 0)                 AS move_outs,
+				COALESCE(make_ready, 0)                      AS ready,
+				COALESCE("MTM", 0)                           AS mtm,
+				COALESCE(current_month_expiring, 0)          AS exp_030,
+				COALESCE(next_month_expiring, 0)             AS exp_060,
+				COALESCE(month_after_next_expiring, 0)       AS exp_090,
+				COALESCE(tbd_90_days, 0)                     AS tbd_90,
+				regional_area_manager,
+				senior_regional                              AS vp,
+				equity_partner
+			FROM web_ai.olympus_lease_trend_analysis
+			WHERE snapshot_date = %s AND total_units > 0
+			  AND COALESCE(equity_partner, '') NOT ILIKE %s
+			ORDER BY senior_regional NULLS LAST,
+			         regional_area_manager NULLS LAST,
+			         community_name
+		''', [week_end, '%livcor%'])
+		_cols = [d[0] for d in cursor.description]
+		raw_rows = [dict(zip(_cols, r)) for r in cursor.fetchall()]
+
+		# ── LivCor data from Box Score import — matched to nearest week_end <= selected Friday ──
+		cursor.execute('''
+			SELECT MAX(week_end) FROM web_ai.livcor_weekly_report
+			WHERE week_end <= %s
+		''', [week_end])
+		livcor_week = cursor.fetchone()[0]
+
+		if livcor_week:
+			cursor.execute('''
+				SELECT
+					l.entrata_code,
+					l.property_name,
+					s.community_name                                 AS sot_name,
+					l.units                                          AS total_units,
+					ROUND(l.units * l.occupied_pct / 100.0)::int    AS occupied_units,
+					l.occupied_pct                                   AS percentage_occupacy,
+					COALESCE(e.tours_attended, l.shows, 0)           AS visit,
+					l.applied                                        AS applications,
+					l.cancels                                        AS cancelled,
+					l.denied                                         AS denied,
+					l.vacant_unrented                                AS vacant,
+					l.vacant_rented                                  AS vac_pre,
+					l.notice_unrented                                AS ntv,
+					l.notice_rented                                  AS occ_pre,
+					l.down                                           AS down,
+					l.move_ins,
+					l.move_outs,
+					0                                                AS ready,
+					l.month_to_month                                 AS mtm,
+					COALESCE(o.current_month_expiring, 0)            AS exp_030,
+					COALESCE(o.next_month_expiring, 0)               AS exp_060,
+					COALESCE(o.month_after_next_expiring, 0)         AS exp_090,
+					COALESCE(o.tbd_90_days, 0)                       AS tbd_90,
+					s.regional_area_manager,
+					s.regional_vp_sr_vp                              AS vp,
+					s.equity_partner
+				FROM web_ai.livcor_weekly_report l
+				JOIN web_ai.vw_property_source_of_truth s
+					ON (
+						LOWER(TRIM(l.property_name)) = LOWER(TRIM(s.community_name))
+						OR (l.property_name LIKE '%%...'
+						    AND LOWER(s.community_name) LIKE LOWER(REPLACE(TRIM(l.property_name), '...', '')) || '%%')
+						OR LOWER(TRIM(s.community_name)) = LOWER(TRIM(l.property_name)) || 's'
+					)
+					AND s.is_current_flag = 'Y'
+					AND s.community_name NOT ILIKE '%%retail%%'
+				LEFT JOIN web_ai.olympus_lease_trend_analysis o
+					ON o.property_code = s.property_code
+					AND o.snapshot_date = %s
+				LEFT JOIN web_ai.elise_ai_metrics e
+					ON LOWER(TRIM(e.property_name)) = LOWER(TRIM(l.property_name))
+					AND e.report_end = (
+						SELECT MAX(report_end) FROM web_ai.elise_ai_metrics
+						WHERE report_end <= l.week_end
+					)
+				WHERE l.week_end = %s AND l.units > 0
+				ORDER BY s.regional_vp_sr_vp NULLS LAST,
+				         s.regional_area_manager NULLS LAST,
+				         l.property_name
+			''', [week_end, livcor_week])
+			lc_cols = [d[0] for d in cursor.description]
+			livcor_rows = [dict(zip(lc_cols, r)) for r in cursor.fetchall()]
+			# Tag source so template can distinguish if needed
+			for r in livcor_rows:
+				r['property_code'] = None
+				r['community_name'] = r.get('sot_name') or r['property_name']
+			raw_rows.extend(livcor_rows)
+
+		# Sort combined list
+		raw_rows.sort(key=lambda r: (r.get('vp') or '', r.get('regional_area_manager') or '', r.get('community_name') or ''))
+
+		# ── Filter options (from full combined set) ──
+		all_vps       = sorted(set(r['vp']                    for r in raw_rows if r['vp']))
+		all_mgrs      = sorted(set(r['regional_area_manager'] for r in raw_rows if r['regional_area_manager']))
+		all_investors = sorted(set(r['equity_partner']        for r in raw_rows if r['equity_partner']))
+
+	# ── Apply filters ──
+	if filter_vp:
+		raw_rows = [r for r in raw_rows if r['vp'] in filter_vp]
+	if filter_mgr:
+		raw_rows = [r for r in raw_rows if r['regional_area_manager'] in filter_mgr]
+	if filter_inv:
+		raw_rows = [r for r in raw_rows if r['equity_partner'] in filter_inv]
+
+	# ── Build computed property rows ──
+	def _build(r):
+		units    = r['total_units'] or 0
+		occupied = r['occupied_units'] or 0
+		occ_pct  = round(r['percentage_occupacy'] or 0, 1)
+		exp_pct  = round((units - occupied) / units * 100, 1) if units else 0
+		visits   = r['visit']
+		apps     = r['applications']
+		canceled = r['cancelled']
+		denied   = r['denied']
+		net_apps = max(apps - canceled - denied, 0)
+		vac      = r['vacant']
+		ready    = r['ready']
+		return {
+			'prop_num':  r['property_code'],
+			'name':      r['community_name'] or '',
+			'manager':   r['regional_area_manager'] or '',
+			'vp':        r['vp'] or '',
+			'investor':  r['equity_partner'] or '',
+			'units':     units,
+			'occ_pct':   occ_pct,
+			'exp_pct':   exp_pct,
+			'visits':    visits,
+			'apps':      apps,
+			'canceled':  canceled,
+			'denied':    denied,
+			'net_apps':  net_apps,
+			'gcr':       round(apps / visits * 100, 1) if visits else 0,
+			'ncr':       round(net_apps / visits * 100, 1) if visits else 0,
+			'vacant':    vac,
+			'vac_pre':   r['vac_pre'],
+			'ntv':       r['ntv'],
+			'occ_pre':   r['occ_pre'],
+			'down':      r['down'],
+			'move_ins':  r['move_ins'],
+			'move_outs': r['move_outs'],
+			'ready':     ready,
+			'ready_pct': round(ready / vac * 100, 1) if vac else 0,
+			'mtm':       r['mtm'],
+			'exp_030':   r['exp_030'],
+			'exp_060':   r['exp_060'],
+			'exp_090':   r['exp_090'],
+			'tbd_90':    r['tbd_90'],
+		}
+
+	properties = [_build(r) for r in raw_rows]
+
+	# ── Group by Regional Manager with subtotals ──
+	def _subtotal(props):
+		units    = sum(p['units']    for p in props)
+		occupied = sum(round(p['occ_pct'] * p['units'] / 100) for p in props)
+		visits   = sum(p['visits']   for p in props)
+		apps     = sum(p['apps']     for p in props)
+		canceled = sum(p['canceled'] for p in props)
+		denied   = sum(p['denied']   for p in props)
+		net_apps = max(apps - canceled - denied, 0)
+		vac      = sum(p['vacant']   for p in props)
+		ready    = sum(p['ready']    for p in props)
+		return {
+			'units':    units,
+			'occ_pct':  round(occupied / units * 100, 1) if units else 0,
+			'exp_pct':  round((units - occupied) / units * 100, 1) if units else 0,
+			'visits':   visits,
+			'apps':     apps,
+			'canceled': canceled,
+			'denied':   denied,
+			'net_apps': net_apps,
+			'gcr':      round(apps / visits * 100, 1) if visits else 0,
+			'ncr':      round(net_apps / visits * 100, 1) if visits else 0,
+			'vacant':   vac,
+			'vac_pre':  sum(p['vac_pre']   for p in props),
+			'ntv':      sum(p['ntv']       for p in props),
+			'occ_pre':  sum(p['occ_pre']   for p in props),
+			'down':     sum(p['down']      for p in props),
+			'move_ins': sum(p['move_ins']  for p in props),
+			'move_outs':sum(p['move_outs'] for p in props),
+			'ready':    ready,
+			'ready_pct':round(ready / vac * 100, 1) if vac else 0,
+			'mtm':      sum(p['mtm']       for p in props),
+			'exp_030':  sum(p['exp_030']   for p in props),
+			'exp_060':  sum(p['exp_060']   for p in props),
+			'exp_090':  sum(p['exp_090']   for p in props),
+			'tbd_90':   sum(p['tbd_90']    for p in props),
+		}
+
+	groups_dict = OrderedDict()
+	for p in properties:
+		key = (p['vp'], p['manager'])
+		if key not in groups_dict:
+			groups_dict[key] = []
+		groups_dict[key].append(p)
+
+	group_list = [
+		{'vp': vp, 'manager': mgr, 'properties': props, 'subtotal': _subtotal(props)}
+		for (vp, mgr), props in groups_dict.items()
+	]
+
+	grand = _subtotal(properties) if properties else {}
+
+	context = {
+		'week_start':       week_start,
+		'week_end':         week_end,
+		'available_weeks':  available_weeks,
+		'groups':           group_list,
+		'grand':            grand,
+		'all_vps':          all_vps,
+		'all_mgrs':         all_mgrs,
+		'all_investors':    all_investors,
+		'filter_vp':        filter_vp,
+		'filter_mgr':       filter_mgr,
+		'filter_inv':       filter_inv,
+		'total_properties': len(properties),
+	}
+
+	return render(request, 'dashboard/monday_reports_weekly.html', context)
 
 
 @login_required

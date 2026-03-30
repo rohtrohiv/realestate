@@ -32,7 +32,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 /* ── Page header ── */
 .dash-header {
     background: #fff; border-bottom: 1px solid var(--bdr);
-    padding: 10px 32px; margin: 0 -24px 28px;
+    padding: 10px 32px 10px 180px; margin: 0 -24px 28px;
     display: flex; align-items: center; justify-content: space-between;
     position: sticky; top: 0; z-index: 50;
 }
@@ -555,12 +555,17 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
       </div>
     </div>
 
-    <!-- Middle: Avg Annual Income by Property -->
+    <!-- Middle: Avg Annual Income by Property OR Income Distribution -->
     <div class="chart-card" style="height:380px;">
       <div class="chart-card-hdr">
         <div>
+          {% if single_community_name %}
+          <div class="chart-card-title">Income Distribution</div>
+          <div class="chart-card-sub">{{ single_community_name }}</div>
+          {% else %}
           <div class="chart-card-title">Avg Annual Income by Property</div>
           <div class="chart-card-sub">Top 20 properties</div>
+          {% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -914,7 +919,37 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
 
-  // ── AVG INCOME BY PROPERTY (horizontal bar) ──
+  // ── AVG INCOME BY PROPERTY or INCOME DISTRIBUTION ──
+  {% if single_community_name %}
+  var incDistData = JSON.parse('{{ income_dist_json|escapejs }}');
+  new Chart(document.getElementById('incomeByPropChart'), {
+    type: 'bar',
+    data: incDistData,
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) { return ctx.raw.toLocaleString() + ' residents'; }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 } }
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 }, stepSize: 1 }
+        }
+      }
+    }
+  });
+  {% else %}
   var incByPropData = JSON.parse('{{ income_by_prop_json|escapejs }}');
   incByPropData.datasets.forEach(function(ds) {
     ds.backgroundColor = '#273B56'; ds.borderColor = '#273B56';
@@ -948,6 +983,7 @@ document.addEventListener('DOMContentLoaded', function() {
       }
     }
   });
+  {% endif %}
 
   // ── TOP EMPLOYERS (horizontal bar) ──
   var empData = JSON.parse('{{ top_employers_json|escapejs }}');

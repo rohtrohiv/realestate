@@ -199,11 +199,12 @@
   .nav-dropdown-content-inner a:hover { background: rgba(89,230,246,0.12); }
   /* Sub-menu (nested dropdown) */
   .nav-sub-menu { position: relative; }
-  .nav-sub-trigger { display:block;padding:10px 18px;color:var(--nav-text);font-size:13px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);transition:background .15s; }
+  .nav-sub-trigger { display:block;padding:11px 16px;color:#1F3639;font-size:13px;font-weight:600;font-family:'DM Sans',system-ui,sans-serif;cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.04);transition:background .13s; }
   .nav-sub-trigger:hover { background: rgba(89,230,246,0.12); }
-  .nav-sub-content { display:none;position:absolute;left:100%;top:0;min-width:200px;background:var(--nav-bg);border-radius:0 10px 10px 0;box-shadow:4px 4px 16px rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);z-index:1001; }
+  .nav-sub-content { display:none;position:absolute;left:100%;top:0;min-width:200px;background:#fff;border-radius:0 8px 8px 0;box-shadow:4px 8px 24px rgba(0,0,0,.14);border:1px solid rgba(0,0,0,0.07);z-index:1002; }
   .nav-sub-menu:hover .nav-sub-content { display:block; }
-  .nav-sub-content a { display:block;padding:10px 18px;color:var(--nav-text);font-size:13px;text-decoration:none;border-bottom:1px solid rgba(255,255,255,.06);transition:background .15s; }
+  .nav-dropdown-content-inner { overflow:visible; }
+  .nav-sub-content a { display:block;padding:11px 16px;color:#1F3639;font-size:13px;font-weight:600;font-family:'DM Sans',system-ui,sans-serif;text-decoration:none;border-bottom:1px solid rgba(0,0,0,0.04);transition:background .13s; }
   .nav-sub-content a:last-child { border-bottom:none; }
   .nav-sub-content a:hover { background:rgba(89,230,246,0.12); }
   .nav-dropdown-content-inner a.nav-child-active {
@@ -534,7 +535,7 @@
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
                     <a href="/overview/">Portfolio Overview</a>
-                    <a href="/dashboard">Property Dashboard</a>
+                    <a href="/dashboard">Property Overview</a>
                   </div>
                 </div>
               </div>
@@ -544,7 +545,6 @@
                 <span class="topbar-link">Operations <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/processes/">Processes</a>
                     <a href="/critical-incidents/">Critical Incidents</a>
                     <div class="nav-sub-menu">
                       <span class="nav-sub-trigger">Monday Reports <span style="float:right;opacity:.5;">&#9656;</span></span>
@@ -576,17 +576,6 @@
                   <div class="nav-dropdown-content-inner">
                     <a href="/acquisitions/">Dashboard</a>
                     <a href="/acquisitions/market-research/">Market Research</a>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 4. Data & Validation -->
-              <div class="nav-dropdown" id="g-data">
-                <span class="topbar-link">Data &amp; Validation <span class="dropdown-arrow"></span></span>
-                <div class="nav-dropdown-content">
-                  <div class="nav-dropdown-content-inner">
-                    <a href="/verification/">Verification</a>
-                    <a href="/overview-verification/">Dashboard Verification</a>
                   </div>
                 </div>
               </div>
