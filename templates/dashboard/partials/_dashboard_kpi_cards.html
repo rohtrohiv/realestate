@@ -12,6 +12,15 @@
 .kpi-prop-btn:hover { color: #273B56; border-color: #273B56; background: rgba(39,59,86,.04); }
 .kpi-trend-btn { background: none; border: 1px solid #D5D3CD; border-radius: 5px; padding: 3px 5px; cursor: pointer; color: #6D6A63; transition: color .15s, border-color .15s, background .15s; display: flex; align-items: center; justify-content: center; }
 .kpi-trend-btn:hover { color: #273B56; border-color: #273B56; background: rgba(39,59,86,.04); }
+.db-yoy { font-size:11px;font-weight:600;margin-bottom:4px; }
+.db-yoy.up-bad { color:#D44040; }
+.db-yoy.down-good { color:#22915A; }
+.db-yoy.up-good { color:#22915A; }
+.db-yoy.down-bad { color:#D44040; }
+.db-alert { display:inline-block;background:#FEE2E2;color:#DC2626;font-size:9px;font-weight:700;padding:1px 7px;border-radius:10px;margin-top:4px; }
+.db-drill-link { position:absolute;top:8px;right:8px;color:#94A3B8;opacity:0.4;transition:opacity .2s;z-index:5; }
+.health-card:hover .db-drill-link { opacity:1; }
+.db-drill-link:hover { color:#273B56; }
 #dbTrendModal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
 #dbTrendModal .ktp-content { background:#fff;border-radius:14px;width:1100px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25); }
 #dbTrendModal .ktp-header { flex-shrink:0;padding:24px 32px 16px; }
@@ -61,7 +70,9 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.exposure|floatformat:2 }}%</div>
+    {% if kpi.exposure_yoy %}<div class="db-yoy {% if kpi.exposure_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.exposure_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.exposure_yoy }}% YoY</div>{% endif %}
     <div style="font-size:11px;color:#6D6A63;">{% if kpi.exposure_unit_count %}{{ kpi.exposure_unit_count }} exposed units{% else %}Portfolio exposure{% endif %}</div>
+    {% if kpi.exposure_at_risk %}<div class="db-alert">{{ kpi.exposure_at_risk }} properties above 8%</div>{% endif %}
   </div>
 
   <!-- Renewal Conversion -->
@@ -77,7 +88,9 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.renewal_conversion|default:"0" }}%</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.renewal_expirations_count %}{{ kpi.renewal_renewed_count }} of {{ kpi.renewal_expirations_count }} leases renewed{% else %}Renewal rate{% endif %}</div>
+    {% if kpi.renewal_yoy %}<div class="db-yoy {% if kpi.renewal_yoy_dir == 'up' %}up-good{% else %}down-bad{% endif %}">{% if kpi.renewal_yoy_dir == 'up' %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.renewal_expirations_count %}{{ kpi.renewal_renewed_count|intcomma }} of {{ kpi.renewal_expirations_count|intcomma }} leases renewed{% else %}Renewal rate{% endif %}</div>
+    {% if kpi.renewal_below_50 %}<div class="db-alert">{{ kpi.renewal_below_50 }} properties below 50%</div>{% endif %}
   </div>
 
   <!-- Trade Out -->
@@ -114,7 +127,8 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.service_requests|intcomma }}</div>
-    <div style="font-size:11px;color:#6D6A63;">Open work orders{% if kpi.service_avg_days %} &middot; avg {{ kpi.service_avg_days }} days open{% endif %}</div>
+    {% if kpi.service_yoy %}<div class="db-yoy {% if kpi.service_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.service_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.service_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.service_avg_days %}avg {{ kpi.service_avg_days }} days open{% else %}Open work orders{% endif %}</div>
   </div>
 
   <!-- Avg Turn Time -->
@@ -130,7 +144,9 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span></div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% if kpi.turn_unit_count %} &middot; {{ kpi.turn_unit_count }} units in progress{% endif %}</div>
+    {% if kpi.turn_yoy %}<div class="db-yoy {% if kpi.turn_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.turn_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.turn_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.turn_unit_count %}{{ kpi.turn_unit_count }} units in progress{% else %}{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% endif %}</div>
+    {% if kpi.turn_at_risk %}<div class="db-alert">{{ kpi.turn_at_risk }} properties above 14 days</div>{% endif %}
   </div>
 
 </div>
@@ -152,7 +168,9 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.delinquency|floatformat:2 }}%</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.delinquency_total %}{{ kpi.delinquency_total }} past due{% if kpi.delinquency_units %} &middot; {{ kpi.delinquency_units }} units{% endif %}{% else %}Portfolio delinquency{% endif %}</div>
+    {% if kpi.delinquency_yoy %}<div class="db-yoy {% if kpi.delinquency_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.delinquency_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.delinquency_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.delinquency_total %}{{ kpi.delinquency_total }} total past due{% else %}Portfolio delinquency{% endif %}</div>
+    {% if kpi.delinquency_at_risk %}<div class="db-alert">{{ kpi.delinquency_at_risk }} properties above 3%</div>{% endif %}
   </div>
 
   <!-- Executed Rent YoY -->
@@ -383,5 +401,26 @@ Object.keys(trendMap).forEach(function(cardId) {
   btn.innerHTML = trendSvg;
   btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openDbTrend(trendMap[cardId]); };
   actionRow.appendChild(btn);
+});
+
+// Inject drillthrough links on applicable cards
+var drillSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+var drillMap = {
+  'renewal-conversion-card': '/drillthrough/renewal-tracking/',
+  'exposure-card': '/drillthrough/exposure/',
+  'delinquency-card': '/drillthrough/delinquency/',
+  'service-requests-card': '/drillthrough/service-request/',
+  'avg-turn-time-card': '/drillthrough/avg-turn-time/',
+  'trade-out-card': '/drillthrough/trade-out/'
+};
+Object.keys(drillMap).forEach(function(cardId) {
+  var card = document.getElementById(cardId);
+  if (!card) return;
+  var a = document.createElement('a');
+  a.className = 'db-drill-link';
+  a.href = drillMap[cardId] + '?return_url=' + encodeURIComponent('/dashboard/' + window.location.search);
+  a.title = 'Open drillthrough';
+  a.innerHTML = drillSvg;
+  card.appendChild(a);
 });
 </script>

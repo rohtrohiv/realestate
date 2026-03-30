@@ -3558,7 +3558,7 @@ def total_units_drillthrough(request):
 	context['row_limit'] = TOTAL_UNIT_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
 	reset_base = reverse('total_units_drillthrough')
 	if request.GET.get('return_url'):
@@ -6101,7 +6101,7 @@ def occupancy_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
 	
 	reset_base = reverse('occupancy_drillthrough')
@@ -6741,7 +6741,7 @@ def move_out_reasons_drillthrough(request):
 		'filter_options': {'community': communities, 'regional_vp': regional_vps, 'regional_manager': regional_managers},
 		'property_list': filtered_property_list,
 		'export_url': export_url,
-		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
+		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': base_drill_url,
 		'rls_active': rls_active,
 		'allowed_property_numbers': allowed_numbers,
@@ -8302,7 +8302,7 @@ def exposure_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
 	
 	reset_base = reverse('exposure_drillthrough')
@@ -10155,7 +10155,7 @@ def _build_delinquency_drill_context(request):
 				if val:
 					base_query_pairs.append((key, val))
 	
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	if base_query_pairs:
 		base_query_pairs.append(('return_url', dashboard_return_url))
 	
@@ -11260,7 +11260,7 @@ def _build_service_request_drill_context(request):
 				if val:
 					base_query_pairs.append((key, val))
 	
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	if base_query_pairs:
 		base_query_pairs.append(('return_url', dashboard_return_url))
 	
@@ -12886,7 +12886,7 @@ def _build_avg_turn_time_drill_context(request):
 				if val:
 					base_query_pairs.append((key, val))
 	
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	if base_query_pairs:
 		base_query_pairs.append(('return_url', dashboard_return_url))
 	
@@ -13720,7 +13720,7 @@ def _build_vacancy_cost_drill_context(request):
 			'selected': active_filters.get(key, ''),
 		})
 
-	dashboard_return_url = request.GET.get('return_url') or reverse('dashboard')
+	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	reset_base = reverse('vacancy_cost_drillthrough')
 	if request.GET.get('return_url'):
 		from urllib.parse import urlencode
@@ -14893,7 +14893,7 @@ def trade_out_drillthrough_view(request):
 		'table_columns': table_columns,
 		'pagination': pagination,
 		'export_url': export_url,
-		'dashboard_return_url': request.GET.get('return_url', reverse('dashboard')),
+		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': request.path,
 		'filter_blocks': [
 			{
@@ -15248,10 +15248,45 @@ def dashboard(request):
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
+	# Dashboard period logic:
+	# - Current month (default): show LIVE daily data (as of today)
+	# - Historical month (via as_of dropdown): show month-end data aligned with overview
+	_as_of_param = request.GET.get('as_of', '')
+	_dashboard_is_current_month = False
+	_dashboard_as_of_display = ''
+	_now = datetime.now()
+
+	# Determine the target month from as_of param
+	# Always provide the current-day display label for the dashboard
+	_dashboard_as_of_display = _now.strftime('%b %d, %Y')
+
+	_as_of_dt = None
+	if _as_of_param:
+		try:
+			_as_of_dt = datetime.strptime(_as_of_param, '%Y-%m-%d')
+		except (ValueError, TypeError):
+			pass
+
+	if _as_of_dt:
+		_dashboard_is_current_month = (_as_of_dt.year == _now.year and _as_of_dt.month == _now.month)
+	else:
+		_dashboard_is_current_month = True  # No param = current month
+
 	# If the user didn't supply any period-related parameters, default to the
 	# CURRENT month (server-side) so users always see the latest data.
 	period_params = ['period_mode', 'period_year', 'period_quarter', 'period_month', 'period']
 	has_period_param = any([p in request.GET and request.GET.get(p) for p in period_params])
+
+	# If as_of is set, inject it as a period param for the DashboardPageService
+	if _as_of_dt and not has_period_param:
+		_as_of_month_label = _as_of_dt.strftime('%b-%Y')
+		from django.http import QueryDict
+		_mutable_get = request.GET.copy()
+		_mutable_get['period_mode'] = 'month'
+		_mutable_get['period_month'] = _as_of_month_label
+		request.GET = _mutable_get
+		has_period_param = True
+
 	if not has_period_param:
 		# Inspect available periods via the DashboardPageService so the server picks
 		# the CURRENT month relative to current date.
@@ -16786,6 +16821,247 @@ def dashboard(request):
 	except Exception:
 		pass
 
+	# ── Align KPI values with Portfolio Overview methodology ──────────────
+	# Only for HISTORICAL months — current month uses live daily data from services.py
+	try:
+		kpi = context.get('kpi') or {}
+		_sel_period = svc_ctx.get('selected_period') or svc_ctx.get('period_month')
+		if _sel_period and not _dashboard_is_current_month:
+			from datetime import datetime as _dt_cls
+			_kpi_date = None
+			_sp = str(_sel_period).strip()
+			for _fmt in ('%Y-%m-%d', '%Y-%m', '%b-%Y', '%B-%Y', '%b %Y', '%B %Y'):
+				try:
+					_kpi_date = _dt_cls.strptime(_sp, _fmt).date()
+					break
+				except (ValueError, TypeError):
+					continue
+			# If parsed as month-only (no day), find the actual KPI month-end date
+			if _kpi_date and _kpi_date.day == 1:
+				import calendar
+				_kpi_date = _kpi_date.replace(day=calendar.monthrange(_kpi_date.year, _kpi_date.month)[1])
+			if _kpi_date:
+				_align_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
+					enddateofmonth=_kpi_date
+				).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
+				if allowed_property_names:
+					_align_qs = _align_qs.filter(property_name__in=allowed_property_names)
+				elif allowed_property_numbers:
+					_align_qs = _align_qs.filter(property_number__in=allowed_property_numbers)
+
+				_align_count = _align_qs.count()
+				if _align_count > 0:
+					# Service Requests, Turn Time, Delinquency — from KPI table
+					# NOTE: Occupancy and Exposure are NOT overridden — they use
+					# live drill-through calculations from services.py (same as overview)
+					_health = _align_qs.aggregate(
+						_sr=Sum('service_request'),
+						_turn=Avg('average_turn_time'),
+					)
+					_del_a = _align_qs.filter(
+						delinquency__gte=0, delinquency__lte=1
+					).aggregate(_del=Avg('delinquency'))
+
+					if _health.get('_sr') is not None:
+						kpi['service_requests'] = int(_health['_sr'])
+					if _health.get('_turn') is not None:
+						kpi['avg_turn_time'] = round(float(_health['_turn']), 1)
+					if _del_a.get('_del') is not None:
+						kpi['delinquency'] = round(float(_del_a['_del']) * 100, 2)
+
+					# ── Service Avg Days Open — exact same query as overview ──
+					try:
+						with connection.cursor() as _sd_cur:
+							_sd_cur.execute(
+								"SELECT ROUND(AVG(days_open::numeric), 1)"
+								" FROM web_ai.service_request_drill_through"
+								" WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+								" AND days_open IS NOT NULL"
+								" AND status NOT IN ('Complete', 'Canceled')"
+							)
+							_sd_r = _sd_cur.fetchone()
+							if _sd_r and _sd_r[0] is not None:
+								kpi['service_avg_days'] = float(_sd_r[0])
+					except Exception:
+						pass
+
+					# ── YoY comparisons and alert badges ──
+					try:
+						from dateutil.relativedelta import relativedelta
+						_py_date = _kpi_date - relativedelta(years=1)
+						_py_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
+							enddateofmonth=_py_date
+						).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
+						if allowed_property_names:
+							_py_qs = _py_qs.filter(property_name__in=allowed_property_names)
+						elif allowed_property_numbers:
+							_py_qs = _py_qs.filter(property_number__in=allowed_property_numbers)
+						_py = _py_qs.aggregate(
+							_sr=Sum('service_request'),
+							_turn=Avg('average_turn_time'),
+							_exp=Avg('exposure'),
+						)
+						_py_del = _py_qs.filter(delinquency__gte=0, delinquency__lte=1).aggregate(_del=Avg('delinquency'))
+						# Exposure YoY
+						_cur_exp = kpi.get('exposure')
+						_py_exp = round(float(_py.get('_exp') or 0) * 100, 2) if _py.get('_exp') else None
+						if _cur_exp and _py_exp:
+							_exp_diff = round(_cur_exp - _py_exp, 2)
+							kpi['exposure_yoy'] = abs(_exp_diff)
+							kpi['exposure_yoy_dir'] = 'down' if _exp_diff <= 0 else 'up'
+						# Delinquency YoY
+						_cur_del = kpi.get('delinquency')
+						_py_del_v = round(float(_py_del.get('_del') or 0) * 100, 2) if _py_del.get('_del') else None
+						if _cur_del and _py_del_v:
+							_del_diff = round(_cur_del - _py_del_v, 2)
+							kpi['delinquency_yoy'] = abs(_del_diff)
+							kpi['delinquency_yoy_dir'] = 'down' if _del_diff <= 0 else 'up'
+						# Service Requests YoY
+						_cur_sr = kpi.get('service_requests')
+						_py_sr = int(_py.get('_sr') or 0)
+						if _cur_sr and _py_sr:
+							_sr_pct = round((_cur_sr - _py_sr) / _py_sr * 100, 1)
+							kpi['service_yoy'] = abs(_sr_pct)
+							kpi['service_yoy_dir'] = 'down' if _sr_pct <= 0 else 'up'
+						# Avg Turn Time YoY
+						_cur_turn = kpi.get('avg_turn_time')
+						_py_turn = round(float(_py.get('_turn') or 0), 1) if _py.get('_turn') else None
+						if _cur_turn and _py_turn:
+							_turn_pct = round((_cur_turn - _py_turn) / _py_turn * 100, 1)
+							kpi['turn_yoy'] = abs(_turn_pct)
+							kpi['turn_yoy_dir'] = 'down' if _turn_pct <= 0 else 'up'
+						# Renewal YoY (will be set after renewal calc)
+					except Exception as _yoy_exc:
+						print(f'[Dashboard] YoY calc failed: {_yoy_exc}')
+
+					# ── Alert badges — properties at risk ──
+					try:
+						_at_risk = {}
+						for _row in _align_qs.values('property_number', 'property_name', 'exposure', 'delinquency', 'average_turn_time'):
+							_pn = _row['property_name'] or f"#{_row['property_number']}"
+							if _row.get('exposure') and float(_row['exposure']) > 0.08:
+								_at_risk.setdefault('exposure', []).append(_pn)
+							if _row.get('delinquency') and 0 <= float(_row['delinquency']) <= 1 and float(_row['delinquency']) > 0.03:
+								_at_risk.setdefault('delinquency', []).append(_pn)
+							if _row.get('average_turn_time') and float(_row['average_turn_time']) > 14:
+								_at_risk.setdefault('turn_time', []).append(_pn)
+						kpi['exposure_at_risk'] = len(_at_risk.get('exposure', []))
+						kpi['delinquency_at_risk'] = len(_at_risk.get('delinquency', []))
+						kpi['turn_at_risk'] = len(_at_risk.get('turn_time', []))
+					except Exception:
+						pass
+
+					# ── Renewal Conversion — exact same SQL as overview ──
+					# Uses analytics.fact_lease_report with decision logic
+					try:
+						_rc_prop_codes = list(_align_qs.values_list('property_number', flat=True).distinct())
+						if _rc_prop_codes:
+							_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
+							_rc_sql = f"""
+								SELECT COUNT(*) AS total_exp,
+								       COUNT(*) FILTER (
+								           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+								           AND lr."ActualLeaseEnd" IS NOT NULL
+								           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+								           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+								       ) AS total_renewed
+								FROM analytics.fact_lease_report lr
+								LEFT JOIN analytics.fact_lease_expiration_renewal ler
+								    ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+								    AND ler.import_type = 'Current'
+								    AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+								LEFT JOIN LATERAL (
+								    SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+								    FROM web_ai.vw_fact_lease fl2
+								    WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+								        AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+								    ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+								    LIMIT 1
+								) fl ON true
+								WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+								    AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+								    AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+								    AND fl.occupancy_status IN ('Current resident', 'Former resident')
+								    AND (
+								        (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+								        OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+								    )
+							"""
+							with connection.cursor() as _rc_cur:
+								_rc_cur.execute(_rc_sql, _rc_prop_codes + [_kpi_date.month, _kpi_date.year])
+								_rc_row = _rc_cur.fetchone()
+								_rc_exp = int(_rc_row[0] or 0)
+								_rc_ren = int(_rc_row[1] or 0)
+								if _rc_exp > 0:
+									kpi['renewal_conversion'] = round(_rc_ren / _rc_exp * 100, 1)
+									kpi['renewal_expirations_count'] = _rc_exp
+									kpi['renewal_renewed_count'] = _rc_ren
+					except Exception as _rc_exc:
+						print(f'[Dashboard] Renewal alignment failed (using KPI fallback): {_rc_exc}')
+						_rc_fb = _align_qs.aggregate(_e=Sum('expirations'), _r=Sum('renewed'))
+						_rc_e = int(_rc_fb.get('_e') or 0)
+						_rc_r = int(_rc_fb.get('_r') or 0)
+						if _rc_e > 0:
+							kpi['renewal_conversion'] = round(_rc_r / _rc_e * 100, 1)
+							kpi['renewal_expirations_count'] = _rc_e
+							kpi['renewal_renewed_count'] = _rc_r
+
+					# Renewal YoY + alert
+					try:
+						_cur_rc = kpi.get('renewal_conversion')
+						_py_rc_fb = _py_qs.aggregate(_e=Sum('expirations'), _r=Sum('renewed')) if '_py_qs' in dir() else {}
+						_py_rc_e = int(_py_rc_fb.get('_e') or 0) if _py_rc_fb else 0
+						_py_rc_r = int(_py_rc_fb.get('_r') or 0) if _py_rc_fb else 0
+						_py_rc_pct = round(_py_rc_r / _py_rc_e * 100, 1) if _py_rc_e else None
+						if _cur_rc and _py_rc_pct:
+							_rc_diff = round(_cur_rc - _py_rc_pct, 1)
+							kpi['renewal_yoy'] = abs(_rc_diff)
+							kpi['renewal_yoy_dir'] = 'up' if _rc_diff >= 0 else 'down'
+						# Properties below 50% renewal
+						_low_rc = 0
+						for _row in _align_qs.values('property_number', 'expirations', 'renewed'):
+							_pe = int(_row.get('expirations') or 0)
+							_pr = int(_row.get('renewed') or 0)
+							if _pe > 0 and (_pr / _pe * 100) < 50:
+								_low_rc += 1
+						if _low_rc:
+							kpi['renewal_below_50'] = _low_rc
+					except Exception:
+						pass
+
+					# ── Trade Out — exact same query as overview ──
+					try:
+						_to_month_start = _kpi_date.replace(day=1)
+						if _kpi_date.month == 12:
+							_to_month_end = _kpi_date.replace(year=_kpi_date.year + 1, month=1, day=1)
+						else:
+							_to_month_end = _kpi_date.replace(month=_kpi_date.month + 1, day=1)
+						with connection.cursor() as _to_cur:
+							_to_cur.execute(
+								'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
+								' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
+								' FROM web_ai.fact_lease_trade_out'
+								' WHERE "Trade_Out_$" IS NOT NULL'
+								' AND "Current_lease_Lease_Start"::date >= %s'
+								' AND "Current_lease_Lease_Start"::date < %s'
+								' AND SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN'
+								' (SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly'
+								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\''
+								'  AND total_rental_income IS NOT NULL)',
+								[_to_month_start, _to_month_end, _kpi_date],
+							)
+							_to_r = _to_cur.fetchone()
+							if _to_r and _to_r[0] is not None:
+								kpi['avg_trade_out'] = round(float(_to_r[0]), 2)
+								kpi['trade_out_count'] = int(_to_r[1] or 0)
+								kpi['trade_out_positive'] = int(_to_r[2] or 0)
+					except Exception as _to_exc:
+						print(f'[Dashboard] Trade out alignment failed: {_to_exc}')
+
+					context['kpi'] = kpi
+	except Exception as _align_exc:
+		print(f'[Dashboard] KPI alignment override failed: {_align_exc}')
+
 	chart_props = dict(svc_ctx.get('chart_properties', {}) or {})
 
 	context['chart_properties_json'] = json.dumps(chart_props)
@@ -16899,6 +17175,8 @@ def dashboard(request):
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
 	context.update(_get_insights_subheader(request))
+	context['dashboard_is_current_month'] = _dashboard_is_current_month
+	context['dashboard_as_of_display'] = _dashboard_as_of_display
 	return render(request, 'dashboard/dashboard.html', context)
 
 
@@ -18371,7 +18649,7 @@ def occupancy_eom_drillthrough_view(request):
 		'property_list': _eom_property_list,
 		'total_properties': len(property_rows),
 		'total_periods': len(sorted_periods),
-		'dashboard_return_url': reverse('dashboard'),
+		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'rls_active': rls_active,
 		'allowed_property_numbers': allowed_numbers,
 		'allowed_property_names': allowed_names,
@@ -22568,7 +22846,7 @@ def renewal_tracking_drillthrough(request):
 		'filters': filters,
 		'filter_blocks': filter_blocks,
 		'count_label': 'units',
-		'dashboard_return_url': request.GET.get('return_url') or reverse('dashboard'),
+		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': reverse('renewal_tracking_drillthrough'),
 		'overrides_json': json.dumps(overrides_map),
 		'property_display': property_display,

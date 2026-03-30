@@ -7,16 +7,19 @@
   &middot; {{ insights_units|intcomma }} Units
   &middot;
   <span style="display:inline-flex;align-items:center;gap:4px;">
-    As of
     {% if insights_as_of_options %}
+    As of
     <select onchange="var p=new URLSearchParams(window.location.search);if(this.value){p.set('as_of',this.value)}else{p.delete('as_of')};window.location.href=window.location.pathname+'?'+p.toString();"
       style="background:transparent;border:none;border-bottom:1px dotted #4A90D9;border-radius:0;color:#4A90D9;font-size:inherit;font-weight:600;padding:0 2px 1px;cursor:pointer;outline:none;font-family:inherit;">
+      {% if dashboard_as_of_display %}
+        <option value="" {% if not insights_selected_as_of %}selected{% endif %}>{{ dashboard_as_of_display }}</option>
+      {% endif %}
       {% for opt in insights_as_of_options %}
-        <option value="{{ opt.value }}" {% if insights_selected_as_of == opt.value %}selected{% elif not insights_selected_as_of and forloop.first %}selected{% endif %}>{{ opt.label }}</option>
+        <option value="{{ opt.value }}" {% if insights_selected_as_of == opt.value %}selected{% endif %}>{{ opt.label }}</option>
       {% endfor %}
     </select>
     {% else %}
-    <span style="font-weight:600;">{{ insights_as_of }}</span>
+    As of <span style="font-weight:600;">{{ insights_as_of }}</span>
     {% endif %}
   </span>
 </div>
