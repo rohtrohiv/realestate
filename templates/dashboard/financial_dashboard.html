@@ -80,6 +80,22 @@ const Metric=({label,value,sub,accent,small})=>(<div style={{background:C.card,b
 
 const Tag=({color,children})=>(<span style={{display:"inline-block",padding:"2px 9px",borderRadius:99,fontSize:10,fontWeight:600,background:color+"14",color,whiteSpace:"nowrap"}}>{children}</span>);
 
+const Sparkline=({data,width=80,height=24,color=C.navy})=>{
+  if(!data||data.length<2)return null;
+  const mn=Math.min(...data),mx=Math.max(...data),range=mx-mn||1;
+  const pts=data.map((v,i)=>{
+    const x=(i/(data.length-1))*width;
+    const y=height-((v-mn)/range)*(height-4)-2;
+    return `${x},${y}`;
+  }).join(' ');
+  const last=data[data.length-1],first=data[0];
+  const trend=last>=first?C.green:C.red;
+  return(<svg width={width} height={height} style={{display:"block"}}>
+    <polyline points={pts} fill="none" stroke={trend} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"/>
+    <circle cx={width} cy={height-((last-mn)/range)*(height-4)-2} r={2} fill={trend}/>
+  </svg>);
+};
+
 const Insight=({icon,color,children})=>(<div style={{display:"flex",gap:10,padding:"10px 14px",background:color+"08",borderLeft:`3px solid ${color}`,borderRadius:"0 8px 8px 0"}}>
   <span style={{fontSize:13,flexShrink:0}}>{icon}</span>
   <span style={{fontSize:11.5,color:C.tx,lineHeight:1.45}}>{children}</span>
@@ -637,6 +653,7 @@ function Portfolio({onSelect}){
     {id:"ancf",label:"Adj NCF",get:p=>p.kpis.ancf,good:"high"},
     {id:"rev_pu",label:"Rev/Unit",get:p=>p.kpis.rev_pu,good:"high"},
     {id:"noi_pu",label:"NOI/Unit",get:p=>p.kpis.noi_pu,good:"high"},
+    {id:"trend",label:"NOI Trend",get:p=>p.chart?p.chart[p.chart.length-1]?.noi||0:0,type:"spark"},
   ];
 
   const tableSorted=useMemo(()=>{
@@ -872,6 +889,7 @@ function Portfolio({onSelect}){
               <TD style={{textAlign:"right",fontWeight:600,color:k.ancf!==k.ni?C.gold:k.ancf>=0?C.navy:C.red}}>{fF(k.ancf)}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.rev_pu)}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.noi_pu)}</TD>
+              <TD style={{textAlign:"center"}}><Sparkline data={prop.chart?prop.chart.map(c=>c.noi):[]}/></TD>
             </tr>);})}
             <tr style={{background:C.alt}}>
               <TD bold>Portfolio Total</TD><TD bold style={{textAlign:"center"}}>{p.total_units}</TD>
@@ -886,6 +904,7 @@ function Portfolio({onSelect}){
               <TD bold style={{textAlign:"right",color:C.gold}}>{fF(p.total_ancf)}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(Math.round(p.total_rev/p.total_units))}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(Math.round(p.total_noi/p.total_units))}</TD>
+              <TD></TD>
             </tr>
           </tbody>
         </table>
@@ -901,7 +920,7 @@ function Property({prop,onBack}){
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
   const pc=PAL[pi%PAL.length];
-  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"},{id:"budgetbuilder",l:"Budget Builder"},{id:"export",l:"Export Statements"}];
+  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"budgetvar",l:"Budget Variance",hide:!prop.budget},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"},{id:"budgetbuilder",l:"Budget Builder"},{id:"export",l:"Export Statements"}];
   const[stmtView,setStmtView]=useState("statement");
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
@@ -930,6 +949,7 @@ function Property({prop,onBack}){
     </div>}
     {tab==="annual"&&prop.yoy&&<PropAnnual prop={prop} pc={pc}/>}
     {tab==="budget"&&prop.budget&&<PropBudget prop={prop} pc={pc}/>}
+    {tab==="budgetvar"&&prop.budget&&<PropBudgetVariance prop={prop} pc={pc}/>}
     {tab==="balancesheet"&&prop.bs&&<PropBalanceSheet prop={prop} pc={pc}/>}
     {tab==="budgetbuilder"&&<PropBudgetBuilder prop={prop} pc={pc}/>}
     {tab==="export"&&<PropExportStatements prop={prop} pc={pc}/>}
@@ -938,8 +958,269 @@ function Property({prop,onBack}){
 
 function PropSummary({prop,pc}){
   const k=prop.kpis;
+  const p=D.portfolio;
+  const props=D.props;
   const[insightsOpen,setInsightsOpen]=useState(false);
+
+  // ── Property Health Score ──
+  const healthScore=useMemo(()=>{
+    // Occupancy (0-25)
+    const occ=k.vac_pct!=null?100-k.vac_pct:95;
+    const occScore=Math.min(25,Math.round(occ>=96?25:occ>=93?20:occ>=90?15:occ>=85?10:5));
+    // Margin (0-25)
+    const marginScore=Math.min(25,Math.round(k.noi_margin>=60?25:k.noi_margin>=53?20:k.noi_margin>=46?15:k.noi_margin>=38?10:5));
+    // Budget discipline (0-25)
+    let budgetScore=15;
+    if(prop.budget){
+      const bRev=prop.budget.kpis?.rev||0;
+      const revVar=bRev?Math.abs((k.rev-bRev)/bRev*100):0;
+      budgetScore=Math.min(25,Math.round(revVar<=3?25:revVar<=6?20:revVar<=10?15:revVar<=15?10:5));
+    }
+    // Growth (0-25)
+    const yoy=k.rev_yoy||0;
+    const growthScore=Math.min(25,Math.round(yoy>=5?25:yoy>=2?20:yoy>=0?15:yoy>=-3?10:5));
+    return{total:occScore+marginScore+budgetScore+growthScore,occ:occScore,margin:marginScore,budget:budgetScore,growth:growthScore};
+  },[prop]);
+
+  const healthGrade=healthScore.total>=85?'A':healthScore.total>=70?'B':healthScore.total>=55?'C':'D';
+  const healthColor=healthScore.total>=85?C.green:healthScore.total>=70?C.blue:healthScore.total>=55?C.orange:C.red;
+
+  // ── Deep Action Items Analysis ──
+  const actionItems=useMemo(()=>{
+    const items=[];
+    const mo=prop.chart||[];
+    const portAvg={margin:p.noi_margin,opex_pu:Math.round(p.total_opex/p.total_units),rev_pu:Math.round(p.total_rev/p.total_units),noi_pu:Math.round(p.total_noi/p.total_units)};
+    const adj=prop.adj_detail||{};
+    const bgt=prop.budget;
+    const bs=prop.bs;
+    const expCats=prop.exp_cats||[];
+
+    // ── Revenue & Occupancy Analysis ──
+    // Monthly revenue trend (last 3 months vs prior 3)
+    if(mo.length>=6){
+      const recent3=mo.slice(-3).reduce((s,m)=>s+m.rev,0);
+      const prior3=mo.slice(-6,-3).reduce((s,m)=>s+m.rev,0);
+      const revTrend=prior3?((recent3-prior3)/prior3*100):0;
+      if(revTrend<-3) items.push({severity:'high',text:`Revenue is decelerating: last 3 months (${f$(recent3)}) declined ${Math.abs(revTrend).toFixed(1)}% vs the prior 3 months (${f$(prior3)}). Investigate whether this is seasonal or structural.`});
+    }
+
+    // Concession trend
+    if(adj.concessions){
+      const cMo=adj.concessions.monthly||[];
+      if(cMo.length>=3){
+        const recentConc=cMo.slice(-1)[0]||0;
+        const avgConc=cMo.reduce((s,v)=>s+v,0)/cMo.length;
+        if(Math.abs(recentConc)>Math.abs(avgConc)*1.5&&Math.abs(recentConc)>5000){
+          items.push({severity:'high',text:`Concessions spiked to ${fF(Math.abs(recentConc))} in the most recent month, ${Math.round(Math.abs(recentConc)/Math.abs(avgConc)*100-100)}% above the trailing average of ${fF(Math.abs(avgConc))}/month. This may indicate pricing pressure or lease-up activity.`});
+        }
+      }
+      if(Math.abs(adj.concessions.total)>k.rev*0.03){
+        items.push({severity:'medium',text:`Total concessions of ${fF(Math.abs(adj.concessions.total))} represent ${(Math.abs(adj.concessions.total)/k.rev*100).toFixed(1)}% of revenue. Review whether concession levels are competitive or excessive for the submarket.`});
+      }
+    }
+
+    // Bad debt
+    if(adj.bad_debt&&Math.abs(adj.bad_debt.total)>k.rev*0.01){
+      items.push({severity:'high',text:`Bad debt of ${fF(Math.abs(adj.bad_debt.total))} is ${(Math.abs(adj.bad_debt.total)/k.rev*100).toFixed(1)}% of revenue. Review collections process and screening criteria.`});
+    }
+
+    // Vacancy
+    if(k.vac_pct>7){
+      const vacLoss=adj.vacancy?Math.abs(adj.vacancy.total):0;
+      items.push({severity:'high',text:`Vacancy of ${fP(k.vac_pct)} is resulting in ${fF(vacLoss)} in lost revenue. At portfolio-average occupancy, this property would capture an additional ${fF(Math.round(vacLoss*(1-((100-k.vac_pct)/95))))}.`});
+    }
+
+    // ── Expense Deep Dive ──
+    // Find biggest expense category and compare to portfolio
+    if(expCats.length>0){
+      const biggestExp=expCats[0];
+      const expPct=k.opex?(biggestExp.v/k.opex*100):0;
+      if(expPct>35) items.push({severity:'medium',text:`${biggestExp.n} is the largest expense at ${fF(biggestExp.v)} (${Math.round(expPct)}% of total OpEx). Benchmark this against comparable properties for efficiency opportunities.`});
+    }
+
+    // Monthly expense volatility
+    if(mo.length>=6){
+      const expVals=mo.slice(-6).map(m=>m.opex);
+      const avgExp=expVals.reduce((s,v)=>s+v,0)/expVals.length;
+      const maxExp=Math.max(...expVals);
+      if(maxExp>avgExp*1.3&&maxExp>50000){
+        const spikeMonth=mo[mo.length-6+expVals.indexOf(maxExp)];
+        items.push({severity:'medium',text:`OpEx spiked to ${fF(maxExp)} in ${spikeMonth?.mo||'recent month'}, ${Math.round((maxExp/avgExp-1)*100)}% above the 6-month average of ${fF(Math.round(avgExp))}. Investigate one-time charges vs recurring increases.`});
+      }
+    }
+
+    // Budget variance by expense line
+    if(bgt&&bgt.stmt){
+      const overBudgetLines=[];
+      const actualStmt=prop.stmt||[];
+      bgt.stmt.forEach(bLine=>{
+        if(bLine.t!=='total'&&bLine.t!=='sub')return;
+        if(!bLine.n||!bLine.a)return;
+        const aLine=actualStmt.find(l=>(l.t==='total'||l.t==='sub')&&l.n===bLine.n);
+        if(!aLine||!aLine.a)return;
+        const varPct=bLine.a?((aLine.a-bLine.a)/Math.abs(bLine.a)*100):0;
+        const isExpense=bLine.n.toLowerCase().includes('expense')||bLine.n.toLowerCase().includes('payroll')||bLine.n.toLowerCase().includes('management')||bLine.n.toLowerCase().includes('contract')||bLine.n.toLowerCase().includes('repair')||bLine.n.toLowerCase().includes('utility')||bLine.n.toLowerCase().includes('insurance')||bLine.n.toLowerCase().includes('marketing')||bLine.n.toLowerCase().includes('turnover');
+        if(isExpense&&varPct>10&&Math.abs(aLine.a-bLine.a)>10000){
+          overBudgetLines.push({name:bLine.n,actual:aLine.a,budget:bLine.a,varPct});
+        }
+      });
+      if(overBudgetLines.length>0){
+        overBudgetLines.sort((a,b)=>b.varPct-a.varPct);
+        const top=overBudgetLines[0];
+        items.push({severity:'high',text:`${top.name} is ${top.varPct.toFixed(0)}% over budget (${fF(top.actual)} actual vs ${fF(top.budget)} budgeted), a ${fF(top.actual-top.budget)} overage.${overBudgetLines.length>1?` ${overBudgetLines.length-1} other line item${overBudgetLines.length>2?'s':''} also over budget by 10%+.`:''}`});
+      }
+    }
+
+    // OpEx per unit vs portfolio
+    if(k.opex_pu>portAvg.opex_pu*1.15){
+      items.push({severity:'medium',text:`OpEx of ${fF(k.opex_pu)}/unit is ${Math.round((k.opex_pu-portAvg.opex_pu)/portAvg.opex_pu*100)}% above the portfolio average of ${fF(portAvg.opex_pu)}/unit. At portfolio-average efficiency, annual savings would be ${fF((k.opex_pu-portAvg.opex_pu)*prop.units)}.`});
+    }
+
+    // ── Debt & Cash Flow ──
+    if(k.noi>0&&k.interest>0){
+      const dscr=k.noi/k.interest;
+      if(dscr<1.25) items.push({severity:'high',text:`Debt service coverage ratio of ${dscr.toFixed(2)}x is below the typical 1.25x covenant threshold. ${fF(k.interest)} in annual interest on ${f$(k.noi)} NOI leaves thin cash flow margins.`});
+      else if(k.interest/k.noi>0.45) items.push({severity:'medium',text:`Interest expense of ${fF(k.interest)} consumes ${Math.round(k.interest/k.noi*100)}% of NOI (DSCR: ${dscr.toFixed(2)}x). Monitor for refinancing opportunities.`});
+    }
+
+    // Balance sheet: cash position
+    if(bs&&bs.summary){
+      const tca=bs.summary.total_current_assets;
+      const tcl=bs.summary.total_current_liabilities;
+      if(tca&&tcl&&tcl.current>0){
+        const currentRatio=tca.current/tcl.current;
+        if(currentRatio<1) items.push({severity:'high',text:`Current ratio of ${currentRatio.toFixed(2)}x indicates current liabilities (${fF(tcl.current)}) exceed current assets (${fF(tca.current)}). Review liquidity position and upcoming obligations.`});
+      }
+      // Cash trend
+      if(tca&&tca.change<-100000) items.push({severity:'medium',text:`Current assets declined by ${fF(Math.abs(tca.change))} from prior month. Monitor cash reserves and upcoming capital needs.`});
+    }
+
+    // CapEx burden
+    if(k.capex>0&&k.rev>0){
+      const capexPct=k.capex/k.rev*100;
+      if(capexPct>15) items.push({severity:'medium',text:`Capital expenditures of ${fF(k.capex)} represent ${capexPct.toFixed(1)}% of revenue, well above the typical 5-10% range. Evaluate whether this is deferred maintenance or value-add investment.`});
+    }
+
+    // ── Positive Signals ──
+    if(k.noi_margin>=p.noi_margin+8) items.push({severity:'positive',text:`NOI margin of ${fP(Math.round(k.noi_margin))} is ${Math.round(k.noi_margin-p.noi_margin)} points above portfolio average, ranking among the top performers. ${fF(k.noi_pu)}/unit NOI.`});
+
+    if(k.rev_yoy!=null&&k.rev_yoy>3){
+      const noiGrew=k.noi_yoy!=null&&k.noi_yoy>0;
+      items.push({severity:'positive',text:`Revenue grew ${k.rev_yoy}% year-over-year${noiGrew?` with NOI also up ${k.noi_yoy}%, showing top-line growth flowing to the bottom line`:`, though NOI growth should be monitored to ensure margins are maintained`}.`});
+    }
+
+    // Monthly NOI improving
+    if(mo.length>=4){
+      const last4Noi=mo.slice(-4).map(m=>m.noi);
+      const isImproving=last4Noi.every((v,i)=>i===0||v>=last4Noi[i-1]*0.95);
+      if(isImproving&&last4Noi[3]>last4Noi[0]*1.05) items.push({severity:'positive',text:`NOI has improved consistently over the last 4 months (${f$(last4Noi[0])} \u2192 ${f$(last4Noi[3])}), indicating strengthening operations.`});
+    }
+
+    // Low concessions
+    if(adj.concessions&&k.rev>0&&Math.abs(adj.concessions.total)/k.rev<0.01) items.push({severity:'positive',text:`Concessions are minimal at ${(Math.abs(adj.concessions.total||0)/k.rev*100).toFixed(1)}% of revenue, indicating strong market positioning and pricing power.`});
+
+    return items;
+  },[prop]);
+
+  // ── Executive Summary (comprehensive) ──
+  const execSummary=useMemo(()=>{
+    const mo=prop.chart||[];
+    const adj=prop.adj_detail||{};
+    const portMargin=p.noi_margin;
+    const marginDiff=Math.round(k.noi_margin-portMargin);
+
+    // Opening: revenue and NOI with context
+    let s=`${prop.name} generated ${f$(k.rev)} in revenue (${fF(k.rev_pu)}/unit) with a ${fP(Math.round(k.noi_margin))} NOI margin, producing ${f$(k.noi)} in net operating income.`;
+
+    // Portfolio comparison
+    if(Math.abs(marginDiff)>3){
+      s+=` Margins are ${Math.abs(marginDiff)} points ${marginDiff>0?'above':'below'} the portfolio average of ${fP(portMargin)}.`;
+    }
+
+    // Revenue trend
+    if(mo.length>=6){
+      const h1=mo.slice(0,Math.floor(mo.length/2)).reduce((a,m)=>a+m.rev,0);
+      const h2=mo.slice(Math.floor(mo.length/2)).reduce((a,m)=>a+m.rev,0);
+      const trend=h1?((h2-h1)/h1*100):0;
+      if(trend>2) s+=` Revenue is trending upward, with the recent half ${trend.toFixed(1)}% ahead of the first half.`;
+      else if(trend<-2) s+=` Revenue softened ${Math.abs(trend).toFixed(1)}% in the recent period, warranting attention.`;
+    }
+
+    // Expense composition
+    const expCats=prop.exp_cats||[];
+    if(expCats.length>=2){
+      s+=` The largest expense drivers are ${expCats[0].n} (${fF(expCats[0].v)}) and ${expCats[1].n} (${fF(expCats[1].v)}).`;
+    }
+
+    // Budget tracking
+    if(prop.budget){
+      const bk=prop.budget.kpis;
+      if(bk&&bk.noi){
+        const bVar=((k.noi-bk.noi)/bk.noi*100);
+        if(Math.abs(bVar)>1) s+=` NOI is tracking ${Math.abs(bVar).toFixed(1)}% ${bVar>=0?'above':'below'} the annualized budget.`;
+        else s+=` NOI is tracking in line with budget.`;
+      }
+    }
+
+    // Cash flow
+    if(k.interest>0) s+=` After ${fF(k.interest)} in debt service, operating cash flow is ${f$(k.ocf)}.`;
+
+    // Adjustments
+    const totalAdj=Math.abs(k.adj||0);
+    if(totalAdj>k.rev*0.05) s+=` Revenue adjustments of ${fF(totalAdj)} (${(totalAdj/k.rev*100).toFixed(1)}% of revenue) include ${adj.vacancy?fF(Math.abs(adj.vacancy.total))+' vacancy':''}${adj.concessions?', '+fF(Math.abs(adj.concessions.total))+' concessions':''}.`;
+
+    return s;
+  },[prop]);
+
   return(<div style={{display:"flex",flexDirection:"column",gap:16}}>
+
+    {/* Executive Summary + Health Score */}
+    <div style={{display:"grid",gridTemplateColumns:"1fr auto",gap:16,alignItems:"start"}}>
+      <div style={{background:C.navy,borderRadius:14,padding:"22px 28px",color:"#fff"}}>
+        <div style={{fontSize:10,fontWeight:600,textTransform:"uppercase",letterSpacing:".1em",color:"rgba(255,255,255,.5)",marginBottom:8}}>Community Summary</div>
+        <div style={{fontSize:14,lineHeight:1.7,color:"rgba(255,255,255,.9)",fontWeight:400}}>{execSummary}</div>
+        {actionItems.length>0&&<div style={{marginTop:14,paddingTop:12,borderTop:"1px solid rgba(255,255,255,.1)"}}>
+          <div style={{fontSize:10,fontWeight:600,textTransform:"uppercase",letterSpacing:".1em",color:"rgba(255,255,255,.4)",marginBottom:8}}>Action Items</div>
+          {actionItems.slice(0,5).map((item,i)=>{
+            const ic=item.severity==='high'?'#FF6B6B':item.severity==='positive'?'#69DB7C':'#FFD43B';
+            return(<div key={i} style={{display:"flex",gap:10,marginBottom:8}}>
+              <div style={{width:6,height:6,borderRadius:"50%",background:ic,marginTop:6,flexShrink:0}}/>
+              <div style={{fontSize:11,color:"rgba(255,255,255,.7)",lineHeight:1.5}}>{item.text}</div>
+            </div>);
+          })}
+        </div>}
+      </div>
+      <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:"20px 24px",textAlign:"center",minWidth:150}}>
+        <div style={{fontSize:10,fontWeight:600,textTransform:"uppercase",letterSpacing:".1em",color:C.txL,marginBottom:10}}>Health Score</div>
+        <div style={{position:"relative",width:85,height:85,margin:"0 auto"}}>
+          <svg width="85" height="85" viewBox="0 0 85 85">
+            <circle cx="42.5" cy="42.5" r="36" fill="none" stroke={C.borderL} strokeWidth="5"/>
+            <circle cx="42.5" cy="42.5" r="36" fill="none" stroke={healthColor} strokeWidth="5"
+              strokeDasharray={`${healthScore.total/100*226} 226`}
+              strokeLinecap="round" transform="rotate(-90 42.5 42.5)"
+              style={{transition:"stroke-dasharray .8s ease"}}/>
+          </svg>
+          <div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
+            <div style={{fontSize:26,fontWeight:800,color:healthColor,lineHeight:1}}>{healthScore.total}</div>
+            <div style={{fontSize:10,fontWeight:700,color:healthColor}}>{healthGrade}</div>
+          </div>
+        </div>
+        <div style={{marginTop:10,textAlign:"left"}}>
+          {[{l:"Occupancy",v:healthScore.occ,sub:k.vac_pct!=null?fP(Math.round(100-k.vac_pct)):""},
+            {l:"Margins",v:healthScore.margin,sub:fP(Math.round(k.noi_margin))},
+            {l:"Budget",v:healthScore.budget,sub:prop.budget?"on track":"n/a"},
+            {l:"Growth",v:healthScore.growth,sub:k.rev_yoy!=null?`${k.rev_yoy>=0?"+":""}${k.rev_yoy}%`:""}
+          ].map((d,i)=>(<div key={i} style={{display:"flex",alignItems:"center",gap:5,marginTop:5}}>
+            <div style={{flex:1,fontSize:9.5,color:C.txM}}>{d.l}</div>
+            <div style={{width:45,height:4,borderRadius:2,background:C.borderL,overflow:"hidden"}}>
+              <div style={{height:"100%",width:`${d.v/25*100}%`,borderRadius:2,background:d.v>=20?C.green:d.v>=15?C.blue:d.v>=10?C.orange:C.red,transition:"width .6s ease"}}/>
+            </div>
+            <div style={{fontSize:8.5,color:C.txL,width:28,textAlign:"right"}}>{d.sub}</div>
+          </div>))}
+        </div>
+      </div>
+    </div>
+
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:14}}>
       <Metric label="Revenue" value={f$(k.rev)} sub={`${fF(k.rev_pu)}/unit`} accent small/>
       <Metric label="NOI" value={f$(k.noi)} sub={`${fP(k.noi_margin)} margin · ${fF(k.noi_pu)}/unit`} small/>
@@ -1075,6 +1356,7 @@ function PropSummary({prop,pc}){
         </ResponsiveContainer>
       </Card>
     </div>
+
   </div>);
 }
 
@@ -1776,6 +2058,106 @@ function PropExportStatements({prop,pc}){
   </div>);
 }
 
+function PropBudgetVariance({prop,pc}){
+  const budget=prop.budget;
+  const stmt=prop.stmt||[];
+  const bStmt=budget?.stmt||[];
+  const months=prop.months||[];
+  const bMonths=budget?.months||[];
+  const THRESHOLD=5; // 5% variance threshold
+
+  // Build line-by-line comparison: actual vs budget for matching line names
+  const variances=useMemo(()=>{
+    const actualMap={};
+    stmt.forEach(l=>{if(l.t==='total'||l.t==='grand'||l.t==='sub'){actualMap[l.n]={a:l.a||0,t:l.t};}});
+    const budgetMap={};
+    bStmt.forEach(l=>{if(l.t==='total'||l.t==='grand'||l.t==='sub'){budgetMap[l.n]={a:l.a||0,t:l.t};}});
+
+    const rows=[];
+    const seen=new Set();
+    // Walk actual statement to preserve order
+    stmt.forEach(l=>{
+      if(l.t==='hdr'){rows.push({n:l.n,t:'hdr'});return;}
+      if(l.t!=='total'&&l.t!=='grand'&&l.t!=='sub')return;
+      if(seen.has(l.n))return;
+      seen.add(l.n);
+      const actual=l.a||0;
+      const bLine=budgetMap[l.n];
+      const budgetAmt=bLine?bLine.a:null;
+      if(budgetAmt==null)return;
+      const diff=actual-budgetAmt;
+      const pct=budgetAmt?((actual-budgetAmt)/Math.abs(budgetAmt)*100):0;
+      // For expenses, over budget is bad (positive diff = red)
+      const isExpense=l.n.toLowerCase().includes('expense')||l.n.toLowerCase().includes('payroll')||l.n.toLowerCase().includes('management')||l.n.toLowerCase().includes('marketing')||l.n.toLowerCase().includes('contract')||l.n.toLowerCase().includes('repair')||l.n.toLowerCase().includes('turnover')||l.n.toLowerCase().includes('utility')||l.n.toLowerCase().includes('insurance')||l.n.toLowerCase().includes('capital');
+      const isFlagged=Math.abs(pct)>=THRESHOLD;
+      rows.push({n:l.n,t:l.t,actual,budget:budgetAmt,diff,pct,isExpense,isFlagged});
+    });
+    return rows;
+  },[stmt,bStmt]);
+
+  const flaggedCount=variances.filter(r=>r.isFlagged).length;
+  const overBudget=variances.filter(r=>r.isFlagged&&((r.isExpense&&r.diff>0)||(!r.isExpense&&r.diff<0)));
+  const underBudget=variances.filter(r=>r.isFlagged&&((r.isExpense&&r.diff<0)||(!r.isExpense&&r.diff>0)));
+
+  const secColors={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
+    {/* Summary callouts */}
+    {overBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.red+"08",borderLeft:`3px solid ${C.red}`,borderRadius:"0 8px 8px 0"}}>
+      <span style={{fontSize:13,flexShrink:0}}>{"\u26A0\uFE0F"}</span>
+      <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
+        <strong style={{color:C.red}}>{overBudget.length} line item{overBudget.length>1?"s":""} missing budget by {THRESHOLD}%+:</strong>{" "}
+        {overBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r.pct>=0?"+":""}{r.pct.toFixed(1)}%)</span>)}
+      </div>
+    </div>}
+    {underBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.green+"08",borderLeft:`3px solid ${C.green}`,borderRadius:"0 8px 8px 0"}}>
+      <span style={{fontSize:13,flexShrink:0}}>{"\u2B50"}</span>
+      <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
+        <strong style={{color:C.green}}>{underBudget.length} line item{underBudget.length>1?"s":""} outperforming budget by {THRESHOLD}%+:</strong>{" "}
+        {underBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r.pct>=0?"+":""}{r.pct.toFixed(1)}%)</span>)}
+      </div>
+    </div>}
+
+    <Card title="Budget Variance Analysis" sub={`${prop.name} \u00B7 ${prop.period} \u00B7 ${flaggedCount} items flagged at \u00B1${THRESHOLD}%`} noPad>
+      <div style={{overflowX:"auto",padding:"0 0 8px"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",minWidth:600}}>
+          <thead style={{position:"sticky",top:0,zIndex:2}}><tr style={{background:C.alt}}>
+            <TH style={{minWidth:220}}>Account</TH>
+            <TH align="right">Actual</TH>
+            <TH align="right">Budget</TH>
+            <TH align="right">Variance $</TH>
+            <TH align="right">Variance %</TH>
+            <TH align="center" style={{width:60}}>Flag</TH>
+          </tr></thead>
+          <tbody>
+            {variances.map((r,i)=>{
+              if(r.t==='hdr'){
+                const sc=secColors[r.n]||C.navy;
+                return(<tr key={i}><td colSpan={6} style={{padding:"10px 10px 4px",fontSize:11.5,fontWeight:700,color:sc,borderBottom:`2px solid ${sc}`,letterSpacing:".03em",textTransform:"uppercase"}}>{r.n}</td></tr>);
+              }
+              const isGrand=r.t==='grand';
+              const hl=isGrand&&(r.n.includes('Net Operating Income')||r.n.includes('Net Income'));
+              const bg=hl?C.goldBg:isGrand?"transparent":r.isFlagged?(r.isExpense&&r.diff>0||!r.isExpense&&r.diff<0?C.red+"06":C.green+"06"):"transparent";
+              const varColor=r.isExpense?(r.diff>0?C.red:r.diff<0?C.green:C.txM):(r.diff>=0?C.green:C.red);
+              const indent=r.t==='sub'?24:r.t==='total'?14:10;
+              const fw=isGrand?700:r.t==='total'?600:400;
+              const fs=isGrand?12:11.5;
+              return(<tr key={i} style={{background:bg}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background=bg}>
+                <td style={{padding:`6px 10px 6px ${indent}px`,fontSize:fs,fontWeight:fw,color:hl?C.gold:C.navy,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`}}>{r.n}</td>
+                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:fw,color:r.actual<0?C.red:C.navy,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.actual)}</td>
+                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,color:C.txM,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.budget)}</td>
+                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:600,color:varColor,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.diff>=0?"+":""}{fF(r.diff)}</td>
+                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:600,color:varColor,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.pct>=0?"+":""}{r.pct.toFixed(1)}%</td>
+                <td style={{padding:"6px 10px",textAlign:"center",borderBottom:`1px solid ${isGrand?C.border:C.borderL}`}}>{r.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:r.isExpense&&r.diff>0||!r.isExpense&&r.diff<0?C.red:C.green}}/>:""}</td>
+              </tr>);
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  </div>);
+}
+
 function PropAnnual({prop,pc}){
   const yoy=prop.yoy;
   if(!yoy)return null;
@@ -2259,8 +2641,9 @@ function PropBalanceSheet({prop,pc}){
         {bsAllOpen?"Collapse All":"Expand All"}</button>
     </div>
 
-    {/* Single consolidated balance sheet table */}
-    <Card noPad style={{overflow:"hidden",maxWidth:820}}>
+    {/* Balance Sheet + Cash Forecast side by side */}
+    <div style={{display:"grid",gridTemplateColumns:"3fr 2fr",gap:16,alignItems:"start"}}>
+    <Card noPad style={{overflow:"hidden"}}>
       <div style={{overflowX:"auto"}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:11.5}}>
           <thead>
@@ -2312,6 +2695,81 @@ function PropBalanceSheet({prop,pc}){
         </table>
       </div>
     </Card>
+
+    {/* Cash Flow Forecast: current cash + cumulative budgeted net income */}
+    {prop.budget&&(()=>{
+      const bStmt=prop.budget.stmt||[];
+      const bMonths=prop.budget.months||[];
+      const actualMonths=prop.months||[];
+
+      // Get current cash balance from balance sheet
+      let cashBalance=0;
+      if(bs.sections){
+        const currentAssets=bs.sections.find(s=>s.name==='Current Assets');
+        if(currentAssets){
+          const cashItem=currentAssets.items.find(it=>it.label.toLowerCase().includes('cash'));
+          if(cashItem)cashBalance=cashItem.current;
+        }
+      }
+      if(!cashBalance){
+        const tca=s.total_current_assets;
+        if(tca)cashBalance=tca.current;
+      }
+
+      // Find budgeted net income by month
+      const niLine=bStmt.find(l=>l.t==='grand'&&l.n&&l.n.includes('Net Income'));
+      if(!niLine||!niLine.m||!cashBalance)return null;
+
+      // Build forecast: for actual months, add actual NI; for future months, add budget NI
+      // Get actual net income from the income statement
+      const actualNiLine=(prop.stmt||[]).find(l=>l.t==='grand'&&l.n&&l.n.includes('Net Income'));
+      const actualNiByMonth=actualNiLine?.m||[];
+
+      const data=[];
+      let running=cashBalance;
+      bMonths.forEach((m,i)=>{
+        const isActual=actualMonths.includes(m);
+        const ni=isActual&&actualNiByMonth[actualMonths.indexOf(m)]!=null?actualNiByMonth[actualMonths.indexOf(m)]:(niLine.m[i]||0);
+        running+=ni;
+        data.push({
+          mo:m,
+          cash:Math.round(running),
+          type:isActual?'actual':'forecast',
+          ni:Math.round(ni),
+        });
+      });
+
+      if(data.length<2)return null;
+      const actualEnd=data.filter(d=>d.type==='actual').length;
+      const combined=data.map((d,i)=>({
+        mo:d.mo,
+        actual:d.type==='actual'?d.cash:null,
+        forecast:i>=actualEnd-1?d.cash:null,
+      }));
+
+      const endCash=data[data.length-1].cash;
+
+      return(<Card title="Cash Balance Forecast" sub={`Starting cash: ${fF(cashBalance)} \u00B7 Projected year-end: ${fF(endCash)}`}>
+        <ResponsiveContainer width="100%" height={250}>
+          <AreaChart data={combined} margin={{top:10,right:16,left:16,bottom:4}}>
+            <defs>
+              <linearGradient id={`cashfg_${prop.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={C.green} stopOpacity={0.12}/>
+                <stop offset="100%" stopColor={C.green} stopOpacity={0.01}/>
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke={C.borderL}/>
+            <XAxis dataKey="mo" tick={{fill:C.txL,fontSize:9}} axisLine={{stroke:C.border}} tickLine={false}/>
+            <YAxis tick={{fill:C.txL,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={f$}/>
+            <Tooltip content={<Tip fmt={fF}/>}/>
+            <Area type="monotone" dataKey="actual" stroke={C.green} fill={`url(#cashfg_${prop.id})`} strokeWidth={2.5} name="Cash (Actual)" dot={{fill:C.green,r:3,strokeWidth:0}} connectNulls={false}/>
+            <Area type="monotone" dataKey="forecast" stroke={C.green} fill={C.green+"06"} strokeWidth={2} strokeDasharray="6 3" name="Cash (Forecast)" dot={{fill:C.green,r:2,strokeWidth:1,stroke:"#fff"}} connectNulls={false}/>
+          </AreaChart>
+        </ResponsiveContainer>
+      </Card>);
+    })()}
+    {!prop.budget&&<div/>}
+    </div>
   </div>);
 }
 
