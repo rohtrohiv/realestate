@@ -16952,7 +16952,7 @@ def dashboard(request):
 						pass
 
 					# ── Renewal Conversion — exact same SQL as overview ──
-					# Uses analytics.fact_lease_report with decision logic
+					# Uses web_ai.fact_lease_report with decision logic
 					try:
 						_rc_prop_codes = list(_align_qs.values_list('property_number', flat=True).distinct())
 						if _rc_prop_codes:
@@ -16965,8 +16965,8 @@ def dashboard(request):
 								           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
 								           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
 								       ) AS total_renewed
-								FROM analytics.fact_lease_report lr
-								LEFT JOIN analytics.fact_lease_expiration_renewal ler
+								FROM web_ai.fact_lease_report lr
+								LEFT JOIN web_ai.fact_lease_expiration_renewal ler
 								    ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
 								    AND ler.import_type = 'Current'
 								    AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
@@ -17308,8 +17308,8 @@ def property_snapshots_api(request):
 							       AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
 							       AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
 							   ) AS total_renewed
-						FROM analytics.fact_lease_report lr
-						LEFT JOIN analytics.fact_lease_expiration_renewal ler
+						FROM web_ai.fact_lease_report lr
+						LEFT JOIN web_ai.fact_lease_expiration_renewal ler
 							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
 							AND ler.import_type = 'Current'
 							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
@@ -17563,7 +17563,7 @@ def property_snapshots_api(request):
 								END
 								ELSE 'Vacant'
 							END AS pit_status
-						FROM analytics.dim_unit d
+						FROM web_ai.unit_level_details d
 						LEFT JOIN LATERAL (
 							SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
 							FROM web_ai.vw_fact_lease fl2
@@ -19570,7 +19570,7 @@ def exposure_pit_api(request):
 						END
 					ELSE 'Vacant'
 				END AS pit_status
-			FROM analytics.dim_unit d
+			FROM web_ai.unit_level_details d
 			LEFT JOIN LATERAL (
 				SELECT fl2.*
 				FROM web_ai.vw_fact_lease fl2
@@ -19629,7 +19629,7 @@ def exposure_pit_api(request):
 	# Also get total unit counts per property for exposure %
 	total_sql = f"""
 		SELECT d.property_name, COUNT(*)
-		FROM analytics.dim_unit d
+		FROM web_ai.unit_level_details d
 		WHERE 1=1 {prop_filter.replace('%s', repr(prop_name)) if prop_name else ''}
 		GROUP BY d.property_name
 	"""
@@ -19637,7 +19637,7 @@ def exposure_pit_api(request):
 	total_params = []
 	if prop_name:
 		total_params = [prop_name]
-	total_sql2 = "SELECT property_name, COUNT(*) FROM analytics.dim_unit"
+	total_sql2 = "SELECT property_name, COUNT(*) FROM web_ai.unit_level_details"
 	if prop_name:
 		total_sql2 += " WHERE property_name = %s"
 	total_sql2 += " GROUP BY property_name"
@@ -20314,7 +20314,7 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 			 WHERE mkt.site_id_property_unit_number = d.site_id_property_unit_number
 			 ORDER BY mkt.insert_date DESC LIMIT 1
 			) AS market_rent
-		FROM analytics.dim_unit d
+		FROM web_ai.unit_level_details d
 		LEFT JOIN LATERAL (
 			SELECT fl2.*
 			FROM web_ai.vw_fact_lease fl2
@@ -21281,8 +21281,8 @@ def renewal_conversion_unit_detail(request):
 			END AS status,
 			fl.occupancy_status AS resident_type,
 			fl.lease_end_date AS fl_lease_end_date
-		FROM analytics.fact_lease_report lr
-		LEFT JOIN analytics.fact_lease_expiration_renewal ler
+		FROM web_ai.fact_lease_report lr
+		LEFT JOIN web_ai.fact_lease_expiration_renewal ler
 			ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
@@ -23908,7 +23908,7 @@ def overview_page(request):
 		with connection.cursor() as _cur:
 			_cur.execute(
 				"SELECT property_id, property_mapped_id, property_name "
-				"FROM analytics.dim_map_recap_finincials_property "
+				"FROM web_ai.map_recap_finincials_property "
 				"WHERE property_id != property_mapped_id"
 			)
 			for _pid, _mapped, _pname in _cur.fetchall():
@@ -24068,8 +24068,8 @@ def overview_page(request):
 					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
 					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
 					       ) AS total_renewed
-					FROM analytics.fact_lease_report lr
-					LEFT JOIN analytics.fact_lease_expiration_renewal ler
+					FROM web_ai.fact_lease_report lr
+					LEFT JOIN web_ai.fact_lease_expiration_renewal ler
 						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
 						AND ler.import_type = 'Current'
 						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
@@ -24119,8 +24119,8 @@ def overview_page(request):
 				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
 				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
 				       ) AS total_renewed
-				FROM analytics.fact_lease_report lr
-				LEFT JOIN analytics.fact_lease_expiration_renewal ler
+				FROM web_ai.fact_lease_report lr
+				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
 					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
 					AND ler.import_type = 'Current'
 					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
@@ -24446,7 +24446,7 @@ def overview_page(request):
 				       EXTRACT(MONTH FROM k.enddateofmonth)::int AS mo,
 				       SUM(k.total_rental_income)                AS revenue
 				FROM web_ai.olympus_lease_kpis_trend_monthly k
-				LEFT JOIN analytics.dim_map_recap_finincials_property b
+				LEFT JOIN web_ai.map_recap_finincials_property b
 				    ON k.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE k.enddateofmonth >= %s AND k.enddateofmonth <= %s
 				  AND k.total_rental_income IS NOT NULL
@@ -24473,7 +24473,7 @@ def overview_page(request):
 				       EXTRACT(MONTH FROM a.snapshot_date)::int AS mo,
 				       AVG(a.percentage_occupacy)               AS avg_occ_val
 				FROM web_ai.olympus_lease_trend_analysis a
-				LEFT JOIN analytics.dim_map_recap_finincials_property b
+				LEFT JOIN web_ai.map_recap_finincials_property b
 				    ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.snapshot_date >= %s AND a.snapshot_date <= %s
 				  AND a.percentage_occupacy > 0
@@ -24510,7 +24510,7 @@ def overview_page(request):
 					COALESCE(b.property_id, a.property_code) AS true_property_code,
 					a.percentage_occupacy, a.total_units
 				FROM web_ai.olympus_lease_trend_analysis a
-				LEFT JOIN analytics.dim_map_recap_finincials_property b
+				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.snapshot_date = %s AND a.equity_partner NOT ILIKE 'Livcor'
 			),
@@ -24519,7 +24519,7 @@ def overview_page(request):
 					COALESCE(b.property_id, a.property_code) AS true_property_code,
 					a.total_rental_income, a.delinquency, a.exposure
 				FROM web_ai.olympus_lease_kpis_trend_monthly a
-				LEFT JOIN analytics.dim_map_recap_finincials_property b
+				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
 			),
@@ -24691,7 +24691,7 @@ def overview_page(request):
 							END
 							ELSE 'Vacant'
 						END AS pit_status
-					FROM analytics.dim_unit d
+					FROM web_ai.unit_level_details d
 					LEFT JOIN LATERAL (
 						SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
 						FROM web_ai.vw_fact_lease fl2
@@ -28513,9 +28513,9 @@ def expense_properties_api(request):
     try:
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT property_number, property_name, street_address, city, state, zip_code
-                FROM analytics.dim_info_property
-                ORDER BY property_name
+                SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
+                FROM web_ai.vw_property_source_of_truth
+                ORDER BY community_name
             """)
             for pn, name, street, city, state, zipcode in cur.fetchall():
                 addr = f"{street}, {city}, {state} {zipcode}" if street else ''
@@ -34314,7 +34314,7 @@ def reputation_analytics(request):
 	latest_sql = f'''
 		SELECT * FROM (
 			SELECT DISTINCT ON ("Property_Name") *
-			FROM analytics.property_google_review
+			FROM web_ai.property_google_review
 			WHERE {livcor_exclude}
 			{rls_clause}
 			ORDER BY "Property_Name", "Date_of_Review" DESC
@@ -34388,7 +34388,7 @@ def reputation_analytics(request):
 		trend_sql = f'''
 			SELECT DATE_TRUNC('month', "Date_of_Review")::date AS month,
 			       ROUND(AVG("Google_Stars")::numeric, 2) AS avg_stars
-			FROM analytics.property_google_review
+			FROM web_ai.property_google_review
 			WHERE {livcor_exclude}
 			  AND "Date_of_Review" IS NOT NULL
 			  {rls_clause}
@@ -35563,7 +35563,7 @@ def lease_audit(request):
 				       fl.renewal_start_date,
 				       fl.notice_given_date,
 				       fl.lease_term
-				FROM analytics.fact_lease fl
+				FROM web_ai.fact_lease fl
 				JOIN web_ai.real_estate_owned_managed_property_stage p
 				  ON p.property_id = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 				  AND p.type = 'Owned/Managed'
@@ -36261,7 +36261,7 @@ def payroll_staffing(request):
 		cur.execute(f"""
 			SELECT "First Name", "Last Name", "Job", "Employment Status",
 			       "Org Level 4 Code", "Org Level 4", "Last Hire Date", "Termination Date"
-			FROM analytics.dim_employee_listing
+			FROM web_ai.employee_listing
 			WHERE "Employment Status" = 'Active'
 			  AND "Org Level 4" NOT ILIKE '%%livcor%%'
 			  {rls_clause_emp}
@@ -36469,7 +36469,7 @@ def monday_reports_knock(request):
 		# ---- Determine the two most recent weeks ----
 		cursor.execute(
 			'SELECT DISTINCT "EndDate" '
-			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'FROM web_ai.fact_knock_activity_feed_stage_weekly '
 			'ORDER BY "EndDate" DESC LIMIT 2'
 		)
 		week_rows = cursor.fetchall()
@@ -36482,7 +36482,7 @@ def monday_reports_knock(request):
 		# Get corresponding start dates
 		cursor.execute(
 			'SELECT DISTINCT "StartDate", "EndDate" '
-			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'FROM web_ai.fact_knock_activity_feed_stage_weekly '
 			'WHERE "EndDate" = %s LIMIT 1',
 			[latest_end],
 		)
@@ -36493,7 +36493,7 @@ def monday_reports_knock(request):
 		if prior_end:
 			cursor.execute(
 				'SELECT DISTINCT "StartDate", "EndDate" '
-				'FROM analytics.fact_knock_activity_feed_stage_weekly '
+				'FROM web_ai.fact_knock_activity_feed_stage_weekly '
 				'WHERE "EndDate" = %s LIMIT 1',
 				[prior_end],
 			)
@@ -36508,7 +36508,7 @@ def monday_reports_knock(request):
 			'"ApptsSched", "Appts", "UnitsShown", "Leases", "Referrals", '
 			'"Followups/Prospect", "Email/Prospect", "BulkEmail/Prospect", '
 			'"Call/Prospect", "Text/Prospect", "OnesiteID" '
-			'FROM analytics.fact_knock_activity_feed_stage_weekly '
+			'FROM web_ai.fact_knock_activity_feed_stage_weekly '
 			'WHERE "EndDate" = %s AND "Agent" = %s',
 			[latest_end, '-'],
 		)
@@ -36525,7 +36525,7 @@ def monday_reports_knock(request):
 				'SELECT "Property", "Leads", "Prospects", "Followups", '
 				'"Email", "Call", "Text", "Visits", "WalkIn", '
 				'"ApptsSched", "Leases", "Referrals", "OnesiteID" '
-				'FROM analytics.fact_knock_activity_feed_stage_weekly '
+				'FROM web_ai.fact_knock_activity_feed_stage_weekly '
 				'WHERE "EndDate" = %s AND "Agent" = %s',
 				[prior_end, '-'],
 			)
@@ -36657,7 +36657,7 @@ def monday_reports_knock(request):
 		cursor.execute(
 			'SELECT "Property", "Recent Score", "Average Score", '
 			'"Average Followup", "Green", "Red" '
-			'FROM analytics.fact_knock_engagement_feed '
+			'FROM web_ai.fact_knock_engagement_feed '
 			'WHERE "EndDate" = %s',
 			[latest_end],
 		)
@@ -36677,7 +36677,7 @@ def monday_reports_knock(request):
 		if prior_end:
 			cursor.execute(
 				'SELECT "Property", "Recent Score" '
-				'FROM analytics.fact_knock_engagement_feed '
+				'FROM web_ai.fact_knock_engagement_feed '
 				'WHERE "EndDate" = %s',
 				[prior_end],
 			)
@@ -36688,7 +36688,7 @@ def monday_reports_knock(request):
 
 		# ---- Conversion (latest snapshot date) ----
 		cursor.execute(
-			'SELECT MAX("SnapShotDate") FROM analytics.fact_knock_conversion_feed_stage'
+			'SELECT MAX("SnapShotDate") FROM web_ai.fact_knock_conversion_feed_stage'
 		)
 		latest_snap = cursor.fetchone()[0]
 
@@ -36697,7 +36697,7 @@ def monday_reports_knock(request):
 			cursor.execute(
 				'SELECT property_name, lead, "Prospect", "Visits", "Lease", '
 				'"Prospect_Visit_%%", "Visit_Lease_%%", "Prospect_Lease_%%" '
-				'FROM analytics.fact_knock_conversion_feed_stage '
+				'FROM web_ai.fact_knock_conversion_feed_stage '
 				'WHERE "SnapShotDate" = %s AND property_name != %s',
 				[latest_snap, 'Total'],
 			)
@@ -37364,11 +37364,11 @@ def monday_reports_knock_export(request):
 	from django.db import connection
 
 	with connection.cursor() as cursor:
-		cursor.execute('SELECT DISTINCT "EndDate" FROM analytics.fact_knock_activity_feed_stage_weekly ORDER BY "EndDate" DESC LIMIT 2')
+		cursor.execute('SELECT DISTINCT "EndDate" FROM web_ai.fact_knock_activity_feed_stage_weekly ORDER BY "EndDate" DESC LIMIT 2')
 		week_rows = cursor.fetchall()
 		latest_end = week_rows[0][0]
 		prior_end = week_rows[1][0] if len(week_rows) > 1 else None
-		cursor.execute('SELECT DISTINCT "StartDate", "EndDate" FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s LIMIT 1', [latest_end])
+		cursor.execute('SELECT DISTINCT "StartDate", "EndDate" FROM web_ai.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s LIMIT 1', [latest_end])
 		row = cursor.fetchone()
 		week_start, week_end = row[0], row[1]
 
@@ -37377,25 +37377,25 @@ def monday_reports_knock_export(request):
 		if prior_end:
 			cursor.execute(
 				'SELECT "Property", "Prospects", "Followups", "Visits", "ApptsSched", "Leases" '
-				'FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
+				'FROM web_ai.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
 				[prior_end, '-'])
 			prior_activity = {r[0]: {'Prospects': r[1], 'Followups': r[2], 'Visits': r[3], 'ApptsSched': r[4], 'Leases': r[5]} for r in cursor.fetchall()}
 		# Prior engagement
 		prior_engagement = {}
 		if prior_end:
-			cursor.execute('SELECT "Property", "Average Score" FROM analytics.fact_knock_engagement_feed WHERE "EndDate" = %s', [prior_end])
+			cursor.execute('SELECT "Property", "Average Score" FROM web_ai.fact_knock_engagement_feed WHERE "EndDate" = %s', [prior_end])
 			prior_engagement = {r[0]: r[1] for r in cursor.fetchall()}
 
 		cursor.execute(
 			'SELECT "Property", "Leads", "Prospects", "Followups", "Email", "Bulk_Email", "Call", "Text", '
 			'"Visits", "WalkIn", "ApptsSched", "Appts", "Leases", '
 			'"Followups/Prospect", "Email/Prospect", "BulkEmail/Prospect", "Call/Prospect", "Text/Prospect" '
-			'FROM analytics.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
+			'FROM web_ai.fact_knock_activity_feed_stage_weekly WHERE "EndDate" = %s AND "Agent" = %s',
 			[latest_end, '-'])
 		act_cols = [c[0] for c in cursor.description]
 		activity = {r[0]: dict(zip(act_cols, r)) for r in cursor.fetchall()}
 
-		cursor.execute('SELECT "Property", "Average Score" FROM analytics.fact_knock_engagement_feed WHERE "EndDate" = %s', [latest_end])
+		cursor.execute('SELECT "Property", "Average Score" FROM web_ai.fact_knock_engagement_feed WHERE "EndDate" = %s', [latest_end])
 		engagement = {r[0]: r[1] for r in cursor.fetchall()}
 
 		cursor.execute(
