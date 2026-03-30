@@ -140,6 +140,15 @@ def sync_registry_to_db():
       - Full-access groups  → is_allowed = True
       - spbusinessmanager   → is_allowed = bm_allowed flag from registry
     """
+    # Ensure views.py is imported so all @register_page decorators have run
+    # and populated _dynamic_registry before we call get_all_pages().
+    # This is a lazy function-level import — no circular import risk since
+    # Python returns the cached module if views was already loaded.
+    try:
+        from . import views as _views  # noqa: F401
+    except Exception:
+        pass
+
     try:
         from .models import GroupAccessPolicy
     except Exception:

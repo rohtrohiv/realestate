@@ -28948,6 +28948,7 @@ def expense_properties_api(request):
         result = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in props]
     return JsonResponse({'properties': result})
 
+@register_page('expenses', 'Expense Portal', url_prefix='/expenses/')
 @login_required
 def expense_portal(request):
     """Expense Portal page."""
@@ -32787,6 +32788,7 @@ def process_detail_delinquency(request):
 # Processes index page - lists all automated processes with links
 # ---------------------------------------------------------------------------
 
+@register_page('processes', 'Processes', url_prefix='/processes/')
 def processes_page(request):
     return render(request, 'dashboard/processes.html')
 
@@ -35180,6 +35182,7 @@ def renewal_pipeline(request):
 # Site Visit PWA
 # ═══════════════════════════════════════════════════════════════════════
 
+@register_page('site_visit', 'Site Visit', url_prefix='/site-visit/')
 @login_required
 def site_visit_app(request):
 	"""Render the Site Visit PWA page."""
@@ -36872,6 +36875,7 @@ def payroll_staffing(request):
 
 
 
+@register_page('monday_reports', 'Monday Reports', url_prefix='/monday-reports/')
 @login_required
 def monday_reports_knock(request):
 	"""Weekly Knock CRM report -- activity, engagement & conversion data."""

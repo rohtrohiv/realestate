@@ -37,7 +37,11 @@
 .policy-table th,.policy-table td{padding:.55rem .85rem;border:1px solid var(--bdr);text-align:center}
 .policy-table th:first-child,.policy-table td:first-child{text-align:left;min-width:210px}
 .policy-table thead th{background:#334155;color:#fff;font-weight:700;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+.policy-table thead th.sortable{cursor:pointer;user-select:none}
+.policy-table thead th.sortable:hover{background:#3e5068}
+.sort-icon{margin-left:5px;opacity:.6;font-style:normal;font-size:.8em}
 .policy-table td.page-name{font-weight:600;color:var(--t1);background:#fafaf9}
+.policy-table tr.group-hdr td{background:#EEF2F7;color:#273B56;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;padding:.4rem .85rem;border-top:2px solid #C8D5E8;text-align:left}
 .policy-table tbody tr:hover td{background:#f4f3ef}
 .policy-table tbody tr:hover td.page-name{background:#eeede8}
 
@@ -233,51 +237,92 @@ document.querySelectorAll('.am-tab').forEach(function(btn){
   });
 });
 
+// ── Nav category groups (mirrors top-bar order) ────────────────────────────
+var PAGE_GROUPS = [
+  { label: 'Dashboard',            slugs: ['overview','dashboard','drillthrough'] },
+  { label: 'Operations',           slugs: ['critical_incidents','monday_reports','processes','site_visit'] },
+  { label: 'Financials',           slugs: ['financial','financial_reporting','card_transactions','expenses'] },
+  { label: 'Acquisitions',         slugs: ['acquisitions','market_research'] },
+  { label: 'Insights & Analytics', slugs: ['demographics','market_rent','moveout_analysis','reputation_analytics','revenue_optimization','market_benchmarking','renewal_pipeline','capex_tracker','property_tax','payroll_staffing','investor_asset_summary','lease_audit','insurance_tax','renewal_conversion','analytics'] },
+  { label: 'AI',                   slugs: ['ai_chat','ai_agent'] },
+  { label: 'Admin',                slugs: ['access_management','verification','overview_verification'] },
+];
+
 // ── Policy matrix ──────────────────────────────────────────────────────────
-(function buildPolicyTable(){
+function buildPolicyTable(){
   var thead = document.querySelector('#policyTable thead tr');
+  // Remove existing group headers (keep the Page th)
+  while (thead.children.length > 1) thead.removeChild(thead.lastChild);
   ALL_GROUPS.forEach(function(g){
     var th = document.createElement('th');
     th.textContent = g; th.style.minWidth = '120px';
     thead.appendChild(th);
   });
 
+  // Build slug→page lookup
+  var pageMap = {};
+  ALL_PAGES.forEach(function(p){ pageMap[p.slug] = p; });
+
+  // Collect all slugs that appear in a group
+  var groupedSlugs = new Set();
+  PAGE_GROUPS.forEach(function(g){ g.slugs.forEach(function(s){ groupedSlugs.add(s); }); });
+
+  // Any pages not in a defined group go to "Other"
+  var otherSlugs = ALL_PAGES.filter(function(p){ return !groupedSlugs.has(p.slug); }).map(function(p){ return p.slug; });
+
+  var groups = PAGE_GROUPS.slice();
+  if (otherSlugs.length) groups.push({ label: 'Other', slugs: otherSlugs });
+
   var tbody = document.querySelector('#policyTable tbody');
-  ALL_PAGES.forEach(function(page){
-    var tr = document.createElement('tr');
+  tbody.innerHTML = '';
+  var colSpan = ALL_GROUPS.length + 1;
 
-    var tdName = document.createElement('td');
-    tdName.className = 'page-name';
-    tdName.innerHTML = esc(page.label) +
-      '<div style="font-size:.72rem;color:var(--t3,#A8A49D);font-weight:400;margin-top:.1rem">' + esc(page.slug) + '</div>';
-    tr.appendChild(tdName);
+  groups.forEach(function(group){
+    // Filter to only slugs that exist in ALL_PAGES
+    var pagesInGroup = group.slugs.map(function(s){ return pageMap[s]; }).filter(Boolean);
+    if (!pagesInGroup.length) return;
 
-    ALL_GROUPS.forEach(function(group){
-      var td = document.createElement('td');
-      var isAllowed = !!(POLICY_MATRIX[group] && POLICY_MATRIX[group][page.slug]);
-      var locked = LOCKED_GROUPS.has(group);
+    // Group header row
+    var hdrTr = document.createElement('tr');
+    hdrTr.className = 'group-hdr';
+    var hdrTd = document.createElement('td');
+    hdrTd.colSpan = colSpan;
+    hdrTd.textContent = group.label;
+    hdrTr.appendChild(hdrTd);
+    tbody.appendChild(hdrTr);
 
-      var label = document.createElement('label');
-      label.className = 'toggle' + (locked ? ' locked' : '');
-      label.title = locked ? group + ' always has full access' : '';
+    pagesInGroup.forEach(function(page){
+      var tr = document.createElement('tr');
+      var tdName = document.createElement('td');
+      tdName.className = 'page-name';
+      tdName.innerHTML = esc(page.label) +
+        '<div style="font-size:.72rem;color:var(--t3,#A8A49D);font-weight:400;margin-top:.1rem">' + esc(page.slug) + '</div>';
+      tr.appendChild(tdName);
 
-      var input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = locked ? true : isAllowed;
-      input.disabled = locked;
-      input.addEventListener('change', function(){
-        togglePolicy(group, page.slug, page.label, input.checked, input);
+      ALL_GROUPS.forEach(function(grp){
+        var td = document.createElement('td');
+        var isAllowed = !!(POLICY_MATRIX[grp] && POLICY_MATRIX[grp][page.slug]);
+        var locked = LOCKED_GROUPS.has(grp);
+        var lbl = document.createElement('label');
+        lbl.className = 'toggle' + (locked ? ' locked' : '');
+        lbl.title = locked ? grp + ' always has full access' : '';
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = locked ? true : isAllowed;
+        input.disabled = locked;
+        input.addEventListener('change', function(){
+          togglePolicy(grp, page.slug, page.label, input.checked, input);
+        });
+        var span = document.createElement('span'); span.className = 'slider';
+        lbl.appendChild(input); lbl.appendChild(span);
+        var wrap = document.createElement('div'); wrap.className = 'toggle-wrap'; wrap.appendChild(lbl);
+        td.appendChild(wrap); tr.appendChild(td);
       });
-
-      var span = document.createElement('span'); span.className = 'slider';
-      label.appendChild(input); label.appendChild(span);
-
-      var wrap = document.createElement('div'); wrap.className = 'toggle-wrap'; wrap.appendChild(label);
-      td.appendChild(wrap); tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
-})();
+      tbody.appendChild(tr);
+    });   // end pagesInGroup.forEach
+  });     // end groups.forEach
+}
+buildPolicyTable();
 
 function togglePolicy(group, pageSlug, pageLabel, newVal, inputEl){
   fetch('/access-management/', {
