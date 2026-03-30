@@ -532,7 +532,7 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
     <!-- Page Header (matches dashboard layout) -->
     <div class="drill-header">
       <div class="drill-header-left">
-        <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">Dashboard</a><span class="page-crumb-sep">›</span>{{ drillthrough_page_title|default:"Details" }}</div>
+        <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span><a href="{{ dashboard_return_url }}">{% if '/overview/' in dashboard_return_url %}Portfolio Overview{% elif '/dashboard/' in dashboard_return_url %}Property Overview{% else %}Back{% endif %}</a><span class="page-crumb-sep">›</span>{{ drillthrough_page_title|default:"Details" }}</div>
         <div class="page-title-text">{% block drill_page_title %}Drill-Through{% endblock %}</div>
         {% block drill_subtitle_row %}{% endblock %}
       </div>
@@ -541,10 +541,10 @@ th.drag-over { box-shadow:inset 3px 0 0 #2563eb; }
       </div>
     </div>
 
-    <!-- Floating Back to Dashboard (same line as AI float btn) -->
+    <!-- Floating Back button (label depends on origin page) -->
     <a href="{{ dashboard_return_url }}" class="drill-back-float">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-      Back to Dashboard
+      {% if '/overview/' in dashboard_return_url %}Back to Portfolio Overview{% elif '/dashboard/' in dashboard_return_url %}Back to Property Overview{% else %}Back{% endif %}
     </a>
 
     {% if error %}

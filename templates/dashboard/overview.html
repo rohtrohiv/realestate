@@ -320,11 +320,13 @@
 .hc-link:hover > div { box-shadow: 0 6px 20px rgba(0,0,0,.12) !important; }
 .hc-link::after { content: ''; position: absolute; top: 8px; right: 8px; width: 14px; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E") no-repeat center; opacity: 0.5; transition: opacity .2s; pointer-events: none; }
 .hc-link:hover::after { opacity: 1; }
-#hcTradeOutCard { position: relative; cursor: pointer; transition: transform .15s; }
+#hcTradeOutCard { position: relative; cursor: default; transition: transform .15s; }
 #hcTradeOutCard:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,.12) !important; }
-#hcTradeOutCard::after { content: ''; position: absolute; top: 8px; right: 8px; width: 14px; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6'/%3E%3Cpolyline points='15 3 21 3 21 9'/%3E%3Cline x1='10' y1='14' x2='21' y2='3'/%3E%3C/svg%3E") no-repeat center; opacity: 0.5; transition: opacity .2s; pointer-events: none; }
-#hcTradeOutCard:hover::after { opacity: 1; }
 .hc-sub-truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ── Top-right drill icon inside health card (replaces full-card hc-link) ── */
+.hc-drill-btn { position:absolute;top:8px;right:8px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;color:#94A3B8;opacity:0;transition:opacity .2s,color .2s;z-index:5;text-decoration:none;border-radius:4px;cursor:pointer; }
+.health-card:hover .hc-drill-btn { opacity:1; }
+.hc-drill-btn:hover { color:#273B56; }
 /* ── At-risk badge ── */
 .at-risk-badge { display: inline-block; background: #FEE2E2; color: #DC2626; font-size: 9px; font-weight: 700; padding: 1px 7px; border-radius: 10px; margin-top: 5px; }
 /* ── Trend lookback bar ── */
@@ -524,8 +526,10 @@
     <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:12px;">
 
       <!-- Renewal Conversion -->
-      <a class="hc-link" href="/drillthrough/renewal-tracking/">
-      <div class="health-card" style="--card-accent:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
+      <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
+        <a class="hc-drill-btn" href="/drillthrough/renewal-tracking/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Renewal Conv.</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};">
@@ -549,10 +553,12 @@
         {% if rc_expirations %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ rc_renewed|intcomma }} of {{ rc_expirations|intcomma }} leases renewed</div>{% endif %}
         <span class="at-risk-badge" id="arRenewal" style="display:none;"></span>
       </div>
-      </a>
 
       <!-- Trade Out -->
-      <div class="health-card" id="hcTradeOutCard" onclick="window.location.href='/drillthrough/trade-out/';" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
+      <div class="health-card" id="hcTradeOutCard" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
+        <a class="hc-drill-btn" href="/drillthrough/trade-out/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
           <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;">Trade Out</div>
           <button onclick="event.preventDefault();event.stopPropagation();toggleToFilters();" title="Filter trade out data" style="background:none;border:none;cursor:pointer;padding:2px;color:#94A3B8;transition:color .2s;" onmouseover="this.style.color='#273B56'" onmouseout="this.style.color=_toFiltersActive()?'#6D28D9':'#94A3B8'">
@@ -604,8 +610,10 @@
       </div>
 
       <!-- Exposure (8 Wks) -->
-      <a class="hc-link" href="/drillthrough/exposure/">
-      <div class="health-card" style="--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
+      <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
+        <a class="hc-drill-btn" href="/drillthrough/exposure/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Exposure (8 Wks)</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
@@ -629,11 +637,12 @@
         {% if exposure_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed units</div>{% endif %}
         <span class="at-risk-badge" id="arExposure" style="display:none;"></span>
       </div>
-      </a>
 
       <!-- Delinquency -->
-      <a class="hc-link" href="/drillthrough/delinquency/">
-      <div class="health-card" style="--card-accent:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
+      <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
+        <a class="hc-drill-btn" href="/drillthrough/delinquency/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Delinquency</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
@@ -657,11 +666,12 @@
         {% if delinquency_total_dollars %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ delinquency_total_dollars }} total past due</div>{% endif %}
         <span class="at-risk-badge" id="arDelinquency" style="display:none;"></span>
       </div>
-      </a>
 
       <!-- Service Requests -->
-      <a class="hc-link" href="/drillthrough/service-request/">
-      <div class="health-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+      <div class="health-card" style="position:relative;cursor:default;--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+        <a class="hc-drill-btn" href="/drillthrough/service-request/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Service Requests</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:#EFF6FF;">
@@ -685,11 +695,12 @@
         {% if service_avg_days is not None %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">avg {{ service_avg_days }} days open</div>{% endif %}
         <span class="at-risk-badge" id="arService" style="display:none;"></span>
       </div>
-      </a>
 
       <!-- Avg Turn Time -->
-      <a class="hc-link" href="/drillthrough/avg-turn-time/">
-      <div class="health-card" style="--card-accent:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
+      <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};">
+        <a class="hc-drill-btn" href="/drillthrough/avg-turn-time/?return_url=/overview/" title="Open drillthrough">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Avg Turn Time</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
@@ -713,7 +724,6 @@
         {% if turn_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
         <span class="at-risk-badge" id="arTurnTime" style="display:none;"></span>
       </div>
-      </a>
 
     </div>
   </div>
