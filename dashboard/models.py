@@ -156,7 +156,7 @@ class FactLeaseExpirationRenewal(models.Model):
 
 	class Meta:
 		managed = False
-		db_table = '"analytics"."fact_lease_expiration_renewal"'
+		db_table = '"web_ai"."fact_lease_expiration_renewal"'
 
 
 class OlympusLeaseMoveoutReasonsTrendMonthly(models.Model):
