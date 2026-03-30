@@ -28,6 +28,7 @@ except ImportError:  # pragma: no cover - optional dependency
 	AdfsBaseBackend = None
 from .models import *  # noqa: F401,F403
 from .services import DashboardPageService
+from .page_registry import register_page
 
 GRAPH_GROUP_ENDPOINT = "https://graph.microsoft.com/v1.0/groups/{group_id}?$select=id,displayName"
 GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
@@ -30368,6 +30369,7 @@ def acquisitions_dashboard(request):
 
 
 
+@register_page('market_research', 'Market Research', url_prefix='/acquisitions/market-research/')
 @login_required
 def market_research_page(request):
 	"""Market research page powered by Perplexity AI."""
@@ -30376,6 +30378,7 @@ def market_research_page(request):
 	})
 
 
+@register_page('property_tax', 'Property Tax', url_prefix='/insights/property-tax/')
 @login_required
 def property_tax_dashboard(request):
 	"""Property Tax Appeal Savings dashboard."""
@@ -34070,6 +34073,7 @@ def overview_trends_api(request):
 # Revenue Optimization
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('revenue_optimization', 'Revenue Optimization', url_prefix='/insights/revenue/')
 @login_required
 def revenue_optimization(request):
 	"""Revenue Optimization analytics page — Insights & Analytics."""
@@ -34277,6 +34281,7 @@ def revenue_optimization(request):
 #  Market Benchmarking – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('market_benchmarking', 'Market Benchmarking', url_prefix='/insights/market-benchmarking/')
 @login_required
 def market_benchmarking(request):
 	"""Market Benchmarking analytics page.
@@ -34450,6 +34455,7 @@ def market_benchmarking(request):
 # ──────────────────────────────────────────────────
 # Move-Out Analysis  (Insights & Analytics)
 # ──────────────────────────────────────────────────
+@register_page('moveout_analysis', 'Move-Out Analysis', url_prefix='/insights/move-out-analysis/')
 @login_required
 def moveout_analysis(request):
 	"""Move-Out Analysis page — controllable vs uncontrollable attrition."""
@@ -34698,6 +34704,7 @@ def moveout_analysis(request):
 # Reputation & Reviews Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('reputation_analytics', 'Reputation & Reviews', url_prefix='/insights/reputation/')
 @login_required
 def reputation_analytics(request):
 	"""Reputation & Reviews analytics — Google/Yelp/FB ratings per property."""
@@ -34863,6 +34870,7 @@ def reputation_analytics(request):
 RENEWAL_PIPELINE_VIEW = 'web_ai.vw_fact_lease_expiration_renewal'
 
 
+@register_page('renewal_pipeline', 'Renewal Pipeline', url_prefix='/insights/renewal-pipeline/')
 @login_required
 def renewal_pipeline(request):
 	"""Renewal Pipeline analytics page — executive view of lease renewal health."""
@@ -35393,6 +35401,7 @@ def session_keepalive(request):
 #  Insurance & Tax Dashboard – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('insurance_tax', 'Insurance & Tax', url_prefix='/insights/insurance/')
 @login_required
 def insurance_tax_dashboard(request):
 	"""Insurance & Tax Dashboard — Insights & Analytics."""
@@ -35635,6 +35644,7 @@ def insurance_tax_dashboard(request):
 #  Capital Expenditure Tracker – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('capex_tracker', 'CapEx Tracker', url_prefix='/insights/capex/')
 @login_required
 def capex_tracker(request):
 	"""Capital Expenditure Tracker – Insights & Analytics page."""
@@ -35899,6 +35909,7 @@ def capex_tracker(request):
 # Lease Audit / Revenue Assurance
 # ─────────────────────────────────────────────────────────────────────────────
 
+@register_page('lease_audit', 'Lease Audit', url_prefix='/insights/lease-audit/')
 @login_required
 def lease_audit(request):
 	"""Lease Audit / Revenue Assurance — Insights & Analytics."""
@@ -36158,6 +36169,7 @@ def lease_audit(request):
 #  Investor Asset Summary – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('investor_asset_summary', 'Investor Asset Summary', url_prefix='/insights/investor/')
 @login_required
 def investor_asset_summary(request):
 	"""Investor Reporting / Asset Summary — executive portfolio snapshot."""
@@ -36564,6 +36576,7 @@ def investor_asset_summary(request):
 #  Payroll & Staffing Efficiency – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@register_page('payroll_staffing', 'Payroll & Staffing', url_prefix='/insights/payroll/')
 @login_required
 def payroll_staffing(request):
 	"""Payroll & Staffing Efficiency analytics page."""
