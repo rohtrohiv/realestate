@@ -1079,10 +1079,23 @@ function _beginConversation() {
   _ollyConversationActive = true;
   var btn = document.getElementById('aiToggle');
   btn.classList.add('voice-active');
-  document.getElementById('aiToggleLabel').textContent = 'Listening...';
   _playTone(660, 80);
   setTimeout(function() { _playTone(880, 80); }, 120);
-  _startVoice();
+
+  // If there's a pending daily greeting (pre-fetched on page load), play it first
+  // AudioContext is now unlocked above, so audio will play immediately
+  if (window._ollyPendingGreet) {
+    var _greet = window._ollyPendingGreet;
+    window._ollyPendingGreet = null;
+    btn.classList.add('voice-thinking');
+    btn.classList.remove('voice-active');
+    document.getElementById('aiToggleLabel').textContent = 'Speaking...';
+    speakText(_greet);
+    // After greeting ends, _resumeListening() is called → starts listening
+  } else {
+    document.getElementById('aiToggleLabel').textContent = 'Listening...';
+    _startVoice();
+  }
 }
 
 function _endConversation() {
@@ -1097,7 +1110,7 @@ function _endConversation() {
 }
 
 function _startVoice() {
-  if (_isListening || !_ollyConversationActive || _ollyAudio) return;
+  if (_isListening || !_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
   var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   _speechRec = new SpeechRec();
   _speechRec.continuous = true;
@@ -1147,7 +1160,7 @@ function _resetIdleTimer() {
   _askedIfDone = false;
   if (_ollyConversationActive) {
     _idleTimeout = setTimeout(function() {
-      if (!_ollyConversationActive || _ollyAudio) return;
+      if (!_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
       // Just end quietly — no "anything else?" nagging
       closeOllyOverlay();
       _endConversation();
@@ -1328,26 +1341,42 @@ function _playTone(freq, dur) {
 // AudioContext — created and unlocked on first user interaction to bypass autoplay policy
 var _ollyAudioCtx = null;
 var _ollyAudioSource = null;
-var _ollyAudio = null; // kept for stopOllyAudio compatibility
+var _ollyAudio = null; // blob URL Audio element fallback
 
 function _unlockAudioCtx() {
   if (!_ollyAudioCtx) {
     _ollyAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    console.log('Olly: AudioContext created, state:', _ollyAudioCtx.state);
   }
   if (_ollyAudioCtx.state === 'suspended') {
-    _ollyAudioCtx.resume();
+    _ollyAudioCtx.resume().then(function() {
+      console.log('Olly: AudioContext resumed, state now:', _ollyAudioCtx.state);
+    }).catch(function(e) { console.warn('Olly: AudioContext resume failed:', e); });
+  }
+}
+
+// Await AudioContext running state before decoding — handles async resume
+function _withAudioCtx(buf, onReady, onFallback) {
+  if (!_ollyAudioCtx) { onFallback(); return; }
+  if (_ollyAudioCtx.state === 'running') { onReady(_ollyAudioCtx); return; }
+  if (_ollyAudioCtx.state === 'suspended') {
+    _ollyAudioCtx.resume().then(function() { onReady(_ollyAudioCtx); }).catch(function() { onFallback(); });
+  } else {
+    onFallback();
   }
 }
 
 function speakText(text) {
   // Stop any currently playing audio
   if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
-  if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
+  if (_ollyAudio) { _ollyAudio.pause(); try { URL.revokeObjectURL(_ollyAudio.src); } catch(ex) {} _ollyAudio = null; }
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
     .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
     .replace(/\n{2,}/g, '. ').replace(/\n/g, ' ').trim();
   if (!clean) { _resumeListening(); return; }
+
+  console.log('Olly TTS: fetching audio, ctx state:', _ollyAudioCtx ? _ollyAudioCtx.state : 'none');
 
   fetch('/ai-tts/', {
     method: 'POST',
@@ -1368,20 +1397,25 @@ function speakText(text) {
       var buf = new ArrayBuffer(binary.length);
       var view = new Uint8Array(buf);
       for (var i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
+      console.log('Olly TTS: received', binary.length, 'bytes, ctx state:', _ollyAudioCtx ? _ollyAudioCtx.state : 'none');
 
-      // Use AudioContext to play — bypasses browser autoplay restrictions
-      _unlockAudioCtx();
-      _ollyAudioCtx.decodeAudioData(buf, function(audioBuffer) {
-        var src = _ollyAudioCtx.createBufferSource();
-        src.buffer = audioBuffer;
-        src.connect(_ollyAudioCtx.destination);
-        src.onended = function() { _ollyAudioSource = null; _resumeListening(); };
-        _ollyAudioSource = src;
-        src.start(0);
-        console.log('Olly: Nova audio playing via AudioContext');
-      }, function(e) {
-        console.error('Olly audio decode error:', e);
-        _resumeListening();
+      // Use _withAudioCtx to properly await resume before decoding
+      _withAudioCtx(buf, function(ctx) {
+        ctx.decodeAudioData(buf, function(audioBuffer) {
+          var src = ctx.createBufferSource();
+          src.buffer = audioBuffer;
+          src.connect(ctx.destination);
+          src.onended = function() { _ollyAudioSource = null; console.log('Olly: AudioContext playback ended'); _resumeListening(); };
+          _ollyAudioSource = src;
+          src.start(0);
+          console.log('Olly: playing via AudioContext');
+        }, function(e) {
+          console.error('Olly AudioContext decode failed:', e, '— falling back to Blob URL');
+          _playViaBlobUrl(buf);
+        });
+      }, function() {
+        console.log('Olly: AudioContext unavailable — using Blob URL fallback');
+        _playViaBlobUrl(buf);
       });
     } else {
       console.warn('Olly TTS failed, response:', data);
@@ -1391,16 +1425,48 @@ function speakText(text) {
   .catch(function(e) { console.error('Olly TTS fetch error:', e); _resumeListening(); });
 }
 
+function _playViaBlobUrl(buf) {
+  try {
+    var blob = new Blob([buf], { type: 'audio/mpeg' });
+    var url = URL.createObjectURL(blob);
+    var audio = new Audio(url);
+    _ollyAudio = audio;
+    audio.onended = function() {
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      console.log('Olly: Blob URL playback ended');
+      _resumeListening();
+    };
+    audio.onerror = function(e) {
+      console.error('Olly: Audio element error:', e, audio.error);
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      _resumeListening();
+    };
+    audio.play().then(function() {
+      console.log('Olly: playing via Blob URL Audio element');
+    }).catch(function(e) {
+      console.error('Olly: Audio.play() rejected:', e.name, e.message);
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      _resumeListening();
+    });
+  } catch(e) {
+    console.error('Olly: _playViaBlobUrl failed:', e);
+    _resumeListening();
+  }
+}
+
 // Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
 
 function _resumeListening() {
   // After Olly finishes speaking, resume listening and reset idle timer
-  if (_ollyConversationActive && !_ollyAudio) {
+  if (_ollyConversationActive && !_ollyAudio && !_ollyAudioSource) {
     _resetIdleTimer();
     var btn = document.getElementById('aiToggle');
     if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
     setTimeout(function() {
-      if (!_ollyAudio && _ollyConversationActive) _startVoice();
+      if (!_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
     }, 800);
   }
 }

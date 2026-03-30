@@ -812,31 +812,13 @@
       if (sessionStorage.getItem(GREET_KEY)) return;
       sessionStorage.setItem(GREET_KEY, '1');
       sessionStorage.setItem('olly_voice_enabled', '1');
-      // Pre-fetch greeting while page loads; play on first user gesture (autoplay policy)
-      var _pendingGreet = null;
+      // Pre-fetch greeting; store in global so _beginConversation plays it on button click
+      // (button click = user gesture = AudioContext can be unlocked synchronously)
+      window._ollyPendingGreet = null;
       fetch('/ai-greeting/')
         .then(function(r) { return r.json(); })
-        .then(function(data) { if (data && data.greeting) _pendingGreet = data.greeting; })
+        .then(function(data) { if (data && data.greeting) window._ollyPendingGreet = data.greeting; })
         .catch(function() {});
-      var _greetPlayed = false;
-      function _playOnInteract() {
-        if (_greetPlayed) return;
-        _greetPlayed = true;
-        document.removeEventListener('mousemove', _playOnInteract, true);
-        document.removeEventListener('click', _playOnInteract, true);
-        document.removeEventListener('keydown', _playOnInteract, true);
-        setTimeout(function() {
-          if (!_pendingGreet || typeof speakText !== 'function') return;
-          if (typeof _unlockAudioCtx === 'function') _unlockAudioCtx();
-          _ollyConversationActive = true;
-          var btn = document.getElementById('aiToggle');
-          if (btn) { btn.classList.add('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Speaking...'; }
-          speakText(_pendingGreet);
-        }, 300);
-      }
-      document.addEventListener('mousemove', _playOnInteract, true);
-      document.addEventListener('click', _playOnInteract, true);
-      document.addEventListener('keydown', _playOnInteract, true);
       return;
     }
 
