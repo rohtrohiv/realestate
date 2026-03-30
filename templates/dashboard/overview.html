@@ -388,23 +388,8 @@
           {% endif %}
         </div>
       </div>
-      <!-- Center: Same/All toggle + Print -->
+      <!-- Center: Print -->
       <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
-        <div class="ss-toggle-wrap" style="margin-left:0;">
-          <div class="ss-toggle" id="ssToggle">
-            <button class="ss-toggle-btn active" data-mode="all" onclick="setSsMode('all')">All</button>
-            <button class="ss-toggle-btn" data-mode="same" onclick="setSsMode('same')">Same</button>
-          </div>
-          <div class="ss-info-icon">
-            ?
-            <div class="ss-tooltip">
-              <strong>Same Store vs All Properties</strong><br>
-              <strong>All</strong> — shows every property in the active portfolio.<br>
-              <strong>Same Store</strong> — excludes properties that were acquired or sold during the snapshot month, giving a consistent apples-to-apples comparison. Recapped properties (same asset, new code) are always included.
-              <div id="ssExcludedInfo"></div>
-            </div>
-          </div>
-        </div>
         <button class="ov-export-btn" onclick="window.print()">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
           Print / PDF
