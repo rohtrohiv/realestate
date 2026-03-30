@@ -26659,7 +26659,21 @@ def _ai_chat_inner(request):
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
-		_wants_sharepoint = any(w in _msg_lower for w in ['sharepoint', 'document', 'file', 'policy', 'procedure', 'onboarding', 'handbook', 'template', 'form', 'shared drive', 'folder', 'upload', 'read the', 'find the file', 'look up the file'])
+		_wants_sharepoint = any(w in _msg_lower for w in [
+			'sharepoint', 'document', 'file', 'policy', 'procedure', 'onboarding',
+			'handbook', 'template', 'form', 'shared drive', 'folder', 'upload',
+			'read the', 'find the file', 'look up the file', 'find an article',
+			'find a file', 'search for', 'look for', 'article', 'guide', 'manual',
+			'training', 'resource', 'reference', 'how do i', 'how to', 'process doc',
+			'checkscan', 'check scan', 'written by', 'support team',
+		])
+		_wants_kb = any(w in _msg_lower for w in [
+			'happyfox', 'knowledge base', 'kb article', 'support article', 'help article',
+			'support desk', 'ticket', 'how do i', 'how to', 'troubleshoot', 'issue with',
+			'problem with', 'not working', 'error', 'guide', 'instructions', 'steps to',
+			'process for', 'procedure for', 'checkscan', 'check scan', 'yardi', 'realpage',
+			'article', 'support team', 'written by', 'find an article', 'look up',
+		])
 
 		# Build current user identity string — Graph AD data takes priority over CSV
 		_cu = request.user
@@ -26762,26 +26776,70 @@ def _ai_chat_inner(request):
 			portfolio_context += (yoy_section if yoy_section else '')
 		if _wants_sharepoint:
 			try:
-				from dashboard.graph_api import list_library, olly_search_files
-				_sp_context = 'SHAREPOINT ACCESS — You have access to the Olympus Connection SharePoint intranet.\n'
-				_sp_context += 'Available document libraries:\n'
-				_sp_context += '- Shared Documents (general files)\n'
-				_sp_context += '- Budgets (2025 and 2026 budget folders)\n'
-				_sp_context += '- Onboarding (employee onboarding materials)\n'
-				_sp_context += '- Audit Reports\n'
-				_sp_context += '- Shout Outs Reports\n\n'
-				_sp_context += 'To read a specific file, tell the user you can retrieve it and ask them to confirm.\n'
-				_sp_context += 'To list files in a library, you can say what is available.\n\n'
-				# List Budgets library so Olly knows what budget files exist
+				from dashboard.graph_api import list_library, olly_search_recursive, get_all_drives, KNOWN_DRIVES
+				all_drives = get_all_drives()
+				_sp_context = (
+					'SHAREPOINT ACCESS — You have FULL access to the Olympus Connection SharePoint intranet via the Microsoft Graph API.\n'
+					f'You can browse and read files across {len(all_drives)} document libraries spanning the main intranet and subsites '
+					'(Support Central, Olympus People, Olympus Cares, Marketing, etc.).\n'
+					'IMPORTANT: Never tell the user you cannot access SharePoint — you have confirmed access.\n'
+					'ACCESS RULES: All files you find are on the company intranet. Any authenticated Olympus employee '
+					'(including the current user) has rights to view intranet content.\n\n'
+				)
+
+				# Extract search-worthy terms from the user message (nouns, topic words)
+				import re as _re
+				_stop_words = {'the', 'a', 'an', 'for', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'by',
+							   'is', 'it', 'do', 'can', 'you', 'me', 'my', 'find', 'look', 'get', 'search',
+							   'please', 'could', 'would', 'any', 'have', 'about', 'from', 'that', 'this',
+							   'with', 'our', 'was', 'were', 'has', 'had', 'are', 'will', 'she', 'he', 'they',
+							   'written', 'article', 'file', 'document', 'folder', 'sharepoint', 'team', 'support'}
+				_search_words = [w for w in _re.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _stop_words]
+				_search_query = ' '.join(_search_words[:6])  # up to 6 content words
+
+				if _search_query:
+					_sp_context += olly_search_recursive(_search_query)
+					_sp_context += (
+						'\nINSTRUCTIONS:\n'
+						'- If files were found above: confirm what was found, confirm the user has access, and offer to read any of them.\n'
+						'- If no files were found: say you searched all available SharePoint libraries but did not find a file '
+						'by that name. Ask for the exact filename, a URL, or which library it might be in. '
+						'The content may also be stored as a SharePoint web page rather than a document file.\n'
+					)
+
+				# Also list Budgets library if relevant
 				if 'budget' in _msg_lower:
-					_budget_drive = 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGNnj28LtzDR4ZIWeDH0-GS'
-					_budget_items = list_library(_budget_drive)
-					if _budget_items:
-						_sp_context += 'BUDGETS LIBRARY contents:\n'
-						for _bi in _budget_items:
-							_bi_type = 'folder' if 'folder' in _bi else str(_bi.get('size', 0) // 1024) + ' KB'
-							_sp_context += f'- {_bi["name"]} ({_bi_type})\n'
+					_budget_drive = KNOWN_DRIVES.get('Budgets', '')
+					if _budget_drive:
+						_budget_items = list_library(_budget_drive)
+						if _budget_items:
+							_sp_context += 'BUDGETS LIBRARY contents:\n'
+							for _bi in _budget_items:
+								_bi_type = 'folder' if 'folder' in _bi else str(_bi.get('size', 0) // 1024) + ' KB'
+								_sp_context += f'- {_bi["name"]} ({_bi_type})\n'
+
 				portfolio_context += _sp_context
+			except Exception:
+				pass
+
+		# HappyFox KB search
+		if _wants_kb:
+			try:
+				from dashboard.happyfox_api import olly_kb_search
+				import re as _re2
+				_kb_stop = {'the', 'a', 'an', 'for', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'by',
+							'is', 'it', 'do', 'can', 'you', 'me', 'my', 'find', 'look', 'get', 'search',
+							'please', 'could', 'would', 'any', 'have', 'about', 'from', 'that', 'this',
+							'with', 'our', 'how', 'what', 'where', 'when', 'why', 'who', 'not', 'working'}
+				_kb_words = [w for w in _re2.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _kb_stop]
+				_kb_query = ' '.join(_kb_words[:6])
+				if _kb_query:
+					_kb_context = olly_kb_search(_kb_query)
+					_kb_context += (
+						'INSTRUCTIONS: If KB articles were found above, summarize what is available and offer to read the full content.\n'
+						'Do NOT say you cannot access the support desk — you have full access to the Olympus HappyFox KB.\n'
+					)
+					portfolio_context += _kb_context
 			except Exception:
 				pass
 
@@ -27035,10 +27093,13 @@ def ai_sharepoint(request):
 		return JsonResponse({'error': 'Invalid request'}, status=400)
 
 	try:
-		from dashboard.graph_api import list_library, read_file_text, search_sharepoint
+		from dashboard.graph_api import list_library, read_file_text, search_sharepoint, search_files_recursive
 
 		if action == 'search':
-			hits = search_sharepoint(query or 'olympus', top=10)
+			# Try Graph search first; fall back to recursive library browsing
+			hits = search_sharepoint(query, top=10) if query else []
+			if not hits and query:
+				hits = search_files_recursive(query, max_results=10)
 			return JsonResponse({'results': hits})
 
 		elif action == 'list':

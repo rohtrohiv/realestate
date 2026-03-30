@@ -18,6 +18,9 @@ AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
 AZURE_CLIENT_SECRET = os.getenv("AZURE_CLIENT_SECRET", "")
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
+HAPPYFOX_API_KEY = os.getenv("HAPPYFOX_API_KEY", "")
+HAPPYFOX_AUTH_CODE = os.getenv("HAPPYFOX_AUTH_CODE", "")
+HAPPYFOX_SUBDOMAIN = os.getenv("HAPPYFOX_SUBDOMAIN", "olympusproperty")
 
 # SharePoint – Home Office Information
 SHAREPOINT_SITE_HOST  = os.getenv("SHAREPOINT_SITE_HOST", "")

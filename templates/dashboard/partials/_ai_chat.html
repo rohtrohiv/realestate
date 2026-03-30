@@ -1073,6 +1073,10 @@ function ollyVoiceToggle() {
 
 function _beginConversation() {
   if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
+  // Stop wake word listener and any playing audio FIRST — prevents duplicate voices
+  _stopWakeWordListener();
+  _stopVoice();
+  stopOllyAudio();
   // Unlock AudioContext immediately on user click — must happen in direct gesture handler
   _unlockAudioCtx();
   sessionStorage.setItem('olly_voice_enabled', '1');

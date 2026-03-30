@@ -6,7 +6,6 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dashboard', '0022_merge_20260327_2312'),
         ('dashboard', '0027_alter_factleaseexpirationrenewal_table'),
     ]
 

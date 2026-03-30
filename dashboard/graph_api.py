@@ -174,10 +174,157 @@ def list_library(drive_id: str, folder_path: str = '') -> list[dict]:
             path = f'/drives/{drive_id}/root:/{urllib.parse.quote(folder_path)}:/children'
         else:
             path = f'/drives/{drive_id}/root/children'
-        result = _graph(path, {'$top': 50, '$select': 'name,size,folder,webUrl,lastModifiedDateTime'})
+        result = _graph(path, {'$top': 100, '$select': 'id,name,size,folder,webUrl,lastModifiedDateTime'})
         return result.get('value', [])
     except Exception:
         return []
+
+
+# Known SharePoint drives for Olympus Connection intranet (fallback if discovery fails)
+KNOWN_DRIVES = {
+    'Shared Documents': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGikqtiGs6QQ7Mau9W-tNbl',
+    'Budgets': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGNnj28LtzDR4ZIWeDH0-GS',
+    'Onboarding': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rFI7f2Bh0QxS6axajKUwoyP',
+    'Audit Reports': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rFGea-ivLOaQYAxlzgUzHEG',
+    'Shout Outs Reports': 'b!nAfUk_ppt0C7Lg7emYUD4Jdn11ieJSdJuhAFuqeT0rGVdICjJF8ARrhmL4gGAjZk',
+    # Support Central subsite
+    'Support Central - Help Documents': 'b!nAfUk_ppt0C7Lg7emYUD4CNOniAorv9Fs_5w4WasEGP2l6BBL3nZR4GNgYyovJ7M',
+    'Support Central - Documents': 'b!nAfUk_ppt0C7Lg7emYUD4CNOniAorv9Fs_5w4WasEGN5JatruOXtTrJaOfeD8LUD',
+}
+
+# Subsite paths to include in drive discovery (relative to olympusproperty.sharepoint.com)
+SUBSITE_PATHS = [
+    '/Support',
+    '/people',
+    '/olycares',
+    '/marketingchannel',
+]
+
+# Cache for discovered drives (refreshed every 30 min)
+_drives_cache = {'drives': None, 'expires_at': 0}
+
+
+def get_all_drives() -> dict:
+    """
+    Discover ALL document libraries across the main Olympus Connection site AND key subsites.
+    Returns dict of {library_name: drive_id}.
+    Cached for 30 minutes. Falls back to KNOWN_DRIVES on error.
+    """
+    now = time.time()
+    if _drives_cache['drives'] and now < _drives_cache['expires_at']:
+        return _drives_cache['drives']
+
+    drives = {}
+
+    def _collect_drives(site_id: str, prefix: str = '') -> None:
+        try:
+            result = _graph(f'/sites/{site_id}/drives',
+                            {'$select': 'id,name,driveType', '$top': 50})
+            for d in result.get('value', []):
+                if d.get('driveType') == 'documentLibrary':
+                    label = (prefix + d.get('name', d['id'])) if prefix else d.get('name', d['id'])
+                    drives[label] = d['id']
+        except Exception:
+            pass
+
+    try:
+        # Main site
+        _collect_drives(ROOT_SITE_ID)
+
+        # Key subsites
+        for subpath in SUBSITE_PATHS:
+            try:
+                sub = _graph(f'/sites/olympusproperty.sharepoint.com:{subpath}',
+                             {'$select': 'id,displayName'})
+                sub_id = sub.get('id', '')
+                sub_name = sub.get('displayName', subpath.strip('/'))
+                if sub_id:
+                    _collect_drives(sub_id, prefix=f'{sub_name} — ')
+            except Exception:
+                pass
+
+        if drives:
+            _drives_cache['drives'] = drives
+            _drives_cache['expires_at'] = now + 1800  # 30 min
+            return drives
+    except Exception:
+        pass
+
+    # Fallback to hardcoded list
+    return KNOWN_DRIVES
+
+
+def search_files_recursive(query: str, max_results: int = 15, max_depth: int = 5) -> list[dict]:
+    """
+    Browse ALL SharePoint drives recursively to find files matching the query (by filename).
+    Auto-discovers all document libraries via the Sites API.
+    Returns list of dicts: name, webUrl, driveId, itemId, libraryName, path, size, lastModified
+    """
+    terms = [t.lower() for t in query.split() if len(t) > 2]
+    if not terms:
+        return []
+
+    all_drives = get_all_drives()
+    results = []
+
+    def _browse(drive_id: str, library_name: str, folder_path: str = '', depth: int = 0):
+        if depth > max_depth or len(results) >= max_results:
+            return
+        items = list_library(drive_id, folder_path)
+        for item in items:
+            if len(results) >= max_results:
+                return
+            name_lower = item.get('name', '').lower()
+            is_folder = 'folder' in item
+            child_path = (folder_path + '/' if folder_path else '') + item['name']
+            if not is_folder:
+                if any(t in name_lower for t in terms):
+                    results.append({
+                        'name': item['name'],
+                        'webUrl': item.get('webUrl', ''),
+                        'driveId': drive_id,
+                        'itemId': item.get('id', ''),
+                        'libraryName': library_name,
+                        'path': child_path,
+                        'size': item.get('size', 0),
+                        'lastModified': item.get('lastModifiedDateTime', ''),
+                    })
+            else:
+                _browse(drive_id, library_name, child_path, depth + 1)
+
+    for lib_name, drive_id in all_drives.items():
+        if len(results) >= max_results:
+            break
+        _browse(drive_id, lib_name)
+
+    return results
+
+
+def olly_search_recursive(query: str) -> str:
+    """
+    Search ALL SharePoint libraries (auto-discovered) for files matching the query (by filename).
+    Returns a formatted string for Olly's system prompt.
+    """
+    # First list all available drives so Olly knows the full scope
+    all_drives = get_all_drives()
+    drive_names = list(all_drives.keys())
+
+    hits = search_files_recursive(query, max_results=15)
+
+    lines = [f'SHAREPOINT LIBRARIES AVAILABLE ({len(drive_names)} total): {", ".join(drive_names)}']
+    if not hits:
+        lines.append(f'FILE SEARCH for "{query}": No files found with that name in any library.')
+        lines.append('The file may use a different name — consider asking the user for the exact filename or library.')
+    else:
+        lines.append(f'FILE SEARCH for "{query}" — {len(hits)} file(s) found:')
+        for h in hits:
+            size_kb = h['size'] // 1024 if h['size'] else 0
+            modified = h['lastModified'][:10] if h['lastModified'] else ''
+            lines.append(f'- [{h["libraryName"]}] {h["path"]} ({size_kb} KB, modified {modified})')
+            lines.append(f'  URL: {h["webUrl"]}')
+            lines.append(f'  driveId: {h["driveId"]} | itemId: {h["itemId"]}')
+        lines.append('\nYou CAN read these files — tell the user what you found and offer to open any of them.')
+    return '\n'.join(lines) + '\n'
 
 
 def read_file_text(drive_id: str, item_id: str, max_chars: int = 8000) -> str:
