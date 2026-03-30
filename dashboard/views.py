@@ -25765,31 +25765,13 @@ def _get_olly_tier(user):
 	"""Determine the AI access tier for a user: 'voice', 'panel', or 'none'.
 
 	Priority: user-level override > job title match > property match > default (none).
-	Voice and panel tiers are restricted to Theresa Morgan only.
 	"""
 	from dashboard.models import OllyAccessTier, OllyEmployee
-
-	_VOICE_ALLOWED = [('theresa', 'morgan')]
-
-	def _olly_allowed_for(u, employee):
-		fn = (u.first_name or '').strip().lower()
-		ln = (u.last_name or '').strip().lower()
-		if (fn, ln) in _VOICE_ALLOWED:
-			return True
-		if employee:
-			efn = (employee.first_name or '').strip().lower()
-			eln = (employee.last_name or '').strip().lower()
-			if (efn, eln) in _VOICE_ALLOWED:
-				return True
-		return False
 
 	# 1. Check user-level override
 	try:
 		user_tier = OllyAccessTier.objects.get(user=user)
-		tier = user_tier.tier
-		if tier in ('voice', 'panel') and not _olly_allowed_for(user, None):
-			return 'none'
-		return tier
+		return user_tier.tier
 	except OllyAccessTier.DoesNotExist:
 		pass
 
@@ -25808,19 +25790,13 @@ def _get_olly_tier(user):
 		title_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(job_title_pattern='')
 		for rule in title_rules:
 			if rule.job_title_pattern.lower() in emp.job_title.lower():
-				tier = rule.tier
-				if tier in ('voice', 'panel') and not _olly_allowed_for(user, emp):
-					return 'none'
-				return tier
+				return rule.tier
 
 		# 4. Check property name patterns
 		prop_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(property_name_pattern='')
 		for rule in prop_rules:
 			if rule.property_name_pattern.lower() in emp.property_name.lower():
-				tier = rule.tier
-				if tier in ('voice', 'panel') and not _olly_allowed_for(user, emp):
-					return 'none'
-				return tier
+				return rule.tier
 
 	# 5. Default — no access
 	return 'none'
@@ -32299,6 +32275,31 @@ def access_management(request):
             except (UserAccessOverride.DoesNotExist, ValueError):
                 return JsonResponse({'ok': False, 'error': 'Not found'}, status=404)
 
+        elif action == 'set_olly_tier':
+            from django.contrib.auth import get_user_model
+            from dashboard.models import OllyAccessTier
+            User = get_user_model()
+            email = request.POST.get('email', '').strip().lower()
+            tier = request.POST.get('tier', '').strip()
+            if not email:
+                return JsonResponse({'ok': False, 'error': 'Email required'}, status=400)
+            if tier not in ('none', 'panel', 'voice'):
+                return JsonResponse({'ok': False, 'error': 'Invalid tier'}, status=400)
+            target_user = User.objects.filter(email__iexact=email).first()
+            if not target_user:
+                return JsonResponse({'ok': False, 'error': 'No user found with that email'}, status=404)
+            if tier == 'none':
+                OllyAccessTier.objects.filter(user=target_user).delete()
+            else:
+                OllyAccessTier.objects.update_or_create(user=target_user, defaults={'tier': tier})
+            AccessChangeLog.objects.create(
+                changed_by=actor_email, action='set_olly_tier',
+                target_type='email', target=email,
+                page_slug='olly_ai', page_label='Olly AI',
+                details={'tier': tier},
+            )
+            return JsonResponse({'ok': True})
+
     # ── GET: build context ──
     # Policy matrix for DISPLAY_GROUPS only (spdeveloper excluded — always full)
     policies_qs = GroupAccessPolicy.objects.filter(group_name__in=DISPLAY_GROUPS)
@@ -32317,6 +32318,15 @@ def access_management(request):
         'page_slug', 'page_label', 'details'
     ))
 
+    from dashboard.models import OllyAccessTier
+    olly_assignments = list(
+        OllyAccessTier.objects
+        .filter(user__isnull=False)
+        .select_related('user')
+        .order_by('user__email')
+        .values('id', 'user__email', 'user__first_name', 'user__last_name', 'tier')
+    )
+
     return render(request, 'dashboard/access_management.html', {
         'all_pages': ALL_PAGES,
         'all_groups': DISPLAY_GROUPS,
@@ -32324,6 +32334,7 @@ def access_management(request):
         'overrides_json': json.dumps(overrides, default=str),
         'audit_log_json': json.dumps(audit_log, default=str),
         'all_pages_json': json.dumps([{'slug': s, 'label': l} for s, l, _ in ALL_PAGES]),
+        'olly_assignments_json': json.dumps(olly_assignments, default=str),
     })
 
 

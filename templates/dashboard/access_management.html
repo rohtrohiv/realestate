@@ -113,6 +113,7 @@ input:checked+.slider:before{transform:translateX(18px)}
   <div class="am-tabs" role="tablist">
     <button class="am-tab active" data-tab="policies" role="tab">Group Policies</button>
     <button class="am-tab" data-tab="overrides" role="tab">User Overrides</button>
+    <button class="am-tab" data-tab="olly" role="tab">Olly AI Access</button>
     <button class="am-tab" data-tab="audit" role="tab">Audit Log</button>
   </div>
 
@@ -183,6 +184,46 @@ input:checked+.slider:before{transform:translateX(18px)}
     </div>
   </div>
 
+  <!-- ══ TAB: OLLY AI ACCESS ══ -->
+  <div id="tab-olly" class="am-tab-panel" style="display:none">
+    <div class="am-card">
+      <div class="am-card-header"><h2>Assign Olly AI Tier</h2></div>
+      <div class="add-form-body">
+        <h3>Set voice or panel access for a user</h3>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;min-width:220px">
+            <label>Email Address</label>
+            <input type="email" id="olly-email" placeholder="user@olympusproperty.com">
+          </div>
+          <div class="form-group">
+            <label>Tier</label>
+            <select id="olly-tier">
+              <option value="voice">Voice (Olly full experience)</option>
+              <option value="panel">Panel (text chat only)</option>
+              <option value="none">None (no AI access)</option>
+            </select>
+          </div>
+          <div class="form-group" style="min-width:auto;flex:none">
+            <label>&nbsp;</label>
+            <button class="btn-primary" onclick="saveOllyTier()">Save</button>
+          </div>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="overrides-table" id="ollyTable">
+          <thead>
+            <tr><th>Email</th><th>Name</th><th>Tier</th><th style="width:80px"></th></tr>
+          </thead>
+          <tbody id="ollyTbody"></tbody>
+        </table>
+        <div id="noOlly" class="am-empty" style="display:none">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+          No Olly AI assignments yet.
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ TAB: AUDIT LOG ══ -->
   <div id="tab-audit" class="am-tab-panel" style="display:none">
     <div class="am-card">
@@ -207,10 +248,11 @@ input:checked+.slider:before{transform:translateX(18px)}
 <div class="am-toast" id="amToast"></div>
 
 <script>
-var POLICY_MATRIX = {{ policy_matrix_json|safe }};
-var OVERRIDES     = {{ overrides_json|safe }};
-var AUDIT_LOG     = {{ audit_log_json|safe }};
-var ALL_PAGES     = {{ all_pages_json|safe }};
+var POLICY_MATRIX    = {{ policy_matrix_json|safe }};
+var OVERRIDES        = {{ overrides_json|safe }};
+var AUDIT_LOG        = {{ audit_log_json|safe }};
+var ALL_PAGES        = {{ all_pages_json|safe }};
+var OLLY_ASSIGNMENTS = {{ olly_assignments_json|safe }};
 // spdeveloper always has full access and is not shown in the matrix.
 var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanager'];
 var LOCKED_GROUPS = new Set([]);  // all groups are editable
@@ -423,6 +465,63 @@ function removeOverride(id, btn){
       '<td style="font-size:.75rem;color:var(--t2)">' + esc(details) + '</td>';
   });
 })();
+
+// ── Olly AI ─────────────────────────────────────────────────────────────────
+var TIER_LABELS = {voice:'Voice',panel:'Panel',none:'None'};
+var TIER_COLORS = {voice:'#d4f4e4;color:#0d5c33',panel:'#dbeafe;color:#1e3a5f',none:'#f1f5f9;color:#475569'};
+
+function renderOlly(){
+  var tbody = document.getElementById('ollyTbody');
+  tbody.innerHTML = '';
+  if(!OLLY_ASSIGNMENTS.length){ document.getElementById('noOlly').style.display=''; return; }
+  document.getElementById('noOlly').style.display='none';
+  OLLY_ASSIGNMENTS.forEach(function(a){
+    var name = ((a.user__first_name||'')+' '+(a.user__last_name||'')).trim() || '—';
+    var colors = TIER_COLORS[a.tier] || TIER_COLORS.none;
+    var tr = tbody.insertRow();
+    tr.innerHTML =
+      '<td>'+esc(a.user__email)+'</td>'+
+      '<td>'+esc(name)+'</td>'+
+      '<td><span style="background:'+colors.split(';')[0].split(':')[1]+';'+colors.split(';')[1]+';padding:.2rem .6rem;border-radius:20px;font-size:.72rem;font-weight:700;">'+esc(TIER_LABELS[a.tier]||a.tier)+'</span></td>'+
+      '<td><button class="btn-del" onclick="removeOllyTier('+esc(a.id)+',\''+esc(a.user__email)+'\',this)">Remove</button></td>';
+  });
+}
+renderOlly();
+
+function saveOllyTier(){
+  var email = document.getElementById('olly-email').value.trim().toLowerCase();
+  var tier  = document.getElementById('olly-tier').value;
+  if(!email){ showToast('Email is required', true); return; }
+  fetch('/access-management/', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':CSRF},
+    body: new URLSearchParams({action:'set_olly_tier', email:email, tier:tier})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){ showToast('Olly tier saved for '+email); location.reload(); }
+    else { showToast(d.error||'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
+
+function removeOllyTier(id, email, btn){
+  if(!confirm('Remove Olly AI access for '+email+'?')) return;
+  fetch('/access-management/', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':CSRF},
+    body: new URLSearchParams({action:'set_olly_tier', email:email, tier:'none'})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){
+      OLLY_ASSIGNMENTS = OLLY_ASSIGNMENTS.filter(function(a){ return a.id !== id; });
+      renderOlly();
+      showToast('Olly access removed for '+email);
+    } else { showToast(d.error||'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
 
 function esc(s){
   if(s == null) return '';
