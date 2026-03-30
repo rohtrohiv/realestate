@@ -3714,63 +3714,35 @@ def card_transactions_analytics(request):
 	if start_date and end_date and start_date > end_date:
 		start_date, end_date = end_date, start_date
 
-	import csv as _csv
-	import os as _os
 	from collections import defaultdict
+	from django.db import connection as _conn
 
-	CSV_PATH = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'JPM P-Card Spend Data 2024 - 2025.csv')
-	csv_date_fmt = '%m/%d/%Y'
-
-	# Parse CSV — header row has Transaction Amount; sub-rows have Line Item Total only
-	_txn_dict = {}
-	with open(CSV_PATH, newline='', encoding='utf-8-sig') as _f:
-		for _row in _csv.DictReader(_f):
-			_tid = _row.get('Transaction ID', '').strip()
-			if not _tid:
-				continue
-			_amt_str = _row.get('Transaction Amount', '').strip().replace(',', '').replace('$', '')
-			_is_header = bool(_amt_str)
-			if _tid not in _txn_dict or _is_header:
-				_date_str = _row.get('Transaction Date', '').strip()
-				try:
-					_txn_date = datetime.strptime(_date_str, csv_date_fmt).date()
-				except (ValueError, TypeError):
-					_txn_date = None
-				try:
-					_amount = Decimal(_amt_str) if _amt_str else None
-				except Exception:
-					_amount = None
-				_tax_str = _row.get('Sales Tax', '').strip().replace(',', '').replace('$', '')
-				try:
-					_tax = Decimal(_tax_str) if _tax_str else Decimal('0')
-				except Exception:
-					_tax = Decimal('0')
-				_first = _row.get('Cardholder First Name', '').strip()
-				_last = _row.get('Cardholder Last Name', '').strip()
-				_cardholder = f"{_first} {_last}".strip() if (_first or _last) else ''
-				_txn_dict[_tid] = {
-					'transaction_id': _tid,
-					'effective_date': _txn_date,
-					'transaction_amount': _amount,
-					'merchant_name': _row.get('Merchant Name', '').strip(),
-					'merchant_city': _row.get('Merchant City', '').strip(),
-					'merchant_state_province': _row.get('Merchant State/Province', '').strip(),
-					'merchant_country': _row.get('Merchant Country', '').strip(),
-					'cardholder': _cardholder,
-					'mcc_description': _row.get('MCC Description', '').strip(),
-					'sales_tax': _tax,
-					'transaction_type': _row.get('Transaction Code', '').strip(),
-					'dispute_indicator': _row.get('Dispute Indicator', '').strip(),
-					'transaction_approval_status': _row.get('Transaction Approval Status', '').strip(),
-				}
-
-	all_txns = list(_txn_dict.values())
-
-	# Apply date filter
-	if start_date:
-		all_txns = [t for t in all_txns if t['effective_date'] and t['effective_date'] >= start_date]
-	if end_date:
-		all_txns = [t for t in all_txns if t['effective_date'] and t['effective_date'] <= end_date]
+	# Load from web_ai.card_transactions — filter junk rows (transaction_type = 'No')
+	_sql = '''
+		SELECT
+			transaction_date  AS effective_date,
+			transaction_id,
+			transaction_amount,
+			merchant_name,
+			merchant_city,
+			merchant_state_province,
+			merchant_country,
+			cardholder,
+			mcc_description,
+			COALESCE(sales_tax, 0)  AS sales_tax,
+			transaction_type,
+			dispute_indicator,
+			transaction_approval_status
+		FROM web_ai.card_transactions
+		WHERE transaction_type != 'No'
+		  AND transaction_amount IS NOT NULL
+		  AND transaction_date BETWEEN %s AND %s
+		ORDER BY transaction_date DESC
+	'''
+	with _conn.cursor() as _cur:
+		_cur.execute(_sql, [start_date, end_date])
+		_cols = [d.name for d in _cur.description]
+		all_txns = [dict(zip(_cols, row)) for row in _cur.fetchall()]
 
 	# Core metrics
 	_amounts = [t['transaction_amount'] for t in all_txns if t['transaction_amount'] is not None]
@@ -3830,7 +3802,78 @@ def card_transactions_analytics(request):
 		key=lambda x: x['total_spend'], reverse=True
 	)[:8]
 
-	# Monthly trend
+	# Single-month detection — start and end fall within the same calendar month
+	is_single_month = (start_date.year == end_date.year and start_date.month == end_date.month)
+
+	# Monthly trend (multi-month) OR cardholder comparison (single month)
+	cardholder_chart_json = 'null'
+	cardholder_variance = []
+
+	if is_single_month:
+		# Prior month range
+		_prior_end = start_date.replace(day=1) - timedelta(days=1)
+		_prior_start = _prior_end.replace(day=1)
+
+		with _conn.cursor() as _cur2:
+			_cur2.execute(_sql, [_prior_start, _prior_end])
+			_pcols = [d.name for d in _cur2.description]
+			prior_txns = [dict(zip(_pcols, row)) for row in _cur2.fetchall()]
+
+		# Aggregate both months by cardholder
+		_curr_ch = defaultdict(Decimal)
+		for t in all_txns:
+			_curr_ch[t['cardholder'] or 'Unspecified'] += t['transaction_amount']
+		_prior_ch = defaultdict(Decimal)
+		for t in prior_txns:
+			_prior_ch[t['cardholder'] or 'Unspecified'] += t['transaction_amount']
+
+		# Sort by current month spend, take top 10, group rest as "Other"
+		_sorted_ch = sorted(_curr_ch.items(), key=lambda x: x[1], reverse=True)
+		_top = _sorted_ch[:10]
+		_rest = _sorted_ch[10:]
+		if _rest:
+			_other_curr = sum(v for _, v in _rest)
+			_other_prior = sum(_prior_ch.get(k, Decimal('0')) for k, _ in _rest)
+			_top.append(('Other', _other_curr))
+			_prior_ch['Other'] = _other_prior
+
+		_ch_labels   = [k for k, _ in _top]
+		_curr_values = [round(float(v), 2) for _, v in _top]
+		_prior_values = [round(float(_prior_ch.get(k, Decimal('0'))), 2) for k in _ch_labels]
+
+		cardholder_chart_json = json.dumps({
+			'labels': _ch_labels,
+			'datasets': [
+				{
+					'label': start_date.strftime('%b %Y'),
+					'data': _curr_values,
+					'backgroundColor': '#273B56',
+					'borderRadius': 4,
+					'borderWidth': 0,
+				},
+				{
+					'label': _prior_start.strftime('%b %Y'),
+					'data': _prior_values,
+					'backgroundColor': '#ECEAE5',
+					'borderRadius': 4,
+					'borderWidth': 0,
+				},
+			],
+		})
+
+		for i, (name, curr) in enumerate(_top):
+			_prior = _prior_values[i]
+			_var = round(float(curr), 2) - _prior
+			_pct = round(_var / _prior * 100, 1) if _prior else None
+			cardholder_variance.append({
+				'name': name,
+				'current': round(float(curr), 2),
+				'prior': _prior,
+				'variance': round(_var, 2),
+				'pct': _pct,
+			})
+
+	# Monthly trend (always computed — used when not single-month)
 	_month_agg = defaultdict(Decimal)
 	for t in all_txns:
 		if t['effective_date'] and t['transaction_amount'] is not None:
@@ -3890,8 +3933,8 @@ def card_transactions_analytics(request):
 	range_days = max((end_date - start_date).days + 1, 1)
 	daily_average = total_spend / range_days if range_days else Decimal('0')
 	merchant_surcharge_total = Decimal('0')
-	dispute_count = sum(1 for t in all_txns if t['dispute_indicator'].upper() == 'Y')
-	pending_approvals = sum(1 for t in all_txns if t['transaction_approval_status'].lower() == 'pending')
+	dispute_count = sum(1 for t in all_txns if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'))
+	pending_approvals = sum(1 for t in all_txns if (t['transaction_approval_status'] or '') in ('New', 'Stalled'))
 	_us = {'US', 'USA', 'UNITED STATES', ''}
 	international_total = sum(
 		t['transaction_amount'] for t in all_txns
@@ -3903,9 +3946,9 @@ def card_transactions_analytics(request):
 	flagged_transactions = []
 	for t in all_txns:
 		flags = []
-		if t['dispute_indicator'].upper() == 'Y':
+		if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'):
 			flags.append('Disputed')
-		if t['transaction_approval_status'].lower() == 'pending':
+		if (t['transaction_approval_status'] or '') in ('New', 'Stalled'):
 			flags.append('Pending Approval')
 		if t['transaction_amount'] is not None and t['transaction_amount'] >= _HIGH_VALUE:
 			flags.append('High Value')
@@ -3937,7 +3980,10 @@ def card_transactions_analytics(request):
 		'top_cardholders': top_cardholders,
 		'category_spend': category_spend,
 		'state_spend': state_spend,
+		'is_single_month': is_single_month,
 		'monthly_chart_json': json.dumps(monthly_chart),
+		'cardholder_chart_json': cardholder_chart_json,
+		'cardholder_variance': cardholder_variance,
 		'merchant_chart_json': json.dumps(merchant_chart),
 		'category_chart_json': json.dumps(category_chart),
 		'transactions_table': transactions_table,
@@ -25609,9 +25655,10 @@ def ai_greeting(request):
 	return JsonResponse(greeting_data)
 
 
-@login_required
-def ai_chat(request):
+def _ai_chat_inner(request):
 	"""Backend endpoint for the Olympus AI chat panel on the Overview page."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'reply': 'Session expired. Please refresh the page.'}, status=401)
 	if request.method != 'POST':
 		return JsonResponse({'reply': 'Method not allowed.'}, status=405)
 
@@ -26550,6 +26597,11 @@ def ai_chat(request):
 		)
 		reply = response.content[0].text
 		_output_tokens = response.usage.output_tokens if hasattr(response, 'usage') else 0
+		_request_id = getattr(response, 'id', None) or (response.model_fields_set and getattr(response, '_request_id', None))
+		# Also available on the raw response headers
+		try: _request_id = response._request_id
+		except AttributeError: pass
+		print(f'[OLLY] user={request.user.username} model={_model} in={getattr(response.usage,"input_tokens",0)} out={_output_tokens} request_id={_request_id} page={page} msg={user_message[:80]}')
 	except Exception as e:
 		reply = f'Error communicating with AI: {e}'
 		_output_tokens = 0
@@ -26596,6 +26648,16 @@ def ai_chat(request):
 		print(f'[OLLY] Error saving conversation: {_save_exc}')
 
 	return JsonResponse({'reply': reply})
+
+
+def ai_chat(request):
+	"""Safety wrapper: ensures ai_chat ALWAYS returns JSON, never an HTML 500 page."""
+	try:
+		return _ai_chat_inner(request)
+	except Exception:
+		import traceback as _tb
+		print('[OLLY] Unhandled exception in ai_chat:', _tb.format_exc())
+		return JsonResponse({'reply': 'Sorry, something went wrong on my end. Please try again.'}, status=200)
 
 
 @csrf_exempt
@@ -37065,6 +37127,7 @@ def monday_reports_knock(request):
 		'prior_avg_engagement': prior_avg_engagement,
 		'properties': properties,
 		'properties_json': json.dumps(properties),
+		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 	}
 
 	return render(request, 'dashboard/monday_reports_knock.html', context)

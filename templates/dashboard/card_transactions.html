@@ -32,6 +32,9 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .btn-apply:hover{background:var(--gold3)}
 .btn-range{background:var(--bg2);color:var(--t2);border-color:var(--bdr)}
 .btn-range:hover{background:var(--bdr);color:var(--t1)}
+.btn-range.active{background:var(--gold);color:#fff;border-color:var(--gold)}
+.btn-range.active:hover{background:var(--gold3)}
+.range-label{font-size:11px;font-weight:600;color:var(--t3);align-self:center;white-space:nowrap;padding-left:4px}
 
 /* ── KPI cards (Overview-style) ── */
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:20px}
@@ -120,7 +123,8 @@ td.num{font-variant-numeric:tabular-nums}
   </div>
 
   <!-- Date filter -->
-  <form method="get" class="filter-bar">
+  <form method="get" class="filter-bar" id="filterForm">
+    <input type="hidden" name="range" id="rangeInput" value="{{ request.GET.range }}">
     <div>
       <label for="start">Start Date</label>
       <input type="date" id="start" name="start" value="{{ start_date }}">
@@ -136,6 +140,7 @@ td.num{font-variant-numeric:tabular-nums}
       <button type="button" class="btn-range" data-range="180">180d</button>
       <button type="button" class="btn-range" data-range="365">1yr</button>
     </div>
+    <span class="range-label" id="rangeLabel"></span>
   </form>
 
   <!-- Metric cards -->
@@ -264,11 +269,16 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="card">
       <div class="card-head">
         <div>
+          {% if is_single_month %}
+          <div class="card-title">Spend by Cardholder</div>
+          <div class="card-sub">{{ start_date|slice:":7"|date:"N Y" }} vs prior month — top 10</div>
+          {% else %}
           <div class="card-title">Monthly Spend Trend</div>
           <div class="card-sub">Total spend by month</div>
+          {% endif %}
         </div>
       </div>
-      <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
+      <div class="chart-box" {% if is_single_month %}style="height:320px"{% endif %}><canvas id="monthlyChart"></canvas></div>
     </div>
     <div class="card">
       <div class="card-head">
@@ -289,6 +299,59 @@ td.num{font-variant-numeric:tabular-nums}
       <div class="chart-box"><canvas id="categoryChart"></canvas></div>
     </div>
   </div>
+
+  {% if is_single_month and cardholder_variance %}
+  <div class="tbl-card" style="margin-bottom:14px;">
+    <div class="tbl-head">
+      <div class="tbl-title">Cardholder Variance — Current vs Prior Month</div>
+      <div class="tbl-meta">Green = spend decreased &nbsp;·&nbsp; Red = spend increased</div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Cardholder</th>
+          <th style="text-align:right">Current Month</th>
+          <th style="text-align:right">Prior Month</th>
+          <th style="text-align:right">Change</th>
+          <th style="text-align:right">% Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in cardholder_variance %}
+        {% if v.variance < 0 %}
+          {% with color="#22915A" arrow="▼" %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0|cut:"-" }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+          </tr>
+          {% endwith %}
+        {% elif v.variance > 0 %}
+          {% with color="#D44040" arrow="▲" %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}+{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+          </tr>
+          {% endwith %}
+        {% else %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">—</td>
+            <td class="num" style="text-align:right;color:var(--t3)">0.0%</td>
+          </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 
   <!-- ─── SECTION 3: Breakdowns ─────────────────────── -->
   <div class="sec"><span class="sec-label">Breakdowns</span><span class="sec-line"></span></div>
@@ -400,9 +463,11 @@ td.num{font-variant-numeric:tabular-nums}
 <script>
   const PAL = ['#273B56','#C69214','#22915A','#3B7DD8','#D47820','#7B44C9','#D44040','#1A9A88'];
 
-  const monthlyData  = JSON.parse('{{ monthly_chart_json|escapejs }}');
-  const merchantData = JSON.parse('{{ merchant_chart_json|escapejs }}');
-  const categoryData = JSON.parse('{{ category_chart_json|escapejs }}');
+  const isSingleMonth   = {{ is_single_month|yesno:"true,false" }};
+  const cardholderData  = JSON.parse('{{ cardholder_chart_json|escapejs }}');
+  const monthlyData     = JSON.parse('{{ monthly_chart_json|escapejs }}');
+  const merchantData    = JSON.parse('{{ merchant_chart_json|escapejs }}');
+  const categoryData    = JSON.parse('{{ category_chart_json|escapejs }}');
 
   if (monthlyData.datasets)  monthlyData.datasets.forEach((ds,i)=>{ ds.borderColor=PAL[i%PAL.length]; ds.backgroundColor=PAL[i%PAL.length]+'22'; ds.tension=0.35; ds.pointRadius=3; ds.pointBackgroundColor='#fff'; ds.pointBorderWidth=2; ds.fill=true; });
   if (merchantData.datasets) merchantData.datasets.forEach(ds=>{ ds.backgroundColor=PAL; ds.borderRadius=4; ds.borderWidth=0; });
@@ -417,25 +482,73 @@ td.num{font-variant-numeric:tabular-nums}
     }
   };
 
-  new Chart(document.getElementById('monthlyChart'),  { type:'line',     data:monthlyData,  options:{ ...BASE } });
+  const BASE_GROUPED = {
+    responsive:true, maintainAspectRatio:false,
+    plugins:{
+      legend:{ display:true, position:'top', labels:{ font:{ size:10, family:"'DM Sans',sans-serif" }, color:'#6D6A63', padding:14, usePointStyle:true, pointStyle:'circle' } },
+      tooltip:{
+        callbacks:{
+          label: ctx => ' $' + ctx.parsed.y.toLocaleString('en-US', {minimumFractionDigits:0, maximumFractionDigits:0}),
+        }
+      }
+    },
+    scales:{
+      y:{ beginAtZero:true, grid:{ color:'#F3F2EE' }, border:{ color:'transparent' }, ticks:{ font:{ size:10, family:"'DM Sans',sans-serif" }, color:'#A8A49D', callback:v=>v>=1000?'$'+(v/1000).toFixed(0)+'k':'$'+v } },
+      x:{ grid:{ display:false }, border:{ color:'#ECEAE5' }, ticks:{ font:{ size:9, family:"'DM Sans',sans-serif" }, color:'#A8A49D', maxRotation:35, minRotation:20 } }
+    }
+  };
+
+  if (isSingleMonth && cardholderData) {
+    // Grouped bar: current month = dark, prior month = light
+    cardholderData.datasets[0].backgroundColor = '#273B56';
+    cardholderData.datasets[0].borderRadius = 4;
+    cardholderData.datasets[1].backgroundColor = '#D4D1CB';
+    cardholderData.datasets[1].borderRadius = 4;
+    new Chart(document.getElementById('monthlyChart'), { type:'bar', data:cardholderData, options:{ ...BASE_GROUPED } });
+  } else {
+    new Chart(document.getElementById('monthlyChart'), { type:'line', data:monthlyData, options:{ ...BASE } });
+  }
   new Chart(document.getElementById('merchantChart'), { type:'bar',      data:merchantData, options:{ ...BASE } });
   new Chart(document.getElementById('categoryChart'), { type:'doughnut', data:categoryData, options:{
     responsive:true, maintainAspectRatio:false,
     plugins:{ legend:{ position:'bottom', labels:{ font:{ size:10, family:"'DM Sans',sans-serif" }, color:'#6D6A63', padding:14, usePointStyle:true, pointStyle:'circle' } } }
   }});
 
-  // Quick range buttons
+  // Always load at top — prevents browser scroll-restoration from dropping mid-page
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  window.scrollTo(0, 0);
+
+  // Quick range buttons — highlight active, show label, persist via ?range=
+  const RANGE_LABELS = { 30: 'Last 30 days', 90: 'Last 90 days', 180: 'Last 180 days', 365: 'Last 1 year' };
+  const activeRange = parseInt(new URLSearchParams(window.location.search).get('range'), 10) || 0;
+  const rangeLabel  = document.getElementById('rangeLabel');
+
   document.querySelectorAll('.btn-range').forEach(btn => {
+    const days = parseInt(btn.dataset.range, 10);
+    if (days === activeRange) {
+      btn.classList.add('active');
+      if (rangeLabel) rangeLabel.textContent = RANGE_LABELS[days] || '';
+    }
     btn.addEventListener('click', () => {
-      const days = parseInt(btn.dataset.range, 10);
       const end = new Date(), start = new Date();
       start.setDate(end.getDate() - (days - 1));
       const iso = d => d.toISOString().slice(0,10);
       document.getElementById('start').value = iso(start);
       document.getElementById('end').value   = iso(end);
-      document.getElementById('start').form.submit();
+      document.getElementById('rangeInput').value = days;
+      document.getElementById('filterForm').submit();
     });
   });
+
+  // Clear range param when dates are manually changed then Apply is clicked
+  document.getElementById('start').addEventListener('change', () => { document.getElementById('rangeInput').value = ''; });
+  document.getElementById('end').addEventListener('change',   () => { document.getElementById('rangeInput').value = ''; });
+
+  // If range param is absent (manual Apply), show custom range label
+  if (!activeRange && rangeLabel) {
+    const s = '{{ start_date }}', e = '{{ end_date }}';
+    if (s && e) rangeLabel.textContent = 'Custom range';
+  }
 </script>
 {% endblock %}
 {% block ai_widget %}{% endblock %}

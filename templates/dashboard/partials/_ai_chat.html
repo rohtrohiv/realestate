@@ -1073,6 +1073,8 @@ function ollyVoiceToggle() {
 
 function _beginConversation() {
   if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
+  // Unlock AudioContext immediately on user click — must happen in direct gesture handler
+  _unlockAudioCtx();
   sessionStorage.setItem('olly_voice_enabled', '1');
   _ollyConversationActive = true;
   var btn = document.getElementById('aiToggle');
@@ -1323,8 +1325,23 @@ function _playTone(freq, dur) {
   } catch(e) {}
 }
 
-var _ollyAudio = null;
+// AudioContext — created and unlocked on first user interaction to bypass autoplay policy
+var _ollyAudioCtx = null;
+var _ollyAudioSource = null;
+var _ollyAudio = null; // kept for stopOllyAudio compatibility
+
+function _unlockAudioCtx() {
+  if (!_ollyAudioCtx) {
+    _ollyAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (_ollyAudioCtx.state === 'suspended') {
+    _ollyAudioCtx.resume();
+  }
+}
+
 function speakText(text) {
+  // Stop any currently playing audio
+  if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
   if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
@@ -1343,18 +1360,27 @@ function speakText(text) {
   })
   .then(function(data) {
     if (data && data.audio) {
-      console.log('Olly: playing Nova voice (' + data.audio.length + ' bytes)');
-      // Stop wake word listener while Olly speaks to prevent feedback loop
       _stopWakeWordListener();
-      // Cancel any stale browser TTS just in case
       try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch(ex) {}
-      _ollyAudio = new Audio('data:audio/mp3;base64,' + data.audio);
-      _ollyAudio.onended = function() { _ollyAudio = null; _resumeListening(); };
-      _ollyAudio.onerror = function(e) { console.error('Olly audio error:', e); _ollyAudio = null; _resumeListening(); };
-      _ollyAudio.play().then(function() {
-        console.log('Olly: Nova audio playing');
-      }).catch(function(e) {
-        console.error('Olly play blocked:', e.message);
+
+      // Decode base64 → ArrayBuffer
+      var binary = atob(data.audio);
+      var buf = new ArrayBuffer(binary.length);
+      var view = new Uint8Array(buf);
+      for (var i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
+
+      // Use AudioContext to play — bypasses browser autoplay restrictions
+      _unlockAudioCtx();
+      _ollyAudioCtx.decodeAudioData(buf, function(audioBuffer) {
+        var src = _ollyAudioCtx.createBufferSource();
+        src.buffer = audioBuffer;
+        src.connect(_ollyAudioCtx.destination);
+        src.onended = function() { _ollyAudioSource = null; _resumeListening(); };
+        _ollyAudioSource = src;
+        src.start(0);
+        console.log('Olly: Nova audio playing via AudioContext');
+      }, function(e) {
+        console.error('Olly audio decode error:', e);
         _resumeListening();
       });
     } else {
@@ -1365,7 +1391,7 @@ function speakText(text) {
   .catch(function(e) { console.error('Olly TTS fetch error:', e); _resumeListening(); });
 }
 
-// Browser TTS removed — Nova voice only
+// Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
 
 function _resumeListening() {
   // After Olly finishes speaking, resume listening and reset idle timer
@@ -1380,6 +1406,7 @@ function _resumeListening() {
 }
 
 function stopOllyAudio() {
+  if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
   if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
 }
 // Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
