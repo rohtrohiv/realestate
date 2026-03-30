@@ -26661,7 +26661,6 @@ def ai_chat(request):
 
 
 @csrf_exempt
-@csrf_exempt
 def ai_tts(request):
 	"""Text-to-speech endpoint: converts text to natural speech using OpenAI TTS."""
 	if request.method != 'POST':
