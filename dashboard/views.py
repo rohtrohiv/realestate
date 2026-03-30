@@ -26570,7 +26570,8 @@ def _ai_chat_inner(request):
 					if _budget_items:
 						_sp_context += 'BUDGETS LIBRARY contents:\n'
 						for _bi in _budget_items:
-							_sp_context += f'- {_bi["name"]} ({"folder" if "folder" in _bi else f\"{_bi.get(\"size\",0)//1024} KB\"})\n'
+							_bi_type = 'folder' if 'folder' in _bi else str(_bi.get('size', 0) // 1024) + ' KB'
+							_sp_context += f'- {_bi["name"]} ({_bi_type})\n'
 				portfolio_context += _sp_context
 			except Exception:
 				pass
