@@ -25765,13 +25765,31 @@ def _get_olly_tier(user):
 	"""Determine the AI access tier for a user: 'voice', 'panel', or 'none'.
 
 	Priority: user-level override > job title match > property match > default (none).
+	Voice and panel tiers are restricted to Theresa Morgan only.
 	"""
 	from dashboard.models import OllyAccessTier, OllyEmployee
+
+	_VOICE_ALLOWED = [('theresa', 'morgan')]
+
+	def _olly_allowed_for(u, employee):
+		fn = (u.first_name or '').strip().lower()
+		ln = (u.last_name or '').strip().lower()
+		if (fn, ln) in _VOICE_ALLOWED:
+			return True
+		if employee:
+			efn = (employee.first_name or '').strip().lower()
+			eln = (employee.last_name or '').strip().lower()
+			if (efn, eln) in _VOICE_ALLOWED:
+				return True
+		return False
 
 	# 1. Check user-level override
 	try:
 		user_tier = OllyAccessTier.objects.get(user=user)
-		return user_tier.tier
+		tier = user_tier.tier
+		if tier in ('voice', 'panel') and not _olly_allowed_for(user, None):
+			return 'none'
+		return tier
 	except OllyAccessTier.DoesNotExist:
 		pass
 
@@ -25790,13 +25808,19 @@ def _get_olly_tier(user):
 		title_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(job_title_pattern='')
 		for rule in title_rules:
 			if rule.job_title_pattern.lower() in emp.job_title.lower():
-				return rule.tier
+				tier = rule.tier
+				if tier in ('voice', 'panel') and not _olly_allowed_for(user, emp):
+					return 'none'
+				return tier
 
 		# 4. Check property name patterns
 		prop_rules = OllyAccessTier.objects.filter(user__isnull=True).exclude(property_name_pattern='')
 		for rule in prop_rules:
 			if rule.property_name_pattern.lower() in emp.property_name.lower():
-				return rule.tier
+				tier = rule.tier
+				if tier in ('voice', 'panel') and not _olly_allowed_for(user, emp):
+					return 'none'
+				return tier
 
 	# 5. Default — no access
 	return 'none'
