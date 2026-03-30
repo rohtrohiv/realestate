@@ -2,7 +2,7 @@
 {% load humanize %}
 {% block drillthrough_title %}Delinquency Tracker{% endblock %}
 {% block drill_page_title %}Delinquency Tracker &nbsp;<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF2F2;color:#D44040;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;vertical-align:middle;">&#9650; {{ delinquency_group_count|intcomma }} Residents</span>{% endblock %}
-{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block metrics_section %}
 {% if filters.property_name %}

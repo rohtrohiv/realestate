@@ -3,52 +3,7 @@
 
 {% block drillthrough_title %}Renewal Tracker{% endblock %}
 {% block drill_page_title %}Renewal Tracker{% endblock %}
-{% block drill_header_right %}
-<span style="font-size:12px;color:#6D6A63;display:flex;align-items:center;gap:4px;">
-  {% if expiry_start_display and expiry_end_display %}
-    {{ expiry_start_display }} &ndash; {{ expiry_end_display }} &nbsp;&middot;&nbsp;
-  {% endif %}
-  {% if property_count > 1 %}
-    <span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_count }} Properties</span>
-  {% elif property_count == 1 %}
-    <span id="ren-single-prop-name">{{ property_display }}</span>
-  {% endif %}
-  &nbsp;&middot;&nbsp;
-  <span class="ren-sub-hover-wrap" style="position:relative;display:inline-block;">
-    <span class="ren-sub-trigger" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;" onclick="document.getElementById('ren-units-popup').style.display=document.getElementById('ren-units-popup').style.display==='block'?'none':'block';">{{ total_property_units|intcomma }} Units</span>
-    <div id="ren-units-popup" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #E5E9F0;border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.15);z-index:200;min-width:300px;max-height:320px;overflow:hidden;font-family:'DM Sans',system-ui,sans-serif;">
-      <div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:#1D1B18;border-bottom:1px solid #F1F5F9;">Units by Property <span style="color:#6D6A63;font-weight:500;">({{ total_property_units|intcomma }} total)</span></div>
-      <div id="ren-units-popup-body" style="max-height:270px;overflow-y:auto;padding:4px 0;"></div>
-    </div>
-  </span>
-</span>
-<script>
-(function(){
-  var propData = JSON.parse('{{ property_list_json|escapejs }}');
-  // If single property, show its name
-  if(propData.length === 1){
-    var el = document.getElementById('ren-single-prop-name');
-    if(el) el.textContent = propData[0].name;
-  }
-  // Sort by units desc for units popup
-  var byUnits = propData.slice().sort(function(a,b){ return b.units - a.units; });
-  // Render units popup (sorted by units desc)
-  var uh = '';
-  byUnits.forEach(function(p){
-    uh += '<div style="padding:5px 14px;font-size:12px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #F8FAFC;">';
-    uh += '<span style="color:#1D1B18;">' + p.name + '</span>';
-    uh += '<span style="color:#1D1B18;font-weight:700;">' + p.units.toLocaleString() + '</span></div>';
-  });
-  var unitsBody = document.getElementById('ren-units-popup-body');
-  if(unitsBody) unitsBody.innerHTML = uh;
-  // Close units popup on click outside
-  document.addEventListener('click', function(e){
-    var up = document.getElementById('ren-units-popup');
-    if(up && up.style.display === 'block' && !up.contains(e.target) && !e.target.classList.contains('ren-sub-trigger')) up.style.display = 'none';
-  });
-})();
-</script>
-{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
 {% if is_developer %}

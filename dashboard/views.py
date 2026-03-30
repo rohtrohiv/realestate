@@ -6146,7 +6146,8 @@ def occupancy_drillthrough(request):
 	context['row_limit'] = OCCUPANCY_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
-	
+	context.update(_get_insights_subheader(request))
+
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
 	
@@ -6807,6 +6808,7 @@ def move_out_reasons_drillthrough(request):
 	}
 
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/move_out_reasons_drillthrough.html', context)
 
 
@@ -8347,10 +8349,11 @@ def exposure_drillthrough(request):
 	context['row_limit'] = EXPOSURE_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
-	
+	context.update(_get_insights_subheader(request))
+
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
-	
+
 	reset_base = reverse('exposure_drillthrough')
 	if request.GET.get('return_url'):
 		context['drill_reset_url'] = f"{reset_base}?{urlencode({'return_url': request.GET.get('return_url')})}"
@@ -10396,6 +10399,7 @@ def delinquency_drillthrough(request):
 	context['row_limit'] = DELINQUENCY_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
+	context.update(_get_insights_subheader(request))
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -11813,6 +11817,7 @@ def service_request_drillthrough(request):
 	context['row_limit'] = SERVICE_REQUEST_DRILL_PAGE_SIZE
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
+	context.update(_get_insights_subheader(request))
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -13315,6 +13320,7 @@ def avg_turn_time_drillthrough_view(request):
 	context = _apply_sso_context(context, request)
 	context['drillthrough_page_title'] = 'Average Turn Time Drill-Through'
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -13878,6 +13884,7 @@ def vacancy_cost_drillthrough_view(request):
 	context = _build_vacancy_cost_drill_context(request)
 	context = _apply_sso_context(context, request)
 	context['drillthrough_page_title'] = 'Vacancy Cost Analysis'
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/vacancy_cost_drillthrough.html', context)
 
 
@@ -15016,6 +15023,7 @@ def trade_out_drillthrough_view(request):
 	else:
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/trade_out_drillthrough.html', context)
 
 
@@ -18940,6 +18948,7 @@ def occupancy_eom_drillthrough_view(request):
 		context['service_card_json'] = '{}'
 
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/occupancy_eom_drillthrough.html', context)
 
 
@@ -23182,6 +23191,7 @@ def renewal_tracking_drillthrough(request):
 	else:
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
+	context.update(_get_insights_subheader(request))
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
 
 

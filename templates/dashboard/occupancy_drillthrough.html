@@ -3,7 +3,7 @@
 {% block drillthrough_title %}Unit Availability{% endblock %}
 {% block drill_page_title %}Occupancy Drill-Through{% endblock %}
 {% block drill_subtitle_row %}{% endblock %}
-{% block drill_header_right %}<span style="font-size:13px;color:#6B7280;white-space:nowrap;">{% if metrics.available_as_of_month %}{{ metrics.available_as_of_month }}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_properties %}{% if total_properties == 1 and property_list %}{{ property_list.0 }}{% else %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% endif %}{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}</span>{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
 {% if is_developer %}
