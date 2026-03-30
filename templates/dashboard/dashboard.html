@@ -4671,22 +4671,77 @@ document.addEventListener('click', function(e) {
 </script>
 
 <!-- ── Property Snapshot Modal ── -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+#property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
+#property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
+#property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px; }
+#property-snapshot-modal .snap-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
+#property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
+#property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
+#property-snapshot-modal h2 { margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700; }
+#snapshot-search { width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none;box-sizing:border-box; }
+#snapshot-search:focus { border-color:#273B56;box-shadow:0 0 0 2px rgba(39,59,86,0.15); }
+#snapshot-table { width:100%;border-collapse:collapse; }
+#snapshot-table th { text-align:left;padding:8px 10px;border-bottom:2px solid #E5E7EB;font-size:12px;color:#6B7280;cursor:pointer;user-select:none;position:sticky;top:0;background:#fff;z-index:1; }
+#snapshot-table td { padding:8px 10px;border-bottom:1px solid #F3F4F6;font-size:13px; }
+#snapshot-table tr:hover td { background:#F9FAFB; }
+.snap-rank { display:inline-block;width:22px;text-align:center;font-weight:600;color:#9CA3AF; }
+.snap-rank.top3 { color:#C69214;font-weight:700; }
+.snap-selectable { transition: background .15s, border-left .15s; border-left: 3px solid transparent; cursor: pointer; }
+.snap-selectable:hover { background: #FAFAFA; }
+.snap-selectable.selected { background: #F5F3FF; border-left: 3px solid #6D28D9; }
+.snap-selectable.selected:hover { background: #EDE9FE; }
+.snap-selectable.selected td:first-child { color: #6D28D9; font-weight: 700; }
+</style>
 <div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
-    <div class="snap-content">
-        <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
-        <h2 id="snapshot-title">Property Snapshot</h2>
-        <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
-        <table id="snapshot-table">
-            <thead>
-                <tr>
-                    <th style="width:40px;">#</th>
-                    <th data-sort="name" onclick="sortSnapshot('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
-                    <th data-sort="value" onclick="sortSnapshot('value');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
-                </tr>
-            </thead>
-            <tbody id="snapshot-tbody"></tbody>
-        </table>
+  <div class="snap-content">
+    <div class="snap-header">
+      <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
+      <h2 id="snapshot-title">Property Snapshot</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:-10px 0 12px;flex-wrap:wrap;gap:8px;">
+        <span id="snapshot-asof" style="font-size:13px;color:#6D6A63;font-weight:500;"></span>
+        <span id="snapHeaderSelected" style="display:none;">
+          <button id="snapHeaderShowBtn" onclick="drillSelectedProperties();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 14px;border-radius:8px;font-size:12px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#F5F3FF;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#EDE9FE'" onmouseout="this.style.background='#F5F3FF'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapHeaderSelectedLabel">Show Selected (0)</span>
+          </button>
+          <button onclick="_snapSelected.clear();document.querySelectorAll('.snap-selectable.selected').forEach(function(r){r.classList.remove('selected');});_updateSnapSelectedBtn();" style="background:none;border:none;color:#94A3B8;cursor:pointer;font-size:11px;font-weight:600;padding:4px 6px;" title="Clear selection">Clear</button>
+        </span>
+      </div>
+      <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
     </div>
+    <div class="snap-body">
+      <div id="snapExportBar" style="display:none;margin-bottom:10px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button onclick="toggleSelectAll();" id="snapSelectAllBtn" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #94A3B8;color:#64748B;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F8FAFC'" onmouseout="this.style.background=_snapSelected.size?'#F5F3FF':'#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapSelectAllLabel">Select All</span>
+          </button>
+          <button onclick="exportSnapshotExcel();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Excel
+          </button>
+          <button onclick="emailSnapshot();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+            Email
+          </button>
+          <button id="snapShowSelected" onclick="drillSelectedProperties();" style="display:none;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F5F3FF'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapSelectedLabel">Show Selected (0)</span>
+          </button>
+        </div>
+      </div>
+      <table id="snapshot-table">
+        <thead><tr>
+          <th style="width:40px;">#</th>
+          <th data-sort="name" onclick="sortSnapshot('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
+          <th data-sort="value" onclick="sortSnapshot('value');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
+        </tr></thead>
+        <tbody id="snapshot-tbody"></tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -4697,6 +4752,7 @@ var _snapSortAsc = false;
 var _snapCurrentKey = '';
 var _snapFetching = false;
 var _snapModalOpen = false;
+var _snapSelected = new Set();
 
 function _getSnapshotUrl() {
     // Build URL preserving current dashboard filters
@@ -4709,10 +4765,10 @@ function openPropertySnapshot(kpiKey) {
     _snapModalOpen = true;
     _snapSortKey = 'value';
     _snapSortAsc = false;
+    _snapSelected.clear();
+    _updateSnapSelectedBtn();
     document.getElementById('snapshot-search').value = '';
-    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
-    document.querySelector('#snapshot-table thead th[data-sort="value"]').classList.add('active-sort');
-    document.querySelector('#snapshot-table thead th[data-sort="value"] .sort-arrow').innerHTML = '&#9660;';
+    document.getElementById('snapExportBar').style.display = 'block';
 
     if (_snapshotData) {
         // Data already cached — show immediately
@@ -4755,6 +4811,13 @@ function _showSnapshot(kpiKey) {
         return;
     }
     document.getElementById('snapshot-title').textContent = kpi.label + ' by Property';
+    // Show "As of" date from URL params or selected month
+    var asOfEl = document.getElementById('snapshot-asof');
+    if (asOfEl) {
+        var params = new URLSearchParams(window.location.search);
+        var pm = params.get('period_month') || params.get('period') || '';
+        asOfEl.textContent = pm ? 'As of ' + pm : '';
+    }
     renderSnapshotTable(kpi.rows);
     document.getElementById('property-snapshot-modal').style.display = 'flex';
 }
@@ -4777,38 +4840,135 @@ function renderSnapshotTable(rows) {
             va = (va || '').toLowerCase(); vb = (vb || '').toLowerCase();
             return _snapSortAsc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
         }
+        if (_snapSortKey === 'code') {
+            va = parseInt(va) || 0; vb = parseInt(vb) || 0;
+            return _snapSortAsc ? va - vb : vb - va;
+        }
         va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
         return _snapSortAsc ? va - vb : vb - va;
     });
     var kpi = _snapshotData[_snapCurrentKey] || {};
-    var unit = kpi.unit || '';
-    var prefix = kpi.prefix || '';
-    var tbody = document.getElementById('snapshot-tbody');
+    var unit = kpi.unit || '', prefix = kpi.prefix || '';
+    var isPercent = unit === '%';
+
+    // Check if rows have extra detail fields
+    var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
+    var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
+    var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
+    var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
+    var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
+
+    // Update table header dynamically
+    var thead = document.querySelector('#snapshot-table thead tr');
+    var codeHdr = '<th data-sort="code" onclick="sortSnapshot(\'code\');" style="width:50px;">Code <span class="sort-arrow">&#9660;</span></th>';
+    if (hasExpirations) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Conv % <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasOccupied) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasServiceReq) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
+    } else if (hasDelinquency) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th>';
+    } else {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+    }
+
     var html = '';
+    var sumVal = 0, sumExp = 0, sumRenewed = 0, sumOcc = 0, sumTotal = 0, sumVacant = 0;
+
     for (var i = 0; i < sorted.length; i++) {
         var r = sorted[i];
-        var rankCls = i < 3 ? 'snap-rank top3' : 'snap-rank';
-        var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: unit === '%' ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
-        html += '<tr><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
+        var _dp = hasDelinquency ? '$' : prefix;
+        var displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
+        sumVal += (parseFloat(r.value) || 0);
+
+        var eNameAttr = r.name.replace(/"/g,'&quot;');
+        var eName = r.name.replace(/'/g, "\\'");
+        var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
+        html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
+        html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
         html += '<td>' + r.name + '</td>';
-        html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+
+        if (hasExpirations) {
+            var exp = r.expirations || 0;
+            var ren = r.renewed || 0;
+            sumExp += exp;
+            sumRenewed += ren;
+            html += '<td style="text-align:right;">' + exp + '</td>';
+            html += '<td style="text-align:right;">' + ren + '</td>';
+        } else if (hasOccupied) {
+            sumOcc += (r.occupied || 0);
+            sumTotal += (r.total || 0);
+            sumVacant += (r.vacant || 0);
+            html += '<td style="text-align:right;">' + (r.occupied || 0).toLocaleString() + '</td>';
+            html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
+            html += '<td style="text-align:right;">' + (r.vacant || 0).toLocaleString() + '</td>';
+        } else if (hasDelinquency) {
+            var _d030 = r.d0_30 || 0, _d3160 = r.d31_60 || 0, _d6190 = r.d61_90 || 0, _d90p = r.d90_plus || 0;
+            html += '<td style="text-align:right;color:#D47820;">' + (_d030 > 0 ? '$' + _d030.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#D44040;">' + (_d3160 > 0 ? '$' + _d3160.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#B91C1C;">' + (_d6190 > 0 ? '$' + _d6190.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#7F1D1D;">' + (_d90p > 0 ? '$' + _d90p.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+        } else if (hasServiceReq) {
+            html += '<td style="text-align:right;font-weight:600;">' + r.opened + '</td>';
+            html += '<td style="text-align:right;color:#22915A;">' + r.closed + '</td>';
+            html += '<td style="text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+            html += '</tr>';
+        }
+
+        if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
     }
-    tbody.innerHTML = html;
+
+    // Footer / total row
+    html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+    html += '<td></td>';
+
+    if (hasExpirations) {
+        var totalConv = sumExp > 0 ? (sumRenewed / sumExp * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + sumExp.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumRenewed.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + totalConv + '%</td>';
+    } else if (hasOccupied) {
+        var occFooterVal = sumTotal > 0 ? (sumOcc / sumTotal * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + sumOcc.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
+    } else if (hasServiceReq) {
+        var _srOpened = 0, _srClosed = 0, _srDaysSum = 0, _srDaysCount = 0;
+        sorted.forEach(function(r) { _srOpened += r.opened; _srClosed += r.closed; if (r.avg_days !== null && r.closed > 0) { _srDaysSum += r.avg_days * r.closed; _srDaysCount += r.closed; } });
+        var _srAvg = _srDaysCount > 0 ? (_srDaysSum / _srDaysCount).toFixed(1) + 'd' : '\u2014';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;font-weight:700;">' + _srOpened.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;color:#22915A;">' + _srClosed.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;color:#6D6A63;">' + _srAvg + '</td>';
+    } else if (hasDelinquency) {
+        var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
+        sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">$' + _ft030.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft3160.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    } else {
+        html += '<td>Total (' + sorted.length + ')</td>';
+        if (isPercent) {
+            html += '<td style="text-align:right;">' + prefix + (sumVal / sorted.length).toFixed(2) + unit + '</td>';
+        } else {
+            html += '<td style="text-align:right;">' + prefix + sumVal.toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
+        }
+    }
+    html += '</tr>';
+
+    document.getElementById('snapshot-tbody').innerHTML = html;
 }
 
 function sortSnapshot(key) {
-    if (_snapSortKey === key) {
-        _snapSortAsc = !_snapSortAsc;
-    } else {
-        _snapSortKey = key;
-        _snapSortAsc = key === 'name';
-    }
-    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
-    var activeTh = document.querySelector('#snapshot-table thead th[data-sort="' + key + '"]');
-    if (activeTh) {
-        activeTh.classList.add('active-sort');
-        activeTh.querySelector('.sort-arrow').innerHTML = _snapSortAsc ? '&#9650;' : '&#9660;';
-    }
+    if (_snapSortKey === key) { _snapSortAsc = !_snapSortAsc; }
+    else { _snapSortKey = key; _snapSortAsc = key === 'name'; }
     filterSnapshotTable();
 }
 
@@ -4818,6 +4978,244 @@ function filterSnapshotTable() {
     var q = document.getElementById('snapshot-search').value.toLowerCase();
     var filtered = kpi.rows.filter(function(r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
     renderSnapshotTable(filtered);
+}
+
+// ── Selection tracking ──
+function toggleSnapRow(tr, name) {
+    if (_snapSelected.has(name)) {
+        _snapSelected.delete(name);
+        tr.classList.remove('selected');
+    } else {
+        _snapSelected.add(name);
+        tr.classList.add('selected');
+    }
+    _updateSnapSelectedBtn();
+}
+
+function toggleSelectAll() {
+    var rows = document.querySelectorAll('#snapshot-tbody .snap-selectable');
+    var allNames = [];
+    rows.forEach(function(tr) { var n = tr.getAttribute('data-prop'); if (n) allNames.push(n); });
+    var allSelected = allNames.length > 0 && allNames.every(function(n) { return _snapSelected.has(n); });
+    if (allSelected) {
+        _snapSelected.clear();
+        rows.forEach(function(tr) { tr.classList.remove('selected'); });
+    } else {
+        allNames.forEach(function(n) { _snapSelected.add(n); });
+        rows.forEach(function(tr) { tr.classList.add('selected'); });
+    }
+    _updateSnapSelectedBtn();
+}
+
+function _updateSnapSelectedBtn() {
+    var n = _snapSelected.size;
+    // Update "Show Selected" button in scroll area
+    var btn = document.getElementById('snapShowSelected');
+    var label = document.getElementById('snapSelectedLabel');
+    if (btn) {
+        if (n > 0) { btn.style.display = 'inline-flex'; label.textContent = 'Show Selected (' + n + ')'; }
+        else { btn.style.display = 'none'; }
+    }
+    // Update sticky header "Show Selected" indicator
+    var hdrWrap = document.getElementById('snapHeaderSelected');
+    var hdrLabel = document.getElementById('snapHeaderSelectedLabel');
+    if (hdrWrap) {
+        if (n > 0) {
+            hdrWrap.style.display = 'inline-flex';
+            hdrWrap.style.alignItems = 'center';
+            hdrWrap.style.gap = '4px';
+            hdrLabel.textContent = 'Show Selected (' + n + ')';
+        } else {
+            hdrWrap.style.display = 'none';
+        }
+    }
+    // Update "Select All" / "Clear All" button label
+    var rows = document.querySelectorAll('#snapshot-tbody .snap-selectable');
+    var totalRows = 0;
+    rows.forEach(function(tr) { if (tr.getAttribute('data-prop')) totalRows++; });
+    var allSelected = totalRows > 0 && n >= totalRows;
+    var lbl = allSelected ? 'Clear All' : 'Select All';
+    var saBtn = document.getElementById('snapSelectAllBtn');
+    if (saBtn) {
+        var span = saBtn.querySelector('span');
+        if (span) span.textContent = lbl;
+        if (allSelected) {
+            saBtn.style.borderColor = '#6D28D9'; saBtn.style.color = '#6D28D9'; saBtn.style.background = '#F5F3FF';
+        } else {
+            saBtn.style.borderColor = '#94A3B8'; saBtn.style.color = '#64748B'; saBtn.style.background = '#fff';
+        }
+    }
+}
+
+function _getSelectedPropertyNames() {
+    return Array.from(_snapSelected);
+}
+
+function drillSelectedProperties() {
+    // Placeholder for drill-down — dashboard may not have all overview drill functions
+    var names = _getSelectedPropertyNames();
+    if (!names.length) return;
+    // For now, just filter the snapshot table to show only selected properties
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi) return;
+    var filtered = kpi.rows.filter(function(r) { return _snapSelected.has(r.name); });
+    renderSnapshotTable(filtered);
+}
+
+// ── Export Excel ──
+function exportSnapshotExcel() {
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi || !kpi.rows || !kpi.rows.length) return;
+    var label = kpi.label || _snapCurrentKey;
+    var selected = _getSelectedPropertyNames();
+    var exportRows = kpi.rows;
+    if (selected.length > 0) {
+        var selSet = {};
+        selected.forEach(function(n) { selSet[n] = true; });
+        exportRows = kpi.rows.filter(function(r) { return selSet[r.name]; });
+    }
+    if (!exportRows.length) exportRows = kpi.rows;
+
+    var hasOcc = exportRows[0] && exportRows[0].occupied !== undefined;
+    var hasExp = exportRows[0] && exportRows[0].expirations !== undefined;
+    var hasDel = exportRows[0] && exportRows[0].d0_30 !== undefined;
+    var hasSR = exportRows[0] && exportRows[0].opened !== undefined && exportRows[0].closed !== undefined;
+
+    // Build header
+    var hdr = ['Code', 'Property'];
+    if (hasOcc) { hdr.push('Occupied', 'Total', 'Vacant', 'Occ %'); }
+    else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
+    else if (hasDel) { hdr.push('0-30', '31-60', '61-90', '90+', 'Total'); }
+    else if (hasSR) { hdr.push('Opened', 'Closed', 'Avg Days'); }
+    else { hdr.push('Value'); }
+
+    var params = new URLSearchParams(window.location.search);
+    var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var data = [
+        [label + ' by Property'],
+        ['As of: ' + asOfDate],
+        [],
+        hdr
+    ];
+    exportRows.forEach(function(r) {
+        var row = [r.code || '', r.name || ''];
+        if (hasOcc) { row.push(r.occupied || 0, r.total || 0, r.vacant || 0, r.value); }
+        else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
+        else if (hasDel) { row.push(r.d0_30 || 0, r.d31_60 || 0, r.d61_90 || 0, r.d90_plus || 0, r.value); }
+        else if (hasSR) { row.push(r.opened || 0, r.closed || 0, r.avg_days !== null ? r.avg_days : ''); }
+        else { row.push(r.value); }
+        data.push(row);
+    });
+
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    if (ws['A1']) ws['A1'].s = { font: { bold: true, sz: 14 } };
+    if (ws['A2']) ws['A2'].s = { font: { bold: true } };
+    ws['!cols'] = hdr.map(function(h, i) {
+        var max = h.length;
+        data.forEach(function(row) { var v = String(row[i] || ''); if (v.length > max) max = v.length; });
+        return { wch: Math.min(max + 2, 40) };
+    });
+    var wb = XLSX.utils.book_new();
+    var tabName = (label + ' - ' + asOfDate).substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, tabName);
+    var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+    var filename;
+    if (selected.length === 1) {
+        var r0 = exportRows[0];
+        filename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.xlsx';
+    } else if (selected.length > 1) {
+        filename = 'Selected_' + labelClean + '_By_Property_' + asOfDate + '.xlsx';
+    } else {
+        filename = labelClean + '_By_Property_' + asOfDate + '.xlsx';
+    }
+    XLSX.writeFile(wb, filename);
+}
+
+// ── Email Snapshot as .eml ──
+function emailSnapshot() {
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi || !kpi.rows || !kpi.rows.length) return;
+    var label = kpi.label || _snapCurrentKey;
+    var unit = kpi.unit || '';
+    var prefix = kpi.prefix || '';
+
+    var selected = _getSelectedPropertyNames();
+    var emailRows = kpi.rows;
+    if (selected.length > 0) {
+        var selSet = {};
+        selected.forEach(function(n) { selSet[n] = true; });
+        emailRows = kpi.rows.filter(function(r) { return selSet[r.name]; });
+    }
+    if (!emailRows.length) emailRows = kpi.rows;
+
+    var hasOcc = emailRows[0] && emailRows[0].occupied !== undefined;
+    var hasExp = emailRows[0] && emailRows[0].expirations !== undefined;
+    var hasDel = emailRows[0] && emailRows[0].d0_30 !== undefined;
+    var hasSR = emailRows[0] && emailRows[0].opened !== undefined && emailRows[0].closed !== undefined;
+    var _dp = hasDel ? '$' : prefix;
+
+    var params = new URLSearchParams(window.location.search);
+    var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
+    var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+    h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+    h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Property' + selLabel + '</h2>';
+    h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOfDate + '</p></div>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
+    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Property</th>';
+    if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
+    if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
+    if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
+    if (hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Opened</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Closed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Avg Days</th>';
+    if (!hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
+    h += '</tr>';
+
+    var sortedEmail = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+    for (var i = 0; i < sortedEmail.length; i++) {
+        var r = sortedEmail[i];
+        var bg = i % 2 ? '#F9FAFB' : '#fff';
+        h += '<tr style="background:' + bg + ';"><td style="padding:4px 8px;">' + (r.code||'') + '</td><td style="padding:4px 8px;">' + r.name + '</td>';
+        if (hasOcc) h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupied||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.vacant||0).toLocaleString() + '</td>';
+        if (hasExp) h += '<td style="padding:4px 8px;text-align:right;">' + (r.expirations||0) + '</td><td style="padding:4px 8px;text-align:right;">' + (r.renewed||0) + '</td>';
+        if (hasDel) h += '<td style="padding:4px 8px;text-align:right;">' + (r.d0_30 > 0 ? '$' + r.d0_30.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d31_60 > 0 ? '$' + r.d31_60.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d61_90 > 0 ? '$' + r.d61_90.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d90_plus > 0 ? '$' + r.d90_plus.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+        if (hasSR) {
+            h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + r.opened + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#22915A;">' + r.closed + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+        }
+        if (!hasSR) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
+        h += '</tr>';
+    }
+    h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>';
+
+    // Build .eml file
+    var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+    var emlFilename;
+    if (selected.length === 1) {
+        var r0 = emailRows[0];
+        emlFilename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.eml';
+    } else if (selected.length > 1) {
+        emlFilename = 'Selected_' + labelClean + '_By_Property_' + asOfDate + '.eml';
+    } else {
+        emlFilename = labelClean + '_By_Property_' + asOfDate + '.eml';
+    }
+
+    var subject = label + ' by Property' + selLabel + ' - ' + asOfDate;
+    var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+    var eml = 'Subject: ' + subject + '\r\n';
+    eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+    eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+    eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+    eml += '<html><body>' + h + '</body></html>\r\n';
+    eml += '--' + boundary + '--\r\n';
+
+    var blob = new Blob([eml], {type: 'message/rfc822'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = emlFilename;
+    a.click();
+    URL.revokeObjectURL(url);
 }
 
 // Invalidate cache when page filters change (full page reload handles this naturally,
