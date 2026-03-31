@@ -26708,6 +26708,14 @@ def _ai_chat_inner(request):
 			'how does the tracker', 'teach me', 'walk me through', 'show me how',
 			'what can i do', 'help me with the', 'learn', 'guide me',
 		])
+		_wants_script_writing = any(w in _msg_lower for w in [
+			'write a script', 'write the script', 'create a script', 'build a script',
+			'write selenium', 'create selenium', 'build selenium', 'write automation',
+			'create automation', 'build automation', 'write the automation',
+			'automate this', 'automate that', 'script for', 'script to',
+			'write a python', 'write python', 'code for', 'write code',
+			'write me a', 'generate a script', 'make a script',
+		])
 		_wants_realpage_trigger = any(w in _msg_lower for w in [
 			'run the scraper', 'run realpage', 'scrape realpage', 'pull from realpage',
 			'run occupancy scrape', 'pull occupancy from realpage', 'start the scraper',
@@ -27076,6 +27084,34 @@ def _ai_chat_inner(request):
 		if _user_profile_notes:
 			portfolio_context += _user_profile_notes + '\n'
 
+		# Automation script writing
+		if _wants_script_writing:
+			try:
+				import inspect as _inspect
+				from dashboard import realpage_scraper as _rps
+				_scraper_src = _inspect.getsource(_rps._create_driver) + '\n\n' + _inspect.getsource(_rps._login_and_navigate)
+			except Exception:
+				_scraper_src = ''
+			portfolio_context += (
+				'AUTOMATION SCRIPT WRITING CONTEXT:\n'
+				'You are writing a Python Selenium script for Theresa at Olympus Property.\n'
+				'CODING STANDARDS:\n'
+				'- Use Chrome WebDriver with headless=True by default\n'
+				'- Driver setup: --headless=new, --disable-gpu, --no-sandbox, --window-size=1920,1080\n'
+				'- Credentials always from os.environ.get() — never hardcode\n'
+				'- Use WebDriverWait(driver, 30) with EC.presence_of_element_located / EC.element_to_be_clickable\n'
+				'- time.sleep() for page loads (2-5s depending on page weight)\n'
+				'- Include proper try/finally to always quit the driver\n'
+				'- Standalone file in dashboard/ folder with main() and if __name__ == "__main__": main()\n'
+				'- Add a --visible flag (argparse) so it can be run with browser visible for debugging\n'
+				'- Output: return data as list/dict for DB import, OR save to Z:\\BI_Reports\\ for files\n'
+				+ (f'EXISTING DRIVER/LOGIN PATTERN FROM CODEBASE:\n```python\n{_scraper_src}\n```\n' if _scraper_src else '')
+				+ 'SYSTEMS AVAILABLE: RealPage (creds in .env), Conservice, Yardi, Loop & Tie, Knock, Banner/Ellucian\n'
+				'INSTRUCTIONS: Write complete, runnable Python code. Include all imports. '
+				'Match the existing codebase style exactly. After the script, list any credentials '
+				'that need to be added to .env and any questions needed before running.\n\n'
+			)
+
 		# RealPage voice trigger
 		if _wants_realpage_trigger or _wants_realpage_status:
 			try:
@@ -27262,7 +27298,7 @@ def _ai_chat_inner(request):
 			'action plan', 'root cause', 'investigate',
 			'full breakdown', 'executive summary',
 		])
-		_is_complex = _is_deep or _wants_web_search or any(w in _msg_lower for w in [
+		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or any(w in _msg_lower for w in [
 			'email', 'draft', 'report', 'write a',
 			'compare all', 'across all', 'every property', 'all properties',
 			'income statement', 'full budget',
