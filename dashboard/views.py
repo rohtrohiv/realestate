@@ -26708,6 +26708,16 @@ def _ai_chat_inner(request):
 			'how does the tracker', 'teach me', 'walk me through', 'show me how',
 			'what can i do', 'help me with the', 'learn', 'guide me',
 		])
+		_wants_web_search = any(w in _msg_lower for w in [
+			'search the web', 'search online', 'look up online', 'look it up',
+			'search for', 'google', 'find online', 'what is the latest',
+			'current news', 'news about', 'what happened', 'recent news',
+			'market news', 'industry news', 'apartment market', 'multifamily news',
+			'interest rates', 'cap rates', 'rent growth', 'rental market',
+			'what does', 'who is', 'what is', 'how does', 'explain',
+			'define', 'what are', 'research', 'find information',
+			'look up', 'check online', 'search web', 'browse',
+		])
 		_wants_remember_early = any(re.search(rp, _msg_lower) for rp in [
 			r'\b(?:please\s+)?remember\s+(?:this|that)\b',
 			r'\bsave\s+(?:this|that)\b',
@@ -27056,6 +27066,44 @@ def _ai_chat_inner(request):
 		if _user_profile_notes:
 			portfolio_context += _user_profile_notes + '\n'
 
+		# Web search via Perplexity
+		if _wants_web_search:
+			try:
+				import urllib.request as _ur2, urllib.parse as _up2
+				from django.conf import settings as _s_web
+				_pplx_key = getattr(_s_web, 'PERPLEXITY_API_KEY', '')
+				if _pplx_key:
+					_web_payload = json.dumps({
+						'model': 'sonar',
+						'messages': [{'role': 'user', 'content': user_message}],
+						'max_tokens': 600,
+					}).encode()
+					_web_req = _ur2.Request(
+						'https://api.perplexity.ai/chat/completions',
+						data=_web_payload,
+						headers={
+							'Authorization': f'Bearer {_pplx_key}',
+							'Content-Type': 'application/json',
+						}
+					)
+					_web_resp = _ur2.urlopen(_web_req, timeout=10)
+					_web_data = json.loads(_web_resp.read())
+					_web_answer = _web_data.get('choices', [{}])[0].get('message', {}).get('content', '')
+					_web_citations = _web_data.get('citations', [])
+					if _web_answer:
+						_cite_str = ''
+						if _web_citations:
+							_cite_str = '\nSources: ' + ', '.join(_web_citations[:3])
+						portfolio_context += (
+							f'WEB SEARCH RESULTS (live from the internet):\n'
+							f'{_web_answer}{_cite_str}\n\n'
+							f'INSTRUCTIONS: Use the web search results above to answer. '
+							f'Mention that you searched the web and cite sources if available. '
+							f'Combine with any internal Olympus data you have if relevant.\n\n'
+						)
+			except Exception as _web_exc:
+				print(f'[OLLY] Web search error: {_web_exc}')
+
 		# Memory confirmation — user said "remember this/that"
 		if _wants_remember_early:
 			portfolio_context += (
@@ -27156,16 +27204,16 @@ def _ai_chat_inner(request):
 			'action plan', 'root cause', 'investigate',
 			'full breakdown', 'executive summary',
 		])
-		_is_complex = _is_deep or any(w in _msg_lower for w in [
+		_is_complex = _is_deep or _wants_web_search or any(w in _msg_lower for w in [
 			'email', 'draft', 'report', 'write a',
 			'compare all', 'across all', 'every property', 'all properties',
 			'income statement', 'full budget',
 		])
 		if _is_deep:
-			_model = 'claude-sonnet-4-20250514'
+			_model = 'claude-sonnet-4-6'
 			_max_tok = 2000
 		elif _is_complex:
-			_model = 'claude-sonnet-4-20250514'
+			_model = 'claude-sonnet-4-6'
 			_max_tok = 1000
 		else:
 			_model = 'claude-haiku-4-5-20251001'
