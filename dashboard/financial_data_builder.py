@@ -148,11 +148,6 @@ def _month_label(year, month):
 
 
 import sys as _sys
-_BALANCE_SHEET_CSV = (
-    r'Z:\BI_Reports\Financial Data\1 - Comparative Balance Sheet (w  CY Depr).csv'
-    if _sys.platform == 'win32'
-    else '/media/azure-report-storage/BI_Reports/Financial Data/1 - Comparative Balance Sheet (w  CY Depr).csv'
-)
 
 # Section labels that act as group headers (no numeric values)
 _BS_SECTION_HEADERS = {
@@ -178,19 +173,19 @@ _BS_TOTAL_KEYS = {
 }
 
 
-def _parse_balance_sheet_csv(path=None):
-    """Parse the comparative balance sheet CSV into per-property dicts.
+def _load_balance_sheet_from_db():
+    """Load comparative balance sheet data from the database.
 
     Returns dict keyed by *slugified* property name → {
         'as_of': str,             # e.g. '03/12/2026'
-        'prior_label': str,       # e.g. 'February 28, 2026'
+        'prior_label': str,       # prior month label
         'units': int,
         'sqft': int,
         'sections': [             # ordered list of sections
             {
                 'name': 'Current Assets',
                 'parent': 'Assets',
-                'items': [{'label': '1001 - Cash...', 'current': int, 'prior': int, 'change': int}, ...],
+                'items': [{'label': '...', 'current': int, 'prior': int, 'change': int}, ...],
                 'total': {'label': 'Total Current Assets', 'current': ..., 'prior': ..., 'change': ...},
             }, ...
         ],
@@ -202,170 +197,126 @@ def _parse_balance_sheet_csv(path=None):
         },
     }
     """
-    path = path or _BALANCE_SHEET_CSV
-    if not os.path.isfile(path):
-        logger.warning('_parse_balance_sheet_csv: file not found: %s', path)
-        return {}
+    from dashboard.models import ComparativeBalanceSheet
 
-    with open(path, 'r', encoding='utf-8-sig') as fh:
-        raw = fh.read()
+    qs = ComparativeBalanceSheet.objects.all().order_by(
+        'property_code', 'id'
+    ).values(
+        'property_code', 'property_name', 'total_units', 'rentable_sqft',
+        'account_name', 'category', 'subcategory', 'is_summary_line',
+        'current_month_amount', 'prior_month_amount', 'net_change', 'as_of_date',
+    )
+
+    # Group rows by property
+    from itertools import groupby
+    rows_by_prop = defaultdict(list)
+    for row in qs:
+        rows_by_prop[row['property_code']].append(row)
+
+    # Section ordering for consistent output
+    _SECTION_ORDER = [
+        ('Assets', 'Current Assets'),
+        ('Assets', 'Fixed Assets'),
+        ('Assets', 'Other Assets'),
+        ('Liabilities', 'Current Liabilities'),
+        ('Liabilities', 'Long-Term Liabilities'),
+        ('Equity', 'Retained Earnings'),
+        ('Equity', 'Current Year Earnings'),
+        ('Equity', 'Equity'),
+    ]
 
     result = {}
 
-    # Split into property blocks – each starts with "Total Units:"
-    blocks = re.split(r'(?=Total Units:)', raw)
-
-    for block in blocks:
-        block = block.strip()
-        if not block:
+    for prop_code, rows in rows_by_prop.items():
+        if not rows:
             continue
 
-        lines = block.splitlines()
+        first = rows[0]
+        prop_name = first['property_name'] or f'Property {prop_code}'
+        as_of_date = first['as_of_date']
+        as_of = as_of_date.strftime('%m/%d/%Y') if as_of_date else ''
+        units = first['total_units'] or 0
+        sqft = first['rentable_sqft'] or 0
 
-        # --- Parse header --------------------------------------------------
-        prop_name = None
-        as_of = ''
-        prior_label = ''
-        units = 0
-        sqft = 0
-
-        i = 0
-        # Scan header lines until we hit the "Assets" data section
-        while i < len(lines):
-            line = lines[i].strip()
-            # Stop at the start of the actual data
-            if line == 'Assets,,,':
-                break
-            # "Total Units: 187"
-            m_units = re.match(r'Total Units:\s*(\d+)', line)
-            if m_units:
-                units = int(m_units.group(1))
-            # "Rentable Sqft: 188,696Olympus Waterford" (sqft and name glued together)
-            m_sqft = re.match(r'(?:Total )?Rentable Sq(?:ft|Ft):\s*([\d,]+)(.*)', line)
-            if m_sqft:
-                sqft = int(m_sqft.group(1).replace(',', ''))
-                trailing = m_sqft.group(2).strip()
-                if trailing and not prop_name:
-                    prop_name = trailing
-            # " Property: Olympus Waterford,,,"
-            m_prop = re.match(r'\s*Property:\s*(.+?)(?:,|$)', line)
-            if m_prop:
-                prop_name = m_prop.group(1).strip()
-            # "As Of: 03/12/2026"
-            m_as = re.match(r'As Of:\s*(.+?)(?:,|$)', line)
-            if m_as:
-                as_of = m_as.group(1).strip()
-            # Prior label from column header row
-            m_prior = re.match(r',"As Of (.+?)","As Of (.+?)"', line)
-            if m_prior:
-                prior_label = m_prior.group(2).strip()
-            i += 1
-
-        if not prop_name:
-            continue
-
-        # --- Parse line items ---------------------------------------------
-        sections = []
-        current_parent = None    # 'Assets' or 'Liabilities & Equity'
-        current_section = None   # e.g. 'Current Assets'
-        section_items = []
-        section_total = None
+        # Build sections from subcategory grouping
+        section_map = defaultdict(lambda: {'items': [], 'total': None})
         summary = {}
 
-        def _flush_section():
-            nonlocal section_items, section_total, current_section
-            if current_section and (section_items or section_total):
-                sections.append({
-                    'name': current_section,
-                    'parent': current_parent or '',
-                    'items': section_items,
-                    'total': section_total,
-                })
-            section_items = []
-            section_total = None
+        for row in rows:
+            cat = row['category'] or ''
+            subcat = row['subcategory'] or cat
+            label = row['account_name'] or ''
+            current = _to_int(row['current_month_amount'])
+            prior = _to_int(row['prior_month_amount'])
+            change = _to_int(row['net_change'])
 
-        for line in lines[i:]:
-            line = line.strip()
-            if not line or line.startswith('Comparative Balance Sheet') or line.startswith('Property:') or line.startswith(','):
-                continue
+            item = {'label': label, 'current': current, 'prior': prior, 'change': change}
 
-            parts = line.split(',')
-            label = parts[0].strip()
-            if not label:
-                continue
-
-            # Try to parse numeric values
-            vals = []
-            for v in parts[1:4]:
-                v = v.strip().replace('"', '')
-                if v == '' or v == '-':
-                    vals.append(0)
-                else:
-                    try:
-                        vals.append(int(round(float(v))))
-                    except ValueError:
-                        vals.append(0)
-            while len(vals) < 3:
-                vals.append(0)
-            current, prior, change = vals[0], vals[1], vals[2]
-
-            # Check if this is a total row
-            total_key = _BS_TOTAL_KEYS.get(label)
-            if total_key:
-                # Only record the first occurrence of each summary key (multi-entity blocks repeat totals)
-                if total_key not in summary:
+            if row['is_summary_line']:
+                total_key = _BS_TOTAL_KEYS.get(label)
+                if total_key:
                     summary[total_key] = {'current': current, 'prior': prior, 'change': change}
-                if label in ('Total Assets', 'Total Liabilities',
-                             'Total Equity', 'Total Liabilities & Equity'):
-                    _flush_section()
-                    if label == 'Total Liabilities & Equity':
-                        break  # Stop at end of first complete balance sheet
-                else:
-                    section_total = {'label': label, 'current': current, 'prior': prior, 'change': change}
-                    _flush_section()
-                continue
+                # Set as section total (unless it's a top-level total)
+                if label not in ('Total Assets', 'Total Liabilities',
+                                 'Total Equity', 'Total Liabilities & Equity'):
+                    section_map[(cat, subcat)]['total'] = item
+            else:
+                section_map[(cat, subcat)]['items'].append(item)
 
-            # Check if section header
-            if label in _BS_SECTION_HEADERS:
-                _flush_section()
-                # Top-level parent
-                if label in ('Assets', 'Liabilities & Equity', 'Liabilities', 'Equity'):
-                    current_parent = label
-                current_section = label
-                continue
+        # Build ordered sections list
+        sections = []
+        for cat, subcat in _SECTION_ORDER:
+            key = (cat, subcat)
+            if key in section_map:
+                data = section_map[key]
+                if data['items'] or data['total']:
+                    total = data['total']
+                    if not total and data['items']:
+                        total = {
+                            'label': f'Total {subcat}',
+                            'current': sum(it['current'] for it in data['items']),
+                            'prior': sum(it['prior'] for it in data['items']),
+                            'change': sum(it['change'] for it in data['items']),
+                        }
+                    sections.append({
+                        'name': subcat,
+                        'parent': cat,
+                        'items': data['items'],
+                        'total': total,
+                    })
 
-            # Check for special equity rows (not section headers, but single-line items)
-            if label.startswith('Equity - ') or label.startswith('Current Year Earnings - '):
-                section_items.append({'label': label, 'current': current, 'prior': prior, 'change': change})
-                continue
-
-            # Regular line item (has account code prefix like "1001 - ...")
-            section_items.append({'label': label, 'current': current, 'prior': prior, 'change': change})
-
-        _flush_section()
-
-        # Synthesize missing subtotals by summing items
-        for sec in sections:
-            if not sec.get('total') and sec['items']:
-                sec['total'] = {
-                    'label': f"Total {sec['name']}",
-                    'current': sum(it['current'] for it in sec['items']),
-                    'prior': sum(it['prior'] for it in sec['items']),
-                    'change': sum(it['change'] for it in sec['items']),
-                }
+        # Include any sections not in the predefined order
+        seen = {(cat, subcat) for cat, subcat in _SECTION_ORDER}
+        for key, data in section_map.items():
+            if key not in seen and (data['items'] or data['total']):
+                cat, subcat = key
+                total = data['total']
+                if not total and data['items']:
+                    total = {
+                        'label': f'Total {subcat}',
+                        'current': sum(it['current'] for it in data['items']),
+                        'prior': sum(it['prior'] for it in data['items']),
+                        'change': sum(it['change'] for it in data['items']),
+                    }
+                sections.append({
+                    'name': subcat,
+                    'parent': cat,
+                    'items': data['items'],
+                    'total': total,
+                })
 
         slug = _slugify(prop_name)
         result[slug] = {
             'property_name': prop_name,
             'as_of': as_of,
-            'prior_label': prior_label,
+            'prior_label': '',
             'units': units,
             'sqft': sqft,
             'sections': sections,
             'summary': summary,
         }
 
-    logger.info('_parse_balance_sheet_csv: parsed %d properties', len(result))
+    logger.info('_load_balance_sheet_from_db: loaded %d properties', len(result))
     return result
 
 
@@ -600,11 +551,11 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
         ).order_by('property_code', 'year', 'period_type')
     )
 
-    # ── 6b. Load balance sheet data from CSV ──────────────────────────────
+    # ── 6b. Load balance sheet data from database ──────────────────────────
     try:
-        bs_by_slug = _parse_balance_sheet_csv()
+        bs_by_slug = _load_balance_sheet_from_db()
     except Exception:
-        logger.warning('build_financial_data: failed to parse balance sheet CSV', exc_info=True)
+        logger.warning('build_financial_data: failed to load balance sheet from DB', exc_info=True)
         bs_by_slug = {}
 
     # ── 7. Index data by property ─────────────────────────────────────────

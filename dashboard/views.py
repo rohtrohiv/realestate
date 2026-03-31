@@ -25496,11 +25496,9 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 		last_import_str = last_import.strftime('%B %d, %Y %I:%M %p') if last_import else 'unknown'
 
 		incident_context = (
-			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
-			f"You are on the CRITICAL INCIDENT REPORTING page. You ONLY have access to critical incident data.\n"
-			f"Do NOT answer questions about portfolio occupancy, revenue, financial data, demographics, or other topics.\n"
-			f"If asked about non-incident topics, politely redirect: 'I can only help with critical incident data on this page. "
-			f"Please navigate to the main dashboard for portfolio questions.'\n\n"
+			f"You are Olly, the AI assistant for Olympus Property Management.\n"
+			f"You are currently on the CRITICAL INCIDENT REPORTING page. Your focus here is incident data.\n"
+			f"If asked about other topics, let the user know: 'I'm focused on incidents on this page — head to the overview or dashboard and I can help with that!'\n\n"
 
 			f"INCIDENT SUMMARY (as of {today.strftime('%B %d, %Y')}):\n"
 			f"- Total incidents: {total_all} | Pending: {pending_count} | Completed: {completed_count}\n"
@@ -25534,9 +25532,10 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 		import traceback as _tb
 		print("ai_chat incidents context error:", _tb.format_exc())
 		incident_context = (
-			"You are Olympus AI on the Critical Incident Reporting page. "
+			"You are Olly, the AI assistant for Olympus Property Management. "
+			"You're on the Critical Incident Reporting page. "
 			f"Incident data failed to load (error: {_ctx_exc}). "
-			"Inform the user that incident data could not be retrieved."
+			"Let the user know the incident data couldn't be retrieved right now."
 		)
 
 	try:
@@ -26708,6 +26707,14 @@ def _ai_chat_inner(request):
 			'how does the tracker', 'teach me', 'walk me through', 'show me how',
 			'what can i do', 'help me with the', 'learn', 'guide me',
 		])
+		_wants_zdrive = any(w in _msg_lower for w in [
+			'z drive', 'z:', 'z:\\', 'z:/', 'z-drive', 'z folder',
+			'bi_reports', 'bi reports', 'monday reports', 'bi_employees',
+			'report file', 'report folder', 'file on z', 'folder on z',
+			'what files', 'what folders', 'list files', 'list folders',
+			'look in z', 'check z', 'open the file', 'read the file',
+			'what\'s on z', 'what is on z', 'z network', 'network drive',
+		])
 		_wants_script_writing = any(w in _msg_lower for w in [
 			'write a script', 'write the script', 'create a script', 'build a script',
 			'write selenium', 'create selenium', 'build selenium', 'write automation',
@@ -26939,6 +26946,121 @@ def _ai_chat_inner(request):
 				portfolio_context += _sp_context
 			except Exception:
 				pass
+
+		# Z: drive file access
+		if _wants_zdrive:
+			try:
+				import os as _zos
+				import re as _zre
+
+				# Base paths Olly can browse on the Z: drive
+				_Z_BASE = 'Z:\\' if _zos.name == 'nt' else '/media/azure-report-storage/'
+				_Z_ALLOWED_ROOTS = [
+					_Z_BASE,
+					_zos.path.join(_Z_BASE, 'BI_Reports'),
+					_zos.path.join(_Z_BASE, 'Monday Reports'),
+					_zos.path.join(_Z_BASE, 'BI_Employees'),
+					_zos.path.join(_Z_BASE, 'app'),
+				]
+
+				_z_context = (
+					'Z: DRIVE ACCESS — You have FULL access to the Z: network drive (shared file server).\n'
+					'IMPORTANT: Never tell the user you cannot access the Z: drive — you have confirmed access.\n'
+					'You can list folders, list files, and read CSV, TXT, MD, Excel (.xlsx/.xls), and PDF files from the Z: drive.\n\n'
+				)
+
+				# Detect if user wants to read a specific file
+				_z_file_match = _zre.search(r'[Zz]:[/\\]([^\'"]+\.\w{2,5})', user_message)
+				if _z_file_match:
+					_z_path = _zos.path.join(_Z_BASE, _z_file_match.group(1).replace('/', _zos.sep).replace('\\', _zos.sep))
+					if _zos.path.isfile(_z_path):
+						_z_ext = _zos.path.splitext(_z_path)[1].lower()
+						if _z_ext in ('.csv', '.txt', '.md', '.json', '.log'):
+							try:
+								with open(_z_path, 'r', encoding='utf-8-sig', errors='replace') as _zf:
+									_z_content = _zf.read(8000)
+								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
+							except Exception as _zfe:
+								_z_context += f'Could not read {_z_path}: {_zfe}\n\n'
+						elif _z_ext in ('.xlsx', '.xls'):
+							try:
+								import openpyxl as _zxl
+								_zwb = _zxl.load_workbook(_z_path, read_only=True, data_only=True)
+								_z_content = f'EXCEL FILE: {_z_path}\nSheets: {_zwb.sheetnames}\n\n'
+								for _zsheet_name in _zwb.sheetnames[:5]:
+									_zws = _zwb[_zsheet_name]
+									_z_content += f'--- Sheet: {_zsheet_name} ---\n'
+									_z_row_count = 0
+									for _zrow in _zws.iter_rows(max_row=150, values_only=True):
+										_z_cells = [str(c) if c is not None else '' for c in _zrow]
+										_z_content += ','.join(_z_cells) + '\n'
+										_z_row_count += 1
+									_z_content += f'({_z_row_count} rows shown)\n\n'
+								_zwb.close()
+								if len(_z_content) > 12000:
+									_z_content = _z_content[:12000] + '\n... (truncated)\n'
+								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
+							except Exception as _zxe:
+								_z_context += f'Could not read Excel file {_z_path}: {_zxe}\n\n'
+						elif _z_ext == '.pdf':
+							try:
+								from pypdf import PdfReader as _ZPdfReader
+								_zpdf = _ZPdfReader(_z_path)
+								_z_content = f'PDF FILE: {_z_path} ({len(_zpdf.pages)} pages)\n\n'
+								for _zpi, _zpage in enumerate(_zpdf.pages[:20]):
+									_ztext = _zpage.extract_text() or ''
+									if _ztext.strip():
+										_z_content += f'--- Page {_zpi + 1} ---\n{_ztext}\n\n'
+								if len(_z_content) > 12000:
+									_z_content = _z_content[:12000] + '\n... (truncated)\n'
+								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
+							except Exception as _zpe:
+								_z_context += f'Could not read PDF file {_z_path}: {_zpe}\n\n'
+						else:
+							_z_size = _zos.path.getsize(_z_path)
+							_z_context += f'FILE FOUND: {_z_path} ({_z_size:,} bytes, type: {_z_ext}). I can confirm it exists. If you need the contents, try uploading it to me directly.\n\n'
+					else:
+						_z_context += f'FILE NOT FOUND: {_z_path}\n\n'
+
+				# Detect if user wants to browse a folder
+				_z_dir_match = _zre.search(r'[Zz]:[/\\]([^\'"]*?)(?:\s|$|\.|\?)', user_message)
+				_z_browse_path = None
+				if _z_dir_match and not _z_file_match:
+					_z_browse_path = _zos.path.join(_Z_BASE, _z_dir_match.group(1).rstrip().replace('/', _zos.sep).replace('\\', _zos.sep))
+				elif not _z_file_match:
+					_z_browse_path = _Z_BASE  # Default to root
+
+				if _z_browse_path and _zos.path.isdir(_z_browse_path):
+					try:
+						_z_items = sorted(_zos.listdir(_z_browse_path))
+						_z_dirs = []
+						_z_files = []
+						for _zi in _z_items[:50]:
+							_zi_path = _zos.path.join(_z_browse_path, _zi)
+							if _zos.path.isdir(_zi_path):
+								_z_dirs.append(_zi)
+							else:
+								try:
+									_z_size = _zos.path.getsize(_zi_path)
+									_z_files.append(f'{_zi} ({_z_size:,} bytes)')
+								except Exception:
+									_z_files.append(_zi)
+						_z_context += f'DIRECTORY LISTING: {_z_browse_path}\n'
+						if _z_dirs:
+							_z_context += 'Folders:\n' + '\n'.join(f'  📁 {d}' for d in _z_dirs) + '\n'
+						if _z_files:
+							_z_context += 'Files:\n' + '\n'.join(f'  📄 {f}' for f in _z_files) + '\n'
+						if not _z_dirs and not _z_files:
+							_z_context += '(empty directory)\n'
+						_z_context += '\n'
+					except PermissionError:
+						_z_context += f'Permission denied accessing {_z_browse_path}\n\n'
+				elif _z_browse_path and not _zos.path.isdir(_z_browse_path) and not _z_file_match:
+					_z_context += f'DIRECTORY NOT FOUND: {_z_browse_path}\n\n'
+
+				portfolio_context += _z_context
+			except Exception as _z_exc:
+				print(f'[OLLY] Z: drive access error: {_z_exc}')
 
 		# HappyFox KB search
 		if _wants_kb:
@@ -27509,7 +27631,7 @@ def _ai_chat_inner(request):
 		import traceback as _tb
 		print("ai_chat portfolio context error:", _tb.format_exc())
 		portfolio_context = (
-			"You are Olympus AI, an intelligent assistant for Olympus Property Management. "
+			"You are Olly, the AI assistant for Olympus Property Management. "
 			f"Live portfolio data failed to load (error: {_ctx_exc}). "
 			"Do NOT say the system is unavailable or make up data. "
 			"State that the data could not be retrieved and describe the error to the user."
@@ -28222,7 +28344,7 @@ def ai_file_chat(request):
 			image_b64 = base64.b64encode(image_bytes).decode('utf-8')
 
 			system_prompt = (
-				"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+				"You are Olly, the AI assistant for Olympus Property Management. "
 				"The user has shared an image. Analyze it thoroughly and answer their question.\n\n"
 				"INSTRUCTIONS:\n"
 				"- Describe what you see in detail.\n"
@@ -28262,7 +28384,7 @@ def ai_file_chat(request):
 
 	# ── Build system prompt (for text-based files) ──
 	system_prompt = (
-		"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+		"You are Olly, the AI assistant for Olympus Property Management. "
 		"The user has uploaded a file for analysis. Your job is to carefully read the file contents and answer the user's question or provide a thorough analysis.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Analyze the file data accurately. Do not invent or assume values not present.\n"
@@ -28448,7 +28570,7 @@ def _ai_agent_incidents(request, user_message, filters_dict, api_key):
 			return {'error': str(_te)}
 
 	system_prompt = (
-		"You are Olympus AI Agent on the Critical Incident Reporting page. "
+		"You are Olly, the AI assistant for Olympus Property Management, on the Critical Incident Reporting page. "
 		"You have tools to query the critical incident database. Use them to answer questions.\n\n"
 		"IMPORTANT: You can ONLY answer questions about critical incidents. "
 		"Do NOT answer questions about portfolio financials, occupancy, revenue, demographics, or other topics. "
@@ -29272,7 +29394,7 @@ def ai_agent(request):
 
 	# ── System prompt ─────────────────────────────────────────────────────────
 	system_prompt = (
-		"You are Olympus AI Agent, an autonomous assistant for Olympus Property Management. "
+		"You are Olly, the AI assistant for Olympus Property Management. "
 		"You have access to live portfolio database tools. Use them to answer the user's question accurately.\n\n"
 		"TOOLS AVAILABLE:\n"
 		"- get_portfolio_summary: overall portfolio KPIs\n"
