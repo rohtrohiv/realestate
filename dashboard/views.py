@@ -26726,9 +26726,14 @@ def _ai_chat_inner(request):
 				_wants_record_site = _s
 				break
 		_wants_run_script = any(w in _msg_lower for w in [
-			'run the script', 'test the script', 'run it', 'test it',
-			'run the automation', 'test the automation', 'try it', 'execute it',
-			'does it work', 'run and verify',
+			'verify it', 'verify the script', 'check it', 'walk through it',
+			'test each step', 'go through it', 'verify each step',
+			'make sure it works', 'confirm it works', 'check each step',
+			'is it ready', 'can you verify', 'run through it yourself',
+		])
+		_wants_verify_status = any(w in _msg_lower for w in [
+			'verification status', 'how is the verification', 'is verification done',
+			'verify status', "how's it going", 'any issues', 'what step',
 		])
 		_wants_save_script = any(w in _msg_lower for w in [
 			'save the script', 'save it', "it's working", 'it works', 'working correctly',
@@ -27118,21 +27123,74 @@ def _ai_chat_inner(request):
 				f'Or via management command. Offer to generate the command for them.\n\n'
 			)
 
-		# Run and verify script
+		# Verify script — Olly walks through each step herself
 		if _wants_run_script:
 			from django.core.cache import cache as _sc
 			_last_script = _sc.get(f'olly_last_script_{request.user.id}')
+			_verify_sid = _sc.get(f'olly_verify_session_{request.user.id}')
 			if _last_script:
-				portfolio_context += (
-					f'SCRIPT TO RUN:\n```python\n{_last_script[:3000]}\n```\n'
-					f'INSTRUCTIONS: Tell the user you\'ll run this script in test mode (headless=False so they can watch). '
-					f'Give them the command to run it: python dashboard/<script_name>.py --visible\n'
-					f'Ask if it completed successfully. If yes, offer to save it to the project tracker.\n\n'
-				)
+				# Check if already running
+				if _verify_sid:
+					from dashboard.selenium_recorder import verify_sessions as _vs
+					_vs_state = _vs.get(_verify_sid, {})
+					_vs_status = _vs_state.get('status', 'unknown')
+					if _vs_status == 'running':
+						portfolio_context += (
+							f'VERIFICATION IN PROGRESS: {_vs_state.get("passed",0)}/{_vs_state.get("total",0)} steps passed so far.\n'
+							f'Recent log: {chr(10).join(_vs_state.get("log",[])[-5:])}\n'
+							f'INSTRUCTIONS: Tell the user verification is still running, give the step count.\n\n'
+						)
+					elif _vs_status == 'verified':
+						portfolio_context += (
+							f'VERIFICATION COMPLETE: {_vs_state.get("verdict","")}\n'
+							f'INSTRUCTIONS: Tell the user all steps passed — the automation is ready to save. Ask if they want to save it to the project tracker.\n\n'
+						)
+					elif _vs_status in ('failed', 'needs_review'):
+						_failed = [r for r in _vs_state.get('results',[]) if r['status'] == 'fail']
+						portfolio_context += (
+							f'VERIFICATION NEEDS REVIEW: {_vs_state.get("verdict","")}\n'
+							f'Failed steps: {json.dumps(_failed[:3])}\n'
+							f'INSTRUCTIONS: Tell the user which steps failed and what the error was. Ask if they want to fix them together.\n\n'
+						)
+				else:
+					# Start a new verification
+					import uuid as _uv2
+					_new_sid = str(_uv2.uuid4())
+					_sc.set(f'olly_verify_session_{request.user.id}', _new_sid, timeout=3600)
+					from dashboard.selenium_recorder import start_verify
+					_site_key = _sc.get(f'olly_last_script_site_{request.user.id}', 'generic')
+					start_verify(_new_sid, _last_script, _site_key)
+					portfolio_context += (
+						f'ACTION STARTED: Verification running in background. '
+						f'Olly is walking through each step headless.\n'
+						f'INSTRUCTIONS: Tell the user you\'ve started verifying the script step by step. '
+						f'You\'ll log into the site, run each recorded action, self-heal any failures, '
+						f'and only give the green light when every step completes successfully. '
+						f'They can ask "verification status" to check progress.\n\n'
+					)
 			else:
 				portfolio_context += (
-					'NO SCRIPT CACHED: Ask the user to paste the script or confirm which automation they want to test.\n\n'
+					'NO SCRIPT CACHED: The user needs to record a script first or paste one. Ask them to start a recording session.\n\n'
 				)
+
+		# Verification status check
+		if _wants_verify_status:
+			from django.core.cache import cache as _sc3
+			_verify_sid2 = _sc3.get(f'olly_verify_session_{request.user.id}')
+			if _verify_sid2:
+				from dashboard.selenium_recorder import verify_sessions as _vs2
+				_vs2_state = _vs2.get(_verify_sid2, {})
+				_log_lines = _vs2_state.get('log', [])[-8:]
+				portfolio_context += (
+					f'VERIFICATION STATUS: {_vs2_state.get("status","unknown")}\n'
+					f'Steps: {_vs2_state.get("passed",0)}/{_vs2_state.get("total",0)} passed\n'
+					f'Verdict: {_vs2_state.get("verdict","")}\n'
+					f'Log:\n' + '\n'.join(_log_lines) + '\n\n'
+					f'INSTRUCTIONS: Read the status above and tell the user clearly: how many steps passed, '
+					f'what failed if anything, and whether the script is ready to save.\n\n'
+				)
+			else:
+				portfolio_context += 'NO ACTIVE VERIFICATION SESSION.\n\n'
 
 		# Save script to project tracker
 		if _wants_save_script:
@@ -39100,3 +39158,57 @@ def meeting_stop(request):
 	except Exception:
 		pass
 	return JsonResponse({'status': 'stopped'})
+
+
+# ---------------------------------------------------------------------------
+# Automation Verifier — Olly runs the script herself step by step
+# ---------------------------------------------------------------------------
+
+@csrf_exempt
+def automation_verify(request):
+	"""Start a headless verification run of a recorded script."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+	script_text = body.get('script', '')
+	site_key = body.get('site_key', 'generic')
+	if not script_text:
+		return JsonResponse({'error': 'No script provided'}, status=400)
+
+	import uuid as _uv
+	session_id = str(_uv.uuid4())
+
+	# Cache script for voice flow
+	from django.core.cache import cache as _vc
+	_vc.set(f'olly_last_script_{request.user.id}', script_text, timeout=3600)
+	_vc.set(f'olly_verify_session_{request.user.id}', session_id, timeout=3600)
+
+	from dashboard.selenium_recorder import start_verify
+	start_verify(session_id, script_text, site_key)
+
+	return JsonResponse({'session_id': session_id, 'status': 'started'})
+
+
+@csrf_exempt
+def automation_verify_status(request):
+	"""Poll verification progress."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	from django.core.cache import cache as _vc2
+	session_id = (request.GET.get('session_id')
+		or _vc2.get(f'olly_verify_session_{request.user.id}'))
+	if not session_id:
+		return JsonResponse({'status': 'no_session'})
+	from dashboard.selenium_recorder import verify_sessions
+	state = verify_sessions.get(session_id, {'status': 'unknown'})
+	return JsonResponse({
+		'status': state.get('status'),
+		'passed': state.get('passed', 0),
+		'total': state.get('total', 0),
+		'verdict': state.get('verdict', ''),
+		'log': state.get('log', [])[-10:],  # last 10 log lines
+		'needs_save': state.get('status') == 'verified',
+	})

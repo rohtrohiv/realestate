@@ -166,4 +166,7 @@ urlpatterns = [
     path('api/meeting/start/', views.meeting_start, name='meeting_start'),
     path('api/meeting/chunk/', views.meeting_chunk, name='meeting_chunk'),
     path('api/meeting/stop/', views.meeting_stop, name='meeting_stop'),
+    # Automation verifier
+    path('api/automation/verify/', views.automation_verify, name='automation_verify'),
+    path('api/automation/verify/status/', views.automation_verify_status, name='automation_verify_status'),
 ]

@@ -418,6 +418,260 @@ _SITE_CONFIGS = {
 }
 
 
+# ── Verification runner ───────────────────────────────────────────────────────
+
+# Global store: verify_sessions[session_id] = {status, steps, results, log, script}
+verify_sessions = {}
+
+
+class OllyVerifier:
+    """
+    Runs a recorded script step-by-step, verifies each step worked,
+    self-heals failures where possible, and reports back.
+
+    Olly does NOT hand the script to the user until every step passes.
+    """
+
+    BY_MAP = {
+        'ID': By.ID,
+        'NAME': By.NAME,
+        'CSS_SELECTOR': By.CSS_SELECTOR,
+        'XPATH': By.XPATH,
+    }
+
+    def __init__(self, session_id, script_text, site_key='generic'):
+        self.session_id = session_id
+        self.script_text = script_text
+        self.site_key = site_key
+        self.driver = None
+        self.wait = None
+        self.steps = []       # parsed (description, action_fn) pairs
+        self.results = []     # {step_num, description, status, error, fix_applied}
+        self.log = []         # human-readable progress log
+        self._store = verify_sessions.setdefault(session_id, {
+            'status': 'pending',
+            'log': self.log,
+            'results': self.results,
+            'passed': 0,
+            'total': 0,
+            'verdict': '',
+        })
+
+    def _log(self, msg):
+        self.log.append(msg)
+        self._store['log'] = self.log
+        print(f'[OllyVerify] {msg}')
+
+    def _create_driver(self):
+        opts = Options()
+        opts.add_argument('--headless=new')
+        opts.add_argument('--disable-gpu')
+        opts.add_argument('--no-sandbox')
+        opts.add_argument('--window-size=1400,900')
+        return webdriver.Chrome(options=opts)
+
+    def _parse_steps(self):
+        """
+        Parse the generated script lines into executable step functions.
+        Each step = one meaningful action: click, input, select, navigate, wait.
+        """
+        steps = []
+        lines = self.script_text.splitlines()
+        in_body = False
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if 'Recorded steps' in line or 'End of recorded' in line:
+                in_body = not in_body
+                continue
+            if not in_body:
+                continue
+            # Skip imports and pass
+            if line.startswith('import ') or line.startswith('from ') or line == 'pass':
+                continue
+            steps.append(line)
+        self.steps = steps
+        self._store['total'] = len(steps)
+        return steps
+
+    def _try_execute(self, line):
+        """Execute one script line against the live driver. Returns (ok, error)."""
+        try:
+            exec(line, {  # noqa
+                'driver': self.driver,
+                'wait': self.wait,
+                'By': By,
+                'EC': EC,
+                'WebDriverWait': WebDriverWait,
+                'time': time,
+                'Select': __import__('selenium.webdriver.support.ui', fromlist=['Select']).Select,
+            })
+            return True, None
+        except Exception as e:
+            return False, str(e)
+
+    def _self_heal(self, line, error):
+        """
+        Attempt to fix a failed step automatically.
+        Returns (fixed_line, fix_description) or (None, None) if can't heal.
+        """
+        # Strategy 1: extend wait time
+        if 'timeout' in error.lower() or 'TimeoutException' in error:
+            healed = line.replace('WebDriverWait(driver, 30)', 'WebDriverWait(driver, 60)')
+            if healed != line:
+                return healed, 'Extended wait from 30s to 60s'
+
+        # Strategy 2: fall back from element_to_be_clickable to presence_of_element_located
+        if 'element_to_be_clickable' in line and ('not interactable' in error.lower() or 'ElementNotInteractableException' in error):
+            healed = line.replace('EC.element_to_be_clickable', 'EC.presence_of_element_located')
+            healed = healed.replace('.click()', '')
+            # Add JS click instead
+            sel_match = __import__('re').search(r'\(By\.(\w+),\s*(["\'].*?["\'])\)', line)
+            if sel_match:
+                by_name = sel_match.group(1)
+                by_val = sel_match.group(2)
+                js_click = f'driver.execute_script("arguments[0].click()", driver.find_element(By.{by_name}, {by_val}))'
+                return js_click, 'Switched to JavaScript click (element not directly interactable)'
+
+        # Strategy 3: add sleep before retry
+        if 'StaleElementReferenceException' in error:
+            healed = f'time.sleep(2)\n    {line}'
+            return healed, 'Added 2s wait before retry (stale element)'
+
+        return None, None
+
+    def run(self, login_fn=None, login_url=None):
+        """Run full verification. Updates verify_sessions[session_id] throughout."""
+        self._store['status'] = 'running'
+        self._log('Starting verification...')
+
+        try:
+            self.driver = self._create_driver()
+            self.wait = WebDriverWait(self.driver, 30)
+
+            # Login first
+            if login_url:
+                self.driver.get(login_url)
+                time.sleep(2)
+            if login_fn:
+                self._log('Logging in...')
+                try:
+                    login_fn(self.driver, self.wait)
+                    self._log('Login successful.')
+                except Exception as e:
+                    self._log(f'Login failed: {e}')
+                    self._store['status'] = 'failed'
+                    self._store['verdict'] = f'Could not log in: {e}'
+                    return
+
+            steps = self._parse_steps()
+            self._log(f'Found {len(steps)} steps to verify.')
+
+            passed = 0
+            for i, line in enumerate(steps, 1):
+                desc = line[:80].replace('\n', ' ')
+                self._log(f'Step {i}/{len(steps)}: {desc}')
+
+                ok, error = self._try_execute(line)
+
+                if ok:
+                    passed += 1
+                    self.results.append({
+                        'step': i, 'line': line,
+                        'status': 'pass', 'error': None, 'fix': None,
+                    })
+                    self._log(f'  ✓ Step {i} passed')
+                else:
+                    self._log(f'  ✗ Step {i} failed: {error}')
+                    self._log(f'  → Attempting self-heal...')
+
+                    fixed_line, fix_desc = self._self_heal(line, error)
+                    if fixed_line:
+                        ok2, error2 = self._try_execute(fixed_line)
+                        if ok2:
+                            passed += 1
+                            self.results.append({
+                                'step': i, 'line': fixed_line,
+                                'status': 'fixed', 'error': error, 'fix': fix_desc,
+                            })
+                            self._log(f'  ✓ Step {i} fixed: {fix_desc}')
+                            # Update the script with the fixed line
+                            self.script_text = self.script_text.replace(line, fixed_line, 1)
+                        else:
+                            self.results.append({
+                                'step': i, 'line': line,
+                                'status': 'fail', 'error': error2, 'fix': f'Tried: {fix_desc} — still failed',
+                            })
+                            self._log(f'  ✗ Could not auto-fix step {i}: {error2}')
+                            self._log(f'  ⚠ Need your help on this step.')
+                    else:
+                        self.results.append({
+                            'step': i, 'line': line,
+                            'status': 'fail', 'error': error, 'fix': None,
+                        })
+                        self._log(f'  ✗ No auto-fix available. Flagged for review.')
+
+                self._store['passed'] = passed
+                self._store['results'] = self.results
+
+            # Final verdict
+            failed_steps = [r for r in self.results if r['status'] == 'fail']
+            fixed_steps = [r for r in self.results if r['status'] == 'fixed']
+
+            if not failed_steps:
+                self._store['status'] = 'verified'
+                verdict = (
+                    f'All {len(steps)} steps completed successfully. '
+                    + (f'{len(fixed_steps)} step(s) were auto-fixed. ' if fixed_steps else '')
+                    + 'The automation is ready to save.'
+                )
+                self._log(f'VERIFIED: {verdict}')
+            else:
+                self._store['status'] = 'needs_review'
+                verdict = (
+                    f'{passed}/{len(steps)} steps passed. '
+                    f'{len(failed_steps)} step(s) need attention: '
+                    + ', '.join(f'Step {r["step"]} ({r["error"][:60]})' for r in failed_steps[:3])
+                )
+                self._log(f'NEEDS REVIEW: {verdict}')
+
+            self._store['verdict'] = verdict
+            self._store['final_script'] = self.script_text
+
+        except Exception as e:
+            self._store['status'] = 'error'
+            self._store['verdict'] = f'Verifier crashed: {e}'
+            self._log(f'ERROR: {e}')
+        finally:
+            try:
+                if self.driver:
+                    self.driver.quit()
+            except Exception:
+                pass
+            try:
+                from django.db import connection as _vc
+                _vc.close()
+            except Exception:
+                pass
+
+
+def start_verify(session_id, script_text, site_key='generic'):
+    """Start a background verification run. Returns immediately."""
+    import threading as _vt
+    config = _SITE_CONFIGS.get(site_key, {})
+    verifier = OllyVerifier(session_id, script_text, site_key)
+
+    def _run():
+        verifier.run(
+            login_fn=config.get('login_fn'),
+            login_url=config.get('url'),
+        )
+
+    _vt.Thread(target=_run, daemon=True).start()
+    return verify_sessions[session_id]
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def start_recording(site_key='generic', output_file=None):
