@@ -169,4 +169,7 @@ urlpatterns = [
     # Automation verifier
     path('api/automation/verify/', views.automation_verify, name='automation_verify'),
     path('api/automation/verify/status/', views.automation_verify_status, name='automation_verify_status'),
+    # Project lifecycle
+    path('api/project/create/', views.project_create_api, name='project_create_api'),
+    path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
 ]

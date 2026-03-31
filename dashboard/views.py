@@ -26740,6 +26740,13 @@ def _ai_chat_inner(request):
 			'save to tracker', 'add to tracker', 'save to project', 'mark it done',
 			'save and move on',
 		])
+		# Full project lifecycle — detect intent to start a new project
+		_wants_new_project = any(w in _msg_lower for w in [
+			"let's work on", "i need to automate", "i want to automate", "let's automate",
+			"start a new project", "new automation", "new project",
+			"i need a script", "can you help me automate", "let's build",
+			"i want to build", "we need to automate", "start the project",
+		])
 		_wants_realpage_trigger = any(w in _msg_lower for w in [
 			'run the scraper', 'run realpage', 'scrape realpage', 'pull from realpage',
 			'run occupancy scrape', 'pull occupancy from realpage', 'start the scraper',
@@ -27107,6 +27114,60 @@ def _ai_chat_inner(request):
 			portfolio_context += _olly_knowledge
 		if _user_profile_notes:
 			portfolio_context += _user_profile_notes + '\n'
+
+		# ── Full project lifecycle management ────────────────────────────────
+		if _wants_new_project or _wants_record_start or _wants_run_script or _wants_save_script:
+			try:
+				from django.core.cache import cache as _plc
+				from dashboard.graph_api import (
+					create_project_full, advance_project_phase,
+					get_project_by_name, update_project,
+				)
+				_active_proj_id   = _plc.get(f'olly_active_project_id_{request.user.id}')
+				_active_proj_name = _plc.get(f'olly_active_project_name_{request.user.id}', '')
+				_active_phase     = _plc.get(f'olly_active_phase_{request.user.id}', '')
+
+				if _wants_new_project and not _active_proj_id:
+					# Extract project name from the message using a simple heuristic
+					# Claude will fill in the real name — we just signal intent
+					portfolio_context += (
+						'LIFECYCLE ACTION NEEDED — NEW PROJECT:\n'
+						'The user wants to start a new automation project.\n'
+						'INSTRUCTIONS:\n'
+						'1. Ask them: what system (RealPage/Conservice/Yardi/etc.), what is the goal, '
+						'and what priority (Critical/High/Medium/Low).\n'
+						'2. Once you have the name, tell them you are creating it in the Project Tracker '
+						'and moving it through: Initiating → Planning → Recording → Testing → Completed.\n'
+						'3. Confirm: "I\'ve created [name] in the tracker. Let\'s start planning — '
+						'walk me through the manual steps you do today and I\'ll map them out."\n\n'
+					)
+
+				elif _active_proj_id:
+					# Determine what phase transition is happening
+					_new_phase = None
+					if _wants_record_start and _active_phase in ('', 'initiating', 'planning'):
+						_new_phase = 'recording'
+					elif _wants_run_script and _active_phase in ('recording', 'executing'):
+						_new_phase = 'testing'
+					elif _wants_save_script and _active_phase in ('testing', 'verified'):
+						_new_phase = 'completed'
+
+					if _new_phase:
+						advance_project_phase(_active_proj_id, _new_phase)
+						_plc.set(f'olly_active_phase_{request.user.id}', _new_phase, timeout=86400)
+						portfolio_context += (
+							f'LIFECYCLE UPDATE: Moved "{_active_proj_name}" to phase: {_new_phase.upper()}\n'
+							f'Project tracker updated automatically.\n\n'
+						)
+
+					portfolio_context += (
+						f'ACTIVE PROJECT: "{_active_proj_name}" | Phase: {(_active_phase or "initiating").upper()}\n'
+						f'Lifecycle: Initiating → Planning → Recording → Testing → Completed\n'
+						f'INSTRUCTIONS: Keep guiding the user through the current phase. '
+						f'When they complete a phase, advance automatically — don\'t ask permission.\n\n'
+					)
+			except Exception as _lc_exc:
+				print(f'[OLLY] Lifecycle error: {_lc_exc}')
 
 		# Recording session trigger
 		if _wants_record_start:
@@ -39211,4 +39272,81 @@ def automation_verify_status(request):
 		'verdict': state.get('verdict', ''),
 		'log': state.get('log', [])[-10:],  # last 10 log lines
 		'needs_save': state.get('status') == 'verified',
+	})
+
+
+# ---------------------------------------------------------------------------
+# Project Lifecycle API — create and advance automation projects
+# ---------------------------------------------------------------------------
+
+@csrf_exempt
+def project_create_api(request):
+	"""Create a new project in the tracker and set it as the active project."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+
+	name     = body.get('name', '').strip()
+	system   = body.get('system', '').strip()
+	desc     = body.get('description', '').strip()
+	priority = body.get('priority', 'Medium')
+	phase    = body.get('phase', 'initiating')
+
+	if not name:
+		return JsonResponse({'error': 'name required'}, status=400)
+
+	from dashboard.graph_api import create_project_full
+	result = create_project_full(name=name, description=desc, system=system,
+	                              priority=priority, phase=phase)
+	if not result:
+		return JsonResponse({'error': 'Failed to create project'}, status=500)
+
+	item_id = result.get('id') or (result.get('fields') or {}).get('id', '')
+
+	# Cache as the active project for this user
+	from django.core.cache import cache as _pc
+	_pc.set(f'olly_active_project_id_{request.user.id}',   item_id,  timeout=86400)
+	_pc.set(f'olly_active_project_name_{request.user.id}', name,     timeout=86400)
+	_pc.set(f'olly_active_phase_{request.user.id}',        phase,    timeout=86400)
+
+	return JsonResponse({
+		'status': 'created',
+		'item_id': item_id,
+		'name': name,
+		'phase': phase,
+		'message': f'Created "{name}" in the Project Tracker — phase: {phase.upper()}',
+	})
+
+
+@csrf_exempt
+def project_advance_api(request):
+	"""Advance the active project to the next phase."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+
+	phase   = body.get('phase', '').strip()
+	item_id = body.get('item_id', '').strip()
+
+	from django.core.cache import cache as _pa
+	if not item_id:
+		item_id = _pa.get(f'olly_active_project_id_{request.user.id}', '')
+	if not item_id:
+		return JsonResponse({'error': 'No active project'}, status=400)
+
+	from dashboard.graph_api import advance_project_phase
+	ok = advance_project_phase(item_id, phase)
+	if ok:
+		_pa.set(f'olly_active_phase_{request.user.id}', phase, timeout=86400)
+
+	return JsonResponse({
+		'status': 'ok' if ok else 'error',
+		'phase': phase,
+		'item_id': item_id,
 	})

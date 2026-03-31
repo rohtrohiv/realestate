@@ -1015,3 +1015,49 @@ def olly_project_context(query: str = None) -> str:
         return '\n'.join(lines) + '\n'
     except Exception as e:
         return f'[Project context error: {e}]\n'
+
+
+# Phase → Progress mapping for the full automation lifecycle
+_PHASE_PROGRESS = {
+    'initiating':  'Not started',
+    'planning':    'In progress',
+    'executing':   'In progress',
+    'recording':   'In progress',
+    'testing':     'Testing',
+    'verified':    'Testing',
+    'completed':   'Completed',
+}
+
+_PHASE_NOTES = {
+    'initiating':  'Project initiated by Olly — gathering requirements.',
+    'planning':    'Planning phase — steps mapped, credentials identified.',
+    'executing':   'Executing — recording automation steps.',
+    'recording':   'Recording session active — capturing Selenium steps.',
+    'testing':     'Testing — Olly running step-by-step verification.',
+    'verified':    'Verified — all steps passed. Ready to save.',
+    'completed':   'Completed — script verified and saved.',
+}
+
+
+def advance_project_phase(item_id: str, phase: str) -> bool:
+    """Move a project to the next lifecycle phase, updating Progress and Notes."""
+    progress = _PHASE_PROGRESS.get(phase, 'In progress')
+    notes = _PHASE_NOTES.get(phase, f'Phase: {phase}')
+    return update_project(item_id, {'Progress': progress, 'Notes': notes})
+
+
+def create_project_full(name: str, description: str = '', system: str = '',
+                        priority: str = 'Medium', phase: str = 'initiating') -> dict | None:
+    """Create a project and set its initial phase. Returns the created item or None."""
+    notes = _PHASE_NOTES.get(phase, '')
+    full_desc = description
+    if system:
+        full_desc = f'[{system}] {description}' if description else f'Automation for {system}'
+    result = create_project(
+        name=name,
+        description=full_desc,
+        priority=priority,
+        progress=_PHASE_PROGRESS.get(phase, 'Not started'),
+        notes=notes,
+    )
+    return result
