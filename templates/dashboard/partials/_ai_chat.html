@@ -21,6 +21,18 @@
   <div class="olly-body" id="ollyOverlayBody"></div>
 </div>
 
+<!-- ── Olly Hand Raise Widget (shown during meeting mode when Olly has something to say) ── -->
+<div id="olly-hand-raise" style="display:none;position:fixed;bottom:90px;right:24px;z-index:99999;flex-direction:column;align-items:flex-end;gap:6px;">
+  <div id="olly-hand-raise-preview" style="background:#1e1b4b;color:#c4b5fd;font-size:12px;padding:8px 12px;border-radius:10px;max-width:260px;line-height:1.4;box-shadow:0 4px 20px rgba(0,0,0,0.4);border:1px solid #6c3fc5;"></div>
+  <button onclick="ollyMeetingSpeak()" title="Let Olly speak" style="background:#6c3fc5;border:none;border-radius:50%;width:52px;height:52px;font-size:22px;cursor:pointer;box-shadow:0 4px 16px rgba(108,63,197,0.6);animation:olly-hand-pulse 1.4s ease-in-out infinite;">🤚</button>
+</div>
+<style>
+@keyframes olly-hand-pulse {
+  0%,100% { transform:scale(1); box-shadow:0 4px 16px rgba(108,63,197,0.6); }
+  50% { transform:scale(1.12); box-shadow:0 4px 28px rgba(108,63,197,0.9); }
+}
+</style>
+
 <!-- ── AI Panel ── -->
 <div id="aiPanel">
   <div class="ai-panel-inner">
@@ -51,6 +63,9 @@
       </button>
       <button class="ai-tab" data-mode="agent" style="--tab-color:#8B5CF6" onclick="setMode('agent',this)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>Agent
+      </button>
+      <button id="olly-meeting-btn" class="ai-tab" style="--tab-color:#059669;background:#059669;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;margin-left:auto;" onclick="startMeetingMode()" title="Listen to your meeting silently — Olly raises her hand when she has something to say">
+        🎙 Meeting Mode
       </button>
     </div>
 
@@ -1710,6 +1725,140 @@ _endConversation = function() {
       console.warn('Olly: mic permission denied —', e.message);
     });
 })();
+
+// ── Meeting Listener ─────────────────────────────────────────────────────────
+var _meetingSession = null;
+var _meetingRecorder = null;
+var _meetingStream = null;
+var _meetingChunkTimer = null;
+var _meetingActive = false;
+
+function _getMeetingCsrf() {
+  var m = document.cookie.match(/csrftoken=([^;]+)/);
+  return m ? m[1] : (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '';
+}
+
+async function startMeetingMode() {
+  if (_meetingActive) { stopMeetingMode(); return; }
+  var btn = document.getElementById('olly-meeting-btn');
+
+  // Request tab/system audio via display capture
+  try {
+    _meetingStream = await navigator.mediaDevices.getDisplayMedia({
+      video: false,
+      audio: { echoCancellation: false, noiseSuppression: false, sampleRate: 16000 }
+    });
+  } catch(e) {
+    alert('Audio capture cancelled or not supported. Please share a tab or window audio.');
+    return;
+  }
+
+  // Start session on server
+  var sr = await fetch('/api/meeting/start/', {
+    method: 'POST',
+    headers: { 'X-CSRFToken': _getMeetingCsrf() }
+  });
+  var sd = await sr.json();
+  _meetingSession = sd.session_id;
+  _meetingActive = true;
+  if (btn) { btn.textContent = '⏹ Stop Meeting Mode'; btn.style.background = '#c0392b'; }
+
+  // Record in 5-second slices
+  var mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+  _meetingRecorder = new MediaRecorder(_meetingStream, { mimeType: mimeType, timeslice: 5000 });
+  var _pendingChunks = [];
+
+  _meetingRecorder.ondataavailable = function(e) {
+    if (e.data && e.data.size > 100) _pendingChunks.push(e.data);
+  };
+
+  _meetingRecorder.start(5000);
+
+  // Every 5 seconds send chunk to server
+  _meetingChunkTimer = setInterval(async function() {
+    if (!_pendingChunks.length || !_meetingSession) return;
+    var blob = new Blob(_pendingChunks.splice(0), { type: mimeType });
+    var fd = new FormData();
+    fd.append('audio', blob, 'chunk.webm');
+    fd.append('session_id', _meetingSession);
+    try {
+      var cr = await fetch('/api/meeting/chunk/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': _getMeetingCsrf() },
+        body: fd
+      });
+      var cd = await cr.json();
+      if (cd.raise_hand && cd.question) {
+        _showHandRaise(cd.question);
+      }
+    } catch(err) { console.warn('[Meeting] chunk error:', err); }
+  }, 5000);
+
+  // If user stops sharing screen, stop meeting mode
+  _meetingStream.getAudioTracks()[0].onended = function() { stopMeetingMode(); };
+
+  console.log('[Olly] Meeting mode started, session:', _meetingSession);
+}
+
+function stopMeetingMode() {
+  _meetingActive = false;
+  if (_meetingChunkTimer) { clearInterval(_meetingChunkTimer); _meetingChunkTimer = null; }
+  if (_meetingRecorder && _meetingRecorder.state !== 'inactive') _meetingRecorder.stop();
+  if (_meetingStream) { _meetingStream.getTracks().forEach(function(t){ t.stop(); }); _meetingStream = null; }
+  if (_meetingSession) {
+    fetch('/api/meeting/stop/', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': _getMeetingCsrf(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: _meetingSession })
+    });
+    _meetingSession = null;
+  }
+  var btn = document.getElementById('olly-meeting-btn');
+  if (btn) { btn.textContent = '🎙 Meeting Mode'; btn.style.background = '#6c3fc5'; }
+  _hideHandRaise();
+  console.log('[Olly] Meeting mode stopped');
+}
+
+function _showHandRaise(question) {
+  var widget = document.getElementById('olly-hand-raise');
+  var preview = document.getElementById('olly-hand-raise-preview');
+  if (!widget) return;
+  if (preview) preview.textContent = question;
+  widget.style.display = 'flex';
+  widget._pendingQuestion = question;
+  // subtle ping sound
+  try {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var o = ctx.createOscillator(); var g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = 880; g.gain.setValueAtTime(0.15, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    o.start(); o.stop(ctx.currentTime + 0.4);
+  } catch(e) {}
+}
+
+function _hideHandRaise() {
+  var widget = document.getElementById('olly-hand-raise');
+  if (widget) widget.style.display = 'none';
+}
+
+function ollyMeetingSpeak() {
+  var widget = document.getElementById('olly-hand-raise');
+  var question = widget && widget._pendingQuestion;
+  _hideHandRaise();
+  if (!question) return;
+  // Speak via TTS
+  fetch('/ai-tts/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': _getMeetingCsrf() },
+    body: JSON.stringify({ text: question })
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if (d.audio_base64) {
+      var audio = new Audio('data:audio/mp3;base64,' + d.audio_base64);
+      audio.play();
+    }
+  }).catch(function(e){ console.warn('[Meeting] TTS error:', e); });
+}
 
 // ── Panel resize ──
 (function(){

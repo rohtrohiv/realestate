@@ -26708,6 +26708,16 @@ def _ai_chat_inner(request):
 			'how does the tracker', 'teach me', 'walk me through', 'show me how',
 			'what can i do', 'help me with the', 'learn', 'guide me',
 		])
+		_wants_realpage_trigger = any(w in _msg_lower for w in [
+			'run the scraper', 'run realpage', 'scrape realpage', 'pull from realpage',
+			'run occupancy scrape', 'pull occupancy from realpage', 'start the scraper',
+			'run expirations', 'pull expirations', 'scrape expirations',
+			'run the report grabber', 'grab the reports',
+		])
+		_wants_realpage_status = any(w in _msg_lower for w in [
+			'scrape status', 'is the scraper done', 'scraper status', 'scrape done',
+			'did the scraper finish', 'realpage status',
+		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
 			'search for', 'google', 'find online', 'what is the latest',
@@ -27065,6 +27075,54 @@ def _ai_chat_inner(request):
 			portfolio_context += _olly_knowledge
 		if _user_profile_notes:
 			portfolio_context += _user_profile_notes + '\n'
+
+		# RealPage voice trigger
+		if _wants_realpage_trigger or _wants_realpage_status:
+			try:
+				from django.core.cache import cache as _rp_cache
+				from django.conf import settings as _s_rp
+				_rp_cache_key = f'realpage_scrape_{request.user.id}'
+				if _wants_realpage_trigger:
+					# Start background scrape
+					_rp_type = 'expirations' if 'expir' in _msg_lower else 'occupancy'
+					import threading as _rp_t
+					def _rp_run():
+						try:
+							if _rp_type == 'expirations':
+								from dashboard.realpage_scraper import scrape_expirations
+								results = scrape_expirations(headless=True)
+							else:
+								from dashboard.realpage_scraper import scrape_occupancy_and_exposure
+								results = scrape_occupancy_and_exposure(headless=True)
+							_rp_cache.set(_rp_cache_key, {'status': 'done', 'type': _rp_type, 'count': len(results) if isinstance(results, (list, dict)) else 0}, timeout=600)
+						except Exception as _rp_e:
+							_rp_cache.set(_rp_cache_key, {'status': 'error', 'error': str(_rp_e)}, timeout=600)
+						finally:
+							try:
+								from django.db import connection as _rp_conn
+								_rp_conn.close()
+							except Exception:
+								pass
+					_rp_cache.set(_rp_cache_key, {'status': 'running', 'type': _rp_type}, timeout=600)
+					_rp_t.Thread(target=_rp_run, daemon=True).start()
+					portfolio_context += (
+						f'ACTION COMPLETED — Started RealPage {_rp_type} scrape in the background.\n'
+						f'INSTRUCTIONS: Tell the user the scrape is running. It takes 2-5 minutes. '
+						f'They can ask "is the scraper done?" to check status.\n\n'
+					)
+				elif _wants_realpage_status:
+					_rp_result = _rp_cache.get(_rp_cache_key, {'status': 'idle'})
+					_rp_status = _rp_result.get('status', 'idle')
+					if _rp_status == 'running':
+						portfolio_context += 'REALPAGE SCRAPE STATUS: Still running. Check again in a minute.\n\n'
+					elif _rp_status == 'done':
+						portfolio_context += f'REALPAGE SCRAPE STATUS: Completed. Pulled {_rp_result.get("count", 0)} records for {_rp_result.get("type", "occupancy")}.\n\n'
+					elif _rp_status == 'error':
+						portfolio_context += f'REALPAGE SCRAPE STATUS: Failed with error — {_rp_result.get("error", "unknown")}.\n\n'
+					else:
+						portfolio_context += 'REALPAGE SCRAPE STATUS: No scrape has been run recently.\n\n'
+			except Exception as _rp_exc:
+				print(f'[OLLY] RealPage trigger error: {_rp_exc}')
 
 		# Web search via Perplexity
 		if _wants_web_search:
@@ -38740,3 +38798,192 @@ def monday_reports_knock_export(request):
 	resp = HttpResponse(buf.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 	resp['Content-Disposition'] = f'attachment; filename="{fn}"'
 	return resp
+
+
+# ---------------------------------------------------------------------------
+# RealPage Voice Trigger
+# ---------------------------------------------------------------------------
+
+@csrf_exempt
+def realpage_scrape_trigger(request):
+	"""Trigger a RealPage scrape from Olly voice command. Runs in background thread."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	import threading as _t2
+	from django.core.cache import cache as _cache
+
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+	report_type = body.get('type', request.GET.get('type', 'occupancy'))
+	_cache_key = f'realpage_scrape_{request.user.id}'
+	_cache.set(_cache_key, {'status': 'running', 'type': report_type}, timeout=600)
+
+	def _run():
+		try:
+			if report_type == 'expirations':
+				from dashboard.realpage_scraper import scrape_expirations
+				results = scrape_expirations(headless=True)
+			else:
+				from dashboard.realpage_scraper import scrape_occupancy_and_exposure
+				results = scrape_occupancy_and_exposure(headless=True)
+			count = len(results) if isinstance(results, (list, dict)) else 0
+			_cache.set(_cache_key, {'status': 'done', 'type': report_type, 'count': count}, timeout=600)
+			print(f'[RealPage] Scrape done: {report_type}, {count} records')
+		except Exception as _e:
+			_cache.set(_cache_key, {'status': 'error', 'error': str(_e), 'type': report_type}, timeout=600)
+			print(f'[RealPage] Scrape error: {_e}')
+		finally:
+			try:
+				from django.db import connection as _dbc2
+				_dbc2.close()
+			except Exception:
+				pass
+
+	_t2.Thread(target=_run, daemon=True).start()
+	return JsonResponse({'status': 'started', 'message': f'RealPage {report_type} scrape started in background.'})
+
+
+@csrf_exempt
+def realpage_scrape_status(request):
+	"""Poll for RealPage scrape status."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	from django.core.cache import cache as _cache2
+	result = _cache2.get(f'realpage_scrape_{request.user.id}', {'status': 'idle'})
+	return JsonResponse(result)
+
+
+# ---------------------------------------------------------------------------
+# Meeting Listener
+# ---------------------------------------------------------------------------
+
+_meeting_sessions = {}
+
+
+@csrf_exempt
+def meeting_start(request):
+	"""Start a new meeting listener session."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	import uuid as _uuid
+	session_id = str(_uuid.uuid4())
+	_meeting_sessions[session_id] = {
+		'user_id': request.user.id,
+		'transcript': '',
+		'chunk_count': 0,
+		'hand_raise_q': None,
+		'status': 'listening',
+		'analysis_pending': False,
+	}
+	return JsonResponse({'session_id': session_id, 'status': 'started'})
+
+
+@csrf_exempt
+def meeting_chunk(request):
+	"""Receive audio chunk, transcribe via Whisper, analyze transcript every 30s."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+
+	session_id = request.POST.get('session_id') or request.GET.get('session_id')
+	session = _meeting_sessions.get(session_id)
+	if not session:
+		return JsonResponse({'error': 'Unknown session'}, status=404)
+
+	audio_file = request.FILES.get('audio')
+	if not audio_file:
+		return JsonResponse({'raise_hand': False})
+
+	transcript_chunk = ''
+	try:
+		import openai as _oai2
+		from django.conf import settings as _s3
+		_oai_key = getattr(_s3, 'OPENAI_API_KEY', '')
+		if _oai_key:
+			_oai_c = _oai2.OpenAI(api_key=_oai_key)
+			import tempfile as _tf, os as _os2
+			with _tf.NamedTemporaryFile(suffix='.webm', delete=False) as _tmp:
+				_tmp.write(audio_file.read())
+				_tmp_path = _tmp.name
+			try:
+				with open(_tmp_path, 'rb') as _af:
+					_wh = _oai_c.audio.transcriptions.create(model='whisper-1', file=_af, language='en')
+				transcript_chunk = _wh.text.strip()
+			finally:
+				_os2.unlink(_tmp_path)
+	except Exception as _wh_e:
+		print(f'[Meeting] Whisper error: {_wh_e}')
+
+	if not transcript_chunk:
+		return JsonResponse({'raise_hand': False, 'transcript_chunk': ''})
+
+	session['transcript'] += f' {transcript_chunk}'
+	session['chunk_count'] += 1
+
+	raise_hand = False
+	question = ''
+	if session['chunk_count'] % 6 == 0 and not session['analysis_pending']:
+		session['analysis_pending'] = True
+		try:
+			import anthropic as _anth3
+			from django.conf import settings as _s4
+			from django.contrib.auth.models import User as _U2
+			_user = _U2.objects.get(id=session['user_id'])
+			_user_name = _user.first_name or _user.username
+
+			from dashboard.models import OllyKnowledge as _OK2
+			_kb2 = _OK2.objects.filter(is_active=True).order_by('-times_referenced', '-updated_at')[:20]
+			_kb_str = '\n'.join(f'- [{k.category}] {k.title}: {k.content}' for k in _kb2) if _kb2 else ''
+
+			_a3 = _anth3.Anthropic(api_key=getattr(_s4, 'ANTHROPIC_API_KEY', ''))
+			_r3 = _a3.messages.create(
+				model='claude-haiku-4-5-20251001',
+				max_tokens=200,
+				system=f"""You are Olly, silently listening to a meeting that {_user_name} is in.
+Raise your hand only when genuinely useful: data contradicts Olympus data, you know the answer to a question asked, an action item should be logged, or a process could be automated.
+DO NOT raise your hand for general conversation or topics outside your knowledge.
+Olympus knowledge:\n{_kb_str[:1000]}
+Respond ONLY with valid JSON: {{"raise_hand": true/false, "question": "brief comment if raising hand, else empty"}}""",
+				messages=[{'role': 'user', 'content': f'Meeting transcript:\n{session["transcript"][-3000:]}'}]
+			)
+			import json as _j3
+			_txt3 = _r3.content[0].text.strip()
+			if _txt3.startswith('```'):
+				import re as _re6
+				_txt3 = _re6.sub(r'^```[a-z]*\n?', '', _txt3)
+				_txt3 = _re6.sub(r'\n?```$', '', _txt3)
+			_analysis = _j3.loads(_txt3)
+			raise_hand = _analysis.get('raise_hand', False)
+			question = _analysis.get('question', '')
+			if raise_hand and question:
+				session['hand_raise_q'] = question
+		except Exception as _ae:
+			print(f'[Meeting] Analysis error: {_ae}')
+		finally:
+			session['analysis_pending'] = False
+
+	return JsonResponse({
+		'raise_hand': raise_hand,
+		'question': question,
+		'transcript_chunk': transcript_chunk,
+	})
+
+
+@csrf_exempt
+def meeting_stop(request):
+	"""End a meeting session and clean up."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		body = json.loads(request.body or '{}')
+		session_id = body.get('session_id')
+		if session_id and session_id in _meeting_sessions:
+			del _meeting_sessions[session_id]
+	except Exception:
+		pass
+	return JsonResponse({'status': 'stopped'})

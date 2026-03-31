@@ -159,4 +159,11 @@ urlpatterns = [
     path('api/site-visit/list/', views.site_visit_list_api, name='site_visit_list_api'),
     path('api/site-visit/properties/', views.site_visit_properties_api, name='site_visit_properties_api'),
     path('api/keepalive/', views.session_keepalive, name='session_keepalive'),
+    # RealPage voice trigger
+    path('api/realpage/scrape/', views.realpage_scrape_trigger, name='realpage_scrape_trigger'),
+    path('api/realpage/scrape/status/', views.realpage_scrape_status, name='realpage_scrape_status'),
+    # Meeting listener
+    path('api/meeting/start/', views.meeting_start, name='meeting_start'),
+    path('api/meeting/chunk/', views.meeting_chunk, name='meeting_chunk'),
+    path('api/meeting/stop/', views.meeting_stop, name='meeting_stop'),
 ]
