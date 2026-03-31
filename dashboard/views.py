@@ -26964,99 +26964,162 @@ def _ai_chat_inner(request):
 				]
 
 				_z_context = (
-					'Z: DRIVE ACCESS — You have FULL access to the Z: network drive (shared file server).\n'
-					'IMPORTANT: Never tell the user you cannot access the Z: drive — you have confirmed access.\n'
-					'You can list folders, list files, and read CSV, TXT, MD, Excel (.xlsx/.xls), and PDF files from the Z: drive.\n\n'
+					'Z: DRIVE ACCESS — You have FULL access to the entire Z: network drive (shared file server).\n'
+					'IMPORTANT: Never tell the user you cannot access the Z: drive — you have confirmed access to ALL folders and subfolders.\n'
+					'You can navigate any folder depth, list files, and read CSV, TXT, MD, Excel (.xlsx/.xls), and PDF files.\n'
+					'On Windows the Z: drive is Z:\\ — on Linux it is /media/azure-report-storage/\n\n'
 				)
 
-				# Detect if user wants to read a specific file
-				_z_file_match = _zre.search(r'[Zz]:[/\\]([^\'"]+\.\w{2,5})', user_message)
-				if _z_file_match:
-					_z_path = _zos.path.join(_Z_BASE, _z_file_match.group(1).replace('/', _zos.sep).replace('\\', _zos.sep))
-					if _zos.path.isfile(_z_path):
-						_z_ext = _zos.path.splitext(_z_path)[1].lower()
-						if _z_ext in ('.csv', '.txt', '.md', '.json', '.log'):
-							try:
-								with open(_z_path, 'r', encoding='utf-8-sig', errors='replace') as _zf:
-									_z_content = _zf.read(8000)
-								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
-							except Exception as _zfe:
-								_z_context += f'Could not read {_z_path}: {_zfe}\n\n'
-						elif _z_ext in ('.xlsx', '.xls'):
-							try:
-								import openpyxl as _zxl
-								_zwb = _zxl.load_workbook(_z_path, read_only=True, data_only=True)
-								_z_content = f'EXCEL FILE: {_z_path}\nSheets: {_zwb.sheetnames}\n\n'
-								for _zsheet_name in _zwb.sheetnames[:5]:
-									_zws = _zwb[_zsheet_name]
-									_z_content += f'--- Sheet: {_zsheet_name} ---\n'
-									_z_row_count = 0
-									for _zrow in _zws.iter_rows(max_row=150, values_only=True):
-										_z_cells = [str(c) if c is not None else '' for c in _zrow]
-										_z_content += ','.join(_z_cells) + '\n'
-										_z_row_count += 1
-									_z_content += f'({_z_row_count} rows shown)\n\n'
-								_zwb.close()
-								if len(_z_content) > 12000:
-									_z_content = _z_content[:12000] + '\n... (truncated)\n'
-								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
-							except Exception as _zxe:
-								_z_context += f'Could not read Excel file {_z_path}: {_zxe}\n\n'
-						elif _z_ext == '.pdf':
-							try:
-								from pypdf import PdfReader as _ZPdfReader
-								_zpdf = _ZPdfReader(_z_path)
-								_z_content = f'PDF FILE: {_z_path} ({len(_zpdf.pages)} pages)\n\n'
-								for _zpi, _zpage in enumerate(_zpdf.pages[:20]):
-									_ztext = _zpage.extract_text() or ''
-									if _ztext.strip():
-										_z_content += f'--- Page {_zpi + 1} ---\n{_ztext}\n\n'
-								if len(_z_content) > 12000:
-									_z_content = _z_content[:12000] + '\n... (truncated)\n'
-								_z_context += f'FILE CONTENT ({_z_path}):\n```\n{_z_content}\n```\n\n'
-							except Exception as _zpe:
-								_z_context += f'Could not read PDF file {_z_path}: {_zpe}\n\n'
-						else:
-							_z_size = _zos.path.getsize(_z_path)
-							_z_context += f'FILE FOUND: {_z_path} ({_z_size:,} bytes, type: {_z_ext}). I can confirm it exists. If you need the contents, try uploading it to me directly.\n\n'
+				def _z_resolve_path(raw_path):
+					"""Convert a user-provided path to the actual OS path."""
+					# Normalize separators
+					p = raw_path.replace('\\', '/').strip().strip('"').strip("'")
+					# Strip Z:/ prefix if present
+					p = _zre.sub(r'^[Zz]:[/\\]?', '', p)
+					# Build full path
+					return _zos.path.join(_Z_BASE, p.replace('/', _zos.sep)) if p else _Z_BASE
+
+				def _z_read_file(filepath):
+					"""Read a file and return its content as a string for context injection."""
+					_z_ext = _zos.path.splitext(filepath)[1].lower()
+					_z_size = _zos.path.getsize(filepath)
+					if _z_ext in ('.csv', '.txt', '.md', '.json', '.log', '.py', '.sql', '.xml', '.html', '.yml', '.yaml', '.ini', '.cfg', '.bat', '.sh', '.ps1'):
+						with open(filepath, 'r', encoding='utf-8-sig', errors='replace') as _zf:
+							return _zf.read(12000)
+					elif _z_ext in ('.xlsx', '.xls'):
+						import openpyxl as _zxl
+						_zwb = _zxl.load_workbook(filepath, read_only=True, data_only=True)
+						_z_out = f'EXCEL FILE ({len(_zwb.sheetnames)} sheets: {_zwb.sheetnames})\n\n'
+						for _zsheet_name in _zwb.sheetnames[:5]:
+							_zws = _zwb[_zsheet_name]
+							_z_out += f'--- Sheet: {_zsheet_name} ---\n'
+							_z_rc = 0
+							for _zrow in _zws.iter_rows(max_row=150, values_only=True):
+								_z_out += ','.join(str(c) if c is not None else '' for c in _zrow) + '\n'
+								_z_rc += 1
+							_z_out += f'({_z_rc} rows shown)\n\n'
+						_zwb.close()
+						return _z_out[:12000]
+					elif _z_ext == '.pdf':
+						from pypdf import PdfReader as _ZPdfReader
+						_zpdf = _ZPdfReader(filepath)
+						_z_out = f'PDF FILE ({len(_zpdf.pages)} pages)\n\n'
+						for _zpi, _zpage in enumerate(_zpdf.pages[:20]):
+							_zt = _zpage.extract_text() or ''
+							if _zt.strip():
+								_z_out += f'--- Page {_zpi + 1} ---\n{_zt}\n\n'
+						return _z_out[:12000]
+					elif _z_ext == '.xlsm':
+						import openpyxl as _zxl
+						_zwb = _zxl.load_workbook(filepath, read_only=True, data_only=True, keep_vba=False)
+						_z_out = f'EXCEL MACRO FILE ({len(_zwb.sheetnames)} sheets: {_zwb.sheetnames})\n\n'
+						for _zsheet_name in _zwb.sheetnames[:5]:
+							_zws = _zwb[_zsheet_name]
+							_z_out += f'--- Sheet: {_zsheet_name} ---\n'
+							_z_rc = 0
+							for _zrow in _zws.iter_rows(max_row=150, values_only=True):
+								_z_out += ','.join(str(c) if c is not None else '' for c in _zrow) + '\n'
+								_z_rc += 1
+							_z_out += f'({_z_rc} rows shown)\n\n'
+						_zwb.close()
+						return _z_out[:12000]
 					else:
-						_z_context += f'FILE NOT FOUND: {_z_path}\n\n'
+						return None  # Can't read this type
 
-				# Detect if user wants to browse a folder
-				_z_dir_match = _zre.search(r'[Zz]:[/\\]([^\'"]*?)(?:\s|$|\.|\?)', user_message)
-				_z_browse_path = None
-				if _z_dir_match and not _z_file_match:
-					_z_browse_path = _zos.path.join(_Z_BASE, _z_dir_match.group(1).rstrip().replace('/', _zos.sep).replace('\\', _zos.sep))
-				elif not _z_file_match:
-					_z_browse_path = _Z_BASE  # Default to root
-
-				if _z_browse_path and _zos.path.isdir(_z_browse_path):
+				def _z_list_dir(dirpath, recursive=False, max_depth=2, _depth=0):
+					"""List directory contents, optionally recursive."""
+					result = ''
 					try:
-						_z_items = sorted(_zos.listdir(_z_browse_path))
-						_z_dirs = []
-						_z_files = []
-						for _zi in _z_items[:50]:
-							_zi_path = _zos.path.join(_z_browse_path, _zi)
-							if _zos.path.isdir(_zi_path):
-								_z_dirs.append(_zi)
-							else:
-								try:
-									_z_size = _zos.path.getsize(_zi_path)
-									_z_files.append(f'{_zi} ({_z_size:,} bytes)')
-								except Exception:
-									_z_files.append(_zi)
-						_z_context += f'DIRECTORY LISTING: {_z_browse_path}\n'
-						if _z_dirs:
-							_z_context += 'Folders:\n' + '\n'.join(f'  📁 {d}' for d in _z_dirs) + '\n'
-						if _z_files:
-							_z_context += 'Files:\n' + '\n'.join(f'  📄 {f}' for f in _z_files) + '\n'
-						if not _z_dirs and not _z_files:
-							_z_context += '(empty directory)\n'
-						_z_context += '\n'
+						items = sorted(_zos.listdir(dirpath))
 					except PermissionError:
-						_z_context += f'Permission denied accessing {_z_browse_path}\n\n'
-				elif _z_browse_path and not _zos.path.isdir(_z_browse_path) and not _z_file_match:
-					_z_context += f'DIRECTORY NOT FOUND: {_z_browse_path}\n\n'
+						return f'  (permission denied)\n'
+					except Exception:
+						return f'  (error reading directory)\n'
+					indent = '  ' * _depth
+					dirs_listed = 0
+					files_listed = 0
+					for item in items:
+						full = _zos.path.join(dirpath, item)
+						if _zos.path.isdir(full):
+							result += f'{indent}📁 {item}/\n'
+							dirs_listed += 1
+							if recursive and _depth < max_depth:
+								result += _z_list_dir(full, recursive=True, max_depth=max_depth, _depth=_depth + 1)
+							if dirs_listed > 40:
+								result += f'{indent}  ... and more folders\n'
+								break
+						else:
+							try:
+								sz = _zos.path.getsize(full)
+								result += f'{indent}📄 {item} ({sz:,} bytes)\n'
+							except Exception:
+								result += f'{indent}📄 {item}\n'
+							files_listed += 1
+							if files_listed > 60:
+								result += f'{indent}  ... and more files\n'
+								break
+					if not items:
+						result += f'{indent}(empty)\n'
+					return result
+
+				# --- Extract path from user message ---
+				# Match Z:\path\to\thing or Z:/path/to/thing (greedy, captures full path including spaces)
+				_z_path_match = _zre.search(r'[Zz]:[/\\]([^\'"]*?)(?:\s*$|\s*\?|\s*["\'])', user_message)
+				if not _z_path_match:
+					# Try without Z: prefix — match known folder names
+					_z_known = ['BI_Reports', 'BI_Employees', 'Monday Reports', 'Financial Data',
+								'app', 'Scripts', 'Critical Incident Reporting', 'Accounting',
+								'Marketing', 'ShoutOuts', 'Yardi', 'Projects', 'Reports',
+								'Stat Report', 'Acquisitions', 'RenewalsFridayReports', 'RentRoll',
+								'Revenue Management', 'Olympus Real Estate Data', 'Home Office Groups']
+					for _zk in _z_known:
+						if _zk.lower() in _msg_lower:
+							_z_path_match = type('M', (), {'group': lambda s, n: _zk})()
+							break
+
+				_z_target = None
+				if _z_path_match:
+					_z_target = _z_resolve_path(_z_path_match.group(1) if hasattr(_z_path_match.group, '__func__') else _z_path_match.group(1))
+
+				if _z_target and _zos.path.isfile(_z_target):
+					# User pointed to a specific file — read it
+					try:
+						_z_file_content = _z_read_file(_z_target)
+						if _z_file_content:
+							_z_context += f'FILE CONTENT ({_z_target}):\n```\n{_z_file_content}\n```\n\n'
+						else:
+							_z_size = _zos.path.getsize(_z_target)
+							_z_ext = _zos.path.splitext(_z_target)[1]
+							_z_context += f'FILE FOUND: {_z_target} ({_z_size:,} bytes, type: {_z_ext}). Upload it to me for full analysis.\n\n'
+					except Exception as _zfe:
+						_z_context += f'Error reading {_z_target}: {_zfe}\n\n'
+				elif _z_target and _zos.path.isdir(_z_target):
+					# User pointed to a folder — list it with one level of subfolders
+					_z_context += f'DIRECTORY: {_z_target}\n'
+					_z_context += _z_list_dir(_z_target, recursive=True, max_depth=1)
+					_z_context += '\n'
+				elif _z_target:
+					# Path doesn't exist — try fuzzy match
+					_z_parent = _zos.path.dirname(_z_target)
+					_z_name = _zos.path.basename(_z_target).lower()
+					if _zos.path.isdir(_z_parent):
+						_z_matches = [f for f in _zos.listdir(_z_parent) if _z_name in f.lower()]
+						if _z_matches:
+							_z_context += f'PATH NOT FOUND: {_z_target}\nDid you mean one of these?\n'
+							for _zm in _z_matches[:10]:
+								_zm_full = _zos.path.join(_z_parent, _zm)
+								_zm_type = '📁' if _zos.path.isdir(_zm_full) else '📄'
+								_z_context += f'  {_zm_type} {_zm}\n'
+							_z_context += '\n'
+						else:
+							_z_context += f'PATH NOT FOUND: {_z_target}\nParent folder ({_z_parent}) exists but nothing matches "{_zos.path.basename(_z_target)}".\n\n'
+					else:
+						_z_context += f'PATH NOT FOUND: {_z_target}\n\n'
+				else:
+					# No specific path — show root with subfolders
+					_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
+					_z_context += _z_list_dir(_Z_BASE, recursive=False)
+					_z_context += '\nTell the user what folders are available and ask which one they want to explore.\n\n'
 
 				portfolio_context += _z_context
 			except Exception as _z_exc:
