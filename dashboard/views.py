@@ -26703,6 +26703,10 @@ def _ai_chat_inner(request):
 			'yardi transition', 'monday reports', 'chandler monthly', 'mark as',
 			'update the', 'create a project', 'new project', 'project tracker',
 			'what am i working on', 'what are we working on', 'project list',
+			'planner', 'project management', 'kanban', 'board', 'initiating',
+			'planning bucket', 'executing', 'how do i use', 'how to use',
+			'how does the tracker', 'teach me', 'walk me through', 'show me how',
+			'what can i do', 'help me with the', 'learn', 'guide me',
 		])
 		_wants_remember_early = any(re.search(rp, _msg_lower) for rp in [
 			r'\b(?:please\s+)?remember\s+(?:this|that)\b',
@@ -27034,9 +27038,12 @@ def _ai_chat_inner(request):
 				else:
 					portfolio_context += (
 						f'PROJECT TRACKER CONTEXT:\n{_proj_ctx}\n'
-						f'INSTRUCTIONS: You have full read/write access to the OlyDev Project Tracker. '
-						f'You can answer questions about any project, update status/priority, add notes, or create new projects. '
-						f'If asked to update something, confirm you can do it and do so.\n'
+						f'INSTRUCTIONS: You have full read/write access to the OlyDev Project Tracker (SharePoint List) '
+						f'and knowledge of the Project Management Planner board. '
+						f'You can: answer questions about any project, update status/priority/notes, create new projects, '
+						f'and teach the user how to use both tools effectively. '
+						f'When teaching, use their actual projects as examples — make it practical, not generic. '
+						f'If they ask how to do something in the tool, give step-by-step instructions AND offer to do it for them via voice.\n'
 					)
 			except Exception as _proj_exc:
 				print(f'[OLLY] Project tracker error: {_proj_exc}')
