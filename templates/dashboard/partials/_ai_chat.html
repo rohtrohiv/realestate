@@ -1798,6 +1798,13 @@ async function startMeetingMode() {
   _meetingStream.getAudioTracks()[0].onended = function() { stopMeetingMode(); };
 
   console.log('[Olly] Meeting mode started, session:', _meetingSession);
+
+  // Auto-greet — tell Olly a meeting just started so she can ask about the project
+  setTimeout(function() {
+    if (typeof sendAI === 'function') {
+      sendAI('Meeting started.');
+    }
+  }, 800);
 }
 
 function stopMeetingMode() {

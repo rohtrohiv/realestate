@@ -26746,6 +26746,12 @@ def _ai_chat_inner(request):
 			"start a new project", "new automation", "new project",
 			"i need a script", "can you help me automate", "let's build",
 			"i want to build", "we need to automate", "start the project",
+			# Meeting-start triggers — user says this at the top of a call
+			"meeting started", "meeting start", "we're in a meeting", "we are in a meeting",
+			"starting a meeting", "starting our meeting", "kick off the meeting",
+			"jump into the meeting", "let's get started on", "let's kick off",
+			"we're kicking off", "kicking off", "today we're working on", "today we are working on",
+			"we're going to work on", "we are going to work on",
 		])
 		_wants_realpage_trigger = any(w in _msg_lower for w in [
 			'run the scraper', 'run realpage', 'scrape realpage', 'pull from realpage',
