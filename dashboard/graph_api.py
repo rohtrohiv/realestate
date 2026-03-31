@@ -891,3 +891,127 @@ def olly_teams_context(user_email: str, query: str = None) -> str:
         return '\n'.join(lines) + '\n'
     except Exception as e:
         return f'[Teams context error: {e}]\n'
+
+
+# ── Project Tracker (OlyDev SharePoint List) ─────────────────────────────────
+
+_OLYDEV_SITE_ID = 'olympusproperty.sharepoint.com,17eda965-adb9-4c52-8f49-13497087b1df,0dc50547-3490-4491-b735-62a7f38ade96'
+_PROJECT_TRACKER_LIST_ID = '60e2d900-dcbe-47a0-bee8-f699d3c0a515'
+_ISSUE_TRACKER_LIST_ID = '65adb7d1-831c-49bb-96ba-565543abee3b'
+_FIELDS = 'Title,Description,Category0,Progress,Priority,StartDate,DueDate,Notes,id'
+
+
+def list_projects(progress_filter: str = None) -> list[dict]:
+    """Return all projects from the OlyDev Project Tracker.
+
+    progress_filter: one of 'In progress', 'Testing', 'Completed', 'Not started'
+    """
+    try:
+        url = (f'{GRAPH_BASE}/sites/{_OLYDEV_SITE_ID}/lists/{_PROJECT_TRACKER_LIST_ID}'
+               f'/items?expand=fields(select={_FIELDS})&$top=100')
+        data = _graph_get(url)
+        projects = []
+        for item in data.get('value', []):
+            f = item.get('fields', {})
+            if not f.get('Title'):
+                continue
+            proj = {
+                'id': item['id'],
+                'name': f.get('Title', ''),
+                'description': f.get('Description', ''),
+                'category': f.get('Category0', ''),
+                'progress': f.get('Progress', ''),
+                'priority': f.get('Priority', ''),
+                'start_date': (f.get('StartDate') or '')[:10],
+                'due_date': (f.get('DueDate') or '')[:10],
+                'notes': f.get('Notes', ''),
+            }
+            if progress_filter and proj['progress'].lower() != progress_filter.lower():
+                continue
+            projects.append(proj)
+        return projects
+    except Exception as e:
+        print(f'[Graph] list_projects error: {e}')
+        return []
+
+
+def get_project_by_name(name: str) -> dict | None:
+    """Find a project by partial name match."""
+    projects = list_projects()
+    name_lower = name.lower()
+    # Exact match first
+    for p in projects:
+        if p['name'].lower() == name_lower:
+            return p
+    # Partial match
+    for p in projects:
+        if name_lower in p['name'].lower():
+            return p
+    return None
+
+
+def update_project(item_id: str, fields: dict) -> bool:
+    """Update a project tracker item. fields keys: Progress, Priority, Notes, DueDate."""
+    try:
+        url = f'{GRAPH_BASE}/sites/{_OLYDEV_SITE_ID}/lists/{_PROJECT_TRACKER_LIST_ID}/items/{item_id}/fields'
+        _graph_patch(url, fields)
+        return True
+    except Exception as e:
+        print(f'[Graph] update_project error: {e}')
+        return False
+
+
+def create_project(name: str, description: str = '', category: str = 'Automation / Re...',
+                   priority: str = 'Medium', progress: str = 'Not started', notes: str = '') -> dict | None:
+    """Create a new project in the OlyDev Project Tracker."""
+    try:
+        url = f'{GRAPH_BASE}/sites/{_OLYDEV_SITE_ID}/lists/{_PROJECT_TRACKER_LIST_ID}/items'
+        payload = {'fields': {
+            'Title': name,
+            'Description': description,
+            'Category0': category,
+            'Priority': priority,
+            'Progress': progress,
+            'Notes': notes,
+        }}
+        result = _graph_post(url, payload)
+        return result
+    except Exception as e:
+        print(f'[Graph] create_project error: {e}')
+        return None
+
+
+def olly_project_context(query: str = None) -> str:
+    """Build a project tracker summary for Olly's system prompt."""
+    try:
+        projects = list_projects()
+        if not projects:
+            return 'PROJECT TRACKER: No projects found.\n'
+
+        lines = [f'OLYDEV PROJECT TRACKER — {len(projects)} projects:']
+        lines.append('Priority | Progress     | Project Name')
+        lines.append('---------|--------------|' + '-' * 50)
+
+        # Group by progress
+        order = ['In progress', 'Testing', 'Not started', 'Completed']
+        grouped = {s: [] for s in order}
+        for p in projects:
+            bucket = p['progress'] if p['progress'] in grouped else 'Not started'
+            grouped[bucket].append(p)
+
+        for status in order:
+            for p in grouped[status]:
+                due = f' (due {p["due_date"]})' if p['due_date'] else ''
+                lines.append(f'{p["priority"]:8} | {p["progress"]:12} | {p["name"]}{due}')
+                if query and any(w in p['name'].lower() for w in query.lower().split() if len(w) > 3):
+                    if p['description']:
+                        lines.append(f'           |              |   Desc: {p["description"][:200]}')
+                    if p['notes']:
+                        lines.append(f'           |              |   Notes: {p["notes"][:200]}')
+
+        lines.append('')
+        lines.append('You can update project status, priority, notes, or due dates.')
+        lines.append('You can create new projects or find details on any project.')
+        return '\n'.join(lines) + '\n'
+    except Exception as e:
+        return f'[Project context error: {e}]\n'

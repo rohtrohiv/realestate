@@ -26695,6 +26695,15 @@ def _ai_chat_inner(request):
 			'teams', 'channel', 'teams message', 'posted in', 'what\'s in', 'chat in',
 			'teams channel', 'what was said', 'teams post',
 		])
+		_wants_projects = any(w in _msg_lower for w in [
+			'project', 'tracker', 'automation project', 'in progress', 'testing',
+			'not started', 'project status', 'what projects', 'my projects',
+			'conservice', 'stat report', 'employee lease', 'loop & tie', 'livcor jobs',
+			'payroll planner', 'shoutouts', 'livcor financials', 'banner errors',
+			'yardi transition', 'monday reports', 'chandler monthly', 'mark as',
+			'update the', 'create a project', 'new project', 'project tracker',
+			'what am i working on', 'what are we working on', 'project list',
+		])
 		_wants_remember_early = any(re.search(rp, _msg_lower) for rp in [
 			r'\b(?:please\s+)?remember\s+(?:this|that)\b',
 			r'\bsave\s+(?:this|that)\b',
@@ -26981,6 +26990,56 @@ def _ai_chat_inner(request):
 				portfolio_context += _teams_ctx
 			except Exception:
 				pass
+
+		# Project Tracker — OlyDev SharePoint list
+		if _wants_projects:
+			try:
+				from dashboard.graph_api import olly_project_context, list_projects, get_project_by_name, update_project, create_project
+				_proj_ctx = olly_project_context(query=user_message)
+
+				# Detect update intents and execute immediately
+				_proj_action = None
+				# "mark X as completed/in progress/testing/not started"
+				_status_map = {
+					'completed': 'Completed', 'complete': 'Completed',
+					'in progress': 'In progress', 'testing': 'Testing',
+					'not started': 'Not started',
+				}
+				_mark_m = re.search(r'mark\s+(.+?)\s+as\s+(completed?|in\s+progress|testing|not\s+started)', _msg_lower)
+				if _mark_m:
+					_proj_name_q = _mark_m.group(1).strip()
+					_new_status = _status_map.get(_mark_m.group(2).strip(), _mark_m.group(2).strip().title())
+					_found_proj = get_project_by_name(_proj_name_q)
+					if _found_proj:
+						if update_project(_found_proj['id'], {'Progress': _new_status}):
+							_proj_action = f'ACTION COMPLETED — Updated "{_found_proj["name"]}" to {_new_status}.\n'
+						else:
+							_proj_action = f'ACTION FAILED — Could not update "{_found_proj["name"]}".\n'
+
+				# "update priority of X to critical/high/medium/low"
+				elif re.search(r'(?:update|set|change)\s+priority\s+(?:of\s+)?(.+?)\s+to\s+(critical|high|medium|low)', _msg_lower):
+					_pri_m = re.search(r'(?:update|set|change)\s+priority\s+(?:of\s+)?(.+?)\s+to\s+(critical|high|medium|low)', _msg_lower)
+					_found_proj = get_project_by_name(_pri_m.group(1).strip())
+					if _found_proj:
+						_new_pri = _pri_m.group(2).strip().title()
+						if update_project(_found_proj['id'], {'Priority': _new_pri}):
+							_proj_action = f'ACTION COMPLETED — Updated "{_found_proj["name"]}" priority to {_new_pri}.\n'
+
+				if _proj_action:
+					portfolio_context += (
+						f'{_proj_action}'
+						f'PROJECT TRACKER CONTEXT:\n{_proj_ctx}\n'
+						f'INSTRUCTIONS: Confirm what you just did in one natural sentence, then briefly summarize current project status.\n'
+					)
+				else:
+					portfolio_context += (
+						f'PROJECT TRACKER CONTEXT:\n{_proj_ctx}\n'
+						f'INSTRUCTIONS: You have full read/write access to the OlyDev Project Tracker. '
+						f'You can answer questions about any project, update status/priority, add notes, or create new projects. '
+						f'If asked to update something, confirm you can do it and do so.\n'
+					)
+			except Exception as _proj_exc:
+				print(f'[OLLY] Project tracker error: {_proj_exc}')
 
 		# Inject learned knowledge, user preferences, and employee lookups
 		if _employee_context:
