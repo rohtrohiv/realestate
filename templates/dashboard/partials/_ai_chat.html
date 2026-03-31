@@ -940,7 +940,7 @@ function appendMsg(role, text, rawHtml=false){
   // Initialize any charts and detect email drafts in the newly appended message
   if (role === 'assistant') {
     setTimeout(() => initCharts(div), 50);
-    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); _addInboxButtons(div); }, 100);
+    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); }, 100);
   }
 }
 
@@ -1418,7 +1418,7 @@ function _showOllyResponse(text) {
   overlay.style.display = 'block';
   // Init charts and email buttons
   setTimeout(function() { initCharts(overlay); }, 100);
-  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); _addInboxButtons(overlay); }, 150);
+  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); }, 150);
   // Do NOT auto-hide — user closes with X button
 }
 

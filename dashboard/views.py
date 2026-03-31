@@ -26864,11 +26864,60 @@ def _ai_chat_inner(request):
 			except Exception:
 				pass
 
-		# Inbox management summary
-		if _wants_inbox_mgmt and _cu_email:
+		# Inbox management — auto-execute safe actions, inject result for verbal confirmation
+		if (_wants_inbox_mgmt or _wants_mail) and _cu_email:
 			try:
-				from dashboard.graph_api import olly_inbox_summary
-				portfolio_context += olly_inbox_summary(_cu_email)
+				from dashboard.graph_api import (
+					olly_inbox_summary, bulk_mark_read, create_mail_folder,
+					bulk_move_by_sender, list_mail_folders,
+				)
+				import re as _re5
+
+				_action_result = None
+
+				# "mark all (unread) (emails) (from X) as read"
+				_mark_read_m = _re5.search(r'mark\s+(?:all\s+)?(?:unread\s+)?(?:emails?\s+)?(?:from\s+(\S+@\S+)\s+)?as\s+read', _msg_lower)
+				if _mark_read_m:
+					_sender_f = _mark_read_m.group(1) or None
+					_r = bulk_mark_read(_cu_email, folder='inbox', sender_filter=_sender_f, count=100)
+					_action_result = f'ACTION COMPLETED — Marked {_r.get("marked", 0)} emails as read' + (f' from {_sender_f}' if _sender_f else '') + '.\n'
+
+				# "create a folder called X" / "create folder X"
+				elif _re5.search(r'create\s+(?:a\s+)?(?:new\s+)?folder', _msg_lower):
+					_fn_m = _re5.search(r'(?:called|named|for)\s+["\']?([a-zA-Z0-9 _\-]{2,40})["\']?', _msg_lower)
+					if _fn_m:
+						_folder_name = _fn_m.group(1).strip().title()
+						_rf = create_mail_folder(_cu_email, _folder_name)
+						if _rf:
+							_action_result = f'ACTION COMPLETED — Created folder "{_folder_name}" in your mailbox.\n'
+						else:
+							_action_result = f'ACTION FAILED — Could not create folder "{_folder_name}". It may already exist.\n'
+
+				# "move all emails from X to Y folder"
+				elif _re5.search(r'move\s+(?:all\s+)?(?:emails?\s+)?from\s+(\S+)', _msg_lower):
+					_sender_m = _re5.search(r'from\s+(\S+@\S+)', _msg_lower)
+					_dest_m = _re5.search(r'to\s+(?:the\s+)?([a-zA-Z0-9 _\-]+?)\s+folder', _msg_lower)
+					if _sender_m and _dest_m:
+						_mv_sender = _sender_m.group(1)
+						_mv_folder_name = _dest_m.group(1).strip().title()
+						# Find or create destination folder
+						_folders = list_mail_folders(_cu_email)
+						_dest_folder = next((f for f in _folders if f['name'].lower() == _mv_folder_name.lower()), None)
+						if not _dest_folder:
+							_dest_folder = create_mail_folder(_cu_email, _mv_folder_name)
+						if _dest_folder:
+							_mv_r = bulk_move_by_sender(_cu_email, _mv_sender, _dest_folder['id'], count=100)
+							_action_result = f'ACTION COMPLETED — Moved {_mv_r.get("moved", 0)} emails from {_mv_sender} to "{_mv_folder_name}".\n'
+
+				if _action_result:
+					portfolio_context += (
+						f'{_action_result}'
+						f'INSTRUCTIONS: Tell the user what you just did in one natural spoken sentence. '
+						f'Be brief and conversational — this is a voice response. No bullet points.\n'
+					)
+				else:
+					# No immediate action — show summary so Olly can describe the inbox
+					portfolio_context += olly_inbox_summary(_cu_email)
 			except Exception:
 				pass
 
