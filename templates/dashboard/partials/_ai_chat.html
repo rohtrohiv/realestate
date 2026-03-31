@@ -531,7 +531,7 @@ function renderMarkdown(text) {
   return html;
 }
 
-// ── Outlook email compose (desktop app via mailto:) ──
+// ── Outlook email compose (desktop app via mailto: fallback) ──
 function composeOutlookEmail(to, subject, body) {
   var mailto = 'mailto:' + encodeURIComponent(to || '')
     + '?subject=' + encodeURIComponent(subject || '')
@@ -539,76 +539,146 @@ function composeOutlookEmail(to, subject, body) {
   window.location.href = mailto;
 }
 
-// Detect email drafts — ask permission first time, then open Outlook
+// ── Send email via Graph API (Mail.Send) ──
+function _sendMailViaGraph(to, subject, body, btn, container) {
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  fetch('/ai-send-mail/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+    body: JSON.stringify({to: to, subject: subject, body: body.replace(/\n/g, '<br>')})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.success) {
+      var note = document.createElement('div');
+      note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
+      note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Email sent to ' + (d.to || []).join(', ');
+      container.appendChild(note);
+      btn.closest('div').remove();
+    } else {
+      btn.disabled = false;
+      btn.textContent = 'Send';
+      alert('Failed to send: ' + (d.error || 'Unknown error'));
+    }
+  })
+  .catch(function(e) {
+    btn.disabled = false;
+    btn.textContent = 'Send';
+    alert('Error: ' + e);
+  });
+}
+
+// ── Create calendar event via Graph API ──
+function _createEventViaGraph(subject, start, end, attendees, location, btn, container) {
+  btn.disabled = true;
+  btn.textContent = 'Creating…';
+  fetch('/ai-create-event/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+    body: JSON.stringify({subject: subject, start: start, end: end, attendees: attendees, location: location, is_online: true})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.success) {
+      var note = document.createElement('div');
+      note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
+      note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Meeting created: ' + (d.event && d.event.subject ? d.event.subject : subject);
+      container.appendChild(note);
+      btn.closest('div').remove();
+    } else {
+      btn.disabled = false;
+      btn.textContent = 'Create Meeting';
+      alert('Failed: ' + (d.error || 'Unknown error'));
+    }
+  })
+  .catch(function(e) {
+    btn.disabled = false;
+    btn.textContent = 'Create Meeting';
+    alert('Error: ' + e);
+  });
+}
+
+function _getCsrf() {
+  var c = document.cookie.split(';').find(function(x) { return x.trim().startsWith('csrftoken='); });
+  return c ? c.trim().split('=')[1] : '';
+}
+
+// Detect email drafts in Olly's response and add action buttons
 var _emailOpened = false;
-var _EMAIL_PERM_KEY = 'olly_email_permitted';
 
 function _addEmailButtons(container) {
   if (_emailOpened) return;
   var text = container.innerText || '';
-  var toMatch = text.match(/To[:\s]+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+  var toMatch = text.match(/To[:\s]+([a-zA-Z0-9._%+\-,;\s]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}(?:[,;\s]+[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})*)/i);
   var subMatch = text.match(/Subject[:\s]+(.+?)(?:\n|$)/i);
   if (!toMatch) return;
 
-  var to = toMatch[1];
+  var to = toMatch[1].trim();
   var subject = subMatch ? subMatch[1].trim() : '';
   var bodyMatch = text.match(/Body[:\s]+([\s\S]+?)(?:\n\n---|\n\nHere'?s|\n\nReady|\n\nDraft opened|\n\nWant|\n\nI'?ve|\n\nLet me|\n\nShould|$)/i);
   var body = bodyMatch ? bodyMatch[1].trim() : '';
   body = body.replace(/\*\*/g, '').replace(/\*/g, '').replace(/^#+\s*/gm, '');
 
-  // Only open Outlook ONCE per conversation — edits happen in the existing Outlook window
-  if (_emailOpened) {
-    var note2 = document.createElement('div');
-    note2.style.cssText = 'margin-top:10px;padding:8px 14px;background:rgba(232,183,74,.1);border:1px solid rgba(232,183,74,.3);border-radius:8px;font-size:12px;color:#E8B74A;';
-    note2.textContent = 'Edit the draft already open in Outlook — I can\'t update it from here yet.';
-    container.appendChild(note2);
-    return;
-  }
   _emailOpened = true;
+  setTimeout(function() { _emailOpened = false; }, 60000);
 
-  // First time? Ask permission
-  if (!localStorage.getItem(_EMAIL_PERM_KEY)) {
-    var permDiv = document.createElement('div');
-    permDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(46,134,193,.1);border:1px solid rgba(46,134,193,.3);border-radius:12px;font-size:13px;color:#CBD5E1;';
-    permDiv.innerHTML = '<div style="font-weight:600;color:#E8B74A;margin-bottom:8px;">Can I open this in Outlook for you?</div>'
-      + '<p style="margin:0 0 12px;line-height:1.5;">I\'d like to compose emails in your Outlook app so you can review, edit, and send them directly.</p>'
-      + '<div style="display:flex;gap:10px;">'
-      + '<button id="_emailPermYes" style="padding:8px 20px;border-radius:8px;border:none;background:#22915A;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Yes, always</button>'
-      + '<button id="_emailPermOnce" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#CBD5E1;font-size:12px;font-weight:600;cursor:pointer;">Just this once</button>'
-      + '<button id="_emailPermNo" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#94A3B8;font-size:12px;font-weight:600;cursor:pointer;">No thanks</button>'
-      + '</div>';
-    container.appendChild(permDiv);
+  var btnDiv = document.createElement('div');
+  btnDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(46,134,193,.08);border:1px solid rgba(46,134,193,.25);border-radius:12px;font-size:13px;';
+  btnDiv.innerHTML = '<div style="font-weight:600;color:#60A5FA;margin-bottom:10px;">📧 Ready to send this email?</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    + '<button id="_emailSendNow" style="padding:8px 20px;border-radius:8px;border:none;background:#22915A;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Send Now</button>'
+    + '<button id="_emailOutlook" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(96,165,250,.4);background:transparent;color:#60A5FA;font-size:12px;font-weight:600;cursor:pointer;">Open in Outlook</button>'
+    + '<button id="_emailDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button>'
+    + '</div>';
+  container.appendChild(btnDiv);
 
-    document.getElementById('_emailPermYes').onclick = function() {
-      localStorage.setItem(_EMAIL_PERM_KEY, 'always');
-      permDiv.remove();
-      composeOutlookEmail(to, subject, body);
-      _showEmailConfirm(container);
-    };
-    document.getElementById('_emailPermOnce').onclick = function() {
-      permDiv.remove();
-      composeOutlookEmail(to, subject, body);
-      _showEmailConfirm(container);
-    };
-    document.getElementById('_emailPermNo').onclick = function() {
-      permDiv.remove();
-      _emailOpened = false;
-    };
-    setTimeout(function() { _emailOpened = false; }, 30000);
-    return;
-  }
-
-  // Already permitted — open directly
-  composeOutlookEmail(to, subject, body);
-  _showEmailConfirm(container);
-  setTimeout(function() { _emailOpened = false; }, 5000);
+  document.getElementById('_emailSendNow').onclick = function() {
+    _sendMailViaGraph(to, subject, body, document.getElementById('_emailSendNow'), container);
+  };
+  document.getElementById('_emailOutlook').onclick = function() {
+    composeOutlookEmail(to, subject, body);
+  };
+  document.getElementById('_emailDismiss').onclick = function() {
+    btnDiv.remove();
+    _emailOpened = false;
+  };
 }
 
-function _showEmailConfirm(container) {
-  var note = document.createElement('div');
-  note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
-  note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Draft opened in Outlook — edit and send from there.';
-  container.appendChild(note);
+// Detect meeting/event creation requests in Olly's response
+function _addCalendarButtons(container) {
+  var text = container.innerText || '';
+  // Look for patterns like "I'll create that meeting" or meeting details with date/time
+  var createMatch = text.match(/I'?ll\s+(?:create|schedule|book|add)\s+(?:that\s+)?(?:meeting|event|appointment)/i);
+  var subjectMatch = text.match(/(?:Subject|Meeting|Title)[:\s]+(.+?)(?:\n|$)/i);
+  var dateMatch = text.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  if (!createMatch || !dateMatch) return;
+
+  var subject = subjectMatch ? subjectMatch[1].trim() : 'Meeting';
+  var startIso = dateMatch[1] + ':00';
+  // Default 1 hour
+  var endDate = new Date(startIso);
+  endDate.setHours(endDate.getHours() + 1);
+  var endIso = endDate.toISOString().slice(0, 19);
+
+  var attendeeMatch = text.match(/Attendees?[:\s]+(.+?)(?:\n|$)/i);
+  var attendees = attendeeMatch ? attendeeMatch[1].trim() : '';
+  var locationMatch = text.match(/Location[:\s]+(.+?)(?:\n|$)/i);
+  var location = locationMatch ? locationMatch[1].trim() : '';
+
+  var calDiv = document.createElement('div');
+  calDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(167,139,250,.08);border:1px solid rgba(167,139,250,.25);border-radius:12px;font-size:13px;';
+  calDiv.innerHTML = '<div style="font-weight:600;color:#A78BFA;margin-bottom:10px;">📅 Create this meeting on your calendar?</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    + '<button id="_calCreateNow" style="padding:8px 20px;border-radius:8px;border:none;background:#7C3AED;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Create Meeting</button>'
+    + '<button id="_calDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button>'
+    + '</div>';
+  container.appendChild(calDiv);
+
+  document.getElementById('_calCreateNow').onclick = function() {
+    _createEventViaGraph(subject, startIso, endIso, attendees, location, document.getElementById('_calCreateNow'), container);
+  };
+  document.getElementById('_calDismiss').onclick = function() { calDiv.remove(); };
 }
 
 // ── Chart rendering colors (dark-theme friendly, high contrast) ──
@@ -803,7 +873,7 @@ function appendMsg(role, text, rawHtml=false){
   // Initialize any charts and detect email drafts in the newly appended message
   if (role === 'assistant') {
     setTimeout(() => initCharts(div), 50);
-    setTimeout(() => _addEmailButtons(div), 100);
+    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); }, 100);
   }
 }
 
@@ -1281,7 +1351,7 @@ function _showOllyResponse(text) {
   overlay.style.display = 'block';
   // Init charts and email buttons
   setTimeout(function() { initCharts(overlay); }, 100);
-  setTimeout(function() { _addEmailButtons(overlay); }, 150);
+  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); }, 150);
   // Do NOT auto-hide — user closes with X button
 }
 

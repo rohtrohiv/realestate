@@ -430,3 +430,277 @@ def olly_enrich_user(email: str) -> str:
         if val:
             parts.append(f'- {key.replace("_", " ").title()}: {val}')
     return '\n'.join(parts) + '\n'
+
+
+# ── Mail ──────────────────────────────────────────────────────────────────────
+
+def _graph_post(path: str, payload: dict) -> dict:
+    """POST to a Graph API endpoint and return parsed JSON."""
+    url = path if path.startswith('http') else f'{GRAPH_BASE}{path}'
+    token = get_access_token()
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers={
+        'Authorization': f'Bearer {token}',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+    }, method='POST')
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = resp.read()
+        return json.loads(body) if body else {}
+
+
+def list_user_emails(user_email: str, folder: str = 'inbox', count: int = 10) -> list[dict]:
+    """List recent emails for a user from their mailbox."""
+    try:
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/mailFolders/{folder}/messages',
+            {'$top': count, '$select': 'id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview', '$orderby': 'receivedDateTime desc'}
+        )
+        out = []
+        for m in result.get('value', []):
+            out.append({
+                'id': m.get('id', ''),
+                'subject': m.get('subject', '(no subject)'),
+                'from': m.get('from', {}).get('emailAddress', {}).get('address', ''),
+                'from_name': m.get('from', {}).get('emailAddress', {}).get('name', ''),
+                'to': [r.get('emailAddress', {}).get('address', '') for r in m.get('toRecipients', [])],
+                'received': m.get('receivedDateTime', '')[:16].replace('T', ' '),
+                'is_read': m.get('isRead', True),
+                'preview': m.get('bodyPreview', '')[:200],
+            })
+        return out
+    except Exception as e:
+        print(f'[Graph] list_user_emails error: {e}')
+        return []
+
+
+def search_user_emails(user_email: str, query: str, count: int = 10) -> list[dict]:
+    """Search a user's emails by keyword."""
+    try:
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/messages',
+            {'$search': f'"{query}"', '$top': count, '$select': 'id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview'}
+        )
+        out = []
+        for m in result.get('value', []):
+            out.append({
+                'id': m.get('id', ''),
+                'subject': m.get('subject', '(no subject)'),
+                'from': m.get('from', {}).get('emailAddress', {}).get('address', ''),
+                'from_name': m.get('from', {}).get('emailAddress', {}).get('name', ''),
+                'received': m.get('receivedDateTime', '')[:16].replace('T', ' '),
+                'is_read': m.get('isRead', True),
+                'preview': m.get('bodyPreview', '')[:200],
+            })
+        return out
+    except Exception as e:
+        print(f'[Graph] search_user_emails error: {e}')
+        return []
+
+
+def send_mail(from_email: str, to_emails: list, subject: str, body_html: str,
+              cc_emails: list = None, save_to_sent: bool = True) -> bool:
+    """Send an email on behalf of a user via Microsoft Graph (requires Mail.Send)."""
+    try:
+        to_recipients = [{'emailAddress': {'address': e}} for e in to_emails]
+        cc_recipients = [{'emailAddress': {'address': e}} for e in (cc_emails or [])]
+        payload = {
+            'message': {
+                'subject': subject,
+                'body': {'contentType': 'HTML', 'content': body_html},
+                'toRecipients': to_recipients,
+                'ccRecipients': cc_recipients,
+            },
+            'saveToSentItems': str(save_to_sent).lower(),
+        }
+        _graph_post(f'/users/{urllib.parse.quote(from_email)}/sendMail', payload)
+        return True
+    except Exception as e:
+        print(f'[Graph] send_mail error: {e}')
+        return False
+
+
+def olly_mail_context(user_email: str, query: str = None) -> str:
+    """Get recent mail or search results formatted for Olly's system prompt."""
+    try:
+        if query:
+            emails = search_user_emails(user_email, query, count=8)
+            header = f'EMAIL SEARCH for "{query}" ({len(emails)} results):'
+        else:
+            emails = list_user_emails(user_email, count=8)
+            header = f'RECENT INBOX ({len(emails)} messages):'
+        if not emails:
+            return f'OUTLOOK MAIL: No emails found{f" for query: {query}" if query else ""}.\n'
+        lines = [header]
+        for e in emails:
+            unread = ' [UNREAD]' if not e['is_read'] else ''
+            lines.append(f'- [{e["received"]}]{unread} From: {e["from_name"] or e["from"]} | Subject: {e["subject"]}')
+            if e['preview']:
+                lines.append(f'  Preview: {e["preview"][:150]}')
+        return '\n'.join(lines) + '\n'
+    except Exception as e:
+        return f'[Mail context error: {e}]\n'
+
+
+# ── Calendar ──────────────────────────────────────────────────────────────────
+
+def list_user_events(user_email: str, days: int = 7) -> list[dict]:
+    """List upcoming calendar events for a user (next N days)."""
+    try:
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(days=days)
+        start_str = now.strftime('%Y-%m-%dT%H:%M:%SZ')
+        end_str = end.strftime('%Y-%m-%dT%H:%M:%SZ')
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/calendarView',
+            {'startDateTime': start_str, 'endDateTime': end_str,
+             '$top': 20, '$select': 'id,subject,start,end,location,organizer,attendees,isOnlineMeeting,onlineMeetingUrl,bodyPreview',
+             '$orderby': 'start/dateTime'}
+        )
+        out = []
+        for e in result.get('value', []):
+            attendees = [a.get('emailAddress', {}).get('name', '') or a.get('emailAddress', {}).get('address', '')
+                         for a in e.get('attendees', [])[:5]]
+            out.append({
+                'id': e.get('id', ''),
+                'subject': e.get('subject', '(no subject)'),
+                'start': e.get('start', {}).get('dateTime', '')[:16].replace('T', ' '),
+                'end': e.get('end', {}).get('dateTime', '')[:16].replace('T', ' '),
+                'location': e.get('location', {}).get('displayName', ''),
+                'organizer': e.get('organizer', {}).get('emailAddress', {}).get('name', ''),
+                'attendees': attendees,
+                'is_online': e.get('isOnlineMeeting', False),
+                'meeting_url': e.get('onlineMeetingUrl', ''),
+                'preview': e.get('bodyPreview', '')[:150],
+            })
+        return out
+    except Exception as e:
+        print(f'[Graph] list_user_events error: {e}')
+        return []
+
+
+def create_calendar_event(user_email: str, subject: str, start_iso: str, end_iso: str,
+                           attendees: list = None, location: str = '', body: str = '',
+                           is_online: bool = False) -> dict | None:
+    """Create a calendar event for a user. start_iso/end_iso in ISO 8601 format."""
+    try:
+        attendee_list = [
+            {'emailAddress': {'address': a if '@' in a else a, 'name': a}, 'type': 'required'}
+            for a in (attendees or [])
+        ]
+        payload = {
+            'subject': subject,
+            'start': {'dateTime': start_iso, 'timeZone': 'Central Standard Time'},
+            'end': {'dateTime': end_iso, 'timeZone': 'Central Standard Time'},
+            'location': {'displayName': location},
+            'body': {'contentType': 'HTML', 'content': body or subject},
+            'attendees': attendee_list,
+            'isOnlineMeeting': is_online,
+            'onlineMeetingProvider': 'teamsForBusiness' if is_online else 'unknown',
+        }
+        result = _graph_post(f'/users/{urllib.parse.quote(user_email)}/events', payload)
+        return {
+            'id': result.get('id', ''),
+            'subject': result.get('subject', subject),
+            'start': result.get('start', {}).get('dateTime', start_iso),
+            'webLink': result.get('webLink', ''),
+        }
+    except Exception as e:
+        print(f'[Graph] create_calendar_event error: {e}')
+        return None
+
+
+def olly_calendar_context(user_email: str, days: int = 7) -> str:
+    """Get upcoming calendar events formatted for Olly's system prompt."""
+    try:
+        events = list_user_events(user_email, days=days)
+        if not events:
+            return f'CALENDAR: No upcoming events in the next {days} days.\n'
+        lines = [f'UPCOMING CALENDAR ({len(events)} events, next {days} days):']
+        for e in events:
+            online = ' [Teams]' if e['is_online'] else ''
+            loc = f' @ {e["location"]}' if e['location'] else ''
+            attendees_str = f' | Attendees: {", ".join(e["attendees"][:3])}' if e['attendees'] else ''
+            lines.append(f'- {e["start"]} → {e["end"].split(" ")[1] if " " in e["end"] else e["end"]}{online}{loc}')
+            lines.append(f'  {e["subject"]}{attendees_str}')
+            if e['meeting_url']:
+                lines.append(f'  Join: {e["meeting_url"]}')
+        return '\n'.join(lines) + '\n'
+    except Exception as e:
+        return f'[Calendar context error: {e}]\n'
+
+
+# ── Teams ─────────────────────────────────────────────────────────────────────
+
+def list_user_teams(user_email: str) -> list[dict]:
+    """List Teams the user is a member of."""
+    try:
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/joinedTeams',
+            {'$select': 'id,displayName,description'}
+        )
+        return [{'id': t['id'], 'name': t.get('displayName', ''), 'description': t.get('description', '')}
+                for t in result.get('value', [])]
+    except Exception as e:
+        print(f'[Graph] list_user_teams error: {e}')
+        return []
+
+
+def list_team_channels(team_id: str) -> list[dict]:
+    """List channels in a Team."""
+    try:
+        result = _graph(f'/teams/{team_id}/channels', {'$select': 'id,displayName,description'})
+        return [{'id': c['id'], 'name': c.get('displayName', ''), 'description': c.get('description', '')}
+                for c in result.get('value', [])]
+    except Exception as e:
+        print(f'[Graph] list_team_channels error: {e}')
+        return []
+
+
+def get_channel_messages(team_id: str, channel_id: str, count: int = 15) -> list[dict]:
+    """Get recent messages from a Teams channel."""
+    try:
+        result = _graph(
+            f'/teams/{team_id}/channels/{channel_id}/messages',
+            {'$top': count, '$select': 'id,from,body,createdDateTime,subject'}
+        )
+        out = []
+        for m in result.get('value', []):
+            body_content = m.get('body', {}).get('content', '')
+            # Strip HTML tags from body
+            import re as _re
+            body_text = _re.sub(r'<[^>]+>', ' ', body_content).strip()[:300]
+            out.append({
+                'id': m.get('id', ''),
+                'from': m.get('from', {}).get('user', {}).get('displayName', 'Unknown'),
+                'created': m.get('createdDateTime', '')[:16].replace('T', ' '),
+                'subject': m.get('subject', ''),
+                'body': body_text,
+            })
+        return out
+    except Exception as e:
+        print(f'[Graph] get_channel_messages error: {e}')
+        return []
+
+
+def olly_teams_context(user_email: str, query: str = None) -> str:
+    """Get Teams context (user's teams + channel messages) for Olly's system prompt."""
+    try:
+        teams = list_user_teams(user_email)
+        if not teams:
+            return 'MICROSOFT TEAMS: No teams found for this user.\n'
+        lines = [f'MICROSOFT TEAMS — {len(teams)} team(s):']
+        for t in teams[:5]:
+            lines.append(f'- {t["name"]} (id: {t["id"]})')
+            channels = list_team_channels(t['id'])
+            for ch in channels[:4]:
+                lines.append(f'    #{ch["name"]} (id: {ch["id"]})')
+                # If query matches channel name, pull recent messages
+                if query and any(word in ch['name'].lower() for word in query.lower().split()):
+                    msgs = get_channel_messages(t['id'], ch['id'], count=10)
+                    for msg in msgs:
+                        lines.append(f'      [{msg["created"]}] {msg["from"]}: {msg["body"][:150]}')
+        return '\n'.join(lines) + '\n'
+    except Exception as e:
+        return f'[Teams context error: {e}]\n'

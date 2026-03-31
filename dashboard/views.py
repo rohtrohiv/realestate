@@ -26674,6 +26674,20 @@ def _ai_chat_inner(request):
 			'process for', 'procedure for', 'checkscan', 'check scan', 'yardi', 'realpage',
 			'article', 'support team', 'written by', 'find an article', 'look up',
 		])
+		_wants_mail = any(w in _msg_lower for w in [
+			'email', 'inbox', 'unread', 'mail', 'outlook', 'message from', 'did i get',
+			'check my email', 'any emails', 'emails from', 'sent me', 'read my',
+		])
+		_wants_calendar = any(w in _msg_lower for w in [
+			'calendar', 'meeting', 'schedule', 'appointment', 'event', 'what do i have',
+			'what\'s on my', 'my day', 'today\'s meetings', 'upcoming', 'remind me',
+			'book a meeting', 'schedule a meeting', 'create a meeting', 'set up a meeting',
+			'add to calendar', 'block time', 'teams meeting', 'invite',
+		])
+		_wants_teams = any(w in _msg_lower for w in [
+			'teams', 'channel', 'teams message', 'posted in', 'what\'s in', 'chat in',
+			'teams channel', 'what was said', 'teams post',
+		])
 
 		# Build current user identity string — Graph AD data takes priority over CSV
 		_cu = request.user
@@ -26840,6 +26854,58 @@ def _ai_chat_inner(request):
 						'Do NOT say you cannot access the support desk — you have full access to the Olympus HappyFox KB.\n'
 					)
 					portfolio_context += _kb_context
+			except Exception:
+				pass
+
+		# Outlook Mail context
+		if _wants_mail and _cu_email:
+			try:
+				from dashboard.graph_api import olly_mail_context
+				import re as _re3
+				_mail_stop = {'the', 'a', 'an', 'for', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'by',
+							  'is', 'it', 'do', 'can', 'you', 'me', 'my', 'check', 'read', 'get', 'show',
+							  'please', 'any', 'have', 'from', 'that', 'this', 'email', 'mail', 'inbox'}
+				_mail_words = [w for w in _re3.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _mail_stop]
+				_mail_query = ' '.join(_mail_words[:4]) if _mail_words else None
+				_mail_ctx = olly_mail_context(_cu_email, query=_mail_query)
+				_mail_ctx += (
+					'INSTRUCTIONS: You have full access to this user\'s Outlook inbox via Microsoft Graph. '
+					'Summarize the emails above and offer to read any in full. '
+					'If they ask you to send an email, draft it with To:/Subject:/Body: format.\n'
+				)
+				portfolio_context += _mail_ctx
+			except Exception:
+				pass
+
+		# Calendar context
+		if _wants_calendar and _cu_email:
+			try:
+				from dashboard.graph_api import olly_calendar_context
+				_cal_ctx = olly_calendar_context(_cu_email, days=7)
+				_cal_ctx += (
+					'INSTRUCTIONS: You have full access to this user\'s Outlook calendar via Microsoft Graph. '
+					'Summarize upcoming events. If they want to create a meeting, confirm the details '
+					'(subject, date/time, attendees) then say "I\'ll create that meeting now" — '
+					'the system will handle it via the ai-create-event endpoint.\n'
+				)
+				portfolio_context += _cal_ctx
+			except Exception:
+				pass
+
+		# Teams context
+		if _wants_teams and _cu_email:
+			try:
+				from dashboard.graph_api import olly_teams_context
+				import re as _re4
+				_teams_stop = {'the', 'a', 'an', 'in', 'on', 'at', 'teams', 'channel', 'what', 'show', 'me'}
+				_teams_words = [w for w in _re4.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _teams_stop]
+				_teams_query = ' '.join(_teams_words[:4]) if _teams_words else None
+				_teams_ctx = olly_teams_context(_cu_email, query=_teams_query)
+				_teams_ctx += (
+					'INSTRUCTIONS: You have access to this user\'s Microsoft Teams via Graph API. '
+					'Summarize the channels and any messages shown above.\n'
+				)
+				portfolio_context += _teams_ctx
 			except Exception:
 				pass
 
@@ -27128,6 +27194,88 @@ def ai_sharepoint(request):
 	except Exception as e:
 		import traceback as _tb
 		print('[SHAREPOINT]', _tb.format_exc())
+		return JsonResponse({'error': str(e)}, status=500)
+
+
+@login_required
+def ai_send_mail(request):
+	"""Send an email on behalf of the logged-in user via Microsoft Graph."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Unauthorized'}, status=401)
+	try:
+		body = json.loads(request.body)
+		to_raw = body.get('to', '')
+		subject = body.get('subject', '').strip()
+		mail_body = body.get('body', '').strip()
+		cc_raw = body.get('cc', '')
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'error': 'Invalid request'}, status=400)
+
+	from_email = request.user.email
+	if not from_email:
+		return JsonResponse({'error': 'Logged-in user has no email address'}, status=400)
+	if not subject or not mail_body:
+		return JsonResponse({'error': 'Subject and body are required'}, status=400)
+
+	# Parse comma-separated recipients
+	to_emails = [e.strip() for e in to_raw.replace(';', ',').split(',') if e.strip()]
+	cc_emails = [e.strip() for e in cc_raw.replace(';', ',').split(',') if e.strip()]
+	if not to_emails:
+		return JsonResponse({'error': 'At least one recipient required'}, status=400)
+
+	try:
+		from dashboard.graph_api import send_mail as _send_mail
+		# Wrap plain text body in basic HTML
+		html_body = mail_body.replace('\n', '<br>')
+		ok = _send_mail(from_email, to_emails, subject, html_body, cc_emails=cc_emails or None)
+		if ok:
+			return JsonResponse({'success': True, 'to': to_emails, 'subject': subject})
+		else:
+			return JsonResponse({'error': 'Failed to send email — check Graph API permissions'}, status=500)
+	except Exception as e:
+		return JsonResponse({'error': str(e)}, status=500)
+
+
+@login_required
+def ai_create_event(request):
+	"""Create a calendar event on behalf of the logged-in user via Microsoft Graph."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Unauthorized'}, status=401)
+	try:
+		body = json.loads(request.body)
+		subject = body.get('subject', '').strip()
+		start_iso = body.get('start', '').strip()   # e.g. "2026-04-01T10:00:00"
+		end_iso = body.get('end', '').strip()         # e.g. "2026-04-01T11:00:00"
+		attendees_raw = body.get('attendees', '')
+		location = body.get('location', '').strip()
+		event_body = body.get('body', '').strip()
+		is_online = body.get('is_online', False)
+	except (json.JSONDecodeError, KeyError):
+		return JsonResponse({'error': 'Invalid request'}, status=400)
+
+	user_email = request.user.email
+	if not user_email:
+		return JsonResponse({'error': 'Logged-in user has no email address'}, status=400)
+	if not subject or not start_iso or not end_iso:
+		return JsonResponse({'error': 'subject, start, and end are required'}, status=400)
+
+	attendees = [e.strip() for e in attendees_raw.replace(';', ',').split(',') if e.strip()] if attendees_raw else []
+
+	try:
+		from dashboard.graph_api import create_calendar_event
+		result = create_calendar_event(
+			user_email, subject, start_iso, end_iso,
+			attendees=attendees, location=location, body=event_body, is_online=is_online,
+		)
+		if result:
+			return JsonResponse({'success': True, 'event': result})
+		else:
+			return JsonResponse({'error': 'Failed to create event — check Graph API permissions'}, status=500)
+	except Exception as e:
 		return JsonResponse({'error': str(e)}, status=500)
 
 
