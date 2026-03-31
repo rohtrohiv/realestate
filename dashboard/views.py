@@ -26763,6 +26763,16 @@ def _ai_chat_inner(request):
 			'scrape status', 'is the scraper done', 'scraper status', 'scrape done',
 			'did the scraper finish', 'realpage status',
 		])
+		_wants_deploy = any(w in _msg_lower for w in [
+			'deploy to prod', 'deploy to production', 'push to prod', 'push to production',
+			'deploy to test', 'deploy to testing', 'push to test',
+			'deploy the app', 'deploy the code', 'push the code',
+			'run the deploy', 'run deploy',
+		])
+		_wants_deploy_status = any(w in _msg_lower for w in [
+			'deploy status', 'deployment status', 'is the deploy done',
+			'did the deploy finish', 'deploy done', 'is it deployed',
+		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
 			'search for', 'google', 'find online', 'what is the latest',
@@ -27361,6 +27371,69 @@ def _ai_chat_inner(request):
 						portfolio_context += 'REALPAGE SCRAPE STATUS: No scrape has been run recently.\n\n'
 			except Exception as _rp_exc:
 				print(f'[OLLY] RealPage trigger error: {_rp_exc}')
+
+		# Deploy trigger
+		if _wants_deploy or _wants_deploy_status:
+			try:
+				from django.core.cache import cache as _dep_cache
+				_dep_cache_key = f'olly_deploy_{request.user.id}'
+				if _wants_deploy:
+					# Determine target
+					_dep_target = 'test' if any(w in _msg_lower for w in ['test', 'testing']) else 'prod'
+					# Determine branch (look for "branch X" or "deploy X branch")
+					_dep_branch = None
+					import re as _dep_re
+					_branch_match = _dep_re.search(r'branch\s+(\S+)', _msg_lower)
+					if _branch_match:
+						_dep_branch = _branch_match.group(1)
+					import threading as _dep_t
+					def _dep_run(_target, _branch):
+						try:
+							import subprocess
+							cmd = [r'C:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app\.venv\Scripts\python.exe',
+								   r'Z:\app\deploy.py', '--test' if _target == 'test' else '']
+							if _branch:
+								cmd.extend(['--branch', _branch])
+							cmd = [c for c in cmd if c]  # remove empty strings
+							result = subprocess.run(cmd, capture_output=True, text=True,
+								timeout=300, input='yes\n',
+								env={**__import__('os').environ, 'PYTHONIOENCODING': 'utf-8'})
+							_dep_cache.set(_dep_cache_key, {
+								'status': 'done', 'target': _target,
+								'branch': _branch or 'current',
+								'output': result.stdout[-500:] if result.stdout else '',
+								'success': result.returncode == 0,
+							}, timeout=600)
+						except Exception as _dep_e:
+							_dep_cache.set(_dep_cache_key, {'status': 'error', 'error': str(_dep_e)}, timeout=600)
+					_dep_cache.set(_dep_cache_key, {'status': 'running', 'target': _dep_target}, timeout=600)
+					_dep_t.Thread(target=_dep_run, args=(_dep_target, _dep_branch), daemon=True).start()
+					_dep_label = 'PRODUCTION' if _dep_target == 'prod' else 'TEST'
+					portfolio_context += (
+						f'ACTION COMPLETED — Started deployment to {_dep_label}' +
+						(f' (branch: {_dep_branch})' if _dep_branch else '') + '.\n'
+						f'INSTRUCTIONS: Tell the user the deployment is running. It usually takes 1-2 minutes. '
+						f'They can ask "deploy status" to check progress. '
+						f'The deploy will pull latest code, install dependencies, run migrations, and restart the server.\n\n'
+					)
+				elif _wants_deploy_status:
+					_dep_result = _dep_cache.get(_dep_cache_key, {'status': 'idle'})
+					_dep_status = _dep_result.get('status', 'idle')
+					if _dep_status == 'running':
+						portfolio_context += f'DEPLOY STATUS: Still deploying to {_dep_result.get("target", "unknown").upper()}. Check again in a minute.\n\n'
+					elif _dep_status == 'done':
+						_dep_ok = _dep_result.get('success', False)
+						_dep_tgt = _dep_result.get('target', 'unknown').upper()
+						if _dep_ok:
+							portfolio_context += f'DEPLOY STATUS: Successfully deployed to {_dep_tgt} (branch: {_dep_result.get("branch", "current")}).\n\n'
+						else:
+							portfolio_context += f'DEPLOY STATUS: Deployment to {_dep_tgt} finished with errors.\nOutput: {_dep_result.get("output", "no output")}\n\n'
+					elif _dep_status == 'error':
+						portfolio_context += f'DEPLOY STATUS: Deployment failed — {_dep_result.get("error", "unknown error")}.\n\n'
+					else:
+						portfolio_context += 'DEPLOY STATUS: No deployment has been run recently.\n\n'
+			except Exception as _dep_exc:
+				print(f'[OLLY] Deploy trigger error: {_dep_exc}')
 
 		# Web search via Perplexity
 		if _wants_web_search:
