@@ -103,18 +103,55 @@ const Insight=({icon,color,children})=>(<div style={{display:"flex",gap:10,paddi
 const TH=({children,align="left",style:st})=>(<th style={{padding:"9px 10px",textAlign:align,color:C.txL,fontWeight:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",whiteSpace:"nowrap",borderBottom:`2px solid ${C.border}`,background:C.alt,position:"sticky",top:0,zIndex:1,...st}}>{children}</th>);
 const TD=({children,style:st,bold,gold})=>(<td style={{padding:"8px 10px",fontSize:12,color:gold?C.gold:bold?C.tx:C.txM,fontWeight:bold||gold?600:400,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap",...st}}>{children}</td>);
 
+function CommunitiesModal({onClose}){
+  const[q,setQ]=useState("");
+  const filtered=D.props.filter(p=>(p.name||p.id||"").toLowerCase().includes(q.toLowerCase()));
+  return(
+    <div onClick={e=>{if(e.target===e.currentTarget)onClose();}} style={{position:"fixed",inset:0,zIndex:9999,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center"}}>
+      <div style={{background:"#fff",borderRadius:16,maxWidth:520,width:"90vw",padding:"32px 24px",boxShadow:"0 8px 32px rgba(0,0,0,.18)",position:"relative",maxHeight:"80vh",display:"flex",flexDirection:"column"}}>
+        <button onClick={onClose} style={{position:"absolute",top:18,right:18,background:"none",border:"none",fontSize:28,color:"#273B56",cursor:"pointer",lineHeight:1}}>&times;</button>
+        <h2 style={{margin:"0 0 16px",color:"#273B56",fontSize:22,fontWeight:700}}>Communities <span style={{fontSize:15,fontWeight:500}}>({D.props.length})</span></h2>
+        <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search communities..." style={{width:"100%",padding:"10px 16px",borderRadius:8,border:"1px solid #cfd8dc",fontSize:15,outline:"none",boxSizing:"border-box",marginBottom:14}}/>
+        <div style={{overflowY:"auto",flex:1}}>
+          <table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead>
+              <tr style={{background:"#f1f5f4"}}>
+                <th style={{padding:"8px 14px",textAlign:"left",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Code</th>
+                <th style={{padding:"8px 14px",textAlign:"left",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Community</th>
+                <th style={{padding:"8px 14px",textAlign:"right",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Units</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length===0&&<tr><td colSpan={3} style={{padding:16,textAlign:"center",color:"#999"}}>No communities found</td></tr>}
+              {filtered.map((p,i)=>(
+                <tr key={p.id||i} style={{borderBottom:"1px solid #f0f0f0"}}>
+                  <td style={{padding:"8px 14px",fontSize:14,color:"#6D6A63",fontWeight:500}}>{p.code||"—"}</td>
+                  <td style={{padding:"8px 14px",fontSize:14,color:"#1a1a1a"}}>{p.name||p.id}</td>
+                  <td style={{padding:"8px 14px",fontSize:14,textAlign:"right",color:"#6D6A63"}}>{(p.units||0).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function App(){
   const[view,setView]=useState({page:"portfolio",propId:null});
+  const[showCommModal,setShowCommModal]=useState(false);
   const go=(page,propId=null)=>setView({page,propId});
   const prop=view.propId?D.props.find(p=>p.id===view.propId):null;
 
   return(<div style={{background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
+    {showCommModal&&<CommunitiesModal onClose={()=>setShowCommModal(false)}/>}
     {view.page==="portfolio"&&<div style={{background:"#fff",borderBottom:`1px solid ${C.border}`,padding:"10px 32px",margin:"0 -24px 28px",position:"sticky",top:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
       <div style={{display:"flex",alignItems:"center",width:"100%",justifyContent:"space-between"}}>
         <div style={{flex:1}}>
           <div style={{fontSize:13,fontWeight:700,color:"#C69214",textTransform:"uppercase",letterSpacing:".06em",marginTop:2}}>Financial Reporting</div>
           <div style={{fontSize:12,color:"#6D6A63",marginTop:2}}>
-            <span style={{fontWeight:600,color:"#3B7DD8",textDecoration:"underline",textDecorationStyle:"dotted",cursor:"pointer"}} onClick={()=>go("portfolio")}>{D.props.length} Communit{D.props.length===1?"y":"ies"}</span>
+            <span style={{fontWeight:600,color:"#3B7DD8",textDecoration:"underline",textDecorationStyle:"dotted",cursor:"pointer"}} onClick={()=>setShowCommModal(true)}>{D.props.length} Communit{D.props.length===1?"y":"ies"}</span>
             {" \u00B7 "}{(__TOTAL_UNITS__||D.props.reduce((s,p)=>s+(p.units||0),0)).toLocaleString()}{" Units"}
             {" \u00B7 As of "}
             <select onChange={e=>{const url=new URL(window.location.href);url.searchParams.set('year',D.selected_year);url.searchParams.set('month',D.selected_year+'-'+e.target.value);window.location.href=url.toString()}} value={D.selected_month||""} style={{background:"transparent",border:"none",borderBottom:"1px dotted #3B7DD8",borderRadius:0,color:"#3B7DD8",fontSize:"inherit",fontWeight:600,padding:"0 2px 1px",cursor:"pointer",outline:"none",fontFamily:"inherit"}}>

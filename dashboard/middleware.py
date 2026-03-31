@@ -85,7 +85,6 @@ _SHARED_CHILD_PREFIXES = (
     '/drillthrough/',
     '/api/',
     '/ai-',
-    '/renewal-conversion/',
     '/verification/',
 )
 
@@ -111,12 +110,18 @@ def _is_path_allowed(path: str, group_slugs: set) -> bool:
     # Normalize: ensure trailing slash so "/dashboard" matches prefix "/dashboard/"
     norm = path if path.endswith('/') else path + '/'
 
-    # Check per-group DB policy for direct page access
+    # Check per-group DB policy for direct page access.
+    # Use exact prefix match: norm must start with the registered prefix AND
+    # the next character (if any) must be '/' or end-of-string, preventing
+    # /insights/investor/ from granting access to /insights/reputation/.
     cache = _get_cache()
     for group in group_slugs:
         allowed_prefixes = cache.get(group, frozenset())
         for prefix in allowed_prefixes:
-            if prefix and norm.startswith(prefix):
+            if not prefix:
+                continue
+            p = prefix if prefix.endswith('/') else prefix + '/'
+            if norm.startswith(p):
                 return True
 
     # Shared child paths (drill-throughs, filters, API calls) are allowed

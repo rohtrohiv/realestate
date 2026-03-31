@@ -830,6 +830,7 @@ def _build_property(code, name, units, sqft, city, state, meta,
 
     return {
         'id': _slugify(name),
+        'code': code,
         'name': name,
         'short': _short_name(name),
         'units': units,
