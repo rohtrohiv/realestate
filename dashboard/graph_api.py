@@ -542,6 +542,193 @@ def olly_mail_context(user_email: str, query: str = None) -> str:
         return f'[Mail context error: {e}]\n'
 
 
+# ── Mail Management ───────────────────────────────────────────────────────────
+
+def _graph_patch(path: str, payload: dict) -> dict:
+    """PATCH a Graph API endpoint and return parsed JSON."""
+    url = path if path.startswith('http') else f'{GRAPH_BASE}{path}'
+    token = get_access_token()
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers={
+        'Authorization': f'Bearer {token}',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+    }, method='PATCH')
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = resp.read()
+        return json.loads(body) if body else {}
+
+
+def _graph_delete(path: str) -> bool:
+    """DELETE a Graph API resource. Returns True on success."""
+    url = path if path.startswith('http') else f'{GRAPH_BASE}{path}'
+    token = get_access_token()
+    req = urllib.request.Request(url, headers={
+        'Authorization': f'Bearer {token}',
+    }, method='DELETE')
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status in (200, 204)
+    except Exception:
+        return False
+
+
+def list_mail_folders(user_email: str) -> list[dict]:
+    """List all mail folders for a user."""
+    try:
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/mailFolders',
+            {'$select': 'id,displayName,totalItemCount,unreadItemCount', '$top': 50}
+        )
+        return [{'id': f['id'], 'name': f.get('displayName', ''), 'total': f.get('totalItemCount', 0), 'unread': f.get('unreadItemCount', 0)}
+                for f in result.get('value', [])]
+    except Exception as e:
+        print(f'[Graph] list_mail_folders error: {e}')
+        return []
+
+
+def create_mail_folder(user_email: str, folder_name: str, parent_folder_id: str = None) -> dict | None:
+    """Create a new mail folder, optionally as a child of another folder."""
+    try:
+        if parent_folder_id:
+            path = f'/users/{urllib.parse.quote(user_email)}/mailFolders/{parent_folder_id}/childFolders'
+        else:
+            path = f'/users/{urllib.parse.quote(user_email)}/mailFolders'
+        result = _graph_post(path, {'displayName': folder_name})
+        return {'id': result.get('id', ''), 'name': result.get('displayName', folder_name)}
+    except Exception as e:
+        print(f'[Graph] create_mail_folder error: {e}')
+        return None
+
+
+def move_message(user_email: str, message_id: str, destination_folder_id: str) -> bool:
+    """Move a message to a folder."""
+    try:
+        _graph_post(
+            f'/users/{urllib.parse.quote(user_email)}/messages/{message_id}/move',
+            {'destinationId': destination_folder_id}
+        )
+        return True
+    except Exception as e:
+        print(f'[Graph] move_message error: {e}')
+        return False
+
+
+def mark_message_read(user_email: str, message_id: str, is_read: bool = True) -> bool:
+    """Mark a message as read or unread."""
+    try:
+        _graph_patch(
+            f'/users/{urllib.parse.quote(user_email)}/messages/{message_id}',
+            {'isRead': is_read}
+        )
+        return True
+    except Exception as e:
+        print(f'[Graph] mark_message_read error: {e}')
+        return False
+
+
+def delete_message(user_email: str, message_id: str) -> bool:
+    """Move a message to Deleted Items (soft delete)."""
+    try:
+        _graph_post(
+            f'/users/{urllib.parse.quote(user_email)}/messages/{message_id}/move',
+            {'destinationId': 'deleteditems'}
+        )
+        return True
+    except Exception as e:
+        print(f'[Graph] delete_message error: {e}')
+        return False
+
+
+def bulk_mark_read(user_email: str, folder: str = 'inbox', sender_filter: str = None,
+                   subject_filter: str = None, count: int = 50) -> dict:
+    """Mark multiple messages as read, optionally filtered by sender or subject."""
+    try:
+        params = {'$top': count, '$select': 'id,isRead,from,subject', '$filter': 'isRead eq false'}
+        if sender_filter:
+            params['$filter'] += f" and contains(from/emailAddress/address, '{sender_filter}')"
+        result = _graph(f'/users/{urllib.parse.quote(user_email)}/mailFolders/{folder}/messages', params)
+        messages = result.get('value', [])
+        marked = 0
+        for m in messages:
+            if mark_message_read(user_email, m['id'], True):
+                marked += 1
+        return {'marked': marked, 'total': len(messages)}
+    except Exception as e:
+        print(f'[Graph] bulk_mark_read error: {e}')
+        return {'marked': 0, 'total': 0, 'error': str(e)}
+
+
+def bulk_move_by_sender(user_email: str, sender_email: str, destination_folder_id: str,
+                        count: int = 50) -> dict:
+    """Move all emails from a specific sender to a folder."""
+    try:
+        encoded_sender = sender_email.replace("'", "''")
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/messages',
+            {'$filter': f"from/emailAddress/address eq '{encoded_sender}'",
+             '$top': count, '$select': 'id,subject,from'}
+        )
+        messages = result.get('value', [])
+        moved = 0
+        for m in messages:
+            if move_message(user_email, m['id'], destination_folder_id):
+                moved += 1
+        return {'moved': moved, 'total': len(messages)}
+    except Exception as e:
+        print(f'[Graph] bulk_move_by_sender error: {e}')
+        return {'moved': 0, 'total': 0, 'error': str(e)}
+
+
+def get_inbox_summary(user_email: str) -> dict:
+    """Get a summary of the inbox — unread count, top senders, folder list."""
+    try:
+        folders = list_mail_folders(user_email)
+        inbox = next((f for f in folders if f['name'].lower() == 'inbox'), None)
+        unread_emails = list_user_emails(user_email, folder='inbox', count=50)
+        unread = [e for e in unread_emails if not e['is_read']]
+
+        # Count by sender
+        sender_counts = {}
+        for e in unread:
+            s = e.get('from_name') or e.get('from', 'Unknown')
+            sender_counts[s] = sender_counts.get(s, 0) + 1
+        top_senders = sorted(sender_counts.items(), key=lambda x: x[1], reverse=True)[:8]
+
+        return {
+            'inbox_total': inbox['total'] if inbox else 0,
+            'inbox_unread': inbox['unread'] if inbox else 0,
+            'folders': folders,
+            'top_unread_senders': top_senders,
+        }
+    except Exception as e:
+        print(f'[Graph] get_inbox_summary error: {e}')
+        return {}
+
+
+def olly_inbox_summary(user_email: str) -> str:
+    """Format inbox summary for Olly's system prompt."""
+    try:
+        summary = get_inbox_summary(user_email)
+        if not summary:
+            return 'INBOX SUMMARY: Could not retrieve inbox data.\n'
+        lines = [f'INBOX SUMMARY:',
+                 f'- Total messages: {summary.get("inbox_total", 0):,}',
+                 f'- Unread: {summary.get("inbox_unread", 0):,}']
+        if summary.get('top_unread_senders'):
+            lines.append('- Top unread senders:')
+            for name, count in summary['top_unread_senders']:
+                lines.append(f'    {name}: {count} unread')
+        if summary.get('folders'):
+            lines.append('- Folders:')
+            for f in summary['folders'][:10]:
+                lines.append(f'    {f["name"]}: {f["total"]} total, {f["unread"]} unread')
+        lines.append('\nINSTRUCTIONS: You can help the user organize their inbox. Actions available: mark as read, move to folder, delete, create folder, bulk-move by sender. Always confirm before bulk deleting. Use the /ai-inbox-action/ endpoint for all actions.\n')
+        return '\n'.join(lines) + '\n'
+    except Exception as e:
+        return f'[Inbox summary error: {e}]\n'
+
+
 # ── Calendar ──────────────────────────────────────────────────────────────────
 
 def list_user_events(user_email: str, days: int = 7) -> list[dict]:

@@ -65,6 +65,7 @@ urlpatterns = [
     path('ai-tts/', views.ai_tts, name='ai_tts'),
     path('ai-sharepoint/', views.ai_sharepoint, name='ai_sharepoint'),
     path('ai-send-mail/', views.ai_send_mail, name='ai_send_mail'),
+    path('ai-inbox-action/', views.ai_inbox_action, name='ai_inbox_action'),
     path('ai-create-event/', views.ai_create_event, name='ai_create_event'),
     path('ai-report-pdf/', views.ai_report_pdf, name='ai_report_pdf'),
     path('ai-chart-pdf/', views.ai_chart_pdf, name='ai_chart_pdf'),

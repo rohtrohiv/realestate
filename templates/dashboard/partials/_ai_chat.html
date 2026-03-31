@@ -681,6 +681,73 @@ function _addCalendarButtons(container) {
   document.getElementById('_calDismiss').onclick = function() { calDiv.remove(); };
 }
 
+// ── Inbox action buttons ──
+function _addInboxButtons(container) {
+  var text = container.innerText || '';
+
+  // Detect bulk mark-as-read suggestion
+  var markReadMatch = text.match(/mark\s+(?:all\s+)?(?:(\d+)\s+)?(?:unread\s+)?emails?\s+(?:from\s+([^\s,]+))?\s*as\s+read/i);
+  // Detect bulk move suggestion
+  var moveMatch = text.match(/move\s+(?:all\s+)?(?:emails?\s+)?from\s+([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/i);
+  // Detect create folder
+  var folderMatch = text.match(/create\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called\s+|named\s+)?[""']?([^"'\n,\.]{2,30})[""']?/i);
+
+  if (!markReadMatch && !moveMatch && !folderMatch) return;
+
+  var actionDiv = document.createElement('div');
+  actionDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(251,191,36,.06);border:1px solid rgba(251,191,36,.2);border-radius:12px;font-size:13px;';
+  var btns = '<div style="font-weight:600;color:#FBBF24;margin-bottom:10px;">📬 Apply this inbox action?</div><div style="display:flex;gap:10px;flex-wrap:wrap;">';
+
+  if (markReadMatch) {
+    var senderFilter = markReadMatch[2] || '';
+    btns += '<button class="_inboxAct" data-action="bulk_mark_read" data-sender="' + senderFilter + '" '
+      + 'style="padding:8px 20px;border-radius:8px;border:none;background:#D97706;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Mark as Read</button>';
+  }
+  if (folderMatch) {
+    var folderName = folderMatch[1].trim();
+    btns += '<button class="_inboxAct" data-action="create_folder" data-folder-name="' + folderName + '" '
+      + 'style="padding:8px 20px;border-radius:8px;border:none;background:#0369A1;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Create Folder</button>';
+  }
+  btns += '<button class="_inboxDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button></div>';
+  actionDiv.innerHTML = btns;
+  container.appendChild(actionDiv);
+
+  actionDiv.querySelectorAll('._inboxAct').forEach(function(btn) {
+    btn.onclick = function() {
+      var act = btn.dataset.action;
+      var payload = {action: act};
+      if (btn.dataset.sender) payload.sender_email = btn.dataset.sender;
+      if (btn.dataset.folderName) payload.folder_name = btn.dataset.folderName;
+      btn.disabled = true; btn.textContent = 'Working…';
+      fetch('/ai-inbox-action/', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+        body: JSON.stringify(payload)
+      })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var note = document.createElement('div');
+        note.style.cssText = 'margin-top:10px;padding:8px 14px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:8px;font-size:12px;color:#22915A;';
+        if (d.success) {
+          var msg = act === 'bulk_mark_read' ? ('Marked ' + (d.marked || 0) + ' emails as read.')
+                  : act === 'create_folder' ? ('Folder "' + (payload.folder_name) + '" created.')
+                  : act === 'bulk_move' ? ('Moved ' + (d.moved || 0) + ' emails.')
+                  : 'Done.';
+          note.textContent = '✓ ' + msg;
+        } else {
+          note.style.color = '#F87171';
+          note.textContent = '✗ ' + (d.error || 'Action failed');
+        }
+        actionDiv.appendChild(note);
+        btn.closest('div').querySelectorAll('._inboxAct').forEach(function(b) { b.remove(); });
+      })
+      .catch(function(e) { btn.disabled = false; btn.textContent = 'Retry'; });
+    };
+  });
+
+  actionDiv.querySelector('._inboxDismiss').onclick = function() { actionDiv.remove(); };
+}
+
 // ── Chart rendering colors (dark-theme friendly, high contrast) ──
 const chartColors = [
   '#60A5FA', '#A78BFA', '#34D399', '#FBBF24', '#F87171',
@@ -873,7 +940,7 @@ function appendMsg(role, text, rawHtml=false){
   // Initialize any charts and detect email drafts in the newly appended message
   if (role === 'assistant') {
     setTimeout(() => initCharts(div), 50);
-    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); }, 100);
+    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); _addInboxButtons(div); }, 100);
   }
 }
 
@@ -1351,7 +1418,7 @@ function _showOllyResponse(text) {
   overlay.style.display = 'block';
   // Init charts and email buttons
   setTimeout(function() { initCharts(overlay); }, 100);
-  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); }, 150);
+  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); _addInboxButtons(overlay); }, 150);
   // Do NOT auto-hide — user closes with X button
 }
 

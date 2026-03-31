@@ -26677,6 +26677,13 @@ def _ai_chat_inner(request):
 		_wants_mail = any(w in _msg_lower for w in [
 			'email', 'inbox', 'unread', 'mail', 'outlook', 'message from', 'did i get',
 			'check my email', 'any emails', 'emails from', 'sent me', 'read my',
+			'clean', 'organize', 'folder', 'mark as read', 'delete emails', 'move emails',
+			'archive', 'sort my', 'tidy', 'clear out', 'bulk', 'clutter',
+		])
+		_wants_inbox_mgmt = any(w in _msg_lower for w in [
+			'clean', 'organize', 'folder', 'mark as read', 'delete emails', 'move emails',
+			'archive', 'sort my', 'tidy', 'clear out', 'bulk', 'clutter', 'unread emails',
+			'mark all', 'move all', 'delete all',
 		])
 		_wants_calendar = any(w in _msg_lower for w in [
 			'calendar', 'meeting', 'schedule', 'appointment', 'event', 'what do i have',
@@ -26854,6 +26861,14 @@ def _ai_chat_inner(request):
 						'Do NOT say you cannot access the support desk — you have full access to the Olympus HappyFox KB.\n'
 					)
 					portfolio_context += _kb_context
+			except Exception:
+				pass
+
+		# Inbox management summary
+		if _wants_inbox_mgmt and _cu_email:
+			try:
+				from dashboard.graph_api import olly_inbox_summary
+				portfolio_context += olly_inbox_summary(_cu_email)
 			except Exception:
 				pass
 
@@ -27234,6 +27249,83 @@ def ai_send_mail(request):
 			return JsonResponse({'success': True, 'to': to_emails, 'subject': subject})
 		else:
 			return JsonResponse({'error': 'Failed to send email — check Graph API permissions'}, status=500)
+	except Exception as e:
+		return JsonResponse({'error': str(e)}, status=500)
+
+
+@login_required
+def ai_inbox_action(request):
+	"""Perform inbox management actions on behalf of the logged-in user via Microsoft Graph."""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'Method not allowed'}, status=405)
+	try:
+		body = json.loads(request.body)
+		action = body.get('action', '')        # mark_read | move | delete | create_folder | bulk_move | bulk_mark_read | summary
+		message_id = body.get('message_id', '')
+		folder_id = body.get('folder_id', '')
+		folder_name = body.get('folder_name', '')
+		sender_email = body.get('sender_email', '')
+		is_read = body.get('is_read', True)
+		count = int(body.get('count', 50))
+	except (json.JSONDecodeError, KeyError, ValueError):
+		return JsonResponse({'error': 'Invalid request'}, status=400)
+
+	user_email = request.user.email
+	if not user_email:
+		return JsonResponse({'error': 'Logged-in user has no email address'}, status=400)
+
+	try:
+		from dashboard.graph_api import (
+			mark_message_read, move_message, delete_message,
+			create_mail_folder, bulk_mark_read, bulk_move_by_sender,
+			get_inbox_summary, list_mail_folders,
+		)
+
+		if action == 'mark_read':
+			if not message_id:
+				return JsonResponse({'error': 'message_id required'}, status=400)
+			ok = mark_message_read(user_email, message_id, is_read=is_read)
+			return JsonResponse({'success': ok})
+
+		elif action == 'move':
+			if not message_id or not folder_id:
+				return JsonResponse({'error': 'message_id and folder_id required'}, status=400)
+			ok = move_message(user_email, message_id, folder_id)
+			return JsonResponse({'success': ok})
+
+		elif action == 'delete':
+			if not message_id:
+				return JsonResponse({'error': 'message_id required'}, status=400)
+			ok = delete_message(user_email, message_id)
+			return JsonResponse({'success': ok})
+
+		elif action == 'create_folder':
+			if not folder_name:
+				return JsonResponse({'error': 'folder_name required'}, status=400)
+			result = create_mail_folder(user_email, folder_name, parent_folder_id=folder_id or None)
+			return JsonResponse({'success': bool(result), 'folder': result})
+
+		elif action == 'bulk_mark_read':
+			result = bulk_mark_read(user_email, folder='inbox', sender_filter=sender_email or None, count=count)
+			return JsonResponse({'success': True, **result})
+
+		elif action == 'bulk_move':
+			if not sender_email or not folder_id:
+				return JsonResponse({'error': 'sender_email and folder_id required'}, status=400)
+			result = bulk_move_by_sender(user_email, sender_email, folder_id, count=count)
+			return JsonResponse({'success': True, **result})
+
+		elif action == 'summary':
+			summary = get_inbox_summary(user_email)
+			return JsonResponse({'success': True, 'summary': summary})
+
+		elif action == 'list_folders':
+			folders = list_mail_folders(user_email)
+			return JsonResponse({'success': True, 'folders': folders})
+
+		else:
+			return JsonResponse({'error': f'Unknown action: {action}'}, status=400)
+
 	except Exception as e:
 		return JsonResponse({'error': str(e)}, status=500)
 
