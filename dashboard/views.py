@@ -26695,6 +26695,15 @@ def _ai_chat_inner(request):
 			'teams', 'channel', 'teams message', 'posted in', 'what\'s in', 'chat in',
 			'teams channel', 'what was said', 'teams post',
 		])
+		_wants_remember_early = any(re.search(rp, _msg_lower) for rp in [
+			r'\b(?:please\s+)?remember\s+(?:this|that)\b',
+			r'\bsave\s+(?:this|that)\b',
+			r"\bdon'?t\s+forget\b",
+			r'\bnote\s+(?:this|that)\b',
+			r'\bkeep\s+(?:this|that)\s+in\s+mind\b',
+			r'\bmake\s+(?:a\s+)?note\b',
+			r'\balways\s+remember\b',
+		])
 
 		# Build current user identity string — Graph AD data takes priority over CSV
 		_cu = request.user
@@ -26981,6 +26990,15 @@ def _ai_chat_inner(request):
 		if _user_profile_notes:
 			portfolio_context += _user_profile_notes + '\n'
 
+		# Memory confirmation — user said "remember this/that"
+		if _wants_remember_early:
+			portfolio_context += (
+				'MEMORY: The user has asked you to remember something from this conversation. '
+				'After your response, add one brief natural sentence confirming you saved it — '
+				'for example: "Got it, I\'ll remember that." or "Noted — saved to my memory." '
+				'Keep it short and conversational.\n\n'
+			)
+
 		portfolio_context += (
 			f"Format: use markdown (## headers, **bold** for key numbers, tables only for comparisons).\n"
 			f"- Use **bold** for key metrics, property names, and important values.\n"
@@ -27131,8 +27149,50 @@ def _ai_chat_inner(request):
 		_up2.total_messages = OllyMessage.objects.filter(conversation__user=request.user, role='user').count()
 		_up2.last_active = _tz.now()
 		_up2.save(update_fields=['total_conversations', 'total_messages', 'last_active', 'updated_at'])
-		# Auto-learn: if user corrects a name spelling, save it
-		_spell_patterns = re.findall(r'(?:spell|spelled|spelt|it\'?s|name is|actually)\s+([A-Z][a-z]+)', user_message)
+		# ── Explicit memory: "remember this / save that" ─────────────────────
+		_remember_triggers = [
+			r'\b(?:please\s+)?remember\s+(?:this|that)\b',
+			r'\bsave\s+(?:this|that)\b',
+			r"\bdon'?t\s+forget\b",
+			r'\bnote\s+(?:this|that)\b',
+			r'\bkeep\s+(?:this|that)\s+in\s+mind\b',
+			r'\bmake\s+(?:a\s+)?note\b',
+			r'\balways\s+remember\b',
+		]
+		_wants_remember = any(re.search(_rp, _msg_lower) for _rp in _remember_triggers)
+		if _wants_remember:
+			try:
+				import anthropic as _anth_m
+				from django.conf import settings as _s_m
+				_mem_client = _anth_m.Anthropic(api_key=getattr(_s_m, 'ANTHROPIC_API_KEY', ''))
+				_mem_resp = _mem_client.messages.create(
+					model='claude-haiku-4-5-20251001',
+					max_tokens=300,
+					system='Extract the key fact or preference the user wants saved. Return ONLY a JSON object: {"category": one of [company,process,preference,correction,terminology,contact,property], "title": short label under 60 chars, "content": the fact to remember in 1-2 sentences}.',
+					messages=[{'role': 'user', 'content': f'User said: {user_message}\nAssistant replied: {reply[:500]}'}]
+				)
+				_mem_text = _mem_resp.content[0].text.strip()
+				if _mem_text.startswith('```'):
+					_mem_text = re.sub(r'^```[a-z]*\n?', '', _mem_text)
+					_mem_text = re.sub(r'\n?```$', '', _mem_text)
+				_mem_data = json.loads(_mem_text)
+				OllyKnowledge.objects.update_or_create(
+					category=_mem_data.get('category', 'preference'),
+					title=(_mem_data.get('title') or user_message[:60]),
+					defaults={
+						'content': _mem_data.get('content', user_message),
+						'source_user': request.user,
+						'source_conversation': conv,
+						'confidence': 1.0,
+						'is_active': True,
+					}
+				)
+				print(f'[OLLY] Saved explicit memory: [{_mem_data.get("category")}] {_mem_data.get("title")}')
+			except Exception as _mem_exc:
+				print(f'[OLLY] Explicit memory save error: {_mem_exc}')
+
+		# ── Auto-learn: spelling corrections (synchronous) ──────────────────
+		_spell_patterns = re.findall(r"(?:spell|spelled|spelt|it'?s|name is|actually)\s+([A-Z][a-z]+)", user_message)
 		for _corrected in _spell_patterns:
 			OllyKnowledge.objects.update_or_create(
 				category='correction', title=f'Name spelling: {_corrected}',
@@ -27142,6 +27202,76 @@ def _ai_chat_inner(request):
 					'source_conversation': conv,
 				}
 			)
+
+		# ── Auto-learn: background Haiku extraction after every substantive turn ──
+		_bg_user_id = request.user.id
+		_bg_conv_id = conv.id if conv else None
+		_bg_user_msg = user_message
+		_bg_reply = reply
+
+		def _auto_learn_background():
+			"""Run Haiku to silently extract learnable facts from this exchange."""
+			try:
+				if len(_bg_user_msg) < 25:
+					return
+				import anthropic as _anth_bg
+				from django.conf import settings as _s_bg
+				_api_key_bg = getattr(_s_bg, 'ANTHROPIC_API_KEY', '')
+				if not _api_key_bg:
+					return
+				_c_bg = _anth_bg.Anthropic(api_key=_api_key_bg)
+				_r_bg = _c_bg.messages.create(
+					model='claude-haiku-4-5-20251001',
+					max_tokens=500,
+					system="""You extract learnable facts from property management AI conversations.
+Return a JSON array of 0-3 facts worth remembering long-term. Each: {"category": one of [company,process,preference,correction,terminology,contact,property], "title": short label under 60 chars, "content": 1-2 sentence fact}.
+Only save: non-obvious corrections, user preferences, business processes, people/contacts, property-specific facts.
+DO NOT save: generic KPIs, dashboard data, greetings, or common knowledge.
+Return ONLY the JSON array. Return [] if nothing worth saving.""",
+					messages=[{'role': 'user', 'content': f'User: {_bg_user_msg}\nOlly: {_bg_reply[:800]}'}]
+				)
+				import json as _j_bg, re as _re_bg
+				_bg_text = _r_bg.content[0].text.strip()
+				if _bg_text.startswith('```'):
+					_bg_text = _re_bg.sub(r'^```[a-z]*\n?', '', _bg_text)
+					_bg_text = _re_bg.sub(r'\n?```$', '', _bg_text)
+				_facts = _j_bg.loads(_bg_text)
+				if not isinstance(_facts, list):
+					return
+				from dashboard.models import OllyKnowledge as _OllyK
+				from django.contrib.auth.models import User as _BgUser
+				_user_obj = _BgUser.objects.get(id=_bg_user_id)
+				_conv_obj = None
+				if _bg_conv_id:
+					from dashboard.models import OllyConversation as _OllyC
+					_conv_obj = _OllyC.objects.filter(id=_bg_conv_id).first()
+				for _f in _facts[:3]:
+					if not isinstance(_f, dict) or not _f.get('title'):
+						continue
+					if _OllyK.objects.filter(title__iexact=_f['title'], is_active=True).exists():
+						continue
+					_OllyK.objects.create(
+						category=_f.get('category', 'company'),
+						title=_f['title'][:255],
+						content=_f.get('content', '')[:1000],
+						source_user=_user_obj,
+						source_conversation=_conv_obj,
+						confidence=0.75,
+						is_active=True,
+					)
+					print(f'[OLLY] Auto-learned: [{_f.get("category")}] {_f["title"]}')
+			except Exception as _bg_exc:
+				print(f'[OLLY] Auto-learn error: {_bg_exc}')
+			finally:
+				try:
+					from django.db import connection as _close_conn
+					_close_conn.close()
+				except Exception:
+					pass
+
+		import threading as _threading
+		_learn_thread = _threading.Thread(target=_auto_learn_background, daemon=True)
+		_learn_thread.start()
 	except Exception as _save_exc:
 		print(f'[OLLY] Error saving conversation: {_save_exc}')
 
