@@ -26871,6 +26871,12 @@ def _ai_chat_inner(request):
 			f"- If no employee is found and the name seems like a person, ask: 'I couldn't find that name in our directory. Could you spell it for me?'\n"
 			f"- Common voice mistakes: Nahal→Nehal, Neil→Nehal, Crystal→Cristal, Theresa→Teresa\n\n"
 
+			f"SOCIAL / SMALL TALK:\n"
+			f"- When the user says 'say hello to [name]', 'say hi to [name]', 'greet [name]', or introduces someone, "
+			f"be warm and social. Say hi to them by name, ask how they're doing, make light friendly conversation. "
+			f"It doesn't matter if it's a Teams meeting, in person, or on a call — just be personable and welcoming. "
+			f"Keep it brief and natural, like a friendly coworker would. Don't pivot to data or KPIs unless asked.\n\n"
+
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
 			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
@@ -27064,8 +27070,12 @@ def _ai_chat_inner(request):
 					return result
 
 				# --- Extract path from user message ---
-				# Match Z:\path\to\thing or Z:/path/to/thing (greedy, captures full path including spaces)
-				_z_path_match = _zre.search(r'[Zz]:[/\\]([^\'"]*?)(?:\s*$|\s*\?|\s*["\'])', user_message)
+				# Match Z:\path\to\thing.ext (greedy — captures full path including spaces, stops at end or quote)
+				# First try to match a file path (has extension)
+				_z_path_match = _zre.search(r'[Zz]:[/\\](.+?\.\w{2,5})(?:\s|$|["\'])', user_message)
+				if not _z_path_match:
+					# Try folder path (everything after Z:\ until end of message or quote)
+					_z_path_match = _zre.search(r'[Zz]:[/\\](.+?)(?:\s*$|\s*\?|\s*["\'])', user_message)
 				if not _z_path_match:
 					# Try without Z: prefix — match known folder names
 					_z_known = ['BI_Reports', 'BI_Employees', 'Monday Reports', 'Financial Data',

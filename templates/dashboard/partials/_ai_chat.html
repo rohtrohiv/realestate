@@ -19,6 +19,13 @@
     </label>
   </div>
   <div class="olly-body" id="ollyOverlayBody"></div>
+  <div style="display:flex;gap:4px;padding:6px 10px;border-top:1px solid rgba(255,255,255,.08);">
+    <input type="text" id="ollyTextInput" placeholder="Paste a path or type here..."
+      style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:#E2E8F0;font-size:12px;outline:none;"
+      onkeydown="if(event.key==='Enter'&&this.value.trim()){_ollyProcessingVoice=false;_sendToOlly(this.value.trim());this.value='';}" />
+    <button onclick="var inp=document.getElementById('ollyTextInput');if(inp.value.trim()){_ollyProcessingVoice=false;_sendToOlly(inp.value.trim());inp.value='';}"
+      style="background:#E8B74A;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;color:#0F172A;font-size:11px;font-weight:600;">Send</button>
+  </div>
 </div>
 
 <!-- ── Olly Hand Raise Widget (shown during meeting mode when Olly has something to say) ── -->
@@ -1207,6 +1214,7 @@ var _isListening = false;
 var _speechRec = null;
 var _handsFree = false;
 var _ollyConversationActive = false;
+var _ollyProcessingVoice = false; // Lock: true while a voice message is being sent/processed
 var _voiceTranscript = '';
 var _silenceTimeout = null;
 var _idleTimeout = null;
@@ -1288,6 +1296,7 @@ function _startVoice() {
   _resetIdleTimer();
 
   _speechRec.onresult = function(e) {
+    if (_ollyProcessingVoice) return; // Already processing — ignore
     var full = '';
     for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
     _voiceTranscript = full.trim();
@@ -1295,7 +1304,9 @@ function _startVoice() {
     // Auto-send after 1.8s of silence following speech
     clearTimeout(_silenceTimeout);
     if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
-      _silenceTimeout = setTimeout(function() { _processVoice(); }, 1800);
+      _silenceTimeout = setTimeout(function() {
+        if (!_ollyProcessingVoice) _processVoice();
+      }, 1800);
     }
   };
   _speechRec.onend = function() {
@@ -1330,6 +1341,7 @@ function _resetIdleTimer() {
 
 function _processVoice() {
   if (!_voiceTranscript) return;
+  if (_ollyProcessingVoice) { console.log('Olly: already processing, ignoring:', _voiceTranscript); return; }
   var text = _voiceTranscript;
   _voiceTranscript = '';
 
@@ -1340,6 +1352,9 @@ function _processVoice() {
   }
   // Ignore very short transcripts (likely mic noise or echo fragments)
   if (text.trim().length < 3) { return; }
+
+  // Lock — prevent duplicate sends
+  _ollyProcessingVoice = true;
 
   // ── Voice commands Olly handles directly (no AI call needed) ──
   var cmd = text.toLowerCase().trim();
@@ -1419,8 +1434,10 @@ async function _sendToOlly(text) {
       if (cutoff < 200) cutoff = 500;
       spokenText = spokenText.substring(0, cutoff + 1);
     }
+    _ollyProcessingVoice = false; // Unlock before speaking
     speakText(spokenText);
   } catch(e) {
+    _ollyProcessingVoice = false; // Unlock on error too
     document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
     _showOllyToast('Connection error. Try again.');
     if (_ollyConversationActive) setTimeout(function() { _startVoice(); }, 1000);
