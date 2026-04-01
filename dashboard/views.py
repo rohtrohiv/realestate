@@ -26710,11 +26710,21 @@ def _ai_chat_inner(request):
 		])
 		_wants_zdrive = any(w in _msg_lower for w in [
 			'z drive', 'z:', 'z:\\', 'z:/', 'z-drive', 'z folder',
-			'bi_reports', 'bi reports', 'monday reports', 'bi_employees',
+			'bi_reports', 'bi reports', 'bi report', 'monday reports', 'bi_employees',
 			'report file', 'report folder', 'file on z', 'folder on z',
 			'what files', 'what folders', 'list files', 'list folders',
 			'look in z', 'check z', 'open the file', 'read the file',
 			'what\'s on z', 'what is on z', 'z network', 'network drive',
+			'financial data', 'comparative balance', 'balance sheet',
+			'income statement', 'budget report', 'stat report',
+			'look in the', 'look at the', 'look for the', 'find the file',
+			'find a file', 'find the folder', 'where is the', 'where\'s the',
+			'can you find', 'can you look', 'can you open', 'can you read',
+			'go to the', 'pull up the', 'check the file', 'grab the file',
+			'the csv', 'the xlsx', 'the excel', 'the pdf', 'the report',
+			'shared drive', 'file server', 'server drive',
+			'accounting', 'acquisitions', 'yardi', 'conservice',
+			'shoutouts', 'rent roll', 'renewal', 'scripts folder',
 		])
 		_wants_script_writing = any(w in _msg_lower for w in [
 			'write a script', 'write the script', 'create a script', 'build a script',
@@ -27069,6 +27079,32 @@ def _ai_chat_inner(request):
 						result += f'{indent}(empty)\n'
 					return result
 
+				def _z_search(query_terms, base=None, max_results=15):
+					"""Search Z: drive recursively for files/folders matching query terms."""
+					base = base or _Z_BASE
+					terms = [t.lower() for t in query_terms if len(t) > 2]
+					if not terms: return []
+					results = []
+					def _walk(d, depth=0):
+						if depth > 4 or len(results) >= max_results: return
+						try:
+							for item in _zos.listdir(d):
+								full = _zos.path.join(d, item)
+								low = item.lower()
+								score = sum(1 for t in terms if t in low)
+								if score > 0:
+									is_dir = _zos.path.isdir(full)
+									sz = 0
+									if not is_dir:
+										try: sz = _zos.path.getsize(full)
+										except: pass
+									results.append({'path': full, 'name': item, 'is_dir': is_dir, 'size': sz, 'score': score, 'depth': depth})
+								if _zos.path.isdir(full) and not item.startswith('.'): _walk(full, depth + 1)
+						except (PermissionError, OSError): pass
+					_walk(base)
+					results.sort(key=lambda r: (-r['score'], r['depth'], r['name'].lower()))
+					return results[:max_results]
+
 				# --- Extract path from user message ---
 				# Match Z:\path\to\thing.ext (greedy — captures full path including spaces, stops at end or quote)
 				# First try to match a file path (has extension)
@@ -27076,21 +27112,36 @@ def _ai_chat_inner(request):
 				if not _z_path_match:
 					# Try folder path (everything after Z:\ until end of message or quote)
 					_z_path_match = _zre.search(r'[Zz]:[/\\](.+?)(?:\s*$|\s*\?|\s*["\'])', user_message)
+				# 2. Try known folder names (voice-friendly — no Z: prefix needed)
+				_z_folder_match = None
 				if not _z_path_match:
-					# Try without Z: prefix — match known folder names
-					_z_known = ['BI_Reports', 'BI_Employees', 'Monday Reports', 'Financial Data',
-								'app', 'Scripts', 'Critical Incident Reporting', 'Accounting',
-								'Marketing', 'ShoutOuts', 'Yardi', 'Projects', 'Reports',
-								'Stat Report', 'Acquisitions', 'RenewalsFridayReports', 'RentRoll',
-								'Revenue Management', 'Olympus Real Estate Data', 'Home Office Groups']
-					for _zk in _z_known:
-						if _zk.lower() in _msg_lower:
-							_z_path_match = type('M', (), {'group': lambda s, n: _zk})()
+					_z_known_map = {
+						'bi_reports': 'BI_Reports', 'bi reports': 'BI_Reports', 'bi report': 'BI_Reports',
+						'financial data': _zos.path.join('BI_Reports', 'Financial Data'),
+						'comparative balance': _zos.path.join('BI_Reports', 'Financial Data', 'Comparative Balance Sheet'),
+						'balance sheet': _zos.path.join('BI_Reports', 'Financial Data', 'Comparative Balance Sheet'),
+						'income statement': _zos.path.join('BI_Reports', 'Financial Data'),
+						'budget report': _zos.path.join('BI_Reports', 'Financial Data'),
+						'monday reports': 'Monday Reports', 'monday report': 'Monday Reports',
+						'bi_employees': 'BI_Employees', 'bi employees': 'BI_Employees', 'employee listing': 'BI_Employees',
+						'critical incident': 'Critical Incident Reporting',
+						'accounting': 'Accounting', 'acquisitions': 'Acquisitions',
+						'marketing': 'Marketing', 'shoutouts': 'ShoutOuts', 'shout outs': 'ShoutOuts',
+						'yardi': 'Yardi', 'scripts': 'Scripts', 'stat report': 'Stat Report',
+						'rent roll': 'RentRoll', 'renewals': 'RenewalsFridayReports',
+						'revenue management': 'RevenueManagement', 'real estate data': 'Olympus Real Estate Data',
+						'property tax': 'Property Tax', 'projects': 'Projects',
+					}
+					for _zk_name in sorted(_z_known_map.keys(), key=len, reverse=True):
+						if _zk_name in _msg_lower:
+							_z_folder_match = _z_known_map[_zk_name]
 							break
 
 				_z_target = None
 				if _z_path_match:
 					_z_target = _z_resolve_path(_z_path_match.group(1) if hasattr(_z_path_match.group, '__func__') else _z_path_match.group(1))
+				elif _z_folder_match:
+					_z_target = _zos.path.join(_Z_BASE, _z_folder_match)
 
 				if _z_target and _zos.path.isfile(_z_target):
 					# User pointed to a specific file — read it
@@ -27105,32 +27156,64 @@ def _ai_chat_inner(request):
 					except Exception as _zfe:
 						_z_context += f'Error reading {_z_target}: {_zfe}\n\n'
 				elif _z_target and _zos.path.isdir(_z_target):
-					# User pointed to a folder — list it with one level of subfolders
+					# User pointed to a folder — list it with TWO levels of subfolders
 					_z_context += f'DIRECTORY: {_z_target}\n'
-					_z_context += _z_list_dir(_z_target, recursive=True, max_depth=1)
+					_z_context += _z_list_dir(_z_target, recursive=True, max_depth=2)
 					_z_context += '\n'
 				elif _z_target:
-					# Path doesn't exist — try fuzzy match
+					# Path doesn't exist — fuzzy match then deep search
 					_z_parent = _zos.path.dirname(_z_target)
 					_z_name = _zos.path.basename(_z_target).lower()
+					found = False
 					if _zos.path.isdir(_z_parent):
 						_z_matches = [f for f in _zos.listdir(_z_parent) if _z_name in f.lower()]
 						if _z_matches:
-							_z_context += f'PATH NOT FOUND: {_z_target}\nDid you mean one of these?\n'
+							_z_context += f'Closest matches in {_z_parent}:\n'
 							for _zm in _z_matches[:10]:
 								_zm_full = _zos.path.join(_z_parent, _zm)
 								_zm_type = '📁' if _zos.path.isdir(_zm_full) else '📄'
 								_z_context += f'  {_zm_type} {_zm}\n'
 							_z_context += '\n'
+							found = True
+					if not found:
+						_z_terms = _z_name.replace('-', ' ').replace('_', ' ').split()
+						_z_results = _z_search(_z_terms)
+						if _z_results:
+							_z_context += f'SEARCH RESULTS for "{_zos.path.basename(_z_target)}":\n'
+							for _zr in _z_results:
+								_zr_icon = '📁' if _zr['is_dir'] else '📄'
+								_zr_sz = f' ({_zr["size"]:,} bytes)' if not _zr['is_dir'] else '/'
+								_z_context += f'  {_zr_icon} {_zr["path"]}{_zr_sz}\n'
+							_z_context += '\n'
 						else:
-							_z_context += f'PATH NOT FOUND: {_z_target}\nParent folder ({_z_parent}) exists but nothing matches "{_zos.path.basename(_z_target)}".\n\n'
-					else:
-						_z_context += f'PATH NOT FOUND: {_z_target}\n\n'
+							_z_context += f'PATH NOT FOUND: {_z_target}. No matches found on the Z: drive.\n\n'
 				else:
-					# No specific path — show root with subfolders
-					_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
-					_z_context += _z_list_dir(_Z_BASE, recursive=False)
-					_z_context += '\nTell the user what folders are available and ask which one they want to explore.\n\n'
+					# No specific path — search using keywords from the message
+					import re as _zre2
+					_z_stop = {'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'of', 'is',
+							   'can', 'you', 'me', 'my', 'look', 'find', 'get', 'see', 'show', 'what',
+							   'where', 'folder', 'file', 'drive', 'check', 'open', 'read', 'that', 'how',
+							   'this', 'please', 'could', 'would', 'tell', 'inside', 'into', 'from', 'are',
+							   'there', 'any', 'all', 'with', 'about', 'just', 'some', 'going', 'want',
+							   'need', 'like', 'have', 'has', 'does', 'was', 'were', 'hello', 'hey'}
+					_z_words = [w for w in _zre2.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _z_stop]
+					if _z_words:
+						_z_results = _z_search(_z_words)
+						if _z_results:
+							_z_context += f'SEARCH RESULTS (keywords: {" ".join(_z_words)}):\n'
+							for _zr in _z_results:
+								_zr_icon = '📁' if _zr['is_dir'] else '📄'
+								_zr_sz = f' ({_zr["size"]:,} bytes)' if not _zr['is_dir'] else '/'
+								_z_context += f'  {_zr_icon} {_zr["path"]}{_zr_sz}\n'
+							_z_context += '\nPresent the most relevant results. Offer to read files or explore folders.\n\n'
+						else:
+							_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
+							_z_context += _z_list_dir(_Z_BASE, recursive=True, max_depth=1)
+							_z_context += '\nNo files matched. Show root folders and ask which to explore.\n\n'
+					else:
+						_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
+						_z_context += _z_list_dir(_Z_BASE, recursive=True, max_depth=1)
+						_z_context += '\nShow root folders and ask which to explore.\n\n'
 
 				portfolio_context += _z_context
 			except Exception as _z_exc:
