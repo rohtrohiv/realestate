@@ -31623,11 +31623,26 @@ def acquisitions_dashboard(request):
 		logger.warning('acquisitions_dashboard: failed to build comps', exc_info=True)
 
 	try:
-		from dashboard.pipeline_scanner import scan_pipeline_deals
-		pipeline_deals = scan_pipeline_deals()
+		from django.db import connection as _pipe_conn
+		with _pipe_conn.cursor() as _cur:
+			_cur.execute("""
+				SELECT name, city, state, units, price, stage, target, type, note
+				FROM web_ai.acquisition_pipeline
+				ORDER BY price DESC
+			""")
+			_cols = [d[0] for d in _cur.description]
+			pipeline_deals = [dict(zip(_cols, row)) for row in _cur.fetchall()]
+			# ensure numeric types
+			for d in pipeline_deals:
+				d['units'] = int(d['units']) if d['units'] else 0
+				d['price'] = int(d['price']) if d['price'] else 0
 	except Exception as _pipe_ex:
-		logger.warning('Pipeline scanner failed: %s', _pipe_ex)
-		pipeline_deals = []
+		logger.warning('Pipeline DB query failed, falling back to file scanner: %s', _pipe_ex)
+		try:
+			from dashboard.pipeline_scanner import scan_pipeline_deals
+			pipeline_deals = scan_pipeline_deals()
+		except Exception:
+			pipeline_deals = []
 
 	return render(request, 'dashboard/acquisitions.html', {
 		'D_json': json.dumps(D),
