@@ -13,7 +13,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_DIR = r"Z:\Acquisitions\Pipeline"
+import sys as _sys
+PIPELINE_DIR = r"Z:\Acquisitions\Pipeline" if _sys.platform == 'win32' else "/media/azure-report-storage/Acquisitions/Pipeline"
 COMPLETED_DIR = os.path.join(PIPELINE_DIR, "Completed")
 CACHE_FILE = os.path.join(PIPELINE_DIR, "pipeline_deals.json")
 MANUAL_FILE = os.path.join(PIPELINE_DIR, "pipeline_manual.json")
