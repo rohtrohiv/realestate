@@ -1329,6 +1329,14 @@ function _processVoice() {
   var text = _voiceTranscript;
   _voiceTranscript = '';
 
+  // ── Echo suppression: ignore if Olly just finished speaking ──
+  if (_ollyJustSpoke) {
+    console.log('Olly: suppressed echo transcript:', text);
+    return;
+  }
+  // Ignore very short transcripts (likely mic noise or echo fragments)
+  if (text.trim().length < 3) { return; }
+
   // ── Voice commands Olly handles directly (no AI call needed) ──
   var cmd = text.toLowerCase().trim();
   if (cmd.includes('close') && (cmd.includes('window') || cmd.includes('overlay') || cmd.includes('that') || cmd.includes('this') || cmd === 'close' || cmd === 'close it')) {
@@ -1615,15 +1623,19 @@ function _playViaBlobUrl(buf) {
 
 // Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
 
+var _ollyJustSpoke = false;
 function _resumeListening() {
   // After Olly finishes speaking, resume listening and reset idle timer
+  // Use a longer delay to prevent mic from picking up speaker echo
   if (_ollyConversationActive && !_ollyAudio && !_ollyAudioSource) {
+    _ollyJustSpoke = true;
     _resetIdleTimer();
     var btn = document.getElementById('aiToggle');
     if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
     setTimeout(function() {
+      _ollyJustSpoke = false;
       if (!_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
-    }, 800);
+    }, 1500);
   }
 }
 
