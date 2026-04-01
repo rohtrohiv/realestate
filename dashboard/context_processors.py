@@ -82,6 +82,36 @@ def breadcrumbs(request):
 	return {'breadcrumbs': crumbs}
 
 
+def nav_permissions(request):
+	"""
+	Exposes nav access flags to every template.
+
+	nav_full_access  — True for spdeveloper / superuser (show all nav items).
+	nav_allowed_prefixes — frozenset of URL prefixes the user's groups allow.
+
+	Usage in templates:
+	  {% if nav_full_access or '/insights/revenue/' in nav_allowed_prefixes %}
+	"""
+	if not getattr(request, 'user', None) or not request.user.is_authenticated:
+		return {'nav_full_access': False, 'nav_allowed_prefixes': frozenset()}
+
+	group_slugs = getattr(request, 'user_group_slugs', set())
+
+	if 'spdeveloper' in group_slugs or request.user.is_superuser:
+		return {'nav_full_access': True, 'nav_allowed_prefixes': frozenset()}
+
+	try:
+		from dashboard.middleware import _get_cache
+		cache = _get_cache()
+		allowed: set = set()
+		for group in group_slugs:
+			allowed.update(cache.get(group, frozenset()))
+	except Exception:
+		allowed = set()
+
+	return {'nav_full_access': False, 'nav_allowed_prefixes': frozenset(allowed)}
+
+
 def auth_settings(request):
 	azure_enabled = getattr(settings, 'ENABLE_AZURE_SSO', False)
 	return {

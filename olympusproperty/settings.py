@@ -106,6 +106,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'dashboard.context_processors.sso_profile_context',
+                'dashboard.context_processors.nav_permissions',
             ],
         },
     },
