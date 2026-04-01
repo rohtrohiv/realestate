@@ -1267,6 +1267,10 @@ function _endConversation() {
 
 function _startVoice() {
   if (_isListening || !_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
+  // Kill wake word listener completely before starting voice recognition
+  _stopWakeWordListener();
+  // Kill any existing speech rec to prevent duplicates
+  if (_speechRec) { try { _speechRec.onresult = null; _speechRec.onend = null; _speechRec.stop(); } catch(ex) {} _speechRec = null; }
   var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   _speechRec = new SpeechRec();
   _speechRec.continuous = true;
@@ -1329,9 +1333,9 @@ function _processVoice() {
   var text = _voiceTranscript;
   _voiceTranscript = '';
 
-  // ── Echo suppression: ignore if Olly just finished speaking ──
-  if (_ollyJustSpoke) {
-    console.log('Olly: suppressed echo transcript:', text);
+  // ── Echo suppression: ignore if Olly is speaking or just finished ──
+  if (_ollySpeaking || _ollyJustSpoke || _ollyAudio || _ollyAudioSource) {
+    console.log('Olly: suppressed echo/overlap transcript:', text);
     return;
   }
   // Ignore very short transcripts (likely mic noise or echo fragments)
@@ -1530,10 +1534,14 @@ function _withAudioCtx(buf, onReady, onFallback) {
   }
 }
 
+var _ollySpeaking = false;
 function speakText(text) {
-  // Stop any currently playing audio
+  // Stop any currently playing audio and kill any active speech recognition
   if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
   if (_ollyAudio) { _ollyAudio.pause(); try { URL.revokeObjectURL(_ollyAudio.src); } catch(ex) {} _ollyAudio = null; }
+  _stopVoice(); // Kill mic while speaking to prevent echo feedback
+  _stopWakeWordListener(); // Kill wake word while speaking
+  _ollySpeaking = true;
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
     .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
@@ -1625,6 +1633,7 @@ function _playViaBlobUrl(buf) {
 
 var _ollyJustSpoke = false;
 function _resumeListening() {
+  _ollySpeaking = false;
   // After Olly finishes speaking, resume listening and reset idle timer
   // Use a longer delay to prevent mic from picking up speaker echo
   if (_ollyConversationActive && !_ollyAudio && !_ollyAudioSource) {
@@ -1634,7 +1643,7 @@ function _resumeListening() {
     if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
     setTimeout(function() {
       _ollyJustSpoke = false;
-      if (!_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
+      if (!_ollySpeaking && !_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
     }, 1500);
   }
 }
@@ -1703,7 +1712,10 @@ function _startWakeWordListener() {
 
 function _stopWakeWordListener() {
   _wakeWordActive = false;
-  if (_wakeWordRec) { try { _wakeWordRec.stop(); } catch(ex) {} }
+  if (_wakeWordRec) {
+    try { _wakeWordRec.onresult = null; _wakeWordRec.onend = null; _wakeWordRec.onerror = null; _wakeWordRec.stop(); } catch(ex) {}
+    _wakeWordRec = null;
+  }
 }
 
 // When conversation ends, start wake word listener after idle period
