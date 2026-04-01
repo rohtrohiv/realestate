@@ -19,12 +19,20 @@
     </label>
   </div>
   <div class="olly-body" id="ollyOverlayBody"></div>
-  <div style="display:flex;gap:4px;padding:6px 10px;border-top:1px solid rgba(255,255,255,.08);">
-    <input type="text" id="ollyTextInput" placeholder="Paste a path or type here..."
-      style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:#E2E8F0;font-size:12px;outline:none;"
-      onkeydown="if(event.key==='Enter'&&this.value.trim()){_ollyProcessingVoice=false;_sendToOlly(this.value.trim());this.value='';}" />
-    <button onclick="var inp=document.getElementById('ollyTextInput');if(inp.value.trim()){_ollyProcessingVoice=false;_sendToOlly(inp.value.trim());inp.value='';}"
-      style="background:#E8B74A;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;color:#0F172A;font-size:11px;font-weight:600;">Send</button>
+  <div style="padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.08);">
+    <div id="ollyTextBar" style="display:none;flex;gap:4px;align-items:center;">
+      <input type="text" id="ollyTextInput" placeholder="Paste a file path or type a message..."
+        style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:#E2E8F0;font-size:12px;outline:none;"
+        onkeydown="if(event.key==='Enter'&&this.value.trim()){_ollyProcessingVoice=false;_sendToOlly(this.value.trim());this.value='';document.getElementById('ollyTextBar').style.display='none';}" />
+      <button onclick="var inp=document.getElementById('ollyTextInput');if(inp.value.trim()){_ollyProcessingVoice=false;_sendToOlly(inp.value.trim());inp.value='';document.getElementById('ollyTextBar').style.display='none';}"
+        style="background:#E8B74A;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;color:#0F172A;font-size:11px;font-weight:600;">Send</button>
+    </div>
+    <button id="ollyTypeToggle" onclick="var bar=document.getElementById('ollyTextBar');var vis=bar.style.display==='flex';bar.style.display=vis?'none':'flex';if(!vis)document.getElementById('ollyTextInput').focus();"
+      style="background:none;border:none;cursor:pointer;color:#94A3B8;font-size:10px;display:flex;align-items:center;gap:4px;padding:2px 0;"
+      title="Type or paste a file path">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h8M6 16h12"/></svg>
+      Type / Paste
+    </button>
   </div>
 </div>
 
