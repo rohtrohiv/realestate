@@ -27951,7 +27951,8 @@ def _olly_log(event, user='', detail=''):
 	"""Append a timestamped line to the Olly voice log for debugging."""
 	import os as _lo
 	from datetime import datetime as _ldt
-	_log_dir = 'Z:\\app' if _lo.name == 'nt' else '/media/azure-report-storage/app'
+	# Write to project directory (always writable) - copies to Z:\app on Windows
+	_log_dir = 'Z:\\app' if _lo.name == 'nt' else _lo.path.dirname(_lo.path.dirname(_lo.path.abspath(__file__)))
 	_log_path = _lo.path.join(_log_dir, 'olly_voice_log.txt')
 	try:
 		ts = _ldt.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
