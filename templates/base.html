@@ -530,22 +530,26 @@
             <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1;flex-wrap:nowrap">
 
               <!-- 1. Dashboard -->
+              {% if nav_full_access or '/overview/' in nav_allowed_prefixes or '/dashboard/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-dashboard">
                 <span class="topbar-link">Dashboard <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/overview/">Portfolio Overview</a>
-                    <a href="/dashboard">Property Overview</a>
+                    {% if nav_full_access or '/overview/' in nav_allowed_prefixes %}<a href="/overview/">Portfolio Overview</a>{% endif %}
+                    {% if nav_full_access or '/dashboard/' in nav_allowed_prefixes %}<a href="/dashboard">Property Overview</a>{% endif %}
                   </div>
                 </div>
               </div>
+              {% endif %}
 
               <!-- 2. Operations -->
+              {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes or '/monday-reports/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-operations">
                 <span class="topbar-link">Operations <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/critical-incidents/">Critical Incidents</a>
+                    {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes %}<a href="/critical-incidents/">Critical Incidents</a>{% endif %}
+                    {% if nav_full_access or '/monday-reports/' in nav_allowed_prefixes %}
                     <div class="nav-sub-menu">
                       <span class="nav-sub-trigger">Monday Reports <span style="float:right;opacity:.5;">&#9656;</span></span>
                       <div class="nav-sub-content">
@@ -553,53 +557,61 @@
                         <a href="/monday-reports/weekly/">Weekly Report (Sat–Fri)</a>
                       </div>
                     </div>
+                    {% endif %}
                   </div>
                 </div>
               </div>
+              {% endif %}
 
               <!-- 3. Financials -->
+              {% if nav_full_access or '/financial/' in nav_allowed_prefixes or '/card-transactions/' in nav_allowed_prefixes or '/expenses/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-finance">
                 <span class="topbar-link">Financials <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/financial/">Financial Reporting</a>
-                    <a href="/card-transactions/">Corporate Card</a>
-                    <a href="/expenses/">Expenses</a>
+                    {% if nav_full_access or '/financial/' in nav_allowed_prefixes %}<a href="/financial/">Financial Reporting</a>{% endif %}
+                    {% if nav_full_access or '/card-transactions/' in nav_allowed_prefixes %}<a href="/card-transactions/">Corporate Card</a>{% endif %}
+                    {% if nav_full_access or '/expenses/' in nav_allowed_prefixes %}<a href="/expenses/">Expenses</a>{% endif %}
                   </div>
                 </div>
               </div>
+              {% endif %}
 
-              <!-- 3. Acquisitions -->
+              <!-- 4. Acquisitions -->
+              {% if nav_full_access or '/acquisitions/' in nav_allowed_prefixes or '/acquisitions/market-research/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-acquisitions">
                 <span class="topbar-link">Acquisitions <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/acquisitions/">Dashboard</a>
-                    <a href="/acquisitions/market-research/">Market Research</a>
+                    {% if nav_full_access or '/acquisitions/' in nav_allowed_prefixes %}<a href="/acquisitions/">Dashboard</a>{% endif %}
+                    {% if nav_full_access or '/acquisitions/market-research/' in nav_allowed_prefixes %}<a href="/acquisitions/market-research/">Market Research</a>{% endif %}
                   </div>
                 </div>
               </div>
+              {% endif %}
 
-              <!-- 5. Insights -->
+              <!-- 5. Insights & Analytics -->
+              {% if nav_full_access or '/demographics/' in nav_allowed_prefixes or '/market-rent/' in nav_allowed_prefixes or '/insights/move-out-analysis/' in nav_allowed_prefixes or '/insights/reputation/' in nav_allowed_prefixes or '/insights/revenue/' in nav_allowed_prefixes or '/insights/market-benchmarking/' in nav_allowed_prefixes or '/insights/renewal-pipeline/' in nav_allowed_prefixes or '/insights/capex/' in nav_allowed_prefixes or '/insights/property-tax/' in nav_allowed_prefixes or '/insights/payroll/' in nav_allowed_prefixes or '/insights/investor/' in nav_allowed_prefixes or '/insights/lease-audit/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-insights">
                 <span class="topbar-link">Insights &amp; Analytics <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    <a href="/demographics/">Demographics</a>
-                    <a href="/market-rent/">Market Rent</a>
-                    <a href="/insights/move-out-analysis/">Move-Out Analysis</a>
-                    <a href="/insights/reputation/">Reputation & Reviews</a>
-                    <a href="/insights/revenue/">Revenue Optimization</a>
-                    <a href="/insights/market-benchmarking/">Market Benchmarking</a>
-                    <a href="/insights/renewal-pipeline/">Renewal Pipeline</a>
-                    <a href="/insights/capex/">Capital Expenditures</a>
-                    <a href="/insights/property-tax/">Property Tax</a>
-                    <a href="/insights/payroll/">Payroll & Staffing</a>
-                    <a href="/insights/investor/">Investor Summary</a>
-                    <a href="/insights/lease-audit/">Lease Audit</a>
+                    {% if nav_full_access or '/demographics/' in nav_allowed_prefixes %}<a href="/demographics/">Demographics</a>{% endif %}
+                    {% if nav_full_access or '/market-rent/' in nav_allowed_prefixes %}<a href="/market-rent/">Market Rent</a>{% endif %}
+                    {% if nav_full_access or '/insights/move-out-analysis/' in nav_allowed_prefixes %}<a href="/insights/move-out-analysis/">Move-Out Analysis</a>{% endif %}
+                    {% if nav_full_access or '/insights/reputation/' in nav_allowed_prefixes %}<a href="/insights/reputation/">Reputation & Reviews</a>{% endif %}
+                    {% if nav_full_access or '/insights/revenue/' in nav_allowed_prefixes %}<a href="/insights/revenue/">Revenue Optimization</a>{% endif %}
+                    {% if nav_full_access or '/insights/market-benchmarking/' in nav_allowed_prefixes %}<a href="/insights/market-benchmarking/">Market Benchmarking</a>{% endif %}
+                    {% if nav_full_access or '/insights/renewal-pipeline/' in nav_allowed_prefixes %}<a href="/insights/renewal-pipeline/">Renewal Pipeline</a>{% endif %}
+                    {% if nav_full_access or '/insights/capex/' in nav_allowed_prefixes %}<a href="/insights/capex/">Capital Expenditures</a>{% endif %}
+                    {% if nav_full_access or '/insights/property-tax/' in nav_allowed_prefixes %}<a href="/insights/property-tax/">Property Tax</a>{% endif %}
+                    {% if nav_full_access or '/insights/payroll/' in nav_allowed_prefixes %}<a href="/insights/payroll/">Payroll & Staffing</a>{% endif %}
+                    {% if nav_full_access or '/insights/investor/' in nav_allowed_prefixes %}<a href="/insights/investor/">Investor Summary</a>{% endif %}
+                    {% if nav_full_access or '/insights/lease-audit/' in nav_allowed_prefixes %}<a href="/insights/lease-audit/">Lease Audit</a>{% endif %}
                   </div>
                 </div>
               </div>
+              {% endif %}
 
               <!-- 6. Admin (superuser / spdeveloper only) -->
               {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}

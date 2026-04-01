@@ -948,7 +948,6 @@ class DashboardService:
                         fb_qs = fb_qs.filter(regional_area_manager__in=selected_regional_manager)
                     if selected_community:
                         fb_qs = fb_qs.filter(property_name__in=selected_community)
-                    from django.db.models import Max
                     fb_month = fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
                     if fb_month:
                         for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency'):

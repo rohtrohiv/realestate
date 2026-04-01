@@ -1,66 +1,86 @@
 """
 AccessControlMiddleware
 -----------------------
-Enforces page-level access based on GroupAccessPolicy DB records.
+Enforces page-level access based on GroupAccessPolicy and UserAccessOverride
+DB records, read directly on every request.
 
 Access rules:
-  spdeveloper  — always full access; policy DB rows exist but are never checked.
+  spdeveloper  — always full access; DB rows exist but are never checked.
   superuser    — always full access (admin fallback).
   spcorporate  — default full access; enforceable via Access Management UI.
   spregionalmanager — same as spcorporate.
-  spbusinessmanager — restricted by default; configurable via Access Management UI.
+  spbusinessmanagers — restricted by default; configurable via Access Management UI.
 
-Policy DB is cached in memory (60 s TTL) so there is no DB hit per request
-after the first load.  Call invalidate_policy_cache() after DB changes to
-ensure they take effect on the next request.
+Policy is read directly from DB on every request so changes made via the
+Access Management page take effect immediately across all gunicorn workers.
+UserAccessOverride (per-user grant/deny) is also respected.
 """
 import logging
 import time
-import threading
 
 logger = logging.getLogger(__name__)
 
-# ── In-memory policy cache ────────────────────────────────────────────────────
-# {group_name: frozenset_of_allowed_url_prefixes}  (only is_allowed=True rows)
-_cache_lock = threading.Lock()
-_policy_cache: dict = {}
-_policy_cache_ts: float = 0.0
-_CACHE_TTL = 60  # seconds
-
-
-def _load_policy_cache():
-    """Reload GroupAccessPolicy from DB and rebuild cache."""
-    global _policy_cache, _policy_cache_ts
-    try:
-        from .models import GroupAccessPolicy
-        rows = GroupAccessPolicy.objects.filter(is_allowed=True).values_list(
-            'group_name', 'page_url_prefix'
-        )
-        tmp: dict = {}
-        for group_name, url_prefix in rows:
-            if url_prefix:
-                tmp.setdefault(group_name, set()).add(url_prefix)
-        with _cache_lock:
-            _policy_cache = {g: frozenset(prefixes) for g, prefixes in tmp.items()}
-            _policy_cache_ts = time.monotonic()
-    except Exception:
-        pass  # DB unavailable — keep stale cache
-
-
-def _get_cache() -> dict:
-    if time.monotonic() - _policy_cache_ts > _CACHE_TTL:
-        _load_policy_cache()
-    return _policy_cache
-
 
 def invalidate_policy_cache():
-    """Force a cache reload on the next request (call after policy DB changes)."""
-    global _policy_cache_ts
-    _policy_cache_ts = 0.0
+    """No-op — kept for call-site compatibility. DB is read directly now."""
+    pass
+
+
+def _get_allowed_prefixes(group_slugs: set) -> frozenset:
+    """
+    Return frozenset of URL prefixes the user's groups are allowed to access,
+    read directly from GroupAccessPolicy in the DB.
+    """
+    try:
+        from .models import GroupAccessPolicy
+        rows = GroupAccessPolicy.objects.filter(
+            group_name__in=group_slugs,
+            is_allowed=True,
+        ).values_list('page_url_prefix', flat=True)
+        return frozenset(p for p in rows if p)
+    except Exception:
+        return frozenset()
+
+
+def _get_user_override(email: str, path: str):
+    """
+    Return 'grant', 'deny', or None for a specific user+path combination.
+    Resolves page_slug → page_url_prefix via GroupAccessPolicy (spdeveloper rows).
+    """
+    if not email:
+        return None
+    try:
+        from .models import UserAccessOverride, GroupAccessPolicy
+        norm = path if path.endswith('/') else path + '/'
+
+        # Get all overrides for this user
+        overrides = UserAccessOverride.objects.filter(
+            email__iexact=email
+        ).values_list('page_slug', 'override_type')
+        if not overrides:
+            return None
+
+        # Resolve page_slug → page_url_prefix from GroupAccessPolicy
+        slugs = [slug for slug, _ in overrides]
+        prefix_map = dict(
+            GroupAccessPolicy.objects.filter(
+                group_name='spdeveloper', page_slug__in=slugs
+            ).values_list('page_slug', 'page_url_prefix')
+        )
+
+        for slug, override_type in overrides:
+            prefix = prefix_map.get(slug, '')
+            if not prefix:
+                continue
+            p = prefix if prefix.endswith('/') else prefix + '/'
+            if norm.startswith(p):
+                return override_type  # 'grant' or 'deny'
+    except Exception:
+        pass
+    return None
 
 
 # ── Always-allowed paths (independent of DB policy) ──────────────────────────
-# These cover auth flows, static files, and API endpoints used by all pages.
 _SYSTEM_PREFIXES = (
     '/static/',
     '/staticfiles/',
@@ -71,16 +91,12 @@ _SYSTEM_PREFIXES = (
     '/api/property-snapshots/',
     '/api/activity-feed/',
 )
-# Root path is always accessible (login_required on the view handles auth).
 _SYSTEM_EXACT = ('/',)
 
 
 # ── Shared child prefixes ─────────────────────────────────────────────────────
-# These paths serve drill-throughs, AJAX filters, and API calls that are used
-# *within* pages the user already has access to.  Rather than tying them to a
-# specific parent page, we allow them for any authenticated user who has access
-# to at least one page.  This keeps the rule general: "if you can see a page,
-# all sub-requests fired by that page work."
+# Drill-throughs, AJAX filters, and API calls used within pages the user
+# already has access to — allowed for any user with at least one page.
 _SHARED_CHILD_PREFIXES = (
     '/drillthrough/',
     '/api/',
@@ -89,17 +105,8 @@ _SHARED_CHILD_PREFIXES = (
 )
 
 
-def _user_has_any_page(group_slugs: set) -> bool:
-    """Return True if the user's groups grant access to at least one page."""
-    cache = _get_cache()
-    for group in group_slugs:
-        if cache.get(group):
-            return True
-    return False
-
-
-def _is_path_allowed(path: str, group_slugs: set) -> bool:
-    """Return True if path is accessible for at least one of the group_slugs."""
+def _is_path_allowed(path: str, group_slugs: set, user_email: str = '') -> bool:
+    """Return True if path is accessible for the given groups and user."""
     # System paths always pass through
     if path in _SYSTEM_EXACT:
         return True
@@ -107,28 +114,27 @@ def _is_path_allowed(path: str, group_slugs: set) -> bool:
         if path.startswith(p):
             return True
 
-    # Normalize: ensure trailing slash so "/dashboard" matches prefix "/dashboard/"
+    # Normalize path
     norm = path if path.endswith('/') else path + '/'
 
-    # Check per-group DB policy for direct page access.
-    # Use exact prefix match: norm must start with the registered prefix AND
-    # the next character (if any) must be '/' or end-of-string, preventing
-    # /insights/investor/ from granting access to /insights/reputation/.
-    cache = _get_cache()
-    for group in group_slugs:
-        allowed_prefixes = cache.get(group, frozenset())
-        for prefix in allowed_prefixes:
-            if not prefix:
-                continue
-            p = prefix if prefix.endswith('/') else prefix + '/'
-            if norm.startswith(p):
-                return True
+    # ── User-level override (checked first — takes priority over group policy) ──
+    override = _get_user_override(user_email, path)
+    if override == 'grant':
+        return True
+    if override == 'deny':
+        return False
 
-    # Shared child paths (drill-throughs, filters, API calls) are allowed
-    # for any user who has access to at least one page
+    # ── Group-level policy (read directly from DB) ──
+    allowed_prefixes = _get_allowed_prefixes(group_slugs)
+    for prefix in allowed_prefixes:
+        p = prefix if prefix.endswith('/') else prefix + '/'
+        if norm.startswith(p):
+            return True
+
+    # ── Shared child paths — allowed if user has access to at least one page ──
     for child in _SHARED_CHILD_PREFIXES:
         if norm.startswith(child):
-            if _user_has_any_page(group_slugs):
+            if allowed_prefixes:  # user has at least one allowed page
                 return True
 
     return False
@@ -156,23 +162,16 @@ class IdleTimeoutMiddleware:
             last_activity = request.session.get('last_activity')
 
             if last_activity is None:
-                # First authenticated request — initialise the timer
                 request.session['last_activity'] = now_ts
             elif (now_ts - last_activity) > timeout:
-                # Session idle-expired
                 accept = request.META.get('HTTP_ACCEPT', '')
                 is_ajax = (
                     request.headers.get('X-Requested-With') == 'XMLHttpRequest'
                     or 'application/json' in accept
                 )
                 if is_ajax:
-                    # Don't call logout() for background API/AJAX requests —
-                    # parallel AJAX calls can race with the page request and
-                    # log the user out before last_activity is saved to the DB.
-                    # Return 401 so JS can handle the redirect gracefully.
                     from django.http import JsonResponse
                     return JsonResponse({'error': 'session_expired'}, status=401)
-                # Page navigation: fully log out and redirect
                 from django.contrib.auth import logout
                 logout(request)
                 from django.shortcuts import redirect
@@ -198,7 +197,6 @@ class AccessControlMiddleware:
 
     def __call__(self, request):
         if request.user.is_authenticated:
-            # Lazy import avoids circular dependency at module load time
             from .views import _get_user_group_slugs
             group_slugs = _get_user_group_slugs(request)
             request.user_group_slugs = group_slugs
@@ -208,11 +206,12 @@ class AccessControlMiddleware:
 
             if not is_full_access:
                 path = request.path_info
-                if not _is_path_allowed(path, group_slugs):
+                user_email = getattr(request.user, 'email', '') or ''
+                if not _is_path_allowed(path, group_slugs, user_email):
                     from django.shortcuts import render
                     logger.info(
                         "AccessControlMiddleware: blocked %s %s from %s",
-                        getattr(request.user, 'email', request.user.username),
+                        user_email or request.user.username,
                         group_slugs,
                         path,
                     )

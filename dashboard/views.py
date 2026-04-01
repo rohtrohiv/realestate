@@ -85,18 +85,36 @@ def _get_insights_subheader(request=None):
 			.distinct().order_by('-enddateofmonth')[:24]
 		)
 
-		# Handle as_of URL param
+		# Handle period_month from dashboard filter panel (takes priority over as_of)
 		selected_as_of = None
+		_period_from_filter = ''
 		if request:
-			_as_of_param = request.GET.get('as_of', '')
-			if _as_of_param:
-				try:
-					from datetime import datetime as _dt
-					_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
-					if _parsed in available_dates:
-						selected_as_of = _parsed
-				except (ValueError, TypeError):
-					pass
+			_pm_label = request.GET.get('period_month', '').strip()
+			if _pm_label:
+				_pm_date = _month_label_to_date(_pm_label)
+				if _pm_date:
+					import calendar as _cal
+					_pm_end = date(_pm_date.year, _pm_date.month, _cal.monthrange(_pm_date.year, _pm_date.month)[1])
+					# Find matching available date for this month
+					for ad in available_dates:
+						ad_d = ad.date() if hasattr(ad, 'date') else ad
+						if ad_d.year == _pm_date.year and ad_d.month == _pm_date.month:
+							selected_as_of = ad_d
+							break
+					if not selected_as_of:
+						selected_as_of = _pm_end
+					_period_from_filter = _pm_label
+
+			if not selected_as_of:
+				_as_of_param = request.GET.get('as_of', '')
+				if _as_of_param:
+					try:
+						from datetime import datetime as _dt
+						_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
+						if _parsed in available_dates:
+							selected_as_of = _parsed
+					except (ValueError, TypeError):
+						pass
 
 		latest_kpi = selected_as_of or (available_dates[0] if available_dates else None)
 		latest_snap = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
@@ -122,12 +140,14 @@ def _get_insights_subheader(request=None):
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
 			'insights_community_list': community_list,
+			'insights_period_from_filter': _period_from_filter,
 		}
 	except Exception as e:
 		print(f'_get_insights_subheader error: {e}')
 		return {
 			'insights_communities': 0, 'insights_units': 0, 'insights_as_of': '', 'insights_as_of_full': '',
 			'insights_as_of_options': [], 'insights_selected_as_of': '', 'insights_community_list': [],
+			'insights_period_from_filter': '',
 		}
 
 
@@ -369,7 +389,7 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	group_set = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	context['has_full_access'] = bool(group_set & full_access_groups)
-	context['dashboard_only_access'] = 'spbusinessmanager' in group_set and not context['has_full_access']
+	context['dashboard_only_access'] = 'spbusinessmanagers' in group_set and not context['has_full_access']
 	context['user_group_slugs'] = list(group_set)
 	return context
 
@@ -6148,10 +6168,13 @@ def occupancy_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_occ_as_of = (context.get('metrics') or {}).get('available_as_of_month', '')
+	if _occ_as_of:
+		context['insights_as_of'] = _occ_as_of.replace('-', ' ')
 
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
-	
+
 	reset_base = reverse('occupancy_drillthrough')
 	if request.GET.get('return_url'):
 		context['drill_reset_url'] = f"{reset_base}?{urlencode({'return_url': request.GET.get('return_url')})}"
@@ -6810,6 +6833,12 @@ def move_out_reasons_drillthrough(request):
 
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_mo_sd = (context.get('filters') or {}).get('start_date', '')
+	if _mo_sd:
+		try:
+			context['insights_as_of'] = datetime.strptime(_mo_sd, '%Y-%m-%d').strftime('%b %Y')
+		except Exception:
+			pass
 	return render(request, 'dashboard/move_out_reasons_drillthrough.html', context)
 
 
@@ -8351,6 +8380,12 @@ def exposure_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_exp_as_of = (context.get('metrics') or {}).get('exposure_as_of', '')
+	if _exp_as_of:
+		try:
+			context['insights_as_of'] = datetime.strptime(_exp_as_of, '%m/%d/%Y').strftime('%b %Y')
+		except Exception:
+			pass
 
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
@@ -10401,6 +10436,16 @@ def delinquency_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_del_pd = context.get('period_display', '')
+	if _del_pd:
+		context['insights_as_of'] = _del_pd.replace('-', ' ')
+	else:
+		_del_as_of = (context.get('metrics') or {}).get('delinquency_as_of', '')
+		if _del_as_of:
+			try:
+				context['insights_as_of'] = datetime.strptime(_del_as_of, '%m/%d/%Y').strftime('%b %Y')
+			except Exception:
+				pass
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -11819,6 +11864,9 @@ def service_request_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_sr_pd = context.get('period_display', '')
+	if _sr_pd:
+		context['insights_as_of'] = _sr_pd
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -13322,6 +13370,10 @@ def avg_turn_time_drillthrough_view(request):
 	context['drillthrough_page_title'] = 'Average Turn Time Drill-Through'
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context.update(_get_insights_subheader(request))
+	_att_sd = (context.get('filters') or {}).get('start_date_display', '')
+	_att_ed = (context.get('filters') or {}).get('end_date_display', '')
+	if _att_sd or _att_ed:
+		context['insights_as_of'] = f"{_att_sd} \u2013 {_att_ed}".strip(' \u2013')
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -15025,6 +15077,10 @@ def trade_out_drillthrough_view(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_to_sd = (context.get('filters') or {}).get('start_date_display', '')
+	_to_ed = (context.get('filters') or {}).get('end_date_display', '')
+	if _to_sd or _to_ed:
+		context['insights_as_of'] = f"{_to_sd} \u2013 {_to_ed}".strip(' \u2013')
 	return render(request, 'dashboard/trade_out_drillthrough.html', context)
 
 
@@ -16876,6 +16932,31 @@ def dashboard(request):
 	except Exception:
 		pass
 
+	# ── Merge finance KPI display values into kpi dict for _dashboard_kpi_cards.html ──
+	try:
+		kpi = context.get('kpi') or {}
+		if finance_kpi_display:
+			_fkpi_map = {
+				'executed_rent_yoy': 'executed_rent_yoy',
+				'in_place_rent_sqft': 'in_place_rent_per_sqft',
+				'yoy_revenue': 'yoy_change_operating_revenue',
+				'yoy_expense': 'yoy_change_expense',
+				'noi_pct': 'noi_percent_revenue',
+				'avg_rent': 'executed_rent_curr',
+				'rent_yoy_dollar': 'executed_rent_delta',
+				'current_revenue': 'fin_revenue',
+				'current_expense': 'fin_expense',
+				'current_revenue_display': 'fin_revenue',
+				'current_noi': 'fin_noi',
+			}
+			for tpl_key, fkpi_key in _fkpi_map.items():
+				val = finance_kpi_display.get(fkpi_key)
+				if val and val != '--':
+					kpi[tpl_key] = val
+		context['kpi'] = kpi
+	except Exception:
+		pass
+
 	# ── Align KPI values with Portfolio Overview methodology ──────────────
 	# Only for HISTORICAL months — current month uses live daily data from services.py
 	try:
@@ -17229,6 +17310,13 @@ def dashboard(request):
 		table_html = render_to_string('dashboard/partials/_property_table.html', context=context, request=request)
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
+	# Ensure request.GET carries the resolved period_month so _get_insights_subheader
+	# can display it as static text instead of an independent dropdown.
+	if isinstance(params, dict) and params.get('period_month') and not request.GET.get('period_month'):
+		_mutable = request.GET.copy()
+		_mutable['period_month'] = params['period_month']
+		request.GET = _mutable
+
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
@@ -17262,6 +17350,10 @@ def property_snapshots_api(request, _as_of_date=None):
 	inv_list = [v for v in request.GET.getlist('investor') if v]
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
+
+	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
+	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
+	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
 
 	# ── State filter: restrict to properties in selected state ──
 	_state_filter = request.GET.get('state', '').strip().upper()
@@ -17307,11 +17399,17 @@ def property_snapshots_api(request, _as_of_date=None):
 		if latest is None:
 			latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		# Use last complete month (with revenue data) to match card values.
-		# If _as_of_date is provided, cap to that date so rankings match the overview "As of" date.
+		# If period_month is selected, pin to that month; else cap to as_of_date.
 		_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
-		if _as_of_date:
-			_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
-		latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+		if _period_month_date:
+			latest = _kpi_base.filter(
+				enddateofmonth__year=_period_month_date.year,
+				enddateofmonth__month=_period_month_date.month,
+			).aggregate(latest=Max('enddateofmonth'))['latest']
+		else:
+			if _as_of_date:
+				_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
+			latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		if latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
@@ -17925,18 +18023,26 @@ def property_snapshots_api(request, _as_of_date=None):
 			fin_qs = fin_qs.filter(community_name__in=comm_list)
 		# Respect as_of for financial KPIs
 		fin_latest = None
-		if _snap_as_of:
-			try:
-				_fin_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-				fin_latest = fin_qs.filter(month_end_date__lte=_fin_as_of).aggregate(latest=Max('month_end_date'))['latest']
-			except (ValueError, TypeError):
-				pass
+		if _period_month_date:
+			# User selected a specific month — pin financial KPIs to that month
+			fin_latest = fin_qs.filter(
+				month_end_date__year=_period_month_date.year,
+				month_end_date__month=_period_month_date.month,
+			).aggregate(latest=Max('month_end_date'))['latest']
+		if fin_latest is None:
+			if _snap_as_of:
+				try:
+					_fin_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
+					fin_latest = fin_qs.filter(month_end_date__lte=_fin_as_of).aggregate(latest=Max('month_end_date'))['latest']
+				except (ValueError, TypeError):
+					pass
 		if not fin_latest:
 			fin_latest = fin_qs.aggregate(latest=Max('month_end_date'))['latest']
 		_fin_base = fin_qs
 		if _as_of_date:
 			_fin_base = _fin_base.filter(month_end_date__lte=_as_of_date)
-		fin_latest = _fin_base.aggregate(latest=Max('month_end_date'))['latest']
+		if not _period_month_date:
+			fin_latest = _fin_base.aggregate(latest=Max('month_end_date'))['latest']
 		if fin_latest:
 			# Query fields without the problematic noi_as_%_of_revenue column
 			# (the % in that db_column name breaks psycopg3 parameter parsing)
@@ -18950,6 +19056,9 @@ def occupancy_eom_drillthrough_view(request):
 
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_eom_periods = context.get('period_columns') or []
+	if _eom_periods:
+		context['insights_as_of'] = _eom_periods[-1] if len(_eom_periods) == 1 else f"{_eom_periods[-1]} \u2013 {_eom_periods[0]}"
 	return render(request, 'dashboard/occupancy_eom_drillthrough.html', context)
 
 
@@ -23193,6 +23302,10 @@ def renewal_tracking_drillthrough(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_ren_sd = context.get('expiry_start_display', '')
+	_ren_ed = context.get('expiry_end_display', '')
+	if _ren_sd or _ren_ed:
+		context['insights_as_of'] = f"{_ren_sd} \u2013 {_ren_ed}".strip(' \u2013')
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
 
 
@@ -33479,7 +33592,7 @@ def access_management(request):
         .values_list('page_slug', 'page_label', 'page_url_prefix')
     )
     # spdeveloper is excluded from display: it always has full access (not configurable).
-    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanager']
+    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanagers']
     from .page_registry import FULL_ACCESS_GROUPS as _FULL_ACCESS_GROUPS
 
     actor_email = (
