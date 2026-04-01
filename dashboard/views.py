@@ -25860,6 +25860,7 @@ def ai_greeting(request):
 	else:
 		greeting_data['greeting'] = f"{_tod}, {first_name}! {_role_hint}"
 
+	_olly_log('GREETING', user.username, greeting_data['greeting'][:150])
 	return JsonResponse(greeting_data)
 
 
@@ -27946,13 +27947,38 @@ Return ONLY the JSON array. Return [] if nothing worth saving.""",
 	return JsonResponse({'reply': reply})
 
 
+def _olly_log(event, user='', detail=''):
+	"""Append a timestamped line to the Olly voice log for debugging."""
+	import os as _lo
+	from datetime import datetime as _ldt
+	_log_dir = 'Z:\\app' if _lo.name == 'nt' else '/media/azure-report-storage/app'
+	_log_path = _lo.path.join(_log_dir, 'olly_voice_log.txt')
+	try:
+		ts = _ldt.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+		line = f'[{ts}] [{user}] {event}: {detail[:200]}\n'
+		with open(_log_path, 'a', encoding='utf-8') as _lf:
+			_lf.write(line)
+	except Exception:
+		pass
+
 def ai_chat(request):
 	"""Safety wrapper: ensures ai_chat ALWAYS returns JSON, never an HTML 500 page."""
 	try:
-		return _ai_chat_inner(request)
+		# Log the incoming request
+		_msg = ''
+		try:
+			_b = json.loads(request.body)
+			_msg = (_b.get('message') or '')[:100]
+		except Exception:
+			pass
+		_olly_log('CHAT_REQUEST', request.user.username, _msg)
+		result = _ai_chat_inner(request)
+		_olly_log('CHAT_RESPONSE', request.user.username, f'status={result.status_code}')
+		return result
 	except Exception:
 		import traceback as _tb
 		print('[OLLY] Unhandled exception in ai_chat:', _tb.format_exc())
+		_olly_log('CHAT_ERROR', request.user.username, _tb.format_exc()[:200])
 		return JsonResponse({'reply': 'Sorry, something went wrong on my end. Please try again.'}, status=200)
 
 
@@ -27977,6 +28003,8 @@ def ai_tts(request):
 		return JsonResponse({'error': 'Invalid request'}, status=400)
 	if not text:
 		return JsonResponse({'error': 'No text provided'}, status=400)
+
+	_olly_log('TTS_REQUEST', request.user.username, text[:150])
 
 	# Clean markdown for speech
 	import re
