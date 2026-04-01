@@ -14,7 +14,9 @@
   {% endif %}
   &middot;
   <span style="display:inline-flex;align-items:center;gap:4px;">
-    {% if insights_as_of_options %}
+    {% if insights_period_from_filter %}
+    As of <span style="font-weight:600;color:#4A90D9;">{{ insights_period_from_filter }}</span>
+    {% elif insights_as_of_options and not drillthrough_page_title %}
     As of
     <select onchange="var p=new URLSearchParams(window.location.search);if(this.value){p.set('as_of',this.value)}else{p.delete('as_of')};window.location.href=window.location.pathname+'?'+p.toString();"
       style="background:transparent;border:none;border-bottom:1px dotted #4A90D9;border-radius:0;color:#4A90D9;font-size:inherit;font-weight:600;padding:0 2px 1px;cursor:pointer;outline:none;font-family:inherit;">
