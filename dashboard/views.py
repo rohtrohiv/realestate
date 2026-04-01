@@ -389,7 +389,7 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	group_set = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	context['has_full_access'] = bool(group_set & full_access_groups)
-	context['dashboard_only_access'] = 'spbusinessmanager' in group_set and not context['has_full_access']
+	context['dashboard_only_access'] = 'spbusinessmanagers' in group_set and not context['has_full_access']
 	context['user_group_slugs'] = list(group_set)
 	return context
 
@@ -33592,7 +33592,7 @@ def access_management(request):
         .values_list('page_slug', 'page_label', 'page_url_prefix')
     )
     # spdeveloper is excluded from display: it always has full access (not configurable).
-    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanager']
+    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanagers']
     from .page_registry import FULL_ACCESS_GROUPS as _FULL_ACCESS_GROUPS
 
     actor_email = (

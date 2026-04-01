@@ -254,7 +254,7 @@ var AUDIT_LOG        = {{ audit_log_json|safe }};
 var ALL_PAGES        = {{ all_pages_json|safe }};
 var OLLY_ASSIGNMENTS = {{ olly_assignments_json|safe }};
 // spdeveloper always has full access and is not shown in the matrix.
-var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanager'];
+var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanagers'];
 var LOCKED_GROUPS = new Set([]);  // all groups are editable
 var CSRF = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
 
