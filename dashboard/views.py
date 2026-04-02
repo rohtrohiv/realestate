@@ -16438,7 +16438,8 @@ def dashboard(request):
 				else:
 					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through', [])
 				_ttr = _c.fetchone() or (0,)
-			kpi_overrides['turn_unit_count'] = int(_ttr[0] or 0)
+			if not kpi_overrides.get('turn_is_mtd'):
+				kpi_overrides['turn_unit_count'] = int(_ttr[0] or 0)
 		except Exception as _enr_exc:
 			print(f'[KPI_ENRICH] enrichment queries failed: {_enr_exc}')
 			import traceback; traceback.print_exc()
@@ -24476,8 +24477,15 @@ def overview_page(request):
 	health_agg = current_kpi.aggregate(
 		avg_exposure=Avg('exposure'),
 		total_service_req=Sum('service_request'),
-		avg_turn_time=Avg('average_turn_time'),
 	)
+	# Avg turn time: weighted pooled average (same method as Property Dashboard)
+	# Accumulate numerator (avg_turn * count) and denominator (count) per property
+	# For a single month this equals simple AVG, but matches the dashboard's multi-period method
+	_ov_turn_num = 0.0
+	_ov_turn_den = 0
+	for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
+		_ov_turn_num += float(_tr['average_turn_time'])
+		_ov_turn_den += 1
 	# Delinquency: filter out extreme outliers (valid range 0–1 as fraction)
 	del_agg = current_kpi.filter(
 		delinquency__gte=0, delinquency__lte=1
@@ -24485,7 +24493,7 @@ def overview_page(request):
 	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
 	total_service   = int(health_agg.get('total_service_req') or 0)
-	avg_turn        = round(health_agg.get('avg_turn_time') or 0, 1)
+	avg_turn        = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
 	_ov_turn_is_mtd = False
 	_ov_turn_unit_count = 0
 
@@ -27015,6 +27023,16 @@ def _ai_chat_inner(request):
 			'scrape status', 'is the scraper done', 'scraper status', 'scrape done',
 			'did the scraper finish', 'realpage status',
 		])
+		_wants_data_import = any(w in _msg_lower for w in [
+			'upload the balance sheet', 'import the balance sheet', 'upload balance sheet',
+			'import balance sheet', 'upload the income statement', 'import the income statement',
+			'import income statement', 'upload income statement',
+			'upload the budget', 'import the budget', 'import budget',
+			'upload the file', 'import the file', 'import the latest',
+			'upload to the database', 'import to the database', 'upload to database',
+			'load the data', 'import the data', 'run the import',
+			'import status', 'is the import done', 'did the import finish',
+		])
 		_wants_deploy = any(w in _msg_lower for w in [
 			'deploy to prod', 'deploy to production', 'push to prod', 'push to production',
 			'deploy to test', 'deploy to testing', 'push to test',
@@ -27127,6 +27145,13 @@ def _ai_chat_inner(request):
 			f"- You can cross-reference data sources to find mismatches (e.g. which properties are missing from the balance sheet).\n"
 			f"- You can pull financial snapshots for any property — actuals, budget, balance sheet.\n"
 			f"- If DATABASE QUERY RESULTS appear below, use them to answer the question.\n\n"
+
+			f"DATA IMPORTS:\n"
+			f"- You CAN import data files into the database. Say 'import the balance sheet' or 'upload the income statement'.\n"
+			f"- You automatically find the most recent file in the correct Z: drive folder and run the import.\n"
+			f"- Supported imports: balance sheet, income statement, budget.\n"
+			f"- The import runs in the background. User can ask 'import status' to check progress.\n"
+			f"- NEVER say you cannot import or upload files — you have this capability.\n\n"
 
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
@@ -27907,6 +27932,91 @@ def _ai_chat_inner(request):
 						portfolio_context += 'REALPAGE SCRAPE STATUS: No scrape has been run recently.\n\n'
 			except Exception as _rp_exc:
 				print(f'[OLLY] RealPage trigger error: {_rp_exc}')
+
+		# Data import trigger
+		if _wants_data_import:
+			print(f'[OLLY] Import trigger matched! msg: {_msg_lower[:100]}')
+			try:
+				import os as _imp_os, glob as _imp_glob, subprocess as _imp_sub
+				from django.core.cache import cache as _imp_cache
+				_imp_cache_key = f'olly_import_{request.user.id}'
+				_imp_base = r'Z:\BI_Reports\Financial Data' if _imp_os.name == 'nt' else '/media/azure-report-storage/BI_Reports/Financial Data'
+				_imp_type = None
+				_imp_file = None
+				_imp_cmd = None
+
+				if any(w in _msg_lower for w in ['balance sheet', 'comparative']):
+					_imp_type = 'balance_sheet'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Comparative Balance Sheet')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_balance_sheet', _imp_file]
+				elif any(w in _msg_lower for w in ['income statement', 'income']):
+					_imp_type = 'income_statement'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Income Statement Trend')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_income_statement', _imp_file]
+				elif any(w in _msg_lower for w in ['budget']):
+					_imp_type = 'budget'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Budget Reports')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*2026*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_budget', _imp_file, '--year', '2026']
+
+				if _imp_cmd and _imp_file:
+					# Run import SYNCHRONOUSLY so we can inject the actual result into Claude's context
+					try:
+						from django.core.management import call_command
+						from io import StringIO
+						_imp_out = StringIO()
+						print(f'[OLLY] Running import: {_imp_cmd}')
+						call_command(*_imp_cmd, stdout=_imp_out)
+						_imp_result = _imp_out.getvalue()
+						print(f'[OLLY] Import result: {_imp_result[-200:]}')
+						portfolio_context += (
+							f'IMPORT COMPLETED SUCCESSFULLY.\n'
+							f'File: {_imp_os.path.basename(_imp_file)}\n'
+							f'Result: {_imp_result}\n'
+							f'INSTRUCTIONS: Tell the user the import is DONE. Report the results above — '
+							f'how many rows were imported, how many properties, any warnings. '
+							f'This import already happened — do NOT say you cannot do it. The data is now in the database.\n\n'
+						)
+					except Exception as _imp_e:
+						print(f'[OLLY] Import FAILED: {_imp_e}')
+						portfolio_context += (
+							f'IMPORT FAILED.\n'
+							f'File: {_imp_os.path.basename(_imp_file)}\n'
+							f'Error: {_imp_e}\n'
+							f'INSTRUCTIONS: Tell the user the import failed and report the error.\n\n'
+						)
+				elif _imp_type and not _imp_file:
+					portfolio_context += (
+						f'IMPORT ERROR: Could not find any {_imp_type.replace("_", " ")} CSV files in the expected folder.\n'
+						f'Expected folder: {_imp_dir}\n'
+						f'INSTRUCTIONS: Tell the user no files were found and ask them to check the folder.\n\n'
+					)
+				else:
+					portfolio_context += (
+						'IMPORT: I can import balance sheet, income statement, or budget data. '
+						'Which one would you like me to import?\n\n'
+					)
+
+				# Check import status if asked
+				if any(w in _msg_lower for w in ['import status', 'is the import done', 'did the import finish']):
+					_imp_result = _imp_cache.get(_imp_cache_key, {'status': 'idle'})
+					_imp_status = _imp_result.get('status', 'idle')
+					if _imp_status == 'running':
+						portfolio_context += f'IMPORT STATUS: Still importing {_imp_result.get("type", "")} from {_imp_result.get("file", "")}. Check again in a moment.\n\n'
+					elif _imp_status == 'done':
+						portfolio_context += f'IMPORT STATUS: Successfully imported {_imp_result.get("type", "")} from {_imp_result.get("file", "")}.\nOutput: {_imp_result.get("output", "")}\n\n'
+					elif _imp_status == 'error':
+						portfolio_context += f'IMPORT STATUS: Import failed — {_imp_result.get("error", "unknown error")}.\n\n'
+			except Exception as _imp_exc:
+				print(f'[OLLY] Import trigger error: {_imp_exc}')
 
 		# Deploy trigger
 		if _wants_deploy or _wants_deploy_status:
@@ -32211,7 +32321,8 @@ def market_research_api(request):
 	# ── Pull internal portfolio context matching the query location ──
 	portfolio_context = _get_portfolio_context(query)
 
-	PPLX_API_KEY = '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'
+	from django.conf import settings as _settings
+	PPLX_API_KEY = _settings.PERPLEXITY_API_KEY
 
 	try:
 		resp = requests.post(

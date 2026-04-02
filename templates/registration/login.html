@@ -1,50 +1,209 @@
 {% extends "base.html" %}
 {% block content %}
 {% load settings_tags %}
-<div style="max-width:400px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,0.08);">
-  <h2 style="margin-bottom:24px;text-align:center;">Login</h2>
+{% get_env as DJANGO_ENV %}
 
-  {% get_env as DJANGO_ENV %}
+<style>
+  /* ── Login page overrides ── */
+  body { background: #FDFCFA !important; }
+  .container { display: flex; justify-content: center; align-items: center; min-height: calc(100vh - var(--topbar-h, 80px) - 40px); padding-top: 0 !important; }
 
-  {% if DJANGO_ENV != "production" %}
-    {# ── TEST / LOCAL: always show both forms ── #}
-    <form method="post">
-      {% csrf_token %}
-      {{ form.as_p }}
-      <button type="submit" style="width:100%;background:#3FE0F0;color:#0B3A3F;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;">Login</button>
-    </form>
+  .login-card {
+    width: 100%; max-width: 420px;
+    background: #fff;
+    border-radius: 16px;
+    box-shadow: 0 8px 32px rgba(28,44,74,0.10), 0 2px 8px rgba(0,0,0,0.04);
+    overflow: hidden;
+    font-family: 'DM Sans', system-ui, sans-serif;
+  }
 
-    <div style="margin:24px 0;text-align:center;position:relative;">
-      <div style="border-top:1px solid #e0e0e0;"></div>
-      <span style="position:relative;top:-12px;background:#fff;padding:0 12px;color:#888;font-size:14px;">OR</span>
-    </div>
-  {% endif %}
+  /* ── Header ── */
+  .login-header {
+    background: #1C2C4A;
+    padding: 28px 32px 24px;
+    text-align: center;
+  }
+  .login-header img { height: 48px; margin-bottom: 10px; }
+  .login-brand {
+    font-size: 20px; font-weight: 700; color: #F7FAFC;
+    letter-spacing: 0.02em; margin: 0;
+  }
+  .login-subtitle {
+    font-size: 13px; font-weight: 500; color: #59E6F6;
+    letter-spacing: 0.04em; margin: 4px 0 0;
+  }
 
-  <a href="{% url 'django_auth_adfs:login' %}" style="display:block;width:100%;background:#0B3A3F;color:#fff;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;text-decoration:none;text-align:center;box-sizing:border-box;">Login with SSO</a>
+  /* ── Body ── */
+  .login-body { padding: 32px; }
 
-  {% if DJANGO_ENV == "production" %}
-    {# ── PRODUCTION: hidden dev login, revealed by Ctrl+Shift+D ── #}
-    <div id="dev-login" style="display:none;margin-top:24px;">
-      <div style="margin:24px 0;text-align:center;position:relative;">
-        <div style="border-top:1px solid #e0e0e0;"></div>
-        <span style="position:relative;top:-12px;background:#fff;padding:0 12px;color:#888;font-size:14px;">DEVELOPER LOGIN</span>
+  /* ── SSO Button ── */
+  .btn-sso {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    width: 100%; padding: 14px 0;
+    background: #1C2C4A; color: #F7FAFC;
+    border: none; border-radius: 8px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 14px; font-weight: 700;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    text-decoration: none; cursor: pointer;
+    transition: background 0.2s, box-shadow 0.2s;
+    box-shadow: 0 2px 8px rgba(28,44,74,0.18);
+  }
+  .btn-sso:hover { background: #273B56; box-shadow: 0 4px 16px rgba(28,44,74,0.25); }
+  .btn-sso svg { flex-shrink: 0; }
+
+  /* ── Divider ── */
+  .login-divider {
+    display: flex; align-items: center; gap: 12px;
+    margin: 24px 0; color: #A8A49D; font-size: 12px;
+    font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  .login-divider::before, .login-divider::after {
+    content: ''; flex: 1; height: 1px; background: #ECEAE5;
+  }
+
+  /* ── Form Inputs ── */
+  .login-form label {
+    display: block; margin-bottom: 4px;
+    font-size: 12px; font-weight: 600; color: #6D6A63;
+    letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  .login-form input[type="text"],
+  .login-form input[type="password"] {
+    width: 100%; padding: 12px 14px;
+    border: 1.5px solid #ECEAE5; border-radius: 8px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 14px; color: #1D1B18;
+    background: #FDFCFA;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    box-sizing: border-box;
+    outline: none;
+  }
+  .login-form input[type="text"]:focus,
+  .login-form input[type="password"]:focus {
+    border-color: #59E6F6;
+    box-shadow: 0 0 0 3px rgba(89,230,246,0.18);
+  }
+  .login-form p { margin: 0 0 16px; }
+
+  /* Hide Django's default labels since we style our own */
+  .login-form p > label { margin-bottom: 6px; }
+
+  /* ── Login Button ── */
+  .btn-login {
+    width: 100%; padding: 13px 0;
+    background: #59E6F6; color: #0B3A3F;
+    border: none; border-radius: 8px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 14px; font-weight: 700;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.2s, box-shadow 0.2s;
+    box-shadow: 0 2px 8px rgba(89,230,246,0.20);
+  }
+  .btn-login:hover { background: #3FE0F0; box-shadow: 0 4px 12px rgba(89,230,246,0.30); }
+
+  /* ── Dev badge ── */
+  .dev-badge {
+    display: inline-block; padding: 3px 8px;
+    background: rgba(89,230,246,0.15); border: 1px solid rgba(89,230,246,0.4);
+    border-radius: 4px; font-size: 10px; font-weight: 700;
+    color: #59E6F6; letter-spacing: 0.06em; text-transform: uppercase;
+    vertical-align: middle; margin-left: 6px;
+  }
+
+  /* ── Footer ── */
+  .login-footer {
+    text-align: center; padding: 0 32px 20px;
+    font-size: 11px; color: #A8A49D; letter-spacing: 0.02em;
+  }
+
+  /* ── Error messages ── */
+  .login-errors {
+    background: rgba(212,64,64,0.08); border: 1px solid rgba(212,64,64,0.2);
+    border-radius: 8px; padding: 12px 14px; margin-bottom: 20px;
+    color: #D44040; font-size: 13px; font-weight: 500;
+  }
+  .login-errors ul { margin: 0; padding-left: 18px; }
+
+  /* ── Keyboard hint ── */
+  .kbd-hint {
+    text-align: center; margin-top: 20px;
+    font-size: 11px; color: #D5D3CD;
+    transition: opacity 0.3s;
+  }
+  .kbd-hint kbd {
+    background: #F0EFEA; border: 1px solid #D5D3CD;
+    border-radius: 3px; padding: 1px 5px;
+    font-family: 'DM Sans', monospace; font-size: 10px;
+  }
+</style>
+
+<div class="login-card">
+  <!-- ── Header ── -->
+  <div class="login-header">
+    {% load static %}
+    <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" onerror="this.style.display='none'">
+    <p class="login-brand">Olympus Property</p>
+    <p class="login-subtitle">Property Management Dashboard</p>
+  </div>
+
+  <div class="login-body">
+    <!-- ── Error messages ── -->
+    {% if form.errors %}
+      <div class="login-errors">
+        {% for field, errors in form.errors.items %}
+          {% for error in errors %}
+            <p style="margin:0;">{{ error }}</p>
+          {% endfor %}
+        {% endfor %}
       </div>
-      <form method="post">
+    {% endif %}
+
+    <!-- ── SSO Button (always visible) ── -->
+    <a href="{% url 'django_auth_adfs:login' %}" class="btn-sso">
+      <svg width="18" height="18" viewBox="0 0 21 21" fill="none"><path d="M10 0H0v10h10V0z" fill="#f25022"/><path d="M21 0H11v10h10V0z" fill="#7fba00"/><path d="M10 11H0v10h10V11z" fill="#00a4ef"/><path d="M21 11H11v10h10V11z" fill="#ffb900"/></svg>
+      Sign in with Microsoft SSO
+    </a>
+
+    {% if DJANGO_ENV != "production" %}
+      <!-- ── TEST / LOCAL: always show password form ── -->
+      <div class="login-divider">or sign in with credentials</div>
+      <form method="post" class="login-form">
         {% csrf_token %}
         {{ form.as_p }}
-        <button type="submit" style="width:100%;background:#3FE0F0;color:#0B3A3F;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;">Login</button>
+        <button type="submit" class="btn-login">Login</button>
       </form>
-    </div>
+    {% else %}
+      <!-- ── PRODUCTION: hidden dev form, Ctrl+Shift+D ── -->
+      <div id="dev-login" style="display:none;">
+        <div class="login-divider">developer login <span class="dev-badge">dev</span></div>
+        <form method="post" class="login-form">
+          {% csrf_token %}
+          {{ form.as_p }}
+          <button type="submit" class="btn-login">Login</button>
+        </form>
+      </div>
 
-    <script>
-      document.addEventListener('keydown', function(e) {
-        if (e.ctrlKey && e.shiftKey && e.key === 'D') {
-          e.preventDefault();
-          var el = document.getElementById('dev-login');
-          el.style.display = el.style.display === 'none' ? 'block' : 'none';
-        }
-      });
-    </script>
-  {% endif %}
+      <div class="kbd-hint" id="kbd-hint">
+        <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> for developer access
+      </div>
+
+      <script>
+        document.addEventListener('keydown', function(e) {
+          if (e.ctrlKey && e.shiftKey && e.key === 'D') {
+            e.preventDefault();
+            var el = document.getElementById('dev-login');
+            var hint = document.getElementById('kbd-hint');
+            var show = el.style.display === 'none';
+            el.style.display = show ? 'block' : 'none';
+            if (hint) hint.style.display = show ? 'none' : 'block';
+          }
+        });
+      </script>
+    {% endif %}
+  </div>
+
+  <div class="login-footer">&copy; 2026 Olympus Property Group</div>
 </div>
 {% endblock %}

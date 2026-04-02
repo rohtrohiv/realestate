@@ -1325,6 +1325,10 @@ function _startVoice() {
     var full = '';
     for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
     _voiceTranscript = full.trim();
+    // Show live transcript on the button
+    var _lbl = document.getElementById('aiToggleLabel');
+    if (_lbl && _voiceTranscript) _lbl.textContent = '🎤 ' + _voiceTranscript.substring(0, 30) + (_voiceTranscript.length > 30 ? '...' : '');
+    else if (_lbl && !_voiceTranscript) _lbl.textContent = 'Listening...';
     _resetIdleTimer(); // Reset idle on any speech
     // Auto-send after 1.8s of silence following speech
     clearTimeout(_silenceTimeout);
@@ -1335,14 +1339,33 @@ function _startVoice() {
     }
   };
   _speechRec.onend = function() {
-    if (_isListening && _ollyConversationActive) {
-      try { _speechRec.start(); } catch(ex) { _isListening = false; }
+    if (_isListening && _ollyConversationActive && !_ollySpeaking && !_ollyAudio && !_ollyAudioSource) {
+      // Restart immediately — Edge/Chrome kill continuous recognition randomly
+      setTimeout(function() {
+        if (_isListening && _ollyConversationActive && !_ollySpeaking) {
+          try { _speechRec.start(); } catch(ex) { _isListening = false; }
+        }
+      }, 100);  // 100ms restart — fast enough to not miss speech
     }
   };
   _speechRec.onerror = function(e) {
-    if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('STT:', e.error);
+    if (e.error === 'not-allowed') {
+      _showOllyToast('Mic permission denied — click the lock icon in the address bar and allow microphone access, then try again.');
+      _isListening = false;
+      _ollyProcessingVoice = false;
+    } else if (e.error === 'network') {
+      _showOllyToast('Speech recognition network error — check your internet connection.');
+      _isListening = false;
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      console.warn('STT error:', e.error);
+    }
   };
-  try { _speechRec.start(); } catch(ex) {}
+  try {
+    _speechRec.start();
+  } catch(ex) {
+    _showOllyToast('Could not start mic — check microphone permissions.');
+    _isListening = false;
+  }
 }
 
 function _stopVoice() {
@@ -1456,10 +1479,10 @@ async function _sendToOlly(text) {
       })
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    // Cap spoken text to first ~500 chars for voice (rest is visual)
-    if (spokenText.length > 500) {
-      var cutoff = spokenText.lastIndexOf('.', 500);
-      if (cutoff < 200) cutoff = 500;
+    // Cap spoken text to first ~1500 chars for voice (rest is visual)
+    if (spokenText.length > 1500) {
+      var cutoff = spokenText.lastIndexOf('.', 1500);
+      if (cutoff < 500) cutoff = 1500;
       spokenText = spokenText.substring(0, cutoff + 1);
     }
     _ollyProcessingVoice = false; // Unlock before speaking
