@@ -112,6 +112,12 @@ urlpatterns = [
     path('process-detail/report-grabber/', views.process_detail_report_grabber, name='process_detail_report_grabber'),
     path('process-detail/service-request/', views.process_detail_service_request, name='process_detail_service_request'),
     path('process-detail/spend-management/', views.process_detail_spend_management, name='process_detail_spend_management'),
+    # Move-In Gift Fulfillment (Loop & Tie)
+    path('operations/move-in-gifts/', views.move_in_gifts_page, name='move_in_gifts'),
+    path('api/move-in-gifts/send/', views.move_in_gifts_send_api, name='move_in_gifts_send'),
+    path('api/move-in-gifts/download/', views.move_in_gifts_download_api, name='move_in_gifts_download'),
+    path('api/move-in-gifts/history/', views.move_in_gifts_history_api, name='move_in_gifts_history'),
+
     # Expense Management API
     path('api/expenses/', views.expense_list_api, name='expense_list_api'),
     path('api/expenses/<int:pk>/', views.expense_detail_api, name='expense_detail_api'),

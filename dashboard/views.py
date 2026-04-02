@@ -24434,6 +24434,9 @@ def overview_page(request):
 				_selected_as_of = _parsed
 		except (ValueError, TypeError):
 			pass
+	# Default to current month when no as_of param — matches what the dropdown shows
+	if not _selected_as_of and _available_as_of and _available_as_of[0] == _current_month_end:
+		_selected_as_of = _current_month_end
 	if _selected_as_of:
 		_is_current_month_selected = (_selected_as_of.year == _today.year and _selected_as_of.month == _today.month)
 		if not _is_current_month_selected:
@@ -24455,7 +24458,13 @@ def overview_page(request):
 	current_kpi  = kpi_qs.filter(enddateofmonth=latest_kpi_date)  if latest_kpi_date  else kpi_qs.none()
 
 	# ── KPI cards ──
-	snap_agg = current_snap.aggregate(
+	# For current month: use the absolute latest snapshot for units/properties count
+	# (not _display_snap_date which may be a day behind)
+	if _is_current_month_selected and latest_snap_date:
+		_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
+	else:
+		_count_snap = current_snap
+	snap_agg = _count_snap.aggregate(
 		total_units=Sum('total_units'),
 		total_properties=Count('property_number', distinct=True),
 	)
@@ -25594,7 +25603,7 @@ def overview_page(request):
 		'portfolio_unit_count': portfolio_unit_count,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'revenue_by_property_json': json.dumps(_build_revenue_by_property(current_kpi)),
-		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y') + (' (Current)' if d == _current_month_end else '')} for d in _available_as_of],
+		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
 	}
@@ -40127,3 +40136,180 @@ def project_advance_api(request):
 		'phase': phase,
 		'item_id': item_id,
 	})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MOVE-IN GIFT FULFILLMENT (Loop & Tie)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+from dashboard.move_in_gifts_views import _move_in_gifts_get_new_residents, _move_in_gifts_get_yardi_residents
+
+@login_required
+def move_in_gifts_page(request):
+    import json as _json
+    from datetime import date
+    from dashboard.models import LoopTieHistory
+
+    last_batch = LoopTieHistory.objects.exclude(batch_date__isnull=True).exclude(batch_id='seed_from_csv').order_by('-batch_date').first()
+    last_batch_date = last_batch.batch_date if last_batch else date(2026, 3, 3)
+
+    # Get RealPage (non-LivCor) residents from database
+    new_residents = _move_in_gifts_get_new_residents(last_batch_date)
+
+    # Get Yardi (LivCor) residents from uploaded files
+    yardi_residents, yardi_transfers = _move_in_gifts_get_yardi_residents(last_batch_date)
+    new_residents.extend(yardi_residents)
+
+    # Remove Yardi transfers from the combined list
+    if yardi_transfers:
+        new_residents = [r for r in new_residents if (r.get('property_number',''), r.get('unit',''), r.get('move_in','')[:10]) not in yardi_transfers]
+
+    # Dedupe against history
+    history_keys = set()
+    for h in LoopTieHistory.objects.values_list('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date'):
+        history_keys.add((str(h[0]).strip(), str(h[1]).strip(), (h[2] or '').lower(), (h[3] or '').lower(), str(h[4] or '')))
+
+    filtered = []
+    for r in new_residents:
+        key = (r['property_number'], r['member_id'], r['first_name'].lower(), r['last_name'].lower(), r['move_in'])
+        if key not in history_keys:
+            filtered.append(r)
+
+    prop_counts = {}
+    for r in filtered:
+        prop_counts[r['property_name']] = prop_counts.get(r['property_name'], 0) + 1
+
+    # Recent batches for history tab
+    recent_batches = list(LoopTieHistory.objects.exclude(batch_id='seed_from_csv').exclude(batch_date__isnull=True).values('batch_date', 'batch_id').distinct().order_by('-batch_date')[:20])
+
+    context = {
+        'residents': filtered,
+        'residents_json': _json.dumps(filtered),
+        'total_count': len(filtered),
+        'property_count': len(prop_counts),
+        'prop_counts_json': _json.dumps(sorted(prop_counts.items(), key=lambda x: -x[1])),
+        'last_batch_date': last_batch_date,
+        'history_count': LoopTieHistory.objects.count(),
+        'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
+        'page_title': 'Move-In Gift Fulfillment',
+    }
+    return render(request, 'dashboard/move_in_gifts.html', context)
+
+
+@login_required
+def move_in_gifts_send_api(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    import json as _json
+    from datetime import date, datetime
+    from dashboard.models import LoopTieHistory
+    try:
+        body = _json.loads(request.body)
+        residents = body.get('residents', [])
+    except Exception:
+        return JsonResponse({'error': 'Invalid request'}, status=400)
+    if not residents:
+        return JsonResponse({'error': 'No residents to send'}, status=400)
+
+    today = date.today()
+    batch_id = 'batch_' + today.strftime('%Y%m%d') + '_' + request.user.username
+
+    saved = 0
+    for r in residents:
+        try:
+            mid = None
+            if r.get('move_in'):
+                try: mid = datetime.strptime(r['move_in'], '%Y-%m-%d').date()
+                except: pass
+            LoopTieHistory.objects.update_or_create(
+                property_number=r.get('property_number', ''),
+                resident_member_id=r.get('member_id', ''),
+                first_name=r.get('first_name', '').lower(),
+                last_name=r.get('last_name', '').lower(),
+                move_in_date=mid,
+                defaults={
+                    'property_name': r.get('property_name', ''),
+                    'unit_number': r.get('unit', ''),
+                    'email': r.get('email', ''),
+                    'phone': r.get('phone', ''),
+                    'household_status': r.get('status', ''),
+                    'resident_since': mid,
+                    'batch_date': today,
+                    'batch_id': batch_id,
+                    'source': 'realpage',
+                }
+            )
+            saved += 1
+        except Exception as e:
+            print(f'[LOOP_TIE] Save error: {e}')
+
+    # Send email
+    email_sent = False
+    try:
+        from dashboard.graph_api import send_mail
+        user_email = request.user.email or 'revenuemanagement@olympusproperty.com'
+        move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
+        earliest = min(move_in_dates) if move_in_dates else str(today)
+        latest = max(move_in_dates) if move_in_dates else str(today)
+        subject = f'Loop & Tie Move-In Report ({earliest} - {latest})'
+        body_html = f'<p>Hello Chandler,</p><p>Please find the move-in report for {earliest} - {latest} attached. {len(residents)} new residents.</p><p>Sent from Olympus AI by {request.user.get_full_name() or request.user.username}.</p>'
+        email_sent = send_mail(
+            from_email=user_email,
+            to_emails=['chandler.chesnut@olympusproperty.com'],
+            subject=subject, body_html=body_html,
+            cc_emails=['sarah.gencarella@olympusproperty.com', 'kaley.rafferty@olympusproperty.com', 'revenuemanagement@olympusproperty.com', 'Julia.Lawhorne@olympusproperty.com'],
+        )
+    except Exception as e:
+        print(f'[LOOP_TIE] Email error: {e}')
+
+    return JsonResponse({'status': 'ok', 'saved': saved, 'batch_id': batch_id, 'email_sent': email_sent})
+
+
+@login_required
+def move_in_gifts_download_api(request):
+    import json as _json
+    from django.http import HttpResponse
+    import csv as _csv, datetime
+    try:
+        body = _json.loads(request.body) if request.method == 'POST' else {}
+        residents = body.get('residents', [])
+    except: residents = []
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = f'attachment; filename="LoopAndTie_{datetime.date.today().strftime("%Y%m%d")}.csv"'
+    writer = _csv.writer(response)
+    writer.writerow(['Property Name', 'Property Number', 'Unit #', 'Resident Member ID', 'First Name', 'Last Name', 'E-mail', 'Move-in Date', 'Relationship (Household Status)', 'Resident Since', 'Cell Phone'])
+    for r in residents:
+        writer.writerow([r.get('property_name',''), r.get('property_number',''), r.get('unit',''), r.get('member_id',''), r.get('first_name',''), r.get('last_name',''), r.get('email',''), r.get('move_in',''), r.get('status',''), r.get('move_in',''), r.get('phone','')])
+    return response
+
+
+@login_required
+def move_in_gifts_history_api(request):
+    """Paginated history of gift recipients."""
+    from dashboard.models import LoopTieHistory
+    page = int(request.GET.get('page', 1))
+    search = request.GET.get('search', '').strip().lower()
+    per_page = 50
+
+    qs = LoopTieHistory.objects.all().order_by('-batch_date', '-created_at')
+    if search:
+        from django.db.models import Q
+        qs = qs.filter(
+            Q(first_name__icontains=search) | Q(last_name__icontains=search) |
+            Q(property_name__icontains=search) | Q(email__icontains=search)
+        )
+
+    total = qs.count()
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    start = (page - 1) * per_page
+
+    results = list(qs[start:start+per_page].values(
+        'property_name', 'unit_number', 'first_name', 'last_name',
+        'email', 'phone', 'move_in_date', 'batch_date', 'batch_id', 'source'
+    ))
+    for r in results:
+        r['move_in_date'] = str(r['move_in_date']) if r['move_in_date'] else ''
+        r['batch_date'] = str(r['batch_date']) if r['batch_date'] else ''
+
+    return JsonResponse({'results': results, 'page': page, 'total_pages': total_pages, 'total': total})

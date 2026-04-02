@@ -1897,3 +1897,35 @@ class EliseAIMetrics(models.Model):
 
     def __str__(self):
         return f"{self.property_name} ({self.report_end})"
+
+
+class LoopTieHistory(models.Model):
+    """History of residents who received Loop & Tie welcome gifts.
+    Used to prevent duplicate gifts and track batch sends.
+    """
+    property_name = models.CharField(max_length=200)
+    property_number = models.CharField(max_length=20, db_index=True)  # OneSiteID
+    unit_number = models.CharField(max_length=20)
+    resident_member_id = models.CharField(max_length=20)
+    first_name = models.CharField(max_length=100)  # stored lowercase
+    last_name = models.CharField(max_length=100)   # stored lowercase
+    email = models.CharField(max_length=200, blank=True, default='')
+    phone = models.CharField(max_length=30, blank=True, default='')
+    move_in_date = models.DateField(null=True, blank=True)
+    household_status = models.CharField(max_length=50, blank=True, default='')
+    resident_since = models.DateField(null=True, blank=True)
+    batch_date = models.DateField(null=True, blank=True, db_index=True)
+    batch_id = models.CharField(max_length=50, blank=True, default='')
+    source = models.CharField(max_length=20, default='realpage')  # realpage or yardi
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."loop_tie_history"'
+        unique_together = ('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date')
+        indexes = [
+            models.Index(fields=['batch_date']),
+            models.Index(fields=['move_in_date']),
+        ]
+
+    def __str__(self):
+        return f"{self.first_name} {self.last_name} @ {self.property_name} ({self.move_in_date})"
