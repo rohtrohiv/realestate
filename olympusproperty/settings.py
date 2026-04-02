@@ -85,14 +85,6 @@ MIDDLEWARE = [
     'dashboard.middleware.AccessControlMiddleware',
 ]
 
-# Local-only overrides (not tracked by git)
-try:
-    from pathlib import Path as _P
-    _local = _P(__file__).with_name('local_settings.py')
-    if _local.exists():
-        exec(_local.read_text(), globals())
-except Exception:
-    pass
 
 # ======================
 # SESSION TIMEOUT
@@ -274,3 +266,11 @@ LOGGING = {
     },
 }
 
+# Local-only overrides (not tracked by git) — MUST be at the very end
+try:
+    from pathlib import Path as _P
+    _local = _P(__file__).with_name('local_settings.py')
+    if _local.exists():
+        exec(_local.read_text(), globals())
+except Exception as _local_err:
+    print(f'[LOCAL_SETTINGS] Failed to load: {_local_err}')
