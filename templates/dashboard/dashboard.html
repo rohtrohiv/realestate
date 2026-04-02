@@ -1319,12 +1319,12 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           avg_turn_time: {
             title: 'Avg Turn Time',
-            formula: 'AVG(average_turn_time) across all properties',
-            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-            fields: ['average_turn_time', 'enddateofmonth'],
-            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
-            yoy: 'Compares selected month vs same month prior year',
-            notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+            formula: 'Current month: AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history.<br>Historical months: AVG(average_turn_time) from web_ai.olympus_lease_kpis_trend_monthly.',
+            tables: ['analytics.fact_turnover_history (current month MTD)', 'web_ai.olympus_lease_kpis_trend_monthly (historical)'],
+            fields: ['turnover_days', 'move_in_date', 'is_current_turn', 'average_turn_time', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'Current month: units where move_in_date is in current month and is_current_turn = 1', 'Historical: enddateofmonth matches selected month'],
+            yoy: 'Compares selected month vs same month prior year (historical only, not shown for MTD)',
+            notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Current month:</strong> Uses LIVE data from analytics.fact_turnover_history — counts units that actually completed their turn this month. Labeled "MTD".<br><strong>Prior month:</strong> Uses enddateofmonth from KPI monthly table.'
           },
           delinquency: {
             title: 'Delinquency',

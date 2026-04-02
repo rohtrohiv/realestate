@@ -16166,8 +16166,35 @@ def dashboard(request):
 			except Exception as _del_yoy_exc:
 				print(f'[DELINQ_YOY] failed: {_del_yoy_exc}')
 
-		# Calculate avg_turn_time from OlympusLeaseKpisTrendMonthly aggregated data
-		if turn_den:
+		# Calculate avg_turn_time — use live MTD from fact_turnover_history for current month,
+		# otherwise use OlympusLeaseKpisTrendMonthly aggregated data for historical months
+		if _dashboard_is_current_month:
+			try:
+				from django.db import connection as _turn_conn
+				with _turn_conn.cursor() as _turn_cur:
+					_turn_cur.execute("""
+						SELECT AVG(turnover_days), COUNT(*)
+						FROM analytics.fact_turnover_history
+						WHERE is_current_turn = 1
+						AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
+						AND site_id_property_unit_number NOT LIKE ANY(
+							SELECT '%%' || property_code::text || '%%'
+							FROM web_ai.vw_property_source_of_truth
+							WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
+							AND property_code IS NOT NULL
+						)
+					""")
+					_turn_row = _turn_cur.fetchone()
+					if _turn_row and _turn_row[0] is not None:
+						kpi_overrides['avg_turn_time'] = round(float(_turn_row[0]), 1)
+						kpi_overrides['turn_unit_count'] = int(_turn_row[1])
+						kpi_overrides['turn_is_mtd'] = True
+			except Exception as _turn_exc:
+				print(f'[TURN_MTD] Live turn time failed: {_turn_exc}')
+				# Fall back to KPI monthly
+				if turn_den:
+					kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+		elif turn_den:
 			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
 		
 		# ── Renewal conversion from fact_lease_expiration_renewal ──
