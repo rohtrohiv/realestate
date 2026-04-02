@@ -1255,6 +1255,10 @@ function _beginConversation() {
   _stopWakeWordListener();
   _stopVoice();
   stopOllyAudio();
+  // Reset all locks to ensure clean start
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
   // Unlock AudioContext immediately on user click — must happen in direct gesture handler
   _unlockAudioCtx();
   sessionStorage.setItem('olly_voice_enabled', '1');
@@ -1282,6 +1286,9 @@ function _beginConversation() {
 
 function _endConversation() {
   _ollyConversationActive = false;
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
   _stopVoice();
   clearTimeout(_idleTimeout);
   var btn = document.getElementById('aiToggle');
@@ -1377,17 +1384,20 @@ function _processVoice() {
   // ── Voice commands Olly handles directly (no AI call needed) ──
   var cmd = text.toLowerCase().trim();
   if (cmd.includes('close') && (cmd.includes('window') || cmd.includes('overlay') || cmd.includes('that') || cmd.includes('this') || cmd === 'close' || cmd === 'close it')) {
+    _ollyProcessingVoice = false;
     closeOllyOverlay();
     _resetIdleTimer();
     return;
   }
   if (cmd === 'stop' || cmd === 'stop talking' || cmd === 'shut up' || cmd === 'be quiet' || cmd === 'never mind') {
+    _ollyProcessingVoice = false;
     stopOllyAudio();
     closeOllyOverlay();
     _resetIdleTimer();
     return;
   }
   if (cmd.includes('goodbye') || cmd.includes('bye') || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done') || cmd.includes('no thank') || cmd.includes('no thanks') || cmd.includes('nope') || cmd.includes('nothing else') || cmd.includes('all good') || cmd.includes('that\'s it') || cmd.includes('that is it') || cmd.includes('we\'re good') || cmd.includes('go away')) {
+    _ollyProcessingVoice = false;
     closeOllyOverlay();
     stopOllyAudio();
     speakText("Talk to you later! Just say Hey Olly when you need me.");
