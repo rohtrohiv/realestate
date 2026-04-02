@@ -26798,6 +26798,15 @@ def _ai_chat_inner(request):
 		_wants_staff = any(w in _msg_lower for w in ['staff', 'contact', 'manager', 'phone', 'email', 'who is', 'employee', 'director'])
 		_wants_budget = any(w in _msg_lower for w in ['budget', 'forecast', 'capex', 'capital'])
 		_wants_financials = any(w in _msg_lower for w in ['income statement', 'p&l', 'actual', 'yoy', 'year over year', 'revenue trend', 'expense trend', 'noi'])
+		_wants_db_query = any(w in _msg_lower for w in [
+			'query the database', 'check the database', 'look in the database', 'in the db',
+			'missing from', 'not in the', 'cross-reference', 'cross reference', 'mismatch',
+			'which properties are', 'compare the', 'source of truth',
+			'balance sheet for', 'income statement for', 'budget for property',
+			'financials for', 'financial snapshot', 'property code',
+			'how many properties', 'what properties', 'find property',
+			'look up property', 'property lookup', 'data for property',
+		])
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
@@ -27028,6 +27037,13 @@ def _ai_chat_inner(request):
 			f"be warm and social. Say hi to them by name, ask how they're doing, make light friendly conversation. "
 			f"It doesn't matter if it's a Teams meeting, in person, or on a call — just be personable and welcoming. "
 			f"Keep it brief and natural, like a friendly coworker would. Don't pivot to data or KPIs unless asked.\n\n"
+
+			f"DATABASE ACCESS:\n"
+			f"- You have FULL read access to the Olympus database. Never say you cannot query it.\n"
+			f"- You can look up any property by name or code, check balance sheets, income statements, budgets.\n"
+			f"- You can cross-reference data sources to find mismatches (e.g. which properties are missing from the balance sheet).\n"
+			f"- You can pull financial snapshots for any property — actuals, budget, balance sheet.\n"
+			f"- If DATABASE QUERY RESULTS appear below, use them to answer the question.\n\n"
 
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
@@ -27360,6 +27376,22 @@ def _ai_chat_inner(request):
 				portfolio_context += _z_context
 			except Exception as _z_exc:
 				print(f'[OLLY] Z: drive access error: {_z_exc}')
+
+		# Database query access
+		if _wants_db_query:
+			try:
+				from dashboard.olly_db import run_safe_query
+				_db_result = run_safe_query(user_message)
+				if _db_result:
+					portfolio_context += (
+						'DATABASE QUERY RESULTS:\n'
+						f'{_db_result}\n'
+						'INSTRUCTIONS: Present the query results clearly. If comparing data sources, '
+						'highlight the mismatches. If showing property financials, format as a clean summary. '
+						'You have FULL read access to the database — never say you cannot query it.\n\n'
+					)
+			except Exception as _dbq_exc:
+				print(f'[OLLY] DB query error: {_dbq_exc}')
 
 		# HappyFox KB search
 		if _wants_kb:

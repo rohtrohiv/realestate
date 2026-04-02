@@ -800,21 +800,29 @@ function _ensureDataLabels() {
 function buildChartConfig(cfg, forPDF) {
   _ensureDataLabels();
   const hasDL = !!window.ChartDataLabels;
-  const isPie = cfg.chart_type === 'pie' || cfg.chart_type === 'doughnut';
-  const isLine = cfg.chart_type === 'line';
+  // Normalize: accept both custom format (chart_type/labels/datasets) AND standard Chart.js format (type/data.labels/data.datasets)
+  const chartType = cfg.chart_type || cfg.type || 'bar';
+  const chartLabels = cfg.labels || (cfg.data && cfg.data.labels) || [];
+  const chartDatasets = cfg.datasets || (cfg.data && cfg.data.datasets) || [];
+  const chartTitle = cfg.title || (cfg.options && cfg.options.plugins && cfg.options.plugins.title && cfg.options.plugins.title.text) || '';
+  // Merge y-axis options from Claude's output if present
+  const yOpts = (cfg.options && cfg.options.scales && cfg.options.scales.y) || {};
+
+  const isPie = chartType === 'pie' || chartType === 'doughnut';
+  const isLine = chartType === 'line';
   const textColor = forPDF ? '#1E293B' : '#E2E8F0';
   const subColor  = forPDF ? '#475569' : '#94A3B8';
   const gridColor = forPDF ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)';
   const bgColor   = forPDF ? '#FFFFFF' : undefined;
 
-  const datasets = (cfg.datasets || []).map((ds, i) => ({
+  const datasets = (chartDatasets).map((ds, i) => ({
     label: ds.label,
     data: ds.data,
-    backgroundColor: isPie ? chartColors.slice(0, ds.data.length) : (isLine ? chartBgColors[i % chartBgColors.length] : chartColors.slice(0, ds.data.length)),
-    borderColor: isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length],
+    backgroundColor: ds.backgroundColor || (isPie ? chartColors.slice(0, ds.data.length) : (isLine ? (ds.borderColor ? ds.borderColor + '22' : chartBgColors[i % chartBgColors.length]) : chartColors.slice(0, ds.data.length))),
+    borderColor: ds.borderColor || (isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length]),
     borderWidth: isLine ? 3 : 2,
-    tension: 0.3,
-    fill: isLine,
+    tension: ds.tension != null ? ds.tension : 0.3,
+    fill: ds.fill != null ? ds.fill : isLine,
     pointRadius: isLine ? 5 : 0,
     pointBackgroundColor: chartColors[i % chartColors.length],
     pointBorderColor: forPDF ? '#fff' : '#1E293B',
@@ -825,8 +833,8 @@ function buildChartConfig(cfg, forPDF) {
   }));
 
   return {
-    type: cfg.chart_type || 'bar',
-    data: { labels: cfg.labels || [], datasets },
+    type: chartType,
+    data: { labels: chartLabels, datasets },
     plugins: hasDL ? [ChartDataLabels] : [],
     options: {
       responsive: true,
@@ -834,7 +842,7 @@ function buildChartConfig(cfg, forPDF) {
       animation: forPDF ? false : { duration: 600 },
       layout: { padding: { top: 10, bottom: 5, left: 5, right: 5 } },
       plugins: {
-        title: { display: true, text: cfg.title || '', color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
+        title: { display: true, text: chartTitle, color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
         legend: { labels: { color: subColor, font: { size: forPDF ? 13 : 11 }, usePointStyle: true, pointStyle: 'circle', padding: 16 } },
         datalabels: hasDL ? {
           display: true,
@@ -846,7 +854,7 @@ function buildChartConfig(cfg, forPDF) {
           formatter: (val) => {
             if (val >= 1000000) return '$' + (val/1000000).toFixed(1) + 'M';
             if (val >= 1000) return val >= 10000 ? '$' + (val/1000).toFixed(0) + 'K' : val.toLocaleString();
-            if (val % 1 !== 0) return val.toFixed(1) + (cfg.title?.toLowerCase().includes('occupanc') || cfg.title?.toLowerCase().includes('rate') || cfg.title?.toLowerCase().includes('%') ? '%' : '');
+            if (val % 1 !== 0) return val.toFixed(1) + (chartTitle.toLowerCase().includes('occupanc') || chartTitle.toLowerCase().includes('rate') || chartTitle.toLowerCase().includes('%') ? '%' : '');
             return val.toLocaleString();
           },
         } : { display: false },
@@ -860,6 +868,8 @@ function buildChartConfig(cfg, forPDF) {
           ticks: { color: subColor, font: { size: forPDF ? 12 : 10 } },
           grid: { color: gridColor },
           beginAtZero: false,
+          ...(yOpts.min != null ? { min: yOpts.min } : {}),
+          ...(yOpts.max != null ? { max: yOpts.max } : {}),
         },
       },
     },

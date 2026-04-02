@@ -12,6 +12,7 @@ ENV/
 # Django
 *.log
 local_settings.py
+olympusproperty/local_logger.py
 db.sqlite3
 /media/
 /staticfiles/
