@@ -2309,6 +2309,7 @@ function PropBudget({prop,pc}){
   // Full-year 2025 actuals from IncomeStatementSummary (not partial-year prop.kpis)
   const pk=b.prev_kpis||{};
   const[expanded,setExpanded]=useState(false);
+  const[openSections,setOpenSections]=useState({});
 
   const noiDelta=bk.noi-(pk.noi||0);
   const niDelta=bk.ni-(pk.ni||0);
@@ -2373,30 +2374,46 @@ function PropBudget({prop,pc}){
           </tr></thead>
           <tbody>
             {b.stmt.map((line,idx)=>{
-              const isHdr=line.t==='hdr',isGrand=line.t==='grand',isTotal=line.t==='total',isSub=line.t==='sub';
-              const bg=isHdr?C.alt:isGrand?"rgba(198,146,20,0.03)":"transparent";
-              const fw=isGrand?700:isTotal?650:isSub?600:400;
-              const fs=isGrand?12:isSub?11.5:11;
-              const clr=isGrand||isTotal?C.navy:C.txM;
+              const isHdr=line.t==='hdr',isGrand=line.t==='grand',isTotal=line.t==='total',isSub=line.t==='sub',isDetail=line.t==='detail';
+              // Detail rows: hidden unless their parent section is expanded
+              if(isDetail){
+                // Find the next total/grand row after this detail to determine the section key
+                let sectionKey=null;
+                for(let si=idx+1;si<b.stmt.length;si++){
+                  if(b.stmt[si].t==='total'||b.stmt[si].t==='grand'){sectionKey=b.stmt[si].n;break;}
+                }
+                if(sectionKey&&!openSections[sectionKey])return null;
+              }
+              const bg=isHdr?C.alt:isGrand?"rgba(198,146,20,0.03)":isDetail?"rgba(248,250,252,0.5)":"transparent";
+              const fw=isGrand?700:isTotal?650:isSub?600:isDetail?400:400;
+              const fs=isGrand?12:isSub?11.5:isDetail?10.5:11;
+              const clr=isGrand||isTotal?C.navy:isDetail?"#6B7280":C.txM;
               const bt=isGrand?`2px solid ${C.gold}33`:"none";
-              const bb=isGrand?`2px solid ${C.gold}33`:`1px solid ${C.borderL}`;
+              const bb=isGrand?`2px solid ${C.gold}33`:isDetail?`1px solid ${C.borderL}22`:`1px solid ${C.borderL}`;
               const alwaysOpenHdr=line.n==='INTEREST EXPENSE'||line.n==='PARTNERSHIP & OTHER EXPENSES'||line.n==='CAPITAL EXPENDITURES';
               if(isHdr&&alwaysOpenHdr)return null;
               if(isHdr)return(<tr key={idx}><td colSpan={20} style={{padding:"12px 12px 5px",fontWeight:700,fontSize:12,color:C.navy,background:C.alt}}>{line.n}</td></tr>);
-              const pl=line.l*16+8;
+              const pl=isDetail?36:line.l*16+8;
               // Full-year 2025 actual from IncomeStatementSummary (baked in backend)
               const actVal=line.p!=null?line.p:undefined;
               const budVal=line.a;
               const diff=budVal!=null&&actVal!=null?budVal-actVal:null;
               const diffPct=diff!=null&&actVal?Math.round(diff/Math.abs(actVal)*1000)/10:null;
-              return(<tr key={idx} style={{background:bg}}>
-                <td style={{padding:"6px 12px",paddingLeft:pl,position:"sticky",left:0,zIndex:1,background:bg||C.card,fontWeight:fw,fontSize:fs,color:clr,borderTop:bt,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
+              // Clickable total rows toggle detail expansion
+              const canToggle=(isTotal||isSub)&&!isGrand;
+              const isOpen=openSections[line.n];
+              const toggleFn=canToggle?()=>setOpenSections(prev=>({...prev,[line.n]:!prev[line.n]})):undefined;
+              return(<tr key={idx} style={{background:bg,cursor:canToggle?"pointer":"default"}} onClick={toggleFn}>
+                <td style={{padding:"6px 12px",paddingLeft:pl,position:"sticky",left:0,zIndex:1,background:bg||C.card,fontWeight:fw,fontSize:fs,color:clr,borderTop:bt,borderBottom:bb,whiteSpace:"nowrap"}}>
+                  {canToggle&&<span style={{display:"inline-block",width:14,fontSize:9,color:"#9CA3AF",marginRight:4,transition:"transform .15s",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>&#9654;</span>}
+                  {line.n}
+                </td>
                 {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"6px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:fw,color:v<0&&!isGrand?C.red:clr,borderTop:bt,borderBottom:bb}}>{v!==0?v.toLocaleString():"–"}</td>))}
                 {expanded&&!line.m&&b.months.map((_,i)=>(<td key={i} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:C.gold):C.txL,background:C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:isDetail?400:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:isDetail?"#6B7280":C.gold):C.txL,background:isDetail?"transparent":C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:isDetail?"#6B7280":C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?10:11,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?10:11,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
               </tr>);
             })}
           </tbody>

@@ -112,13 +112,21 @@ class Command(BaseCommand):
                 sqft_match = re.search(r'Rentable Sqft:\s*([\d,]+)', sqft_line)
                 rentable_sqft = int(sqft_match.group(1).replace(',', '')) if sqft_match else None
 
-                # Find property name
+                # Find property name and code
                 prop_name = None
+                prop_code_from_csv = None
                 as_of_date = None
                 j = i
                 while j < min(i + 10, len(raw_lines)):
                     if 'Property:' in raw_lines[j]:
-                        prop_name = raw_lines[j].split('Property:')[1].strip().rstrip(',')
+                        raw_prop = raw_lines[j].split('Property:')[1].strip().rstrip(',')
+                        # Handle ###--Name format (e.g. "119--Olympus Waterford")
+                        code_match = re.match(r'(\d+)--(.+)', raw_prop)
+                        if code_match:
+                            prop_code_from_csv = code_match.group(1).strip()
+                            prop_name = code_match.group(2).strip()
+                        else:
+                            prop_name = raw_prop
                     if 'As Of:' in raw_lines[j]:
                         m = re.search(r'As Of:\s*(\d{2}/\d{2}/\d{4})', raw_lines[j])
                         if m:
@@ -128,6 +136,7 @@ class Command(BaseCommand):
                 if prop_name:
                     blocks.append({
                         'name': prop_name,
+                        'code': prop_code_from_csv,
                         'units': total_units,
                         'sqft': rentable_sqft,
                         'as_of': as_of_date,
@@ -143,9 +152,12 @@ class Command(BaseCommand):
 
         for bi, block in enumerate(blocks):
             prop_name = block['name']
-            # Handle "_NNN" suffix (e.g. "Sundance Creek_131")
-            clean_name = re.sub(r'_\d+$', '', prop_name).strip()
-            prop_code = name_map.get(prop_name) or name_map.get(clean_name)
+            # Use code from CSV if available (###--Name format), otherwise fall back to name lookup
+            prop_code = block.get('code')
+            if not prop_code:
+                # Handle "_NNN" suffix (e.g. "Sundance Creek_131")
+                clean_name = re.sub(r'_\d+$', '', prop_name).strip()
+                prop_code = name_map.get(prop_name) or name_map.get(clean_name)
             if not prop_code:
                 unmapped.add(prop_name)
                 continue

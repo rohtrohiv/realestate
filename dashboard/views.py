@@ -15359,6 +15359,19 @@ def dashboard(request):
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
+	# ── Cache check ──
+	from django.core.cache import cache as _db_cache
+	_db_as_of = request.GET.get('as_of', '')
+	_db_rls_key = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_db_period = request.GET.get('period_month', request.GET.get('period_year', ''))
+	_db_cache_key = f'dashboard_page_{_db_rls_key}_{_db_as_of}_{_db_period}'
+	if request.GET.get('rebuild') == '1':
+		_db_cache.delete(_db_cache_key)
+	_db_cached_ctx = _db_cache.get(_db_cache_key)
+	if _db_cached_ctx:
+		_db_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+		return render(request, 'dashboard/dashboard.html', _db_cached_ctx)
+
 	# Dashboard period logic:
 	# - Current month (default): show LIVE daily data (as of today)
 	# - Historical month (via as_of dropdown): show month-end data aligned with overview
@@ -17320,6 +17333,7 @@ def dashboard(request):
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
+	_db_cache.set(_db_cache_key, context, 1800)  # 30 min cache
 	return render(request, 'dashboard/dashboard.html', context)
 
 
@@ -24261,6 +24275,19 @@ def overview_page(request):
 	_apply_sso_context({}, request)
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
+	# ── Cache check: skip all heavy queries if cached ──
+	from django.core.cache import cache as _ov_cache
+	_state_filter_raw = request.GET.get('state', '').strip().upper()
+	_as_of_raw = request.GET.get('as_of', '')
+	_rls_key = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_ov_cache_key = f'overview_page_{_rls_key}_{_state_filter_raw}_{_as_of_raw}'
+	if request.GET.get('rebuild') == '1':
+		_ov_cache.delete(_ov_cache_key)
+	_ov_cached_ctx = _ov_cache.get(_ov_cache_key)
+	if _ov_cached_ctx:
+		_ov_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
+
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
 
 	# ── Build base querysets – exclude Livcor (no data) ──
@@ -25490,6 +25517,8 @@ def overview_page(request):
 		context['snapshot_data_json'] = _snap_resp.content.decode('utf-8')
 	except Exception:
 		context['snapshot_data_json'] = '{}'
+	# Cache the context for 30 minutes (overview data doesn't change frequently)
+	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
 
 
@@ -26769,6 +26798,15 @@ def _ai_chat_inner(request):
 		_wants_staff = any(w in _msg_lower for w in ['staff', 'contact', 'manager', 'phone', 'email', 'who is', 'employee', 'director'])
 		_wants_budget = any(w in _msg_lower for w in ['budget', 'forecast', 'capex', 'capital'])
 		_wants_financials = any(w in _msg_lower for w in ['income statement', 'p&l', 'actual', 'yoy', 'year over year', 'revenue trend', 'expense trend', 'noi'])
+		_wants_db_query = any(w in _msg_lower for w in [
+			'query the database', 'check the database', 'look in the database', 'in the db',
+			'missing from', 'not in the', 'cross-reference', 'cross reference', 'mismatch',
+			'which properties are', 'compare the', 'source of truth',
+			'balance sheet for', 'income statement for', 'budget for property',
+			'financials for', 'financial snapshot', 'property code',
+			'how many properties', 'what properties', 'find property',
+			'look up property', 'property lookup', 'data for property',
+		])
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
@@ -26999,6 +27037,13 @@ def _ai_chat_inner(request):
 			f"be warm and social. Say hi to them by name, ask how they're doing, make light friendly conversation. "
 			f"It doesn't matter if it's a Teams meeting, in person, or on a call — just be personable and welcoming. "
 			f"Keep it brief and natural, like a friendly coworker would. Don't pivot to data or KPIs unless asked.\n\n"
+
+			f"DATABASE ACCESS:\n"
+			f"- You have FULL read access to the Olympus database. Never say you cannot query it.\n"
+			f"- You can look up any property by name or code, check balance sheets, income statements, budgets.\n"
+			f"- You can cross-reference data sources to find mismatches (e.g. which properties are missing from the balance sheet).\n"
+			f"- You can pull financial snapshots for any property — actuals, budget, balance sheet.\n"
+			f"- If DATABASE QUERY RESULTS appear below, use them to answer the question.\n\n"
 
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
@@ -27331,6 +27376,22 @@ def _ai_chat_inner(request):
 				portfolio_context += _z_context
 			except Exception as _z_exc:
 				print(f'[OLLY] Z: drive access error: {_z_exc}')
+
+		# Database query access
+		if _wants_db_query:
+			try:
+				from dashboard.olly_db import run_safe_query
+				_db_result = run_safe_query(user_message)
+				if _db_result:
+					portfolio_context += (
+						'DATABASE QUERY RESULTS:\n'
+						f'{_db_result}\n'
+						'INSTRUCTIONS: Present the query results clearly. If comparing data sources, '
+						'highlight the mismatches. If showing property financials, format as a clean summary. '
+						'You have FULL read access to the database — never say you cannot query it.\n\n'
+					)
+			except Exception as _dbq_exc:
+				print(f'[OLLY] DB query error: {_dbq_exc}')
 
 		# HappyFox KB search
 		if _wants_kb:
@@ -31697,13 +31758,21 @@ def acquisitions_dashboard(request):
 	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
 	import json
 	from django.core.cache import cache
-	try:
-		D, TP, TL, TS = _load_acquisitions_db()
-		if not D.get('kpi', {}).get('active_count'):
-			raise ValueError('No properties from DB, falling back to Excel')
-	except Exception as _db_ex:
-		logger.warning('Acquisitions DB load failed, falling back to Excel: %s', _db_ex)
-		D, TP, TL, TS = _load_acquisitions_excel()
+	_acq_cache = cache.get('acquisitions_db_data')
+	if request.GET.get('rebuild') == '1':
+		_acq_cache = None
+		cache.delete('acquisitions_db_data')
+	if _acq_cache:
+		D, TP, TL, TS = _acq_cache
+	else:
+		try:
+			D, TP, TL, TS = _load_acquisitions_db()
+			if not D.get('kpi', {}).get('active_count'):
+				raise ValueError('No properties from DB, falling back to Excel')
+		except Exception as _db_ex:
+			logger.warning('Acquisitions DB load failed, falling back to Excel: %s', _db_ex)
+			D, TP, TL, TS = _load_acquisitions_excel()
+		cache.set('acquisitions_db_data', (D, TP, TL, TS), 3600)  # 1 hour
 
 	# Build all-portfolio comps from financial data (cached) — filtered client-side by state/city
 	fl_comps = []

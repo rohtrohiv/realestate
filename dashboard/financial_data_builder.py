@@ -1449,15 +1449,19 @@ def _build_budget(budget_rows, units, summary_rows=None):
         line_data[key]['monthly'][idx] += amt
         line_data[key]['total'] += amt
 
-    # Collect summary lines per name (category + data)
-    name_data = {}   # acct_name -> data dict
+    # Collect summary lines AND detail lines
+    name_data = {}   # acct_name -> data dict (for summary lines)
     cat_names = defaultdict(list)  # cat -> [acct_name, ...]
     seen_bnames = set()
+    # detail_by_sub groups detail lines under their subcategory
+    detail_by_sub = defaultdict(list)  # subcategory -> [(acct_code, acct_name, data), ...]
     for (cat, subcat, acct_code, acct_name, is_summary), data in line_data.items():
         if is_summary and acct_name not in seen_bnames:
             seen_bnames.add(acct_name)
             name_data[acct_name] = data
             cat_names[cat].append(acct_name)
+        elif not is_summary:
+            detail_by_sub[subcat].append((acct_code, acct_name, data))
 
     # Grand lines styled with gold border (standalone, outside any section)
     _BUDGET_GRAND = {
@@ -1471,6 +1475,27 @@ def _build_budget(budget_rows, units, summary_rows=None):
     # These end up in category='Income' due to import logic ('Income' in label wins)
     # but belong AFTER operating expenses as standalone grands
     _INCOME_GRAND = {'Net Operating Income', 'Net Income'}
+
+    # Map summary "Total X" names to their subcategory for detail lookup
+    _TOTAL_TO_SUB = {
+        'Gross Income': 'Operating Revenue',
+        'Total Adjustment': 'Adjustment',
+        'Total Rental Income': 'Rental Income',
+        'Total Other Income': 'Other Income',
+        'Total Retail and Commercial Income': 'Retail and Commercial Income',
+        'Total Payroll & Benefits': 'Payroll & Benefits',
+        'Total General & Administrative': 'General & Administrative',
+        'Total Management Fee': 'Management Fee',
+        'Total Marketing': 'Marketing',
+        'Total Contract Services': 'Contract Services',
+        'Total Repair & Maintenance': 'Repair & Maintenance',
+        'Total Turnover Expense': 'Turnover Expense',
+        'Total Utility Expense': 'Utility Expense',
+        'Total Insurance & Taxes': 'Insurance & Taxes',
+        'Total Interest Expense': 'Interest Expense',
+        'Total Partnership & Other Expenses': 'Partnership & Other Expenses',
+        'Total Capital Expenditures': 'Capital Expenditures',
+    }
 
     def _brow(acct_name):
         data = name_data.get(acct_name, {'monthly': [0] * 12, 'total': 0})
@@ -1487,6 +1512,23 @@ def _build_budget(budget_rows, units, summary_rows=None):
             row['p'] = p
         return row
 
+    def _detail_rows(summary_name):
+        """Return detail line rows for a given summary total name."""
+        subcat = _TOTAL_TO_SUB.get(summary_name, summary_name.replace('Total ', ''))
+        details = detail_by_sub.get(subcat, [])
+        if not details:
+            # Try with the raw summary name minus "Total " prefix
+            alt = summary_name.replace('Total ', '').strip()
+            details = detail_by_sub.get(alt, [])
+        rows = []
+        for acct_code, acct_name, data in sorted(details, key=lambda x: x[0]):
+            monthly = [_to_int(v) for v in data['monthly']]
+            total = _to_int(data['total'])
+            if total == 0 and all(m == 0 for m in monthly):
+                continue  # Skip zero lines
+            rows.append({'n': acct_name, 'l': 2, 't': 'detail', 'a': total, 'm': monthly})
+        return rows
+
     bstmt = []
 
     # ── REVENUE ───────────────────────────────────────────────────────────
@@ -1500,6 +1542,9 @@ def _build_budget(budget_rows, units, summary_rows=None):
         income_names = sorted(income_names, key=lambda n: (om.get(n, 999), n))
         bstmt.append({'n': 'REVENUE', 'l': 0, 't': 'hdr'})
         for name in income_names:
+            # Insert detail rows before the summary total
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
             bstmt.append(_brow(name))
 
     # ── OPERATING EXPENSES (above-the-line only) ──────────────────────────
@@ -1516,6 +1561,8 @@ def _build_budget(budget_rows, units, summary_rows=None):
         above_exp_sorted = sorted(above_exp, key=lambda n: (om.get(n, 999), n))
         bstmt.append({'n': 'OPERATING EXPENSES', 'l': 0, 't': 'hdr'})
         for name in above_exp_sorted:
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
             bstmt.append(_brow(name))
 
     # ── Net Operating Income (standalone grand) ───────────────────────────
@@ -1525,11 +1572,13 @@ def _build_budget(budget_rows, units, summary_rows=None):
     # ── INTEREST EXPENSE sub-section (header hidden in frontend) ──────────
     if 'Total Interest Expense' in seen_bnames:
         bstmt.append({'n': 'INTEREST EXPENSE', 'l': 0, 't': 'hdr'})
+        bstmt.extend(_detail_rows('Total Interest Expense'))
         bstmt.append(_brow('Total Interest Expense'))
 
     # ── PARTNERSHIP & OTHER EXPENSES sub-section (header hidden) ──────────
     if 'Total Partnership & Other Expenses' in seen_bnames:
         bstmt.append({'n': 'PARTNERSHIP & OTHER EXPENSES', 'l': 0, 't': 'hdr'})
+        bstmt.extend(_detail_rows('Total Partnership & Other Expenses'))
         bstmt.append(_brow('Total Partnership & Other Expenses'))
 
     # ── Total Operating Cash Flow (standalone grand) ──────────────────────
@@ -1542,6 +1591,8 @@ def _build_budget(budget_rows, units, summary_rows=None):
         capex_names = sorted(capex_names, key=lambda n: (0 if n == 'Total Capital Expenditures' else 999, n))
         bstmt.append({'n': 'CAPITAL EXPENDITURES', 'l': 0, 't': 'hdr'})
         for name in capex_names:
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
             bstmt.append(_brow(name))
 
     # ── Net Income (standalone grand) ─────────────────────────────────────
