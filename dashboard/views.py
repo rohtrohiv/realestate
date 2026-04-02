@@ -17441,13 +17441,22 @@ def property_snapshots_api(request, _as_of_date=None):
 			latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		# Use last complete month (with revenue data) to match card values.
 		# If period_month is selected, pin to that month; else cap to as_of_date.
-		_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
-		if _period_month_date:
+		# For current month: use the latest KPI row even if revenue is NULL,
+		# so rankings reflect current data (occupancy, turn time, etc.)
+		from datetime import date as _snap_date_cls
+		_is_current_snap = (_as_of_date == _snap_date_cls.today()) if _as_of_date else False
+		if _is_current_snap:
+			# Current month: use latest enddateofmonth regardless of revenue
+			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			latest = _kpi_latest_any
+		elif _period_month_date:
+			_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
 			latest = _kpi_base.filter(
 				enddateofmonth__year=_period_month_date.year,
 				enddateofmonth__month=_period_month_date.month,
 			).aggregate(latest=Max('enddateofmonth'))['latest']
 		else:
+			_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
 			if _as_of_date:
 				_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
 			latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
@@ -25582,9 +25591,10 @@ def overview_page(request):
 		'state_filter': _state_filter,
 	}
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed).
-	# Pass latest_kpi_date so all rankings are capped to the "As of MM/DD/YYYY" shown on the page.
+	# For current month: use today's date so rankings reflect current data, not last month's snapshot.
+	_snap_as_of = _today if _is_current_month_selected else latest_kpi_date
 	try:
-		_snap_resp = property_snapshots_api(request, _as_of_date=latest_kpi_date)
+		_snap_resp = property_snapshots_api(request, _as_of_date=_snap_as_of)
 		context['snapshot_data_json'] = _snap_resp.content.decode('utf-8')
 	except Exception:
 		context['snapshot_data_json'] = '{}'
