@@ -8508,7 +8508,7 @@ DELINQUENCY_FILTER_FIELDS = [
 ]
 
 DELINQUENCY_TABLE_FIELDS = [
-	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name']},
+	{'key': 'property_name', 'label': 'Property Name', 'exact': 'community_name'},
 	{'key': 'unit_number_name', 'label': 'Unit Number/Name', 'exact': 'Unit_Number/Name'},
 	{'key': 'code_description', 'label': 'Code Description', 'keywords': ['code', 'description']},
 	{'key': 'delinquency_status', 'label': 'Delinquency Status', 'keywords': ['delinquency', 'status']},
