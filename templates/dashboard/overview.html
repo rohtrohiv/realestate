@@ -4879,12 +4879,12 @@ var OV_SERVICE_CARDS = {
   },
   avg_turn_time: {
     title: 'Avg Turn Time',
-    formula: 'AVG(average_turn_time)',
+    formula: 'AVG(average_turn_time) across all non-LivCor properties for the latest complete KPI month',
     tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['average_turn_time', 'enddateofmonth'],
-    filters: ['Excludes LivCor', 'Uses latest KPI month'],
-    yoy: 'Compares current month vs same month prior year',
-    notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.'
+    fields: ['average_turn_time', 'enddateofmonth', 'property_number', 'investor'],
+    filters: ['Excludes LivCor/Blackstone', 'Period: latest enddateofmonth where total_rental_income IS NOT NULL (last complete month, NOT current partial month)', 'All properties with a non-NULL average_turn_time value are included in the average'],
+    yoy: 'Compares latest complete month avg vs same month prior year. Positive change = slower (bad). Displayed as % change.',
+    notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Data source:</strong> web_ai.olympus_lease_kpis_trend_monthly — this is a month-end aggregated table. The Portfolio Overview always shows the last COMPLETE month (e.g. March when current month is April) because the current month has incomplete data.<br><strong>Note:</strong> The Property Dashboard (/dashboard/) uses LIVE MTD data from analytics.fact_turnover_history for the current month instead.'
   },
   trend_revenue: {
     title: 'Revenue Trend',
@@ -5156,16 +5156,16 @@ var OV_PERF_CARDS = {
   },
   avg_turn_time: {
     title: 'Avg Turn Time Ranking',
-    formula: 'AVG(turn_time_measure_second) WHERE turn_time_measure_second IS NOT NULL',
-    tables: ['web_ai.avg_turn_time_drill_through'],
-    fields: ['turn_time_measure_second', '"Make Ready Date"', 'community_name', 'equity_partner'],
+    formula: 'AVG(turn_time_measure_second) per property, WHERE turn_time_measure_second IS NOT NULL',
+    tables: ['web_ai.avg_turn_time_drill_through (ranking data)', 'web_ai.olympus_lease_kpis_trend_monthly (prior year comparison)'],
+    fields: ['turn_time_measure_second (days to complete turn)', '"Make Ready Date" (when unit was made rent-ready)', 'community_name', 'equity_partner'],
     filters: function() { return [
-      'turn_time_measure_second IS NOT NULL',
-      '"Make Ready Date"::date \u2264 ' + _perfAsOfStr('avg_turn_time'),
-      'Excludes LivCor'
+      'turn_time_measure_second IS NOT NULL (only completed turns)',
+      '"Make Ready Date"::date \u2264 ' + _perfAsOfStr('avg_turn_time') + ' (completed on or before snapshot date)',
+      'Excludes LivCor/Blackstone'
     ]; },
-    yoy: 'Difference in avg turn time vs prior year \u2014 current avg days minus prior year avg (source: web_ai.olympus_lease_kpis_trend_monthly.average_turn_time for prior year). Positive = slower than prior year.',
-    notes: 'Average days to make a unit rent-ready after move-out. Lower is better. Filtered to turns where "Make Ready Date" \u2264 As of date so only completed turns on or before the snapshot date are included.'
+    yoy: 'Current avg turn days minus prior year avg (from web_ai.olympus_lease_kpis_trend_monthly.average_turn_time). Positive = slower than prior year (bad).',
+    notes: 'Per-property average days to make a unit rent-ready after move-out. Lower is better.<br><strong>Data source:</strong> web_ai.avg_turn_time_drill_through materialized view — contains unit-level turn records with make-ready dates and cost breakdowns.<br><strong>Ranking:</strong> Properties sorted by avg turn time. Green = fast (\u226410 days), Amber = moderate (10-14), Red = slow (>14).'
   },
   delinquency: {
     title: 'Delinquency Ranking',
