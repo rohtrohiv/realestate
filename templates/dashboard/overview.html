@@ -699,14 +699,15 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
-        <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
-        {% if health_yoy.avg_turn_time %}
+        <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span>{% if turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}</div>
+        {% if health_yoy.avg_turn_time and not turn_is_mtd %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
           {% if health_yoy.avg_turn_time.curr and health_yoy.avg_turn_time.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.avg_turn_time.curr }} days · Prior: {{ health_yoy.avg_turn_time.prior }} days</div>{% endif %}
         </div>
         {% endif %}
-        {% if turn_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
+        {% if turn_is_mtd %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count_mtd }} unit{{ turn_unit_count_mtd|pluralize }} turned MTD</div>
+        {% elif turn_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
         <span class="at-risk-badge" id="arTurnTime" style="display:none;"></span>
       </div>
 
