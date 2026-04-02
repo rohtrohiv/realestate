@@ -1319,12 +1319,12 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           avg_turn_time: {
             title: 'Avg Turn Time',
-            formula: 'Current month: AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history.<br>Historical months: AVG(average_turn_time) from web_ai.olympus_lease_kpis_trend_monthly.',
-            tables: ['analytics.fact_turnover_history (current month MTD)', 'web_ai.olympus_lease_kpis_trend_monthly (historical)'],
+            formula: {% if kpi.turn_is_mtd %}'AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history WHERE is_current_turn = 1 AND move_in_date >= first of current month'{% else %}'Weighted pooled AVG(average_turn_time) from web_ai.olympus_lease_kpis_trend_monthly for period: {{ selected_period|default:""|escapejs }}'{% endif %},
+            tables: {% if kpi.turn_is_mtd %}['analytics.fact_turnover_history (LIVE MTD)']{% else %}['web_ai.olympus_lease_kpis_trend_monthly']{% endif %},
             fields: ['turnover_days', 'move_in_date', 'is_current_turn', 'average_turn_time', 'enddateofmonth'],
-            filters: ['Excludes LivCor', 'Current month: units where move_in_date is in current month and is_current_turn = 1', 'Historical: enddateofmonth matches selected month'],
+            filters: {% if kpi.turn_is_mtd %}['Excludes LivCor/Blackstone', 'Date filter: move_in_date >= first of current month', 'is_current_turn = 1 (only completed turns)', 'Mode: LIVE MTD — {{ kpi.turn_unit_count }} units turned as of today']{% else %}['Excludes LivCor/Blackstone', 'Period filter: enddateofmonth = {{ selected_period|default:""|escapejs }}']{% endif %},
             yoy: 'Compares selected month vs same month prior year (historical only, not shown for MTD)',
-            notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Current month:</strong> Uses LIVE data from analytics.fact_turnover_history — counts units that actually completed their turn this month. Labeled "MTD".<br><strong>Prior month:</strong> Uses enddateofmonth from KPI monthly table.'
+            notes: {% if kpi.turn_is_mtd %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Current mode: LIVE MTD</strong> \u2014 querying analytics.fact_turnover_history for units that completed their turn this month.<br><strong>{{ kpi.turn_unit_count }} units</strong> turned so far with an average of <strong>{{ kpi.avg_turn_time }} days</strong>.'{% else %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Historical mode:</strong> Weighted pooled average from KPI monthly table for the selected period.'{% endif %}
           },
           delinquency: {
             title: 'Delinquency',
@@ -1395,9 +1395,11 @@ a.card.kpi:hover, div.card.kpi:hover {
           var sc = KPI_SERVICE_CARDS[kpiKey];
           if (!sc) return;
           document.getElementById('scTitle').textContent = sc.title;
+          var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
+          var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
           var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
           var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';

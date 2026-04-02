@@ -4880,12 +4880,33 @@ var OV_SERVICE_CARDS = {
   },
   avg_turn_time: {
     title: 'Avg Turn Time',
-    formula: 'AVG(average_turn_time) across all non-LivCor properties for the latest complete KPI month',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['average_turn_time', 'enddateofmonth', 'property_number', 'investor'],
-    filters: ['Excludes LivCor/Blackstone', 'Period: latest enddateofmonth where total_rental_income IS NOT NULL (last complete month, NOT current partial month)', 'All properties with a non-NULL average_turn_time value are included in the average'],
-    yoy: 'Compares latest complete month avg vs same month prior year. Positive change = slower (bad). Displayed as % change.',
-    notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Data source:</strong> web_ai.olympus_lease_kpis_trend_monthly — this is a month-end aggregated table. The Portfolio Overview always shows the last COMPLETE month (e.g. March when current month is April) because the current month has incomplete data.<br><strong>Note:</strong> The Property Dashboard (/dashboard/) uses LIVE MTD data from analytics.fact_turnover_history for the current month instead.'
+    formula: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return 'AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history WHERE is_current_turn = 1 AND move_in_date >= first of current month';
+      return 'Weighted pooled AVG(average_turn_time) across all non-LivCor properties — same calculation method as Property Dashboard. SUM(turn_time) / COUNT(properties with data).';
+    },
+    tables: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return ['analytics.fact_turnover_history (LIVE MTD)'];
+      return ['web_ai.olympus_lease_kpis_trend_monthly'];
+    },
+    fields: ['average_turn_time', 'turnover_days', 'move_in_date', 'is_current_turn', 'enddateofmonth', 'property_number', 'investor'],
+    filters: function() {
+      var f = ['Excludes LivCor/Blackstone'];
+      if ('{{ turn_is_mtd }}' === 'True') {
+        var now = new Date();
+        f.push('Date filter: move_in_date >= ' + now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-01');
+        f.push('is_current_turn = 1 (only completed turns)');
+        f.push('Mode: LIVE MTD — {{ turn_unit_count_mtd }} units turned as of ' + now.toLocaleDateString());
+      } else {
+        f.push('Period: latest enddateofmonth where total_rental_income IS NOT NULL (last complete month)');
+        f.push('Only properties with non-NULL average_turn_time included');
+      }
+      return f;
+    },
+    yoy: 'Compares latest complete month avg vs same month prior year. Positive change = slower (bad). Not shown for MTD.',
+    notes: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Current mode: LIVE MTD</strong> — querying analytics.fact_turnover_history for units that completed their turn this month.<br><strong>{{ turn_unit_count_mtd }} units</strong> turned so far with an average of <strong>{{ avg_turn }} days</strong>.';
+      return 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Data source:</strong> web_ai.olympus_lease_kpis_trend_monthly — month-end aggregated table.<br><strong>Calculation:</strong> Weighted pooled average — same method as Property Dashboard. Each property contributes equally (SUM of turn times / COUNT of properties with data).<br><strong>Default view:</strong> Shows last COMPLETE month (e.g. March when current is April). Select "Apr 2026 (Current)" from As Of dropdown for live MTD data.';
+    }
   },
   trend_revenue: {
     title: 'Revenue Trend',
@@ -4989,9 +5010,11 @@ function openServiceCard(key) {
   var sc = OV_SERVICE_CARDS[key];
   if (!sc) return;
   document.getElementById('scTitle').textContent = sc.title;
+  var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
+  var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
   var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
   var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
