@@ -2,7 +2,7 @@
 <style>
 /* Health card styles for dashboard KPI cards */
 .health-card { transition: background .25s, box-shadow .25s, transform .25s; cursor: default; position: relative; overflow: visible; }
-.health-card:hover { background: color-mix(in srgb, var(--card-accent, #273B56) 8%, #fff) !important; box-shadow: 0 6px 20px color-mix(in srgb, var(--card-accent, #273B56) 18%, transparent); transform: translateY(-2px); }
+.health-card:hover { background: color-mix(in srgb, var(--card-accent, #273B56) 8%, #fff) !important; box-shadow: 0 6px 20px color-mix(in srgb, var(--card-accent, #273B56) 18%, transparent); transform: translateY(-2px); z-index: 10; }
 .hc-action-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .hc-action-icon { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .kpi-tip-wrap { position: relative; cursor: help; }
