@@ -32321,7 +32321,8 @@ def market_research_api(request):
 	# ── Pull internal portfolio context matching the query location ──
 	portfolio_context = _get_portfolio_context(query)
 
-	PPLX_API_KEY = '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'
+	from django.conf import settings as _settings
+	PPLX_API_KEY = _settings.PERPLEXITY_API_KEY
 
 	try:
 		resp = requests.post(
