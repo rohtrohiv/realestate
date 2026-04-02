@@ -26806,6 +26806,8 @@ def _ai_chat_inner(request):
 			'financials for', 'financial snapshot', 'property code',
 			'how many properties', 'what properties', 'find property',
 			'look up property', 'property lookup', 'data for property',
+			'turn time', 'turn days', 'turnover', 'make ready', 'make-ready',
+			'units that turned', 'how long to turn',
 		])
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])

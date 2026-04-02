@@ -242,6 +242,76 @@ def query_property_financials(property_code):
         return result
 
 
+def query_turn_times(property_code=None, property_name=None, year=None, month=None):
+    """Query unit-level turnover history — days to make a unit rent-ready after move-out."""
+    try:
+        # Resolve property code if name given
+        code = str(property_code) if property_code else None
+        if not code and property_name:
+            props = query_properties(name_filter=property_name, limit=1)
+            if props:
+                code = str(props[0]['property_code'])
+        if not code:
+            return 'Need a property name or code to query turn times.\n'
+
+        with connection.cursor() as cur:
+            sql = """
+                SELECT site_id_property_unit_number, move_out_date, move_in_date,
+                       turnover_days, number_of_make_ready_days, make_ready_date
+                FROM analytics.fact_turnover_history
+                WHERE site_id_property_unit_number LIKE %s
+                AND is_current_turn = 1
+            """
+            params = [f'%-{code}-%']
+            if year and month:
+                sql += " AND move_out_date >= %s AND move_out_date < %s"
+                import datetime
+                start = datetime.date(int(year), int(month), 1)
+                if int(month) == 12:
+                    end = datetime.date(int(year) + 1, 1, 1)
+                else:
+                    end = datetime.date(int(year), int(month) + 1, 1)
+                params.extend([start, end])
+            elif year:
+                sql += " AND EXTRACT(YEAR FROM move_out_date) = %s"
+                params.append(int(year))
+            sql += " ORDER BY move_out_date, site_id_property_unit_number LIMIT 100"
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+        if not rows:
+            return f'No turn data found for property {code}' + (f' in {year}-{month:02d}' if year and month else '') + '.\n'
+
+        # Get property name
+        p_info = query_properties(code_filter=code, limit=1)
+        p_name = p_info[0]['community_name'] if p_info else f'Property {code}'
+
+        output = f'Turn times for {p_name} (code {code})'
+        if year and month:
+            import calendar
+            output += f' — {calendar.month_name[int(month)]} {year}'
+        output += f' ({len(rows)} units):\n'
+        output += f'{"Unit":<8} {"Move Out":<12} {"Move In":<12} {"Turn Days":<10} {"Make Ready":<10}\n'
+        output += '-' * 52 + '\n'
+        total_days = 0
+        count = 0
+        for r in rows:
+            unit = r[0].split('-')[-1] if r[0] else '?'
+            mo = str(r[1]) if r[1] else '-'
+            mi = str(r[2]) if r[2] else 'Vacant'
+            td = r[3] if r[3] is not None else 0
+            mr = r[4] if r[4] is not None else 0
+            output += f'{unit:<8} {mo:<12} {mi:<12} {td:<10} {mr:<10}\n'
+            total_days += td
+            count += 1
+        if count:
+            output += f'\nAverage turn: {total_days / count:.1f} days across {count} units\n'
+        return output
+    except Exception as e:
+        logger.warning('olly_db.query_turn_times failed: %s', e)
+        return f'Error querying turn times: {e}\n'
+
+
 def run_safe_query(description):
     """Parse a natural language data question and run the appropriate query.
     Returns a formatted string result for injection into Olly's context.
@@ -250,7 +320,33 @@ def run_safe_query(description):
     output = ''
     import re
 
-    # Property financials (check FIRST - most specific)
+    # Turn times (check FIRST - very specific)
+    if any(w in desc for w in ['turn time', 'turn days', 'turnover', 'make ready', 'make-ready', 'turned', 'units that turned', 'how long to turn']):
+        code_match = re.search(r'(?:property|code)\s*#?\s*(\d{2,4})', desc)
+        # Match property name: "at Olympus Waterford in" or "for Olympus Waterford"
+        name_match = re.search(r'(?:at|for)\s+((?:olympus|the|sundance|anatole|sedona|coronado|primrose|tacara)\s+\w[\w\s]*?)(?:\s+in\s|\s+for\s|\s*$)', desc)
+        if not name_match:
+            # Broader fallback: grab capitalized words after "at" or "for"
+            name_match = re.search(r'(?:turned at|at|for)\s+([A-Z][\w\s]+?)(?:\s+in\s|\s+for\s|\s*$)', description)
+        month_match = re.search(r'(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})', desc)
+        if not month_match:
+            month_match = re.search(r'(\d{1,2})[/-](\d{4})', desc)
+        year, month = None, None
+        if month_match:
+            month_names = {'january':1,'february':2,'march':3,'april':4,'may':5,'june':6,
+                           'july':7,'august':8,'september':9,'october':10,'november':11,'december':12}
+            if month_match.group(1).isdigit():
+                month, year = int(month_match.group(1)), int(month_match.group(2))
+            else:
+                month = month_names.get(month_match.group(1).lower())
+                year = int(month_match.group(2))
+        return query_turn_times(
+            property_code=code_match.group(1) if code_match else None,
+            property_name=name_match.group(1).strip() if name_match and not code_match else None,
+            year=year, month=month
+        )
+
+    # Property financials (check SECOND - most specific)
     if any(w in desc for w in ['financials for', 'financial snapshot', 'revenue for property', 'noi for property', 'balance sheet for property', 'income statement for property', 'budget for property', 'data for property']):
         code_match = re.search(r'(?:property|code)\s*#?\s*(\d{2,4})', desc)
         name_match = re.search(r'(?:for|at)\s+(.+?)(?:\s*$|\s+property|\s+code)', desc)
