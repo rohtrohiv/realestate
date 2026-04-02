@@ -1,18 +1,50 @@
 {% extends "base.html" %}
 {% block content %}
+{% load settings_tags %}
 <div style="max-width:400px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,0.08);">
   <h2 style="margin-bottom:24px;text-align:center;">Login</h2>
-  <form method="post">
-    {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit" style="width:100%;background:#3FE0F0;color:#0B3A3F;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;">Login</button>
-  </form>
-  
-  <div style="margin:24px 0;text-align:center;position:relative;">
-    <div style="border-top:1px solid #e0e0e0;"></div>
-    <span style="position:relative;top:-12px;background:#fff;padding:0 12px;color:#888;font-size:14px;">OR</span>
-  </div>
-  
+
+  {% get_env as DJANGO_ENV %}
+
+  {% if DJANGO_ENV != "production" %}
+    {# ── TEST / LOCAL: always show both forms ── #}
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button type="submit" style="width:100%;background:#3FE0F0;color:#0B3A3F;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;">Login</button>
+    </form>
+
+    <div style="margin:24px 0;text-align:center;position:relative;">
+      <div style="border-top:1px solid #e0e0e0;"></div>
+      <span style="position:relative;top:-12px;background:#fff;padding:0 12px;color:#888;font-size:14px;">OR</span>
+    </div>
+  {% endif %}
+
   <a href="{% url 'django_auth_adfs:login' %}" style="display:block;width:100%;background:#0B3A3F;color:#fff;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;text-decoration:none;text-align:center;box-sizing:border-box;">Login with SSO</a>
+
+  {% if DJANGO_ENV == "production" %}
+    {# ── PRODUCTION: hidden dev login, revealed by Ctrl+Shift+D ── #}
+    <div id="dev-login" style="display:none;margin-top:24px;">
+      <div style="margin:24px 0;text-align:center;position:relative;">
+        <div style="border-top:1px solid #e0e0e0;"></div>
+        <span style="position:relative;top:-12px;background:#fff;padding:0 12px;color:#888;font-size:14px;">DEVELOPER LOGIN</span>
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit" style="width:100%;background:#3FE0F0;color:#0B3A3F;border:none;border-radius:6px;padding:12px 0;font-weight:800;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;">Login</button>
+      </form>
+    </div>
+
+    <script>
+      document.addEventListener('keydown', function(e) {
+        if (e.ctrlKey && e.shiftKey && e.key === 'D') {
+          e.preventDefault();
+          var el = document.getElementById('dev-login');
+          el.style.display = el.style.display === 'none' ? 'block' : 'none';
+        }
+      });
+    </script>
+  {% endif %}
 </div>
 {% endblock %}
