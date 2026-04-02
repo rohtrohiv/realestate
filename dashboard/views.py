@@ -8495,7 +8495,7 @@ def exposure_drillthrough_export(request):
 # DELINQUENCY DRILL-THROUGH VIEWS
 # ============================================================================
 
-DELINQUENCY_DRILL_VIEW = 'web_ai.delinquency_drill_through_v2_v2'
+DELINQUENCY_DRILL_VIEW = 'web_ai.delinquency_drill_through'
 DELINQUENCY_DRILL_PAGE_SIZE = 200
 
 DELINQUENCY_FILTER_FIELDS = [
@@ -8571,7 +8571,7 @@ def _get_delinquency_drill_columns():
 					"""
 					SELECT attname
 					FROM pg_attribute
-					WHERE attrelid = 'web_ai.delinquency_drill_through_v2'::regclass
+					WHERE attrelid = 'web_ai.delinquency_drill_through'::regclass
 					  AND attnum > 0
 					  AND NOT attisdropped
 					ORDER BY attnum
@@ -10390,7 +10390,7 @@ def _build_delinquency_drill_context(request):
 		'snapshot_dates_json': _snapshot_dates_json,
 		'selected_snapshot_date': active_filters.get('snapshot_date', ''),
 		'property_summary_json': _property_summary_json,
-		'property_list_sc_source': 'web_ai.delinquency_drill_through_v2  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_source': 'web_ai.delinquency_drill_through  ×  web_ai.vw_property_source_of_truth',
 		'property_list_sc_logic': (
 			'DISTINCT community_name from the delinquency view with active filters applied, '
 			'then LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on '
@@ -16376,8 +16376,8 @@ def dashboard(request):
 			# 1. Delinquency total dollars (latest fiscal period only)
 			with _enr_conn.cursor() as _c:
 				_c.execute(
-					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through_v2'
-					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through_v2 ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
+					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through'
+					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
 					_enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
@@ -17726,14 +17726,14 @@ def property_snapshots_api(request, _as_of_date=None):
 		# "Fiscal As Of month Year" is stored as MMYYYY text — use TO_DATE for chronological sort.
 		if _as_of_date:
 			_del_period_sql = (
-				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through"
 				" WHERE TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') <= %s"
 				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
 			)
 			_del_params_final = _del_params + [_as_of_date]
 		else:
 			_del_period_sql = (
-				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through"
 				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
 			)
 			_del_params_final = _del_params
@@ -17743,7 +17743,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				f' COUNT(DISTINCT unit_number),'
 				f' SUM("0-30 Days"::numeric), SUM("30-60 Days"::numeric),'
 				f' SUM("60-90 Days"::numeric), SUM("90 plus days"::numeric)'
-				f' FROM web_ai.delinquency_drill_through_v2{_del_w}'
+				f' FROM web_ai.delinquency_drill_through{_del_w}'
 				f' AND "Fiscal As Of month Year" = {_del_period_sql}'
 				f' GROUP BY community_name ORDER BY community_name',
 				_del_params_final
@@ -20347,7 +20347,7 @@ def delinquency_detail_api(request):
 		_target_period = f'{as_of_date.month:02d}{as_of_date.year}'
 		cur.execute("""
 			SELECT "Fiscal As Of month Year"
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			LIMIT 1
 		""", [prop_name, _target_period])
@@ -20356,7 +20356,7 @@ def delinquency_detail_api(request):
 			# Fall back to latest available period
 			cur.execute("""
 				SELECT "Fiscal As Of month Year"
-				FROM web_ai.delinquency_drill_through_v2
+				FROM web_ai.delinquency_drill_through
 				WHERE community_name = %s
 				ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC
 				LIMIT 1
@@ -20369,7 +20369,7 @@ def delinquency_detail_api(request):
 		# Get the actual fiscal_as_of date for display
 		cur.execute("""
 			SELECT MAX(fiscal_as_of::date)
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 		""", [prop_name, _fiscal_period])
 		closest = cur.fetchone()[0]
@@ -20384,7 +20384,7 @@ def delinquency_detail_api(request):
 				SUM("30-60 Days"::numeric) AS d30,
 				SUM("60-90 Days"::numeric) AS d60,
 				SUM("90 plus days"::numeric) AS d90
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			  AND total_delinquent IS NOT NULL
 			GROUP BY unit_number
@@ -24233,7 +24233,7 @@ def _build_activity_feed():
 	try:
 		_del_sql = '''
 			SELECT community_name, SUM(total_delinquent::numeric) AS total
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE total_delinquent IS NOT NULL
 			  AND LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 			GROUP BY community_name
@@ -24600,7 +24600,7 @@ def overview_page(request):
 				_del_clauses.append('1=0')
 		_del_w = ' WHERE ' + ' AND '.join(_del_clauses)
 		with connection.cursor() as _cur:
-			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through_v2{_del_w}', _del_params)
+			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_del_w}', _del_params)
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				_amt = float(_row[0])
