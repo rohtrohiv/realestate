@@ -24406,6 +24406,15 @@ def overview_page(request):
 		.values_list('enddateofmonth', flat=True)
 		.distinct().order_by('-enddateofmonth')[:24]
 	)
+	# Add current month as an option if it's not already in the list
+	from datetime import date as _date_cls
+	_today = _date_cls.today()
+	import calendar as _cal_mod
+	_current_month_end = _date_cls(_today.year, _today.month, _cal_mod.monthrange(_today.year, _today.month)[1])
+	_is_current_month_selected = False
+	if _current_month_end not in _available_as_of:
+		_available_as_of.insert(0, _current_month_end)
+
 	_as_of_param = request.GET.get('as_of', '')
 	_selected_as_of = None
 	if _as_of_param:
@@ -24416,11 +24425,17 @@ def overview_page(request):
 		except (ValueError, TypeError):
 			pass
 	if _selected_as_of:
-		latest_kpi_date = _selected_as_of
+		_is_current_month_selected = (_selected_as_of.year == _today.year and _selected_as_of.month == _today.month)
+		if not _is_current_month_selected:
+			latest_kpi_date = _selected_as_of
 
 	# Use snapshot from the physical month close date (matching KPI period), not today
+	# For current month selection, use the latest available snapshot (today or most recent)
+	if _is_current_month_selected:
+		_display_snap_date = latest_snap_date  # Latest daily snapshot
+	else:
+		_display_snap_date = latest_kpi_date or latest_snap_date
 	# This ensures occupancy aligns with the period shown in the header ("As of MM/DD/YYYY")
-	_display_snap_date = latest_kpi_date or latest_snap_date
 	# Find the closest snapshot to the month-end date (may not have exact date)
 	if _display_snap_date:
 		_closest = snap_qs.filter(snapshotdate__lte=_display_snap_date).aggregate(latest=Max('snapshotdate'))['latest']
@@ -24462,6 +24477,32 @@ def overview_page(request):
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
 	total_service   = int(health_agg.get('total_service_req') or 0)
 	avg_turn        = round(health_agg.get('avg_turn_time') or 0, 1)
+	_ov_turn_is_mtd = False
+	_ov_turn_unit_count = 0
+
+	# For current month: use live MTD turn time from fact_turnover_history
+	if _is_current_month_selected:
+		try:
+			with connection.cursor() as _ov_turn_cur:
+				_ov_turn_cur.execute("""
+					SELECT AVG(turnover_days), COUNT(*)
+					FROM analytics.fact_turnover_history
+					WHERE is_current_turn = 1
+					AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
+					AND site_id_property_unit_number NOT LIKE ANY(
+						SELECT '%%' || property_code::text || '%%'
+						FROM web_ai.vw_property_source_of_truth
+						WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
+						AND property_code IS NOT NULL
+					)
+				""")
+				_ov_turn_row = _ov_turn_cur.fetchone()
+				if _ov_turn_row and _ov_turn_row[0] is not None:
+					avg_turn = round(float(_ov_turn_row[0]), 1)
+					_ov_turn_unit_count = int(_ov_turn_row[1])
+					_ov_turn_is_mtd = True
+		except Exception as _ov_turn_exc:
+			print(f'[OVERVIEW_TURN_MTD] Live turn time failed: {_ov_turn_exc}')
 
 	# Expirations/renewed from fact_lease_report using ScheduledLeaseEnd
 	rc_expirations = 0
@@ -25523,17 +25564,20 @@ def overview_page(request):
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
-		'period_display':       (latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else '',
-		'snapshot_date_display': (latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else '',
-		'snapshot_month_iso': (latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else '',
-		'kpi_period_display': latest_kpi_date.strftime('%b %Y') if latest_kpi_date else '',
+		'period_display':       _current_month_end.strftime('%b-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else ''),
+		'snapshot_date_display': _today.strftime('%m/%d/%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else ''),
+		'snapshot_month_iso': _current_month_end.strftime('%Y-%m') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else ''),
+		'kpi_period_display': _current_month_end.strftime('%b %Y') if _is_current_month_selected else (latest_kpi_date.strftime('%b %Y') if latest_kpi_date else ''),
+		'is_current_month': _is_current_month_selected,
+		'turn_is_mtd': _ov_turn_is_mtd,
+		'turn_unit_count_mtd': _ov_turn_unit_count,
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'revenue_by_property_json': json.dumps(_build_revenue_by_property(current_kpi)),
-		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
+		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y') + (' (Current)' if d == _current_month_end else '')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
 	}
