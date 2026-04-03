@@ -4712,7 +4712,8 @@ document.addEventListener('click', function(e) {
 <style>
 #property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
 #property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
-#property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px; }
+#property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px;cursor:move; }
+.dragging { opacity:0.95;box-shadow:0 30px 80px rgba(0,0,0,0.35) !important; }
 #property-snapshot-modal .snap-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
 #property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
 #property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
@@ -5419,6 +5420,50 @@ function _dbEmailDetailEml() {
     var a = document.createElement('a'); a.href = url; a.download = fn; a.click();
     URL.revokeObjectURL(url);
 }
+
+// ── Draggable modals ──
+(function() {
+  function makeDraggable(modal, handle) {
+    if (!modal || !handle) return;
+    var isDragging = false, startX, startY, origX, origY;
+    handle.addEventListener('mousedown', function(e) {
+      if (e.target.closest('button, input, select, a, .snap-close')) return;
+      isDragging = true;
+      modal.classList.add('dragging');
+      var rect = modal.getBoundingClientRect();
+      if (!modal.dataset.dragged) {
+        modal.style.position = 'fixed';
+        modal.style.left = rect.left + 'px';
+        modal.style.top = rect.top + 'px';
+        modal.style.margin = '0';
+        modal.dataset.dragged = '1';
+      }
+      startX = e.clientX; startY = e.clientY;
+      origX = parseInt(modal.style.left) || rect.left;
+      origY = parseInt(modal.style.top) || rect.top;
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function(e) {
+      if (!isDragging) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      var newX = Math.max(0, Math.min(origX + dx, window.innerWidth - (modal.offsetWidth || 680)));
+      var newY = Math.max(0, Math.min(origY + dy, window.innerHeight - 40));
+      modal.style.left = newX + 'px';
+      modal.style.top = newY + 'px';
+    });
+    document.addEventListener('mouseup', function() {
+      if (isDragging) { isDragging = false; modal.classList.remove('dragging'); }
+    });
+  }
+  document.addEventListener('DOMContentLoaded', function() {
+    var snapContent = document.querySelector('#property-snapshot-modal .snap-content');
+    var snapHandle = document.querySelector('#property-snapshot-modal .snap-header');
+    makeDraggable(snapContent, snapHandle);
+    var trendContent = document.querySelector('#dbTrendModal .ktp-content');
+    var trendHandle = document.querySelector('#dbTrendModal .ktp-header');
+    makeDraggable(trendContent, trendHandle);
+  });
+})();
 
 // ── Export Excel ──
 function exportSnapshotExcel() {
