@@ -16082,7 +16082,9 @@ def dashboard(request):
 			)
 			_period_has_income = _income_check_qs.exists()
 
-		if del_den and _period_has_income:
+		# Current month: use delinquency directly (valid even without revenue)
+		# Historical months: require income data to avoid incomplete months
+		if del_den and (_dashboard_is_current_month or _period_has_income):
 			_del_pct = round((del_num / del_den) * 100, 3)
 			if _del_pct < 0 or _del_pct > 100:
 				_del_pct = None
@@ -16090,11 +16092,9 @@ def dashboard(request):
 				kpi_overrides['delinquency'] = _del_pct
 
 		if 'delinquency' not in kpi_overrides:
-			# Fallback: query the most recent month that has income data
+			# Fallback: query the most recent month that has delinquency data
 			try:
 				_fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
-					total_rental_income__isnull=False,
-					total_rental_income__gt=0,
 					delinquency__gte=0,
 					delinquency__lte=1,
 				).exclude(investor__iexact='BLACKSTONE/LIVCOR').exclude(investor__iexact='Livcor')
@@ -16223,14 +16223,15 @@ def dashboard(request):
 				_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
 			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
 
+			# Build property filter
 			rc_where = []
 			rc_params = []
 			if _prop_nums:
 				placeholders = ','.join(['%s'] * len(_prop_nums))
-				rc_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
+				rc_where.append(f"SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({placeholders})")
 				rc_params.extend(_prop_nums)
 
-			# Build date filter from selected period
+			# Build date filter from selected period (uses ScheduledLeaseEnd from fact_lease_report)
 			_rc_date_clauses = []
 			if sel_mode == 'month' and selected_months:
 				for pm in selected_months:
@@ -16239,7 +16240,7 @@ def dashboard(request):
 						mon_abbr, yr = mm.groups()
 						try:
 							mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-							_rc_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
+							_rc_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
 							rc_params.extend([mon_num, int(yr)])
 						except Exception:
 							pass
@@ -16252,44 +16253,61 @@ def dashboard(request):
 						qnum = int(re.sub('[^0-9]', '', qpart))
 						start_month = (qnum - 1) * 3 + 1
 						for m in range(start_month, start_month + 3):
-							_rc_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
+							_rc_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
 							rc_params.extend([m, int(yr)])
 					except Exception:
 						pass
 			elif sel_mode == 'year' and selected_years:
 				for py in selected_years:
 					if py and py != 'all' and str(py).isdigit():
-						_rc_date_clauses.append("EXTRACT(YEAR FROM fl.lease_end_date) = %s")
+						_rc_date_clauses.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
 						rc_params.append(int(py))
 
 			rc_where.append("fl.occupancy_status IN ('Current resident', 'Former resident')")
-			# Exclude early move-outs: if the resident moved out before the month
-			# of their scheduled lease end, the property had no opportunity to renew.
-			rc_where.append("(fl.moved_out_date IS NULL OR fl.moved_out_date >= DATE_TRUNC('month', fl.lease_end_date))")
+			# Only include leases where ActualLeaseEnd is valid or decision is MTM
+			rc_where.append("""(
+				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+			)""")
 			if _rc_date_clauses:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			else:
-				# Default: trailing 12 months of lease expirations
-				rc_where.append("fl.lease_end_date >= (CURRENT_DATE - INTERVAL '12 months')")
-				rc_where.append("fl.lease_end_date <= CURRENT_DATE")
+				# Default: current KPI month (matches Portfolio Overview behavior)
+				from django.db.models import Max as _RcMax
+				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
+					investor__iexact='BLACKSTONE/LIVCOR'
+				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
+				if _rc_latest:
+					rc_where.append('EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s')
+					rc_where.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
+					rc_params.extend([_rc_latest.month, _rc_latest.year])
+				else:
+					rc_where.append('EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(MONTH FROM CURRENT_DATE)')
+					rc_where.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(YEAR FROM CURRENT_DATE)')
 
+			# Use fact_lease_report (same as Portfolio Overview) for accurate renewal counting
 			rc_sql = f"""
-				WITH base AS (
-					SELECT DISTINCT ON (fl.site_id_property_unit_number)
-						fl.site_id_property_unit_number,
-						ler.decision AS ler_decision,
-						fl.renewal_start_date
-					FROM web_ai.vw_fact_lease fl
-					LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-						ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
-						AND ler.import_type = 'Current'
-						AND ler.lease_end_date = fl.lease_end_date
-					WHERE {' AND '.join(rc_where)}
-					ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
-				)
-				SELECT COUNT(*) AS total,
-				       COUNT(*) FILTER (WHERE ler_decision = 'Renewed' OR (ler_decision IS NULL AND renewal_start_date IS NOT NULL)) AS renewed
-				FROM base
+				SELECT COUNT(*) AS total_exp,
+				       COUNT(*) FILTER (
+				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+				           AND lr."ActualLeaseEnd" IS NOT NULL
+				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+				       ) AS total_renewed
+				FROM web_ai.fact_lease_report lr
+				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+					AND ler.import_type = 'Current'
+					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+				LEFT JOIN LATERAL (
+					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+					LIMIT 1
+				) fl ON true
+				WHERE {' AND '.join(rc_where)}
 			"""
 			with _conn.cursor() as _cur:
 				_cur.execute(rc_sql, rc_params)
@@ -16301,12 +16319,16 @@ def dashboard(request):
 				print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
 
 				# ── Prior-year renewal conversion for YoY comparison ──
+				# Uses same fact_lease_report methodology as current year
 				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')",
-				               "(fl.moved_out_date IS NULL OR fl.moved_out_date >= DATE_TRUNC('month', fl.lease_end_date))"]
+				               """(
+				                   (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+				                   OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+				               )"""]
 				rc_py_params = []
 				if _prop_nums:
 					ph = ','.join(['%s'] * len(_prop_nums))
-					rc_py_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({ph})")
+					rc_py_where.append(f"SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({ph})")
 					rc_py_params.extend(_prop_nums)
 
 				_rc_py_date_clauses = []
@@ -16317,7 +16339,7 @@ def dashboard(request):
 							mon_abbr, yr = mm.groups()
 							try:
 								mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
+								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
 								rc_py_params.extend([mon_num, int(yr) - 1])
 							except Exception:
 								pass
@@ -16330,38 +16352,47 @@ def dashboard(request):
 							qnum = int(re.sub('[^0-9]', '', qpart))
 							start_month = (qnum - 1) * 3 + 1
 							for m in range(start_month, start_month + 3):
-								_rc_py_date_clauses.append("(EXTRACT(MONTH FROM fl.lease_end_date) = %s AND EXTRACT(YEAR FROM fl.lease_end_date) = %s)")
+								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
 								rc_py_params.extend([m, int(yr) - 1])
 						except Exception:
 							pass
 				elif sel_mode == 'year' and selected_years:
 					for py in selected_years:
 						if py and py != 'all' and str(py).isdigit():
-							_rc_py_date_clauses.append("EXTRACT(YEAR FROM fl.lease_end_date) = %s")
+							_rc_py_date_clauses.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
 							rc_py_params.append(int(py) - 1)
 				else:
-					# Default: trailing 12 months offset by 1 year (prior-year comparison)
-					_rc_py_date_clauses.append("fl.lease_end_date >= (CURRENT_DATE - INTERVAL '24 months') AND fl.lease_end_date <= (CURRENT_DATE - INTERVAL '12 months')")
+					# Default: same KPI month, prior year (matches Portfolio Overview)
+					if _rc_latest:
+						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
+						rc_py_params.extend([_rc_latest.month, _rc_latest.year - 1])
+					else:
+						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(YEAR FROM CURRENT_DATE) - 1)')
 
 				if _rc_py_date_clauses:
 					rc_py_where.append(f"({' OR '.join(_rc_py_date_clauses)})")
 					rc_py_sql = f"""
-						WITH base AS (
-							SELECT DISTINCT ON (fl.site_id_property_unit_number)
-								fl.site_id_property_unit_number,
-								ler.decision AS ler_decision,
-								fl.renewal_start_date
-							FROM web_ai.vw_fact_lease fl
-							LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-								ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
-								AND ler.import_type = 'Current'
-								AND ler.lease_end_date = fl.lease_end_date
-							WHERE {' AND '.join(rc_py_where)}
-							ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
-						)
-						SELECT COUNT(*) AS total,
-						       COUNT(*) FILTER (WHERE ler_decision = 'Renewed' OR (ler_decision IS NULL AND renewal_start_date IS NOT NULL)) AS renewed
-						FROM base
+						SELECT COUNT(*) AS total_exp,
+						       COUNT(*) FILTER (
+						           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+						           AND lr."ActualLeaseEnd" IS NOT NULL
+						           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+						           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+						       ) AS total_renewed
+						FROM web_ai.fact_lease_report lr
+						LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+							AND ler.import_type = 'Current'
+							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+						LEFT JOIN LATERAL (
+							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+							FROM web_ai.vw_fact_lease fl2
+							WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+								AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+							ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+							LIMIT 1
+						) fl ON true
+						WHERE {' AND '.join(rc_py_where)}
 					"""
 					with _conn.cursor() as _cur_py:
 						_cur_py.execute(rc_py_sql, rc_py_params)
@@ -20319,7 +20350,7 @@ def kpi_trend_draft_api(request):
 	"""Create an Outlook draft with KPI trend chart(s) embedded. Returns webLink."""
 	import json as _json
 	from django.http import JsonResponse
-	from .graph_api import create_draft
+	from .graph_api import create_draft, get_user_signature
 
 	if request.method != 'POST':
 		return JsonResponse({'error': 'POST required'}, status=405)
@@ -20346,6 +20377,11 @@ def kpi_trend_draft_api(request):
 		name = c.get('name', 'chart.png')
 		if cid and cb:
 			inline_images.append({'content_id': cid, 'content_bytes': cb, 'name': name})
+
+	# Append user signature if available
+	sig_html = get_user_signature(user_email)
+	if sig_html:
+		body_html += f'<br><br>{sig_html}'
 
 	draft_id, web_link = create_draft(user_email, subject, body_html, inline_images or None)
 
@@ -21418,7 +21454,7 @@ def trade_out_email_outlook(request):
 	sign = '+' if avg_to >= 0 else '-'
 	color = '#22915A' if avg_to >= 0 else '#D44040'
 
-	h = f"""<div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">
+	h = f"""<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">
 	<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
 		<h2 style="margin:0;font-size:18px;">Trade Out Analysis &mdash; {month_label}</h2>
 		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">Olympus Property Portfolio</p>
@@ -21451,7 +21487,7 @@ def trade_out_email_outlook(request):
 		bg = '#fff' if i % 2 else '#F9FAFB'
 		h += f'<tr style="background:{bg};"><td style="padding:5px 8px;">{i}</td><td style="padding:5px 8px;">{name}</td><td style="padding:5px 8px;text-align:right;color:{tc};font-weight:600;">{sgn}${abs(avg_f):,.2f}</td><td style="padding:5px 8px;text-align:right;">{int(cnt)}</td><td style="padding:5px 8px;text-align:right;">{int(pos or 0)}</td></tr>'
 	h += '</table>'
-	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>'
+	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>'
 
 	subject = f'Trade Out Analysis - {month_label}'
 	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
@@ -21524,7 +21560,7 @@ def trade_out_email_outlook_leases(request):
 	month_label = month_start.strftime('%B %Y')
 	title = f'{prop_name} - Trade Out Leases' if prop_name else 'Trade Out - All Leases'
 
-	h = f"""<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">
+	h = f"""<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">
 	<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
 		<h2 style="margin:0;font-size:18px;">{title} &mdash; {month_label}</h2>
 		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">{len(rows):,} leases</p>
@@ -21567,7 +21603,7 @@ def trade_out_email_outlook_leases(request):
 		h += '</tr>'
 
 	h += '</table>'
-	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div></div>'
+	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>'
 
 	subject = f'{title} - {month_label}'
 	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'

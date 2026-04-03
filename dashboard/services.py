@@ -673,6 +673,8 @@ class DashboardService:
         # Match the exposure drill-through methodology: query the unit-level
         # materialized view and count nonoccupiable units (status NOT IN
         # ('NTV Leased', 'NTV Not Leased')).
+        # Note: This produces a slightly different number than Portfolio Overview
+        # (which uses per-property AVG) because it weights by unit count.
         try:
             live_occ = _compute_live_occupancy(
                 selected_community=selected_community,
@@ -1570,7 +1572,7 @@ class DashboardPageService:
           COUNT(*) AS total_properties,
           COALESCE(SUM(total_units),0) AS total_units,
           COALESCE(SUM(occupied_units),0) AS occupied_units,
-          COALESCE(AVG(percentage_occupacy),0) AS avg_occupancy
+          COALESCE(AVG(CASE WHEN percentage_occupacy > 0 THEN percentage_occupacy END),0) AS avg_occupancy
         FROM (
           SELECT DISTINCT ON (property_code) property_code, total_units, occupied_units, percentage_occupacy, snapshotdate
           FROM web_ai.lease_trend_summary

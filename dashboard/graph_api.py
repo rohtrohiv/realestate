@@ -566,6 +566,47 @@ def create_draft(user_email: str, subject: str, body_html: str, inline_images: l
         return None, None
 
 
+def get_user_signature(user_email: str) -> str | None:
+    """Try to extract the user's email signature from their most recent sent email.
+    Returns an HTML string of the signature block, or None if not found.
+    """
+    import re
+    try:
+        token = get_access_token()
+        url = (f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/mailFolders/SentItems/messages'
+               f'?$top=1&$select=body&$orderby=sentDateTime desc')
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+        })
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read())
+        messages = data.get('value', [])
+        if not messages:
+            return None
+        body_html = messages[0].get('body', {}).get('content', '')
+        if not body_html:
+            return None
+        # Outlook Desktop embeds signatures in <div id="Signature">
+        sig_match = re.search(
+            r'(<div[^>]+id=["\']Signature["\'][^>]*>.*?</div>)',
+            body_html, re.IGNORECASE | re.DOTALL
+        )
+        if sig_match:
+            return sig_match.group(1)
+        # Fallback: class-based signature divs
+        sig_match = re.search(
+            r'(<div[^>]+class=["\'][^"\']*signature[^"\']*["\'][^>]*>.*?</div>)',
+            body_html, re.IGNORECASE | re.DOTALL
+        )
+        if sig_match:
+            return sig_match.group(1)
+        return None
+    except Exception as e:
+        print(f'[Graph] get_user_signature error: {e}')
+        return None
+
+
 def olly_mail_context(user_email: str, query: str = None) -> str:
     """Get recent mail or search results formatted for Olly's system prompt."""
     try:
