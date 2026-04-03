@@ -499,18 +499,33 @@ def search_user_emails(user_email: str, query: str, count: int = 10) -> list[dic
 
 
 def send_mail(from_email: str, to_emails: list, subject: str, body_html: str,
-              cc_emails: list = None, save_to_sent: bool = True) -> bool:
-    """Send an email on behalf of a user via Microsoft Graph (requires Mail.Send)."""
+              cc_emails: list = None, save_to_sent: bool = True,
+              attachments: list = None) -> bool:
+    """Send an email on behalf of a user via Microsoft Graph (requires Mail.Send).
+
+    attachments: optional list of dicts with 'name' (filename), 'content' (base64 string), 'content_type' (mime type).
+    """
     try:
         to_recipients = [{'emailAddress': {'address': e}} for e in to_emails]
         cc_recipients = [{'emailAddress': {'address': e}} for e in (cc_emails or [])]
+        message = {
+            'subject': subject,
+            'body': {'contentType': 'HTML', 'content': body_html},
+            'toRecipients': to_recipients,
+            'ccRecipients': cc_recipients,
+        }
+        if attachments:
+            message['attachments'] = [
+                {
+                    '@odata.type': '#microsoft.graph.fileAttachment',
+                    'name': att['name'],
+                    'contentType': att.get('content_type', 'application/octet-stream'),
+                    'contentBytes': att['content'],  # base64 encoded
+                }
+                for att in attachments
+            ]
         payload = {
-            'message': {
-                'subject': subject,
-                'body': {'contentType': 'HTML', 'content': body_html},
-                'toRecipients': to_recipients,
-                'ccRecipients': cc_recipients,
-            },
+            'message': message,
             'saveToSentItems': str(save_to_sent).lower(),
         }
         _graph_post(f'/users/{urllib.parse.quote(from_email)}/sendMail', payload)

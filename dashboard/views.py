@@ -40233,7 +40233,9 @@ def move_in_gifts_page(request):
     from dashboard.models import LoopTieHistory
 
     last_batch = LoopTieHistory.objects.exclude(batch_date__isnull=True).exclude(batch_id='seed_from_csv').order_by('-batch_date').first()
-    last_batch_date = last_batch.batch_date if last_batch else date(2026, 3, 3)
+    last_batch_date = last_batch.batch_date if last_batch else date(2026, 3, 31)
+    from datetime import timedelta
+    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet sent
 
     # Get RealPage (non-LivCor) residents from database
     new_residents = _move_in_gifts_get_new_residents(last_batch_date)
@@ -40271,6 +40273,7 @@ def move_in_gifts_page(request):
         'property_count': len(prop_counts),
         'prop_counts_json': _json.dumps(sorted(prop_counts.items(), key=lambda x: -x[1])),
         'last_batch_date': last_batch_date,
+        'since_date': since_date,
         'history_count': LoopTieHistory.objects.count(),
         'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
         'page_title': 'Move-In Gift Fulfillment',
@@ -40325,7 +40328,18 @@ def move_in_gifts_send_api(request):
         except Exception as e:
             print(f'[LOOP_TIE] Save error: {e}')
 
-    # Send email
+    # Build CSV attachment
+    import io, csv as _csv_mod, base64
+    csv_buf = io.StringIO()
+    writer = _csv_mod.writer(csv_buf)
+    writer.writerow(['Property Name', 'Property Number', 'Unit #', 'Resident Member ID', 'First Name', 'Last Name', 'E-mail', 'Move-in Date', 'Relationship (Household Status)', 'Resident Since', 'Cell Phone'])
+    for r in residents:
+        writer.writerow([r.get('property_name',''), r.get('property_number',''), r.get('unit',''), r.get('member_id',''), r.get('first_name',''), r.get('last_name',''), r.get('email',''), r.get('move_in',''), r.get('status',''), r.get('move_in',''), r.get('phone','')])
+    csv_bytes = csv_buf.getvalue().encode('utf-8')
+    csv_b64 = base64.b64encode(csv_bytes).decode('ascii')
+    csv_filename = 'LoopAndTie_' + today.strftime('%Y%m%d') + '.csv'
+
+    # Send email with CSV attached
     email_sent = False
     try:
         from dashboard.graph_api import send_mail
@@ -40333,16 +40347,21 @@ def move_in_gifts_send_api(request):
         move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
         earliest = min(move_in_dates) if move_in_dates else str(today)
         latest = max(move_in_dates) if move_in_dates else str(today)
-        subject = f'Loop & Tie Move-In Report ({earliest} - {latest})'
-        body_html = f'<p>Hello Chandler,</p><p>Please find the move-in report for {earliest} - {latest} attached. {len(residents)} new residents.</p><p>Sent from Olympus AI by {request.user.get_full_name() or request.user.username}.</p>'
+        subject = 'Loop & Tie Move-In Report (' + earliest + ' - ' + latest + ')'
+        body_html = '<p>Hello Chandler,</p><p>Please find the move-in report for ' + earliest + ' - ' + latest + ' attached. ' + str(len(residents)) + ' new residents.</p><p>Sent from Olympus AI by ' + (request.user.get_full_name() or request.user.username) + '.</p>'
         email_sent = send_mail(
             from_email=user_email,
             to_emails=['chandler.chesnut@olympusproperty.com'],
             subject=subject, body_html=body_html,
             cc_emails=['sarah.gencarella@olympusproperty.com', 'kaley.rafferty@olympusproperty.com', 'revenuemanagement@olympusproperty.com', 'Julia.Lawhorne@olympusproperty.com'],
+            attachments=[{
+                'name': csv_filename,
+                'content': csv_b64,
+                'content_type': 'text/csv',
+            }],
         )
     except Exception as e:
-        print(f'[LOOP_TIE] Email error: {e}')
+        print('[LOOP_TIE] Email error: ' + str(e))
 
     return JsonResponse({'status': 'ok', 'saved': saved, 'batch_id': batch_id, 'email_sent': email_sent})
 
@@ -40371,9 +40390,26 @@ def move_in_gifts_history_api(request):
     from dashboard.models import LoopTieHistory
     page = int(request.GET.get('page', 1))
     search = request.GET.get('search', '').strip().lower()
+    sort_key = request.GET.get('sort', 'batch_date')
+    sort_dir = request.GET.get('dir', 'desc')
     per_page = 50
 
-    qs = LoopTieHistory.objects.all().order_by('-batch_date', '-created_at')
+    allowed_sort_keys = {
+        'batch_date': 'batch_date',
+        'property_name': 'property_name',
+        'unit_number': 'unit_number',
+        'first_name': 'first_name',
+        'last_name': 'last_name',
+        'move_in_date': 'move_in_date',
+        'source': 'source',
+    }
+    db_sort = allowed_sort_keys.get(sort_key, 'batch_date')
+    if sort_dir == 'asc':
+        order = [db_sort, 'created_at']
+    else:
+        order = [f'-{db_sort}', '-created_at']
+
+    qs = LoopTieHistory.objects.all().order_by(*order)
     if search:
         from django.db.models import Q
         qs = qs.filter(

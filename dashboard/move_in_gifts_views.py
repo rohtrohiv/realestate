@@ -23,7 +23,7 @@ def _move_in_gifts_get_new_residents(last_batch_date):
                 FROM analytics.dim_contact_level_details c
                 WHERE c.contact_level_status = 'Current Resident'
                 AND c.relationship_household_status = 'Head of household'
-                AND c.resident_since >= %s
+                AND c.resident_since > %s
                 AND c.resident_since IS NOT NULL
                 ORDER BY c.resident_since DESC, c.property_name
             """, [last_batch_date])
@@ -128,7 +128,7 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
                 except:
                     pass
 
-            if not move_in or move_in < cutoff:
+            if not move_in or move_in <= cutoff:
                 continue
 
             # Split resident name

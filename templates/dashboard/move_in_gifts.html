@@ -10,7 +10,7 @@
       <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
         <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} Properties</a>
         · <span id="headerResCount">{{ total_count }}</span> New Residents
-        · Since {{ last_batch_date }}
+        · Since {{ since_date }}
       </div>
     </div>
     <div style="display:flex;gap:10px;align-items:center;">
@@ -220,7 +220,7 @@ function loadHistory(page) {
   if (page < 1) return;
   historyPage = page;
   document.getElementById('historyBody').innerHTML = '<tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">Loading...</td></tr>';
-  fetch('/api/move-in-gifts/history/?page=' + page + '&search=' + encodeURIComponent(document.getElementById('searchInput').value))
+  fetch('/api/move-in-gifts/history/?page=' + page + '&search=' + encodeURIComponent(document.getElementById('searchInput').value) + '&sort=' + historySort.key + '&dir=' + historySort.dir)
     .then(function(r) { return r.json(); })
     .then(function(data) {
       historyData = data.results || [];
@@ -248,7 +248,10 @@ function loadHistory(page) {
 }
 
 function sortHistory(key) {
-  // TODO: server-side sort
+  if (key === 'name') key = 'first_name';
+  if (historySort.key === key) historySort.dir = historySort.dir === 'asc' ? 'desc' : 'asc';
+  else { historySort.key = key; historySort.dir = 'asc'; }
+  loadHistory(1);
 }
 
 function downloadCSV() {
@@ -270,10 +273,11 @@ function downloadCSV() {
 function sendToVendor() {
   var data = getFiltered();
   if (!data.length) { alert('No residents to send. Adjust your filters.'); return; }
-  if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email the CSV to chandler.chesnut@olympusproperty.com\n• Record all residents in history (no duplicates on next run)')) return;
+  if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email CSV to chandler.chesnut@olympusproperty.com (with attachment)\n• Record ' + data.length + ' residents in history (no duplicates next time)')) return;
   var btn = document.getElementById('sendBtn');
   btn.disabled = true;
   btn.textContent = 'Sending...';
+
   fetch('/api/move-in-gifts/send/', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
@@ -282,7 +286,8 @@ function sendToVendor() {
     btn.textContent = 'Sent!';
     btn.style.background = '#22915A';
     btn.style.color = '#fff';
-    alert('Done!\n\n' + resp.saved + ' residents saved to history.\nEmail sent: ' + (resp.email_sent ? 'Yes' : 'No'));
+    alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
+    setTimeout(function() { location.reload(); }, 2000);
   }).catch(function(e) {
     btn.disabled = false;
     btn.textContent = 'Send to Vendor';
