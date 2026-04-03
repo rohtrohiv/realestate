@@ -148,11 +148,24 @@ def _month_label(year, month):
 
 
 import sys as _sys
-_BALANCE_SHEET_CSV = (
-    r'Z:\BI_Reports\Financial Data\1 - Comparative Balance Sheet (w  CY Depr).csv'
-    if _sys.platform == 'win32'
-    else '/media/azure-report-storage/BI_Reports/Financial Data/1 - Comparative Balance Sheet (w  CY Depr).csv'
-)
+import glob as _glob
+
+def _latest_balance_sheet_csv():
+    """Return the most recent balance sheet CSV from the dated folder."""
+    if _sys.platform == 'win32':
+        folder = r'Z:\BI_Reports\Financial Data\Comparative Balance Sheet'
+    else:
+        folder = '/media/azure-report-storage/BI_Reports/Financial Data/Comparative Balance Sheet'
+    pattern = os.path.join(folder, '1 - Comparative Balance Sheet (w  CY Depr) *.csv')
+    files = sorted(_glob.glob(pattern))
+    if files:
+        return files[-1]
+    # Fallback to legacy single file
+    if _sys.platform == 'win32':
+        return r'Z:\BI_Reports\Financial Data\1 - Comparative Balance Sheet (w  CY Depr).csv'
+    return '/media/azure-report-storage/BI_Reports/Financial Data/1 - Comparative Balance Sheet (w  CY Depr).csv'
+
+_BALANCE_SHEET_CSV = _latest_balance_sheet_csv  # called at read-time, not import-time
 
 # Section labels that act as group headers (no numeric values)
 _BS_SECTION_HEADERS = {
@@ -202,7 +215,7 @@ def _parse_balance_sheet_csv(path=None):
         },
     }
     """
-    path = path or _BALANCE_SHEET_CSV
+    path = path or _BALANCE_SHEET_CSV()
     if not os.path.isfile(path):
         logger.warning('_parse_balance_sheet_csv: file not found: %s', path)
         return {}
@@ -573,7 +586,7 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
             'property_code', 'year', 'month',
             'account_code', 'account_name',
             'category', 'subcategory',
-            'is_summary_line', 'amount',
+            'is_summary_line', 'amount', 'as_of_date',
         ).order_by('property_code', 'year', 'month', 'category', 'subcategory', 'account_code')
     )
 
@@ -770,6 +783,14 @@ def _build_property(code, name, units, sqft, city, state, meta,
     month_labels = [_month_label(y, m) for y, m in actual_months]
     period_str = f"{month_labels[0]} - {month_labels[-1]}" if month_labels else ""
 
+    # Determine the as-of date from actual rows
+    actual_as_of = None
+    for r in actual_rows:
+        d = r.get('as_of_date')
+        if d and (actual_as_of is None or d > actual_as_of):
+            actual_as_of = d
+    as_of_str = actual_as_of.strftime('%m/%d/%Y') if actual_as_of else ""
+
     # ── KPIs from actuals (sum over trailing 12 months) ───────────────────
     kpis = _build_kpis(actual_rows, units)
 
@@ -848,6 +869,7 @@ def _build_property(code, name, units, sqft, city, state, meta,
         'stmt': stmt,
         'months': month_labels,
         'period': period_str,
+        'as_of': as_of_str,
         'yoy': yoy,
         'budget': budget,
         'adj_detail': adj_detail,

@@ -68,6 +68,14 @@ body{font-family:'DM Sans','Figtree',sans-serif;background:var(--bg);color:var(-
 .loading-text{font-weight:600;color:var(--gold);font-size:12px}
 @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
+/* === LOAN SCAN TOAST === */
+.loan-toast{position:fixed;bottom:24px;right:24px;background:#1C2C4A;color:#F7FAFC;padding:14px 20px;border-radius:10px;font-size:13.5px;font-family:'DM Sans',system-ui,sans-serif;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.3);z-index:9999;opacity:0;transform:translateY(12px);transition:opacity .3s,transform .3s;pointer-events:none;border-left:4px solid #22915A;max-width:380px;line-height:1.5}
+.loan-toast.show{opacity:1;transform:translateY(0);pointer-events:auto}
+.loan-toast .lt-title{font-weight:700;font-size:13px;margin-bottom:4px;color:#7DCEA0;letter-spacing:.02em}
+.loan-toast .lt-detail{font-size:12.5px;color:#CBD5E1}
+.loan-toast .lt-close{position:absolute;top:8px;right:10px;background:none;border:none;color:#64748B;cursor:pointer;font-size:16px;line-height:1}
+.loan-toast .lt-close:hover{color:#F7FAFC}
+
 .wrap{width:100%;margin:0 auto;padding:0 32px 60px;position:relative;z-index:1}
 
 /* === HERO BANNER === */
@@ -623,6 +631,29 @@ const TP={{ TP_json|safe }};
 const TL={{ TL_json|safe }};
 const TS={{ TS_json|safe }};
 const ALL_COMPS={{ fl_comps_json|default:'[]'|safe }};
+
+// ── Loan scan toast ──
+(function(){
+  var scan = {{ loan_scan_json|default:'null'|safe }};
+  if (!scan || !scan.processed) return;
+  var el = document.createElement('div');
+  el.className = 'loan-toast';
+  var details = scan.details || [];
+  var names = details.map(function(d){ return d.property; }).filter(Boolean);
+  var lines = '<div class="lt-title">Loan Data Updated</div>';
+  lines += '<div class="lt-detail">' + scan.processed + ' statement' + (scan.processed > 1 ? 's' : '') + ' processed, ' + scan.updated + ' record' + (scan.updated !== 1 ? 's' : '') + ' updated</div>';
+  if (names.length) {
+    lines += '<div class="lt-detail" style="margin-top:4px;font-size:11.5px;color:#94A3B8">' + names.join(' · ') + '</div>';
+  }
+  if (scan.errors && scan.errors.length) {
+    lines += '<div class="lt-detail" style="margin-top:4px;color:#F87171;font-size:11.5px">' + scan.errors.length + ' error' + (scan.errors.length > 1 ? 's' : '') + '</div>';
+  }
+  lines += '<button class="lt-close" onclick="this.parentElement.classList.remove(\'show\')">&times;</button>';
+  el.innerHTML = lines;
+  document.body.appendChild(el);
+  setTimeout(function(){ el.classList.add('show'); }, 300);
+  setTimeout(function(){ el.classList.remove('show'); }, 8000);
+})();
 
 // ============================================================
 // HELPERS

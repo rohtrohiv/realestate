@@ -1735,6 +1735,7 @@ function PropStatement({prop,pc}){
   const secAccent={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
 
   return(<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    {prop.as_of&&<div style={{fontSize:11,color:C.txL}}>As of {prop.as_of}{prop.period?` \u00B7 ${prop.period}`:""}</div>}
     {/* KPI cards */}
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>
       <Metric label="Revenue" value={f$(k.rev)} sub={`${fF(k.rev_pu)}/unit`} accent small/>

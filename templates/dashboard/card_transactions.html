@@ -10,16 +10,18 @@
 body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
 
 /* ── Page shell — escape base .container padding, fill full width ── */
-.spend-wrap{padding:20px 28px 64px;margin:-8px -16px;width:calc(100% + 32px)}
+.container{max-width:none !important;padding:0 24px 48px !important}
+.spend-wrap{padding:0}
 
 /* ── Page header ── */
-.page-hdr{background:#FFFFFF;border-bottom:1px solid var(--bdr);padding:10px 32px;display:flex;justify-content:space-between;align-items:center;margin:-20px -32px 28px;position:sticky;top:0;z-index:50}
+.page-hdr{background:#FFFFFF;border-bottom:1px solid var(--bdr);padding:10px 32px;display:flex;justify-content:space-between;align-items:center;margin:0 -24px 28px;position:sticky;top:0;z-index:50}
 .page-hdr-left{display:flex;align-items:center;gap:10px}
 .page-crumb{font-size:11px;font-weight:500;color:var(--t3);letter-spacing:.04em}
 .page-crumb a{color:var(--t2);text-decoration:none}
 .page-crumb a:hover{color:var(--gold)}
 .page-crumb-sep{color:var(--bdr2);margin:0 4px}
 .page-title{font-size:11px;font-weight:700;color:var(--t1);letter-spacing:1px;text-transform:uppercase}
+.page-title-text{font-size:13px;font-weight:700;color:var(--accent-gold);text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
 
 /* ── Filter bar ── */
 .filter-bar{background:#FFFFFF;border:1px solid var(--bdr);border-radius:var(--radius);padding:12px 18px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}
@@ -114,12 +116,12 @@ td.num{font-variant-numeric:tabular-nums}
 
   <!-- Page header -->
   <div class="page-hdr">
-    <div class="page-hdr-left">
-      <span class="page-crumb"><a href="/">Home</a><span class="page-crumb-sep">/</span>Spend Management</span>
-      <span class="page-crumb-sep">/</span>
-      <span class="page-title">Corporate Card Spend</span>
+    <div style="flex:1;">
+      <div class="page-title-text">Corporate Card Spend</div>
+      <div style="font-size:12px;color:var(--t2);margin-top:2px;">
+        Spend Management
+      </div>
     </div>
-    <span class="page-crumb">{{ start_date }} &ndash; {{ end_date }}</span>
   </div>
 
   <!-- Date filter -->

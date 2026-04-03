@@ -31249,6 +31249,20 @@ def acquisitions_dashboard(request):
 		logger.warning('Pipeline scanner failed: %s', _pipe_ex)
 		pipeline_deals = []
 
+	# Auto-scan for new loan documents on page load
+	loan_scan_results = None
+	try:
+		from dashboard.loan_scanner import scan_and_update_loans
+		loan_scan_results = scan_and_update_loans()
+		if loan_scan_results and loan_scan_results.get('processed'):
+			logger.info('Loan scanner auto-run: %d processed, %d updated',
+				loan_scan_results['processed'], loan_scan_results['updated'])
+			# Re-fetch loan data if anything was updated
+			if loan_scan_results.get('updated'):
+				D, TP, TL, TS = _load_acquisitions_db()
+	except Exception as _loan_ex:
+		logger.warning('Loan scanner failed: %s', _loan_ex)
+
 	return render(request, 'dashboard/acquisitions.html', {
 		'D_json': json.dumps(D),
 		'TP_json': json.dumps(TP),
@@ -31256,6 +31270,7 @@ def acquisitions_dashboard(request):
 		'TS_json': json.dumps(TS),
 		'fl_comps_json': json.dumps(fl_comps),
 		'pipeline_deals_json': json.dumps(pipeline_deals),
+		'loan_scan_json': json.dumps(loan_scan_results),
 	})
 
 
