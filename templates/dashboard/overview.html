@@ -3788,6 +3788,157 @@ function _renderExposureSections(results, names, asOf) {
   body.innerHTML = html;
 }
 
+// ── Renewal Conversion — per-property sections (mirrors Exposure pattern) ──
+function _renderRenewalSection(data, propName) {
+  if (!data || !data.units || !data.units.length) {
+    return '<div style="text-align:center;padding:12px;color:#6D6A63;">No renewal data for this period.</div>';
+  }
+  var total = data.units.length;
+  var renewed = data.units.filter(function(u) { return u.status === 'Renewed'; }).length;
+  var mtm = data.units.filter(function(u) { return u.status === 'Month-to-Month'; }).length;
+  var vacating = data.units.filter(function(u) { return u.status === 'Vacating' || u.status === 'Transfer'; }).length;
+  var convPct = total > 0 ? (renewed / total * 100).toFixed(1) : '0.0';
+  var convColor = convPct >= 65 ? '#22915A' : convPct >= 50 ? '#D47820' : '#D44040';
+
+  var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+  h += '<div style="font-weight:700;font-size:13px;">Conversion: <span style="color:' + convColor + ';">' + convPct + '%</span> \u2014 ' + renewed + ' of ' + total + ' renewed</div>';
+  h += '<div style="display:flex;gap:14px;margin-top:4px;">';
+  h += '<span style="color:#22915A;"><strong>' + renewed + '</strong> Renewed</span>';
+  if (mtm) h += '<span style="color:#2E86C1;"><strong>' + mtm + '</strong> MTM</span>';
+  if (vacating) h += '<span style="color:#D44040;"><strong>' + vacating + '</strong> Vacating/Transfer</span>';
+  h += '<span style="color:#6D6A63;">' + total + ' total expirations</span>';
+  h += '</div></div>';
+
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  tbl += '<thead><tr><th colspan="9" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  tbl += '<tr style="background:#F9FAFB;">';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Resident</th>';
+  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Floor Plan</th>';
+  tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Rent</th>';
+  tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Sched End</th>';
+  tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Actual End</th>';
+  tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Move Out</th>';
+  tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Type</th>';
+  tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Status</th>';
+  tbl += '</tr></thead><tbody>';
+  var statusColors = {'Renewed':'#22915A','Month-to-Month':'#2E86C1','Vacating':'#D44040','Transfer':'#D47820','Pending':'#9CA3AF'};
+  data.units.forEach(function(u) {
+    var sc = statusColors[u.status] || '#6D6A63';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit_number || '') + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + (u.resident_name || '') + '</td>';
+    tbl += '<td style="padding:3px 8px;">' + (u.floor_plan || '') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.lease_rent != null ? '$' + u.lease_rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.scheduled_lease_end || '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.actual_lease_end || '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.moved_out_date || '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:center;color:#6D6A63;font-size:11px;">' + (u.resident_type || '\u2014') + '</td>';
+    tbl += '<td style="padding:3px 8px;text-align:center;"><span style="background:' + sc + '22;color:' + sc + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td>';
+    tbl += '</tr>';
+  });
+  tbl += '</tbody></table>';
+  return h + tbl;
+}
+function _renderRenewalSections(results, names) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
+  var resultMap = {};
+  results.forEach(function(r) { resultMap[r.name] = r.data; });
+  var html = '', grandTotal = 0, grandRenewed = 0;
+  names.forEach(function(name, i) {
+    var data = resultMap[name];
+    if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
+    html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
+    html += _renderRenewalSection(data, name);
+    if (data && data.units) {
+      grandTotal += data.units.length;
+      grandRenewed += data.units.filter(function(u) { return u.status === 'Renewed'; }).length;
+    }
+  });
+  if (names.length > 1) {
+    var grandPct = grandTotal > 0 ? (grandRenewed / grandTotal * 100).toFixed(1) : '0.0';
+    html += '<div style="border-top:3px solid #273B56;margin-top:16px;padding-top:12px;">';
+    html += '<div style="font-size:14px;font-weight:700;">Combined: ' + grandRenewed + ' renewed of ' + grandTotal + ' expirations (' + grandPct + '%)</div></div>';
+  }
+  document.getElementById('ov-unit-detail-count').textContent = grandRenewed + ' renewed of ' + grandTotal + ' expirations';
+  body.innerHTML = html;
+}
+
+// ── Trade Out — per-property sections (mirrors Exposure pattern) ──
+function _renderTradeOutSection(data, propName) {
+  if (!data || !data.leases || !data.leases.length) {
+    return '<div style="text-align:center;padding:12px;color:#6D6A63;">No trade out leases for this period.</div>';
+  }
+  var s = data.summary || {};
+  var avg = s.avg != null ? s.avg : 0;
+  var avgColor = avg >= 0 ? '#22915A' : '#D44040';
+
+  var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+  h += '<div style="font-weight:700;font-size:13px;">Avg Trade Out: <span style="color:' + avgColor + ';">' + (avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(avg)).toLocaleString() + '</span> \u2014 ' + data.count + ' leases</div>';
+  h += '<div style="display:flex;gap:14px;margin-top:4px;">';
+  if (s.new_avg != null) { var nc = s.new_avg >= 0 ? '#22915A' : '#D44040'; h += '<span>New: <strong style="color:' + nc + ';">' + (s.new_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(s.new_avg)).toLocaleString() + '</strong> (' + s.new_count + ')</span>'; }
+  if (s.renewal_avg != null) { var rc = s.renewal_avg >= 0 ? '#22915A' : '#D44040'; h += '<span>Renewal: <strong style="color:' + rc + ';">' + (s.renewal_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(s.renewal_avg)).toLocaleString() + '</strong> (' + s.renewal_count + ')</span>'; }
+  h += '<span style="color:#6D6A63;">' + (s.positive || 0) + '/' + data.count + ' positive</span>';
+  h += '</div></div>';
+
+  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  tbl += '<thead><tr><th colspan="12" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  tbl += '<tr style="background:#F9FAFB;">';
+  tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+  tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Type</th>';
+  tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Floor Plan</th>';
+  tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Start</th>';
+  tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Prev Rent</th>';
+  tbl += '<th style="text-align:center;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Prev Term</th>';
+  tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Curr Rent</th>';
+  tbl += '<th style="text-align:center;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Curr Term</th>';
+  tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Trade Out $</th>';
+  tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;font-size:11px;">Trade Out %</th>';
+  tbl += '</tr></thead><tbody>';
+  data.leases.forEach(function(l) {
+    var tc = l.trade_out != null ? (l.trade_out >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+    var typeBg = l.type === 'New' ? '#EFF6FF' : '#F0FDF4';
+    var typeColor = l.type === 'New' ? '#1D4ED8' : '#166534';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    tbl += '<td style="padding:3px 6px;font-weight:500;">' + l.unit + '</td>';
+    tbl += '<td style="padding:3px 6px;"><span style="background:' + typeBg + ';color:' + typeColor + ';padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;">' + l.type + '</span></td>';
+    tbl += '<td style="padding:3px 6px;">' + l.floor_plan + '</td>';
+    tbl += '<td style="padding:3px 6px;">' + l.start + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.prev_rent != null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:center;">' + (l.prev_term || '--') + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.curr_rent != null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:center;">' + (l.term || '--') + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:right;font-weight:600;color:' + tc + ';">' + (l.trade_out != null ? (l.trade_out >= 0 ? '+' : '') + '$' + Math.abs(l.trade_out).toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    tbl += '<td style="padding:3px 6px;text-align:right;color:' + tc + ';">' + (l.trade_out_pct != null ? l.trade_out_pct.toFixed(1) + '%' : '--') + '</td>';
+    tbl += '</tr>';
+  });
+  tbl += '</tbody></table>';
+  return h + tbl;
+}
+function _renderTradeOutSections(results, names) {
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  loading.style.display = 'none';
+  var resultMap = {};
+  results.forEach(function(r) { resultMap[r.name] = r.data; });
+  var html = '', grandCount = 0, grandPositive = 0;
+  names.forEach(function(name, i) {
+    var data = resultMap[name];
+    if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
+    html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
+    html += _renderTradeOutSection(data, name);
+    if (data) { grandCount += (data.count || 0); grandPositive += (data.summary ? data.summary.positive || 0 : 0); }
+  });
+  if (names.length > 1) {
+    html += '<div style="border-top:3px solid #273B56;margin-top:16px;padding-top:12px;">';
+    html += '<div style="font-size:14px;font-weight:700;">Combined: ' + grandCount + ' leases, ' + grandPositive + ' positive</div></div>';
+  }
+  document.getElementById('ov-unit-detail-count').textContent = grandCount + ' leases';
+  body.innerHTML = html;
+}
+
 function _drillRevenueDetail(names) {
   if (!names.length) return;
   var panel = document.getElementById('ov-unit-detail-panel');
@@ -3989,59 +4140,25 @@ function _drillSelectedRenewalUnits(names) {
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
-  document.getElementById('ov-unit-detail-title').textContent = names.length + (names.length === 1 ? ' Property' : ' Properties') + ' — Renewal Detail';
+  document.getElementById('ov-unit-detail-title').textContent = names.length + (names.length === 1 ? ' Property' : ' Properties') + ' \u2014 Renewal Detail';
   document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  _clearDetailModes();
+  window._renewalSectionMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
   panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-  var allUnits = [];
+  var allResults = [];
   var pending = names.length;
   names.forEach(function(name) {
     fetch('/api/renewal-conversion-units/?property_name=' + encodeURIComponent(name) + _asOfQS())
       .then(function(r) { return r.json(); })
-      .then(function(data) {
-        // Map renewal API fields to renderUnitDetailTable format
-        if (data.units) {
-          data.units.forEach(function(u) {
-            u.property = name;
-            u.unit = u.unit_number || '';
-            u.floor_plan = u.floor_plan || '';
-            u.lease_start = u.lease_start_date || '';
-            u.lease_end = u.scheduled_lease_end || '';
-            u.move_in = '';
-            u.move_out = u.moved_out_date || '';
-            u.eff_rent = u.lease_rent;
-            u.mkt_rent = u.new_rent;
-            u.resident = u.resident_name || '';
-            u.leased = '';
-          });
-          allUnits = allUnits.concat(data.units);
-        }
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
         pending--;
-        if (pending <= 0) {
-          loading.style.display = 'none';
-          if (!allUnits.length) {
-            body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No renewal unit data found.</div>';
-            return;
-          }
-          document.getElementById('ov-unit-detail-count').textContent = allUnits.length + ' units';
-          window._toLeaseData = allUnits;
-          window._toLeaseSumHtml = '';
-          window._toLeaseSortKey = 'unit';
-          window._toLeaseSortAsc = true;
-          window._toLeaseIncludeProperty = true;
-          window._unitDetailMode = true;
-          window._revenueBreakdownMode = false;
-          renderUnitDetailTable();
-        }
-      })
-      .catch(function() {
-        pending--;
-        if (pending <= 0) {
-          loading.style.display = 'none';
-          body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data.</div>';
-        }
+        if (pending <= 0) _renderRenewalSections(allResults, names);
       });
   });
 }
@@ -4049,44 +4166,30 @@ function _drillSelectedRenewalUnits(names) {
 function showSelectedToLeases() {
   var names = _getSelectedPropertyNames();
   if (!names.length) return;
-  window._tradeOutLeaseMode = true;
-  window._toLeaseIncludeProperty = true;
-  window._toLeasePropertyName = names.length === 1 ? names[0] : null;
-  window._toLeaseSelectedNames = names;
-  document.getElementById('toLeaseActions').style.display = 'inline';
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
-  document.getElementById('ov-unit-detail-title').textContent = names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = names.length + (names.length === 1 ? ' Property' : ' Properties') + ' \u2014 Trade Out Detail';
   document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
+  _clearDetailModes();
+  window._tradeOutSectionMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
   panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-
-  // Fetch all leases then filter client-side to selected properties
-  fetch('/api/trade-out-all-leases/?' + _toFilterParams())
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      loading.style.display = 'none';
-      var nameSet = {};
-      names.forEach(function(n) { nameSet[n] = true; });
-      var filtered = data.leases.filter(function(l) { return nameSet[l.property]; });
-      if (!filtered.length) {
-        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No lease data found for selected properties.</div>';
-        return;
-      }
-      document.getElementById('ov-unit-detail-count').textContent = filtered.length + ' leases · ' + data.month;
-      window._toLeaseData = filtered;
-      window._toLeaseSumHtml = '';
-      window._toLeaseSortKey = 'property';
-      window._toLeaseSortAsc = true;
-      renderToLeaseTable();
-    })
-    .catch(function() {
-      loading.style.display = 'none';
-      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data.</div>';
-    });
+  var allResults = [];
+  var pending = names.length;
+  names.forEach(function(name) {
+    fetch('/api/trade-out-leases/?property_name=' + encodeURIComponent(name) + '&' + _toFilterParams())
+      .then(function(r) { return r.json(); })
+      .then(function(data) { allResults.push({name: name, data: data}); })
+      .catch(function() { allResults.push({name: name, data: null}); })
+      .finally(function() {
+        pending--;
+        if (pending <= 0) _renderTradeOutSections(allResults, names);
+      });
+  });
 }
 
 function showAllToLeases() {
@@ -4286,9 +4389,11 @@ function _clearDetailModes() {
   window._serviceRequestMode = false;
   window._turnTimeMode = false;
   window._tradeOutLeaseMode = false;
+  window._renewalSectionMode = false;
+  window._tradeOutSectionMode = false;
 }
 function _isSpecialDetailMode() {
-  return window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode || window._serviceRequestMode || window._turnTimeMode;
+  return window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode || window._serviceRequestMode || window._turnTimeMode || window._renewalSectionMode || window._tradeOutSectionMode;
 }
 function exportDetailExcel() {
   if (window._tradeOutLeaseMode) { _exportTradeOutLeaseExcel(); return; }
@@ -4313,12 +4418,45 @@ function _exportRenderedDetail() {
   if (!tables.length) return;
   var wb = XLSX.utils.book_new();
   var usedNames = {};
+  // If multiple properties, add a summary tab first
+  if (tables.length > 1) {
+    var summaryData = [[title], ['As of: ' + asOf], []];
+    var summaryHdr = ['Property'];
+    // Detect metric type from mode flags
+    if (window._renewalSectionMode) summaryHdr.push('Expirations', 'Renewed', 'Conv %');
+    else if (window._tradeOutSectionMode) summaryHdr.push('Leases', 'Positive', 'Avg Trade Out $');
+    else if (window._exposureDetailMode) summaryHdr.push('Exposed', 'Total', 'Exposure %');
+    else summaryHdr.push('Units');
+    summaryData.push(summaryHdr);
+    tables.forEach(function(tbl) {
+      var propName = tbl.getAttribute('data-property') || '';
+      var rows = tbl.querySelectorAll('tbody tr');
+      var count = rows.length;
+      var summaryRow = [propName];
+      if (window._renewalSectionMode) {
+        var renewed = 0;
+        rows.forEach(function(tr) { var cells = tr.querySelectorAll('td'); var last = cells[cells.length - 1]; if (last && last.textContent.trim() === 'Renewed') renewed++; });
+        summaryRow.push(count, renewed, count > 0 ? Math.round(renewed / count * 100) + '%' : '0%');
+      } else if (window._tradeOutSectionMode) {
+        var positive = 0;
+        rows.forEach(function(tr) { var cells = tr.querySelectorAll('td'); var toCell = cells[cells.length - 2]; if (toCell && toCell.textContent.indexOf('+') >= 0) positive++; });
+        summaryRow.push(count, positive, '');
+      } else if (window._exposureDetailMode) {
+        summaryRow.push(count, '', '');
+      } else {
+        summaryRow.push(count);
+      }
+      summaryData.push(summaryRow);
+    });
+    var sws = XLSX.utils.aoa_to_sheet(summaryData);
+    sws['!cols'] = summaryHdr.map(function(h) { return { wch: Math.max(h.length + 2, 14) }; });
+    XLSX.utils.book_append_sheet(wb, sws, 'Summary');
+  }
   tables.forEach(function(tbl, i) {
     var ws = XLSX.utils.table_to_sheet(tbl);
     var tabName = tbl.getAttribute('data-property') || title;
     if (i > 0 && tabName === title) tabName = title + ' (' + (i+1) + ')';
     tabName = tabName.substring(0, 31);
-    // Ensure unique tab names
     if (usedNames[tabName]) { tabName = tabName.substring(0, 28) + ' ' + (i+1); }
     usedNames[tabName] = true;
     XLSX.utils.book_append_sheet(wb, ws, tabName);
