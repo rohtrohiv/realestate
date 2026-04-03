@@ -286,13 +286,26 @@ var _dbTrendCfg = {
 };
 var _dbTrendActiveKey = null;
 
+function _dbTrendSetAsOf(asOfStr) {
+  var sub = document.getElementById('dbTrendSub');
+  if (asOfStr) {
+    var isPartial = _dbTrendCache && _dbTrendCache.is_partial_month;
+    if (isPartial) {
+      sub.innerHTML = 'Current month data through <strong>' + asOfStr + '</strong> &mdash; partial period';
+    } else {
+      sub.textContent = 'As of ' + asOfStr;
+    }
+  } else {
+    sub.textContent = '';
+  }
+}
+
 function openDbTrend(key) {
   var modal = document.getElementById('dbTrendModal');
   var cfg = _dbTrendCfg[key];
   if (!cfg) return;
   _dbTrendActiveKey = key;
   document.getElementById('dbTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
-  document.getElementById('dbTrendSub').textContent = 'As of {{ insights_as_of_full|default:"" }}';
   var tabsHtml = '';
   var tabKeys = Object.keys(_dbTrendCfg);
   for (var i = 0; i < tabKeys.length; i++) {
@@ -304,13 +317,16 @@ function openDbTrend(key) {
   document.getElementById('dbTrendTabs').innerHTML = tabsHtml;
   modal.style.display = 'flex';
   if (_dbTrendCache) {
+    _dbTrendSetAsOf(_dbTrendCache.as_of || '');
     _renderDbTrend(key, cfg);
   } else {
+    document.getElementById('dbTrendSub').textContent = 'Loading\u2026';
     document.getElementById('dbTrendSummary').innerHTML = '';
     fetch('/api/kpi-trends/')
       .then(function(r) { return r.json(); })
       .then(function(data) {
         _dbTrendCache = data;
+        _dbTrendSetAsOf(data.as_of || '');
         _renderDbTrend(key, cfg);
       })
       .catch(function() { modal.style.display = 'none'; });
@@ -334,8 +350,11 @@ function _renderDbTrend(key, cfg) {
   var labels = _dbTrendCache.labels || [];
   var data = (_dbTrendCache.series || {})[key] || [];
   if (!data.length) return;
+  var isPartial = !!_dbTrendCache.is_partial_month;
+  var partialThrough = _dbTrendCache.partial_through || '';
   var pre = cfg.prefix || '';
   var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
+  var lastIdx = data.length - 1;
   _dbTrendChart = new Chart(canvas, {
     type: 'line',
     data: {
@@ -343,8 +362,12 @@ function _renderDbTrend(key, cfg) {
       datasets: [{
         label: cfg.label, data: data,
         borderColor: cfg.color, backgroundColor: cfg.color + '18',
-        borderWidth: 2.5, pointRadius: 5, pointHoverRadius: 7,
-        pointBackgroundColor: cfg.color, tension: 0.3, fill: true,
+        borderWidth: 2.5, tension: 0.3, fill: true, spanGaps: true,
+        pointRadius: 5, pointHoverRadius: 7,
+        pointBackgroundColor: data.map(function(v, i) { return (isPartial && i === lastIdx) ? '#fff' : cfg.color; }),
+        pointBorderColor: cfg.color,
+        pointBorderWidth: data.map(function(v, i) { return (isPartial && i === lastIdx) ? 2.5 : 0; }),
+        segment: { borderDash: function(ctx) { return (isPartial && ctx.p1DataIndex === lastIdx) ? [6, 3] : undefined; } }
       }]
     },
     options: {
@@ -352,7 +375,12 @@ function _renderDbTrend(key, cfg) {
       plugins: {
         legend: { display: false },
         tooltip: { backgroundColor: '#1E3A5F', titleFont: { size: 13 }, bodyFont: { size: 13 }, padding: 10,
-          callbacks: { label: function(ctx) { return ' ' + pre + parseFloat(ctx.parsed.y).toFixed(dec) + cfg.unit; } }
+          callbacks: { label: function(ctx) {
+            var val = ctx.parsed.y;
+            if (val === null || val === undefined) return ' No data';
+            var suffix = (isPartial && ctx.dataIndex === lastIdx && key === 'service_requests') ? ' (MTD)' : '';
+            return ' ' + pre + parseFloat(val).toFixed(dec) + cfg.unit + suffix;
+          }}
         }
       },
       scales: {
@@ -361,9 +389,13 @@ function _renderDbTrend(key, cfg) {
       }
     }
   });
-  var min = Math.min.apply(null, data), max = Math.max.apply(null, data);
-  var avg = data.reduce(function(s,v){return s+v;},0) / data.length;
-  var first = data[0], last = data[data.length - 1], change = last - first;
+  var validData = data.filter(function(v) { return v !== null && v !== undefined; });
+  if (!validData.length) { document.getElementById('dbTrendSummary').innerHTML = ''; return; }
+  var statsData = (isPartial && key === 'service_requests') ? validData.slice(0, -1) : validData;
+  if (!statsData.length) statsData = validData;
+  var min = Math.min.apply(null, statsData), max = Math.max.apply(null, statsData);
+  var avg = statsData.reduce(function(s,v){return s+v;},0) / statsData.length;
+  var first = statsData[0], last = validData[validData.length - 1], change = last - first;
   var changeColor = change >= 0 ? '#22915A' : '#D44040';
   if (['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) changeColor = change <= 0 ? '#22915A' : '#D44040';
   var changeSign = change >= 0 ? '+' : '';
@@ -371,8 +403,14 @@ function _renderDbTrend(key, cfg) {
   h += '<div><span style="color:#64748B;">Low:</span> <strong>' + pre + min.toFixed(dec) + cfg.unit + '</strong></div>';
   h += '<div><span style="color:#64748B;">High:</span> <strong>' + pre + max.toFixed(dec) + cfg.unit + '</strong></div>';
   h += '<div><span style="color:#64748B;">Avg:</span> <strong>' + pre + avg.toFixed(dec) + cfg.unit + '</strong></div>';
-  h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
+  if (!isPartial || key !== 'service_requests') {
+    h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
+  }
   h += '<div><span style="color:#64748B;">Current:</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong></div>';
+  if (isPartial) {
+    var note = key === 'service_requests' ? 'MTD count through ' + partialThrough + '.' : 'Current month data through ' + partialThrough + ' \u2014 dashed line indicates partial period.';
+    h += '<div style="width:100%;color:#64748B;font-style:italic;">' + note + '</div>';
+  }
   h += '</div>';
   document.getElementById('dbTrendSummary').innerHTML = h;
 }
