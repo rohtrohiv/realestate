@@ -20680,6 +20680,67 @@ def delinquency_detail_api(request):
 
 
 @login_required
+def rent_sqft_detail_api(request):
+	"""API: return unit-level rent and sqft data for a property (In-Place Rent/SqFt detail)."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	property_name = request.GET.get('property_name', '').strip()
+	if not property_name:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	sql = """
+		SELECT d.unit, d."Floor Plan", du.sqft,
+		       d."Effective Rent"::numeric AS eff_rent,
+		       d."Market Rent"::numeric AS mkt_rent,
+		       CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
+		            THEN ROUND(d."Effective Rent"::numeric / du.sqft, 2) END AS rent_per_sqft,
+		       COALESCE(d.type, 'Current Resident') AS status,
+		       d."Resident Name",
+		       du.number_of_bedrooms,
+		       d."Lease End"
+		FROM web_ai.total_unit_occupancy_drill_through d
+		LEFT JOIN analytics.dim_unit du
+		    ON du.site_id_property_unit_number = d.site_id_property_unit_number
+		WHERE d.community_name = %s
+		  AND d."Effective Rent" IS NOT NULL
+		ORDER BY d.unit
+	"""
+	units = []
+	with connection.cursor() as cur:
+		cur.execute(sql, [property_name])
+		for r in cur.fetchall():
+			eff = float(r[3]) if r[3] is not None else None
+			mkt = float(r[4]) if r[4] is not None else None
+			sqft = int(r[2]) if r[2] else None
+			units.append({
+				'unit': r[0] or '',
+				'floor_plan': r[1] or '',
+				'sqft': sqft,
+				'eff_rent': eff,
+				'mkt_rent': mkt,
+				'rent_per_sqft': float(r[5]) if r[5] is not None else None,
+				'status': r[6] or '',
+				'resident': r[7] or '',
+				'beds': r[8] or '',
+				'lease_end': r[9].strftime('%m-%d-%Y') if r[9] and hasattr(r[9], 'strftime') else (str(r[9]) if r[9] else ''),
+			})
+	# Summary: only occupied units (type IS NULL = occupied)
+	occupied = [u for u in units if u['status'] == 'Current Resident']
+	avg_eff = sum(u['eff_rent'] for u in occupied if u['eff_rent']) / len(occupied) if occupied else 0
+	avg_sqft = sum(u['sqft'] for u in occupied if u['sqft']) / len([u for u in occupied if u['sqft']]) if any(u['sqft'] for u in occupied) else 0
+	avg_rps = sum(u['rent_per_sqft'] for u in occupied if u['rent_per_sqft']) / len([u for u in occupied if u['rent_per_sqft']]) if any(u['rent_per_sqft'] for u in occupied) else 0
+	return JsonResponse({
+		'units': units,
+		'count': len(units),
+		'occupied_count': len(occupied),
+		'avg_eff_rent': round(avg_eff, 2),
+		'avg_sqft': round(avg_sqft, 0),
+		'avg_rent_per_sqft': round(avg_rps, 2),
+	})
+
+
+@login_required
 def revenue_breakdown_api(request):
 	"""API: return GL-level revenue breakdown from income_statement_actual.
 

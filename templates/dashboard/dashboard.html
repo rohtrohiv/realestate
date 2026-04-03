@@ -5166,12 +5166,9 @@ function _dbDrillProperty(propertyName) {
     } else if (key === 'avg_turn_time') {
         label = 'Turn Time Detail';
         apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
-    } else if (key === 'in_place_rent_per_sqft') {
-        label = 'Rent by Unit';
-        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
-    } else if (key === 'executed_rent_yoy') {
-        label = 'Rent by Unit';
-        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
+        label = 'Rent / Sq.Ft. by Unit';
+        apiUrl = '/api/rent-sqft-detail/?property_name=' + encodeURIComponent(propertyName);
     } else {
         label = 'Detail';
         apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
@@ -5314,38 +5311,44 @@ function _dbRenderDetail(key, data, propName) {
         body.innerHTML = tbl;
 
     } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
-        // Rent-focused unit detail
+        // Rent / Sq.Ft. detail with proper columns
         var units = data.units || [];
-        countEl.textContent = units.length + ' units';
+        var occCount = data.occupied_count || 0;
+        countEl.textContent = units.length + ' units' + (data.avg_rent_per_sqft ? ' \u00B7 Avg $' + data.avg_rent_per_sqft.toFixed(2) + '/sqft' : '');
+        // Summary bar
+        var sumHtml = '<div style="display:flex;gap:16px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;">';
+        sumHtml += '<div><span style="color:#6D6A63;">Occupied:</span> <strong>' + occCount + '</strong></div>';
+        if (data.avg_eff_rent) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent:</span> <strong>$' + data.avg_eff_rent.toLocaleString(undefined,{minimumFractionDigits:0}) + '</strong></div>';
+        if (data.avg_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg SqFt:</span> <strong>' + Math.round(data.avg_sqft) + '</strong></div>';
+        if (data.avg_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent/SqFt:</span> <strong style="color:#2E86C1;">$' + data.avg_rent_per_sqft.toFixed(2) + '</strong></div>';
+        sumHtml += '</div>';
         var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
         tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Beds</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">SqFt</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Diff</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent/SqFt</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
         tbl += '</tr></thead><tbody>';
-        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040'};
+        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040','Vacant Leased Ready':'#D47820','Vacant Not Leased Ready':'#D44040'};
         units.forEach(function(u) {
-            var eff = u.eff_rent != null ? parseFloat(u.eff_rent) : null;
-            var mkt = u.mkt_rent != null ? parseFloat(u.mkt_rent) : null;
-            var diff = (eff != null && mkt != null) ? eff - mkt : null;
-            var dc = diff != null ? (diff >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
             tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
             tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
             tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.beds||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.sqft ? u.sqft.toLocaleString() : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (u.eff_rent != null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.mkt_rent != null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#2E86C1;">' + (u.rent_per_sqft != null ? '$' + u.rent_per_sqft.toFixed(2) : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;font-size:11px;">' + (u.status||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (eff != null ? '$' + eff.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;">' + (mkt != null ? '$' + mkt.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;color:' + dc + ';font-weight:600;">' + (diff != null ? (diff >= 0 ? '+' : '') + '$' + diff.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
             tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
         });
         tbl += '</tbody></table>';
-        body.innerHTML = tbl;
+        body.innerHTML = sumHtml + tbl;
 
     } else {
         // Generic: render whatever tables/data came back from the API
