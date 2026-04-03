@@ -742,6 +742,32 @@
     </div>
   </div>
 
+  <!-- KPI Email Selection Panel -->
+  <div id="kpiEmailPanel" style="display:none;position:fixed;z-index:1300;inset:0;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;" onmousedown="if(event.target===this)_closeKpiEmailPanel();">
+    <div style="background:#fff;border-radius:16px;width:440px;max-width:94vw;padding:0;box-shadow:0 24px 64px rgba(0,0,0,0.25);overflow:hidden;">
+      <div style="background:#273B56;padding:18px 24px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <div style="font-size:16px;font-weight:700;color:#fff;">Email KPI Charts</div>
+            <div style="font-size:11px;color:rgba(255,255,255,.65);margin-top:2px;">Select metrics to include in your Outlook draft</div>
+          </div>
+          <button onclick="_closeKpiEmailPanel();" style="background:none;border:none;color:rgba(255,255,255,.7);font-size:24px;cursor:pointer;line-height:1;padding:0;">&times;</button>
+        </div>
+      </div>
+      <div style="padding:20px 24px;">
+        <div id="kpiEmailCheckboxes" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:20px;"></div>
+        <div id="kpiEmailStatus" style="font-size:12px;color:#D44040;min-height:18px;margin-bottom:12px;display:none;"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button onclick="_closeKpiEmailPanel();" style="padding:8px 18px;border-radius:8px;border:1.5px solid #D1D5DB;background:#fff;color:#6D6A63;font-size:12px;font-weight:600;cursor:pointer;">Cancel</button>
+          <button id="kpiEmailSendBtn" onclick="_sendKpiTrendDraft();" style="padding:8px 18px;border-radius:8px;border:none;background:#273B56;color:#fff;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+            Create Draft in Outlook
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Trade Out Filter Modal -->
   <div id="toFilterModal" style="display:none;position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,0.35);align-items:center;justify-content:center;" onmousedown="if(event.target===this){closeToFilters();}">
     <div style="background:#fff;border-radius:16px;width:380px;max-width:92vw;min-width:300px;min-height:200px;padding:0;box-shadow:0 24px 64px rgba(0,0,0,0.2);overflow:auto;animation:toFadeIn .15s ease-out;resize:both;">
@@ -2290,7 +2316,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (_asOfEl && window.MutationObserver) {
         var _asOfObserver = new MutationObserver(function() {
             var txt = _asOfEl.textContent || '';
-            var m = txt.match(/(\d{2}\/\d{2}\/\d{4})/);
+            var m = txt.match(/(\d{2}-\d{2}-\d{4})/);
             if (m && m[1] !== _pageAsOfDate) {
                 _pageAsOfDate = m[1];
                 _refreshRankingsForDate(_pageAsOfDate);
@@ -2443,14 +2469,22 @@ var _kpiTrendCfg = {
 var _kpiTrendCacheAsOf = null;
 var _kpiTrendActiveKey = null;
 
+function _kpiTrendSetAsOf(asOfStr) {
+  // asOfStr is MM-DD-YYYY from the API; fall back to snapshot_date_display
+  var sub = document.getElementById('kpiTrendSub');
+  if (asOfStr) {
+    sub.textContent = 'As of ' + asOfStr;
+  } else {
+    sub.textContent = 'As of {{ snapshot_date_display|default:"" }}';
+  }
+}
+
 function openKpiTrend(key, btnEl) {
   var modal = document.getElementById('kpiTrendModal');
   var cfg = _kpiTrendCfg[key];
   if (!cfg) return;
   _kpiTrendActiveKey = key;
   document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
-  var asOfDisplay = _getAsOfParam() || '{{ snapshot_date_display|default:"" }}';
-  document.getElementById('kpiTrendSub').textContent = 'As of ' + asOfDisplay;
   // Build tabs
   var tabsHtml = '';
   var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
@@ -2464,15 +2498,18 @@ function openKpiTrend(key, btnEl) {
   modal.style.display = 'flex';
   var asOf = _getAsOfParam() || '';
   if (_kpiTrendCache && _kpiTrendCacheAsOf === asOf) {
+    _kpiTrendSetAsOf(_kpiTrendCache.as_of || '');
     _renderKpiTrend(key, cfg);
   } else {
     _kpiTrendCache = null;
+    document.getElementById('kpiTrendSub').textContent = 'Loading\u2026';
     document.getElementById('kpiTrendSummary').innerHTML = '';
     fetch('/api/kpi-trends/?as_of=' + asOf + _stateQS())
       .then(function(r) { return r.json(); })
       .then(function(data) {
         _kpiTrendCache = data;
         _kpiTrendCacheAsOf = asOf;
+        _kpiTrendSetAsOf(data.as_of || '');
         _renderKpiTrend(key, cfg);
       })
       .catch(function() {
@@ -2570,92 +2607,85 @@ function closeKpiTrend() {
 
 function emailKpiTrend() {
   if (!_kpiTrendCache || !_kpiTrendActiveKey) return;
-  var key = _kpiTrendActiveKey;
-  var cfg = _kpiTrendCfg[key];
-  if (!cfg) return;
+  // Open selection panel, pre-check active metric
+  var panel = document.getElementById('kpiEmailPanel');
+  var box = document.getElementById('kpiEmailCheckboxes');
+  var status = document.getElementById('kpiEmailStatus');
+  status.style.display = 'none'; status.textContent = '';
+  box.innerHTML = '';
+  Object.keys(_kpiTrendCfg).forEach(function(k) {
+    var cfg2 = _kpiTrendCfg[k];
+    var data2 = (_kpiTrendCache.series || {})[k] || [];
+    if (!data2.length) return;
+    var checked = (k === _kpiTrendActiveKey) ? ' checked' : '';
+    var lbl = document.createElement('label');
+    lbl.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:#374151;cursor:pointer;padding:8px 10px;border-radius:8px;border:1.5px solid #E5E7EB;background:#FAFAFA;';
+    lbl.innerHTML = '<input type="checkbox" name="kpiEmailMetric" value="' + k + '"' + checked + ' style="width:15px;height:15px;accent-color:#273B56;cursor:pointer;">' +
+      '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + cfg2.color + ';flex-shrink:0;"></span>' + cfg2.label;
+    box.appendChild(lbl);
+  });
+  var btn = document.getElementById('kpiEmailSendBtn');
+  btn.disabled = false;
+  btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> Create Draft in Outlook';
+  panel.style.display = 'flex';
+}
 
+function _closeKpiEmailPanel() {
+  document.getElementById('kpiEmailPanel').style.display = 'none';
+}
+
+function _buildKpiChartSection(key, chartCid) {
+  var cfg = _kpiTrendCfg[key];
   var labels = _kpiTrendCache.labels || [];
   var data = (_kpiTrendCache.series || {})[key] || [];
-  if (!data.length) return;
-
+  if (!cfg || !data.length) return '';
   var pre = cfg.prefix || '';
   var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
-  var asOfDisplay = document.getElementById('kpiTrendSub').textContent || '';
-  var title = cfg.label + ' \u2014 12-Month Trend';
-
-  // Compute summary stats
+  var lowerIsBetter = ['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0;
   var min = Math.min.apply(null, data);
   var max = Math.max.apply(null, data);
   var avg = data.reduce(function(s,v){return s+v;},0) / data.length;
   var first = data[0], last = data[data.length - 1];
   var change = last - first;
   var changeSign = change >= 0 ? '+' : '';
-  var changeColor = change >= 0 ? '#22915A' : '#D44040';
-  if (['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) {
-    changeColor = change <= 0 ? '#22915A' : '#D44040';
-  }
-
-  // Capture chart canvas as base64 image
-  var canvas = document.getElementById('kpiTrendCanvas');
-  var chartImg = canvas ? canvas.toDataURL('image/png') : null;
-
-  // Build HTML email body — fixed 700px wide table to prevent Outlook stretching
-  var h = '<table width="700" cellpadding="0" cellspacing="0" style="font-family:Calibri,Arial,sans-serif;width:700px;border-collapse:collapse;">';
-
-  // Blank notes area at top
-  h += '<tr><td style="padding:16px 20px;min-height:70px;border:1px solid #E5E7EB;border-radius:8px 8px 0 0;background:#fff;font-size:13px;color:#94A3B8;font-style:italic;" colspan="1">';
-  h += 'Add your notes here...<br><br><br>';
-  h += '</td></tr>';
-
-  // Dark header
-  h += '<tr><td style="background:#273B56;color:#fff;padding:14px 20px;">';
-  h += '<div style="font-size:17px;font-weight:700;margin:0;">' + title + '</div>';
-  h += '<div style="font-size:11px;opacity:.75;margin-top:3px;">' + asOfDisplay + '</div>';
-  h += '</td></tr>';
-
-  // Embedded chart image — with border
-  if (chartImg) {
-    h += '<tr><td style="padding:10px;background:#fff;border:1px solid #D1D5DB;border-top:none;">';
-    h += '<img src="' + chartImg + '" width="678" style="display:block;border:1px solid #E5E7EB;border-radius:4px;" />';
+  var changeColor = lowerIsBetter ? (change <= 0 ? '#22915A' : '#D44040') : (change >= 0 ? '#22915A' : '#D44040');
+  var h = '';
+  h += '<tr><td style="background:#1E3A5F;color:#fff;padding:10px 16px;font-size:14px;font-weight:700;">' + cfg.label + ' \u2014 12-Month Trend</td></tr>';
+  if (chartCid) {
+    h += '<tr><td style="padding:10px;background:#fff;border-left:1px solid #D1D5DB;border-right:1px solid #D1D5DB;">';
+    h += '<img src="cid:' + chartCid + '" width="678" style="display:block;border:1px solid #E5E7EB;border-radius:4px;" />';
     h += '</td></tr>';
   }
-
-  // Summary stats bar — 5 fixed-width cells
-  h += '<tr>';
   var stats = [
-    {label:'Low',         value: pre + min.toFixed(dec) + cfg.unit},
-    {label:'High',        value: pre + max.toFixed(dec) + cfg.unit},
-    {label:'Avg',         value: pre + avg.toFixed(dec) + cfg.unit},
+    {label:'Low', value: pre + min.toFixed(dec) + cfg.unit},
+    {label:'High', value: pre + max.toFixed(dec) + cfg.unit},
+    {label:'Avg', value: pre + avg.toFixed(dec) + cfg.unit},
     {label:'12mo Change', value: changeSign + pre + change.toFixed(dec) + cfg.unit, color: changeColor},
-    {label:'Current',     value: pre + last.toFixed(dec) + cfg.unit, color: cfg.color},
+    {label:'Current', value: pre + last.toFixed(dec) + cfg.unit, color: cfg.color},
   ];
-  // Stats need their own inner table spanning the full cell
-  h += '<td style="border:1px solid #D1D5DB;border-top:none;padding:0;">';
-  h += '<table width="700" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:700px;">';
-  h += '<tr>';
+  h += '<tr><td style="border-left:1px solid #D1D5DB;border-right:1px solid #D1D5DB;padding:0;">';
+  h += '<table width="700" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:700px;"><tr>';
   stats.forEach(function(s, i) {
     var border = i > 0 ? 'border-left:1px solid #E5E7EB;' : '';
-    h += '<td width="140" style="padding:10px 12px;background:#F8FAFC;width:140px;' + border + '">';
+    h += '<td width="140" style="padding:8px 12px;background:#F8FAFC;width:140px;' + border + '">';
     h += '<div style="font-size:9px;color:#64748B;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">' + s.label + '</div>';
-    h += '<div style="font-size:14px;font-weight:700;color:' + (s.color || '#1E293B') + ';">' + s.value + '</div>';
+    h += '<div style="font-size:13px;font-weight:700;color:' + (s.color || '#1E293B') + ';">' + s.value + '</div>';
     h += '</td>';
   });
   h += '</tr></table></td></tr>';
-
-  // Monthly data table — 3 fixed-width columns totalling 700px
   h += '<tr><td style="padding:0;border:1px solid #D1D5DB;border-top:none;">';
   h += '<table width="700" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;width:700px;">';
   h += '<thead><tr style="background:#F1F5F9;">';
-  h += '<th width="280" style="padding:6px 10px;text-align:left;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">Month</th>';
-  h += '<th width="210" style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">' + cfg.label + '</th>';
-  h += '<th width="210" style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">vs Prior Month</th>';
+  h += '<th width="280" style="padding:5px 10px;text-align:left;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">Month</th>';
+  h += '<th width="210" style="padding:5px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">' + cfg.label + '</th>';
+  h += '<th width="210" style="padding:5px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">vs Prior Month</th>';
   h += '</tr></thead><tbody>';
   for (var i = 0; i < labels.length; i++) {
     var val = data[i];
     var bg = i % 2 ? '#F9FAFB' : '#fff';
     var diff = i > 0 ? (val - data[i-1]) : null;
-    var diffStr = diff !== null ? (diff >= 0 ? '+' : '') + pre + diff.toFixed(dec) + cfg.unit : '—';
-    var diffIsGood = diff !== null ? ((['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) ? diff <= 0 : diff >= 0) : null;
+    var diffStr = diff !== null ? (diff >= 0 ? '+' : '') + pre + diff.toFixed(dec) + cfg.unit : '\u2014';
+    var diffIsGood = diff !== null ? (lowerIsBetter ? diff <= 0 : diff >= 0) : null;
     var diffColor = diff !== null ? (diffIsGood ? '#22915A' : '#D44040') : '#94A3B8';
     var isCurrent = (i === labels.length - 1);
     h += '<tr style="background:' + bg + (isCurrent ? ';font-weight:700;' : '') + '">';
@@ -2665,25 +2695,95 @@ function emailKpiTrend() {
     h += '</tr>';
   }
   h += '</tbody></table></td></tr>';
-  h += '<tr><td style="padding:6px 10px;background:#F9FAFB;border:1px solid #D1D5DB;border-top:none;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</td></tr>';
-  h += '</table>';
+  h += '<tr><td style="height:18px;background:#fff;">&nbsp;</td></tr>';
+  return h;
+}
 
-  // Build .eml
-  var subject = title + ' — ' + asOfDisplay;
-  var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
-  var eml = 'Subject: ' + subject + '\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
-  eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
-  eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
-  eml += '<html><body>' + h + '</body></html>\r\n';
-  eml += '--' + boundary + '--\r\n';
+function _renderOffscreenChart(key, callback) {
+  var cfg = _kpiTrendCfg[key];
+  var labels = _kpiTrendCache.labels || [];
+  var data = (_kpiTrendCache.series || {})[key] || [];
+  if (!cfg || !data.length) { callback(null); return; }
+  var pre = cfg.prefix || '';
+  var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
+  var wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:700px;height:260px;';
+  var cvs = document.createElement('canvas');
+  cvs.width = 700; cvs.height = 260;
+  wrap.appendChild(cvs); document.body.appendChild(wrap);
+  var chart = new Chart(cvs, {
+    type: 'line',
+    data: { labels: labels, datasets: [{ label: cfg.label, data: data, borderColor: cfg.color, backgroundColor: cfg.color + '18', borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: cfg.color, tension: 0.3, fill: true }] },
+    options: {
+      responsive: false, animation: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { size: 10 }, maxRotation: 45, minRotation: 45 } },
+        y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: function(v) { return pre + parseFloat(v).toFixed(dec) + cfg.unit; }, font: { size: 10 } } }
+      }
+    }
+  });
+  var imgData = cvs.toDataURL('image/png');
+  chart.destroy(); document.body.removeChild(wrap);
+  callback(imgData);
+}
 
-  var blob = new Blob([eml], {type: 'message/rfc822'});
-  var url = URL.createObjectURL(blob);
-  var a = document.createElement('a');
-  a.href = url;
-  a.download = (cfg.label + '_12mo_Trend_' + asOfDisplay.replace('As of ','').replace(/\//g,'-').replace(/\s/g,'_') + '.eml');
-  a.click();
-  URL.revokeObjectURL(url);
+function _sendKpiTrendDraft() {
+  if (!_kpiTrendCache) return;
+  var checked = document.querySelectorAll('input[name="kpiEmailMetric"]:checked');
+  var selectedKeys = [];
+  checked.forEach(function(cb) { selectedKeys.push(cb.value); });
+  if (!selectedKeys.length) {
+    var st = document.getElementById('kpiEmailStatus');
+    st.textContent = 'Please select at least one metric.'; st.style.display = 'block';
+    return;
+  }
+  var btn = document.getElementById('kpiEmailSendBtn');
+  btn.disabled = true;
+  btn.innerHTML = 'Preparing charts\u2026';
+  var asOfDisplay = document.getElementById('kpiTrendSub').textContent || '';
+  var charts = []; var cidMap = {}; var idx = 0;
+  function renderNext() {
+    if (idx >= selectedKeys.length) { buildAndPost(); return; }
+    var k = selectedKeys[idx++];
+    var cid = 'chart_' + k;
+    cidMap[k] = cid;
+    _renderOffscreenChart(k, function(imgData) {
+      if (imgData) { var b64 = imgData.split(',')[1]; charts.push({content_id: cid, content_bytes: b64, name: k + '_chart.png'}); }
+      renderNext();
+    });
+  }
+  function buildAndPost() {
+    var h = '<p>&nbsp;</p><p>&nbsp;</p>';
+    h += '<table width="700" cellpadding="0" cellspacing="0" style="font-family:Calibri,Arial,sans-serif;width:700px;border-collapse:collapse;">';
+    h += '<tr><td style="background:#273B56;color:#fff;padding:14px 20px;">';
+    h += '<div style="font-size:17px;font-weight:700;">KPI Trend Report</div>';
+    h += '<div style="font-size:11px;opacity:.75;margin-top:3px;">' + asOfDisplay + '</div>';
+    h += '</td></tr>';
+    selectedKeys.forEach(function(k) { h += _buildKpiChartSection(k, cidMap[k] || null); });
+    h += '<tr><td style="padding:6px 10px;background:#F9FAFB;border:1px solid #D1D5DB;border-top:none;font-size:10px;color:#94A3B8;">Generated by Olympus Property</td></tr>';
+    h += '</table>';
+    var subject = (selectedKeys.length === 1 ? (_kpiTrendCfg[selectedKeys[0]].label + ' \u2014 12-Month Trend') : 'KPI Trend Report') + ' \u2014 ' + asOfDisplay;
+    function getCookie(name) { var c = document.cookie.match('(^|;)\\s*' + name + '\\s*=\\s*([^;]+)'); return c ? c.pop() : ''; }
+    fetch('/api/kpi-trend-draft/', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+      body: JSON.stringify({subject: subject, body_html: h, charts: charts})
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(resp) {
+      btn.disabled = false;
+      btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> Create Draft in Outlook';
+      if (resp.web_link) { _closeKpiEmailPanel(); window.open(resp.web_link, '_blank'); }
+      else { var st = document.getElementById('kpiEmailStatus'); st.textContent = resp.error || 'Failed to create draft.'; st.style.display = 'block'; }
+    })
+    .catch(function() {
+      btn.disabled = false;
+      btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> Create Draft in Outlook';
+      var st = document.getElementById('kpiEmailStatus'); st.textContent = 'Network error. Please try again.'; st.style.display = 'block';
+    });
+  }
+  renderNext();
 }
 
 function openOvPropertySnapshot(kpiKey) {
@@ -4858,6 +4958,7 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
 }
 
 document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('kpiEmailPanel').style.display === 'flex') _closeKpiEmailPanel();
   if (e.key === 'Escape' && document.getElementById('kpiTrendModal').style.display === 'flex') closeKpiTrend();
   if (e.key === 'Escape' && document.getElementById('toFilterModal').style.display === 'flex') closeToFilters();
   if (e.key === 'Escape' && document.getElementById('ov-property-snapshot-modal').style.display === 'flex') closeOvSnapshot();
@@ -4867,18 +4968,140 @@ document.addEventListener('keydown', function(e) {
 {% if is_developer %}
 <!-- ══ Service Card Modal (developer only) ══ -->
 <div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
-  <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
-      <div>
-        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
-        <h3 id="scTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+  <div style="background:#fff;border-radius:14px;width:700px;max-width:96vw;max-height:88vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="background:#273B56;border-radius:14px 14px 0 0;padding:16px 24px 14px;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <div>
+          <div style="font-size:10px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.1em;margin-bottom:3px;">Service Card &nbsp;·&nbsp; <span id="scPeriod" style="color:rgba(255,255,255,.75);"></span></div>
+          <h3 id="scTitle" style="margin:0;font-size:18px;color:#fff;font-weight:700;"></h3>
+          <div id="scAsOf" style="font-size:11px;color:rgba(255,255,255,.6);margin-top:3px;"></div>
+        </div>
+        <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:rgba(255,255,255,.12);border:none;font-size:20px;cursor:pointer;color:#fff;line-height:1;border-radius:8px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px;">&times;</button>
       </div>
-      <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
     </div>
-    <div id="scBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+    <div id="scSnapshot" style="display:none;padding:16px 24px 0;"></div>
+    <div id="scBody" style="padding:16px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
   </div>
 </div>
 <script>
+// ── Service Card live data (current values + YoY, sourced from template vars) ──
+var _SC_PERIOD = '{{ kpi_period_display }}';   // e.g. "Apr 2026"
+var _SC_ASOFD  = '{{ snapshot_date_display }}'; // e.g. "04-03-2026"
+var _SC_LIVE = {
+  total_units: {
+    val: function() { return (document.getElementById('kpiTotalUnits')||{}).textContent || _allKpis.total_units; },
+    color: '#1E3A5F',
+    sub: '{% if property_list %}{{ property_list|length }}{% else %}{{ total_properties }}{% endif %} communities',
+  },
+  communities: {
+    val: function() { return (document.getElementById('kpiCommunities')||{}).textContent || _allKpis.total_properties; },
+    color: '#1E3A5F',
+    sub: '{{ total_units|intcomma }} total units across portfolio',
+  },
+  avg_occupancy: {
+    val: function() { return (document.getElementById('kpiOccupancy')||{}).textContent || _allKpis.avg_occupancy; },
+    color: '{% if avg_occupancy >= 95 %}#22915A{% elif avg_occupancy >= 90 %}#D47820{% else %}#D44040{% endif %}',
+    sub: function() {
+      var rows = (_snapshotData && _snapshotData.occupancy && _snapshotData.occupancy.rows) || [];
+      if (!rows.length) return 'Portfolio average across active properties';
+      var totalOcc = rows.reduce(function(s,r){ return s+(r.occupied||0); }, 0);
+      var totalUnits = rows.reduce(function(s,r){ return s+(r.total||0); }, 0);
+      var totalVac = rows.reduce(function(s,r){ return s+(r.vacant||0); }, 0);
+      return totalOcc.toLocaleString() + ' occupied · ' + totalVac.toLocaleString() + ' vacant of ' + totalUnits.toLocaleString() + ' units · ' + rows.length + ' communities';
+    },
+  },
+  monthly_revenue: {
+    val: function() { return (document.getElementById('kpiRevenue')||{}).textContent || _allKpis.total_revenue_m; },
+    color: '#22915A',
+    sub: '{{ kpi_period_display }} — last complete month',
+  },
+  renewal_conversion: {
+    val: function() { return (document.getElementById('hcRenewal')||{}).textContent || _allKpis.avg_renewal_conversion; },
+    color: '{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}',
+    sub: '{% if rc_expirations %}{{ rc_renewed|intcomma }} of {{ rc_expirations|intcomma }} leases renewed — {{ kpi_period_display }}{% endif %}',
+    yoy: { pct: '{{ health_yoy.renewal_conversion.pct|default:"" }}', up: {% if health_yoy.renewal_conversion.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.renewal_conversion.curr|default:"" }}', prior: '{{ health_yoy.renewal_conversion.prior|default:"" }}', lowerBad: false },
+  },
+  trade_out: {
+    val: function() { return _allKpis.avg_trade_out; },
+    color: function() { return _allKpis.trade_out_color; },
+    sub: function() { return _allKpis.trade_out_sub || ''; },
+  },
+  exposure: {
+    val: function() { return (document.getElementById('hcExposure')||{}).textContent || _allKpis.avg_exposure; },
+    color: '{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}',
+    sub: '{% if exposure_unit_count %}{{ exposure_unit_count|intcomma }} exposed units (vacant or NTV within 8 weeks){% endif %}',
+    yoy: { pct: '{{ health_yoy.exposure.pct|default:"" }}', up: {% if health_yoy.exposure.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.exposure.curr|default:"" }}', prior: '{{ health_yoy.exposure.prior|default:"" }}', lowerBad: true },
+  },
+  delinquency: {
+    val: function() { return (document.getElementById('hcDelinquency')||{}).textContent || _allKpis.avg_delinquency; },
+    color: '{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %}',
+    sub: '{% if delinquency_total_dollars %}{{ delinquency_total_dollars }} total rent past due — {{ kpi_period_display }}{% endif %}',
+    yoy: { pct: '{{ health_yoy.delinquency.pct|default:"" }}', up: {% if health_yoy.delinquency.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.delinquency.curr|default:"" }}', prior: '{{ health_yoy.delinquency.prior|default:"" }}', lowerBad: true },
+  },
+  service_requests: {
+    val: function() { return (document.getElementById('hcService')||{}).textContent || _allKpis.total_service; },
+    color: '#2E86C1',
+    sub: '{% if service_avg_days is not None %}avg {{ service_avg_days }} days open per request — {{ kpi_period_display }}{% endif %}',
+    yoy: { pct: '{{ health_yoy.service_requests.pct|default:"" }}', up: {% if health_yoy.service_requests.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.service_requests.curr|default:"" }}', prior: '{{ health_yoy.service_requests.prior|default:"" }}', lowerBad: true },
+  },
+  avg_turn_time: {
+    val: function() {
+      var el = document.getElementById('hcTurnTime');
+      if (el) { var t = el.childNodes[0]; return t ? t.textContent.trim() + ' days' : '{{ avg_turn }} days'; }
+      return '{{ avg_turn }} days';
+    },
+    color: '{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %}',
+    sub: '{% if turn_is_mtd %}{{ turn_unit_count_mtd }} unit{{ turn_unit_count_mtd|pluralize }} turned MTD — live data{% elif turn_unit_count %}{{ turn_unit_count|intcomma }} units in progress — {{ kpi_period_display }}{% endif %}',
+    yoy: {% if health_yoy.avg_turn_time and not turn_is_mtd %}{ pct: '{{ health_yoy.avg_turn_time.pct|default:"" }}', up: {% if health_yoy.avg_turn_time.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.avg_turn_time.curr|default:"" }} days', prior: '{{ health_yoy.avg_turn_time.prior|default:"" }} days', lowerBad: true }{% else %}null{% endif %},
+  },
+};
+
+function _scGetLive(key) {
+  // Walk up parent keys if not found (e.g. heatmap_delinquency → delinquency)
+  var live = _SC_LIVE[key];
+  if (!live) {
+    var base = key.replace(/^(heatmap_|regional_|trend_)/, '');
+    live = _SC_LIVE[base];
+  }
+  return live || null;
+}
+
+function _scRenderSnapshot(key) {
+  var live = _scGetLive(key);
+  if (!live) return '';
+  var val = typeof live.val === 'function' ? live.val() : live.val;
+  var color = typeof live.color === 'function' ? live.color() : live.color;
+  var sub = typeof live.sub === 'function' ? live.sub() : live.sub;
+  var yoy = live.yoy || null;
+
+  var h = '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">';
+
+  // Current value box
+  h += '<div style="flex:1;min-width:160px;background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;">';
+  h += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B7280;margin-bottom:6px;">Current Value &nbsp;·&nbsp; ' + _SC_PERIOD + '</div>';
+  h += '<div style="font-size:28px;font-weight:800;color:' + (color||'#1E3A5F') + ';line-height:1.1;">' + (val || '—') + '</div>';
+  if (sub) h += '<div style="font-size:11px;color:#6B7280;margin-top:5px;">' + sub + '</div>';
+  h += '</div>';
+
+  // YoY box (only if we have YoY data)
+  if (yoy && yoy.pct) {
+    var yoyGood = yoy.lowerBad ? !yoy.up : yoy.up;
+    var yoyColor = yoyGood ? '#22915A' : '#D44040';
+    var yoyArrow = yoy.up ? '▲' : '▼';
+    var yoySign = yoy.up ? '+' : '\u2212';
+    h += '<div style="flex:1;min-width:160px;background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;">';
+    h += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B7280;margin-bottom:6px;">Year-over-Year Change</div>';
+    h += '<div style="font-size:22px;font-weight:800;color:' + yoyColor + ';line-height:1.1;">' + yoyArrow + ' ' + yoySign + yoy.pct + '%</div>';
+    if (yoy.curr && yoy.prior) {
+      h += '<div style="font-size:11px;color:#6B7280;margin-top:5px;">Current: <strong>' + yoy.curr + '</strong> &nbsp;·&nbsp; Prior yr: <strong>' + yoy.prior + '</strong></div>';
+    }
+    h += '</div>';
+  }
+
+  h += '</div>';
+  return h;
+}
+
 var OV_SERVICE_CARDS = {
   total_units: {
     title: 'Total Units',
@@ -5137,19 +5360,42 @@ var OV_SERVICE_CARDS = {
 function openServiceCard(key) {
   var sc = OV_SERVICE_CARDS[key];
   if (!sc) return;
+
+  // Header: title + period + as-of date
   document.getElementById('scTitle').textContent = sc.title;
+  document.getElementById('scPeriod').textContent = _SC_PERIOD || '';
+  var asOfStr = _SC_ASOFD || _pageAsOfDate || '';
+  document.getElementById('scAsOf').textContent = asOfStr ? 'Data as of ' + asOfStr : '';
+
+  // Snapshot banner (current value + YoY)
+  var snap = _scRenderSnapshot(key);
+  var snapEl = document.getElementById('scSnapshot');
+  if (snap) {
+    snapEl.innerHTML = snap;
+    snapEl.style.display = 'block';
+  } else {
+    snapEl.innerHTML = '';
+    snapEl.style.display = 'none';
+  }
+
+  // Detail table
   var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
   var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
-  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
   var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
-  if (sc.yoy) html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
   var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+  var tdL = 'style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:110px;border-bottom:1px solid #F1F5F9;white-space:nowrap;"';
+  var tdR = 'style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"';
+  var tdRlast = 'style="padding:8px 12px;"';
+
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += '<tr><td ' + tdL + '>Formula</td><td ' + tdR + ' style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+  html += '<tr><td ' + tdL + '>Tables</td><td ' + tdR + '>' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+  html += '<tr><td ' + tdL + '>Fields</td><td ' + tdR + '>' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+  html += '<tr><td ' + tdL + '>Filters</td><td ' + tdR + '><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+  if (sc.yoy) html += '<tr><td ' + tdL + '>YoY Logic</td><td ' + tdR + '>' + (typeof sc.yoy === 'function' ? sc.yoy() : sc.yoy) + '</td></tr>';
+  html += '<tr><td ' + tdL.replace('border-bottom:1px solid #F1F5F9;','') + '>Notes</td><td ' + tdRlast + '>' + notes + '</td></tr>';
   html += '</table>';
+
   document.getElementById('scBody').innerHTML = html;
   document.getElementById('serviceCardModal').style.display = 'flex';
 }

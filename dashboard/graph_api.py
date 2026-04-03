@@ -535,6 +535,37 @@ def send_mail(from_email: str, to_emails: list, subject: str, body_html: str,
         return False
 
 
+def create_draft(user_email: str, subject: str, body_html: str, inline_images: list = None) -> tuple:
+    """Create an email draft in the user's mailbox via Graph API.
+    Returns (draft_id, web_link) or (None, None) on failure.
+    inline_images: list of dicts with 'content_id', 'content_bytes' (base64 string without data URI prefix), 'name'.
+    The body_html should reference images as <img src="cid:{content_id}">.
+    When Outlook opens the draft, it auto-appends the user's default signature.
+    """
+    try:
+        message = {
+            'subject': subject,
+            'body': {'contentType': 'HTML', 'content': body_html},
+        }
+        if inline_images:
+            message['attachments'] = [
+                {
+                    '@odata.type': '#microsoft.graph.fileAttachment',
+                    'name': img.get('name', 'chart.png'),
+                    'contentType': 'image/png',
+                    'contentBytes': img['content_bytes'],
+                    'contentId': img['content_id'],
+                    'isInline': True,
+                }
+                for img in inline_images
+            ]
+        result = _graph_post(f'/users/{urllib.parse.quote(user_email)}/messages', message)
+        return result.get('id'), result.get('webLink')
+    except Exception as e:
+        print(f'[Graph] create_draft error: {e}')
+        return None, None
+
+
 def olly_mail_context(user_email: str, query: str = None) -> str:
     """Get recent mail or search results formatted for Olly's system prompt."""
     try:

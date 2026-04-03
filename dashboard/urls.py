@@ -41,6 +41,7 @@ urlpatterns = [
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
     path('api/delinquency-detail/', views.delinquency_detail_api, name='delinquency_detail_api'),
     path('api/kpi-trends/', views.kpi_trends_api, name='kpi_trends_api'),
+    path('api/kpi-trend-draft/', views.kpi_trend_draft_api, name='kpi_trend_draft_api'),
     path('api/service-request-detail/', views.service_request_detail_api, name='service_request_detail_api'),
     path('api/turn-time-detail/', views.turn_time_detail_api, name='turn_time_detail_api'),
     path('api/trade-out-card-data/', views.trade_out_card_data, name='trade_out_card_data'),

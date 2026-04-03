@@ -136,7 +136,7 @@ def _get_insights_subheader(request=None):
 			'insights_communities': agg.get('props') or 0,
 			'insights_units': agg.get('units') or 0,
 			'insights_as_of': display_date.strftime('%b %Y') if display_date else '',
-			'insights_as_of_full': display_date.strftime('%m/%d/%Y') if display_date else '',
+			'insights_as_of_full': display_date.strftime('%m-%d-%Y') if display_date else '',
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
 			'insights_community_list': community_list,
@@ -17404,7 +17404,12 @@ def property_snapshots_api(request, _as_of_date=None):
 		if _as_of_str:
 			try:
 				from datetime import datetime as _dt_parse
-				_as_of_date = _dt_parse.strptime(_as_of_str, '%m/%d/%Y').date()
+				for _fmt in ('%m-%d-%Y', '%m/%d/%Y'):
+					try:
+						_as_of_date = _dt_parse.strptime(_as_of_str, _fmt).date()
+						break
+					except ValueError:
+						continue
 			except (ValueError, TypeError):
 				pass
 
@@ -20316,7 +20321,58 @@ def kpi_trends_api(request):
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
 		series['revenue'].append(round(float(r['total_revenue'] or 0) / 1_000_000, 1))
 
-	return JsonResponse({'labels': labels, 'series': series})
+	# Determine actual "as of" date for display:
+	# For the current month, use the latest available snapshot date (data may only be through today).
+	# For historical months, use the month-end date (ref).
+	from datetime import date as _date_cls
+	_today = _date_cls.today()
+	if ref.year == _today.year and ref.month == _today.month:
+		latest_snap_date = snap_qs.aggregate(m=Max('snapshotdate'))['m']
+		actual_as_of = latest_snap_date or _today
+	else:
+		actual_as_of = ref
+	return JsonResponse({'labels': labels, 'series': series, 'as_of': actual_as_of.strftime('%m-%d-%Y')})
+
+
+@login_required
+def kpi_trend_draft_api(request):
+	"""Create an Outlook draft with KPI trend chart(s) embedded. Returns webLink."""
+	import json as _json
+	from django.http import JsonResponse
+	from .graph_api import create_draft
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		payload = _json.loads(request.body)
+	except Exception:
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	subject = payload.get('subject', 'KPI Trend Report')
+	body_html = payload.get('body_html', '')
+	charts = payload.get('charts', [])  # [{content_id, content_bytes (base64), name}]
+
+	user_email = request.user.email
+	if not user_email:
+		return JsonResponse({'error': 'No email on your account'}, status=403)
+
+	inline_images = []
+	for c in charts:
+		cid = c.get('content_id')
+		cb = c.get('content_bytes')  # already base64 (strip data URI prefix if present)
+		if cb and cb.startswith('data:'):
+			cb = cb.split(',', 1)[1]
+		name = c.get('name', 'chart.png')
+		if cid and cb:
+			inline_images.append({'content_id': cid, 'content_bytes': cb, 'name': name})
+
+	draft_id, web_link = create_draft(user_email, subject, body_html, inline_images or None)
+
+	if not web_link:
+		return JsonResponse({'error': 'Failed to create draft'}, status=500)
+
+	return JsonResponse({'draft_id': draft_id, 'web_link': web_link})
 
 
 @login_required
@@ -25675,7 +25731,7 @@ def overview_page(request):
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
 		'period_display':       _current_month_end.strftime('%b-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else ''),
-		'snapshot_date_display': _today.strftime('%m/%d/%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else ''),
+		'snapshot_date_display': _today.strftime('%m-%d-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%m-%d-%Y') if (latest_kpi_date or latest_snap_date) else ''),
 		'snapshot_month_iso': _current_month_end.strftime('%Y-%m') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else ''),
 		'kpi_period_display': _current_month_end.strftime('%b %Y') if _is_current_month_selected else (latest_kpi_date.strftime('%b %Y') if latest_kpi_date else ''),
 		'is_current_month': _is_current_month_selected,
