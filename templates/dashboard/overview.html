@@ -5242,7 +5242,16 @@ var OV_SERVICE_CARDS = {
     fields: ['"Trade_Out_$"', '"Trade_Out_%"', '"Current_lease_Eff_Rent"', '"Previous_Lease_Eff_Rent"', '"Current_Lease_Rate_Type" (New/Renewal)'],
     filters: ['"Trade_Out_$" IS NOT NULL', 'is_deleted excluded from MV', 'Current_lease_Lease_Start filtered to the as-of month (e.g. Feb 1-28, 2026)', 'Optional: exclude Employee (EMP), Affordable (Aff unit types), specific prev/curr terms'],
     yoy: 'Same month prior year (e.g. Feb 1-28, 2026 vs Feb 1-28, 2025) using same filters, same table, same formula',
-    notes: 'Average dollar difference between new lease rent and prior lease rent on unit turns. Positive = rent increase on turnover. Breakdown shows New vs Renewal lease averages separately. Use filter icon to exclude Employee leases, Affordable units, or specific lease terms.'
+    notes: function() {
+      var h = 'Average dollar difference between new lease rent and prior lease rent on unit turns. Positive = rent increase on turnover.<br><br>';
+      h += '<strong>Why the blended average can be near $0:</strong> The card shows a single blended average across ALL lease types (New + Renewal). ';
+      h += 'New leases often have a negative trade out (rent decreases on turnover), while renewals typically have a positive trade out (rent increases on existing residents). ';
+      h += 'When these offset each other, the blended average can be near $0 even though individual lease types show significant movement.<br><br>';
+      h += '<strong>Breakdown:</strong> The New and Renewal averages shown below the main value tell the full story. ';
+      h += 'For example, New: -$85 and Renewal: +$44 can blend to ~$0 overall.<br><br>';
+      h += '<strong>Tip:</strong> Use the filter icon to view New or Renewal leases separately, or exclude Employee/Affordable units for a cleaner comparison.';
+      return h;
+    }
   },
   exposure: {
     title: 'Exposure (8 Weeks)',
