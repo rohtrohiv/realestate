@@ -17256,8 +17256,7 @@ def dashboard(request):
 								' AND "Current_lease_Lease_Start"::date < %s'
 								' AND SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN'
 								' (SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly'
-								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\''
-								'  AND total_rental_income IS NOT NULL)',
+								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')',
 								[_to_month_start, _to_month_end, _kpi_date],
 							)
 							_to_r = _to_cur.fetchone()
@@ -17891,7 +17890,6 @@ def property_snapshots_api(request, _as_of_date=None):
 						WHERE d.property_number IN (
 							SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
 							WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor'
-							  AND total_rental_income IS NOT NULL
 						)
 					)
 					SELECT property_name, property_number,
@@ -20978,7 +20976,7 @@ def trade_out_snapshot_data(request):
 	portfolio_clause = (
 		'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
 		'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\' AND total_rental_income IS NOT NULL)'
+		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
 	)
 	all_clauses = filter_clauses + date_clauses + [portfolio_clause]
 	where = ' WHERE ' + ' AND '.join(all_clauses)
@@ -21044,7 +21042,7 @@ def trade_out_snapshot_data(request):
 		with connection.cursor() as _rc:
 			_rc.execute(
 				"SELECT property_code, community_name FROM web_ai.olympus_lease_kpis_trend_monthly "
-				"WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor' AND total_rental_income IS NOT NULL",
+				"WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor'",
 				[_kpi_month_end]
 			)
 			for _pc, _cn in _rc.fetchall():
@@ -21121,7 +21119,7 @@ def trade_out_card_data(request):
 	portfolio_clause2 = (
 		'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
 		'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\' AND total_rental_income IS NOT NULL)'
+		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
 	)
 	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses + [portfolio_clause2])
 	date_params = [month_start, month_end, _kpi_me2]
@@ -21177,7 +21175,7 @@ def trade_out_card_data(request):
 		py_portfolio = (
 			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
 			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\' AND total_rental_income IS NOT NULL)'
+			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
 		)
 		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', py_portfolio])
 		cur.execute(
@@ -24937,7 +24935,7 @@ def overview_page(request):
 			# Restrict to properties in the KPI portfolio for this month
 			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
 			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\' AND total_rental_income IS NOT NULL)',
+			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')',
 		]
 		_to_params = [_to_month_start, _to_month_end, _to_ref]
 		if allowed_property_names is not None:
@@ -25009,7 +25007,7 @@ def overview_page(request):
 		_yoy_portfolio = (
 			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
 			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\' AND total_rental_income IS NOT NULL)'
+			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
 		)
 		_yoy_w_curr = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause, _yoy_portfolio])
 		_yoy_w_py = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause, _yoy_portfolio])
