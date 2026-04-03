@@ -2599,28 +2599,28 @@ function emailKpiTrend() {
   var canvas = document.getElementById('kpiTrendCanvas');
   var chartImg = canvas ? canvas.toDataURL('image/png') : null;
 
-  // Build HTML email body
-  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+  // Build HTML email body — fixed 700px wide table to prevent Outlook stretching
+  var h = '<table width="700" cellpadding="0" cellspacing="0" style="font-family:Calibri,Arial,sans-serif;width:700px;border-collapse:collapse;">';
 
-  // Blank notes area at top — user types here in Outlook before sending
-  h += '<div style="padding:16px 20px;min-height:80px;border:1px solid #E5E7EB;border-radius:8px 8px 0 0;background:#fff;font-size:13px;color:#94A3B8;font-style:italic;">';
+  // Blank notes area at top
+  h += '<tr><td style="padding:16px 20px;min-height:70px;border:1px solid #E5E7EB;border-radius:8px 8px 0 0;background:#fff;font-size:13px;color:#94A3B8;font-style:italic;" colspan="1">';
   h += 'Add your notes here...<br><br><br>';
-  h += '</div>';
+  h += '</td></tr>';
 
-  h += '<div style="background:#273B56;color:#fff;padding:16px 24px;">';
-  h += '<h2 style="margin:0;font-size:18px;font-weight:700;">' + title + '</h2>';
-  h += '<p style="margin:4px 0 0;font-size:12px;opacity:.75;">' + asOfDisplay + '</p>';
-  h += '</div>';
+  // Dark header
+  h += '<tr><td style="background:#273B56;color:#fff;padding:14px 20px;">';
+  h += '<div style="font-size:17px;font-weight:700;margin:0;">' + title + '</div>';
+  h += '<div style="font-size:11px;opacity:.75;margin-top:3px;">' + asOfDisplay + '</div>';
+  h += '</td></tr>';
 
   // Embedded chart image — with border
   if (chartImg) {
-    h += '<div style="padding:12px;background:#fff;border:1px solid #D1D5DB;border-top:none;">';
-    h += '<img src="' + chartImg + '" style="width:100%;height:auto;display:block;border:1px solid #E5E7EB;border-radius:4px;" />';
-    h += '</div>';
+    h += '<tr><td style="padding:10px;background:#fff;border:1px solid #D1D5DB;border-top:none;">';
+    h += '<img src="' + chartImg + '" width="678" style="display:block;border:1px solid #E5E7EB;border-radius:4px;" />';
+    h += '</td></tr>';
   }
 
-  // Summary stats bar — table layout for Outlook compatibility
-  h += '<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #D1D5DB;border-top:none;border-collapse:collapse;">';
+  // Summary stats bar — 5 fixed-width cells
   h += '<tr>';
   var stats = [
     {label:'Low',         value: pre + min.toFixed(dec) + cfg.unit},
@@ -2629,21 +2629,26 @@ function emailKpiTrend() {
     {label:'12mo Change', value: changeSign + pre + change.toFixed(dec) + cfg.unit, color: changeColor},
     {label:'Current',     value: pre + last.toFixed(dec) + cfg.unit, color: cfg.color},
   ];
+  // Stats need their own inner table spanning the full cell
+  h += '<td style="border:1px solid #D1D5DB;border-top:none;padding:0;">';
+  h += '<table width="700" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:700px;">';
+  h += '<tr>';
   stats.forEach(function(s, i) {
     var border = i > 0 ? 'border-left:1px solid #E5E7EB;' : '';
-    h += '<td style="padding:10px 12px;background:#F8FAFC;width:20%;' + border + '">';
+    h += '<td width="140" style="padding:10px 12px;background:#F8FAFC;width:140px;' + border + '">';
     h += '<div style="font-size:9px;color:#64748B;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">' + s.label + '</div>';
     h += '<div style="font-size:14px;font-weight:700;color:' + (s.color || '#1E293B') + ';">' + s.value + '</div>';
     h += '</td>';
   });
-  h += '</tr></table>';
+  h += '</tr></table></td></tr>';
 
-  // Monthly data table — compact, same width as chart
-  h += '<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;border:1px solid #D1D5DB;border-top:none;">';
+  // Monthly data table — 3 fixed-width columns totalling 700px
+  h += '<tr><td style="padding:0;border:1px solid #D1D5DB;border-top:none;">';
+  h += '<table width="700" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;width:700px;">';
   h += '<thead><tr style="background:#F1F5F9;">';
-  h += '<th style="padding:6px 10px;text-align:left;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;width:40%;">Month</th>';
-  h += '<th style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;width:30%;">' + cfg.label + '</th>';
-  h += '<th style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;width:30%;">vs Prior Month</th>';
+  h += '<th width="280" style="padding:6px 10px;text-align:left;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">Month</th>';
+  h += '<th width="210" style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">' + cfg.label + '</th>';
+  h += '<th width="210" style="padding:6px 10px;text-align:right;border-bottom:1px solid #D1D5DB;font-weight:600;color:#475569;">vs Prior Month</th>';
   h += '</tr></thead><tbody>';
   for (var i = 0; i < labels.length; i++) {
     var val = data[i];
@@ -2654,14 +2659,14 @@ function emailKpiTrend() {
     var diffColor = diff !== null ? (diffIsGood ? '#22915A' : '#D44040') : '#94A3B8';
     var isCurrent = (i === labels.length - 1);
     h += '<tr style="background:' + bg + (isCurrent ? ';font-weight:700;' : '') + '">';
-    h += '<td style="padding:4px 10px;border-bottom:1px solid #F1F5F9;">' + labels[i] + (isCurrent ? ' <span style="font-size:9px;background:#273B56;color:#fff;border-radius:4px;padding:1px 5px;margin-left:4px;">CURRENT</span>' : '') + '</td>';
-    h += '<td style="padding:4px 10px;text-align:right;border-bottom:1px solid #F1F5F9;">' + pre + val.toFixed(dec) + cfg.unit + '</td>';
-    h += '<td style="padding:4px 10px;text-align:right;border-bottom:1px solid #F1F5F9;color:' + diffColor + ';">' + diffStr + '</td>';
+    h += '<td width="280" style="padding:4px 10px;border-bottom:1px solid #F1F5F9;">' + labels[i] + (isCurrent ? ' <span style="font-size:9px;background:#273B56;color:#fff;border-radius:4px;padding:1px 5px;margin-left:4px;">CURRENT</span>' : '') + '</td>';
+    h += '<td width="210" style="padding:4px 10px;text-align:right;border-bottom:1px solid #F1F5F9;">' + pre + val.toFixed(dec) + cfg.unit + '</td>';
+    h += '<td width="210" style="padding:4px 10px;text-align:right;border-bottom:1px solid #F1F5F9;color:' + diffColor + ';">' + diffStr + '</td>';
     h += '</tr>';
   }
-  h += '</tbody></table>';
-  h += '<div style="padding:6px 10px;background:#F9FAFB;border:1px solid #D1D5DB;border-top:none;border-radius:0 0 6px 6px;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</div>';
-  h += '</div>';
+  h += '</tbody></table></td></tr>';
+  h += '<tr><td style="padding:6px 10px;background:#F9FAFB;border:1px solid #D1D5DB;border-top:none;font-size:10px;color:#94A3B8;">Generated by Olympus Property Dashboard</td></tr>';
+  h += '</table>';
 
   // Build .eml
   var subject = title + ' — ' + asOfDisplay;
