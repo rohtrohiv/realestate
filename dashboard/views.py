@@ -17239,6 +17239,28 @@ def dashboard(request):
 	except Exception as _align_exc:
 		print(f'[Dashboard] KPI alignment override failed: {_align_exc}')
 
+	# ── Current month: override service requests with live drill-through count ──
+	# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
+	if _dashboard_is_current_month:
+		try:
+			kpi = context.get('kpi') or {}
+			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
+			_sr_today = _now.date() if hasattr(_now, 'date') else _now
+			with connection.cursor() as _sr_cur:
+				_sr_cur.execute(
+					"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through"
+					" WHERE (equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))"
+					" AND (status IS NULL OR status::text NOT ILIKE 'Canceled')"
+					" AND created_date >= %s AND created_date <= %s) sr",
+					[_sr_month_start, _sr_today],
+				)
+				_sr_live = _sr_cur.fetchone()
+				if _sr_live and _sr_live[0] is not None:
+					kpi['service_requests'] = int(_sr_live[0])
+			context['kpi'] = kpi
+		except Exception as _sr_exc:
+			print(f'[Dashboard] Live service request override failed: {_sr_exc}')
+
 	chart_props = dict(svc_ctx.get('chart_properties', {}) or {})
 
 	context['chart_properties_json'] = json.dumps(chart_props)
@@ -17482,12 +17504,28 @@ def property_snapshots_api(request, _as_of_date=None):
 					exp.append({'name': name, 'code': pcode, 'value': round(float(r['exposure']) * 100, 2)})
 				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
 					deli.append({'name': name, 'code': pcode, 'value': round(float(r['delinquency']) * 100, 2)})
-				if r['service_request'] is not None:
-					sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'])})
-				if r['average_turn_time'] is not None:
-					att.append({'name': name, 'code': pcode, 'value': int(r['average_turn_time'])})
+				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
+				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
+
+			# Add any active properties missing from the KPI data (e.g., newly acquired)
+			try:
+				_sr_names = {r['name'] for r in sr}
+				with connection.cursor() as _fill_cur:
+					_fill_cur.execute(
+						"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
+						" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
+						" AND community_name IS NOT NULL"
+					)
+					for _fn, _fc in _fill_cur.fetchall():
+						if _fn not in _sr_names:
+							sr.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							att.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							exp.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							deli.append({'name': _fn, 'code': int(_fc), 'value': 0})
+			except Exception:
+				pass
 
 			# ── Renewal conversion: use ScheduledLeaseEnd from fact_lease_report ──
 			try:
@@ -17721,19 +17759,32 @@ def property_snapshots_api(request, _as_of_date=None):
 					ORDER BY community_name
 				""", [_sr_ts_start, _sr_ts_end] + _sr_p)
 				_sr_rows = []
+				_sr_seen_names = set()
 				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
 					_pn = (_pn or '').strip()
-					if not _pn or not _opened:
+					if not _pn:
 						continue
-					# Only include properties active in the portfolio for the selected period
-					if _pn not in _name_to_code:
-						continue
+					_sr_seen_names.add(_pn)
+					_sr_code = _name_to_code.get(_pn, '')
 					_sr_rows.append({
-						'name': _pn, 'code': _name_to_code[_pn],
-						'value': int(_opened),
-						'opened': int(_opened), 'closed': int(_closed or 0),
+						'name': _pn, 'code': _sr_code,
+						'value': int(_opened or 0),
+						'opened': int(_opened or 0), 'closed': int(_closed or 0),
 						'avg_days': float(_avg) if _avg is not None else None,
 					})
+				# Backfill properties with 0 requests
+				try:
+					with connection.cursor() as _sr_fill:
+						_sr_fill.execute(
+							"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
+							" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
+							" AND community_name IS NOT NULL"
+						)
+						for _fn, _fc in _sr_fill.fetchall():
+							if _fn not in _sr_seen_names:
+								_sr_rows.append({'name': _fn, 'code': int(_fc), 'value': 0, 'opened': 0, 'closed': 0, 'avg_days': None})
+				except Exception:
+					pass
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
@@ -24439,8 +24490,16 @@ def overview_page(request):
 		_selected_as_of = _current_month_end
 	if _selected_as_of:
 		_is_current_month_selected = (_selected_as_of.year == _today.year and _selected_as_of.month == _today.month)
-		if not _is_current_month_selected:
+		if _is_current_month_selected:
+			# Use current month's KPI data (partial/live)
+			latest_kpi_date = _current_month_end
+		else:
 			latest_kpi_date = _selected_as_of
+	else:
+		# No as_of param (default page load) — default to current month (live data)
+		_is_current_month_selected = True
+		_selected_as_of = _current_month_end
+		latest_kpi_date = _current_month_end
 
 	# Use snapshot from the physical month close date (matching KPI period), not today
 	# For current month selection, use the latest available snapshot (today or most recent)
@@ -24724,6 +24783,29 @@ def overview_page(request):
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				service_avg_days = float(_row[0])
+		# For current month: override service request count with live drill-through data
+		# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
+		if _is_current_month_selected:
+			_sr_month_start = _today.replace(day=1)
+			_sr_count_clauses = [
+				"(equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))",
+				"(status IS NULL OR status::text NOT ILIKE 'Canceled')",
+				"created_date >= %s",
+				"created_date <= %s",
+			]
+			_sr_count_params = [_sr_month_start, _today]
+			if allowed_property_names is not None and allowed_property_names:
+				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_sr_count_params.extend(allowed_property_names)
+			elif allowed_property_numbers is not None and allowed_property_numbers:
+				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
+				_sr_count_params.extend(str(n) for n in allowed_property_numbers)
+			_sr_count_w = ' WHERE ' + ' AND '.join(_sr_count_clauses)
+			with connection.cursor() as _cur:
+				_cur.execute(f'SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through{_sr_count_w}) sr', _sr_count_params)
+				_sr_live = _cur.fetchone()
+				if _sr_live and _sr_live[0] is not None:
+					total_service = int(_sr_live[0])
 	except Exception:
 		pass
 	try:
