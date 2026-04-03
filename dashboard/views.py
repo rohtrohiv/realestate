@@ -17415,6 +17415,12 @@ def dashboard(request):
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
+	# Fetch user signature for email builders
+	try:
+		from .graph_api import get_user_signature as _db_get_sig
+		context['user_signature_html'] = _db_get_sig(request.user.email) or '' if request.user.email else ''
+	except Exception:
+		context['user_signature_html'] = ''
 	_db_cache.set(_db_cache_key, context, 1800)  # 30 min cache
 	return render(request, 'dashboard/dashboard.html', context)
 
@@ -25761,6 +25767,13 @@ def overview_page(request):
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
 	}
+	# Fetch user signature for email builders (eml files)
+	try:
+		from .graph_api import get_user_signature
+		_user_sig = get_user_signature(request.user.email) if request.user.email else None
+		context['user_signature_html'] = _user_sig or ''
+	except Exception:
+		context['user_signature_html'] = ''
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed).
 	# For current month: use today's date so rankings reflect current data, not last month's snapshot.
 	_snap_as_of = _today if _is_current_month_selected else latest_kpi_date
