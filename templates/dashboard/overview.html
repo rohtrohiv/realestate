@@ -2595,6 +2595,10 @@ function emailKpiTrend() {
     changeColor = change <= 0 ? '#22915A' : '#D44040';
   }
 
+  // Capture chart canvas as base64 image
+  var canvas = document.getElementById('kpiTrendCanvas');
+  var chartImg = canvas ? canvas.toDataURL('image/png') : null;
+
   // Build HTML email body
   var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
 
@@ -2603,28 +2607,36 @@ function emailKpiTrend() {
   h += 'Add your notes here...<br><br><br>';
   h += '</div>';
 
-  h += '<div style="background:#273B56;color:#fff;padding:16px 24px;border-top:none;">';
+  h += '<div style="background:#273B56;color:#fff;padding:16px 24px;">';
   h += '<h2 style="margin:0;font-size:18px;font-weight:700;">' + title + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.75;">' + asOfDisplay + '</p>';
   h += '</div>';
 
-  // Summary stats bar
-  h += '<div style="display:flex;gap:0;border:1px solid #E5E7EB;border-top:none;">';
+  // Embedded chart image
+  if (chartImg) {
+    h += '<div style="padding:16px 20px;background:#fff;border:1px solid #E5E7EB;border-top:none;">';
+    h += '<img src="' + chartImg + '" style="width:100%;max-width:860px;height:auto;display:block;" />';
+    h += '</div>';
+  }
+
+  // Summary stats bar — table layout for Outlook compatibility
+  h += '<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E5E7EB;border-top:none;border-collapse:collapse;">';
+  h += '<tr>';
   var stats = [
-    {label:'Low',    value: pre + min.toFixed(dec) + cfg.unit},
-    {label:'High',   value: pre + max.toFixed(dec) + cfg.unit},
-    {label:'Avg',    value: pre + avg.toFixed(dec) + cfg.unit},
+    {label:'Low',         value: pre + min.toFixed(dec) + cfg.unit},
+    {label:'High',        value: pre + max.toFixed(dec) + cfg.unit},
+    {label:'Avg',         value: pre + avg.toFixed(dec) + cfg.unit},
     {label:'12mo Change', value: changeSign + pre + change.toFixed(dec) + cfg.unit, color: changeColor},
-    {label:'Current', value: pre + last.toFixed(dec) + cfg.unit, color: cfg.color},
+    {label:'Current',     value: pre + last.toFixed(dec) + cfg.unit, color: cfg.color},
   ];
   stats.forEach(function(s, i) {
     var border = i > 0 ? 'border-left:1px solid #E5E7EB;' : '';
-    h += '<div style="flex:1;padding:12px 14px;background:#F8FAFC;' + border + '">';
+    h += '<td style="padding:12px 14px;background:#F8FAFC;width:20%;' + border + '">';
     h += '<div style="font-size:10px;color:#64748B;text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px;">' + s.label + '</div>';
     h += '<div style="font-size:16px;font-weight:700;color:' + (s.color || '#1E293B') + ';">' + s.value + '</div>';
-    h += '</div>';
+    h += '</td>';
   });
-  h += '</div>';
+  h += '</tr></table>';
 
   // Monthly data table
   h += '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #E5E7EB;border-top:none;">';
