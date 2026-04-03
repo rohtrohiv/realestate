@@ -2595,19 +2595,18 @@ function emailKpiTrend() {
     changeColor = change <= 0 ? '#22915A' : '#D44040';
   }
 
-  // Prompt user for notes
-  var notes = window.prompt('Add notes or comments to include at the top of the email (optional):') || '';
-
   // Build HTML email body
   var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
-  h += '<div style="background:#273B56;color:#fff;padding:16px 24px;border-radius:8px 8px 0 0;">';
+
+  // Blank notes area at top — user types here in Outlook before sending
+  h += '<div style="padding:16px 20px;min-height:80px;border:1px solid #E5E7EB;border-radius:8px 8px 0 0;background:#fff;font-size:13px;color:#94A3B8;font-style:italic;">';
+  h += 'Add your notes here...<br><br><br>';
+  h += '</div>';
+
+  h += '<div style="background:#273B56;color:#fff;padding:16px 24px;border-top:none;">';
   h += '<h2 style="margin:0;font-size:18px;font-weight:700;">' + title + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.75;">' + asOfDisplay + '</p>';
   h += '</div>';
-
-  if (notes) {
-    h += '<div style="padding:14px 20px;background:#FFFBEB;border:1px solid #FDE68A;border-top:none;font-size:13px;color:#1E293B;white-space:pre-wrap;">' + notes.replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</div>';
-  }
 
   // Summary stats bar
   h += '<div style="display:flex;gap:0;border:1px solid #E5E7EB;border-top:none;">';
