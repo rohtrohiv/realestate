@@ -4731,7 +4731,7 @@ document.addEventListener('click', function(e) {
 .snap-selectable.selected:hover { background: #EDE9FE; }
 .snap-selectable.selected td:first-child { color: #6D28D9; font-weight: 700; }
 </style>
-<div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
+<div id="property-snapshot-modal" onmousedown="if(event.target===this)this._closeIntent=true;else this._closeIntent=false;" onclick="if(event.target===this&&this._closeIntent)closePropertySnapshot();this._closeIntent=false;">
   <div class="snap-content">
     <div class="snap-header">
       <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
