@@ -2,7 +2,7 @@
 <style>
 /* Health card styles for dashboard KPI cards */
 .health-card { transition: background .25s, box-shadow .25s, transform .25s; cursor: default; position: relative; overflow: visible; }
-.health-card:hover { background: color-mix(in srgb, var(--card-accent, #273B56) 8%, #fff) !important; box-shadow: 0 6px 20px color-mix(in srgb, var(--card-accent, #273B56) 18%, transparent); transform: translateY(-2px); }
+.health-card:hover { background: color-mix(in srgb, var(--card-accent, #273B56) 8%, #fff) !important; box-shadow: 0 6px 20px color-mix(in srgb, var(--card-accent, #273B56) 18%, transparent); transform: translateY(-2px); z-index: 10; }
 .hc-action-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .hc-action-icon { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .kpi-tip-wrap { position: relative; cursor: help; }
@@ -143,9 +143,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span></div>
-    {% if kpi.turn_yoy %}<div class="db-yoy {% if kpi.turn_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.turn_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.turn_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.turn_unit_count %}{{ kpi.turn_unit_count }} units in progress{% else %}{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span>{% if kpi.turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}</div>
+    {% if kpi.turn_yoy and not kpi.turn_is_mtd %}<div class="db-yoy {% if kpi.turn_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.turn_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.turn_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.turn_is_mtd %}{{ kpi.turn_unit_count }} units turned MTD{% elif kpi.turn_unit_count %}{{ kpi.turn_unit_count }} units in progress{% else %}{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% endif %}</div>
     {% if kpi.turn_at_risk %}<div class="db-alert">{{ kpi.turn_at_risk }} properties above 14 days</div>{% endif %}
   </div>
 

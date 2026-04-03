@@ -85,6 +85,7 @@ MIDDLEWARE = [
     'dashboard.middleware.AccessControlMiddleware',
 ]
 
+
 # ======================
 # SESSION TIMEOUT
 # ======================
@@ -106,6 +107,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'dashboard.context_processors.sso_profile_context',
+                'dashboard.context_processors.nav_permissions',
             ],
         },
     },
@@ -236,6 +238,8 @@ AUTH_ADFS = {
 AZURE_GROUP_UUID_MAP = {
     '254c88e9-f5b9-4d2e-beb8-bd3287be42b1': 'spcorporate',
     '56824eaa-7dea-4d96-a7fa-c53dacdf7399': 'spdeveloper',
+    '8b637945-45fd-4cc4-a787-ae0a7ed6c99f': 'spbusinessmanagers',
+    '854a3437-cb4c-4c68-8989-78a176c747c5': 'spregionalmanager',
 }
 
 LOGGING = {
@@ -262,3 +266,11 @@ LOGGING = {
     },
 }
 
+# Local-only overrides (not tracked by git) — MUST be at the very end
+try:
+    from pathlib import Path as _P
+    _local = _P(__file__).with_name('local_settings.py')
+    if _local.exists():
+        exec(_local.read_text(), globals())
+except Exception as _local_err:
+    print(f'[LOCAL_SETTINGS] Failed to load: {_local_err}')

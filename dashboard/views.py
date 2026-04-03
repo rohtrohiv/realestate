@@ -85,18 +85,36 @@ def _get_insights_subheader(request=None):
 			.distinct().order_by('-enddateofmonth')[:24]
 		)
 
-		# Handle as_of URL param
+		# Handle period_month from dashboard filter panel (takes priority over as_of)
 		selected_as_of = None
+		_period_from_filter = ''
 		if request:
-			_as_of_param = request.GET.get('as_of', '')
-			if _as_of_param:
-				try:
-					from datetime import datetime as _dt
-					_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
-					if _parsed in available_dates:
-						selected_as_of = _parsed
-				except (ValueError, TypeError):
-					pass
+			_pm_label = request.GET.get('period_month', '').strip()
+			if _pm_label:
+				_pm_date = _month_label_to_date(_pm_label)
+				if _pm_date:
+					import calendar as _cal
+					_pm_end = date(_pm_date.year, _pm_date.month, _cal.monthrange(_pm_date.year, _pm_date.month)[1])
+					# Find matching available date for this month
+					for ad in available_dates:
+						ad_d = ad.date() if hasattr(ad, 'date') else ad
+						if ad_d.year == _pm_date.year and ad_d.month == _pm_date.month:
+							selected_as_of = ad_d
+							break
+					if not selected_as_of:
+						selected_as_of = _pm_end
+					_period_from_filter = _pm_label
+
+			if not selected_as_of:
+				_as_of_param = request.GET.get('as_of', '')
+				if _as_of_param:
+					try:
+						from datetime import datetime as _dt
+						_parsed = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
+						if _parsed in available_dates:
+							selected_as_of = _parsed
+					except (ValueError, TypeError):
+						pass
 
 		latest_kpi = selected_as_of or (available_dates[0] if available_dates else None)
 		latest_snap = snap_qs.aggregate(latest=Max('snapshotdate'))['latest']
@@ -122,12 +140,14 @@ def _get_insights_subheader(request=None):
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
 			'insights_community_list': community_list,
+			'insights_period_from_filter': _period_from_filter,
 		}
 	except Exception as e:
 		print(f'_get_insights_subheader error: {e}')
 		return {
 			'insights_communities': 0, 'insights_units': 0, 'insights_as_of': '', 'insights_as_of_full': '',
 			'insights_as_of_options': [], 'insights_selected_as_of': '', 'insights_community_list': [],
+			'insights_period_from_filter': '',
 		}
 
 
@@ -369,7 +389,7 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	group_set = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	context['has_full_access'] = bool(group_set & full_access_groups)
-	context['dashboard_only_access'] = 'spbusinessmanager' in group_set and not context['has_full_access']
+	context['dashboard_only_access'] = 'spbusinessmanagers' in group_set and not context['has_full_access']
 	context['user_group_slugs'] = list(group_set)
 	return context
 
@@ -6148,10 +6168,13 @@ def occupancy_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_occ_as_of = (context.get('metrics') or {}).get('available_as_of_month', '')
+	if _occ_as_of:
+		context['insights_as_of'] = _occ_as_of.replace('-', ' ')
 
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
-	
+
 	reset_base = reverse('occupancy_drillthrough')
 	if request.GET.get('return_url'):
 		context['drill_reset_url'] = f"{reset_base}?{urlencode({'return_url': request.GET.get('return_url')})}"
@@ -6810,6 +6833,12 @@ def move_out_reasons_drillthrough(request):
 
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_mo_sd = (context.get('filters') or {}).get('start_date', '')
+	if _mo_sd:
+		try:
+			context['insights_as_of'] = datetime.strptime(_mo_sd, '%Y-%m-%d').strftime('%b %Y')
+		except Exception:
+			pass
 	return render(request, 'dashboard/move_out_reasons_drillthrough.html', context)
 
 
@@ -8351,6 +8380,12 @@ def exposure_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_exp_as_of = (context.get('metrics') or {}).get('exposure_as_of', '')
+	if _exp_as_of:
+		try:
+			context['insights_as_of'] = datetime.strptime(_exp_as_of, '%m/%d/%Y').strftime('%b %Y')
+		except Exception:
+			pass
 
 	dashboard_return_url = request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page')
 	context['dashboard_return_url'] = dashboard_return_url
@@ -8460,7 +8495,7 @@ def exposure_drillthrough_export(request):
 # DELINQUENCY DRILL-THROUGH VIEWS
 # ============================================================================
 
-DELINQUENCY_DRILL_VIEW = 'web_ai.delinquency_drill_through_v2_v2'
+DELINQUENCY_DRILL_VIEW = 'web_ai.delinquency_drill_through'
 DELINQUENCY_DRILL_PAGE_SIZE = 200
 
 DELINQUENCY_FILTER_FIELDS = [
@@ -8473,7 +8508,7 @@ DELINQUENCY_FILTER_FIELDS = [
 ]
 
 DELINQUENCY_TABLE_FIELDS = [
-	{'key': 'property_name', 'label': 'Property Name', 'keywords': ['property', 'name']},
+	{'key': 'property_name', 'label': 'Property Name', 'exact': 'community_name'},
 	{'key': 'unit_number_name', 'label': 'Unit Number/Name', 'exact': 'Unit_Number/Name'},
 	{'key': 'code_description', 'label': 'Code Description', 'keywords': ['code', 'description']},
 	{'key': 'delinquency_status', 'label': 'Delinquency Status', 'keywords': ['delinquency', 'status']},
@@ -8536,7 +8571,7 @@ def _get_delinquency_drill_columns():
 					"""
 					SELECT attname
 					FROM pg_attribute
-					WHERE attrelid = 'web_ai.delinquency_drill_through_v2'::regclass
+					WHERE attrelid = 'web_ai.delinquency_drill_through'::regclass
 					  AND attnum > 0
 					  AND NOT attisdropped
 					ORDER BY attnum
@@ -10355,7 +10390,7 @@ def _build_delinquency_drill_context(request):
 		'snapshot_dates_json': _snapshot_dates_json,
 		'selected_snapshot_date': active_filters.get('snapshot_date', ''),
 		'property_summary_json': _property_summary_json,
-		'property_list_sc_source': 'web_ai.delinquency_drill_through_v2  ×  web_ai.vw_property_source_of_truth',
+		'property_list_sc_source': 'web_ai.delinquency_drill_through  ×  web_ai.vw_property_source_of_truth',
 		'property_list_sc_logic': (
 			'DISTINCT community_name from the delinquency view with active filters applied, '
 			'then LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on '
@@ -10401,6 +10436,16 @@ def delinquency_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_del_pd = context.get('period_display', '')
+	if _del_pd:
+		context['insights_as_of'] = _del_pd.replace('-', ' ')
+	else:
+		_del_as_of = (context.get('metrics') or {}).get('delinquency_as_of', '')
+		if _del_as_of:
+			try:
+				context['insights_as_of'] = datetime.strptime(_del_as_of, '%m/%d/%Y').strftime('%b %Y')
+			except Exception:
+				pass
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -11819,6 +11864,9 @@ def service_request_drillthrough(request):
 	context.setdefault('error', '')
 	context.setdefault('export_url', '')
 	context.update(_get_insights_subheader(request))
+	_sr_pd = context.get('period_display', '')
+	if _sr_pd:
+		context['insights_as_of'] = _sr_pd
 
 	_is_dev = 'spdeveloper' in _get_user_group_slugs(request)
 	context['is_developer'] = _is_dev
@@ -13322,6 +13370,10 @@ def avg_turn_time_drillthrough_view(request):
 	context['drillthrough_page_title'] = 'Average Turn Time Drill-Through'
 	context['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 	context.update(_get_insights_subheader(request))
+	_att_sd = (context.get('filters') or {}).get('start_date_display', '')
+	_att_ed = (context.get('filters') or {}).get('end_date_display', '')
+	if _att_sd or _att_ed:
+		context['insights_as_of'] = f"{_att_sd} \u2013 {_att_ed}".strip(' \u2013')
 	return render(request, 'dashboard/avg_turn_time_drillthrough.html', context)
 
 
@@ -15025,6 +15077,10 @@ def trade_out_drillthrough_view(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_to_sd = (context.get('filters') or {}).get('start_date_display', '')
+	_to_ed = (context.get('filters') or {}).get('end_date_display', '')
+	if _to_sd or _to_ed:
+		context['insights_as_of'] = f"{_to_sd} \u2013 {_to_ed}".strip(' \u2013')
 	return render(request, 'dashboard/trade_out_drillthrough.html', context)
 
 
@@ -15302,6 +15358,19 @@ def dashboard(request):
 	logger.debug("SSO raw claims for user %s: %s", getattr(user, 'username', None), sso_claims)
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Cache check ──
+	from django.core.cache import cache as _db_cache
+	_db_as_of = request.GET.get('as_of', '')
+	_db_rls_key = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_db_period = request.GET.get('period_month', request.GET.get('period_year', ''))
+	_db_cache_key = f'dashboard_page_{_db_rls_key}_{_db_as_of}_{_db_period}'
+	if request.GET.get('rebuild') == '1':
+		_db_cache.delete(_db_cache_key)
+	_db_cached_ctx = _db_cache.get(_db_cache_key)
+	if _db_cached_ctx:
+		_db_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+		return render(request, 'dashboard/dashboard.html', _db_cached_ctx)
 
 	# Dashboard period logic:
 	# - Current month (default): show LIVE daily data (as of today)
@@ -16097,8 +16166,35 @@ def dashboard(request):
 			except Exception as _del_yoy_exc:
 				print(f'[DELINQ_YOY] failed: {_del_yoy_exc}')
 
-		# Calculate avg_turn_time from OlympusLeaseKpisTrendMonthly aggregated data
-		if turn_den:
+		# Calculate avg_turn_time — use live MTD from fact_turnover_history for current month,
+		# otherwise use OlympusLeaseKpisTrendMonthly aggregated data for historical months
+		if _dashboard_is_current_month:
+			try:
+				from django.db import connection as _turn_conn
+				with _turn_conn.cursor() as _turn_cur:
+					_turn_cur.execute("""
+						SELECT AVG(turnover_days), COUNT(*)
+						FROM analytics.fact_turnover_history
+						WHERE is_current_turn = 1
+						AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
+						AND site_id_property_unit_number NOT LIKE ANY(
+							SELECT '%%' || property_code::text || '%%'
+							FROM web_ai.vw_property_source_of_truth
+							WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
+							AND property_code IS NOT NULL
+						)
+					""")
+					_turn_row = _turn_cur.fetchone()
+					if _turn_row and _turn_row[0] is not None:
+						kpi_overrides['avg_turn_time'] = round(float(_turn_row[0]), 1)
+						kpi_overrides['turn_unit_count'] = int(_turn_row[1])
+						kpi_overrides['turn_is_mtd'] = True
+			except Exception as _turn_exc:
+				print(f'[TURN_MTD] Live turn time failed: {_turn_exc}')
+				# Fall back to KPI monthly
+				if turn_den:
+					kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+		elif turn_den:
 			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
 		
 		# ── Renewal conversion from fact_lease_expiration_renewal ──
@@ -16307,8 +16403,8 @@ def dashboard(request):
 			# 1. Delinquency total dollars (latest fiscal period only)
 			with _enr_conn.cursor() as _c:
 				_c.execute(
-					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through_v2'
-					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through_v2 ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
+					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through'
+					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
 					_enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
@@ -16342,7 +16438,8 @@ def dashboard(request):
 				else:
 					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through', [])
 				_ttr = _c.fetchone() or (0,)
-			kpi_overrides['turn_unit_count'] = int(_ttr[0] or 0)
+			if not kpi_overrides.get('turn_is_mtd'):
+				kpi_overrides['turn_unit_count'] = int(_ttr[0] or 0)
 		except Exception as _enr_exc:
 			print(f'[KPI_ENRICH] enrichment queries failed: {_enr_exc}')
 			import traceback; traceback.print_exc()
@@ -16876,6 +16973,31 @@ def dashboard(request):
 	except Exception:
 		pass
 
+	# ── Merge finance KPI display values into kpi dict for _dashboard_kpi_cards.html ──
+	try:
+		kpi = context.get('kpi') or {}
+		if finance_kpi_display:
+			_fkpi_map = {
+				'executed_rent_yoy': 'executed_rent_yoy',
+				'in_place_rent_sqft': 'in_place_rent_per_sqft',
+				'yoy_revenue': 'yoy_change_operating_revenue',
+				'yoy_expense': 'yoy_change_expense',
+				'noi_pct': 'noi_percent_revenue',
+				'avg_rent': 'executed_rent_curr',
+				'rent_yoy_dollar': 'executed_rent_delta',
+				'current_revenue': 'fin_revenue',
+				'current_expense': 'fin_expense',
+				'current_revenue_display': 'fin_revenue',
+				'current_noi': 'fin_noi',
+			}
+			for tpl_key, fkpi_key in _fkpi_map.items():
+				val = finance_kpi_display.get(fkpi_key)
+				if val and val != '--':
+					kpi[tpl_key] = val
+		context['kpi'] = kpi
+	except Exception:
+		pass
+
 	# ── Align KPI values with Portfolio Overview methodology ──────────────
 	# Only for HISTORICAL months — current month uses live daily data from services.py
 	try:
@@ -17117,6 +17239,28 @@ def dashboard(request):
 	except Exception as _align_exc:
 		print(f'[Dashboard] KPI alignment override failed: {_align_exc}')
 
+	# ── Current month: override service requests with live drill-through count ──
+	# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
+	if _dashboard_is_current_month:
+		try:
+			kpi = context.get('kpi') or {}
+			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
+			_sr_today = _now.date() if hasattr(_now, 'date') else _now
+			with connection.cursor() as _sr_cur:
+				_sr_cur.execute(
+					"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through"
+					" WHERE (equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))"
+					" AND (status IS NULL OR status::text NOT ILIKE 'Canceled')"
+					" AND created_date >= %s AND created_date <= %s) sr",
+					[_sr_month_start, _sr_today],
+				)
+				_sr_live = _sr_cur.fetchone()
+				if _sr_live and _sr_live[0] is not None:
+					kpi['service_requests'] = int(_sr_live[0])
+			context['kpi'] = kpi
+		except Exception as _sr_exc:
+			print(f'[Dashboard] Live service request override failed: {_sr_exc}')
+
 	chart_props = dict(svc_ctx.get('chart_properties', {}) or {})
 
 	context['chart_properties_json'] = json.dumps(chart_props)
@@ -17229,9 +17373,17 @@ def dashboard(request):
 		table_html = render_to_string('dashboard/partials/_property_table.html', context=context, request=request)
 		return JsonResponse({'kpi_html': kpi_html, 'table_html': table_html, 'selected_period': svc_ctx.get('selected_period')})
 
+	# Ensure request.GET carries the resolved period_month so _get_insights_subheader
+	# can display it as static text instead of an independent dropdown.
+	if isinstance(params, dict) and params.get('period_month') and not request.GET.get('period_month'):
+		_mutable = request.GET.copy()
+		_mutable['period_month'] = params['period_month']
+		request.GET = _mutable
+
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
+	_db_cache.set(_db_cache_key, context, 1800)  # 30 min cache
 	return render(request, 'dashboard/dashboard.html', context)
 
 
@@ -17262,6 +17414,10 @@ def property_snapshots_api(request, _as_of_date=None):
 	inv_list = [v for v in request.GET.getlist('investor') if v]
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
+
+	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
+	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
+	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
 
 	# ── State filter: restrict to properties in selected state ──
 	_state_filter = request.GET.get('state', '').strip().upper()
@@ -17307,11 +17463,26 @@ def property_snapshots_api(request, _as_of_date=None):
 		if latest is None:
 			latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		# Use last complete month (with revenue data) to match card values.
-		# If _as_of_date is provided, cap to that date so rankings match the overview "As of" date.
-		_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
-		if _as_of_date:
-			_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
-		latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+		# If period_month is selected, pin to that month; else cap to as_of_date.
+		# For current month: use the latest KPI row even if revenue is NULL,
+		# so rankings reflect current data (occupancy, turn time, etc.)
+		from datetime import date as _snap_date_cls
+		_is_current_snap = (_as_of_date == _snap_date_cls.today()) if _as_of_date else False
+		if _is_current_snap:
+			# Current month: use latest enddateofmonth regardless of revenue
+			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			latest = _kpi_latest_any
+		elif _period_month_date:
+			_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
+			latest = _kpi_base.filter(
+				enddateofmonth__year=_period_month_date.year,
+				enddateofmonth__month=_period_month_date.month,
+			).aggregate(latest=Max('enddateofmonth'))['latest']
+		else:
+			_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
+			if _as_of_date:
+				_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
+			latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		if latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
@@ -17333,12 +17504,28 @@ def property_snapshots_api(request, _as_of_date=None):
 					exp.append({'name': name, 'code': pcode, 'value': round(float(r['exposure']) * 100, 2)})
 				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
 					deli.append({'name': name, 'code': pcode, 'value': round(float(r['delinquency']) * 100, 2)})
-				if r['service_request'] is not None:
-					sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'])})
-				if r['average_turn_time'] is not None:
-					att.append({'name': name, 'code': pcode, 'value': int(r['average_turn_time'])})
+				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
+				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
+
+			# Add any active properties missing from the KPI data (e.g., newly acquired)
+			try:
+				_sr_names = {r['name'] for r in sr}
+				with connection.cursor() as _fill_cur:
+					_fill_cur.execute(
+						"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
+						" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
+						" AND community_name IS NOT NULL"
+					)
+					for _fn, _fc in _fill_cur.fetchall():
+						if _fn not in _sr_names:
+							sr.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							att.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							exp.append({'name': _fn, 'code': int(_fc), 'value': 0})
+							deli.append({'name': _fn, 'code': int(_fc), 'value': 0})
+			except Exception:
+				pass
 
 			# ── Renewal conversion: use ScheduledLeaseEnd from fact_lease_report ──
 			try:
@@ -17572,19 +17759,32 @@ def property_snapshots_api(request, _as_of_date=None):
 					ORDER BY community_name
 				""", [_sr_ts_start, _sr_ts_end] + _sr_p)
 				_sr_rows = []
+				_sr_seen_names = set()
 				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
 					_pn = (_pn or '').strip()
-					if not _pn or not _opened:
+					if not _pn:
 						continue
-					# Only include properties active in the portfolio for the selected period
-					if _pn not in _name_to_code:
-						continue
+					_sr_seen_names.add(_pn)
+					_sr_code = _name_to_code.get(_pn, '')
 					_sr_rows.append({
-						'name': _pn, 'code': _name_to_code[_pn],
-						'value': int(_opened),
-						'opened': int(_opened), 'closed': int(_closed or 0),
+						'name': _pn, 'code': _sr_code,
+						'value': int(_opened or 0),
+						'opened': int(_opened or 0), 'closed': int(_closed or 0),
 						'avg_days': float(_avg) if _avg is not None else None,
 					})
+				# Backfill properties with 0 requests
+				try:
+					with connection.cursor() as _sr_fill:
+						_sr_fill.execute(
+							"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
+							" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
+							" AND community_name IS NOT NULL"
+						)
+						for _fn, _fc in _sr_fill.fetchall():
+							if _fn not in _sr_seen_names:
+								_sr_rows.append({'name': _fn, 'code': int(_fc), 'value': 0, 'opened': 0, 'closed': 0, 'avg_days': None})
+				except Exception:
+					pass
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
@@ -17614,14 +17814,14 @@ def property_snapshots_api(request, _as_of_date=None):
 		# "Fiscal As Of month Year" is stored as MMYYYY text — use TO_DATE for chronological sort.
 		if _as_of_date:
 			_del_period_sql = (
-				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through"
 				" WHERE TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') <= %s"
 				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
 			)
 			_del_params_final = _del_params + [_as_of_date]
 		else:
 			_del_period_sql = (
-				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through_v2"
+				"(SELECT \"Fiscal As Of month Year\" FROM web_ai.delinquency_drill_through"
 				" ORDER BY TO_DATE(\"Fiscal As Of month Year\", 'MMYYYY') DESC LIMIT 1)"
 			)
 			_del_params_final = _del_params
@@ -17631,7 +17831,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				f' COUNT(DISTINCT unit_number),'
 				f' SUM("0-30 Days"::numeric), SUM("30-60 Days"::numeric),'
 				f' SUM("60-90 Days"::numeric), SUM("90 plus days"::numeric)'
-				f' FROM web_ai.delinquency_drill_through_v2{_del_w}'
+				f' FROM web_ai.delinquency_drill_through{_del_w}'
 				f' AND "Fiscal As Of month Year" = {_del_period_sql}'
 				f' GROUP BY community_name ORDER BY community_name',
 				_del_params_final
@@ -17925,18 +18125,26 @@ def property_snapshots_api(request, _as_of_date=None):
 			fin_qs = fin_qs.filter(community_name__in=comm_list)
 		# Respect as_of for financial KPIs
 		fin_latest = None
-		if _snap_as_of:
-			try:
-				_fin_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-				fin_latest = fin_qs.filter(month_end_date__lte=_fin_as_of).aggregate(latest=Max('month_end_date'))['latest']
-			except (ValueError, TypeError):
-				pass
+		if _period_month_date:
+			# User selected a specific month — pin financial KPIs to that month
+			fin_latest = fin_qs.filter(
+				month_end_date__year=_period_month_date.year,
+				month_end_date__month=_period_month_date.month,
+			).aggregate(latest=Max('month_end_date'))['latest']
+		if fin_latest is None:
+			if _snap_as_of:
+				try:
+					_fin_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
+					fin_latest = fin_qs.filter(month_end_date__lte=_fin_as_of).aggregate(latest=Max('month_end_date'))['latest']
+				except (ValueError, TypeError):
+					pass
 		if not fin_latest:
 			fin_latest = fin_qs.aggregate(latest=Max('month_end_date'))['latest']
 		_fin_base = fin_qs
 		if _as_of_date:
 			_fin_base = _fin_base.filter(month_end_date__lte=_as_of_date)
-		fin_latest = _fin_base.aggregate(latest=Max('month_end_date'))['latest']
+		if not _period_month_date:
+			fin_latest = _fin_base.aggregate(latest=Max('month_end_date'))['latest']
 		if fin_latest:
 			# Query fields without the problematic noi_as_%_of_revenue column
 			# (the % in that db_column name breaks psycopg3 parameter parsing)
@@ -18950,6 +19158,9 @@ def occupancy_eom_drillthrough_view(request):
 
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_eom_periods = context.get('period_columns') or []
+	if _eom_periods:
+		context['insights_as_of'] = _eom_periods[-1] if len(_eom_periods) == 1 else f"{_eom_periods[-1]} \u2013 {_eom_periods[0]}"
 	return render(request, 'dashboard/occupancy_eom_drillthrough.html', context)
 
 
@@ -20224,7 +20435,7 @@ def delinquency_detail_api(request):
 		_target_period = f'{as_of_date.month:02d}{as_of_date.year}'
 		cur.execute("""
 			SELECT "Fiscal As Of month Year"
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			LIMIT 1
 		""", [prop_name, _target_period])
@@ -20233,7 +20444,7 @@ def delinquency_detail_api(request):
 			# Fall back to latest available period
 			cur.execute("""
 				SELECT "Fiscal As Of month Year"
-				FROM web_ai.delinquency_drill_through_v2
+				FROM web_ai.delinquency_drill_through
 				WHERE community_name = %s
 				ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC
 				LIMIT 1
@@ -20246,7 +20457,7 @@ def delinquency_detail_api(request):
 		# Get the actual fiscal_as_of date for display
 		cur.execute("""
 			SELECT MAX(fiscal_as_of::date)
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 		""", [prop_name, _fiscal_period])
 		closest = cur.fetchone()[0]
@@ -20261,7 +20472,7 @@ def delinquency_detail_api(request):
 				SUM("30-60 Days"::numeric) AS d30,
 				SUM("60-90 Days"::numeric) AS d60,
 				SUM("90 plus days"::numeric) AS d90
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			  AND total_delinquent IS NOT NULL
 			GROUP BY unit_number
@@ -23193,6 +23404,10 @@ def renewal_tracking_drillthrough(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	_ren_sd = context.get('expiry_start_display', '')
+	_ren_ed = context.get('expiry_end_display', '')
+	if _ren_sd or _ren_ed:
+		context['insights_as_of'] = f"{_ren_sd} \u2013 {_ren_ed}".strip(' \u2013')
 	return render(request, 'dashboard/renewal_tracking_drillthrough.html', context)
 
 
@@ -24106,7 +24321,7 @@ def _build_activity_feed():
 	try:
 		_del_sql = '''
 			SELECT community_name, SUM(total_delinquent::numeric) AS total
-			FROM web_ai.delinquency_drill_through_v2
+			FROM web_ai.delinquency_drill_through
 			WHERE total_delinquent IS NOT NULL
 			  AND LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 			GROUP BY community_name
@@ -24147,6 +24362,19 @@ def overview_page(request):
 	"""High-level portfolio overview page inspired by the Olympus AI dashboard design."""
 	_apply_sso_context({}, request)
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Cache check: skip all heavy queries if cached ──
+	from django.core.cache import cache as _ov_cache
+	_state_filter_raw = request.GET.get('state', '').strip().upper()
+	_as_of_raw = request.GET.get('as_of', '')
+	_rls_key = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_ov_cache_key = f'overview_page_{_rls_key}_{_state_filter_raw}_{_as_of_raw}'
+	if request.GET.get('rebuild') == '1':
+		_ov_cache.delete(_ov_cache_key)
+	_ov_cached_ctx = _ov_cache.get(_ov_cache_key)
+	if _ov_cached_ctx:
+		_ov_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
+		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
 
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
 
@@ -24239,6 +24467,15 @@ def overview_page(request):
 		.values_list('enddateofmonth', flat=True)
 		.distinct().order_by('-enddateofmonth')[:24]
 	)
+	# Add current month as an option if it's not already in the list
+	from datetime import date as _date_cls
+	_today = _date_cls.today()
+	import calendar as _cal_mod
+	_current_month_end = _date_cls(_today.year, _today.month, _cal_mod.monthrange(_today.year, _today.month)[1])
+	_is_current_month_selected = False
+	if _current_month_end not in _available_as_of:
+		_available_as_of.insert(0, _current_month_end)
+
 	_as_of_param = request.GET.get('as_of', '')
 	_selected_as_of = None
 	if _as_of_param:
@@ -24248,12 +24485,29 @@ def overview_page(request):
 				_selected_as_of = _parsed
 		except (ValueError, TypeError):
 			pass
+	# Default to current month when no as_of param — matches what the dropdown shows
+	if not _selected_as_of and _available_as_of and _available_as_of[0] == _current_month_end:
+		_selected_as_of = _current_month_end
 	if _selected_as_of:
-		latest_kpi_date = _selected_as_of
+		_is_current_month_selected = (_selected_as_of.year == _today.year and _selected_as_of.month == _today.month)
+		if _is_current_month_selected:
+			# Use current month's KPI data (partial/live)
+			latest_kpi_date = _current_month_end
+		else:
+			latest_kpi_date = _selected_as_of
+	else:
+		# No as_of param (default page load) — default to current month (live data)
+		_is_current_month_selected = True
+		_selected_as_of = _current_month_end
+		latest_kpi_date = _current_month_end
 
 	# Use snapshot from the physical month close date (matching KPI period), not today
+	# For current month selection, use the latest available snapshot (today or most recent)
+	if _is_current_month_selected:
+		_display_snap_date = latest_snap_date  # Latest daily snapshot
+	else:
+		_display_snap_date = latest_kpi_date or latest_snap_date
 	# This ensures occupancy aligns with the period shown in the header ("As of MM/DD/YYYY")
-	_display_snap_date = latest_kpi_date or latest_snap_date
 	# Find the closest snapshot to the month-end date (may not have exact date)
 	if _display_snap_date:
 		_closest = snap_qs.filter(snapshotdate__lte=_display_snap_date).aggregate(latest=Max('snapshotdate'))['latest']
@@ -24263,7 +24517,13 @@ def overview_page(request):
 	current_kpi  = kpi_qs.filter(enddateofmonth=latest_kpi_date)  if latest_kpi_date  else kpi_qs.none()
 
 	# ── KPI cards ──
-	snap_agg = current_snap.aggregate(
+	# For current month: use the absolute latest snapshot for units/properties count
+	# (not _display_snap_date which may be a day behind)
+	if _is_current_month_selected and latest_snap_date:
+		_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
+	else:
+		_count_snap = current_snap
+	snap_agg = _count_snap.aggregate(
 		total_units=Sum('total_units'),
 		total_properties=Count('property_number', distinct=True),
 	)
@@ -24285,8 +24545,15 @@ def overview_page(request):
 	health_agg = current_kpi.aggregate(
 		avg_exposure=Avg('exposure'),
 		total_service_req=Sum('service_request'),
-		avg_turn_time=Avg('average_turn_time'),
 	)
+	# Avg turn time: weighted pooled average (same method as Property Dashboard)
+	# Accumulate numerator (avg_turn * count) and denominator (count) per property
+	# For a single month this equals simple AVG, but matches the dashboard's multi-period method
+	_ov_turn_num = 0.0
+	_ov_turn_den = 0
+	for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
+		_ov_turn_num += float(_tr['average_turn_time'])
+		_ov_turn_den += 1
 	# Delinquency: filter out extreme outliers (valid range 0–1 as fraction)
 	del_agg = current_kpi.filter(
 		delinquency__gte=0, delinquency__lte=1
@@ -24294,7 +24561,33 @@ def overview_page(request):
 	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
 	total_service   = int(health_agg.get('total_service_req') or 0)
-	avg_turn        = round(health_agg.get('avg_turn_time') or 0, 1)
+	avg_turn        = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
+	_ov_turn_is_mtd = False
+	_ov_turn_unit_count = 0
+
+	# For current month: use live MTD turn time from fact_turnover_history
+	if _is_current_month_selected:
+		try:
+			with connection.cursor() as _ov_turn_cur:
+				_ov_turn_cur.execute("""
+					SELECT AVG(turnover_days), COUNT(*)
+					FROM analytics.fact_turnover_history
+					WHERE is_current_turn = 1
+					AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
+					AND site_id_property_unit_number NOT LIKE ANY(
+						SELECT '%%' || property_code::text || '%%'
+						FROM web_ai.vw_property_source_of_truth
+						WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
+						AND property_code IS NOT NULL
+					)
+				""")
+				_ov_turn_row = _ov_turn_cur.fetchone()
+				if _ov_turn_row and _ov_turn_row[0] is not None:
+					avg_turn = round(float(_ov_turn_row[0]), 1)
+					_ov_turn_unit_count = int(_ov_turn_row[1])
+					_ov_turn_is_mtd = True
+		except Exception as _ov_turn_exc:
+			print(f'[OVERVIEW_TURN_MTD] Live turn time failed: {_ov_turn_exc}')
 
 	# Expirations/renewed from fact_lease_report using ScheduledLeaseEnd
 	rc_expirations = 0
@@ -24460,7 +24753,7 @@ def overview_page(request):
 				_del_clauses.append('1=0')
 		_del_w = ' WHERE ' + ' AND '.join(_del_clauses)
 		with connection.cursor() as _cur:
-			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through_v2{_del_w}', _del_params)
+			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_del_w}', _del_params)
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				_amt = float(_row[0])
@@ -24490,6 +24783,29 @@ def overview_page(request):
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				service_avg_days = float(_row[0])
+		# For current month: override service request count with live drill-through data
+		# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
+		if _is_current_month_selected:
+			_sr_month_start = _today.replace(day=1)
+			_sr_count_clauses = [
+				"(equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))",
+				"(status IS NULL OR status::text NOT ILIKE 'Canceled')",
+				"created_date >= %s",
+				"created_date <= %s",
+			]
+			_sr_count_params = [_sr_month_start, _today]
+			if allowed_property_names is not None and allowed_property_names:
+				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+				_sr_count_params.extend(allowed_property_names)
+			elif allowed_property_numbers is not None and allowed_property_numbers:
+				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
+				_sr_count_params.extend(str(n) for n in allowed_property_numbers)
+			_sr_count_w = ' WHERE ' + ' AND '.join(_sr_count_clauses)
+			with connection.cursor() as _cur:
+				_cur.execute(f'SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through{_sr_count_w}) sr', _sr_count_params)
+				_sr_live = _cur.fetchone()
+				if _sr_live and _sr_live[0] is not None:
+					total_service = int(_sr_live[0])
 	except Exception:
 		pass
 	try:
@@ -25356,10 +25672,13 @@ def overview_page(request):
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
-		'period_display':       (latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else '',
-		'snapshot_date_display': (latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else '',
-		'snapshot_month_iso': (latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else '',
-		'kpi_period_display': latest_kpi_date.strftime('%b %Y') if latest_kpi_date else '',
+		'period_display':       _current_month_end.strftime('%b-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else ''),
+		'snapshot_date_display': _today.strftime('%m/%d/%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%m/%d/%Y') if (latest_kpi_date or latest_snap_date) else ''),
+		'snapshot_month_iso': _current_month_end.strftime('%Y-%m') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%Y-%m') if (latest_kpi_date or latest_snap_date) else ''),
+		'kpi_period_display': _current_month_end.strftime('%b %Y') if _is_current_month_selected else (latest_kpi_date.strftime('%b %Y') if latest_kpi_date else ''),
+		'is_current_month': _is_current_month_selected,
+		'turn_is_mtd': _ov_turn_is_mtd,
+		'turn_unit_count_mtd': _ov_turn_unit_count,
 		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
@@ -25371,12 +25690,15 @@ def overview_page(request):
 		'state_filter': _state_filter,
 	}
 	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed).
-	# Pass latest_kpi_date so all rankings are capped to the "As of MM/DD/YYYY" shown on the page.
+	# For current month: use today's date so rankings reflect current data, not last month's snapshot.
+	_snap_as_of = _today if _is_current_month_selected else latest_kpi_date
 	try:
-		_snap_resp = property_snapshots_api(request, _as_of_date=latest_kpi_date)
+		_snap_resp = property_snapshots_api(request, _as_of_date=_snap_as_of)
 		context['snapshot_data_json'] = _snap_resp.content.decode('utf-8')
 	except Exception:
 		context['snapshot_data_json'] = '{}'
+	# Cache the context for 30 minutes (overview data doesn't change frequently)
+	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
 
 
@@ -25496,11 +25818,9 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 		last_import_str = last_import.strftime('%B %d, %Y %I:%M %p') if last_import else 'unknown'
 
 		incident_context = (
-			f"You are Olympus AI, an intelligent assistant for Olympus Property Management.\n"
-			f"You are on the CRITICAL INCIDENT REPORTING page. You ONLY have access to critical incident data.\n"
-			f"Do NOT answer questions about portfolio occupancy, revenue, financial data, demographics, or other topics.\n"
-			f"If asked about non-incident topics, politely redirect: 'I can only help with critical incident data on this page. "
-			f"Please navigate to the main dashboard for portfolio questions.'\n\n"
+			f"You are Olly, the AI assistant for Olympus Property Management.\n"
+			f"You are currently on the CRITICAL INCIDENT REPORTING page. Your focus here is incident data.\n"
+			f"If asked about other topics, let the user know: 'I'm focused on incidents on this page — head to the overview or dashboard and I can help with that!'\n\n"
 
 			f"INCIDENT SUMMARY (as of {today.strftime('%B %d, %Y')}):\n"
 			f"- Total incidents: {total_all} | Pending: {pending_count} | Completed: {completed_count}\n"
@@ -25534,9 +25854,10 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 		import traceback as _tb
 		print("ai_chat incidents context error:", _tb.format_exc())
 		incident_context = (
-			"You are Olympus AI on the Critical Incident Reporting page. "
+			"You are Olly, the AI assistant for Olympus Property Management. "
+			"You're on the Critical Incident Reporting page. "
 			f"Incident data failed to load (error: {_ctx_exc}). "
-			"Inform the user that incident data could not be retrieved."
+			"Let the user know the incident data couldn't be retrieved right now."
 		)
 
 	try:
@@ -25861,6 +26182,7 @@ def ai_greeting(request):
 	else:
 		greeting_data['greeting'] = f"{_tod}, {first_name}! {_role_hint}"
 
+	_olly_log('GREETING', user.username, greeting_data['greeting'][:150])
 	return JsonResponse(greeting_data)
 
 
@@ -26656,6 +26978,17 @@ def _ai_chat_inner(request):
 		_wants_staff = any(w in _msg_lower for w in ['staff', 'contact', 'manager', 'phone', 'email', 'who is', 'employee', 'director'])
 		_wants_budget = any(w in _msg_lower for w in ['budget', 'forecast', 'capex', 'capital'])
 		_wants_financials = any(w in _msg_lower for w in ['income statement', 'p&l', 'actual', 'yoy', 'year over year', 'revenue trend', 'expense trend', 'noi'])
+		_wants_db_query = any(w in _msg_lower for w in [
+			'query the database', 'check the database', 'look in the database', 'in the db',
+			'missing from', 'not in the', 'cross-reference', 'cross reference', 'mismatch',
+			'which properties are', 'compare the', 'source of truth',
+			'balance sheet for', 'income statement for', 'budget for property',
+			'financials for', 'financial snapshot', 'property code',
+			'how many properties', 'what properties', 'find property',
+			'look up property', 'property lookup', 'data for property',
+			'turn time', 'turn days', 'turnover', 'make ready', 'make-ready',
+			'units that turned', 'how long to turn',
+		])
 		_wants_property_detail = any(w in _msg_lower for w in ['property', 'properties', 'which', 'worst', 'best', 'top', 'bottom', 'rank', 'compare', 'list'])
 		_wants_renewal = any(w in _msg_lower for w in ['renewal', 'lease', 'expir'])
 		_wants_trends = any(w in _msg_lower for w in ['trend', 'chart', 'graph', 'plot', 'over time', 'history', 'historical', 'month over month', 'last 3', 'last 6', 'last 12', 'past year', 'past 3', 'past 6', 'trailing'])
@@ -26707,6 +27040,24 @@ def _ai_chat_inner(request):
 			'planning bucket', 'executing', 'how do i use', 'how to use',
 			'how does the tracker', 'teach me', 'walk me through', 'show me how',
 			'what can i do', 'help me with the', 'learn', 'guide me',
+		])
+		_wants_zdrive = any(w in _msg_lower for w in [
+			'z drive', 'z:', 'z:\\', 'z:/', 'z-drive', 'z folder',
+			'bi_reports', 'bi reports', 'bi report', 'monday reports', 'bi_employees',
+			'report file', 'report folder', 'file on z', 'folder on z',
+			'what files', 'what folders', 'list files', 'list folders',
+			'look in z', 'check z', 'open the file', 'read the file',
+			'what\'s on z', 'what is on z', 'z network', 'network drive',
+			'financial data', 'comparative balance', 'balance sheet',
+			'income statement', 'budget report', 'stat report',
+			'look in the', 'look at the', 'look for the', 'find the file',
+			'find a file', 'find the folder', 'where is the', 'where\'s the',
+			'can you find', 'can you look', 'can you open', 'can you read',
+			'go to the', 'pull up the', 'check the file', 'grab the file',
+			'the csv', 'the xlsx', 'the excel', 'the pdf', 'the report',
+			'shared drive', 'file server', 'server drive',
+			'accounting', 'acquisitions', 'yardi', 'conservice',
+			'shoutouts', 'rent roll', 'renewal', 'scripts folder',
 		])
 		_wants_script_writing = any(w in _msg_lower for w in [
 			'write a script', 'write the script', 'create a script', 'build a script',
@@ -26762,6 +27113,26 @@ def _ai_chat_inner(request):
 		_wants_realpage_status = any(w in _msg_lower for w in [
 			'scrape status', 'is the scraper done', 'scraper status', 'scrape done',
 			'did the scraper finish', 'realpage status',
+		])
+		_wants_data_import = any(w in _msg_lower for w in [
+			'upload the balance sheet', 'import the balance sheet', 'upload balance sheet',
+			'import balance sheet', 'upload the income statement', 'import the income statement',
+			'import income statement', 'upload income statement',
+			'upload the budget', 'import the budget', 'import budget',
+			'upload the file', 'import the file', 'import the latest',
+			'upload to the database', 'import to the database', 'upload to database',
+			'load the data', 'import the data', 'run the import',
+			'import status', 'is the import done', 'did the import finish',
+		])
+		_wants_deploy = any(w in _msg_lower for w in [
+			'deploy to prod', 'deploy to production', 'push to prod', 'push to production',
+			'deploy to test', 'deploy to testing', 'push to test',
+			'deploy the app', 'deploy the code', 'push the code',
+			'run the deploy', 'run deploy',
+		])
+		_wants_deploy_status = any(w in _msg_lower for w in [
+			'deploy status', 'deployment status', 'is the deploy done',
+			'did the deploy finish', 'deploy done', 'is it deployed',
 		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
@@ -26853,6 +27224,26 @@ def _ai_chat_inner(request):
 			f"- If no employee is found and the name seems like a person, ask: 'I couldn't find that name in our directory. Could you spell it for me?'\n"
 			f"- Common voice mistakes: Nahal→Nehal, Neil→Nehal, Crystal→Cristal, Theresa→Teresa\n\n"
 
+			f"SOCIAL / SMALL TALK:\n"
+			f"- When the user says 'say hello to [name]', 'say hi to [name]', 'greet [name]', or introduces someone, "
+			f"be warm and social. Say hi to them by name, ask how they're doing, make light friendly conversation. "
+			f"It doesn't matter if it's a Teams meeting, in person, or on a call — just be personable and welcoming. "
+			f"Keep it brief and natural, like a friendly coworker would. Don't pivot to data or KPIs unless asked.\n\n"
+
+			f"DATABASE ACCESS:\n"
+			f"- You have FULL read access to the Olympus database. Never say you cannot query it.\n"
+			f"- You can look up any property by name or code, check balance sheets, income statements, budgets.\n"
+			f"- You can cross-reference data sources to find mismatches (e.g. which properties are missing from the balance sheet).\n"
+			f"- You can pull financial snapshots for any property — actuals, budget, balance sheet.\n"
+			f"- If DATABASE QUERY RESULTS appear below, use them to answer the question.\n\n"
+
+			f"DATA IMPORTS:\n"
+			f"- You CAN import data files into the database. Say 'import the balance sheet' or 'upload the income statement'.\n"
+			f"- You automatically find the most recent file in the correct Z: drive folder and run the import.\n"
+			f"- Supported imports: balance sheet, income statement, budget.\n"
+			f"- The import runs in the background. User can ask 'import status' to check progress.\n"
+			f"- NEVER say you cannot import or upload files — you have this capability.\n\n"
+
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
 			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
@@ -26929,6 +27320,277 @@ def _ai_chat_inner(request):
 				portfolio_context += _sp_context
 			except Exception:
 				pass
+
+		# Z: drive file access
+		if _wants_zdrive:
+			try:
+				import os as _zos
+				import re as _zre
+
+				# Base paths Olly can browse on the Z: drive
+				_Z_BASE = 'Z:\\' if _zos.name == 'nt' else '/media/azure-report-storage/'
+				_Z_ALLOWED_ROOTS = [
+					_Z_BASE,
+					_zos.path.join(_Z_BASE, 'BI_Reports'),
+					_zos.path.join(_Z_BASE, 'Monday Reports'),
+					_zos.path.join(_Z_BASE, 'BI_Employees'),
+					_zos.path.join(_Z_BASE, 'app'),
+				]
+
+				_z_context = (
+					'Z: DRIVE ACCESS — You have FULL access to the entire Z: network drive (shared file server).\n'
+					'IMPORTANT: Never tell the user you cannot access the Z: drive — you have confirmed access to ALL folders and subfolders.\n'
+					'You can navigate any folder depth, list files, and read CSV, TXT, MD, Excel (.xlsx/.xls), and PDF files.\n'
+					'On Windows the Z: drive is Z:\\ — on Linux it is /media/azure-report-storage/\n\n'
+				)
+
+				def _z_resolve_path(raw_path):
+					"""Convert a user-provided path to the actual OS path."""
+					# Normalize separators
+					p = raw_path.replace('\\', '/').strip().strip('"').strip("'")
+					# Strip Z:/ prefix if present
+					p = _zre.sub(r'^[Zz]:[/\\]?', '', p)
+					# Build full path
+					return _zos.path.join(_Z_BASE, p.replace('/', _zos.sep)) if p else _Z_BASE
+
+				def _z_read_file(filepath):
+					"""Read a file and return its content as a string for context injection."""
+					_z_ext = _zos.path.splitext(filepath)[1].lower()
+					_z_size = _zos.path.getsize(filepath)
+					if _z_ext in ('.csv', '.txt', '.md', '.json', '.log', '.py', '.sql', '.xml', '.html', '.yml', '.yaml', '.ini', '.cfg', '.bat', '.sh', '.ps1'):
+						with open(filepath, 'r', encoding='utf-8-sig', errors='replace') as _zf:
+							return _zf.read(12000)
+					elif _z_ext in ('.xlsx', '.xls'):
+						import openpyxl as _zxl
+						_zwb = _zxl.load_workbook(filepath, read_only=True, data_only=True)
+						_z_out = f'EXCEL FILE ({len(_zwb.sheetnames)} sheets: {_zwb.sheetnames})\n\n'
+						for _zsheet_name in _zwb.sheetnames[:5]:
+							_zws = _zwb[_zsheet_name]
+							_z_out += f'--- Sheet: {_zsheet_name} ---\n'
+							_z_rc = 0
+							for _zrow in _zws.iter_rows(max_row=150, values_only=True):
+								_z_out += ','.join(str(c) if c is not None else '' for c in _zrow) + '\n'
+								_z_rc += 1
+							_z_out += f'({_z_rc} rows shown)\n\n'
+						_zwb.close()
+						return _z_out[:12000]
+					elif _z_ext == '.pdf':
+						from pypdf import PdfReader as _ZPdfReader
+						_zpdf = _ZPdfReader(filepath)
+						_z_out = f'PDF FILE ({len(_zpdf.pages)} pages)\n\n'
+						for _zpi, _zpage in enumerate(_zpdf.pages[:20]):
+							_zt = _zpage.extract_text() or ''
+							if _zt.strip():
+								_z_out += f'--- Page {_zpi + 1} ---\n{_zt}\n\n'
+						return _z_out[:12000]
+					elif _z_ext == '.xlsm':
+						import openpyxl as _zxl
+						_zwb = _zxl.load_workbook(filepath, read_only=True, data_only=True, keep_vba=False)
+						_z_out = f'EXCEL MACRO FILE ({len(_zwb.sheetnames)} sheets: {_zwb.sheetnames})\n\n'
+						for _zsheet_name in _zwb.sheetnames[:5]:
+							_zws = _zwb[_zsheet_name]
+							_z_out += f'--- Sheet: {_zsheet_name} ---\n'
+							_z_rc = 0
+							for _zrow in _zws.iter_rows(max_row=150, values_only=True):
+								_z_out += ','.join(str(c) if c is not None else '' for c in _zrow) + '\n'
+								_z_rc += 1
+							_z_out += f'({_z_rc} rows shown)\n\n'
+						_zwb.close()
+						return _z_out[:12000]
+					else:
+						return None  # Can't read this type
+
+				def _z_list_dir(dirpath, recursive=False, max_depth=2, _depth=0):
+					"""List directory contents, optionally recursive."""
+					result = ''
+					try:
+						items = sorted(_zos.listdir(dirpath))
+					except PermissionError:
+						return f'  (permission denied)\n'
+					except Exception:
+						return f'  (error reading directory)\n'
+					indent = '  ' * _depth
+					dirs_listed = 0
+					files_listed = 0
+					for item in items:
+						full = _zos.path.join(dirpath, item)
+						if _zos.path.isdir(full):
+							result += f'{indent}📁 {item}/\n'
+							dirs_listed += 1
+							if recursive and _depth < max_depth:
+								result += _z_list_dir(full, recursive=True, max_depth=max_depth, _depth=_depth + 1)
+							if dirs_listed > 40:
+								result += f'{indent}  ... and more folders\n'
+								break
+						else:
+							try:
+								sz = _zos.path.getsize(full)
+								result += f'{indent}📄 {item} ({sz:,} bytes)\n'
+							except Exception:
+								result += f'{indent}📄 {item}\n'
+							files_listed += 1
+							if files_listed > 60:
+								result += f'{indent}  ... and more files\n'
+								break
+					if not items:
+						result += f'{indent}(empty)\n'
+					return result
+
+				def _z_search(query_terms, base=None, max_results=15):
+					"""Search Z: drive recursively for files/folders matching query terms."""
+					base = base or _Z_BASE
+					terms = [t.lower() for t in query_terms if len(t) > 2]
+					if not terms: return []
+					results = []
+					def _walk(d, depth=0):
+						if depth > 4 or len(results) >= max_results: return
+						try:
+							for item in _zos.listdir(d):
+								full = _zos.path.join(d, item)
+								low = item.lower()
+								score = sum(1 for t in terms if t in low)
+								if score > 0:
+									is_dir = _zos.path.isdir(full)
+									sz = 0
+									if not is_dir:
+										try: sz = _zos.path.getsize(full)
+										except: pass
+									results.append({'path': full, 'name': item, 'is_dir': is_dir, 'size': sz, 'score': score, 'depth': depth})
+								if _zos.path.isdir(full) and not item.startswith('.'): _walk(full, depth + 1)
+						except (PermissionError, OSError): pass
+					_walk(base)
+					results.sort(key=lambda r: (-r['score'], r['depth'], r['name'].lower()))
+					return results[:max_results]
+
+				# --- Extract path from user message ---
+				# Match Z:\path\to\thing.ext (greedy — captures full path including spaces, stops at end or quote)
+				# First try to match a file path (has extension)
+				_z_path_match = _zre.search(r'[Zz]:[/\\](.+?\.\w{2,5})(?:\s|$|["\'])', user_message)
+				if not _z_path_match:
+					# Try folder path (everything after Z:\ until end of message or quote)
+					_z_path_match = _zre.search(r'[Zz]:[/\\](.+?)(?:\s*$|\s*\?|\s*["\'])', user_message)
+				# 2. Try known folder names (voice-friendly — no Z: prefix needed)
+				_z_folder_match = None
+				if not _z_path_match:
+					_z_known_map = {
+						'bi_reports': 'BI_Reports', 'bi reports': 'BI_Reports', 'bi report': 'BI_Reports',
+						'financial data': _zos.path.join('BI_Reports', 'Financial Data'),
+						'comparative balance': _zos.path.join('BI_Reports', 'Financial Data', 'Comparative Balance Sheet'),
+						'balance sheet': _zos.path.join('BI_Reports', 'Financial Data', 'Comparative Balance Sheet'),
+						'income statement': _zos.path.join('BI_Reports', 'Financial Data'),
+						'budget report': _zos.path.join('BI_Reports', 'Financial Data'),
+						'monday reports': 'Monday Reports', 'monday report': 'Monday Reports',
+						'bi_employees': 'BI_Employees', 'bi employees': 'BI_Employees', 'employee listing': 'BI_Employees',
+						'critical incident': 'Critical Incident Reporting',
+						'accounting': 'Accounting', 'acquisitions': 'Acquisitions',
+						'marketing': 'Marketing', 'shoutouts': 'ShoutOuts', 'shout outs': 'ShoutOuts',
+						'yardi': 'Yardi', 'scripts': 'Scripts', 'stat report': 'Stat Report',
+						'rent roll': 'RentRoll', 'renewals': 'RenewalsFridayReports',
+						'revenue management': 'RevenueManagement', 'real estate data': 'Olympus Real Estate Data',
+						'property tax': 'Property Tax', 'projects': 'Projects',
+					}
+					for _zk_name in sorted(_z_known_map.keys(), key=len, reverse=True):
+						if _zk_name in _msg_lower:
+							_z_folder_match = _z_known_map[_zk_name]
+							break
+
+				_z_target = None
+				if _z_path_match:
+					_z_target = _z_resolve_path(_z_path_match.group(1) if hasattr(_z_path_match.group, '__func__') else _z_path_match.group(1))
+				elif _z_folder_match:
+					_z_target = _zos.path.join(_Z_BASE, _z_folder_match)
+
+				if _z_target and _zos.path.isfile(_z_target):
+					# User pointed to a specific file — read it
+					try:
+						_z_file_content = _z_read_file(_z_target)
+						if _z_file_content:
+							_z_context += f'FILE CONTENT ({_z_target}):\n```\n{_z_file_content}\n```\n\n'
+						else:
+							_z_size = _zos.path.getsize(_z_target)
+							_z_ext = _zos.path.splitext(_z_target)[1]
+							_z_context += f'FILE FOUND: {_z_target} ({_z_size:,} bytes, type: {_z_ext}). Upload it to me for full analysis.\n\n'
+					except Exception as _zfe:
+						_z_context += f'Error reading {_z_target}: {_zfe}\n\n'
+				elif _z_target and _zos.path.isdir(_z_target):
+					# User pointed to a folder — list it with TWO levels of subfolders
+					_z_context += f'DIRECTORY: {_z_target}\n'
+					_z_context += _z_list_dir(_z_target, recursive=True, max_depth=2)
+					_z_context += '\n'
+				elif _z_target:
+					# Path doesn't exist — fuzzy match then deep search
+					_z_parent = _zos.path.dirname(_z_target)
+					_z_name = _zos.path.basename(_z_target).lower()
+					found = False
+					if _zos.path.isdir(_z_parent):
+						_z_matches = [f for f in _zos.listdir(_z_parent) if _z_name in f.lower()]
+						if _z_matches:
+							_z_context += f'Closest matches in {_z_parent}:\n'
+							for _zm in _z_matches[:10]:
+								_zm_full = _zos.path.join(_z_parent, _zm)
+								_zm_type = '📁' if _zos.path.isdir(_zm_full) else '📄'
+								_z_context += f'  {_zm_type} {_zm}\n'
+							_z_context += '\n'
+							found = True
+					if not found:
+						_z_terms = _z_name.replace('-', ' ').replace('_', ' ').split()
+						_z_results = _z_search(_z_terms)
+						if _z_results:
+							_z_context += f'SEARCH RESULTS for "{_zos.path.basename(_z_target)}":\n'
+							for _zr in _z_results:
+								_zr_icon = '📁' if _zr['is_dir'] else '📄'
+								_zr_sz = f' ({_zr["size"]:,} bytes)' if not _zr['is_dir'] else '/'
+								_z_context += f'  {_zr_icon} {_zr["path"]}{_zr_sz}\n'
+							_z_context += '\n'
+						else:
+							_z_context += f'PATH NOT FOUND: {_z_target}. No matches found on the Z: drive.\n\n'
+				else:
+					# No specific path — search using keywords from the message
+					import re as _zre2
+					_z_stop = {'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'of', 'is',
+							   'can', 'you', 'me', 'my', 'look', 'find', 'get', 'see', 'show', 'what',
+							   'where', 'folder', 'file', 'drive', 'check', 'open', 'read', 'that', 'how',
+							   'this', 'please', 'could', 'would', 'tell', 'inside', 'into', 'from', 'are',
+							   'there', 'any', 'all', 'with', 'about', 'just', 'some', 'going', 'want',
+							   'need', 'like', 'have', 'has', 'does', 'was', 'were', 'hello', 'hey'}
+					_z_words = [w for w in _zre2.findall(r'\b[a-z]{3,}\b', _msg_lower) if w not in _z_stop]
+					if _z_words:
+						_z_results = _z_search(_z_words)
+						if _z_results:
+							_z_context += f'SEARCH RESULTS (keywords: {" ".join(_z_words)}):\n'
+							for _zr in _z_results:
+								_zr_icon = '📁' if _zr['is_dir'] else '📄'
+								_zr_sz = f' ({_zr["size"]:,} bytes)' if not _zr['is_dir'] else '/'
+								_z_context += f'  {_zr_icon} {_zr["path"]}{_zr_sz}\n'
+							_z_context += '\nPresent the most relevant results. Offer to read files or explore folders.\n\n'
+						else:
+							_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
+							_z_context += _z_list_dir(_Z_BASE, recursive=True, max_depth=1)
+							_z_context += '\nNo files matched. Show root folders and ask which to explore.\n\n'
+					else:
+						_z_context += f'Z: DRIVE ROOT ({_Z_BASE}):\n'
+						_z_context += _z_list_dir(_Z_BASE, recursive=True, max_depth=1)
+						_z_context += '\nShow root folders and ask which to explore.\n\n'
+
+				portfolio_context += _z_context
+			except Exception as _z_exc:
+				print(f'[OLLY] Z: drive access error: {_z_exc}')
+
+		# Database query access
+		if _wants_db_query:
+			try:
+				from dashboard.olly_db import run_safe_query
+				_db_result = run_safe_query(user_message)
+				if _db_result:
+					portfolio_context += (
+						'DATABASE QUERY RESULTS:\n'
+						f'{_db_result}\n'
+						'INSTRUCTIONS: Present the query results clearly. If comparing data sources, '
+						'highlight the mismatches. If showing property financials, format as a clean summary. '
+						'You have FULL read access to the database — never say you cannot query it.\n\n'
+					)
+			except Exception as _dbq_exc:
+				print(f'[OLLY] DB query error: {_dbq_exc}')
 
 		# HappyFox KB search
 		if _wants_kb:
@@ -27362,6 +28024,154 @@ def _ai_chat_inner(request):
 			except Exception as _rp_exc:
 				print(f'[OLLY] RealPage trigger error: {_rp_exc}')
 
+		# Data import trigger
+		if _wants_data_import:
+			print(f'[OLLY] Import trigger matched! msg: {_msg_lower[:100]}')
+			try:
+				import os as _imp_os, glob as _imp_glob, subprocess as _imp_sub
+				from django.core.cache import cache as _imp_cache
+				_imp_cache_key = f'olly_import_{request.user.id}'
+				_imp_base = r'Z:\BI_Reports\Financial Data' if _imp_os.name == 'nt' else '/media/azure-report-storage/BI_Reports/Financial Data'
+				_imp_type = None
+				_imp_file = None
+				_imp_cmd = None
+
+				if any(w in _msg_lower for w in ['balance sheet', 'comparative']):
+					_imp_type = 'balance_sheet'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Comparative Balance Sheet')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_balance_sheet', _imp_file]
+				elif any(w in _msg_lower for w in ['income statement', 'income']):
+					_imp_type = 'income_statement'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Income Statement Trend')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_income_statement', _imp_file]
+				elif any(w in _msg_lower for w in ['budget']):
+					_imp_type = 'budget'
+					_imp_dir = _imp_os.path.join(_imp_base, 'Budget Reports')
+					_imp_files = sorted(_imp_glob.glob(_imp_os.path.join(_imp_dir, '*2026*.csv')), key=_imp_os.path.getmtime, reverse=True)
+					if _imp_files:
+						_imp_file = _imp_files[0]
+						_imp_cmd = ['import_budget', _imp_file, '--year', '2026']
+
+				if _imp_cmd and _imp_file:
+					# Run import SYNCHRONOUSLY so we can inject the actual result into Claude's context
+					try:
+						from django.core.management import call_command
+						from io import StringIO
+						_imp_out = StringIO()
+						print(f'[OLLY] Running import: {_imp_cmd}')
+						call_command(*_imp_cmd, stdout=_imp_out)
+						_imp_result = _imp_out.getvalue()
+						print(f'[OLLY] Import result: {_imp_result[-200:]}')
+						portfolio_context += (
+							f'IMPORT COMPLETED SUCCESSFULLY.\n'
+							f'File: {_imp_os.path.basename(_imp_file)}\n'
+							f'Result: {_imp_result}\n'
+							f'INSTRUCTIONS: Tell the user the import is DONE. Report the results above — '
+							f'how many rows were imported, how many properties, any warnings. '
+							f'This import already happened — do NOT say you cannot do it. The data is now in the database.\n\n'
+						)
+					except Exception as _imp_e:
+						print(f'[OLLY] Import FAILED: {_imp_e}')
+						portfolio_context += (
+							f'IMPORT FAILED.\n'
+							f'File: {_imp_os.path.basename(_imp_file)}\n'
+							f'Error: {_imp_e}\n'
+							f'INSTRUCTIONS: Tell the user the import failed and report the error.\n\n'
+						)
+				elif _imp_type and not _imp_file:
+					portfolio_context += (
+						f'IMPORT ERROR: Could not find any {_imp_type.replace("_", " ")} CSV files in the expected folder.\n'
+						f'Expected folder: {_imp_dir}\n'
+						f'INSTRUCTIONS: Tell the user no files were found and ask them to check the folder.\n\n'
+					)
+				else:
+					portfolio_context += (
+						'IMPORT: I can import balance sheet, income statement, or budget data. '
+						'Which one would you like me to import?\n\n'
+					)
+
+				# Check import status if asked
+				if any(w in _msg_lower for w in ['import status', 'is the import done', 'did the import finish']):
+					_imp_result = _imp_cache.get(_imp_cache_key, {'status': 'idle'})
+					_imp_status = _imp_result.get('status', 'idle')
+					if _imp_status == 'running':
+						portfolio_context += f'IMPORT STATUS: Still importing {_imp_result.get("type", "")} from {_imp_result.get("file", "")}. Check again in a moment.\n\n'
+					elif _imp_status == 'done':
+						portfolio_context += f'IMPORT STATUS: Successfully imported {_imp_result.get("type", "")} from {_imp_result.get("file", "")}.\nOutput: {_imp_result.get("output", "")}\n\n'
+					elif _imp_status == 'error':
+						portfolio_context += f'IMPORT STATUS: Import failed — {_imp_result.get("error", "unknown error")}.\n\n'
+			except Exception as _imp_exc:
+				print(f'[OLLY] Import trigger error: {_imp_exc}')
+
+		# Deploy trigger
+		if _wants_deploy or _wants_deploy_status:
+			try:
+				from django.core.cache import cache as _dep_cache
+				_dep_cache_key = f'olly_deploy_{request.user.id}'
+				if _wants_deploy:
+					# Determine target
+					_dep_target = 'test' if any(w in _msg_lower for w in ['test', 'testing']) else 'prod'
+					# Determine branch (look for "branch X" or "deploy X branch")
+					_dep_branch = None
+					import re as _dep_re
+					_branch_match = _dep_re.search(r'branch\s+(\S+)', _msg_lower)
+					if _branch_match:
+						_dep_branch = _branch_match.group(1)
+					import threading as _dep_t
+					def _dep_run(_target, _branch):
+						try:
+							import subprocess
+							cmd = [r'C:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app\.venv\Scripts\python.exe',
+								   r'Z:\app\deploy.py', '--test' if _target == 'test' else '']
+							if _branch:
+								cmd.extend(['--branch', _branch])
+							cmd = [c for c in cmd if c]  # remove empty strings
+							result = subprocess.run(cmd, capture_output=True, text=True,
+								timeout=300, input='yes\n',
+								env={**__import__('os').environ, 'PYTHONIOENCODING': 'utf-8'})
+							_dep_cache.set(_dep_cache_key, {
+								'status': 'done', 'target': _target,
+								'branch': _branch or 'current',
+								'output': result.stdout[-500:] if result.stdout else '',
+								'success': result.returncode == 0,
+							}, timeout=600)
+						except Exception as _dep_e:
+							_dep_cache.set(_dep_cache_key, {'status': 'error', 'error': str(_dep_e)}, timeout=600)
+					_dep_cache.set(_dep_cache_key, {'status': 'running', 'target': _dep_target}, timeout=600)
+					_dep_t.Thread(target=_dep_run, args=(_dep_target, _dep_branch), daemon=True).start()
+					_dep_label = 'PRODUCTION' if _dep_target == 'prod' else 'TEST'
+					portfolio_context += (
+						f'ACTION COMPLETED — Started deployment to {_dep_label}' +
+						(f' (branch: {_dep_branch})' if _dep_branch else '') + '.\n'
+						f'INSTRUCTIONS: Tell the user the deployment is running. It usually takes 1-2 minutes. '
+						f'They can ask "deploy status" to check progress. '
+						f'The deploy will pull latest code, install dependencies, run migrations, and restart the server.\n\n'
+					)
+				elif _wants_deploy_status:
+					_dep_result = _dep_cache.get(_dep_cache_key, {'status': 'idle'})
+					_dep_status = _dep_result.get('status', 'idle')
+					if _dep_status == 'running':
+						portfolio_context += f'DEPLOY STATUS: Still deploying to {_dep_result.get("target", "unknown").upper()}. Check again in a minute.\n\n'
+					elif _dep_status == 'done':
+						_dep_ok = _dep_result.get('success', False)
+						_dep_tgt = _dep_result.get('target', 'unknown').upper()
+						if _dep_ok:
+							portfolio_context += f'DEPLOY STATUS: Successfully deployed to {_dep_tgt} (branch: {_dep_result.get("branch", "current")}).\n\n'
+						else:
+							portfolio_context += f'DEPLOY STATUS: Deployment to {_dep_tgt} finished with errors.\nOutput: {_dep_result.get("output", "no output")}\n\n'
+					elif _dep_status == 'error':
+						portfolio_context += f'DEPLOY STATUS: Deployment failed — {_dep_result.get("error", "unknown error")}.\n\n'
+					else:
+						portfolio_context += 'DEPLOY STATUS: No deployment has been run recently.\n\n'
+			except Exception as _dep_exc:
+				print(f'[OLLY] Deploy trigger error: {_dep_exc}')
+
 		# Web search via Perplexity
 		if _wants_web_search:
 			try:
@@ -27436,7 +28246,7 @@ def _ai_chat_inner(request):
 		import traceback as _tb
 		print("ai_chat portfolio context error:", _tb.format_exc())
 		portfolio_context = (
-			"You are Olympus AI, an intelligent assistant for Olympus Property Management. "
+			"You are Olly, the AI assistant for Olympus Property Management. "
 			f"Live portfolio data failed to load (error: {_ctx_exc}). "
 			"Do NOT say the system is unavailable or make up data. "
 			"State that the data could not be retrieved and describe the error to the user."
@@ -27688,13 +28498,39 @@ Return ONLY the JSON array. Return [] if nothing worth saving.""",
 	return JsonResponse({'reply': reply})
 
 
+def _olly_log(event, user='', detail=''):
+	"""Append a timestamped line to the Olly voice log for debugging."""
+	import os as _lo
+	from datetime import datetime as _ldt
+	# Write to project directory (always writable) - copies to Z:\app on Windows
+	_log_dir = 'Z:\\app' if _lo.name == 'nt' else _lo.path.dirname(_lo.path.dirname(_lo.path.abspath(__file__)))
+	_log_path = _lo.path.join(_log_dir, 'olly_voice_log.txt')
+	try:
+		ts = _ldt.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+		line = f'[{ts}] [{user}] {event}: {detail[:200]}\n'
+		with open(_log_path, 'a', encoding='utf-8') as _lf:
+			_lf.write(line)
+	except Exception:
+		pass
+
 def ai_chat(request):
 	"""Safety wrapper: ensures ai_chat ALWAYS returns JSON, never an HTML 500 page."""
 	try:
-		return _ai_chat_inner(request)
+		# Log the incoming request
+		_msg = ''
+		try:
+			_b = json.loads(request.body)
+			_msg = (_b.get('message') or '')[:100]
+		except Exception:
+			pass
+		_olly_log('CHAT_REQUEST', request.user.username, _msg)
+		result = _ai_chat_inner(request)
+		_olly_log('CHAT_RESPONSE', request.user.username, f'status={result.status_code}')
+		return result
 	except Exception:
 		import traceback as _tb
 		print('[OLLY] Unhandled exception in ai_chat:', _tb.format_exc())
+		_olly_log('CHAT_ERROR', request.user.username, _tb.format_exc()[:200])
 		return JsonResponse({'reply': 'Sorry, something went wrong on my end. Please try again.'}, status=200)
 
 
@@ -27719,6 +28555,8 @@ def ai_tts(request):
 		return JsonResponse({'error': 'Invalid request'}, status=400)
 	if not text:
 		return JsonResponse({'error': 'No text provided'}, status=400)
+
+	_olly_log('TTS_REQUEST', request.user.username, text[:150])
 
 	# Clean markdown for speech
 	import re
@@ -28149,7 +28987,7 @@ def ai_file_chat(request):
 			image_b64 = base64.b64encode(image_bytes).decode('utf-8')
 
 			system_prompt = (
-				"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+				"You are Olly, the AI assistant for Olympus Property Management. "
 				"The user has shared an image. Analyze it thoroughly and answer their question.\n\n"
 				"INSTRUCTIONS:\n"
 				"- Describe what you see in detail.\n"
@@ -28189,7 +29027,7 @@ def ai_file_chat(request):
 
 	# ── Build system prompt (for text-based files) ──
 	system_prompt = (
-		"You are Olympus AI, an intelligent data analyst assistant for Olympus Property Management. "
+		"You are Olly, the AI assistant for Olympus Property Management. "
 		"The user has uploaded a file for analysis. Your job is to carefully read the file contents and answer the user's question or provide a thorough analysis.\n\n"
 		"INSTRUCTIONS:\n"
 		"- Analyze the file data accurately. Do not invent or assume values not present.\n"
@@ -28375,7 +29213,7 @@ def _ai_agent_incidents(request, user_message, filters_dict, api_key):
 			return {'error': str(_te)}
 
 	system_prompt = (
-		"You are Olympus AI Agent on the Critical Incident Reporting page. "
+		"You are Olly, the AI assistant for Olympus Property Management, on the Critical Incident Reporting page. "
 		"You have tools to query the critical incident database. Use them to answer questions.\n\n"
 		"IMPORTANT: You can ONLY answer questions about critical incidents. "
 		"Do NOT answer questions about portfolio financials, occupancy, revenue, demographics, or other topics. "
@@ -29199,7 +30037,7 @@ def ai_agent(request):
 
 	# ── System prompt ─────────────────────────────────────────────────────────
 	system_prompt = (
-		"You are Olympus AI Agent, an autonomous assistant for Olympus Property Management. "
+		"You are Olly, the AI assistant for Olympus Property Management. "
 		"You have access to live portfolio database tools. Use them to answer the user's question accurately.\n\n"
 		"TOOLS AVAILABLE:\n"
 		"- get_portfolio_summary: overall portfolio KPIs\n"
@@ -31204,13 +32042,21 @@ def acquisitions_dashboard(request):
 	"""Acquisitions intelligence dashboard — standalone dark-theme page."""
 	import json
 	from django.core.cache import cache
-	try:
-		D, TP, TL, TS = _load_acquisitions_db()
-		if not D.get('kpi', {}).get('active_count'):
-			raise ValueError('No properties from DB, falling back to Excel')
-	except Exception as _db_ex:
-		logger.warning('Acquisitions DB load failed, falling back to Excel: %s', _db_ex)
-		D, TP, TL, TS = _load_acquisitions_excel()
+	_acq_cache = cache.get('acquisitions_db_data')
+	if request.GET.get('rebuild') == '1':
+		_acq_cache = None
+		cache.delete('acquisitions_db_data')
+	if _acq_cache:
+		D, TP, TL, TS = _acq_cache
+	else:
+		try:
+			D, TP, TL, TS = _load_acquisitions_db()
+			if not D.get('kpi', {}).get('active_count'):
+				raise ValueError('No properties from DB, falling back to Excel')
+		except Exception as _db_ex:
+			logger.warning('Acquisitions DB load failed, falling back to Excel: %s', _db_ex)
+			D, TP, TL, TS = _load_acquisitions_excel()
+		cache.set('acquisitions_db_data', (D, TP, TL, TS), 3600)  # 1 hour
 
 	# Build all-portfolio comps from financial data (cached) — filtered client-side by state/city
 	fl_comps = []
@@ -31243,11 +32089,26 @@ def acquisitions_dashboard(request):
 		logger.warning('acquisitions_dashboard: failed to build comps', exc_info=True)
 
 	try:
-		from dashboard.pipeline_scanner import scan_pipeline_deals
-		pipeline_deals = scan_pipeline_deals()
+		from django.db import connection as _pipe_conn
+		with _pipe_conn.cursor() as _cur:
+			_cur.execute("""
+				SELECT name, city, state, units, price, stage, target, type, note
+				FROM web_ai.acquisition_pipeline
+				ORDER BY price DESC
+			""")
+			_cols = [d[0] for d in _cur.description]
+			pipeline_deals = [dict(zip(_cols, row)) for row in _cur.fetchall()]
+			# ensure numeric types
+			for d in pipeline_deals:
+				d['units'] = int(d['units']) if d['units'] else 0
+				d['price'] = int(d['price']) if d['price'] else 0
 	except Exception as _pipe_ex:
-		logger.warning('Pipeline scanner failed: %s', _pipe_ex)
-		pipeline_deals = []
+		logger.warning('Pipeline DB query failed, falling back to file scanner: %s', _pipe_ex)
+		try:
+			from dashboard.pipeline_scanner import scan_pipeline_deals
+			pipeline_deals = scan_pipeline_deals()
+		except Exception:
+			pipeline_deals = []
 
 	# Auto-scan for new loan documents on page load
 	loan_scan_results = None
@@ -31566,7 +32427,8 @@ def market_research_api(request):
 	# ── Pull internal portfolio context matching the query location ──
 	portfolio_context = _get_portfolio_context(query)
 
-	PPLX_API_KEY = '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'
+	from django.conf import settings as _settings
+	PPLX_API_KEY = _settings.PERPLEXITY_API_KEY
 
 	try:
 		resp = requests.post(
@@ -33099,7 +33961,7 @@ def access_management(request):
         .values_list('page_slug', 'page_label', 'page_url_prefix')
     )
     # spdeveloper is excluded from display: it always has full access (not configurable).
-    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanager']
+    DISPLAY_GROUPS = ['spcorporate', 'spregionalmanager', 'spbusinessmanagers']
     from .page_registry import FULL_ACCESS_GROUPS as _FULL_ACCESS_GROUPS
 
     actor_email = (
@@ -39371,3 +40233,216 @@ def project_advance_api(request):
 		'phase': phase,
 		'item_id': item_id,
 	})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MOVE-IN GIFT FULFILLMENT (Loop & Tie)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+from dashboard.move_in_gifts_views import _move_in_gifts_get_new_residents, _move_in_gifts_get_yardi_residents
+
+@login_required
+def move_in_gifts_page(request):
+    import json as _json
+    from datetime import date
+    from dashboard.models import LoopTieHistory
+
+    last_batch = LoopTieHistory.objects.exclude(batch_date__isnull=True).exclude(batch_id='seed_from_csv').order_by('-batch_date').first()
+    last_batch_date = last_batch.batch_date if last_batch else date(2026, 3, 31)
+    from datetime import timedelta
+    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet sent
+
+    # Get RealPage (non-LivCor) residents from database
+    new_residents = _move_in_gifts_get_new_residents(last_batch_date)
+
+    # Get Yardi (LivCor) residents from uploaded files
+    yardi_residents, yardi_transfers = _move_in_gifts_get_yardi_residents(last_batch_date)
+    new_residents.extend(yardi_residents)
+
+    # Remove Yardi transfers from the combined list
+    if yardi_transfers:
+        new_residents = [r for r in new_residents if (r.get('property_number',''), r.get('unit',''), r.get('move_in','')[:10]) not in yardi_transfers]
+
+    # Dedupe against history
+    history_keys = set()
+    for h in LoopTieHistory.objects.values_list('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date'):
+        history_keys.add((str(h[0]).strip(), str(h[1]).strip(), (h[2] or '').lower(), (h[3] or '').lower(), str(h[4] or '')))
+
+    filtered = []
+    for r in new_residents:
+        key = (r['property_number'], r['member_id'], r['first_name'].lower(), r['last_name'].lower(), r['move_in'])
+        if key not in history_keys:
+            filtered.append(r)
+
+    prop_counts = {}
+    for r in filtered:
+        prop_counts[r['property_name']] = prop_counts.get(r['property_name'], 0) + 1
+
+    # Recent batches for history tab
+    recent_batches = list(LoopTieHistory.objects.exclude(batch_id='seed_from_csv').exclude(batch_date__isnull=True).values('batch_date', 'batch_id').distinct().order_by('-batch_date')[:20])
+
+    context = {
+        'residents': filtered,
+        'residents_json': _json.dumps(filtered),
+        'total_count': len(filtered),
+        'property_count': len(prop_counts),
+        'prop_counts_json': _json.dumps(sorted(prop_counts.items(), key=lambda x: -x[1])),
+        'last_batch_date': last_batch_date,
+        'since_date': since_date,
+        'history_count': LoopTieHistory.objects.count(),
+        'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
+        'page_title': 'Move-In Gift Fulfillment',
+    }
+    return render(request, 'dashboard/move_in_gifts.html', context)
+
+
+@login_required
+def move_in_gifts_send_api(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    import json as _json
+    from datetime import date, datetime
+    from dashboard.models import LoopTieHistory
+    try:
+        body = _json.loads(request.body)
+        residents = body.get('residents', [])
+    except Exception:
+        return JsonResponse({'error': 'Invalid request'}, status=400)
+    if not residents:
+        return JsonResponse({'error': 'No residents to send'}, status=400)
+
+    today = date.today()
+    batch_id = 'batch_' + today.strftime('%Y%m%d') + '_' + request.user.username
+
+    saved = 0
+    for r in residents:
+        try:
+            mid = None
+            if r.get('move_in'):
+                try: mid = datetime.strptime(r['move_in'], '%Y-%m-%d').date()
+                except: pass
+            LoopTieHistory.objects.update_or_create(
+                property_number=r.get('property_number', ''),
+                resident_member_id=r.get('member_id', ''),
+                first_name=r.get('first_name', '').lower(),
+                last_name=r.get('last_name', '').lower(),
+                move_in_date=mid,
+                defaults={
+                    'property_name': r.get('property_name', ''),
+                    'unit_number': r.get('unit', ''),
+                    'email': r.get('email', ''),
+                    'phone': r.get('phone', ''),
+                    'household_status': r.get('status', ''),
+                    'resident_since': mid,
+                    'batch_date': today,
+                    'batch_id': batch_id,
+                    'source': 'realpage',
+                }
+            )
+            saved += 1
+        except Exception as e:
+            print(f'[LOOP_TIE] Save error: {e}')
+
+    # Build CSV attachment
+    import io, csv as _csv_mod, base64
+    csv_buf = io.StringIO()
+    writer = _csv_mod.writer(csv_buf)
+    writer.writerow(['Property Name', 'Property Number', 'Unit #', 'Resident Member ID', 'First Name', 'Last Name', 'E-mail', 'Move-in Date', 'Relationship (Household Status)', 'Resident Since', 'Cell Phone'])
+    for r in residents:
+        writer.writerow([r.get('property_name',''), r.get('property_number',''), r.get('unit',''), r.get('member_id',''), r.get('first_name',''), r.get('last_name',''), r.get('email',''), r.get('move_in',''), r.get('status',''), r.get('move_in',''), r.get('phone','')])
+    csv_bytes = csv_buf.getvalue().encode('utf-8')
+    csv_b64 = base64.b64encode(csv_bytes).decode('ascii')
+    csv_filename = 'LoopAndTie_' + today.strftime('%Y%m%d') + '.csv'
+
+    # Send email with CSV attached
+    email_sent = False
+    try:
+        from dashboard.graph_api import send_mail
+        user_email = request.user.email or 'revenuemanagement@olympusproperty.com'
+        move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
+        earliest = min(move_in_dates) if move_in_dates else str(today)
+        latest = max(move_in_dates) if move_in_dates else str(today)
+        subject = 'Loop & Tie Move-In Report (' + earliest + ' - ' + latest + ')'
+        body_html = '<p>Hello Chandler,</p><p>Please find the move-in report for ' + earliest + ' - ' + latest + ' attached. ' + str(len(residents)) + ' new residents.</p><p>Sent from Olympus AI by ' + (request.user.get_full_name() or request.user.username) + '.</p>'
+        email_sent = send_mail(
+            from_email=user_email,
+            to_emails=['chandler.chesnut@olympusproperty.com'],
+            subject=subject, body_html=body_html,
+            cc_emails=['sarah.gencarella@olympusproperty.com', 'kaley.rafferty@olympusproperty.com', 'revenuemanagement@olympusproperty.com', 'Julia.Lawhorne@olympusproperty.com'],
+            attachments=[{
+                'name': csv_filename,
+                'content': csv_b64,
+                'content_type': 'text/csv',
+            }],
+        )
+    except Exception as e:
+        print('[LOOP_TIE] Email error: ' + str(e))
+
+    return JsonResponse({'status': 'ok', 'saved': saved, 'batch_id': batch_id, 'email_sent': email_sent})
+
+
+@login_required
+def move_in_gifts_download_api(request):
+    import json as _json
+    from django.http import HttpResponse
+    import csv as _csv, datetime
+    try:
+        body = _json.loads(request.body) if request.method == 'POST' else {}
+        residents = body.get('residents', [])
+    except: residents = []
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = f'attachment; filename="LoopAndTie_{datetime.date.today().strftime("%Y%m%d")}.csv"'
+    writer = _csv.writer(response)
+    writer.writerow(['Property Name', 'Property Number', 'Unit #', 'Resident Member ID', 'First Name', 'Last Name', 'E-mail', 'Move-in Date', 'Relationship (Household Status)', 'Resident Since', 'Cell Phone'])
+    for r in residents:
+        writer.writerow([r.get('property_name',''), r.get('property_number',''), r.get('unit',''), r.get('member_id',''), r.get('first_name',''), r.get('last_name',''), r.get('email',''), r.get('move_in',''), r.get('status',''), r.get('move_in',''), r.get('phone','')])
+    return response
+
+
+@login_required
+def move_in_gifts_history_api(request):
+    """Paginated history of gift recipients."""
+    from dashboard.models import LoopTieHistory
+    page = int(request.GET.get('page', 1))
+    search = request.GET.get('search', '').strip().lower()
+    sort_key = request.GET.get('sort', 'batch_date')
+    sort_dir = request.GET.get('dir', 'desc')
+    per_page = 50
+
+    allowed_sort_keys = {
+        'batch_date': 'batch_date',
+        'property_name': 'property_name',
+        'unit_number': 'unit_number',
+        'first_name': 'first_name',
+        'last_name': 'last_name',
+        'move_in_date': 'move_in_date',
+        'source': 'source',
+    }
+    db_sort = allowed_sort_keys.get(sort_key, 'batch_date')
+    if sort_dir == 'asc':
+        order = [db_sort, 'created_at']
+    else:
+        order = [f'-{db_sort}', '-created_at']
+
+    qs = LoopTieHistory.objects.all().order_by(*order)
+    if search:
+        from django.db.models import Q
+        qs = qs.filter(
+            Q(first_name__icontains=search) | Q(last_name__icontains=search) |
+            Q(property_name__icontains=search) | Q(email__icontains=search)
+        )
+
+    total = qs.count()
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    start = (page - 1) * per_page
+
+    results = list(qs[start:start+per_page].values(
+        'property_name', 'unit_number', 'first_name', 'last_name',
+        'email', 'phone', 'move_in_date', 'batch_date', 'batch_id', 'source'
+    ))
+    for r in results:
+        r['move_in_date'] = str(r['move_in_date']) if r['move_in_date'] else ''
+        r['batch_date'] = str(r['batch_date']) if r['batch_date'] else ''
+
+    return JsonResponse({'results': results, 'page': page, 'total_pages': total_pages, 'total': total})

@@ -7,7 +7,7 @@ class PropertyMaster(models.Model):
 	property_name = models.TextField(blank=True, null=True)
 
 	class Meta:
-		db_table = 'property_master'
+		db_table = '"web_ai"."property_master"'
 
 
 
@@ -1051,7 +1051,7 @@ class RenewalTrackingOverride(models.Model):
 	updated_at = models.DateTimeField(auto_now=True)
 
 	class Meta:
-		db_table = 'renewal_tracking_override'
+		db_table = '"web_ai"."renewal_tracking_override"'
 		unique_together = ('site_id_property_unit_number', 'lease_expiration')
 
 
@@ -1106,7 +1106,7 @@ class CriticalIncident(models.Model):
 	is_new = models.BooleanField(default=False, help_text='True for incidents added in the latest upload that were not in the prior upload')
 
 	class Meta:
-		db_table = 'critical_incident'
+		db_table = '"web_ai"."critical_incident"'
 		ordering = ['-incident_datetime']
 		indexes = [
 			models.Index(fields=['state']),
@@ -1152,7 +1152,7 @@ class BudgetLineItem(models.Model):
 	import_batch = models.CharField(max_length=50, blank=True, default='')
 
 	class Meta:
-		db_table = 'budget_line_item'
+		db_table = '"web_ai"."budget_line_item"'
 		unique_together = ('property_code', 'year', 'month', 'account_code')
 		indexes = [
 			models.Index(fields=['year', 'month']),
@@ -1190,7 +1190,7 @@ class IncomeStatementActual(models.Model):
 	import_batch = models.CharField(max_length=50, blank=True, default='')
 
 	class Meta:
-		db_table = 'income_statement_actual'
+		db_table = '"web_ai"."income_statement_actual"'
 		unique_together = ('property_code', 'year', 'month', 'account_code', 'is_mtd')
 		indexes = [
 			models.Index(fields=['property_code']),
@@ -1225,7 +1225,7 @@ class ComparativeBalanceSheet(models.Model):
 	import_batch = models.CharField(max_length=50, blank=True, default='')
 
 	class Meta:
-		db_table = 'comparative_balance_sheet'
+		db_table = '"web_ai"."comparative_balance_sheet"'
 		indexes = [
 			models.Index(fields=['property_code']),
 			models.Index(fields=['as_of_date']),
@@ -1267,7 +1267,7 @@ class IncomeStatementSummary(models.Model):
 	import_batch = models.CharField(max_length=50, blank=True, default='')
 
 	class Meta:
-		db_table = 'income_statement_summary'
+		db_table = '"web_ai"."income_statement_summary"'
 		unique_together = ('property_code', 'account_name', 'year', 'period_type')
 		indexes = [
 			models.Index(fields=['property_code']),
@@ -1294,7 +1294,7 @@ class GroupAccessPolicy(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'group_access_policy'
+        db_table = '"web_ai"."group_access_policy"'
         unique_together = ('group_name', 'page_slug')
         ordering = ['group_name', 'page_slug']
 
@@ -1315,7 +1315,7 @@ class UserAccessOverride(models.Model):
     notes = models.TextField(blank=True, default='')
 
     class Meta:
-        db_table = 'user_access_override'
+        db_table = '"web_ai"."user_access_override"'
         unique_together = ('email', 'page_slug')
         ordering = ['email', 'page_slug']
 
@@ -1334,7 +1334,7 @@ class BudgetBuilderEntry(models.Model):
     updated_by = models.EmailField(blank=True, default='')
 
     class Meta:
-        db_table = 'budget_builder_entry'
+        db_table = '"web_ai"."budget_builder_entry"'
         unique_together = ('property_code', 'year', 'account_name', 'month')
         ordering = ['property_code', 'year', 'account_name', 'month']
 
@@ -1354,7 +1354,7 @@ class AccessChangeLog(models.Model):
     details = models.JSONField(default=dict)
 
     class Meta:
-        db_table = 'access_change_log'
+        db_table = '"web_ai"."access_change_log"'
         ordering = ['-timestamp']
 
     def __str__(self):
@@ -1381,7 +1381,7 @@ class MarketRentResearch(models.Model):
     valid_until = models.DateTimeField(help_text='Next Sunday 2:00am CT')
 
     class Meta:
-        db_table = 'market_rent_research'
+        db_table = '"web_ai"."market_rent_research"'
         ordering = ['-researched_at']
         indexes = [
             models.Index(fields=['property_number', '-researched_at']),
@@ -1417,7 +1417,7 @@ class ExpenseUserRole(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'expense_user_role'
+        db_table = '"web_ai"."expense_user_role"'
 
     def __str__(self):
         return f"{self.user.email} → {self.role}"
@@ -1458,7 +1458,7 @@ class ExpenseReport(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'expense_report'
+        db_table = '"web_ai"."expense_report"'
         ordering = ['-created_at']
 
     def __str__(self):
@@ -1543,7 +1543,7 @@ class Expense(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'expense'
+        db_table = '"web_ai"."expense"'
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['submitted_by', 'status']),
@@ -1570,7 +1570,7 @@ class ExpenseAttachment(models.Model):
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = 'expense_attachment'
+        db_table = '"web_ai"."expense_attachment"'
 
     def __str__(self):
         return f"{self.original_filename} → {self.expense.expense_number}"
@@ -1591,7 +1591,7 @@ class ExpenseComment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = 'expense_comment'
+        db_table = '"web_ai"."expense_comment"'
         ordering = ['created_at']
 
     def __str__(self):
@@ -1616,7 +1616,7 @@ class ExpenseAuditLog(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = 'expense_audit_log'
+        db_table = '"web_ai"."expense_audit_log"'
         ordering = ['created_at']
 
     def __str__(self):
@@ -1638,7 +1638,7 @@ class ExpenseTemplate(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = 'expense_template'
+        db_table = '"web_ai"."expense_template"'
         ordering = ['name']
 
     def __str__(self):
@@ -1670,7 +1670,7 @@ class SiteVisit(models.Model):
     )
 
     class Meta:
-        db_table = 'site_visit'
+        db_table = '"web_ai"."site_visit"'
         ordering = ['-visit_date']
 
     def __str__(self):
@@ -1693,7 +1693,7 @@ class OllyConversation(models.Model):
     state_filter = models.CharField(max_length=10, blank=True, default='')
 
     class Meta:
-        db_table = 'olly_conversation'
+        db_table = '"web_ai"."olly_conversation"'
         ordering = ['-started_at']
 
     def __str__(self):
@@ -1711,7 +1711,7 @@ class OllyMessage(models.Model):
     tokens_used = models.IntegerField(default=0)
 
     class Meta:
-        db_table = 'olly_message'
+        db_table = '"web_ai"."olly_message"'
         ordering = ['created_at']
 
     def __str__(self):
@@ -1749,7 +1749,7 @@ class OllyKnowledge(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'olly_knowledge'
+        db_table = '"web_ai"."olly_knowledge"'
         ordering = ['-updated_at']
 
     def __str__(self):
@@ -1771,7 +1771,7 @@ class OllyUserProfile(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'olly_user_profile'
+        db_table = '"web_ai"."olly_user_profile"'
 
     def __str__(self):
         return f"Olly Profile: {self.user.get_full_name() or self.user.username}"
@@ -1799,7 +1799,7 @@ class OllyEmployee(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'olly_employee'
+        db_table = '"web_ai"."olly_employee"'
         ordering = ['last_name', 'first_name']
         indexes = [
             models.Index(fields=['employment_status']),
@@ -1848,7 +1848,7 @@ class OllyAccessTier(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'olly_access_tier'
+        db_table = '"web_ai"."olly_access_tier"'
         ordering = ['-tier', 'job_title_pattern']
 
     def __str__(self):
@@ -1888,7 +1888,7 @@ class EliseAIMetrics(models.Model):
     imported_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'elise_ai_metrics'
+        db_table = '"web_ai"."elise_ai_metrics"'
         ordering = ['property_name']
         indexes = [
             models.Index(fields=['property_name']),
@@ -1897,3 +1897,35 @@ class EliseAIMetrics(models.Model):
 
     def __str__(self):
         return f"{self.property_name} ({self.report_end})"
+
+
+class LoopTieHistory(models.Model):
+    """History of residents who received Loop & Tie welcome gifts.
+    Used to prevent duplicate gifts and track batch sends.
+    """
+    property_name = models.CharField(max_length=200)
+    property_number = models.CharField(max_length=20, db_index=True)  # OneSiteID
+    unit_number = models.CharField(max_length=20)
+    resident_member_id = models.CharField(max_length=20)
+    first_name = models.CharField(max_length=100)  # stored lowercase
+    last_name = models.CharField(max_length=100)   # stored lowercase
+    email = models.CharField(max_length=200, blank=True, default='')
+    phone = models.CharField(max_length=30, blank=True, default='')
+    move_in_date = models.DateField(null=True, blank=True)
+    household_status = models.CharField(max_length=50, blank=True, default='')
+    resident_since = models.DateField(null=True, blank=True)
+    batch_date = models.DateField(null=True, blank=True, db_index=True)
+    batch_id = models.CharField(max_length=50, blank=True, default='')
+    source = models.CharField(max_length=20, default='realpage')  # realpage or yardi
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."loop_tie_history"'
+        unique_together = ('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date')
+        indexes = [
+            models.Index(fields=['batch_date']),
+            models.Index(fields=['move_in_date']),
+        ]
+
+    def __str__(self):
+        return f"{self.first_name} {self.last_name} @ {self.property_name} ({self.move_in_date})"

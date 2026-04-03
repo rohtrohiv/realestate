@@ -1302,7 +1302,7 @@ function initPipelineTab(){
     {l:'Deals in Pipeline',   v:totalDeals.toString(),      m:PIPELINE_STAGES.length+' active stages',a:'#2E86C1',t:'Total number of deals currently in the acquisition pipeline.'},
     {l:'Total Pipeline Value',v:fM(totalVal),  m:fN(totalUnits)+' prospective units',a:'#E8B74A',t:'Combined value of all deals in the pipeline.'},
     {l:'Late-Stage Value',    v:fM(closingVal), m:'Due diligence through closing',a:'#7DCEA0',t:'Value of deals in late-stage (diligence, financing, closing).'},
-    {l:'Avg Deal Size',       v:fM(totalVal/totalDeals),    m:'Across all pipeline stages',a:'#8E7CC3',t:'Average deal size across all pipeline stages.'},
+    {l:'Avg Deal Size',       v:totalDeals?fM(totalVal/totalDeals):'$0M',    m:'Across all pipeline stages',a:'#8E7CC3',t:'Average deal size across all pipeline stages.'},
   ]);
 
   renderPipelineBoard('all');

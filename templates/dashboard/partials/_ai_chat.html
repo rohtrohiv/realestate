@@ -19,6 +19,21 @@
     </label>
   </div>
   <div class="olly-body" id="ollyOverlayBody"></div>
+  <div style="padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.08);">
+    <div id="ollyTextBar" style="display:none;flex;gap:4px;align-items:center;">
+      <input type="text" id="ollyTextInput" placeholder="Paste a file path or type a message..."
+        style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:#E2E8F0;font-size:12px;outline:none;"
+        onkeydown="if(event.key==='Enter'&&this.value.trim()){_ollyProcessingVoice=false;_sendToOlly(this.value.trim());this.value='';document.getElementById('ollyTextBar').style.display='none';}" />
+      <button onclick="var inp=document.getElementById('ollyTextInput');if(inp.value.trim()){_ollyProcessingVoice=false;_sendToOlly(inp.value.trim());inp.value='';document.getElementById('ollyTextBar').style.display='none';}"
+        style="background:#E8B74A;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;color:#0F172A;font-size:11px;font-weight:600;">Send</button>
+    </div>
+    <button id="ollyTypeToggle" onclick="var bar=document.getElementById('ollyTextBar');var vis=bar.style.display==='flex';bar.style.display=vis?'none':'flex';if(!vis)document.getElementById('ollyTextInput').focus();"
+      style="background:none;border:none;cursor:pointer;color:#94A3B8;font-size:10px;display:flex;align-items:center;gap:4px;padding:2px 0;"
+      title="Type or paste a file path">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h8M6 16h12"/></svg>
+      Type / Paste
+    </button>
+  </div>
 </div>
 
 <!-- ── Olly Hand Raise Widget (shown during meeting mode when Olly has something to say) ── -->
@@ -785,21 +800,29 @@ function _ensureDataLabels() {
 function buildChartConfig(cfg, forPDF) {
   _ensureDataLabels();
   const hasDL = !!window.ChartDataLabels;
-  const isPie = cfg.chart_type === 'pie' || cfg.chart_type === 'doughnut';
-  const isLine = cfg.chart_type === 'line';
+  // Normalize: accept both custom format (chart_type/labels/datasets) AND standard Chart.js format (type/data.labels/data.datasets)
+  const chartType = cfg.chart_type || cfg.type || 'bar';
+  const chartLabels = cfg.labels || (cfg.data && cfg.data.labels) || [];
+  const chartDatasets = cfg.datasets || (cfg.data && cfg.data.datasets) || [];
+  const chartTitle = cfg.title || (cfg.options && cfg.options.plugins && cfg.options.plugins.title && cfg.options.plugins.title.text) || '';
+  // Merge y-axis options from Claude's output if present
+  const yOpts = (cfg.options && cfg.options.scales && cfg.options.scales.y) || {};
+
+  const isPie = chartType === 'pie' || chartType === 'doughnut';
+  const isLine = chartType === 'line';
   const textColor = forPDF ? '#1E293B' : '#E2E8F0';
   const subColor  = forPDF ? '#475569' : '#94A3B8';
   const gridColor = forPDF ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)';
   const bgColor   = forPDF ? '#FFFFFF' : undefined;
 
-  const datasets = (cfg.datasets || []).map((ds, i) => ({
+  const datasets = (chartDatasets).map((ds, i) => ({
     label: ds.label,
     data: ds.data,
-    backgroundColor: isPie ? chartColors.slice(0, ds.data.length) : (isLine ? chartBgColors[i % chartBgColors.length] : chartColors.slice(0, ds.data.length)),
-    borderColor: isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length],
+    backgroundColor: ds.backgroundColor || (isPie ? chartColors.slice(0, ds.data.length) : (isLine ? (ds.borderColor ? ds.borderColor + '22' : chartBgColors[i % chartBgColors.length]) : chartColors.slice(0, ds.data.length))),
+    borderColor: ds.borderColor || (isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length]),
     borderWidth: isLine ? 3 : 2,
-    tension: 0.3,
-    fill: isLine,
+    tension: ds.tension != null ? ds.tension : 0.3,
+    fill: ds.fill != null ? ds.fill : isLine,
     pointRadius: isLine ? 5 : 0,
     pointBackgroundColor: chartColors[i % chartColors.length],
     pointBorderColor: forPDF ? '#fff' : '#1E293B',
@@ -810,8 +833,8 @@ function buildChartConfig(cfg, forPDF) {
   }));
 
   return {
-    type: cfg.chart_type || 'bar',
-    data: { labels: cfg.labels || [], datasets },
+    type: chartType,
+    data: { labels: chartLabels, datasets },
     plugins: hasDL ? [ChartDataLabels] : [],
     options: {
       responsive: true,
@@ -819,7 +842,7 @@ function buildChartConfig(cfg, forPDF) {
       animation: forPDF ? false : { duration: 600 },
       layout: { padding: { top: 10, bottom: 5, left: 5, right: 5 } },
       plugins: {
-        title: { display: true, text: cfg.title || '', color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
+        title: { display: true, text: chartTitle, color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
         legend: { labels: { color: subColor, font: { size: forPDF ? 13 : 11 }, usePointStyle: true, pointStyle: 'circle', padding: 16 } },
         datalabels: hasDL ? {
           display: true,
@@ -831,7 +854,7 @@ function buildChartConfig(cfg, forPDF) {
           formatter: (val) => {
             if (val >= 1000000) return '$' + (val/1000000).toFixed(1) + 'M';
             if (val >= 1000) return val >= 10000 ? '$' + (val/1000).toFixed(0) + 'K' : val.toLocaleString();
-            if (val % 1 !== 0) return val.toFixed(1) + (cfg.title?.toLowerCase().includes('occupanc') || cfg.title?.toLowerCase().includes('rate') || cfg.title?.toLowerCase().includes('%') ? '%' : '');
+            if (val % 1 !== 0) return val.toFixed(1) + (chartTitle.toLowerCase().includes('occupanc') || chartTitle.toLowerCase().includes('rate') || chartTitle.toLowerCase().includes('%') ? '%' : '');
             return val.toLocaleString();
           },
         } : { display: false },
@@ -845,6 +868,8 @@ function buildChartConfig(cfg, forPDF) {
           ticks: { color: subColor, font: { size: forPDF ? 12 : 10 } },
           grid: { color: gridColor },
           beginAtZero: false,
+          ...(yOpts.min != null ? { min: yOpts.min } : {}),
+          ...(yOpts.max != null ? { max: yOpts.max } : {}),
         },
       },
     },
@@ -1207,6 +1232,7 @@ var _isListening = false;
 var _speechRec = null;
 var _handsFree = false;
 var _ollyConversationActive = false;
+var _ollyProcessingVoice = false; // Lock: true while a voice message is being sent/processed
 var _voiceTranscript = '';
 var _silenceTimeout = null;
 var _idleTimeout = null;
@@ -1229,6 +1255,10 @@ function _beginConversation() {
   _stopWakeWordListener();
   _stopVoice();
   stopOllyAudio();
+  // Reset all locks to ensure clean start
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
   // Unlock AudioContext immediately on user click — must happen in direct gesture handler
   _unlockAudioCtx();
   sessionStorage.setItem('olly_voice_enabled', '1');
@@ -1256,6 +1286,9 @@ function _beginConversation() {
 
 function _endConversation() {
   _ollyConversationActive = false;
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
   _stopVoice();
   clearTimeout(_idleTimeout);
   var btn = document.getElementById('aiToggle');
@@ -1267,6 +1300,10 @@ function _endConversation() {
 
 function _startVoice() {
   if (_isListening || !_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
+  // Kill wake word listener completely before starting voice recognition
+  _stopWakeWordListener();
+  // Kill any existing speech rec to prevent duplicates
+  if (_speechRec) { try { _speechRec.onresult = null; _speechRec.onend = null; _speechRec.stop(); } catch(ex) {} _speechRec = null; }
   var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   _speechRec = new SpeechRec();
   _speechRec.continuous = true;
@@ -1284,25 +1321,51 @@ function _startVoice() {
   _resetIdleTimer();
 
   _speechRec.onresult = function(e) {
+    if (_ollyProcessingVoice) return; // Already processing — ignore
     var full = '';
     for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
     _voiceTranscript = full.trim();
+    // Show live transcript on the button
+    var _lbl = document.getElementById('aiToggleLabel');
+    if (_lbl && _voiceTranscript) _lbl.textContent = '🎤 ' + _voiceTranscript.substring(0, 30) + (_voiceTranscript.length > 30 ? '...' : '');
+    else if (_lbl && !_voiceTranscript) _lbl.textContent = 'Listening...';
     _resetIdleTimer(); // Reset idle on any speech
     // Auto-send after 1.8s of silence following speech
     clearTimeout(_silenceTimeout);
     if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
-      _silenceTimeout = setTimeout(function() { _processVoice(); }, 1800);
+      _silenceTimeout = setTimeout(function() {
+        if (!_ollyProcessingVoice) _processVoice();
+      }, 1800);
     }
   };
   _speechRec.onend = function() {
-    if (_isListening && _ollyConversationActive) {
-      try { _speechRec.start(); } catch(ex) { _isListening = false; }
+    if (_isListening && _ollyConversationActive && !_ollySpeaking && !_ollyAudio && !_ollyAudioSource) {
+      // Restart immediately — Edge/Chrome kill continuous recognition randomly
+      setTimeout(function() {
+        if (_isListening && _ollyConversationActive && !_ollySpeaking) {
+          try { _speechRec.start(); } catch(ex) { _isListening = false; }
+        }
+      }, 100);  // 100ms restart — fast enough to not miss speech
     }
   };
   _speechRec.onerror = function(e) {
-    if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('STT:', e.error);
+    if (e.error === 'not-allowed') {
+      _showOllyToast('Mic permission denied — click the lock icon in the address bar and allow microphone access, then try again.');
+      _isListening = false;
+      _ollyProcessingVoice = false;
+    } else if (e.error === 'network') {
+      _showOllyToast('Speech recognition network error — check your internet connection.');
+      _isListening = false;
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      console.warn('STT error:', e.error);
+    }
   };
-  try { _speechRec.start(); } catch(ex) {}
+  try {
+    _speechRec.start();
+  } catch(ex) {
+    _showOllyToast('Could not start mic — check microphone permissions.');
+    _isListening = false;
+  }
 }
 
 function _stopVoice() {
@@ -1326,23 +1389,38 @@ function _resetIdleTimer() {
 
 function _processVoice() {
   if (!_voiceTranscript) return;
+  if (_ollyProcessingVoice) { console.log('Olly: already processing, ignoring:', _voiceTranscript); return; }
   var text = _voiceTranscript;
   _voiceTranscript = '';
+
+  // ── Echo suppression: ignore if Olly is speaking or just finished ──
+  if (_ollySpeaking || _ollyJustSpoke || _ollyAudio || _ollyAudioSource) {
+    console.log('Olly: suppressed echo/overlap transcript:', text);
+    return;
+  }
+  // Ignore very short transcripts (likely mic noise or echo fragments)
+  if (text.trim().length < 3) { return; }
+
+  // Lock — prevent duplicate sends
+  _ollyProcessingVoice = true;
 
   // ── Voice commands Olly handles directly (no AI call needed) ──
   var cmd = text.toLowerCase().trim();
   if (cmd.includes('close') && (cmd.includes('window') || cmd.includes('overlay') || cmd.includes('that') || cmd.includes('this') || cmd === 'close' || cmd === 'close it')) {
+    _ollyProcessingVoice = false;
     closeOllyOverlay();
     _resetIdleTimer();
     return;
   }
   if (cmd === 'stop' || cmd === 'stop talking' || cmd === 'shut up' || cmd === 'be quiet' || cmd === 'never mind') {
+    _ollyProcessingVoice = false;
     stopOllyAudio();
     closeOllyOverlay();
     _resetIdleTimer();
     return;
   }
   if (cmd.includes('goodbye') || cmd.includes('bye') || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done') || cmd.includes('no thank') || cmd.includes('no thanks') || cmd.includes('nope') || cmd.includes('nothing else') || cmd.includes('all good') || cmd.includes('that\'s it') || cmd.includes('that is it') || cmd.includes('we\'re good') || cmd.includes('go away')) {
+    _ollyProcessingVoice = false;
     closeOllyOverlay();
     stopOllyAudio();
     speakText("Talk to you later! Just say Hey Olly when you need me.");
@@ -1401,14 +1479,16 @@ async function _sendToOlly(text) {
       })
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    // Cap spoken text to first ~500 chars for voice (rest is visual)
-    if (spokenText.length > 500) {
-      var cutoff = spokenText.lastIndexOf('.', 500);
-      if (cutoff < 200) cutoff = 500;
+    // Cap spoken text to first ~1500 chars for voice (rest is visual)
+    if (spokenText.length > 1500) {
+      var cutoff = spokenText.lastIndexOf('.', 1500);
+      if (cutoff < 500) cutoff = 1500;
       spokenText = spokenText.substring(0, cutoff + 1);
     }
+    _ollyProcessingVoice = false; // Unlock before speaking
     speakText(spokenText);
   } catch(e) {
+    _ollyProcessingVoice = false; // Unlock on error too
     document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
     _showOllyToast('Connection error. Try again.');
     if (_ollyConversationActive) setTimeout(function() { _startVoice(); }, 1000);
@@ -1522,10 +1602,14 @@ function _withAudioCtx(buf, onReady, onFallback) {
   }
 }
 
+var _ollySpeaking = false;
 function speakText(text) {
-  // Stop any currently playing audio
+  // Stop any currently playing audio and kill any active speech recognition
   if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
   if (_ollyAudio) { _ollyAudio.pause(); try { URL.revokeObjectURL(_ollyAudio.src); } catch(ex) {} _ollyAudio = null; }
+  _stopVoice(); // Kill mic while speaking to prevent echo feedback
+  _stopWakeWordListener(); // Kill wake word while speaking
+  _ollySpeaking = true;
 
   var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
     .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
@@ -1615,15 +1699,20 @@ function _playViaBlobUrl(buf) {
 
 // Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
 
+var _ollyJustSpoke = false;
 function _resumeListening() {
+  _ollySpeaking = false;
   // After Olly finishes speaking, resume listening and reset idle timer
+  // Use a longer delay to prevent mic from picking up speaker echo
   if (_ollyConversationActive && !_ollyAudio && !_ollyAudioSource) {
+    _ollyJustSpoke = true;
     _resetIdleTimer();
     var btn = document.getElementById('aiToggle');
     if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
     setTimeout(function() {
-      if (!_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
-    }, 800);
+      _ollyJustSpoke = false;
+      if (!_ollySpeaking && !_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
+    }, 1500);
   }
 }
 
@@ -1691,7 +1780,10 @@ function _startWakeWordListener() {
 
 function _stopWakeWordListener() {
   _wakeWordActive = false;
-  if (_wakeWordRec) { try { _wakeWordRec.stop(); } catch(ex) {} }
+  if (_wakeWordRec) {
+    try { _wakeWordRec.onresult = null; _wakeWordRec.onend = null; _wakeWordRec.onerror = null; _wakeWordRec.stop(); } catch(ex) {}
+    _wakeWordRec = null;
+  }
 }
 
 // When conversation ends, start wake word listener after idle period

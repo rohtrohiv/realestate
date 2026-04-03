@@ -1256,8 +1256,7 @@ a.card.kpi:hover, div.card.kpi:hover {
         </div>
         <div style="height:24px;"></div>
 
-        {% if is_developer %}
-        <!-- ══ Service Card Modal (developer only) ══ -->
+        <!-- ══ Service Card Modal ══ -->
         <div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
           <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
@@ -1320,12 +1319,12 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           avg_turn_time: {
             title: 'Avg Turn Time',
-            formula: 'AVG(average_turn_time) across all properties',
-            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-            fields: ['average_turn_time', 'enddateofmonth'],
-            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
-            yoy: 'Compares selected month vs same month prior year',
-            notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+            formula: {% if kpi.turn_is_mtd %}'AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history WHERE is_current_turn = 1 AND move_in_date >= first of current month'{% else %}'Weighted pooled AVG(average_turn_time) from web_ai.olympus_lease_kpis_trend_monthly for period: {{ selected_period|default:""|escapejs }}'{% endif %},
+            tables: {% if kpi.turn_is_mtd %}['analytics.fact_turnover_history (LIVE MTD)']{% else %}['web_ai.olympus_lease_kpis_trend_monthly']{% endif %},
+            fields: ['turnover_days', 'move_in_date', 'is_current_turn', 'average_turn_time', 'enddateofmonth'],
+            filters: {% if kpi.turn_is_mtd %}['Excludes LivCor/Blackstone', 'Date filter: move_in_date >= first of current month', 'is_current_turn = 1 (only completed turns)', 'Mode: LIVE MTD — {{ kpi.turn_unit_count }} units turned as of today']{% else %}['Excludes LivCor/Blackstone', 'Period filter: enddateofmonth = {{ selected_period|default:""|escapejs }}']{% endif %},
+            yoy: 'Compares selected month vs same month prior year (historical only, not shown for MTD)',
+            notes: {% if kpi.turn_is_mtd %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Current mode: LIVE MTD</strong> \u2014 querying analytics.fact_turnover_history for units that completed their turn this month.<br><strong>{{ kpi.turn_unit_count }} units</strong> turned so far with an average of <strong>{{ kpi.avg_turn_time }} days</strong>.'{% else %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Historical mode:</strong> Weighted pooled average from KPI monthly table for the selected period.'{% endif %}
           },
           delinquency: {
             title: 'Delinquency',
@@ -1396,9 +1395,11 @@ a.card.kpi:hover, div.card.kpi:hover {
           var sc = KPI_SERVICE_CARDS[kpiKey];
           if (!sc) return;
           document.getElementById('scTitle').textContent = sc.title;
+          var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
+          var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
           var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
           var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
           html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
@@ -1421,8 +1422,43 @@ a.card.kpi:hover, div.card.kpi:hover {
           document.getElementById('scBody').innerHTML = html;
           document.getElementById('serviceCardModal').style.display = 'flex';
         }
+        // ── Inject gear icons onto KPI cards ──
+        var _gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+        var _kpiLabelMap = {
+          'occupancy': 'occupancy',
+          'exposure (8 wks)': 'exposure',
+          'exposure': 'exposure',
+          'renewal conv.': 'renewal_conversion',
+          'renewal conversion': 'renewal_conversion',
+          'trade out': 'trade_out',
+          'service requests': 'service_requests',
+          'avg turn time': 'avg_turn_time',
+          'delinquency': 'delinquency',
+          'executed rent yoy': 'executed_rent_yoy',
+          'in-place rent/sqft': 'in_place_rent_per_sqft',
+          'in-place rent / sq.ft.': 'in_place_rent_per_sqft',
+          'yoy operating revenue': 'yoy_change_operating_revenue',
+          'yoy expense': 'yoy_change_expense',
+          'noi as % of revenue': 'noi_percent_revenue',
+          'noi % revenue': 'noi_percent_revenue',
+        };
+        document.querySelectorAll('.health-card').forEach(function(card) {
+          var labelEl = card.querySelector('div[style*="text-transform:uppercase"]') || card.querySelector('div[style*="letter-spacing"]');
+          if (!labelEl) return;
+          var label = labelEl.textContent.toLowerCase().trim();
+          var key = _kpiLabelMap[label];
+          if (!key || !KPI_SERVICE_CARDS[key]) return;
+          var btn = document.createElement('button');
+          btn.innerHTML = _gearSvg;
+          btn.title = 'Service Card: ' + KPI_SERVICE_CARDS[key].title;
+          btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openServiceCard(key); };
+          btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+          card.style.position = 'relative';
+          card.appendChild(btn);
+          card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+          card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+        });
         </script>
-        {% endif %}
 
         <!-- Modal for Total Units List -->
     <div id="units-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">

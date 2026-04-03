@@ -13,7 +13,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_DIR = r"Z:\Acquisitions\Pipeline"
+import sys as _sys
+PIPELINE_DIR = r"Z:\Acquisitions\Pipeline" if _sys.platform == 'win32' else "/media/azure-report-storage/Acquisitions/Pipeline"
 COMPLETED_DIR = os.path.join(PIPELINE_DIR, "Completed")
 CACHE_FILE = os.path.join(PIPELINE_DIR, "pipeline_deals.json")
 MANUAL_FILE = os.path.join(PIPELINE_DIR, "pipeline_manual.json")
@@ -118,6 +119,7 @@ def scan_pipeline_deals():
             cache['deals'] = deals
             cache['version'] = 1
             _save_cache(cache)
+            _sync_deals_to_db(deals, cached_files)
 
         # Auto-move parsed PDFs + related files to Completed/
         _move_parsed_to_completed(pdf_files + other_files, cached_files)
@@ -415,3 +417,64 @@ def _aggregate_deals(cached_files):
     # Sort by price descending
     deals.sort(key=lambda d: d.get('price', 0), reverse=True)
     return deals
+
+
+def _sync_deals_to_db(deals, cached_files):
+    """Upsert pipeline deals into web_ai.acquisition_pipeline table."""
+    try:
+        import psycopg2
+        from django.conf import settings
+        db = settings.DATABASES['default']
+        conn = psycopg2.connect(
+            host=db['HOST'], database=db['NAME'],
+            user=db['USER'], password=db['PASSWORD'],
+            port=db.get('PORT', 5432)
+        )
+        conn.autocommit = True
+        cur = conn.cursor()
+
+        # Build per-deal detail from cached files
+        deal_details = {}
+        for filename, entry in cached_files.items():
+            key = entry.get('deal_name', '').lower().strip()
+            parsed = entry.get('parsed', {})
+            if key not in deal_details:
+                deal_details[key] = {'source_files': [], 'is_signed': False}
+            deal_details[key]['source_files'].append(filename)
+            if entry.get('is_signed'):
+                deal_details[key]['is_signed'] = True
+            if entry.get('doc_type') == 'loi':
+                deal_details[key].update(parsed)
+
+        for deal in deals:
+            key = deal['name'].lower().strip()
+            detail = deal_details.get(key, {})
+            cur.execute('''
+                INSERT INTO web_ai.acquisition_pipeline
+                    (name, city, state, units, price, stage, target, type, note,
+                     is_signed, signed_date, loan_balance, earnest_money,
+                     inspection_days, lender, source_files, updated_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+                ON CONFLICT (name) DO UPDATE SET
+                    city=EXCLUDED.city, state=EXCLUDED.state, units=EXCLUDED.units,
+                    price=EXCLUDED.price, stage=EXCLUDED.stage, target=EXCLUDED.target,
+                    type=EXCLUDED.type, note=EXCLUDED.note, is_signed=EXCLUDED.is_signed,
+                    signed_date=EXCLUDED.signed_date, loan_balance=EXCLUDED.loan_balance,
+                    earnest_money=EXCLUDED.earnest_money, inspection_days=EXCLUDED.inspection_days,
+                    lender=EXCLUDED.lender, source_files=EXCLUDED.source_files,
+                    updated_at=NOW()
+            ''', (
+                deal.get('name'), deal.get('city'), deal.get('state'),
+                deal.get('units'), deal.get('price'), deal.get('stage'),
+                deal.get('target'), deal.get('type'), deal.get('note'),
+                detail.get('is_signed', False), detail.get('signed_date'),
+                detail.get('loan_balance'), detail.get('earnest_money'),
+                detail.get('inspection_days'), detail.get('lender'),
+                ', '.join(detail.get('source_files', [])),
+            ))
+
+        conn.close()
+        logger.info("Synced %d pipeline deals to web_ai.acquisition_pipeline", len(deals))
+
+    except Exception as exc:
+        logger.warning("Failed to sync pipeline deals to DB: %s", exc)

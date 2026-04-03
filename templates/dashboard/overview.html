@@ -699,14 +699,15 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
-        <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span></div>
-        {% if health_yoy.avg_turn_time %}
+        <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span>{% if turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}</div>
+        {% if health_yoy.avg_turn_time and not turn_is_mtd %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
           {% if health_yoy.avg_turn_time.curr and health_yoy.avg_turn_time.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.avg_turn_time.curr }} days · Prior: {{ health_yoy.avg_turn_time.prior }} days</div>{% endif %}
         </div>
         {% endif %}
-        {% if turn_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
+        {% if turn_is_mtd %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count_mtd }} unit{{ turn_unit_count_mtd|pluralize }} turned MTD</div>
+        {% elif turn_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ turn_unit_count|intcomma }} units in progress</div>{% endif %}
         <span class="at-risk-badge" id="arTurnTime" style="display:none;"></span>
       </div>
 
@@ -4879,12 +4880,33 @@ var OV_SERVICE_CARDS = {
   },
   avg_turn_time: {
     title: 'Avg Turn Time',
-    formula: 'AVG(average_turn_time)',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['average_turn_time', 'enddateofmonth'],
-    filters: ['Excludes LivCor', 'Uses latest KPI month'],
-    yoy: 'Compares current month vs same month prior year',
-    notes: 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.'
+    formula: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return 'AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history WHERE is_current_turn = 1 AND move_in_date >= first of current month';
+      return 'Weighted pooled AVG(average_turn_time) across all non-LivCor properties — same calculation method as Property Dashboard. SUM(turn_time) / COUNT(properties with data).';
+    },
+    tables: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return ['analytics.fact_turnover_history (LIVE MTD)'];
+      return ['web_ai.olympus_lease_kpis_trend_monthly'];
+    },
+    fields: ['average_turn_time', 'turnover_days', 'move_in_date', 'is_current_turn', 'enddateofmonth', 'property_number', 'investor'],
+    filters: function() {
+      var f = ['Excludes LivCor/Blackstone'];
+      if ('{{ turn_is_mtd }}' === 'True') {
+        var now = new Date();
+        f.push('Date filter: move_in_date >= ' + now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-01');
+        f.push('is_current_turn = 1 (only completed turns)');
+        f.push('Mode: LIVE MTD — {{ turn_unit_count_mtd }} units turned as of ' + now.toLocaleDateString());
+      } else {
+        f.push('Period: latest enddateofmonth where total_rental_income IS NOT NULL (last complete month)');
+        f.push('Only properties with non-NULL average_turn_time included');
+      }
+      return f;
+    },
+    yoy: 'Compares latest complete month avg vs same month prior year. Positive change = slower (bad). Not shown for MTD.',
+    notes: function() {
+      if ('{{ turn_is_mtd }}' === 'True') return 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Current mode: LIVE MTD</strong> — querying analytics.fact_turnover_history for units that completed their turn this month.<br><strong>{{ turn_unit_count_mtd }} units</strong> turned so far with an average of <strong>{{ avg_turn }} days</strong>.';
+      return 'Average days to make a unit rent-ready after move-out. Target: ≤10 days.<br><strong>Data source:</strong> web_ai.olympus_lease_kpis_trend_monthly — month-end aggregated table.<br><strong>Calculation:</strong> Weighted pooled average — same method as Property Dashboard. Each property contributes equally (SUM of turn times / COUNT of properties with data).<br><strong>Default view:</strong> Shows last COMPLETE month (e.g. March when current is April). Select "Apr 2026 (Current)" from As Of dropdown for live MTD data.';
+    }
   },
   trend_revenue: {
     title: 'Revenue Trend',
@@ -4988,9 +5010,11 @@ function openServiceCard(key) {
   var sc = OV_SERVICE_CARDS[key];
   if (!sc) return;
   document.getElementById('scTitle').textContent = sc.title;
+  var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
+  var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
   var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + sc.formula + '</td></tr>';
-  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+  html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
   var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
   html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
@@ -5156,16 +5180,16 @@ var OV_PERF_CARDS = {
   },
   avg_turn_time: {
     title: 'Avg Turn Time Ranking',
-    formula: 'AVG(turn_time_measure_second) WHERE turn_time_measure_second IS NOT NULL',
-    tables: ['web_ai.avg_turn_time_drill_through'],
-    fields: ['turn_time_measure_second', '"Make Ready Date"', 'community_name', 'equity_partner'],
+    formula: 'AVG(turn_time_measure_second) per property, WHERE turn_time_measure_second IS NOT NULL',
+    tables: ['web_ai.avg_turn_time_drill_through (ranking data)', 'web_ai.olympus_lease_kpis_trend_monthly (prior year comparison)'],
+    fields: ['turn_time_measure_second (days to complete turn)', '"Make Ready Date" (when unit was made rent-ready)', 'community_name', 'equity_partner'],
     filters: function() { return [
-      'turn_time_measure_second IS NOT NULL',
-      '"Make Ready Date"::date \u2264 ' + _perfAsOfStr('avg_turn_time'),
-      'Excludes LivCor'
+      'turn_time_measure_second IS NOT NULL (only completed turns)',
+      '"Make Ready Date"::date \u2264 ' + _perfAsOfStr('avg_turn_time') + ' (completed on or before snapshot date)',
+      'Excludes LivCor/Blackstone'
     ]; },
-    yoy: 'Difference in avg turn time vs prior year \u2014 current avg days minus prior year avg (source: web_ai.olympus_lease_kpis_trend_monthly.average_turn_time for prior year). Positive = slower than prior year.',
-    notes: 'Average days to make a unit rent-ready after move-out. Lower is better. Filtered to turns where "Make Ready Date" \u2264 As of date so only completed turns on or before the snapshot date are included.'
+    yoy: 'Current avg turn days minus prior year avg (from web_ai.olympus_lease_kpis_trend_monthly.average_turn_time). Positive = slower than prior year (bad).',
+    notes: 'Per-property average days to make a unit rent-ready after move-out. Lower is better.<br><strong>Data source:</strong> web_ai.avg_turn_time_drill_through materialized view — contains unit-level turn records with make-ready dates and cost breakdowns.<br><strong>Ranking:</strong> Properties sorted by avg turn time. Green = fast (\u226410 days), Amber = moderate (10-14), Red = slow (>14).'
   },
   delinquency: {
     title: 'Delinquency Ranking',
