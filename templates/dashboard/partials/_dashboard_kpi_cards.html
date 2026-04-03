@@ -43,6 +43,7 @@
 
   <!-- Occupancy -->
   <div class="health-card" id="occupancy-card" style="--card-accent:{% if kpi.occupancy_raw >= 95 %}#22915A{% elif kpi.occupancy_raw >= 93 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.occupancy_raw >= 95 %}#22915A{% elif kpi.occupancy_raw >= 93 %}#D47820{% else %}#D44040{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/occupancy/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Occupancy</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -59,6 +60,7 @@
 
   <!-- Exposure (8 Wks) -->
   <div class="health-card" id="exposure-card" style="--card-accent:{% if kpi.exposure > 10 %}#D44040{% elif kpi.exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.exposure > 10 %}#D44040{% elif kpi.exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/exposure/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Exposure (8 Wks)</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -77,6 +79,7 @@
 
   <!-- Renewal Conversion -->
   <div class="health-card" id="renewal-conversion-card" style="--card-accent:{% if kpi.renewal_conversion >= 65 %}#22915A{% elif kpi.renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.renewal_conversion >= 65 %}#22915A{% elif kpi.renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/renewal-tracking/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Renewal Conv.</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -95,6 +98,7 @@
 
   <!-- Trade Out -->
   <div class="health-card" id="trade-out-card" style="--card-accent:{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/trade-out/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Trade Out</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -116,6 +120,7 @@
 
   <!-- Service Requests -->
   <div class="health-card" id="service-requests-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+    <a class="db-drill-link" href="/drillthrough/service-request/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Service Requests</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -133,6 +138,7 @@
 
   <!-- Avg Turn Time -->
   <div class="health-card" id="avg-turn-time-card" style="--card-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/avg-turn-time/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Avg Turn Time</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -157,6 +163,7 @@
 
   <!-- Delinquency -->
   <div class="health-card" id="delinquency-card" style="--card-accent:{% if kpi.delinquency > 5 %}#D44040{% elif kpi.delinquency > 2 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.delinquency > 5 %}#D44040{% elif kpi.delinquency > 2 %}#D47820{% else %}#22915A{% endif %};">
+    <a class="db-drill-link" href="/drillthrough/delinquency/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Delinquency</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
