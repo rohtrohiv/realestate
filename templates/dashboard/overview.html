@@ -4995,6 +4995,8 @@ function drillRenewalUnits(propertyName, kpiExpirations) {
       });
       window._toLeaseSumHtml = '';
       window._toLeaseIncludeProperty = false;
+      // Ensure export buttons are visible after data loads
+      document.getElementById('toLeaseActions').style.display = 'inline';
     })
     .catch(function(err) {
       loading.style.display = 'none';
