@@ -5166,6 +5166,12 @@ function _dbDrillProperty(propertyName) {
     } else if (key === 'avg_turn_time') {
         label = 'Turn Time Detail';
         apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'in_place_rent_per_sqft') {
+        label = 'Rent by Unit';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'executed_rent_yoy') {
+        label = 'Rent by Unit';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
     } else {
         label = 'Detail';
         apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
@@ -5302,6 +5308,40 @@ function _dbRenderDetail(key, data, propName) {
             tbl += '<td style="padding:3px 8px;">' + (u.move_out||u.scheduled_move_out||'') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
+        // Rent-focused unit detail
+        var units = data.units || [];
+        countEl.textContent = units.length + ' units';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Diff</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040'};
+        units.forEach(function(u) {
+            var eff = u.eff_rent != null ? parseFloat(u.eff_rent) : null;
+            var mkt = u.mkt_rent != null ? parseFloat(u.mkt_rent) : null;
+            var diff = (eff != null && mkt != null) ? eff - mkt : null;
+            var dc = diff != null ? (diff >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;font-size:11px;">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (eff != null ? '$' + eff.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (mkt != null ? '$' + mkt.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;color:' + dc + ';font-weight:600;">' + (diff != null ? (diff >= 0 ? '+' : '') + '$' + diff.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
             tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
         });
         tbl += '</tbody></table>';
