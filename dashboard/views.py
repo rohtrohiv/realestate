@@ -123,6 +123,29 @@ def _get_insights_subheader(request=None):
 			closest = snap_qs.filter(snapshotdate__lte=display_date).aggregate(latest=Max('snapshotdate'))['latest']
 			display_date = closest or latest_snap
 		snap = snap_qs.filter(snapshotdate=display_date) if display_date else snap_qs.none()
+
+		# Apply dashboard filters (community, investor, regional_manager) so the
+		# subheader count reflects the filtered view, not the full portfolio.
+		if request:
+			_comm_filter = request.GET.getlist('community') if hasattr(request.GET, 'getlist') else []
+			_comm_filter = [c for c in _comm_filter if c]
+			if _comm_filter:
+				snap = snap.filter(property_name__in=_comm_filter)
+			_inv_filter = request.GET.getlist('investor') if hasattr(request.GET, 'getlist') else []
+			_inv_filter = [i for i in _inv_filter if i]
+			if _inv_filter:
+				snap = snap.filter(investor__in=_inv_filter)
+			_rm_filter = request.GET.getlist('regional_manager') if hasattr(request.GET, 'getlist') else []
+			_rm_filter = [r for r in _rm_filter if r]
+			if _rm_filter:
+				snap = snap.filter(regional_area_manager__in=_rm_filter)
+			# Also apply RLS property access restrictions
+			_rls_nums, _rls_names = _get_user_property_access(request)
+			if _rls_nums is not None:
+				snap = snap.filter(property_number__in=(_rls_nums or []))
+			elif _rls_names is not None:
+				snap = snap.filter(property_name__in=(_rls_names or []))
+
 		agg = snap.aggregate(props=Count('property_number', distinct=True), units=Sum('total_units'))
 
 		# Build community list for modal
