@@ -4332,13 +4332,14 @@ function _emailRenderedDetail() {
   if (!body) return;
   var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
 
-  var h = '<div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+  var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
   h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
   h += '<h2 style="margin:0;font-size:18px;">' + title + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
   h += '<div style="padding:16px 20px;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;">';
   h += body.innerHTML;
   h += '</div></div>';
+  if (typeof _userSignature !== 'undefined' && _userSignature) h += '<br><br>' + _userSignature;
 
   var subject = title + ' - ' + asOf;
   var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);

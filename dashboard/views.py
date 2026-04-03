@@ -33779,7 +33779,7 @@ def critical_incident_email_report(request):
             pass  # Fall back to truncated text if AI fails
 
         # Build HTML body
-        h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#1D1B18;">'
+        h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#1D1B18;">'
         h += f'<p>Please see the attached critical infrastructure report for {view_label} incidents as of today.</p>'
 
         # Summary table FIRST (moved above bullet points)
