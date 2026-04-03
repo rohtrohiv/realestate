@@ -2473,7 +2473,12 @@ function _kpiTrendSetAsOf(asOfStr) {
   // asOfStr is MM-DD-YYYY from the API; fall back to snapshot_date_display
   var sub = document.getElementById('kpiTrendSub');
   if (asOfStr) {
-    sub.textContent = 'As of ' + asOfStr;
+    var isPartial = _kpiTrendCache && _kpiTrendCache.is_partial_month;
+    if (isPartial) {
+      sub.innerHTML = 'Current month data through <strong>' + asOfStr + '</strong> &mdash; partial period';
+    } else {
+      sub.textContent = 'As of ' + asOfStr;
+    }
   } else {
     sub.textContent = 'As of {{ snapshot_date_display|default:"" }}';
   }
@@ -2538,8 +2543,11 @@ function _renderKpiTrend(key, cfg) {
   var labels = _kpiTrendCache.labels || [];
   var data = (_kpiTrendCache.series || {})[key] || [];
   if (!data.length) return;
+  var isPartial = !!_kpiTrendCache.is_partial_month;
+  var partialThrough = _kpiTrendCache.partial_through || '';
   var pre = cfg.prefix || '';
   var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
+  var lastIdx = data.length - 1;
   _kpiTrendChart = new Chart(canvas, {
     type: 'line',
     data: {
@@ -2552,9 +2560,21 @@ function _renderKpiTrend(key, cfg) {
         borderWidth: 2.5,
         pointRadius: 5,
         pointHoverRadius: 7,
-        pointBackgroundColor: cfg.color,
+        pointBackgroundColor: data.map(function(v, i) {
+          return (isPartial && i === lastIdx) ? '#fff' : cfg.color;
+        }),
+        pointBorderColor: cfg.color,
+        pointBorderWidth: data.map(function(v, i) {
+          return (isPartial && i === lastIdx) ? 2.5 : 0;
+        }),
         tension: 0.3,
         fill: true,
+        spanGaps: true,
+        segment: {
+          borderDash: function(ctx) {
+            return (isPartial && ctx.p1DataIndex === lastIdx) ? [6, 3] : undefined;
+          }
+        }
       }]
     },
     options: {
@@ -2567,7 +2587,12 @@ function _renderKpiTrend(key, cfg) {
           bodyFont: { size: 13 },
           padding: 10,
           callbacks: {
-            label: function(ctx) { return ' ' + pre + parseFloat(ctx.parsed.y).toFixed(dec) + cfg.unit; }
+            label: function(ctx) {
+              var val = ctx.parsed.y;
+              if (val === null || val === undefined) return ' No data';
+              var suffix = (isPartial && ctx.dataIndex === lastIdx && key === 'service_requests') ? ' (MTD)' : '';
+              return ' ' + pre + parseFloat(val).toFixed(dec) + cfg.unit + suffix;
+            }
           }
         }
       },
@@ -2578,12 +2603,20 @@ function _renderKpiTrend(key, cfg) {
     }
   });
 
-  // Summary stats
-  var min = Math.min.apply(null, data);
-  var max = Math.max.apply(null, data);
-  var avg = data.reduce(function(s,v){return s+v;},0) / data.length;
-  var first = data[0];
-  var last = data[data.length - 1];
+  // Summary stats — exclude null values (e.g. revenue for partial month)
+  var validData = data.filter(function(v) { return v !== null && v !== undefined; });
+  if (!validData.length) {
+    document.getElementById('kpiTrendSummary').innerHTML = '';
+    return;
+  }
+  // For partial month, exclude the last point from full-period stats for service_requests (MTD count not comparable)
+  var statsData = (isPartial && key === 'service_requests') ? validData.slice(0, -1) : validData;
+  if (!statsData.length) statsData = validData;
+  var min = Math.min.apply(null, statsData);
+  var max = Math.max.apply(null, statsData);
+  var avg = statsData.reduce(function(s,v){return s+v;},0) / statsData.length;
+  var first = statsData[0];
+  var last = validData[validData.length - 1];
   var change = last - first;
   var changeColor = change >= 0 ? '#22915A' : '#D44040';
   // For "lower is better" metrics, flip the color
@@ -2591,12 +2624,21 @@ function _renderKpiTrend(key, cfg) {
     changeColor = change <= 0 ? '#22915A' : '#D44040';
   }
   var changeSign = change >= 0 ? '+' : '';
+  var currentLabel = (isPartial && key === 'service_requests') ? 'MTD Count' : 'Current';
+  var currentSuffix = (isPartial && key === 'service_requests') ? ' <span style="color:#94A3B8;font-weight:400;">(through ' + partialThrough + ')</span>' : '';
   var h = '<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:12px 16px;background:#F8FAFC;border-radius:8px;border:1px solid #E5E7EB;">';
   h += '<div><span style="color:#64748B;">Low:</span> <strong>' + pre + min.toFixed(dec) + cfg.unit + '</strong></div>';
   h += '<div><span style="color:#64748B;">High:</span> <strong>' + pre + max.toFixed(dec) + cfg.unit + '</strong></div>';
   h += '<div><span style="color:#64748B;">Avg:</span> <strong>' + pre + avg.toFixed(dec) + cfg.unit + '</strong></div>';
-  h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
-  h += '<div><span style="color:#64748B;">Current:</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong></div>';
+  if (key !== 'service_requests' || !isPartial) {
+    h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
+  }
+  h += '<div><span style="color:#64748B;">' + currentLabel + ':</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong>' + currentSuffix + '</div>';
+  if (isPartial) {
+    var mtdNote = key === 'revenue' ? 'Revenue not yet available for current month.' : '';
+    if (key !== 'revenue') mtdNote = 'Current month data through ' + partialThrough + ' \u2014 dashed line indicates partial period.';
+    h += '<div style="width:100%;color:#64748B;font-style:italic;">' + mtdNote + '</div>';
+  }
   h += '</div>';
   document.getElementById('kpiTrendSummary').innerHTML = h;
 }

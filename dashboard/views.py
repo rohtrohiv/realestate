@@ -17695,46 +17695,6 @@ def property_snapshots_api(request, _as_of_date=None):
 	except:
 		pass
 
-	# ── Override avg_turn_time with AVG(turn_time_measure_second) from drill-through ──
-	try:
-		_att_where = ['turn_time_measure_second IS NOT NULL']
-		_att_params = []
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_att_where.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_att_params.extend(allowed_property_names)
-			else:
-				_att_where.append('1=0')
-		_att_where.append("LOWER(COALESCE(equity_partner, '')) NOT LIKE %s")
-		_att_params.append('%livcor%')
-		if inv_list:
-			_att_where.append('equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')')
-			_att_params.extend(inv_list)
-		if comm_list:
-			_att_where.append('community_name IN (' + ','.join(['%s'] * len(comm_list)) + ')')
-			_att_params.extend(comm_list)
-		if _as_of_date:
-			_att_where.append('"Make Ready Date"::date <= %s')
-			_att_params.append(_as_of_date)
-		_att_w = ' WHERE ' + ' AND '.join(_att_where)
-		with connection.cursor() as _cur:
-			_cur.execute(
-				'SELECT community_name, AVG(turn_time_measure_second) '
-				'FROM web_ai.avg_turn_time_drill_through'
-				+ _att_w +
-				' GROUP BY community_name ORDER BY community_name',
-				_att_params,
-			)
-			_att_rows = []
-			for _pn, _avg in _cur.fetchall():
-				_pn = (_pn or '').strip()
-				if _pn and _avg is not None:
-					_att_rows.append({'name': _pn, 'value': round(float(_avg), 1)})
-		if _att_rows:
-			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
-	except Exception as _att_exc:
-		print(f'[SNAPSHOT] avg_turn_time drill-through fallback failed: {_att_exc}')
-
 	# Service requests: override with monthly opened/closed/avg from drill-through
 	try:
 		# Determine the month window from the KPI date
@@ -17742,7 +17702,7 @@ def property_snapshots_api(request, _as_of_date=None):
 		if _sr_month_start:
 			_sr_ts_start = datetime(_sr_month_start.year, _sr_month_start.month, _sr_month_start.day, 0, 0, 0)
 			_sr_ts_end = datetime(latest.year, latest.month, latest.day, 23, 59, 59)
-			_sr_rls = ["status NOT IN ('Canceled', 'On hold')"]
+			_sr_rls = ["status NOT IN ('Canceled')"]
 			_sr_p = []
 			if allowed_property_names is not None:
 				if allowed_property_names:
@@ -20262,9 +20222,15 @@ def kpi_trends_api(request):
 	if not ref:
 		return JsonResponse({'labels': [], 'series': {}})
 
+	from datetime import date as _date_cls
+	_today = _date_cls.today()
+	_is_partial_month = (ref.year == _today.year and ref.month == _today.month)
+
 	start = date(ref.year - 1, ref.month, 1) if ref.month <= 12 else date(ref.year, 1, 1)
+
+	# Main KPI rows: do NOT filter on total_rental_income so partial current month is included.
 	rows = (
-		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref, total_rental_income__isnull=False)
+		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref)
 		.values('enddateofmonth')
 		.annotate(
 			avg_renewal=Avg('renewel_conversion', filter=Q(renewel_conversion__isnull=False)),
@@ -20272,10 +20238,19 @@ def kpi_trends_api(request):
 			avg_delinquency=Avg('delinquency', filter=Q(delinquency__gte=0, delinquency__lte=1)),
 			avg_service=Avg('service_request', filter=Q(service_request__isnull=False)),
 			avg_turn=Avg('average_turn_time', filter=Q(average_turn_time__isnull=False)),
-			total_revenue=Sum('total_rental_income'),
 		)
 		.order_by('enddateofmonth')
 	)
+
+	# Revenue separately — only months with complete data (total_rental_income not null).
+	rev_by_month = {}
+	for rr in (
+		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref, total_rental_income__isnull=False)
+		.values('enddateofmonth')
+		.annotate(total_revenue=Sum('total_rental_income'))
+	):
+		rev_by_month[rr['enddateofmonth']] = rr['total_revenue']
+
 	labels = []
 	series = {
 		'occupancy': [],
@@ -20319,19 +20294,24 @@ def kpi_trends_api(request):
 		series['delinquency'].append(round(float(r['avg_delinquency'] or 0) * 100, 2))
 		series['service_requests'].append(round(float(r['avg_service'] or 0)))
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
-		series['revenue'].append(round(float(r['total_revenue'] or 0) / 1_000_000, 1))
+		rev = rev_by_month.get(dt)
+		series['revenue'].append(round(float(rev) / 1_000_000, 1) if rev is not None else None)
 
 	# Determine actual "as of" date for display:
-	# For the current month, use the latest available snapshot date (data may only be through today).
+	# For the current month, use the latest available snapshot date (data may be through today only).
 	# For historical months, use the month-end date (ref).
-	from datetime import date as _date_cls
-	_today = _date_cls.today()
-	if ref.year == _today.year and ref.month == _today.month:
+	if _is_partial_month:
 		latest_snap_date = snap_qs.aggregate(m=Max('snapshotdate'))['m']
 		actual_as_of = latest_snap_date or _today
 	else:
 		actual_as_of = ref
-	return JsonResponse({'labels': labels, 'series': series, 'as_of': actual_as_of.strftime('%m-%d-%Y')})
+	return JsonResponse({
+		'labels': labels,
+		'series': series,
+		'as_of': actual_as_of.strftime('%m-%d-%Y'),
+		'is_partial_month': _is_partial_month,
+		'partial_through': actual_as_of.strftime('%m-%d-%Y') if _is_partial_month else None,
+	})
 
 
 @login_required
