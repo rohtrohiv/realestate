@@ -4049,6 +4049,7 @@ function _drillSelectedRenewalUnits(names) {
 function showSelectedToLeases() {
   var names = _getSelectedPropertyNames();
   if (!names.length) return;
+  window._tradeOutLeaseMode = true;
   window._toLeaseIncludeProperty = true;
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
   window._toLeaseSelectedNames = names;
@@ -4089,6 +4090,7 @@ function showSelectedToLeases() {
 }
 
 function showAllToLeases() {
+  window._tradeOutLeaseMode = true;
   window._toLeasePropertyName = null;
   document.getElementById('toLeaseActions').style.display = 'inline';
   var panel = document.getElementById('ov-unit-detail-panel');
@@ -4283,11 +4285,13 @@ function _clearDetailModes() {
   window._exposureDetailMode = false;
   window._serviceRequestMode = false;
   window._turnTimeMode = false;
+  window._tradeOutLeaseMode = false;
 }
 function _isSpecialDetailMode() {
   return window._revenueBreakdownMode || window._delinquencyDetailMode || window._exposureDetailMode || window._serviceRequestMode || window._turnTimeMode;
 }
 function exportDetailExcel() {
+  if (window._tradeOutLeaseMode) { _exportTradeOutLeaseExcel(); return; }
   if (window._revenueBreakdownMode && window._revenueBreakdownData) { _exportRevenueBreakdown(); return; }
   if (window._delinquencyDetailMode && window._delinquencyDetailData) { _exportDelinquencyDetail(); return; }
   if (_isSpecialDetailMode()) { _exportRenderedDetail(); return; }
@@ -4295,6 +4299,7 @@ function exportDetailExcel() {
   else { exportToLeaseExcel(); }
 }
 function emailDetailEml() {
+  if (window._tradeOutLeaseMode) { _emailTradeOutLeaseEml(); return; }
   if (_isSpecialDetailMode()) { _emailRenderedDetail(); return; }
   if (window._unitDetailMode) { _emailUnitDetailEml(); }
   else { emailToLeases(); }
@@ -4583,6 +4588,103 @@ function emailToLeases() {
   }
 }
 
+// ── Trade Out Lease Detail — Excel export (uses on-screen data) ──
+function _exportTradeOutLeaseExcel() {
+  var leases = window._toLeaseData || [];
+  if (!leases.length) return;
+  var inclProp = window._toLeaseIncludeProperty || false;
+  var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
+  var title = document.getElementById('ov-unit-detail-title').textContent || 'Trade Out Leases';
+  var hdr = [];
+  if (inclProp) hdr.push('Property');
+  hdr.push('Unit', 'Type', 'Floor Plan', 'Start', 'Prev Rent', 'Prev Term', 'Curr Rent', 'Curr Term', 'Prev Conc', 'Curr Conc', 'Trade Out $', 'Trade Out %');
+  var data = [[title], ['As of: ' + asOf], [leases.length + ' leases'], [], hdr];
+  for (var i = 0; i < leases.length; i++) {
+    var l = leases[i];
+    var row = [];
+    if (inclProp) row.push(l.property || '');
+    row.push(l.unit || '', l.type || '', l.floor_plan || '', l.start || '',
+      l.prev_rent != null ? l.prev_rent : '', l.prev_term || '',
+      l.curr_rent != null ? l.curr_rent : '', l.term || '',
+      l.prev_conc != null ? l.prev_conc : '', l.curr_conc != null ? l.curr_conc : '',
+      l.trade_out != null ? l.trade_out : '', l.trade_out_pct != null ? l.trade_out_pct : '');
+    data.push(row);
+  }
+  var ws = XLSX.utils.aoa_to_sheet(data);
+  ws['!cols'] = hdr.map(function(h) { return { wch: Math.max(h.length + 2, 12) }; });
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, ('Trade Out - ' + asOf).substring(0, 31));
+  var propName = (window._toLeasePropertyName || 'All').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+  XLSX.writeFile(wb, propName + '_Trade_Out_Leases_' + asOf + '.xlsx');
+}
+
+// ── Trade Out Lease Detail — Email export (uses on-screen data) ──
+function _emailTradeOutLeaseEml() {
+  var leases = window._toLeaseData || [];
+  if (!leases.length) return;
+  var inclProp = window._toLeaseIncludeProperty || false;
+  var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
+  var title = document.getElementById('ov-unit-detail-title').textContent || 'Trade Out Leases';
+  var count = leases.length;
+
+  var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:1000px;">';
+  h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+  h += '<h2 style="margin:0;font-size:18px;">' + title + ' \u2014 ' + count + ' Leases</h2>';
+  h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
+  h += '<tr style="background:#F1F5F9;">';
+  if (inclProp) h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Property</th>';
+  h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+  h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Type</th>';
+  h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+  h += '<th style="text-align:left;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Start</th>';
+  h += '<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Prev Rent</th>';
+  h += '<th style="text-align:center;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Prev Term</th>';
+  h += '<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Curr Rent</th>';
+  h += '<th style="text-align:center;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Curr Term</th>';
+  h += '<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Trade Out $</th>';
+  h += '<th style="text-align:right;padding:5px 6px;border-bottom:2px solid #E5E7EB;">Trade Out %</th>';
+  h += '</tr>';
+  for (var i = 0; i < leases.length; i++) {
+    var l = leases[i];
+    var bg = i % 2 ? '#F9FAFB' : '#fff';
+    var toVal = l.trade_out != null ? l.trade_out : 0;
+    var tc = toVal >= 0 ? '#22915A' : '#D44040';
+    var sgn = toVal >= 0 ? '+' : '';
+    h += '<tr style="background:' + bg + ';">';
+    if (inclProp) h += '<td style="padding:4px 6px;">' + (l.property || '') + '</td>';
+    h += '<td style="padding:4px 6px;font-weight:500;">' + (l.unit || '') + '</td>';
+    h += '<td style="padding:4px 6px;">' + (l.type || '') + '</td>';
+    h += '<td style="padding:4px 6px;">' + (l.floor_plan || '') + '</td>';
+    h += '<td style="padding:4px 6px;">' + (l.start || '') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:right;">' + (l.prev_rent != null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:center;">' + (l.prev_term || '--') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:right;">' + (l.curr_rent != null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:center;">' + (l.term || '--') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:right;color:' + tc + ';font-weight:600;">' + (l.trade_out != null ? sgn + '$' + Math.abs(l.trade_out).toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+    h += '<td style="padding:4px 6px;text-align:right;color:' + tc + ';">' + (l.trade_out_pct != null ? l.trade_out_pct.toFixed(1) + '%' : '--') + '</td>';
+    h += '</tr>';
+  }
+  h += '</table>';
+  h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>';
+  if (typeof _userSignature !== 'undefined' && _userSignature) h += '<br><br>' + _userSignature;
+
+  var subject = title + ' - ' + count + ' Leases - ' + asOf;
+  var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+  var eml = 'Subject: ' + subject + '\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+  eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+  eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+  eml += '<html><body>' + h + '</body></html>\r\n';
+  eml += '--' + boundary + '--\r\n';
+
+  var propName = (window._toLeasePropertyName || 'All').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+  var blob = new Blob([eml], {type: 'message/rfc822'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = propName + '_Trade_Out_Leases_' + asOf + '.eml'; a.click();
+  URL.revokeObjectURL(url);
+}
+
 // ── Unit Detail drill-down (Total Units / Occupancy) ──
 function drillUnitDetail(propertyName) {
   var panel = document.getElementById('ov-unit-detail-panel');
@@ -4785,6 +4887,7 @@ function sortUnitDetail(key) {
 
 function drillTradeOutLeases(propertyName) {
   _clearDetailModes();
+  window._tradeOutLeaseMode = true;
   window._toLeaseIncludeProperty = false;
   window._toLeasePropertyName = propertyName;
   document.getElementById('toLeaseActions').style.display = 'inline';
