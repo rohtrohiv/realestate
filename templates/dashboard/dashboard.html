@@ -4777,6 +4777,28 @@ document.addEventListener('click', function(e) {
         </tr></thead>
         <tbody id="snapshot-tbody"></tbody>
       </table>
+      <!-- Unit Detail Panel (drill-down on row click) -->
+      <div id="db-unit-detail-panel" style="display:none;margin-top:16px;border-top:2px solid #273B56;padding-top:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="db-unit-detail-title" style="font-size:16px;font-weight:700;color:#0B3A3F;"></span>
+            <span id="db-unit-detail-count" style="font-size:13px;color:#6D6A63;"></span>
+            <span id="dbDetailActions" style="display:none;">
+              <button onclick="_dbExportDetailExcel();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Excel
+              </button>
+              <button onclick="_dbEmailDetailEml();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                Email
+              </button>
+            </span>
+          </div>
+          <button onclick="document.getElementById('db-unit-detail-panel').style.display='none';" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6D6A63;">&times;</button>
+        </div>
+        <div id="db-unit-detail-loading" style="display:none;text-align:center;padding:20px;color:#6D6A63;">Loading unit details...</div>
+        <div id="db-unit-detail-body" style="max-height:600px;overflow:auto;resize:both;min-height:150px;min-width:300px;border:1px solid #E5E7EB;padding-bottom:4px;"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -4807,6 +4829,7 @@ function openPropertySnapshot(kpiKey) {
     _updateSnapSelectedBtn();
     document.getElementById('snapshot-search').value = '';
     document.getElementById('snapExportBar').style.display = 'block';
+    document.getElementById('db-unit-detail-panel').style.display = 'none';
 
     if (_snapshotData) {
         // Data already cached — show immediately
@@ -4925,7 +4948,7 @@ function renderSnapshotTable(rows) {
         var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
         html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
         html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
-        html += '<td>' + r.name + '</td>';
+        html += '<td>' + r.name + ' <span onclick="event.stopPropagation();_dbDrillProperty(\'' + eName + '\');" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
 
         if (hasExpirations) {
             var exp = r.expirations || 0;
@@ -5090,14 +5113,268 @@ function _getSelectedPropertyNames() {
 }
 
 function drillSelectedProperties() {
-    // Placeholder for drill-down — dashboard may not have all overview drill functions
     var names = _getSelectedPropertyNames();
     if (!names.length) return;
-    // For now, just filter the snapshot table to show only selected properties
-    var kpi = _snapshotData[_snapCurrentKey];
-    if (!kpi) return;
-    var filtered = kpi.rows.filter(function(r) { return _snapSelected.has(r.name); });
-    renderSnapshotTable(filtered);
+    // Drill the first selected property
+    _dbDrillProperty(names[0]);
+}
+
+// ── Unit-level drill-down for all KPI types ──
+var _dbDetailData = null;
+var _dbDetailPropertyName = null;
+
+function _dbDrillProperty(propertyName) {
+    var key = _snapCurrentKey;
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var titleEl = document.getElementById('db-unit-detail-title');
+    var countEl = document.getElementById('db-unit-detail-count');
+    _dbDetailPropertyName = propertyName;
+    _dbDetailData = null;
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    countEl.textContent = '';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+    // Determine API and label based on KPI type
+    var apiUrl, label;
+    var params = new URLSearchParams(window.location.search);
+    var asOf = params.get('as_of') || '';
+    var asOfQS = asOf ? '&as_of=' + asOf : '';
+    if (key === 'occupancy' || key === 'total_units') {
+        label = 'Unit Detail';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'renewal_conversion') {
+        label = 'Renewal Detail';
+        apiUrl = '/api/renewal-conversion-units/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'trade_out') {
+        label = 'Trade Out Leases';
+        apiUrl = '/api/trade-out-leases/?property_name=' + encodeURIComponent(propertyName) + '&month=' + (params.get('period_month') || '');
+    } else if (key === 'exposure') {
+        label = 'Exposure Detail';
+        apiUrl = '/api/exposure-pit/?property_name=' + encodeURIComponent(propertyName) + (asOf ? '&as_of=' + asOf : '');
+    } else if (key === 'delinquency') {
+        label = 'Delinquency Detail';
+        apiUrl = '/api/delinquency-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'service_requests') {
+        label = 'Service Requests';
+        apiUrl = '/api/service-request-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'avg_turn_time') {
+        label = 'Turn Time Detail';
+        apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else {
+        label = 'Detail';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    }
+    titleEl.textContent = propertyName + ' \u2014 ' + label;
+
+    fetch(apiUrl)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            loading.style.display = 'none';
+            document.getElementById('dbDetailActions').style.display = 'inline';
+            _dbDetailData = data;
+            _dbRenderDetail(key, data, propertyName);
+        })
+        .catch(function(err) {
+            loading.style.display = 'none';
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data: ' + err.message + '</div>';
+        });
+}
+
+function _dbRenderDetail(key, data, propName) {
+    var body = document.getElementById('db-unit-detail-body');
+    var countEl = document.getElementById('db-unit-detail-count');
+
+    if (key === 'occupancy' || key === 'total_units') {
+        var units = data.units || [];
+        countEl.textContent = units.length + ' units';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease Start</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040'};
+        units.forEach(function(u) {
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_start||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.eff_rent != null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.mkt_rent != null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'renewal_conversion') {
+        var units = data.units || [];
+        countEl.textContent = units.length + ' units';
+        var sc = {'Renewed':'#22915A','Month-to-Month':'#2E86C1','Vacating':'#D44040','Transfer':'#D47820','Pending':'#9CA3AF'};
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Sched End</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '</tr></thead><tbody>';
+        units.forEach(function(u) {
+            var c = sc[u.status] || '#6D6A63';
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit_number||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.resident_name||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.lease_rent != null ? '$' + u.lease_rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.scheduled_lease_end||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.actual_lease_end||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.moved_out_date||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;"><span style="background:' + c + '22;color:' + c + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'trade_out') {
+        var leases = data.leases || [];
+        countEl.textContent = leases.length + ' leases';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Type</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Start</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Prev Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Curr Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Trade Out $</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Trade Out %</th>';
+        tbl += '</tr></thead><tbody>';
+        leases.forEach(function(l) {
+            var tc = l.trade_out != null ? (l.trade_out >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 6px;font-weight:500;">' + (l.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;"><span style="background:' + (l.type==='New'?'#EFF6FF':'#F0FDF4') + ';color:' + (l.type==='New'?'#1D4ED8':'#166534') + ';padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;">' + (l.type||'') + '</span></td>';
+            tbl += '<td style="padding:3px 6px;">' + (l.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;">' + (l.start||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.prev_rent != null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.curr_rent != null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;font-weight:600;color:' + tc + ';">' + (l.trade_out != null ? (l.trade_out >= 0 ? '+':'') + '$' + Math.abs(l.trade_out).toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;color:' + tc + ';">' + (l.trade_out_pct != null ? l.trade_out_pct.toFixed(1) + '%' : '--') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'exposure') {
+        var units = data.units || [];
+        countEl.textContent = units.length + ' exposed units';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Days</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Vacant':'#D44040','NTV':'#D47820','Expiring':'#2E86C1'};
+        units.forEach(function(u) {
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;font-weight:600;color:' + (sc[u.status]||'#374151') + ';">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.move_out||u.scheduled_move_out||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else {
+        // Generic: render whatever tables/data came back from the API
+        body.innerHTML = '<div style="padding:12px;font-size:12px;color:#6D6A63;">Detail data loaded. Use the drillthrough link on the KPI card for the full view.</div>';
+        var items = data.units || data.leases || data.requests || data.all_units || [];
+        if (items.length) {
+            countEl.textContent = items.length + ' items';
+            var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+            tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+            var keys = Object.keys(items[0]).slice(0, 8);
+            keys.forEach(function(k) { tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">' + k.replace(/_/g,' ') + '</th>'; });
+            tbl += '</tr></thead><tbody>';
+            items.forEach(function(item) {
+                tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                keys.forEach(function(k) { tbl += '<td style="padding:3px 8px;">' + (item[k] != null ? item[k] : '') + '</td>'; });
+                tbl += '</tr>';
+            });
+            tbl += '</tbody></table>';
+            body.innerHTML = tbl;
+        }
+    }
+}
+
+// ── Detail Excel/Email exports ──
+function _dbExportDetailExcel() {
+    var body = document.getElementById('db-unit-detail-body');
+    if (!body) return;
+    var tables = body.querySelectorAll('table');
+    if (!tables.length) return;
+    var title = document.getElementById('db-unit-detail-title').textContent || 'Detail';
+    var params = new URLSearchParams(window.location.search);
+    var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var wb = XLSX.utils.book_new();
+    tables.forEach(function(tbl) {
+        var ws = XLSX.utils.table_to_sheet(tbl);
+        var tabName = (tbl.getAttribute('data-property') || title).substring(0, 31);
+        XLSX.utils.book_append_sheet(wb, ws, tabName);
+    });
+    var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.xlsx';
+    XLSX.writeFile(wb, fn);
+}
+
+function _dbEmailDetailEml() {
+    var body = document.getElementById('db-unit-detail-body');
+    if (!body) return;
+    var title = document.getElementById('db-unit-detail-title').textContent || 'Detail';
+    var params = new URLSearchParams(window.location.search);
+    var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+
+    var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+    h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+    h += '<h2 style="margin:0;font-size:18px;">' + title + '</h2>';
+    h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
+    h += '<div style="padding:16px 20px;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;">' + body.innerHTML + '</div></div>';
+    if (typeof _userSignature !== 'undefined' && _userSignature) h += '<br><br>' + _userSignature;
+
+    var subject = title + ' - ' + asOf;
+    var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+    var eml = 'Subject: ' + subject + '\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+    eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+    eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+    eml += '<html><body>' + h + '</body></html>\r\n';
+    eml += '--' + boundary + '--\r\n';
+
+    var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.eml';
+    var blob = new Blob([eml], {type: 'message/rfc822'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a'); a.href = url; a.download = fn; a.click();
+    URL.revokeObjectURL(url);
 }
 
 // ── Export Excel ──
