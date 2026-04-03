@@ -193,7 +193,9 @@
       </button>
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.executed_rent_yoy }}</div>
+    {% if kpi.executed_rent_ss_label %}<div style="font-size:10px;color:#22915A;font-weight:600;margin-bottom:4px;">{{ kpi.executed_rent_ss_label }}</div>{% endif %}
     <div style="font-size:11px;color:#6D6A63;">{% if kpi.avg_rent %}{{ kpi.avg_rent }} avg rent{% if kpi.rent_yoy_dollar %} &middot; {{ kpi.rent_yoy_dollar }} vs PY{% endif %}{% else %}Executed rent change{% endif %}</div>
+    {% if kpi.executed_rent_full_note %}<div class="kpi-tip-wrap" style="margin-top:4px;"><div style="font-size:9px;color:#94A3B8;cursor:help;border-bottom:1px dotted #94A3B8;display:inline;">Full portfolio context</div><span class="kpi-tip" style="width:260px;">{{ kpi.executed_rent_full_note }}</span></div>{% endif %}
   </div>
 
   <!-- In-Place Rent / Sq.Ft. -->

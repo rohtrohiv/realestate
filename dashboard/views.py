@@ -15586,10 +15586,56 @@ def dashboard(request):
 					finance_kpi_display['executed_rent_prior'] = f'${float(_er_prior_avg):,.0f}'
 					_er_delta = float(_er_curr_avg) - float(_er_prior_avg)
 					finance_kpi_display['executed_rent_delta'] = (f'+${_er_delta:,.0f}' if _er_delta >= 0 else f'-${abs(_er_delta):,.0f}')
-					# Fallback: compute YoY % from snapshot effective_rent when scorecard has no data
+					_er_full_yoy_pct = ((_er_delta) / float(_er_prior_avg)) * 100
+					# Same-store YoY: only properties present in BOTH current and prior year
+					try:
+						_er_rls_filter = ''
+						_er_rls_params = [_er_latest, _er_prior_date]
+						if _fkpi_props is not None and _fkpi_props:
+							_er_rls_filter = ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
+							_er_rls_params.extend(_fkpi_props)
+							_er_rls_params.extend(_fkpi_props)
+						with connection.cursor() as _er_cur:
+							_er_cur.execute(f'''
+								WITH curr AS (
+									SELECT DISTINCT ON (property_code) property_code, effective_rent
+									FROM web_ai.olympus_lease_trend_analysis
+									WHERE snapshot_date = %s AND effective_rent > 0
+									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter.split(' AND community_name')[0] if _er_rls_filter else ''}
+									ORDER BY property_code, snapshot_date DESC
+								),
+								prior AS (
+									SELECT DISTINCT ON (property_code) property_code, effective_rent
+									FROM web_ai.olympus_lease_trend_analysis
+									WHERE snapshot_date = %s AND effective_rent > 0
+									  AND equity_partner NOT ILIKE '%%Livcor%%'
+									ORDER BY property_code, snapshot_date DESC
+								)
+								SELECT AVG(c.effective_rent), AVG(p.effective_rent), COUNT(*)
+								FROM curr c INNER JOIN prior p ON c.property_code = p.property_code
+							''', _er_rls_params[:2])
+							_ss = _er_cur.fetchone()
+						if _ss and _ss[0] and _ss[1] and _ss[2] > 0:
+							_ss_curr = float(_ss[0])
+							_ss_prior = float(_ss[1])
+							_ss_count = int(_ss[2])
+							_ss_delta = _ss_curr - _ss_prior
+							_ss_yoy_pct = (_ss_delta / _ss_prior) * 100
+							# Headline: same-store YoY
+							finance_kpi_display['executed_rent_yoy'] = f'{_ss_yoy_pct:+.2f}%'
+							finance_kpi_display['executed_rent_curr'] = f'${_ss_curr:,.0f}'
+							finance_kpi_display['executed_rent_delta'] = (f'+${_ss_delta:,.0f}' if _ss_delta >= 0 else f'-${abs(_ss_delta):,.0f}')
+							# Full portfolio context for subtext
+							_er_curr_count = _er_qs.filter(snapshotdate=_er_latest, effective_rent__gt=0).count()
+							_er_prior_count = _er_qs.filter(snapshotdate=_er_prior_date, effective_rent__gt=0).count()
+							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} properties)'
+							finance_kpi_display['executed_rent_full_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
+							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} properties)'
+					except Exception as _ss_exc:
+						print(f'[EXEC_RENT_SS] Same-store calc failed: {_ss_exc}')
+					# Fallback: use full portfolio YoY if same-store didn't set it
 					if finance_kpi_display.get('executed_rent_yoy') in (None, '--', ''):
-						_er_yoy_pct = ((_er_delta) / float(_er_prior_avg)) * 100
-						finance_kpi_display['executed_rent_yoy'] = f'{_er_yoy_pct:+.2f}%'
+						finance_kpi_display['executed_rent_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
 	except Exception as _fkpi_exc:
 		print(f'[FIN_KPI_ENRICH] failed: {_fkpi_exc}')
 
