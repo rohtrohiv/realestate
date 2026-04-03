@@ -242,6 +242,74 @@ def query_property_financials(property_code):
         return result
 
 
+def query_occupancy(date_from=None, date_to=None, property_code=None, property_name=None, single_date=None):
+    """Query daily occupancy snapshots from OlympusLeaseTrendAnalysis.
+    Data exists for every day going back to 2021. Use this for last week, last month,
+    any specific date, or trends over a date range.
+    """
+    from dashboard.models import OlympusLeaseTrendAnalysis
+    from django.db.models import Avg, Sum
+    import datetime
+
+    try:
+        qs = OlympusLeaseTrendAnalysis.objects.filter(percentage_occupacy__gt=0)
+
+        if single_date:
+            qs = qs.filter(snapshotdate=single_date)
+        elif date_from and date_to:
+            qs = qs.filter(snapshotdate__gte=date_from, snapshotdate__lte=date_to)
+        elif date_from:
+            qs = qs.filter(snapshotdate__gte=date_from)
+        else:
+            # Default: last 7 days
+            latest = OlympusLeaseTrendAnalysis.objects.values_list('snapshotdate', flat=True).order_by('-snapshotdate').first()
+            if latest:
+                qs = qs.filter(snapshotdate__gte=latest - datetime.timedelta(days=6), snapshotdate__lte=latest)
+
+        if property_code:
+            qs = qs.filter(property_number=str(property_code))
+        if property_name:
+            qs = qs.filter(property_name__icontains=property_name)
+
+        if property_code or property_name:
+            # Per-property daily data
+            rows = list(qs.values('snapshotdate', 'property_name', 'total_units',
+                                   'occupied_units', 'percentage_occupacy',
+                                   'total_move_ins', 'total_move_outs').order_by('snapshotdate'))
+            if not rows:
+                return 'No occupancy data found for those criteria.\n'
+            output = f'Occupancy data for {rows[0]["property_name"]} ({len(rows)} snapshots):\n'
+            output += f'{"Date":<13} {"Occupied":<10} {"Total":<8} {"Occ%":<8} {"Move-ins":<10} {"Move-outs"}\n'
+            output += '-' * 58 + '\n'
+            for r in rows:
+                output += f'{str(r["snapshotdate"]):<13} {r["occupied_units"] or 0:<10} {r["total_units"] or 0:<8} {float(r["percentage_occupacy"] or 0):.1f}%{"":<4} {r["total_move_ins"] or 0:<10} {r["total_move_outs"] or 0}\n'
+        else:
+            # Portfolio-level daily averages
+            from django.db.models import Count
+            daily = list(
+                qs.values('snapshotdate')
+                .annotate(
+                    avg_occ=Avg('percentage_occupacy'),
+                    total_units=Sum('total_units'),
+                    occupied_units=Sum('occupied_units'),
+                    properties=Count('property_number', distinct=True)
+                )
+                .order_by('snapshotdate')
+            )
+            if not daily:
+                return 'No occupancy data found for those criteria.\n'
+            output = f'Portfolio occupancy snapshots ({len(daily)} days):\n'
+            output += f'{"Date":<13} {"Avg Occ%":<10} {"Occupied":<12} {"Total Units":<14} {"Properties"}\n'
+            output += '-' * 60 + '\n'
+            for r in daily:
+                output += f'{str(r["snapshotdate"]):<13} {float(r["avg_occ"] or 0):.1f}%{"":<5} {r["occupied_units"] or 0:<12} {r["total_units"] or 0:<14} {r["properties"]}\n'
+
+        return output
+    except Exception as e:
+        logger.warning('olly_db.query_occupancy failed: %s', e)
+        return f'Error querying occupancy: {e}\n'
+
+
 def query_turn_times(property_code=None, property_name=None, year=None, month=None):
     """Query unit-level turnover history — days to make a unit rent-ready after move-out."""
     try:
@@ -319,6 +387,66 @@ def run_safe_query(description):
     desc = description.lower().strip()
     output = ''
     import re
+    import datetime
+
+    # Occupancy queries (daily snapshots available since 2021)
+    if any(w in desc for w in ['occupancy', 'occupied', 'occ%', 'occ rate', 'vacancy', 'vacant units']):
+        # Parse property filter
+        code_match = re.search(r'(?:property|code)\s*#?\s*(\d{2,4})', desc)
+        name_match = re.search(r'(?:at|for)\s+([A-Z][A-Za-z][\w\s]+?)(?:\s+(?:in|on|for|last|this|from|since)\s|\s*$)', description)
+
+        # Parse date range
+        today = datetime.date.today()
+        date_from = date_to = single_date = None
+
+        if 'last week' in desc:
+            date_to = today - datetime.timedelta(days=today.weekday() + 1)  # last Sunday
+            date_from = date_to - datetime.timedelta(days=6)
+        elif 'this week' in desc:
+            date_from = today - datetime.timedelta(days=today.weekday())
+            date_to = today
+        elif 'yesterday' in desc:
+            single_date = today - datetime.timedelta(days=1)
+        elif 'today' in desc:
+            single_date = today
+        elif 'last month' in desc:
+            first_this = today.replace(day=1)
+            date_to = first_this - datetime.timedelta(days=1)
+            date_from = date_to.replace(day=1)
+        elif 'last 7 days' in desc or 'past 7 days' in desc or 'past week' in desc:
+            date_from = today - datetime.timedelta(days=6)
+            date_to = today
+        elif 'last 30 days' in desc or 'past 30 days' in desc or 'past month' in desc:
+            date_from = today - datetime.timedelta(days=29)
+            date_to = today
+        else:
+            # Try to find a specific date or month
+            month_match = re.search(r'(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})', desc)
+            date_match = re.search(r'(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})', desc)
+            if month_match:
+                month_names = {'january':1,'february':2,'march':3,'april':4,'may':5,'june':6,
+                               'july':7,'august':8,'september':9,'october':10,'november':11,'december':12}
+                m = month_names[month_match.group(1)]
+                y = int(month_match.group(2))
+                date_from = datetime.date(y, m, 1)
+                if m == 12:
+                    date_to = datetime.date(y + 1, 1, 1) - datetime.timedelta(days=1)
+                else:
+                    date_to = datetime.date(y, m + 1, 1) - datetime.timedelta(days=1)
+            elif date_match:
+                try:
+                    y = int(date_match.group(3))
+                    if y < 100:
+                        y += 2000
+                    single_date = datetime.date(y, int(date_match.group(1)), int(date_match.group(2)))
+                except:
+                    pass
+
+        return query_occupancy(
+            date_from=date_from, date_to=date_to, single_date=single_date,
+            property_code=code_match.group(1) if code_match else None,
+            property_name=name_match.group(1).strip() if name_match and not code_match else None,
+        )
 
     # Turn times (check FIRST - very specific)
     if any(w in desc for w in ['turn time', 'turn days', 'turnover', 'make ready', 'make-ready', 'turned', 'units that turned', 'how long to turn']):

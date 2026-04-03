@@ -27235,6 +27235,10 @@ def _ai_chat_inner(request):
 			f"- You can look up any property by name or code, check balance sheets, income statements, budgets.\n"
 			f"- You can cross-reference data sources to find mismatches (e.g. which properties are missing from the balance sheet).\n"
 			f"- You can pull financial snapshots for any property — actuals, budget, balance sheet.\n"
+			f"- DAILY OCCUPANCY SNAPSHOTS: You have daily occupancy data going back to 2021 (1,600+ daily snapshots). "
+			f"You CAN answer questions like 'what was occupancy last week', 'show me occupancy for March 2026', "
+			f"'what was occupancy yesterday', or 'occupancy trend for Olympus Waterford'. "
+			f"The data is in OlympusLeaseTrendAnalysis, keyed on `snapshotdate`. NEVER say you only have monthly summaries — you have daily data.\n"
 			f"- If DATABASE QUERY RESULTS appear below, use them to answer the question.\n\n"
 
 			f"DATA IMPORTS:\n"
