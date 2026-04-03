@@ -5076,7 +5076,7 @@ def _format_occupancy_value(alias, value):
 	if value is None:
 		return '--'
 	if isinstance(value, (datetime, date)):
-		return value.strftime('%m/%d/%Y')
+		return value.strftime('%m-%d-%Y')
 	if isinstance(value, Decimal):
 		value = float(value)
 	if alias in OCCUPANCY_CURRENCY_FIELDS:
@@ -5095,7 +5095,7 @@ def _format_occupancy_value(alias, value):
 	if alias in OCCUPANCY_DATE_FIELDS:
 		try:
 			parsed = datetime.strptime(str(value), '%Y-%m-%d').date()
-			return parsed.strftime('%m/%d/%Y')
+			return parsed.strftime('%m-%d-%Y')
 		except Exception:
 			return str(value)
 	# Lease Term / Best Term — round to whole number
@@ -5388,14 +5388,14 @@ def _fetch_occupancy_summary(filter_clauses, filter_params, columns):
 				date_obj = datetime.strptime(latest_date, '%Y-%m-%d').date()
 			else:
 				date_obj = latest_date
-			summary['available_as_of'] = date_obj.strftime('%m/%d/%Y')
+			summary['available_as_of'] = date_obj.strftime('%m-%d-%Y')
 			summary['available_as_of_month'] = date_obj.strftime('%b-%Y')
 		except Exception:
 			summary['available_as_of'] = str(latest_date)
 			summary['available_as_of_month'] = str(latest_date)
 	else:
 		# Default to today's date
-		summary['available_as_of'] = datetime.now().strftime('%m/%d/%Y')
+		summary['available_as_of'] = datetime.now().strftime('%m-%d-%Y')
 		summary['available_as_of_month'] = datetime.now().strftime('%b-%Y')
 	
 	return summary
@@ -7600,12 +7600,12 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 				date_obj = datetime.strptime(latest_date, '%Y-%m-%d').date()
 			else:
 				date_obj = latest_date
-			summary['exposure_as_of'] = date_obj.strftime('%m/%d/%Y')
+			summary['exposure_as_of'] = date_obj.strftime('%m-%d-%Y')
 		except Exception:
 			summary['exposure_as_of'] = str(latest_date)
 	else:
 		# Default to today's date
-		summary['exposure_as_of'] = datetime.now().strftime('%m/%d/%Y')
+		summary['exposure_as_of'] = datetime.now().strftime('%m-%d-%Y')
 
 	# ── Year-over-Year comparison ─────────────────────────────────────────────
 	yoy = {}
@@ -8383,7 +8383,7 @@ def exposure_drillthrough(request):
 	_exp_as_of = (context.get('metrics') or {}).get('exposure_as_of', '')
 	if _exp_as_of:
 		try:
-			context['insights_as_of'] = datetime.strptime(_exp_as_of, '%m/%d/%Y').strftime('%b %Y')
+			context['insights_as_of'] = datetime.strptime(_exp_as_of, '%m-%d-%Y').strftime('%b %Y')
 		except Exception:
 			pass
 
@@ -8896,7 +8896,7 @@ def _fetch_delinquency_summary(filter_clauses, filter_params, columns):
 				date_obj = datetime.strptime(latest_date, '%Y-%m-%d').date()
 			else:
 				date_obj = latest_date
-			summary['delinquency_as_of'] = date_obj.strftime('%m/%d/%Y')
+			summary['delinquency_as_of'] = date_obj.strftime('%m-%d-%Y')
 		except Exception:
 			summary['delinquency_as_of'] = str(latest_date)
 
@@ -10443,7 +10443,7 @@ def delinquency_drillthrough(request):
 		_del_as_of = (context.get('metrics') or {}).get('delinquency_as_of', '')
 		if _del_as_of:
 			try:
-				context['insights_as_of'] = datetime.strptime(_del_as_of, '%m/%d/%Y').strftime('%b %Y')
+				context['insights_as_of'] = datetime.strptime(_del_as_of, '%m-%d-%Y').strftime('%b %Y')
 			except Exception:
 				pass
 
@@ -18828,7 +18828,7 @@ def property_snapshots_api(request, _as_of_date=None):
 
 	snap['_dates'] = _snap_dates
 	# Record which "as of" date this snapshot was built for so the client can verify alignment
-	snap['_as_of_date'] = _as_of_date.strftime('%m/%d/%Y') if _as_of_date else None
+	snap['_as_of_date'] = _as_of_date.strftime('%m-%d-%Y') if _as_of_date else None
 
 	# ── Property info (city, state, units) from web_ai.vw_property_source_of_truth ──
 	try:
@@ -20081,12 +20081,12 @@ def exposure_pit_api(request):
 				'unit': r[2] or '',
 				'floor_plan': r[3] or '',
 				'resident': r[4] or '',
-				'lease_start': r[5].strftime('%m/%d/%Y') if r[5] else '',
-				'lease_end': r[6].strftime('%m/%d/%Y') if r[6] else '',
-				'move_in': r[7].strftime('%m/%d/%Y') if r[7] else '',
-				'move_out': r[8].strftime('%m/%d/%Y') if r[8] else '',
-				'notice_date': r[9].strftime('%m/%d/%Y') if r[9] else '',
-				'scheduled_move_out': r[10].strftime('%m/%d/%Y') if r[10] else '',
+				'lease_start': r[5].strftime('%m-%d-%Y') if r[5] else '',
+				'lease_end': r[6].strftime('%m-%d-%Y') if r[6] else '',
+				'move_in': r[7].strftime('%m-%d-%Y') if r[7] else '',
+				'move_out': r[8].strftime('%m-%d-%Y') if r[8] else '',
+				'notice_date': r[9].strftime('%m-%d-%Y') if r[9] else '',
+				'scheduled_move_out': r[10].strftime('%m-%d-%Y') if r[10] else '',
 				'rent': rent_val,
 				'status': r[12],
 				'days_until': days_until,
@@ -20117,8 +20117,8 @@ def exposure_pit_api(request):
 	return JsonResponse({
 		'units': units,
 		'totals': totals,
-		'as_of': as_of_date.strftime('%m/%d/%Y'),
-		'exp_end': exp_end.strftime('%m/%d/%Y'),
+		'as_of': as_of_date.strftime('%m-%d-%Y'),
+		'exp_end': exp_end.strftime('%m-%d-%Y'),
 		'count': len(units),
 	})
 
@@ -20172,8 +20172,8 @@ def turn_time_detail_api(request):
 			turns.append({
 				'unit': r[0] or '',
 				'floor_plan': r[1] or '',
-				'move_out': r[2].strftime('%m/%d/%Y') if r[2] else '',
-				'ready_date': r[3].strftime('%m/%d/%Y') if r[3] else '',
+				'move_out': r[2].strftime('%m-%d-%Y') if r[2] else '',
+				'ready_date': r[3].strftime('%m-%d-%Y') if r[3] else '',
 				'turn_days': td,
 				'wo_count': r[5] or 0,
 				'turn_type': r[6] or '',
@@ -20455,8 +20455,8 @@ def service_request_detail_api(request):
 				'unit': r[1] or '',
 				'category': r[2] or '',
 				'status': r[3] or '',
-				'opened': opened_dt.strftime('%m/%d/%Y') if opened_dt else '',
-				'closed': closed_dt.strftime('%m/%d/%Y') if closed_dt else '',
+				'opened': opened_dt.strftime('%m-%d-%Y') if opened_dt else '',
+				'closed': closed_dt.strftime('%m-%d-%Y') if closed_dt else '',
 				'days_to_close': days_to_close,
 				'assigned_to': r[6] or '',
 			})
@@ -20596,7 +20596,7 @@ def delinquency_detail_api(request):
 		'units': delinquent_units,
 		'all_units': units,
 		'property_name': prop_name,
-		'fiscal_as_of': closest.strftime('%m/%d/%Y') if closest else None,
+		'fiscal_as_of': closest.strftime('%m-%d-%Y') if closest else None,
 		'as_of': _as_of,
 		'count': len(delinquent_units),
 		'total_units': len(units),
@@ -20797,10 +20797,10 @@ def unit_detail_api(request):
 			'unit': r[2] or '',
 			'floor_plan': r[3] or '',
 			'status': status,
-			'lease_start': r[5].strftime('%m/%d/%Y') if r[5] else '',
-			'lease_end': r[6].strftime('%m/%d/%Y') if r[6] else '',
-			'move_in': r[7].strftime('%m/%d/%Y') if r[7] else '',
-			'move_out': r[8].strftime('%m/%d/%Y') if r[8] else '',
+			'lease_start': r[5].strftime('%m-%d-%Y') if r[5] else '',
+			'lease_end': r[6].strftime('%m-%d-%Y') if r[6] else '',
+			'move_in': r[7].strftime('%m-%d-%Y') if r[7] else '',
+			'move_out': r[8].strftime('%m-%d-%Y') if r[8] else '',
 			'eff_rent': _money(r[9]),
 			'mkt_rent': _money(r[10]),
 			'leased': r[11] or '',
@@ -20922,10 +20922,10 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 				'unit': unit_num,
 				'floor_plan': floor_plan,
 				'status': status,
-				'lease_start': lease_start.strftime('%m/%d/%Y') if lease_start else '',
-				'lease_end': lease_end.strftime('%m/%d/%Y') if lease_end else '',
-				'move_in': move_in.strftime('%m/%d/%Y') if move_in else '',
-				'move_out': move_out.strftime('%m/%d/%Y') if move_out else '',
+				'lease_start': lease_start.strftime('%m-%d-%Y') if lease_start else '',
+				'lease_end': lease_end.strftime('%m-%d-%Y') if lease_end else '',
+				'move_in': move_in.strftime('%m-%d-%Y') if move_in else '',
+				'move_out': move_out.strftime('%m-%d-%Y') if move_out else '',
 				'eff_rent': _money(lease_rent),
 				'mkt_rent': _money(mkt_rent),
 				'leased': leased,
@@ -20943,7 +20943,7 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 		'units': units,
 		'status_counts': status_counts,
 		'properties': len(set(u['property'] for u in units)),
-		'as_of': as_of_date.strftime('%m/%d/%Y'),
+		'as_of': as_of_date.strftime('%m-%d-%Y'),
 		'mode': 'point_in_time',
 	})
 
@@ -21268,8 +21268,8 @@ def trade_out_all_leases(request):
 			'unit': r[1] or '',
 			'floor_plan': r[2] or '',
 			'type': r[3] or '',
-			'start': r[4].strftime('%m/%d/%Y') if r[4] else '',
-			'end': r[5].strftime('%m/%d/%Y') if r[5] else '',
+			'start': r[4].strftime('%m-%d-%Y') if r[4] else '',
+			'end': r[5].strftime('%m-%d-%Y') if r[5] else '',
 			'term': r[6] or '',
 			'curr_rent': float(r[7]) if r[7] is not None else None,
 			'prev_rent': float(r[8]) if r[8] is not None else None,
@@ -21706,8 +21706,8 @@ def trade_out_lease_detail(request):
 			'unit': r[0] or '',
 			'floor_plan': r[1] or '',
 			'type': r[2] or '',
-			'start': r[3].strftime('%m/%d/%Y') if r[3] else '',
-			'end': r[4].strftime('%m/%d/%Y') if r[4] else '',
+			'start': r[3].strftime('%m-%d-%Y') if r[3] else '',
+			'end': r[4].strftime('%m-%d-%Y') if r[4] else '',
 			'term': r[5] or '',
 			'curr_rent': float(r[6]) if r[6] is not None else None,
 			'prev_rent': float(r[7]) if r[7] is not None else None,
@@ -21715,8 +21715,8 @@ def trade_out_lease_detail(request):
 			'trade_out_pct': float(r[9]) if r[9] is not None else None,
 			'curr_conc': float(r[10]) if r[10] is not None else None,
 			'prev_conc': float(r[11]) if r[11] is not None else None,
-			'prev_start': r[12].strftime('%m/%d/%Y') if r[12] else '',
-			'prev_end': r[13].strftime('%m/%d/%Y') if r[13] else '',
+			'prev_start': r[12].strftime('%m-%d-%Y') if r[12] else '',
+			'prev_end': r[13].strftime('%m-%d-%Y') if r[13] else '',
 			'prev_term': r[14] or '',
 			'lease_type': lease_type,
 			'tags': tags,
@@ -21859,7 +21859,7 @@ def renewal_conversion_unit_detail(request):
 					  'moved_out_date', 'new_lease_start_date', 'new_lease_end_date',
 					  'fl_lease_end_date'):
 				if rec.get(k):
-					rec[k] = rec[k].strftime('%m/%d/%Y') if hasattr(rec[k], 'strftime') else str(rec[k])
+					rec[k] = rec[k].strftime('%m-%d-%Y') if hasattr(rec[k], 'strftime') else str(rec[k])
 			# Convert Decimal/currency string to float
 			for k in ('lease_rent', 'new_rent'):
 				if rec.get(k) is not None:
@@ -22663,7 +22663,7 @@ def renewal_tracking_drillthrough(request):
 			if val is None:
 				formatted.append('-')
 			elif i in (5, 6, 8, 20):  # dates (MoveIn, MoveOut, LeaseEnd, LastIncDate)
-				formatted.append(val.strftime('%m/%d/%Y') if hasattr(val, 'strftime') else str(val))
+				formatted.append(val.strftime('%m-%d-%Y') if hasattr(val, 'strftime') else str(val))
 			elif i == 7:  # tenure (months → "Xy Zm")
 				try:
 					m = int(val)
@@ -22930,7 +22930,7 @@ def renewal_tracking_drillthrough(request):
 	from datetime import datetime as _dt
 	def _fmt_date(s):
 		try:
-			return _dt.strptime(s, '%Y-%m-%d').strftime('%m/%d/%Y')
+			return _dt.strptime(s, '%Y-%m-%d').strftime('%m-%d-%Y')
 		except (ValueError, TypeError):
 			return s or ''
 	expiry_start_display = _fmt_date(filters.get('expiry_start', ''))
@@ -23436,7 +23436,7 @@ def renewal_tracking_drillthrough(request):
 		'expiry_start_display': expiry_start_display,
 		'expiry_end_display': expiry_end_display,
 		'decision_breakdown': decision_breakdown,
-		'today_display': _dt.now().strftime('%m/%d/%Y'),
+		'today_display': _dt.now().strftime('%m-%d-%Y'),
 		'total_property_units': total_property_units,
 		'chart_trend_json': json.dumps(chart_trend),
 		'chart_forecast_json': json.dumps(chart_forecast),
@@ -23750,21 +23750,21 @@ def renewal_tracking_unit_breakdown(request):
 				'unit': unit_num,
 				'floor_plan': r[2] or '',
 				'rent': _money(r[3]),
-				'lease_start': r[4].strftime('%m/%d/%Y') if r[4] else '',
-				'expiration': r[5].strftime('%m/%d/%Y') if r[5] else '',
-				'move_out_date': r[6].strftime('%m/%d/%Y') if r[6] else '',
+				'lease_start': r[4].strftime('%m-%d-%Y') if r[4] else '',
+				'expiration': r[5].strftime('%m-%d-%Y') if r[5] else '',
+				'move_out_date': r[6].strftime('%m-%d-%Y') if r[6] else '',
 				'reason': r[7] or '',
-				'notice_date': r[8].strftime('%m/%d/%Y') if r[8] else '',
+				'notice_date': r[8].strftime('%m-%d-%Y') if r[8] else '',
 				'decision': decision,
 				'ler_decision': r[10] or '',
 				'ler_name': r[11] or '',
 				'ler_actual_rent': _money(r[12]),
 				'ler_other_billings': _money(r[13]),
-				'ler_last_increase': r[14].strftime('%m/%d/%Y') if r[14] else '',
+				'ler_last_increase': r[14].strftime('%m-%d-%Y') if r[14] else '',
 				'ler_last_increase_amt': _money(r[15]),
-				'ler_move_in_date': r[16].strftime('%m/%d/%Y') if r[16] else '',
-				'ler_new_lease_start': r[17].strftime('%m/%d/%Y') if r[17] else '',
-				'ler_new_lease_end': r[18].strftime('%m/%d/%Y') if r[18] else '',
+				'ler_move_in_date': r[16].strftime('%m-%d-%Y') if r[16] else '',
+				'ler_new_lease_start': r[17].strftime('%m-%d-%Y') if r[17] else '',
+				'ler_new_lease_end': r[18].strftime('%m-%d-%Y') if r[18] else '',
 				'ler_new_lease_term': r[19] if r[19] else '',
 				'ler_new_rent': _money(r[20]),
 				'ler_new_other_billings': _money(r[21]),
@@ -25698,7 +25698,7 @@ def overview_page(request):
 			'occupancy_trend': {'labels': ss_occ_labels, 'data': ss_occ_data},
 			'revenue_trend': {'labels': ss_rev_labels, 'data': ss_rev_data},
 			'excluded': _excluded_names,
-			'as_of_date': _ss_ref.strftime('%m/%d/%Y'),
+			'as_of_date': _ss_ref.strftime('%m-%d-%Y'),
 		}
 	except Exception as _ss_kpi_exc:
 		print(f'[OVERVIEW] same-store KPI computation failed: {_ss_kpi_exc}')
@@ -29285,10 +29285,10 @@ def _ai_agent_incidents(request, user_message, filters_dict, api_key):
 					results.append({
 						'property_name': inc.property_name, 'state': inc.state,
 						'regional_manager': inc.portfolio, 'issue_type': inc.critical_issue_type,
-						'incident_date': inc.incident_datetime.strftime('%m/%d/%Y') if inc.incident_datetime else None,
+						'incident_date': inc.incident_datetime.strftime('%m-%d-%Y') if inc.incident_datetime else None,
 						'days_open': days, 'status': inc.incident_status,
 						'is_critical': inc.is_critical_final, 'is_resolved': inc.is_resolved,
-						'date_resolved': inc.date_resolved.strftime('%m/%d/%Y') if inc.date_resolved else None,
+						'date_resolved': inc.date_resolved.strftime('%m-%d-%Y') if inc.date_resolved else None,
 						'description': (inc.description or '')[:200],
 					})
 				return {'total_matching': qs.count(), 'incidents': results}
@@ -32963,7 +32963,7 @@ def data_verification_trade_out_api(request):
             import os
             from datetime import datetime
             mtime = os.path.getmtime(CSV_PATH)
-            as_of_date = datetime.fromtimestamp(mtime).strftime('%m/%d/%Y')
+            as_of_date = datetime.fromtimestamp(mtime).strftime('%m-%d-%Y')
         except Exception:
             pass
 
@@ -33695,7 +33695,7 @@ def critical_incident_email_report(request):
             'status': inc.incident_status or '',
             'description': desc,
             'still_needed': still_needed,
-            'date': inc.incident_datetime.strftime('%m/%d/%Y') if inc.incident_datetime else '',
+            'date': inc.incident_datetime.strftime('%m-%d-%Y') if inc.incident_datetime else '',
             'regional_manager': inc.portfolio or '',
             'is_critical': inc.is_critical_final,
         })
@@ -33720,7 +33720,7 @@ def critical_incident_email_report(request):
     if property_filter:
         label_parts.append(property_filter)
     view_label = ' '.join(label_parts)
-    report_date = date.today().strftime('%m/%d/%Y')
+    report_date = date.today().strftime('%m-%d-%Y')
 
     # If ?format=draft, create Outlook draft via COM and display it
     if request.GET.get('format') == 'draft':
@@ -33879,7 +33879,7 @@ def critical_incident_email_report(request):
                 inc_obj = None
                 for _inc in incidents:
                     if _inc.property_name == prop['name'] and (
-                        (_inc.incident_datetime and _inc.incident_datetime.strftime('%m/%d/%Y') == inc['date'])
+                        (_inc.incident_datetime and _inc.incident_datetime.strftime('%m-%d-%Y') == inc['date'])
                         or inc['days'] == (_inc.days_since_incident or 0)
                     ):
                         inc_obj = _inc
@@ -33889,8 +33889,8 @@ def critical_incident_email_report(request):
                 date_reported = ''
                 date_resolved = ''
                 if inc_obj:
-                    date_reported = inc_obj.reported_datetime.strftime('%m/%d/%Y') if inc_obj.reported_datetime else ''
-                    date_resolved = inc_obj.date_resolved.strftime('%m/%d/%Y') if inc_obj.date_resolved else ''
+                    date_reported = inc_obj.reported_datetime.strftime('%m-%d-%Y') if inc_obj.reported_datetime else ''
+                    date_resolved = inc_obj.date_resolved.strftime('%m-%d-%Y') if inc_obj.date_resolved else ''
 
                 values = [
                     inc['days'],
@@ -37001,7 +37001,7 @@ def renewal_pipeline(request):
 			at_risk_residents.append({
 				'property': r[0] or '--', 'unit': r[1] or '--',
 				'resident': r[2] or '--', 'rent': str(r[3] or '$0'),
-				'lease_end': r[4].strftime('%m/%d/%Y') if r[4] else '--',
+				'lease_end': r[4].strftime('%m-%d-%Y') if r[4] else '--',
 				'tenure': str(r[5] or '--'),
 				'days_left': int(r[6]) if r[6] is not None else 0,
 			})
@@ -37991,7 +37991,7 @@ def lease_audit(request):
 
 		def _fmt_date(d):
 			if d and hasattr(d, 'strftime'):
-				return d.strftime('%m/%d/%Y')
+				return d.strftime('%m-%d-%Y')
 			return str(d or '')
 
 		for r in below_market_rows:
@@ -38333,7 +38333,7 @@ def investor_asset_summary(request):
 		rev_per_unit = round(rev / units) if rev and units > 0 else None
 		noi_per_unit = round(noi / units) if noi and units > 0 else None
 		acq_date = p.get('acquisition_date')
-		acq_str = acq_date.strftime('%m/%d/%Y') if acq_date else '\u2014'
+		acq_str = acq_date.strftime('%m-%d-%Y') if acq_date else '\u2014'
 		loan_rate = rate_map.get(pname) or rate_map.get(pname_stage)
 		if not loan_rate:
 			for _alt_name in [_sot_name_map.get(ac) for ac in alt_codes]:
@@ -38356,7 +38356,7 @@ def investor_asset_summary(request):
 			'debt': debt,
 			'loan_rate': loan_rate,
 			'equity': float(p['net_equity'] or 0),
-			'maturity_date': mat.strftime('%m/%d/%Y') if mat else '\u2014',
+			'maturity_date': mat.strftime('%m-%d-%Y') if mat else '\u2014',
 			'irr': float(p['irr']) if p.get('irr') else None,
 			'em': float(p['em']) if p.get('em') else None,
 			'revenue': rev,
