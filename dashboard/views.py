@@ -14629,10 +14629,10 @@ def trade_out_drillthrough_view(request):
 		leasing_total_visits = 0
 		_pnums = []
 		try:
-			# Get distinct property numbers from the filtered trade-out data
-			_pn_sql = f"SELECT DISTINCT REGEXP_REPLACE(TRIM(community_name), '[^0-9].*', '') AS pnum FROM web_ai.trade_out_drill_through{where_sql}"
+			# Get distinct property codes directly from the filtered trade-out data
+			_pn_sql = f"SELECT DISTINCT property_code FROM web_ai.trade_out_drill_through{where_sql}"
 			cursor.execute(_pn_sql, params)
-			_pnums = [int(r[0]) for r in cursor.fetchall() if r[0] and r[0].strip().isdigit()]
+			_pnums = [int(r[0]) for r in cursor.fetchall() if r[0] is not None]
 			if _pnums and start_date and end_date:
 				_ph = ','.join(['%s'] * len(_pnums))
 				_lc_sql = (
@@ -14838,6 +14838,7 @@ def trade_out_drillthrough_view(request):
 		snap_sql = """
 			SELECT
 				community_name AS property_name,
+				property_code,
 				COUNT(*) FILTER (WHERE "Renewal/New Lease" = 'Renewal') AS renewals,
 				COUNT(*) FILTER (WHERE "Renewal/New Lease" = 'New') AS new_leases,
 				COUNT(*) AS total_leases,
@@ -14866,7 +14867,7 @@ def trade_out_drillthrough_view(request):
 			FROM web_ai.trade_out_drill_through
 		"""
 		null_filter = " AND community_name IS NOT NULL AND TRIM(community_name) <> ''" if where_sql else " WHERE community_name IS NOT NULL AND TRIM(community_name) <> ''"
-		snap_sql += where_sql + null_filter + " GROUP BY community_name ORDER BY community_name"
+		snap_sql += where_sql + null_filter + " GROUP BY community_name, property_code ORDER BY community_name"
 		with connection.cursor() as cur:
 			cur.execute(snap_sql, params)
 			col_names = [desc[0] for desc in cur.description]
@@ -14894,17 +14895,18 @@ def trade_out_drillthrough_view(request):
 					cur.execute(_lc_snap_sql, _pnums + [start_date, end_date])
 					_lc_map = {}
 					for _lr in cur.fetchall():
-						_lc_pname = (_lr[1] or '').strip()
+						_lc_pcode = int(_lr[0]) if _lr[0] is not None else None
 						_lc_apps = int(_lr[2] or 0)
 						_lc_vis = int(_lr[3] or 0)
-						_lc_map[_lc_pname] = {
-							'apps': _lc_apps,
-							'visits': _lc_vis,
-							'leasing_conversion': round(_lc_apps / _lc_vis * 100, 2) if _lc_vis > 0 else 0,
-						}
+						if _lc_pcode is not None:
+							_lc_map[_lc_pcode] = {
+								'apps': _lc_apps,
+								'visits': _lc_vis,
+								'leasing_conversion': round(_lc_apps / _lc_vis * 100, 2) if _lc_vis > 0 else 0,
+							}
 				for row in snap_rows:
-					pname = (row.get('property_name') or '').strip()
-					lc_data = _lc_map.get(pname, {})
+					_row_pcode = row.get('property_code')
+					lc_data = _lc_map.get(int(_row_pcode), {}) if _row_pcode is not None else {}
 					row['leasing_apps'] = lc_data.get('apps', 0)
 					row['leasing_visits'] = lc_data.get('visits', 0)
 					row['leasing_conversion'] = lc_data.get('leasing_conversion', 0)
