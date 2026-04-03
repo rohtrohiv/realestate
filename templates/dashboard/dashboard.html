@@ -5145,7 +5145,12 @@ function _dbDrillProperty(propertyName) {
     var apiUrl, label;
     var params = new URLSearchParams(window.location.search);
     var asOf = params.get('as_of') || '';
-    var asOfQS = asOf ? '&as_of=' + asOf : '';
+    // Fallback: use today's date if no as_of param (needed by exposure, turn time, etc.)
+    if (!asOf) {
+        var _now = new Date();
+        asOf = _now.getFullYear() + '-' + String(_now.getMonth()+1).padStart(2,'0') + '-' + String(_now.getDate()).padStart(2,'0');
+    }
+    var asOfQS = '&as_of=' + asOf;
     if (key === 'occupancy' || key === 'total_units') {
         label = 'Unit Detail';
         apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
