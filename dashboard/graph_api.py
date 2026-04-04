@@ -958,6 +958,83 @@ def get_channel_messages(team_id: str, channel_id: str, count: int = 15) -> list
         return []
 
 
+def create_group_chat(topic: str, member_emails: list[str]) -> dict:
+    """Create a named group chat in Teams.
+
+    Returns {'id': chat_id} on success.
+    member_emails: list of user emails to add (app + these users).
+    """
+    try:
+        # Look up user IDs from emails
+        members = []
+        for email in member_emails:
+            user_data = _graph(f'/users/{urllib.parse.quote(email)}', {'$select': 'id'})
+            uid = user_data.get('id')
+            if not uid:
+                print(f'[Graph] create_group_chat: could not resolve {email}')
+                continue
+            members.append({
+                '@odata.type': '#microsoft.graph.aadUserConversationMember',
+                'roles': ['owner'],
+                'user@odata.bind': f"https://graph.microsoft.com/v1.0/users('{uid}')",
+            })
+        if len(members) < 2:
+            print('[Graph] create_group_chat: need at least 2 members')
+            return {}
+        payload = {
+            'chatType': 'group',
+            'topic': topic,
+            'members': members,
+        }
+        result = _graph_post('/chats', payload)
+        return {'id': result.get('id', '')}
+    except Exception as e:
+        print(f'[Graph] create_group_chat error: {e}')
+        return {}
+
+
+def send_chat_message(chat_id: str, body_html: str, importance: str = 'normal') -> dict:
+    """Send a message to a Teams chat (group or 1:1).
+
+    importance: 'normal', 'urgent', or 'high'.
+    Returns {'id': message_id} on success.
+    """
+    try:
+        payload = {
+            'body': {
+                'contentType': 'html',
+                'content': body_html,
+            },
+            'importance': importance,
+        }
+        result = _graph_post(f'/chats/{chat_id}/messages', payload)
+        return {'id': result.get('id', '')}
+    except Exception as e:
+        print(f'[Graph] send_chat_message error: {e}')
+        return {}
+
+
+def send_channel_message(team_id: str, channel_id: str, body_html: str, importance: str = 'normal') -> dict:
+    """Send a message to a Teams channel.
+
+    importance: 'normal', 'urgent', or 'high'.
+    Returns {'id': message_id} on success.
+    """
+    try:
+        payload = {
+            'body': {
+                'contentType': 'html',
+                'content': body_html,
+            },
+            'importance': importance,
+        }
+        result = _graph_post(f'/teams/{team_id}/channels/{channel_id}/messages', payload)
+        return {'id': result.get('id', '')}
+    except Exception as e:
+        print(f'[Graph] send_channel_message error: {e}')
+        return {}
+
+
 def olly_teams_context(user_email: str, query: str = None) -> str:
     """Get Teams context (user's teams + channel messages) for Olly's system prompt."""
     try:
