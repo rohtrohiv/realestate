@@ -5231,10 +5231,31 @@ function _dbRenderDetail(key, data, propName) {
 
     } else if (key === 'renewal_conversion') {
         var units = data.units || [];
-        countEl.textContent = units.length + ' units';
+        var total = units.length;
+        var renewed = units.filter(function(u) { return u.status === 'Renewed'; }).length;
+        var mtm = units.filter(function(u) { return u.status === 'Month-to-Month'; }).length;
+        var vacating = units.filter(function(u) { return u.status === 'Vacating' || u.status === 'Transfer'; }).length;
+        var pending = units.filter(function(u) { return u.status === 'Pending'; }).length;
+        var convPct = total > 0 ? (renewed / total * 100).toFixed(1) : '0.0';
+        var convColor = convPct >= 65 ? '#22915A' : convPct >= 50 ? '#D47820' : '#D44040';
+        countEl.textContent = renewed + ' renewed of ' + total + ' expirations';
+
+        // Summary card (matches Portfolio Overview design)
+        var sumHtml = '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + propName + '</div>';
+        sumHtml += '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+        sumHtml += '<div style="font-weight:700;font-size:13px;">Conversion: <span style="color:' + convColor + ';">' + convPct + '%</span> \u2014 ' + renewed + ' of ' + total + ' renewed</div>';
+        sumHtml += '<div style="display:flex;gap:14px;margin-top:4px;">';
+        sumHtml += '<span style="color:#22915A;"><strong>' + renewed + '</strong> Renewed</span>';
+        if (mtm) sumHtml += '<span style="color:#2E86C1;"><strong>' + mtm + '</strong> MTM</span>';
+        if (vacating) sumHtml += '<span style="color:#D44040;"><strong>' + vacating + '</strong> Vacating/Transfer</span>';
+        if (pending) sumHtml += '<span style="color:#9CA3AF;"><strong>' + pending + '</strong> Pending</span>';
+        sumHtml += '<span style="color:#6D6A63;">' + total + ' total expirations</span>';
+        sumHtml += '</div></div>';
+
         var sc = {'Renewed':'#22915A','Month-to-Month':'#2E86C1','Vacating':'#D44040','Transfer':'#D47820','Pending':'#9CA3AF'};
         var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
-        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<thead><tr><th colspan="9" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+        tbl += '<tr style="background:#F9FAFB;">';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
@@ -5242,6 +5263,7 @@ function _dbRenderDetail(key, data, propName) {
         tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Sched End</th>';
         tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
         tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
         tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
         tbl += '</tr></thead><tbody>';
         units.forEach(function(u) {
@@ -5254,10 +5276,11 @@ function _dbRenderDetail(key, data, propName) {
             tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.scheduled_lease_end||'\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.actual_lease_end||'\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.moved_out_date||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;color:#6D6A63;font-size:11px;">' + (u.resident_type||'\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:center;"><span style="background:' + c + '22;color:' + c + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td></tr>';
         });
         tbl += '</tbody></table>';
-        body.innerHTML = tbl;
+        body.innerHTML = sumHtml + tbl;
 
     } else if (key === 'trade_out') {
         var leases = data.leases || [];
