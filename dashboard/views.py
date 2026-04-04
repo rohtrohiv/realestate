@@ -17603,7 +17603,12 @@ def property_snapshots_api(request, _as_of_date=None):
 		# For current month: use the latest KPI row even if revenue is NULL,
 		# so rankings reflect current data (occupancy, turn time, etc.)
 		from datetime import date as _snap_date_cls
-		_is_current_snap = (_as_of_date == _snap_date_cls.today()) if _as_of_date else False
+		_today_snap = _snap_date_cls.today()
+		_is_current_snap = (
+			(_as_of_date is None)  # No as_of = default = current month
+			or (_as_of_date == _today_snap)  # Explicitly today
+			or (_as_of_date.year == _today_snap.year and _as_of_date.month == _today_snap.month)  # Any date in current month
+		)
 		if _is_current_snap:
 			# Current month: use latest enddateofmonth regardless of revenue
 			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
