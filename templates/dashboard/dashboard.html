@@ -100,12 +100,11 @@ div[style*="width:100%"].drawer-open {
     background:#1C2E47;
 }
 .filter-btn-label{ white-space:nowrap; }
-#pageHealthLink{z-index:89;transition:left .28s ease, transform .18s, box-shadow .2s;}
-#pageHealthLink:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(89,230,246,.2);color:#fff;}
+/* Page Health button removed */
 
 /* When filter pane is open, move the floating toggle to sit at the edge of the pane */
 .filter-open .filter-toggle-floating{left:calc(260px + 16px);transform:translateY(0)}
-.filter-open #pageHealthLink{left:calc(260px + 130px)}
+/* removed */
 @media (max-width:1200px){
     .filter-open .filter-toggle-floating{left:calc(260px + 16px)}
 }
@@ -116,7 +115,7 @@ div[style*="width:100%"].drawer-open {
 
 /* When drawer opens, move the floating toggle to the drawer edge */
 .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
-.drawer-open #pageHealthLink{left:calc(280px + 130px)}
+/* removed */
 @media (max-width:1200px){
     .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
 }
@@ -909,12 +908,7 @@ a.card.kpi:hover, div.card.kpi:hover {
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="filter-btn-label">Filters</span>
     </button>
-    {% if user.username == 'theresa.morgan@olympusproperty.com' or user.is_superuser %}
-    <a id="pageHealthLink" href="/overview-verification/?period_month={{ selected_month|urlencode }}" target="_blank" class="filter-toggle-floating" style="left:140px;padding:11px 14px;gap:6px;background:rgba(20,30,50,.92);border-color:rgba(89,230,246,.3);text-decoration:none;font-size:12px;color:#59E6F6;" title="Verify dashboard KPIs against source files">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-        Page Health
-    </a>
-    {% endif %}
+    {% comment %}Page Health button removed per user request{% endcomment %}
 
         <!-- FILTER PANE (inserted) -->
         <aside class="filter-pane" id="filterPane" aria-hidden="true">
