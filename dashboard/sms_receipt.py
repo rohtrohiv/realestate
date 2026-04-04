@@ -38,57 +38,79 @@ def _normalize_phone(phone: str) -> str:
     return ''.join(c for c in phone if c.isdigit())
 
 
-def _find_user_by_phone(phone: str):
-    """Look up a Django User by matching phone number via Azure AD.
+def _get_registered_user(phone: str):
+    """Look up a registered user for this phone number. Returns (User, display_name) or (None, None)."""
+    from dashboard.models import SmsPhoneRegistry
+    from django.utils import timezone
+    digits = _normalize_phone(phone)[-10:]
+    try:
+        reg = SmsPhoneRegistry.objects.select_related('user').get(phone_digits=digits, verified=True)
+        reg.last_used_at = timezone.now()
+        reg.save(update_fields=['last_used_at'])
+        return reg.user, reg.display_name or reg.user.get_full_name() or reg.user.email
+    except SmsPhoneRegistry.DoesNotExist:
+        return None, None
 
+
+def _register_phone_verified(phone: str, user, display_name: str = ''):
+    """Register and verify a phone number to a user in the DB."""
+    from dashboard.models import SmsPhoneRegistry
+    digits = _normalize_phone(phone)[-10:]
+    SmsPhoneRegistry.objects.update_or_create(
+        phone_digits=digits,
+        defaults={
+            'user': user,
+            'display_name': display_name or user.get_full_name() or user.email,
+            'verified': True,
+            'verification_code': '',
+        }
+    )
+
+
+def _find_user_by_phone(phone: str):
+    """Look up a Django User by phone number.
+
+    First checks the local registration cache, then falls back to Azure AD.
     Returns (User, display_name) or (None, None).
     """
     from dashboard.graph_api import _graph
     digits = _normalize_phone(phone)
-    # Remove leading 1 for US numbers
     if len(digits) == 11 and digits.startswith('1'):
         digits = digits[1:]
 
-    # Search Azure AD for users with this phone number
-    try:
-        # Try mobilePhone filter first
-        result = _graph('/users', {
-            '$filter': f"mobilePhone eq '{phone}' or mobilePhone eq '+1{digits}' or mobilePhone eq '{digits}'",
-            '$select': 'displayName,mail,mobilePhone,businessPhones',
-            '$top': 5,
-        })
-        users = result.get('value', [])
+    # 1. Check DB phone registry
+    reg_user, reg_name = _get_registered_user(phone)
+    if reg_user:
+        return reg_user, reg_name
 
-        if not users:
-            # Broader search — get all users and match phone locally
-            # (Graph API phone filtering can be unreliable)
-            result = _graph('/users', {
-                '$select': 'displayName,mail,mobilePhone,businessPhones',
-                '$top': 999,
-            })
-            for u in result.get('value', []):
-                mobile = _normalize_phone(u.get('mobilePhone') or '')
-                if mobile and (mobile == digits or mobile.endswith(digits[-10:])):
+    # 2. Fall back to Azure AD phone lookup
+    try:
+        users = []
+        result = _graph('/users', {
+            '$select': 'displayName,mail,mobilePhone,businessPhones',
+            '$top': 999,
+        })
+        for u in result.get('value', []):
+            mobile = _normalize_phone(u.get('mobilePhone') or '')
+            if mobile and (mobile == digits or mobile.endswith(digits[-10:])):
+                users = [u]
+                break
+            for bp in (u.get('businessPhones') or []):
+                bp_digits = _normalize_phone(bp)
+                if bp_digits and (bp_digits == digits or bp_digits.endswith(digits[-10:])):
                     users = [u]
                     break
-                for bp in (u.get('businessPhones') or []):
-                    bp_digits = _normalize_phone(bp)
-                    if bp_digits and (bp_digits == digits or bp_digits.endswith(digits[-10:])):
-                        users = [u]
-                        break
-                if users:
-                    break
+            if users:
+                break
 
         if users:
             email = users[0].get('mail', '')
             display = users[0].get('displayName', '')
             if email:
-                # Find or match Django user
                 try:
                     django_user = User.objects.get(email__iexact=email)
                     return django_user, display
                 except User.DoesNotExist:
-                    # Try username match
                     try:
                         django_user = User.objects.get(username__iexact=email.split('@')[0])
                         return django_user, display
@@ -136,6 +158,27 @@ def sms_receipt_webhook(request):
     if not sender:
         return _twiml_reply('Error: no sender identified.')
 
+    # Registration: if the message is an email address, link this phone to that account
+    import re
+    if re.match(r'^[\w.+-]+@[\w.-]+\.\w+$', body):
+        email = body.lower()
+        if not email.endswith('@olympusproperty.com'):
+            return _twiml_reply(
+                "Please use your @olympusproperty.com email to register."
+            )
+        try:
+            reg_user = User.objects.get(email__iexact=email)
+        except User.DoesNotExist:
+            return _twiml_reply(
+                f"I couldn't find an account for {email}. "
+                f"Make sure you're using your Olympus Property email."
+            )
+        _register_phone_verified(sender, reg_user, reg_user.get_full_name())
+        return _twiml_reply(
+            f"You're all set, {reg_user.get_full_name() or email}! "
+            f"From now on, just text a photo of your receipt and I'll create an expense draft for you."
+        )
+
     # Validate the request is from Twilio (optional but recommended)
     # TODO: Add Twilio request signature validation for production
 
@@ -143,9 +186,8 @@ def sms_receipt_webhook(request):
     user, display_name = _find_user_by_phone(sender)
     if not user:
         return _twiml_reply(
-            "Sorry, I couldn't match your phone number to an employee account. "
-            "Please make sure your mobile number is set in your Microsoft profile, "
-            "or upload receipts directly at olympusproperty.ai/expenses/"
+            "Hi! I don't have your phone number on file yet. "
+            "To get started, text me your company email (e.g. john.smith@olympusproperty.com)."
         )
 
     if num_media == 0:

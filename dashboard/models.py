@@ -2010,3 +2010,21 @@ class LoopTieHistory(models.Model):
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} @ {self.property_name} ({self.move_in_date})"
+
+
+class SmsPhoneRegistry(models.Model):
+    """Maps employee phone numbers to user accounts for SMS receipt uploads."""
+    phone_digits = models.CharField(max_length=10, unique=True, db_index=True,
+                                    help_text='Last 10 digits of phone number')
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='sms_phones')
+    display_name = models.CharField(max_length=255, blank=True, default='')
+    verified = models.BooleanField(default=False)
+    verification_code = models.CharField(max_length=6, blank=True, default='')
+    registered_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."sms_phone_registry"'
+
+    def __str__(self):
+        return f"{self.phone_digits} → {self.user.email}"
