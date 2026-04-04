@@ -17533,7 +17533,7 @@ def property_snapshots_api(request, _as_of_date=None):
 		if _as_of_str:
 			try:
 				from datetime import datetime as _dt_parse
-				for _fmt in ('%m-%d-%Y', '%m/%d/%Y'):
+				for _fmt in ('%Y-%m-%d', '%m-%d-%Y', '%m/%d/%Y'):
 					try:
 						_as_of_date = _dt_parse.strptime(_as_of_str, _fmt).date()
 						break

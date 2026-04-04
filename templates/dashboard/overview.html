@@ -2270,7 +2270,7 @@ function _refreshRankingsForDate(dateStr) {
         var qParts = qs.replace(/^\?/, '').split('&');
         qParts.forEach(function(p) {
             var key = p.split('=')[0];
-            if (key === 'investor' || key === 'regional_manager' || key === 'community') {
+            if (key === 'investor' || key === 'regional_manager' || key === 'community' || key === 'state') {
                 baseParams += '&' + p;
             }
         });
