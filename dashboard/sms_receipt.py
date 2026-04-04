@@ -144,6 +144,74 @@ def _download_media(media_url: str, account_sid: str) -> tuple:
         return data, content_type, filename
 
 
+def _read_receipt_with_vision(image_data: bytes, content_type: str) -> dict:
+    """Use Claude Vision to extract vendor, amount, date, and description from a receipt image.
+
+    Returns dict with keys: vendor, amount, expense_date, description, category
+    All values may be empty strings or 0 if not readable.
+    """
+    import anthropic
+    import json as _json
+
+    try:
+        # Map content type to Claude's expected media type
+        media_type = content_type if content_type in ('image/jpeg', 'image/png', 'image/gif', 'image/webp') else 'image/jpeg'
+        import base64
+        b64_image = base64.b64encode(image_data).decode('utf-8')
+
+        client = anthropic.Anthropic()
+        message = client.messages.create(
+            model='claude-haiku-4-5-20251001',
+            max_tokens=500,
+            messages=[{
+                'role': 'user',
+                'content': [
+                    {
+                        'type': 'image',
+                        'source': {
+                            'type': 'base64',
+                            'media_type': media_type,
+                            'data': b64_image,
+                        },
+                    },
+                    {
+                        'type': 'text',
+                        'text': (
+                            'Read this receipt image. Extract the following and return ONLY valid JSON, no other text:\n'
+                            '{\n'
+                            '  "vendor": "store/restaurant name",\n'
+                            '  "amount": 0.00,\n'
+                            '  "expense_date": "YYYY-MM-DD",\n'
+                            '  "description": "brief description of purchase",\n'
+                            '  "category": "one of: meals, travel, office, maintenance, technology, marketing, professional, other"\n'
+                            '}\n'
+                            'If you cannot read a field, use empty string for text or 0 for amount. '
+                            'For the date, use today if not readable.'
+                        ),
+                    },
+                ],
+            }],
+        )
+
+        text = message.content[0].text.strip()
+        # Parse JSON from response (handle markdown code blocks)
+        if text.startswith('```'):
+            text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+        result = _json.loads(text)
+
+        # Validate and clean
+        return {
+            'vendor': str(result.get('vendor', ''))[:255],
+            'amount': float(result.get('amount', 0) or 0),
+            'expense_date': str(result.get('expense_date', ''))[:10],
+            'description': str(result.get('description', ''))[:500],
+            'category': str(result.get('category', 'other'))[:30],
+        }
+    except Exception as e:
+        print(f'[SMS] Vision OCR error: {e}')
+        return {'vendor': '', 'amount': 0, 'expense_date': '', 'description': '', 'category': 'other'}
+
+
 @csrf_exempt
 @require_POST
 def sms_receipt_webhook(request):
@@ -210,16 +278,47 @@ def sms_receipt_webhook(request):
             # Download the media
             data, content_type, filename = _download_media(media_url, account_sid)
 
-            # Create draft expense
+            # Read receipt with Claude Vision
+            ocr = _read_receipt_with_vision(data, content_type)
+
+            # Parse the expense date from OCR
+            ocr_date = date.today()
+            if ocr.get('expense_date'):
+                try:
+                    from datetime import datetime as _dt
+                    ocr_date = _dt.strptime(ocr['expense_date'], '%Y-%m-%d').date()
+                except (ValueError, TypeError):
+                    pass
+
+            # Map OCR category to expense model categories
+            valid_categories = {'travel', 'meals', 'office', 'marketing', 'maintenance',
+                                'professional', 'technology', 'perdiem', 'mileage', 'other'}
+            ocr_category = ocr.get('category', 'other').lower()
+            if ocr_category not in valid_categories:
+                ocr_category = 'other'
+
+            # Build description
+            ocr_desc = ocr.get('description', '')
+            if body and ocr_desc:
+                final_desc = f'{body} — {ocr_desc}'
+            elif body:
+                final_desc = body
+            elif ocr_desc:
+                final_desc = ocr_desc
+            else:
+                final_desc = f'Receipt submitted via text ({date.today().strftime("%m/%d/%Y")})'
+
+            # Create draft expense with OCR data
             from dashboard.views import _next_expense_number
             exp = Expense.objects.create(
                 expense_number=_next_expense_number(),
                 submitted_by=user,
-                category='other',
+                category=ocr_category,
                 expense_type='standard',
-                description=body or f'Receipt submitted via text ({date.today().strftime("%m/%d/%Y")})',
-                amount=0,  # User will fill in on the web
-                expense_date=date.today(),
+                vendor=ocr.get('vendor', '')[:255],
+                description=final_desc,
+                amount=ocr.get('amount', 0) or 0,
+                expense_date=ocr_date,
                 status='draft',
             )
 
@@ -241,19 +340,40 @@ def sms_receipt_webhook(request):
                 note=f'Receipt texted from {sender}',
             )
 
-            created.append(exp.expense_number)
+            created.append({
+                'number': exp.expense_number,
+                'vendor': ocr.get('vendor', ''),
+                'amount': ocr.get('amount', 0),
+                'date': ocr_date.strftime('%m/%d/%Y'),
+            })
 
         except Exception as e:
             print(f'[SMS] Error processing media {i}: {e}')
             continue
 
     if created:
-        nums = ', '.join(created)
-        return _twiml_reply(
-            f"Got it, {display_name or user.get_full_name()}! "
-            f"Created draft expense{'s' if len(created) > 1 else ''} {nums}. "
-            f"Go to olympusproperty.ai/expenses/ to add the amount and details."
-        )
+        exp_info = created[0]
+        if exp_info.get('amount') and exp_info.get('vendor'):
+            reply = (
+                f"Got it, {display_name or user.get_full_name()}! "
+                f"I read your receipt: {exp_info['vendor']} — ${exp_info['amount']:.2f} on {exp_info['date']}. "
+                f"Created draft {exp_info['number']}. "
+                f"Review at olympusproperty.ai/expenses/"
+            )
+        elif exp_info.get('vendor'):
+            reply = (
+                f"Got it, {display_name or user.get_full_name()}! "
+                f"I see a receipt from {exp_info['vendor']} but couldn't read the amount. "
+                f"Created draft {exp_info['number']}. "
+                f"Please add the amount at olympusproperty.ai/expenses/"
+            )
+        else:
+            reply = (
+                f"Got it, {display_name or user.get_full_name()}! "
+                f"Receipt saved as draft {exp_info['number']}. "
+                f"I couldn't read the details — please fill them in at olympusproperty.ai/expenses/"
+            )
+        return _twiml_reply(reply)
     else:
         return _twiml_reply(
             "Sorry, I had trouble saving your receipt. "
