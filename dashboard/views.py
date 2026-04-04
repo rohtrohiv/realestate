@@ -25428,29 +25428,32 @@ def overview_page(request):
 				property_list_with_units.append({'name': _pn, 'units': _tu, 'code': _pc or ''})
 				portfolio_unit_count += _tu
 		else:
-			# ── Current: build from live drill-through view ──
+			# ── Current: build from live drill-through view, excluding Livcor and sold properties ──
 			_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 			_plist_sql = (
-				"SELECT community_name, COUNT(*) as unit_count FROM " + _occ_view
-				+ " WHERE community_name IS NOT NULL AND TRIM(community_name::text) <> ''"
+				"SELECT d.community_name, COUNT(*) as unit_count FROM " + _occ_view + " d"
+				+ " LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name"
+				+ " WHERE d.community_name IS NOT NULL AND TRIM(d.community_name::text) <> ''"
+				+ " AND d.equity_partner NOT ILIKE '%%Livcor%%' AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
+				+ " AND (sot.original_sold_date IS NULL)"
 			)
 			_plist_params = []
 			if allowed_property_names is not None:
 				if allowed_property_names:
-					_plist_sql += f" AND community_name IN ({','.join(['%s'] * len(allowed_property_names))})"
+					_plist_sql += f" AND d.community_name IN ({','.join(['%s'] * len(allowed_property_names))})"
 					_plist_params.extend(allowed_property_names)
 				else:
 					_plist_sql += ' AND 1=0'
 			if _state_property_numbers:
-				_plist_sql += f" AND property_code IN ({','.join(['%s'] * len(_state_property_numbers))})"
+				_plist_sql += f" AND d.property_code IN ({','.join(['%s'] * len(_state_property_numbers))})"
 				_plist_params.extend(_state_property_numbers)
 			elif _state_filter:
 				_plist_sql += ' AND 1=0'
-			_plist_sql += ' GROUP BY community_name ORDER BY community_name'
+			_plist_sql += ' GROUP BY d.community_name ORDER BY d.community_name'
 			# Build name->code map for enrichment
 			_comm_name_code = {}
 			try:
-				_comm_code_sql = "SELECT community_name, MIN(property_code) FROM web_ai.total_unit_occupancy_drill_through WHERE community_name IS NOT NULL GROUP BY community_name"
+				_comm_code_sql = "SELECT d.community_name, MIN(d.property_code) FROM web_ai.total_unit_occupancy_drill_through d LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL) GROUP BY d.community_name"
 				with connection.cursor() as _cc:
 					_cc.execute(_comm_code_sql)
 					for _cn, _pc in _cc.fetchall():
