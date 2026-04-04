@@ -4867,12 +4867,19 @@ function _showSnapshot(kpiKey) {
         return;
     }
     document.getElementById('snapshot-title').textContent = kpi.label + ' by Property';
-    // Show "As of" date from URL params or selected month
+    // Show "As of" date — use snapshot data date, URL param, or today
     var asOfEl = document.getElementById('snapshot-asof');
     if (asOfEl) {
-        var params = new URLSearchParams(window.location.search);
-        var pm = params.get('period_month') || params.get('period') || '';
-        asOfEl.textContent = pm ? 'As of ' + pm : '';
+        var asOfDisplay = '';
+        if (_snapshotData && _snapshotData._as_of_date) {
+            asOfDisplay = _snapshotData._as_of_date;
+        } else {
+            var params = new URLSearchParams(window.location.search);
+            var pm = params.get('period_month') || params.get('period') || '';
+            if (pm) { asOfDisplay = pm; }
+            else { var _d = new Date(); asOfDisplay = String(_d.getMonth()+1).padStart(2,'0') + '-' + String(_d.getDate()).padStart(2,'0') + '-' + _d.getFullYear(); }
+        }
+        asOfEl.textContent = 'As of ' + asOfDisplay;
     }
     renderSnapshotTable(kpi.rows);
     document.getElementById('property-snapshot-modal').style.display = 'flex';
