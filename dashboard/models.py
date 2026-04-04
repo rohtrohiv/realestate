@@ -1645,6 +1645,87 @@ class ExpenseTemplate(models.Model):
         return f"{self.name} ({self.category}) by {self.created_by.email}"
 
 
+class ExpenseGLAccount(models.Model):
+    """General ledger account for expense classification and export."""
+    code = models.CharField(max_length=50, unique=True, db_index=True)
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+    account_type = models.CharField(max_length=50, blank=True, default='')
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_gl_account"'
+        ordering = ['code']
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+
+class ExpenseCategory(models.Model):
+    """Dynamic expense category, replaces hardcoded CATEGORY_CHOICES."""
+    slug = models.SlugField(max_length=30, unique=True)
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True, default='')
+    is_active = models.BooleanField(default=True)
+    sort_order = models.IntegerField(default=0)
+    default_gl_account = models.ForeignKey(
+        ExpenseGLAccount, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_category"'
+        ordering = ['sort_order', 'name']
+
+    def __str__(self):
+        return self.name
+
+
+class ExpenseExportMapping(models.Model):
+    """Maps a category + optional property to a GL account for export."""
+    category = models.ForeignKey(ExpenseCategory, on_delete=models.CASCADE)
+    property_number = models.IntegerField(null=True, blank=True)
+    gl_account = models.ForeignKey(ExpenseGLAccount, on_delete=models.CASCADE)
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_export_mapping"'
+        unique_together = [('category', 'property_number')]
+
+    def __str__(self):
+        prop = f" @ {self.property_number}" if self.property_number else " (all)"
+        return f"{self.category.slug}{prop} → {self.gl_account.code}"
+
+
+class ExpenseApprovalSettings(models.Model):
+    """Singleton-style approval workflow configuration."""
+    key = models.CharField(max_length=50, unique=True, default='default')
+    auto_approve_limit = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    manager_approve_limit = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    require_receipt_above = models.DecimalField(max_digits=10, decimal_places=2, default=25)
+    require_description_min_length = models.IntegerField(default=0)
+    updated_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_approval_settings"'
+
+    def __str__(self):
+        return f"Approval Settings ({self.key})"
+
+
 class SiteVisit(models.Model):
     """Tracks site visits to properties, with optional Outlook calendar integration."""
     VISIT_TYPE_CHOICES = [

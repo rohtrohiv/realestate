@@ -30969,6 +30969,7 @@ def expense_properties_api(request):
             cur.execute("""
                 SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
                 FROM web_ai.vw_property_source_of_truth
+                WHERE original_sold_date IS NULL
                 ORDER BY community_name
             """)
             for pn, name, street, city, state, zipcode in cur.fetchall():
@@ -35229,7 +35230,7 @@ def expense_detail_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def expense_submit_api(request, pk):
-    from .models import Expense, ExpenseAuditLog
+    from .models import Expense, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_submission
     try:
         exp = Expense.objects.get(pk=pk, submitted_by=request.user)
@@ -35237,12 +35238,43 @@ def expense_submit_api(request, pk):
         return JsonResponse({'error': 'Not found'}, status=404)
     if exp.status not in ('draft', 'rejected'):
         return JsonResponse({'error': f'Cannot submit from {exp.status}'}, status=400)
+
+    # Enforce approval rules
+    warnings = []
+    try:
+        settings = ExpenseApprovalSettings.objects.get(key='default')
+    except ExpenseApprovalSettings.DoesNotExist:
+        settings = None
+
+    if settings:
+        amt = float(exp.amount) if exp.amount else 0
+        # Receipt required check
+        if settings.require_receipt_above and amt > float(settings.require_receipt_above):
+            if not exp.attachments.exists():
+                warnings.append(f'Receipt recommended for expenses over ${float(settings.require_receipt_above):,.0f}')
+        # Description min length check
+        if settings.require_description_min_length and settings.require_description_min_length > 0:
+            desc_len = len((exp.description or '').strip())
+            if desc_len < settings.require_description_min_length:
+                return JsonResponse({'error': f'Description must be at least {settings.require_description_min_length} characters'}, status=400)
+
+        # Auto-approve if under threshold
+        if settings.auto_approve_limit and amt > 0 and amt <= float(settings.auto_approve_limit):
+            exp.status = 'approved'
+            exp.submitted_at = timezone.now()
+            exp.reviewed_at = timezone.now()
+            exp.approver_note = 'Auto-approved (under threshold)'
+            exp.save()
+            ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='submitted')
+            ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='approved', note='Auto-approved: amount under threshold')
+            return JsonResponse({'expense': _serialize_expense(exp), 'warnings': warnings, 'auto_approved': True})
+
     exp.status = 'pending'
     exp.submitted_at = timezone.now()
     exp.save()
     ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='submitted')
     notify_submission(exp)
-    return JsonResponse({'expense': _serialize_expense(exp)})
+    return JsonResponse({'expense': _serialize_expense(exp), 'warnings': warnings})
 
 
 @login_required
@@ -35265,7 +35297,7 @@ def expense_withdraw_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def expense_approve_api(request, pk):
-    from .models import Expense, ExpenseAuditLog
+    from .models import Expense, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_approved
     role = _expense_role_name(request.user)
     if role not in ('manager', 'finance_admin'):
@@ -35276,6 +35308,18 @@ def expense_approve_api(request, pk):
         return JsonResponse({'error': 'Not found'}, status=404)
     if exp.status != 'pending':
         return JsonResponse({'error': 'Expense is not pending'}, status=400)
+
+    # Enforce manager approval limit
+    if role == 'manager':
+        try:
+            settings = ExpenseApprovalSettings.objects.get(key='default')
+            if settings.manager_approve_limit and float(settings.manager_approve_limit) > 0:
+                amt = float(exp.amount) if exp.amount else 0
+                if amt > float(settings.manager_approve_limit):
+                    return JsonResponse({'error': f'Amount ${amt:,.2f} exceeds manager approval limit of ${float(settings.manager_approve_limit):,.2f}. Finance Admin approval required.'}, status=403)
+        except ExpenseApprovalSettings.DoesNotExist:
+            pass
+
     try:
         data = json.loads(request.body) if request.body else {}
     except json.JSONDecodeError:
@@ -35512,7 +35556,7 @@ def report_detail_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def report_submit_api(request, pk):
-    from .models import ExpenseReport, ExpenseAuditLog
+    from .models import ExpenseReport, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_submission
     try:
         rpt = ExpenseReport.objects.get(pk=pk, submitted_by=request.user)
@@ -35520,12 +35564,34 @@ def report_submit_api(request, pk):
         return JsonResponse({'error': 'Not found'}, status=404)
     if rpt.status not in ('draft', 'rejected'):
         return JsonResponse({'error': f'Cannot submit from {rpt.status}'}, status=400)
+
+    # Enforce approval rules
+    warnings = []
+    try:
+        settings = ExpenseApprovalSettings.objects.get(key='default')
+    except ExpenseApprovalSettings.DoesNotExist:
+        settings = None
+
+    total_amount = float(rpt.total_amount or 0)
+
+    if settings:
+        # Auto-approve if under threshold
+        if settings.auto_approve_limit and total_amount > 0 and total_amount <= float(settings.auto_approve_limit):
+            rpt.status = 'approved'
+            rpt.submitted_at = timezone.now()
+            rpt.reviewed_at = timezone.now()
+            rpt.approver_note = 'Auto-approved (under threshold)'
+            rpt.save()
+            ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='submitted')
+            ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='approved', note='Auto-approved: amount under threshold')
+            return JsonResponse({'report': _serialize_report(rpt), 'warnings': warnings, 'auto_approved': True})
+
     rpt.status = 'pending'
     rpt.submitted_at = timezone.now()
     rpt.save()
     ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='submitted')
     notify_submission(rpt)
-    return JsonResponse({'report': _serialize_report(rpt)})
+    return JsonResponse({'report': _serialize_report(rpt), 'warnings': warnings})
 
 
 @login_required
@@ -35548,7 +35614,7 @@ def report_withdraw_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def report_approve_api(request, pk):
-    from .models import ExpenseReport, ExpenseAuditLog
+    from .models import ExpenseReport, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_approved
     role = _expense_role_name(request.user)
     if role not in ('manager', 'finance_admin'):
@@ -35559,6 +35625,18 @@ def report_approve_api(request, pk):
         return JsonResponse({'error': 'Not found'}, status=404)
     if rpt.status != 'pending':
         return JsonResponse({'error': 'Report is not pending'}, status=400)
+
+    # Enforce manager approval limit
+    if role == 'manager':
+        try:
+            settings = ExpenseApprovalSettings.objects.get(key='default')
+            if settings.manager_approve_limit and float(settings.manager_approve_limit) > 0:
+                total = float(rpt.total_amount or 0)
+                if total > float(settings.manager_approve_limit):
+                    return JsonResponse({'error': f'Report total ${total:,.2f} exceeds manager approval limit of ${float(settings.manager_approve_limit):,.2f}. Finance Admin approval required.'}, status=403)
+        except ExpenseApprovalSettings.DoesNotExist:
+            pass
+
     try:
         data = json.loads(request.body) if request.body else {}
     except json.JSONDecodeError:
@@ -35791,6 +35869,7 @@ def expense_stats_api(request):
 @login_required
 @require_http_methods(['GET'])
 def expense_export_csv_api(request):
+    from .models import ExpenseExportMapping, ExpenseCategory
     role = _expense_role_name(request.user)
     if role not in ('manager', 'finance_admin'):
         return JsonResponse({'error': 'Forbidden'}, status=403)
@@ -35805,15 +35884,50 @@ def expense_export_csv_api(request):
     if prop_filter:
         qs = qs.filter(property_number=prop_filter)
 
+    # Build GL mapping lookup: (category_slug, property_number) -> gl_code
+    # Also build default mappings: (category_slug, None) -> gl_code
+    cat_slug_by_name = {}
+    for c in ExpenseCategory.objects.all():
+        cat_slug_by_name[c.name] = c.slug
+        cat_slug_by_name[c.slug] = c.slug  # also match by slug directly
+
+    gl_mappings = {}  # (slug, prop_number) -> gl_code
+    gl_defaults = {}  # slug -> gl_code (for property_number=NULL)
+    for m in ExpenseExportMapping.objects.select_related('category', 'gl_account').all():
+        if m.property_number:
+            gl_mappings[(m.category.slug, m.property_number)] = m.gl_account.code
+        else:
+            gl_defaults[m.category.slug] = m.gl_account.code
+
+    def resolve_gl(exp):
+        """Resolve GL code: specific mapping > default mapping > manual gl_code."""
+        slug = cat_slug_by_name.get(exp.category, '')
+        if slug and exp.property_number:
+            specific = gl_mappings.get((slug, exp.property_number))
+            if specific:
+                return specific
+        if slug:
+            default = gl_defaults.get(slug)
+            if default:
+                return default
+        return exp.gl_code or ''
+
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
         'Expense #', 'Status', 'Submitted By', 'Property', 'Date',
         'Category', 'Vendor', 'Description', 'Amount', 'Type',
-        'GL Code', 'Paid Date', 'Paid Reference',
+        'GL Code', 'GL Source', 'Paid Date', 'Paid Reference',
         'Approved By', 'Approved At', 'Approver Note',
     ])
     for exp in qs:
+        resolved_gl = resolve_gl(exp)
+        gl_source = ''
+        if resolved_gl and resolved_gl != (exp.gl_code or ''):
+            gl_source = 'mapped'
+        elif resolved_gl:
+            gl_source = 'manual'
+
         writer.writerow([
             exp.expense_number,
             exp.status,
@@ -35825,7 +35939,8 @@ def expense_export_csv_api(request):
             exp.description,
             float(exp.amount) if exp.amount is not None else '',
             exp.expense_type,
-            exp.gl_code or '',
+            resolved_gl,
+            gl_source,
             exp.paid_date.isoformat() if exp.paid_date else '',
             exp.paid_reference or '',
             (exp.reviewed_by.get_full_name() or exp.reviewed_by.email) if exp.reviewed_by else '',
@@ -35976,6 +36091,274 @@ def expense_mileage_export_api(request):
     return response
 
 
+# ── Receipt OCR (Google Vision) ────────────────────────────────────────
+@login_required
+@require_http_methods(['POST'])
+def expense_receipt_scan_api(request):
+    """Scan a receipt image using Google Cloud Vision and extract fields."""
+    import base64, re, requests as http_requests
+    from django.conf import settings as dj_settings
+
+    api_key = getattr(dj_settings, 'GOOGLE_VISION_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'Vision API not configured'}, status=500)
+
+    f = request.FILES.get('file')
+    if not f:
+        return JsonResponse({'error': 'No file provided'}, status=400)
+
+    # Read and encode the image
+    image_bytes = f.read()
+    b64_image = base64.b64encode(image_bytes).decode('utf-8')
+
+    # Call Google Vision TEXT_DETECTION
+    vision_url = f'https://vision.googleapis.com/v1/images:annotate?key={api_key}'
+    payload = {
+        'requests': [{
+            'image': {'content': b64_image},
+            'features': [{'type': 'TEXT_DETECTION'}]
+        }]
+    }
+    try:
+        resp = http_requests.post(vision_url, json=payload, timeout=15)
+        resp.raise_for_status()
+        result = resp.json()
+    except Exception as e:
+        return JsonResponse({'error': f'Vision API error: {str(e)}'}, status=502)
+
+    annotations = result.get('responses', [{}])[0].get('textAnnotations', [])
+    if not annotations:
+        return JsonResponse({'error': 'No text detected in image'}, status=400)
+
+    full_text = annotations[0].get('description', '')
+
+    # Parse common receipt fields from the OCR text
+    extracted = {'raw_text': full_text, 'vendor': '', 'amount': '', 'date': ''}
+
+    lines = [l.strip() for l in full_text.split('\n') if l.strip()]
+
+    # Vendor: usually the first non-empty line
+    if lines:
+        extracted['vendor'] = lines[0]
+
+    # Amount: look for total patterns
+    amount_patterns = [
+        r'(?:TOTAL|AMOUNT|GRAND\s*TOTAL|BALANCE\s*DUE|AMOUNT\s*DUE)[:\s]*\$?\s*([\d,]+\.?\d{0,2})',
+        r'\$\s*([\d,]+\.\d{2})',
+    ]
+    amounts = []
+    for pattern in amount_patterns:
+        for m in re.finditer(pattern, full_text, re.IGNORECASE):
+            try:
+                val = float(m.group(1).replace(',', ''))
+                amounts.append(val)
+            except ValueError:
+                pass
+    # Pick the largest amount labeled as "total", or the largest dollar amount
+    if amounts:
+        extracted['amount'] = str(max(amounts))
+
+    # Date: look for common date patterns
+    date_patterns = [
+        r'(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})',
+        r'(\w{3,9}\s+\d{1,2},?\s+\d{4})',
+    ]
+    for pattern in date_patterns:
+        m = re.search(pattern, full_text)
+        if m:
+            raw_date = m.group(1)
+            # Try to normalize to YYYY-MM-DD
+            from datetime import datetime as dt
+            for fmt in ('%m/%d/%Y', '%m/%d/%y', '%m-%d-%Y', '%m-%d-%y', '%B %d, %Y', '%B %d %Y', '%b %d, %Y', '%b %d %Y'):
+                try:
+                    parsed = dt.strptime(raw_date, fmt)
+                    extracted['date'] = parsed.strftime('%Y-%m-%d')
+                    break
+                except ValueError:
+                    continue
+            if not extracted['date']:
+                extracted['date'] = raw_date
+            break
+
+    return JsonResponse({'extracted': extracted})
+
+
+# ── Payroll Export ─────────────────────────────────────────────────────
+@login_required
+@require_http_methods(['POST'])
+def expense_payroll_export_api(request):
+    """Export approved expenses as a payroll-ready CSV grouped by employee."""
+    from .models import Expense, ExpenseReport, ExpenseExportMapping, ExpenseCategory
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+
+    expense_pks = data.get('expense_pks', [])
+    report_pks = data.get('report_pks', [])
+
+    if not expense_pks and not report_pks:
+        return JsonResponse({'error': 'No items selected'}, status=400)
+
+    # Build GL mapping lookup
+    cat_slug_by_name = {}
+    for c in ExpenseCategory.objects.all():
+        cat_slug_by_name[c.name] = c.slug
+        cat_slug_by_name[c.slug] = c.slug
+
+    gl_mappings = {}
+    gl_defaults = {}
+    for m in ExpenseExportMapping.objects.select_related('category', 'gl_account').all():
+        if m.property_number:
+            gl_mappings[(m.category.slug, m.property_number)] = m.gl_account.code
+        else:
+            gl_defaults[m.category.slug] = m.gl_account.code
+
+    def resolve_gl(exp):
+        slug = cat_slug_by_name.get(exp.category, '')
+        if slug and exp.property_number:
+            specific = gl_mappings.get((slug, exp.property_number))
+            if specific:
+                return specific
+        if slug:
+            default = gl_defaults.get(slug)
+            if default:
+                return default
+        return exp.gl_code or ''
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        'Employee Name', 'Employee Email', 'Expense #', 'Date',
+        'Category', 'Property', 'Description', 'Amount',
+        'GL Code', 'Type',
+    ])
+
+    # Collect individual expenses
+    rows = []
+    if expense_pks:
+        exps = Expense.objects.filter(pk__in=expense_pks, status='approved').select_related('submitted_by')
+        for exp in exps:
+            rows.append({
+                'name': exp.submitted_by.get_full_name() or exp.submitted_by.email,
+                'email': exp.submitted_by.email,
+                'expense_number': exp.expense_number,
+                'date': exp.expense_date.isoformat() if exp.expense_date else '',
+                'category': exp.category,
+                'property': f'{exp.property_name or ""} ({exp.property_number or ""})',
+                'description': exp.description,
+                'amount': float(exp.amount) if exp.amount else 0,
+                'gl_code': resolve_gl(exp),
+                'type': 'Expense',
+            })
+
+    # Collect report line items
+    if report_pks:
+        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('items')
+        for rpt in rpts:
+            for item in rpt.items.all():
+                rows.append({
+                    'name': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
+                    'email': rpt.submitted_by.email,
+                    'expense_number': item.expense_number if hasattr(item, 'expense_number') else f'RPT-{rpt.pk}',
+                    'date': item.expense_date.isoformat() if item.expense_date else '',
+                    'category': item.category,
+                    'property': f'{item.property_name or ""} ({item.property_number or ""})',
+                    'description': item.description,
+                    'amount': float(item.amount) if item.amount else 0,
+                    'gl_code': resolve_gl(item),
+                    'type': 'Report',
+                })
+
+    # Sort by employee name then date
+    rows.sort(key=lambda r: (r['name'].lower(), r['date']))
+
+    for r in rows:
+        writer.writerow([
+            r['name'], r['email'], r['expense_number'], r['date'],
+            r['category'], r['property'], r['description'],
+            r['amount'], r['gl_code'], r['type'],
+        ])
+
+    # Add summary section
+    writer.writerow([])
+    writer.writerow(['=== PAYROLL SUMMARY ==='])
+    writer.writerow(['Employee Name', 'Employee Email', 'Total Reimbursement', 'Item Count'])
+    by_emp = {}
+    for r in rows:
+        key = (r['name'], r['email'])
+        if key not in by_emp:
+            by_emp[key] = {'total': 0, 'count': 0}
+        by_emp[key]['total'] += r['amount']
+        by_emp[key]['count'] += 1
+    for (name, email), info in sorted(by_emp.items()):
+        writer.writerow([name, email, round(info['total'], 2), info['count']])
+
+    response = HttpResponse(output.getvalue(), content_type='text/csv')
+    ts = timezone.now().strftime('%Y%m%d')
+    response['Content-Disposition'] = f'attachment; filename="payroll_reimbursement_{ts}.csv"'
+    return response
+
+
+# ── Batch Mark Paid ────────────────────────────────────────────────────
+@login_required
+@require_http_methods(['POST'])
+def expense_batch_mark_paid_api(request):
+    """Mark multiple approved expenses/reports as paid in one call."""
+    from .models import Expense, ExpenseReport, ExpenseAuditLog
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    paid_date = data.get('paid_date')
+    paid_reference = data.get('paid_reference', '')
+    expense_pks = data.get('expense_pks', [])
+    report_pks = data.get('report_pks', [])
+
+    if not paid_date:
+        return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if not expense_pks and not report_pks:
+        return JsonResponse({'error': 'No items selected'}, status=400)
+
+    exp_count = 0
+    rpt_count = 0
+
+    if expense_pks:
+        exps = Expense.objects.filter(pk__in=expense_pks, status='approved')
+        for exp in exps:
+            exp.status = 'paid'
+            exp.paid_date = paid_date
+            exp.paid_reference = paid_reference
+            exp.save()
+            ExpenseAuditLog.objects.create(
+                expense=exp, actor=request.user, action='paid',
+                note=f'Batch paid on {paid_date}; ref: {paid_reference or "none"}',
+            )
+            exp_count += 1
+
+    if report_pks:
+        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved')
+        for rpt in rpts:
+            rpt.status = 'paid'
+            rpt.paid_date = paid_date
+            rpt.paid_reference = paid_reference
+            rpt.save()
+            ExpenseAuditLog.objects.create(
+                report=rpt, actor=request.user, action='paid',
+                note=f'Batch paid on {paid_date}; ref: {paid_reference or "none"}',
+            )
+            rpt_count += 1
+
+    return JsonResponse({'expenses_paid': exp_count, 'reports_paid': rpt_count})
+
+
 # ---------------------------------------------------------------------------
 # Expense Templates
 # ---------------------------------------------------------------------------
@@ -36068,6 +36451,276 @@ def expense_send_reminders_api(request):
         _send(subject, body, [mgr_user.email])
         sent += 1
     return JsonResponse({'emails_sent': sent})
+
+
+# ── Expense Admin: GL Accounts ─────────────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_gl_accounts_api(request):
+    from .models import ExpenseGLAccount
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    if request.method == 'GET':
+        qs = ExpenseGLAccount.objects.all()
+        show_all = request.GET.get('all', '')
+        if not show_all:
+            qs = qs.filter(is_active=True)
+        data = [
+            {'id': a.id, 'code': a.code, 'name': a.name, 'description': a.description,
+             'account_type': a.account_type, 'is_active': a.is_active}
+            for a in qs
+        ]
+        return JsonResponse({'gl_accounts': data})
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    if not d.get('code') or not d.get('name'):
+        return JsonResponse({'error': 'Code and name are required'}, status=400)
+    if ExpenseGLAccount.objects.filter(code=d['code']).exists():
+        return JsonResponse({'error': f'GL code {d["code"]} already exists'}, status=409)
+    a = ExpenseGLAccount.objects.create(
+        code=d['code'].strip(), name=d['name'].strip(),
+        description=d.get('description', ''), account_type=d.get('account_type', ''),
+        is_active=d.get('is_active', True), created_by=request.user,
+    )
+    return JsonResponse({'id': a.id, 'code': a.code, 'name': a.name}, status=201)
+
+
+@login_required
+@require_http_methods(['PUT', 'DELETE'])
+def expense_gl_account_detail_api(request, pk):
+    from .models import ExpenseGLAccount
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        a = ExpenseGLAccount.objects.get(pk=pk)
+    except ExpenseGLAccount.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'DELETE':
+        a.is_active = False
+        a.save(update_fields=['is_active', 'updated_at'])
+        return JsonResponse({'ok': True})
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    for f in ('code', 'name', 'description', 'account_type', 'is_active'):
+        if f in d:
+            setattr(a, f, d[f].strip() if isinstance(d[f], str) else d[f])
+    a.save()
+    return JsonResponse({'id': a.id, 'code': a.code, 'name': a.name, 'is_active': a.is_active})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_gl_accounts_upload_api(request):
+    import csv, io
+    from .models import ExpenseGLAccount
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    f = request.FILES.get('file')
+    if not f:
+        return JsonResponse({'error': 'No file provided'}, status=400)
+
+    try:
+        text = f.read().decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return JsonResponse({'error': 'File must be UTF-8 encoded CSV'}, status=400)
+
+    reader = csv.DictReader(io.StringIO(text))
+    created = updated = 0
+    errors = []
+    for i, row in enumerate(reader, start=2):
+        code = (row.get('code') or '').strip()
+        name = (row.get('name') or '').strip()
+        if not code or not name:
+            errors.append(f'Row {i}: missing code or name')
+            continue
+        _, was_created = ExpenseGLAccount.objects.update_or_create(
+            code=code,
+            defaults={
+                'name': name,
+                'description': (row.get('description') or '').strip(),
+                'account_type': (row.get('account_type') or '').strip(),
+                'is_active': True,
+                'created_by': request.user,
+            }
+        )
+        if was_created:
+            created += 1
+        else:
+            updated += 1
+
+    return JsonResponse({'created': created, 'updated': updated, 'errors': errors})
+
+
+# ── Expense Admin: Categories ──────────────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_categories_api(request):
+    from .models import ExpenseCategory
+    if request.method == 'GET':
+        qs = ExpenseCategory.objects.all()
+        if not request.GET.get('all'):
+            qs = qs.filter(is_active=True)
+        data = [
+            {'id': c.id, 'slug': c.slug, 'name': c.name, 'description': c.description,
+             'is_active': c.is_active, 'sort_order': c.sort_order,
+             'default_gl_account_id': c.default_gl_account_id}
+            for c in qs
+        ]
+        return JsonResponse({'categories': data})
+
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    if not d.get('slug') or not d.get('name'):
+        return JsonResponse({'error': 'Slug and name are required'}, status=400)
+    c = ExpenseCategory.objects.create(
+        slug=d['slug'].strip(), name=d['name'].strip(),
+        description=d.get('description', ''),
+        sort_order=d.get('sort_order', 0),
+        default_gl_account_id=d.get('default_gl_account_id'),
+    )
+    return JsonResponse({'id': c.id, 'slug': c.slug, 'name': c.name}, status=201)
+
+
+@login_required
+@require_http_methods(['PUT', 'DELETE'])
+def expense_category_detail_api(request, pk):
+    from .models import ExpenseCategory, Expense
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        c = ExpenseCategory.objects.get(pk=pk)
+    except ExpenseCategory.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'DELETE':
+        usage = Expense.objects.filter(category=c.slug).count()
+        if usage > 0:
+            return JsonResponse({'error': f'Cannot delete: {usage} expenses use this category'}, status=409)
+        c.delete()
+        return JsonResponse({'ok': True})
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    for f in ('name', 'description', 'sort_order', 'is_active', 'default_gl_account_id'):
+        if f in d:
+            setattr(c, f, d[f].strip() if isinstance(d[f], str) else d[f])
+    c.save()
+    return JsonResponse({'id': c.id, 'slug': c.slug, 'name': c.name, 'is_active': c.is_active})
+
+
+# ── Expense Admin: Export Mappings ─────────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_export_mappings_api(request):
+    from .models import ExpenseExportMapping, ExpenseCategory, ExpenseGLAccount
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    if request.method == 'GET':
+        mappings = ExpenseExportMapping.objects.select_related('category', 'gl_account').all()
+        data = [
+            {'id': m.id, 'category_id': m.category_id, 'category_name': m.category.name,
+             'property_number': m.property_number,
+             'gl_account_id': m.gl_account_id, 'gl_code': m.gl_account.code,
+             'gl_name': m.gl_account.name}
+            for m in mappings
+        ]
+        return JsonResponse({'mappings': data})
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    if not d.get('category_id') or not d.get('gl_account_id'):
+        return JsonResponse({'error': 'category_id and gl_account_id are required'}, status=400)
+    prop = d.get('property_number') or None
+    if ExpenseExportMapping.objects.filter(category_id=d['category_id'], property_number=prop).exists():
+        return JsonResponse({'error': 'Mapping already exists for this category/property'}, status=409)
+    m = ExpenseExportMapping.objects.create(
+        category_id=d['category_id'], property_number=prop,
+        gl_account_id=d['gl_account_id'], created_by=request.user,
+    )
+    return JsonResponse({'id': m.id}, status=201)
+
+
+@login_required
+@require_http_methods(['PUT', 'DELETE'])
+def expense_export_mapping_detail_api(request, pk):
+    from .models import ExpenseExportMapping
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        m = ExpenseExportMapping.objects.get(pk=pk)
+    except ExpenseExportMapping.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    if request.method == 'DELETE':
+        m.delete()
+        return JsonResponse({'ok': True})
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    if 'gl_account_id' in d:
+        m.gl_account_id = d['gl_account_id']
+    if 'property_number' in d:
+        m.property_number = d['property_number'] or None
+    m.save()
+    return JsonResponse({'id': m.id, 'gl_account_id': m.gl_account_id, 'property_number': m.property_number})
+
+
+# ── Expense Admin: Approval Settings ──────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'PUT'])
+def expense_approval_settings_api(request):
+    from .models import ExpenseApprovalSettings
+    role = _expense_role_name(request.user)
+    if role != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    s, _ = ExpenseApprovalSettings.objects.get_or_create(key='default')
+
+    if request.method == 'GET':
+        return JsonResponse({
+            'auto_approve_limit': float(s.auto_approve_limit),
+            'manager_approve_limit': float(s.manager_approve_limit),
+            'require_receipt_above': float(s.require_receipt_above),
+            'require_description_min_length': s.require_description_min_length,
+        })
+
+    try:
+        d = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    for f in ('auto_approve_limit', 'manager_approve_limit', 'require_receipt_above', 'require_description_min_length'):
+        if f in d:
+            setattr(s, f, d[f])
+    s.updated_by = request.user
+    s.save()
+    return JsonResponse({'ok': True})
 
 
 @login_required

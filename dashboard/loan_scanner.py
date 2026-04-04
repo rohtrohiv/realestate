@@ -47,13 +47,11 @@ def scan_and_update_loans():
                 })
                 if updated:
                     results['updated'] += 1
+                    # Only move to Completed after successful DB update
+                    _move_to_completed(filepath, filename)
                 results['processed'] += 1
-                # Move to completed
-                _move_to_completed(filepath, filename)
             else:
                 results['errors'].append(f"{filename}: could not extract property name")
-                # Still move it so it doesn't block future scans
-                _move_to_completed(filepath, filename)
         except Exception as exc:
             logger.warning("Failed to parse %s: %s", filename, exc)
             results['errors'].append(f"{filename}: {exc}")

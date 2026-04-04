@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block title %}Expense Portal | Olympus{% endblock %}
 {% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -28,7 +29,9 @@
 .sb-user-avatar{width:30px;height:30px;border-radius:50%;background:#243B62;border:1px solid rgba(201,169,110,0.35);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#C9A96E;flex-shrink:0}
 .sb-user-name{font-size:12.5px;color:#C2D5EA;font-weight:500}
 .sb-user-role{font-size:10px;color:#4A6A8A}
-.expense-main{margin-left:224px;padding:calc(var(--topbar-h,80px) + 28px) 32px 28px;min-height:100vh}
+.expense-main{margin-left:224px;padding:56px 32px 28px;min-height:100vh;background:url('{% static "expense-bg2.jpg" %}') center/cover no-repeat fixed;position:relative}
+.expense-main::before{content:'';position:absolute;inset:0;background:rgba(255,255,255,0.85);z-index:0}
+.expense-main>*{position:relative;z-index:1}
 .page-header{margin-bottom:22px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px}
 .page-title{font-size:20px;font-weight:600;color:#1A1A2E;letter-spacing:-0.02em}
 .page-subtitle{font-size:13px;color:#7A7A8E;margin-top:3px}
@@ -76,7 +79,9 @@
 .dup-warn{background:#FDF5E8;border:1.5px solid #E8C97A;border-radius:8px;padding:12px 16px;font-size:13px;color:#7A4500;margin-bottom:14px;max-width:700px}
 .table-wrap{overflow-x:auto}
 .exp-table{width:100%;border-collapse:collapse;font-size:13px}
-.exp-table th{text-align:left;font-size:11px;font-weight:500;color:#7A7A8E;text-transform:uppercase;letter-spacing:0.05em;padding:0 12px 10px;border-bottom:1px solid #E5E3DA;white-space:nowrap}
+.exp-table th{text-align:left;font-size:10.5px;font-weight:600;color:#1C2C4A;text-transform:uppercase;letter-spacing:0.06em;padding:10px 12px;background:#F4F3EF;border-bottom:2px solid #D6D3C8;white-space:nowrap}
+.exp-table th:first-child{border-radius:6px 0 0 0}
+.exp-table th:last-child{border-radius:0 6px 0 0}
 .exp-table td{padding:10px 12px;border-bottom:1px solid #F0EEE6;vertical-align:middle}
 .exp-table tr:last-child td{border-bottom:none}
 .exp-table tr:hover td{background:#FAFAF8}
@@ -268,10 +273,14 @@ const {useState,useRef,useEffect,useCallback}=React;
 let PROPERTIES=['Loading...'];
 let PROPERTY_LOCATIONS=[];
 fetch('/api/expense-properties/').then(r=>r.json()).then(d=>{
-  PROPERTIES=d.properties.map(p=>p.code+' - '+p.name);
-  PROPERTY_LOCATIONS=d.properties.filter(p=>p.address).map(p=>({label:p.code+' - '+p.name,address:p.address}));
+  const sorted=[...d.properties].sort((a,b)=>(a.code||0)-(b.code||0));
+  PROPERTIES=sorted.map(p=>p.code+' - '+p.name);
+  PROPERTY_LOCATIONS=sorted.filter(p=>p.address).map(p=>({label:p.code+' - '+p.name,address:p.address}));
 }).catch(()=>{PROPERTIES=['HQ / Corporate'];});
-const CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Per Diem','Mileage','Other'];
+let CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Per Diem','Mileage','Other'];
+fetch('/api/expense-categories/').then(r=>r.json()).then(d=>{
+  if(d.categories&&d.categories.length>0)CATEGORIES=d.categories.filter(c=>c.is_active).sort((a,b)=>a.sort_order-b.sort_order).map(c=>c.name);
+}).catch(()=>{});
 const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
 const CUR_YEAR=new Date().getFullYear();
@@ -389,6 +398,7 @@ const IcoWarn=()=><svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
 const IcoEdit=()=><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
 const IcoPrint=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>;
 const IcoUsers=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
+const IcoDollar=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>;
 
 // -- Property autocomplete input --
 const PropertyInput=({value,onChange,className})=>{
@@ -957,8 +967,17 @@ const App=()=>{
   const manageNavs=[
     {id:'my-expenses',label:role==='admin'?'All expenses':'My expenses',icon:<IcoList/>},
     ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
-    ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>},{id:'audit',label:'Audit trail',icon:<IcoAudit/>},{id:'roles',label:'Manage roles',icon:<IcoUsers/>}]:[]),
+    ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>},{id:'audit',label:'Audit trail',icon:<IcoAudit/>}]:[]),
   ];
+  const approvedCount=expenses.filter(e=>e.status==='approved').length+reports.filter(r=>r.status==='approved').length;
+  const adminNavs=role==='admin'?[
+    {id:'accounting-review',label:'Accounting Review',icon:<IcoDollar/>,badge:approvedCount},
+    {id:'roles',label:'Manage roles',icon:<IcoUsers/>},
+    {id:'admin-gl',label:'GL Accounts',icon:<IcoList/>},
+    {id:'admin-categories',label:'Categories',icon:<IcoCheck/>},
+    {id:'admin-mapping',label:'Export Mapping',icon:<IcoChart/>},
+    {id:'admin-workflow',label:'Approval Rules',icon:<IcoAudit/>},
+  ]:[];
 
   return(
     <>
@@ -969,6 +988,7 @@ const App=()=>{
           {submitNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}</div>)}
           <div className="sb-section-label">Manage</div>
           {manageNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.id==='approvals'&&totalPending>0&&<span className="nav-badge">{totalPending}</span>}</div>)}
+          {adminNavs.length>0&&<><div className="sb-section-label">Admin</div>{adminNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}</>}
         </nav>
         <div className="sb-bottom">
           <div className="sb-user-card">
@@ -991,11 +1011,16 @@ const App=()=>{
         {!dataLoading&&view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} expTemplates={expTemplates} onSaveExpTemplate={saveExpTemplate} onDeleteExpTemplate={deleteExpTemplate} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}}/>}
         {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null}/>}
-        {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports} onExport={exportCSV}/>}
+        {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
         {!dataLoading&&view==='perdiem'&&<PerDiemView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
         {!dataLoading&&view==='mileage'&&<MileageView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)} onExportMileage={exportMileage}/>}
         {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
+        {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
+        {!dataLoading&&view==='admin-gl'&&<GLAccountsView showToast={showToast}/>}
+        {!dataLoading&&view==='admin-categories'&&<CategoriesView showToast={showToast}/>}
+        {!dataLoading&&view==='admin-mapping'&&<ExportMappingView showToast={showToast}/>}
+        {!dataLoading&&view==='admin-workflow'&&<ApprovalSettingsView showToast={showToast}/>}
         {detailItem&&<ExpenseDetailModal
           item={detailItem} isReport={detailIsReport}
           onClose={()=>setDetailItem(null)}
@@ -1037,6 +1062,31 @@ const App=()=>{
 const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,sAllocRows,setSAllocRows,sDraftInfo,onLoadSingleDraft,rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,expTemplates,onSaveExpTemplate,onDeleteExpTemplate,resubmitId,onSubmitSingle,onClearSingle,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected})=>{
   const fileRef=useRef();
   const upd=(k,v)=>setSForm(p=>({...p,[k]:v}));
+  const[scanning,setScanning]=useState(false);
+  const scanReceipt=async(file)=>{
+    if(!file)return;
+    setScanning(true);
+    try{
+      const fd=new FormData();fd.append('file',file);
+      const r=await fetch('/api/expense-receipt-scan/',{method:'POST',headers:{'X-CSRFToken':CSRF},body:fd});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Scan failed','error');setScanning(false);return;}
+      const ex=d.extracted||{};
+      setSForm(prev=>{
+        const updates={...prev,receiptName:file.name,receiptFile:file};
+        if(ex.amount)updates.amount=ex.amount;
+        if(ex.date)updates.date=ex.date;
+        if(ex.vendor)updates.description=prev.description?prev.description:`${ex.vendor} receipt`;
+        return updates;
+      });
+      const parts=[];
+      if(ex.vendor)parts.push(ex.vendor);
+      if(ex.amount)parts.push('$'+parseFloat(ex.amount).toFixed(2));
+      if(ex.date)parts.push(ex.date);
+      showToast('Receipt scanned'+(parts.length?': '+parts.join(', '):''),'success');
+    }catch(err){showToast('Receipt scan failed','error');}
+    setScanning(false);
+  };
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
   const removeItem=key=>setRItems(items=>items.filter(i=>i.key!==key));
   const reportTotal=rItems.reduce((s,i)=>s+(parseFloat(i.amount)||0),0);
@@ -1081,7 +1131,10 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
               <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(sErrors.category?' err':'')} value={sForm.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
               <div className="form-group"><label className="form-label">Total amount ($) *</label><input className={'form-input'+(sErrors.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={sForm.amount} onChange={e=>upd('amount',e.target.value)}/></div>
               <div className="form-group"><label className="form-label">Expense date *</label><input className={'form-input'+(sErrors.date?' err':'')} type="date" value={sForm.date} onChange={e=>upd('date',e.target.value)}/></div>
-              <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E'}}>{sForm.receiptName||'Attach receipt'}</span></div></div>
+              <div className="form-group"><label className="form-label">Receipt</label><div style={{display:'flex',gap:8,alignItems:'center'}}>
+                <div className="upload-inline" style={{flex:1}}><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{sForm.receiptName||'Attach receipt'}</span></div>
+                <label className="btn btn-secondary" style={{cursor:'pointer',position:'relative',whiteSpace:'nowrap',fontSize:12,padding:'8px 12px'}}>{scanning?'Scanning...':'Scan Receipt'}<input type="file" accept=".jpg,.jpeg,.png" onChange={e=>{const f=e.target.files[0];if(f)scanReceipt(f);e.target.value='';}} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}} disabled={scanning}/></label>
+              </div></div>
               <div className="form-group full"><label className="form-label">Description *</label><textarea className={'form-textarea'+(sErrors.description?' err':'')} placeholder="Describe the expense..." value={sForm.description} onChange={e=>upd('description',e.target.value)}/></div>
               <div className="form-group full"><label className="form-label">GL Code *</label><input className={'form-input'+(sErrors.glCode?' err':'')} type="text" placeholder="e.g. 6200-Marketing" value={sForm.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
               {warns.length>0&&<div className="form-group full">{warns.map((w,i)=><div key={i} className="policy-warn"><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}</div>}
@@ -1308,9 +1361,67 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
   );
 };
 
+// -- Fraud Detection Engine --
+const detectFlags=(expenses,reports)=>{
+  const allExps=[...expenses,...reports.flatMap(r=>(r.items||[]).map(i=>({...i,submittedBy:r.submittedBy,submittedAt:r.submittedAt,status:r.status})))];
+  const flags=[];
+  const FLAG_COLORS={high:'#C62828',medium:'#E65100',low:'#F9A825'};
+  const FLAG_LABELS={high:'High',medium:'Medium',low:'Low'};
+
+  // 1. Compute category averages for outlier detection
+  const catTotals={};const catCounts={};
+  allExps.forEach(e=>{if(e.category&&e.amount>0){catTotals[e.category]=(catTotals[e.category]||0)+e.amount;catCounts[e.category]=(catCounts[e.category]||0)+1;}});
+  const catAvg={};Object.keys(catTotals).forEach(c=>{catAvg[c]=catTotals[c]/catCounts[c];});
+
+  // 2. Build lookup for duplicate detection
+  const byDateAmt={};
+  allExps.forEach(e=>{const key=`${e.submittedBy}|${e.date}|${e.amount}`;byDateAmt[key]=(byDateAmt[key]||0)+1;});
+
+  allExps.forEach(e=>{
+    const reasons=[];
+
+    // Duplicate: same person, same date, same amount
+    const dupKey=`${e.submittedBy}|${e.date}|${e.amount}`;
+    if(byDateAmt[dupKey]>1)reasons.push({text:'Duplicate amount on same day',severity:'high'});
+
+    // Unusually high: 3x category average
+    if(e.category&&catAvg[e.category]&&e.amount>catAvg[e.category]*3&&e.amount>100)
+      reasons.push({text:`${fmt(e.amount)} is ${(e.amount/catAvg[e.category]).toFixed(1)}x the avg for ${e.category}`,severity:'high'});
+
+    // Round numbers ($500, $1000, $2000, $5000, etc.)
+    if(e.amount>=500&&e.amount%500===0)reasons.push({text:'Suspiciously round amount',severity:'low'});
+    else if(e.amount>=100&&e.amount%100===0)reasons.push({text:'Round amount — verify receipt',severity:'low'});
+
+    // Missing receipt on large expense
+    if(e.amount>75&&!e.receiptName)reasons.push({text:'No receipt on expense over $75',severity:'medium'});
+
+    // Weekend submission
+    if(e.date){
+      const d=new Date(e.date+'T12:00:00');const day=d.getDay();
+      if(day===0||day===6)reasons.push({text:'Submitted on a weekend',severity:'low'});
+    }
+
+    // Very short or empty description on large expense
+    if(e.amount>100&&(!e.description||e.description.trim().length<5))
+      reasons.push({text:'Missing or very short description on $'+e.amount.toFixed(0)+' expense',severity:'medium'});
+
+    if(reasons.length>0){
+      const maxSev=reasons.some(r=>r.severity==='high')?'high':reasons.some(r=>r.severity==='medium')?'medium':'low';
+      flags.push({expense:e,reasons,severity:maxSev});
+    }
+  });
+
+  // Sort: high first, then medium, then low
+  const sevOrder={high:0,medium:1,low:2};
+  flags.sort((a,b)=>sevOrder[a.severity]-sevOrder[b.severity]);
+  return{flags,FLAG_COLORS,FLAG_LABELS};
+};
+
 // -- Dashboard View --
-const DashboardView=({expenses,reports,onExport})=>{
+const DashboardView=({expenses,reports})=>{
   const[stats,setStats]=useState(null);
+  const[flagFilter,setFlagFilter]=useState('all');
+  const[flagExpanded,setFlagExpanded]=useState(null);
   useEffect(()=>{
     fetch('/api/expense-stats/').then(r=>r.json()).then(d=>setStats(d)).catch(()=>{});
   },[expenses.length,reports.length]);
@@ -1328,15 +1439,71 @@ const DashboardView=({expenses,reports,onExport})=>{
   const rs=stats?.reports||{};
   const approvalRate=((es.approved||0)+(es.rejected||0))>0?Math.round(((es.approved||0)/((es.approved||0)+(es.rejected||0)))*100):0;
 
+  const{flags,FLAG_COLORS,FLAG_LABELS}=React.useMemo(()=>detectFlags(expenses,reports),[expenses,reports]);
+  const highCount=flags.filter(f=>f.severity==='high').length;
+  const medCount=flags.filter(f=>f.severity==='medium').length;
+  const lowCount=flags.filter(f=>f.severity==='low').length;
+  const filteredFlags=flagFilter==='all'?flags:flags.filter(f=>f.severity===flagFilter);
+
   return(
     <>
-      <div className="page-header"><div><div className="page-title">Dashboard</div><div className="page-subtitle">All expenses and reports</div></div><button className="btn btn-gold" onClick={onExport}><IcoDL/> Export CSV</button></div>
+      <div className="page-header"><div><div className="page-title">Dashboard</div><div className="page-subtitle">All expenses and reports</div></div></div>
       <div className="stats-grid">
         <div className="stat-card"><div className="stat-label">Total expenses</div><div className="stat-value">{es.total??'—'}</div><div className="stat-sub">{es.draft||0} draft · {es.pending||0} pending</div></div>
         <div className="stat-card"><div className="stat-label">Approved $</div><div className="stat-value" style={{fontSize:22}}>{es.approved_amount!=null?fmt(es.approved_amount):'—'}</div><div className="stat-sub">{es.approved||0} expenses approved</div></div>
         <div className="stat-card"><div className="stat-label">Pending review</div><div className="stat-value" style={{color:'#92600A'}}>{(es.pending||0)+(rs.pending||0)}</div><div className="stat-sub">{es.pending||0} expenses · {rs.pending||0} reports</div></div>
         <div className="stat-card"><div className="stat-label">Approval rate</div><div className="stat-value" style={{color:'#1E6B3E'}}>{approvalRate}%</div><div className="stat-sub">{es.rejected||0} rejected of {(es.approved||0)+(es.rejected||0)} decided</div></div>
       </div>
+
+      {/* Fraud / Suspicious Flags */}
+      <div className="card" style={{marginBottom:18,border:flags.length>0?'1px solid #FFCDD2':'1px solid #E5E3DA'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:flags.length>0?14:0}}>
+          <div style={{display:'flex',alignItems:'center',gap:10}}>
+            <div style={{fontSize:18}}>&#9888;</div>
+            <div>
+              <div style={{fontWeight:600,fontSize:14,color:'#1A1A2E'}}>Transaction Flags</div>
+              <div style={{fontSize:12,color:'#7A7A8E'}}>{flags.length===0?'No flagged transactions':''+flags.length+' transaction'+(flags.length!==1?'s':'')+' flagged for review'}</div>
+            </div>
+          </div>
+          {flags.length>0&&<div style={{display:'flex',gap:6,fontSize:12}}>
+            <button onClick={()=>setFlagFilter('all')} style={{padding:'3px 10px',borderRadius:12,border:'1px solid #DDD',background:flagFilter==='all'?'#1C2C4A':'#fff',color:flagFilter==='all'?'#fff':'#4A4A5E',cursor:'pointer',fontFamily:'inherit'}}>All ({flags.length})</button>
+            {highCount>0&&<button onClick={()=>setFlagFilter('high')} style={{padding:'3px 10px',borderRadius:12,border:'1px solid '+FLAG_COLORS.high,background:flagFilter==='high'?FLAG_COLORS.high:'#fff',color:flagFilter==='high'?'#fff':FLAG_COLORS.high,cursor:'pointer',fontFamily:'inherit'}}>High ({highCount})</button>}
+            {medCount>0&&<button onClick={()=>setFlagFilter('medium')} style={{padding:'3px 10px',borderRadius:12,border:'1px solid '+FLAG_COLORS.medium,background:flagFilter==='medium'?FLAG_COLORS.medium:'#fff',color:flagFilter==='medium'?'#fff':FLAG_COLORS.medium,cursor:'pointer',fontFamily:'inherit'}}>Medium ({medCount})</button>}
+            {lowCount>0&&<button onClick={()=>setFlagFilter('low')} style={{padding:'3px 10px',borderRadius:12,border:'1px solid '+FLAG_COLORS.low,background:flagFilter==='low'?FLAG_COLORS.low:'#fff',color:flagFilter==='low'?'#fff':FLAG_COLORS.low,cursor:'pointer',fontFamily:'inherit'}}>Low ({lowCount})</button>}
+          </div>}
+        </div>
+        {filteredFlags.length>0&&<div style={{display:'flex',flexDirection:'column',gap:6}}>
+          {filteredFlags.map((f,i)=>{
+            const e=f.expense;const isOpen=flagExpanded===i;
+            return(
+              <div key={i} style={{border:'1px solid #EDEDED',borderRadius:8,overflow:'hidden',borderLeft:'4px solid '+FLAG_COLORS[f.severity]}}>
+                <div onClick={()=>setFlagExpanded(isOpen?null:i)} style={{display:'flex',alignItems:'center',gap:12,padding:'10px 14px',cursor:'pointer',background:'#FAFAF8'}}>
+                  <span style={{fontSize:10,fontWeight:600,color:'#fff',background:FLAG_COLORS[f.severity],padding:'2px 8px',borderRadius:10,textTransform:'uppercase'}}>{FLAG_LABELS[f.severity]}</span>
+                  <span style={{fontSize:13,fontWeight:500,flex:1}}>{e.id||'—'} — {e.submittedBy||'Unknown'}</span>
+                  <span style={{fontSize:13,fontWeight:600}}>{fmt(e.amount)}</span>
+                  <span style={{fontSize:12,color:'#7A7A8E'}}>{e.date?fmtDate(e.date):''}</span>
+                  <span style={{fontSize:12,color:'#7A7A8E',transform:isOpen?'rotate(180deg)':'',transition:'0.15s'}}>&#9660;</span>
+                </div>
+                {isOpen&&<div style={{padding:'10px 14px',background:'#fff',fontSize:13}}>
+                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:10}}>
+                    <div><span style={{color:'#7A7A8E',fontSize:11}}>Category</span><div>{e.category||'—'}</div></div>
+                    <div><span style={{color:'#7A7A8E',fontSize:11}}>Property</span><div>{e.property||'—'}</div></div>
+                    <div><span style={{color:'#7A7A8E',fontSize:11}}>Receipt</span><div>{e.receiptName||<span style={{color:'#C62828'}}>None</span>}</div></div>
+                  </div>
+                  <div style={{fontSize:12,color:'#4A4A5E',marginBottom:8}}>{e.description||<span style={{fontStyle:'italic',color:'#9A9AAE'}}>No description</span>}</div>
+                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
+                    {f.reasons.map((r,j)=><div key={j} style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}>
+                      <span style={{width:8,height:8,borderRadius:'50%',background:FLAG_COLORS[r.severity],flexShrink:0}}/>
+                      <span>{r.text}</span>
+                    </div>)}
+                  </div>
+                </div>}
+              </div>
+            );
+          })}
+        </div>}
+      </div>
+
       <div className="charts-grid">
         <div className="card"><div className="chart-title">Spend by category</div>{catRows.length===0?<div style={{color:'#9A9AAE',fontSize:13}}>No data yet</div>:<div className="bar-chart">{catRows.map(([cat,amt])=><div key={cat} className="bar-row"><div className="bar-label">{cat}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/catMax)*100+'%',background:'#1C2C4A'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div>}</div>
         <div className="card"><div className="chart-title">Top properties by spend</div>{propRows.length===0?<div style={{color:'#9A9AAE',fontSize:13}}>No data yet</div>:<div className="bar-chart">{propRows.map(([prop,amt])=><div key={prop} className="bar-row"><div className="bar-label">{prop}</div><div className="bar-track"><div className="bar-fill" style={{width:(amt/propMax)*100+'%',background:'#C9A96E'}}/></div><div className="bar-val">{fmt(amt)}</div></div>)}</div>}</div>
@@ -1936,6 +2103,608 @@ const RoleManageView=({showToast})=>{
         )}
       </div>
       <div style={{marginTop:12,fontSize:12,color:'#9A9AAE'}}>Users not listed here have Employee access by default.</div>
+    </>
+  );
+};
+
+// ── Accounting Review View ─────────────────────────────────────────────
+const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})=>{
+  const[selected,setSelected]=React.useState({exps:new Set(),rpts:new Set()});
+  const[paidModal,setPaidModal]=React.useState(false);
+  const[paidDate,setPaidDate]=React.useState(todayStr());
+  const[paidRef,setPaidRef]=React.useState('');
+  const[processing,setProcessing]=React.useState(false);
+
+  // Filter to approved only
+  const approvedExps=expenses.filter(e=>e.status==='approved');
+  const approvedRpts=reports.filter(r=>r.status==='approved');
+
+  // Group by employee
+  const byEmployee={};
+  approvedExps.forEach(e=>{
+    const key=e.submittedBy||'Unknown';
+    if(!byEmployee[key])byEmployee[key]={name:key,exps:[],rpts:[],total:0};
+    byEmployee[key].exps.push(e);
+    byEmployee[key].total+=e.amount;
+  });
+  approvedRpts.forEach(r=>{
+    const key=r.submittedBy||'Unknown';
+    if(!byEmployee[key])byEmployee[key]={name:key,exps:[],rpts:[],total:0};
+    byEmployee[key].rpts.push(r);
+    const rptTotal=r.items?r.items.reduce((s,i)=>s+i.amount,0):0;
+    byEmployee[key].total+=rptTotal;
+  });
+  const employees=Object.values(byEmployee).sort((a,b)=>a.name.localeCompare(b.name));
+  const grandTotal=employees.reduce((s,e)=>s+e.total,0);
+  const totalItems=approvedExps.length+approvedRpts.length;
+  const selectedCount=selected.exps.size+selected.rpts.size;
+
+  // Select/deselect helpers
+  const toggleExp=(pk)=>setSelected(s=>{const n=new Set(s.exps);n.has(pk)?n.delete(pk):n.add(pk);return{...s,exps:n};});
+  const toggleRpt=(pk)=>setSelected(s=>{const n=new Set(s.rpts);n.has(pk)?n.delete(pk):n.add(pk);return{...s,rpts:n};});
+  const selectAll=()=>{
+    setSelected({exps:new Set(approvedExps.map(e=>e.pk)),rpts:new Set(approvedRpts.map(r=>r.id))});
+  };
+  const selectNone=()=>setSelected({exps:new Set(),rpts:new Set()});
+  const selectEmployee=(emp)=>{
+    setSelected(s=>{
+      const ne=new Set(s.exps);const nr=new Set(s.rpts);
+      emp.exps.forEach(e=>ne.add(e.pk));
+      emp.rpts.forEach(r=>nr.add(r.id));
+      return{exps:ne,rpts:nr};
+    });
+  };
+
+  // Payroll export
+  const exportPayroll=()=>{
+    if(selectedCount===0){showToast('Select items to export','error');return;}
+    setProcessing(true);
+    fetch('/api/expense-payroll-export/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({
+      expense_pks:[...selected.exps],report_pks:[...selected.rpts],
+    })}).then(r=>{
+      if(!r.ok)throw new Error();
+      return r.blob();
+    }).then(blob=>{
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;
+      a.download='payroll_reimbursement_'+todayStr().replace(/-/g,'')+'.csv';
+      a.click();URL.revokeObjectURL(url);
+      showToast('Payroll export downloaded','success');
+      setProcessing(false);
+    }).catch(()=>{showToast('Export failed','error');setProcessing(false);});
+  };
+
+  // Batch mark paid
+  const batchMarkPaid=()=>{
+    if(!paidDate){showToast('Payment date required','error');return;}
+    setProcessing(true);
+    fetch('/api/expense-batch-paid/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({
+      expense_pks:[...selected.exps],report_pks:[...selected.rpts],
+      paid_date:paidDate,paid_reference:paidRef,
+    })}).then(r=>{if(!r.ok)throw new Error();return r.json();})
+    .then(d=>{
+      showToast(`${d.expenses_paid} expense(s) and ${d.reports_paid} report(s) marked as paid`,'success');
+      // Update local state
+      setExpenses(prev=>prev.map(e=>selected.exps.has(e.pk)?{...e,status:'paid',paidDate,paidReference:paidRef}:e));
+      setReports(prev=>prev.map(r=>selected.rpts.has(r.id)?{...r,status:'paid',paidDate,paidReference:paidRef}:r));
+      setSelected({exps:new Set(),rpts:new Set()});
+      setPaidModal(false);setProcessing(false);
+    }).catch(()=>{showToast('Failed to mark paid','error');setProcessing(false);});
+  };
+
+  // Compute selected total
+  const selectedTotal=(()=>{
+    let t=0;
+    approvedExps.forEach(e=>{if(selected.exps.has(e.pk))t+=e.amount;});
+    approvedRpts.forEach(r=>{if(selected.rpts.has(r.id))t+=r.items?r.items.reduce((s,i)=>s+i.amount,0):0;});
+    return t;
+  })();
+
+  return(
+    <>
+      <div className="page-header">
+        <div>
+          <div className="page-title">Accounting Review</div>
+          <div className="page-subtitle">Approved expenses pending payroll reimbursement</div>
+        </div>
+      </div>
+
+      {/* Summary cards */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:14,marginBottom:18}}>
+        <div className="stat-card"><div className="stat-label">Pending Reimbursement</div><div className="stat-value">{totalItems}</div><div className="stat-sub">{approvedExps.length} expenses · {approvedRpts.length} reports</div></div>
+        <div className="stat-card"><div className="stat-label">Total Amount</div><div className="stat-value" style={{fontSize:22}}>{fmt(grandTotal)}</div><div className="stat-sub">{employees.length} employee{employees.length!==1?'s':''}</div></div>
+        <div className="stat-card"><div className="stat-label">Selected</div><div className="stat-value" style={{color:selectedCount>0?'#2D5A9E':'#7A7A8E'}}>{selectedCount}</div><div className="stat-sub">{selectedCount>0?fmt(selectedTotal):'-'}</div></div>
+        <div className="stat-card" style={{display:'flex',flexDirection:'column',justifyContent:'center',gap:8}}>
+          <button className="btn btn-primary" onClick={exportPayroll} disabled={selectedCount===0||processing} style={{width:'100%',justifyContent:'center'}}><IcoDL/> Export for Payroll</button>
+          <button className="btn btn-secondary" onClick={()=>{if(selectedCount===0){showToast('Select items first','error');return;}setPaidModal(true);}} disabled={selectedCount===0||processing} style={{width:'100%',justifyContent:'center'}}>Mark Paid</button>
+        </div>
+      </div>
+
+      {/* Selection bar */}
+      <div style={{display:'flex',gap:8,marginBottom:14,alignItems:'center'}}>
+        <button className="btn btn-secondary btn-xs" onClick={selectAll}>Select all ({totalItems})</button>
+        <button className="btn btn-secondary btn-xs" onClick={selectNone}>Clear selection</button>
+        <div style={{flex:1}}/>
+        <div style={{fontSize:12,color:'#7A7A8E'}}>Tip: Select individual items or click an employee row to select all their expenses</div>
+      </div>
+
+      {totalItems===0?(
+        <div className="card" style={{textAlign:'center',padding:40}}>
+          <div style={{fontSize:30,marginBottom:8}}>&#9989;</div>
+          <div style={{fontSize:15,fontWeight:600,color:'#1A1A2E',marginBottom:4}}>All caught up!</div>
+          <div style={{fontSize:13,color:'#7A7A8E'}}>No approved expenses pending reimbursement</div>
+        </div>
+      ):(
+        <div style={{display:'flex',flexDirection:'column',gap:12}}>
+          {employees.map(emp=>{
+            const empSelected=emp.exps.every(e=>selected.exps.has(e.pk))&&emp.rpts.every(r=>selected.rpts.has(r.id))&&(emp.exps.length+emp.rpts.length)>0;
+            return(
+              <div key={emp.name} className="card" style={{padding:0,overflow:'hidden'}}>
+                {/* Employee header */}
+                <div onClick={()=>selectEmployee(emp)} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 18px',background:empSelected?'#EBF2FF':'#F9F9F7',cursor:'pointer',borderBottom:'1px solid #E5E3DA'}}>
+                  <input type="checkbox" checked={empSelected} onChange={()=>empSelected?setSelected(s=>{const ne=new Set(s.exps);const nr=new Set(s.rpts);emp.exps.forEach(e=>ne.delete(e.pk));emp.rpts.forEach(r=>nr.delete(r.id));return{exps:ne,rpts:nr};}):selectEmployee(emp)} onClick={e=>e.stopPropagation()}/>
+                  <div style={{width:32,height:32,borderRadius:'50%',background:'#1C2C4A',color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,fontWeight:600,flexShrink:0}}>{initials2(emp.name)}</div>
+                  <div style={{flex:1}}>
+                    <div style={{fontWeight:600,fontSize:14}}>{emp.name}</div>
+                    <div style={{fontSize:12,color:'#7A7A8E'}}>{emp.exps.length+emp.rpts.length} item{emp.exps.length+emp.rpts.length!==1?'s':''}</div>
+                  </div>
+                  <div style={{fontWeight:600,fontSize:16,color:'#1C2C4A'}}>{fmt(emp.total)}</div>
+                </div>
+
+                {/* Expense rows */}
+                <div>
+                  {emp.exps.map(e=>(
+                    <div key={e.pk} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.exps.has(e.pk)?'#F5F8FF':'#fff'}}>
+                      <input type="checkbox" checked={selected.exps.has(e.pk)} onChange={()=>toggleExp(e.pk)}/>
+                      <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>{e.id}</span>
+                      <span style={{width:90,color:'#7A7A8E'}}>{fmtDate(e.date)}</span>
+                      <span style={{flex:1}}>{e.category}</span>
+                      <span style={{flex:1,color:'#7A7A8E',fontSize:12}}>{e.property}</span>
+                      <span style={{fontWeight:600,width:90,textAlign:'right'}}>{fmt(e.amount)}</span>
+                    </div>
+                  ))}
+                  {emp.rpts.map(r=>{
+                    const rptTotal=r.items?r.items.reduce((s,i)=>s+i.amount,0):0;
+                    return(
+                      <div key={r.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.rpts.has(r.id)?'#F5F8FF':'#fff'}}>
+                        <input type="checkbox" checked={selected.rpts.has(r.id)} onChange={()=>toggleRpt(r.id)}/>
+                        <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>RPT-{r.id}</span>
+                        <span style={{width:90,color:'#7A7A8E'}}>{fmtDate(r.submittedAt)}</span>
+                        <span style={{flex:1}}>{r.title}</span>
+                        <span style={{flex:1,color:'#7A7A8E',fontSize:12}}>{r.items?.length||0} items</span>
+                        <span style={{fontWeight:600,width:90,textAlign:'right'}}>{fmt(rptTotal)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Batch Mark Paid Modal */}
+      {paidModal&&(
+        <div className="paid-modal-overlay" onClick={()=>setPaidModal(false)}>
+          <div className="paid-modal" onClick={e=>e.stopPropagation()}>
+            <div className="paid-modal-title">Batch Mark as Paid — {selectedCount} item{selectedCount!==1?'s':''}</div>
+            <div style={{fontSize:13,color:'#7A7A8E',marginBottom:14}}>Total reimbursement: <strong style={{color:'#1A1A2E'}}>{fmt(selectedTotal)}</strong></div>
+            <div className="form-group" style={{marginBottom:12}}>
+              <label className="form-label">Payment date *</label>
+              <input className="form-input" type="date" value={paidDate} onChange={e=>setPaidDate(e.target.value)}/>
+            </div>
+            <div className="form-group" style={{marginBottom:18}}>
+              <label className="form-label">Reference / check # <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label>
+              <input className="form-input" type="text" placeholder="e.g. Payroll 04/15/2026" value={paidRef} onChange={e=>setPaidRef(e.target.value)}/>
+            </div>
+            <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+              <button className="btn btn-secondary btn-sm" onClick={()=>setPaidModal(false)}>Cancel</button>
+              <button className="btn btn-primary btn-sm" onClick={batchMarkPaid} disabled={!paidDate||processing}>{processing?'Processing...':'Mark all paid'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+// ── GL Accounts Admin View ─────────────────────────────────────────────
+const GLAccountsView=({showToast})=>{
+  const[accounts,setAccounts]=React.useState([]);
+  const[loading,setLoading]=React.useState(true);
+  const[showForm,setShowForm]=React.useState(false);
+  const[editId,setEditId]=React.useState(null);
+  const[form,setForm]=React.useState({code:'',name:'',description:'',account_type:'',is_active:true});
+  const[search,setSearch]=React.useState('');
+  const[showInactive,setShowInactive]=React.useState(false);
+
+  const load=()=>{
+    fetch('/api/expense-gl-accounts/'+(showInactive?'?all=1':'')).then(r=>r.json()).then(d=>{setAccounts(d.gl_accounts||[]);setLoading(false);});
+  };
+  React.useEffect(load,[showInactive]);
+
+  const openAdd=()=>{setEditId(null);setForm({code:'',name:'',description:'',account_type:'',is_active:true});setShowForm(true);};
+  const openEdit=(a)=>{setEditId(a.id);setForm({code:a.code,name:a.name,description:a.description||'',account_type:a.account_type||'',is_active:a.is_active});setShowForm(true);};
+
+  const save=()=>{
+    if(!form.code.trim()||!form.name.trim()){showToast('Code and name are required','error');return;}
+    const url=editId?`/api/expense-gl-accounts/${editId}/`:'/api/expense-gl-accounts/';
+    const method=editId?'PUT':'POST';
+    fetch(url,{method,headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(form)})
+      .then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.error)});return r.json()})
+      .then(()=>{showToast(editId?'GL account updated':'GL account created','success');setShowForm(false);load();})
+      .catch(e=>showToast(e.message,'error'));
+  };
+
+  const deactivate=(id)=>{
+    if(!confirm('Deactivate this GL account?'))return;
+    fetch(`/api/expense-gl-accounts/${id}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}})
+      .then(r=>{if(!r.ok)throw new Error();return r.json()})
+      .then(()=>{showToast('GL account deactivated','success');load();})
+      .catch(()=>showToast('Failed to deactivate','error'));
+  };
+
+  const uploadCSV=(e)=>{
+    const file=e.target.files[0];
+    if(!file)return;
+    const fd=new FormData();fd.append('file',file);
+    fetch('/api/expense-gl-accounts/upload/',{method:'POST',headers:{'X-CSRFToken':CSRF},body:fd})
+      .then(r=>r.json()).then(d=>{
+        showToast(`CSV imported: ${d.created} created, ${d.updated} updated${d.errors?.length?' ('+d.errors.length+' errors)':''}`,'success');
+        load();
+      }).catch(()=>showToast('Upload failed','error'));
+    e.target.value='';
+  };
+
+  const filtered=accounts.filter(a=>{
+    const q=search.toLowerCase();
+    return !q||a.code.toLowerCase().includes(q)||a.name.toLowerCase().includes(q);
+  });
+
+  if(loading)return <div style={{padding:20,color:'#7A7A8E'}}>Loading...</div>;
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">GL Accounts</div><div className="page-subtitle">Manage general ledger accounts for expense classification</div></div>
+        <div style={{display:'flex',gap:8,alignItems:'center'}}>
+          <label style={{fontSize:12,color:'#7A7A8E',display:'flex',alignItems:'center',gap:4}}>
+            <input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show inactive
+          </label>
+          <label className="btn btn-secondary" style={{cursor:'pointer',position:'relative'}}>
+            Upload CSV<input type="file" accept=".csv" onChange={uploadCSV} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}}/>
+          </label>
+          <button className="btn btn-primary" onClick={openAdd}>+ Add GL Account</button>
+        </div>
+      </div>
+
+      {showForm&&(
+        <div className="card" style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:12}}>{editId?'Edit GL Account':'New GL Account'}</div>
+          <div className="form-grid">
+            <div className="form-group"><label className="form-label">Code *</label><input className="form-input" value={form.code} onChange={e=>setForm({...form,code:e.target.value})} placeholder="e.g. 6100-001" disabled={!!editId}/></div>
+            <div className="form-group"><label className="form-label">Name *</label><input className="form-input" value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Travel Expenses"/></div>
+            <div className="form-group"><label className="form-label">Account Type</label><input className="form-input" value={form.account_type} onChange={e=>setForm({...form,account_type:e.target.value})} placeholder="e.g. Expense, COGS"/></div>
+            <div className="form-group"><label className="form-label">Description</label><input className="form-input" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+            {editId&&<div className="form-group"><label style={{fontSize:12,display:'flex',alignItems:'center',gap:5}}><input type="checkbox" checked={form.is_active} onChange={e=>setForm({...form,is_active:e.target.checked})}/> Active</label></div>}
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:14}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-secondary" onClick={()=>setShowForm(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div style={{marginBottom:12}}><input className="form-input" placeholder="Search by code or name..." value={search} onChange={e=>setSearch(e.target.value)} style={{maxWidth:320}}/></div>
+        <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>{filtered.length} account{filtered.length!==1?'s':''}</div>
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+          <thead><tr style={{textAlign:'left',borderBottom:'2px solid #E5E3DA'}}>
+            <th style={{padding:'8px 10px'}}>Code</th><th style={{padding:'8px 10px'}}>Name</th>
+            <th style={{padding:'8px 10px'}}>Type</th><th style={{padding:'8px 10px'}}>Status</th>
+            <th style={{padding:'8px 10px',textAlign:'right'}}>Actions</th>
+          </tr></thead>
+          <tbody>{filtered.map(a=>(
+            <tr key={a.id} style={{borderBottom:'1px solid #F0EEE6',opacity:a.is_active?1:0.5}}>
+              <td style={{padding:'8px 10px',fontFamily:'monospace',fontSize:12}}>{a.code}</td>
+              <td style={{padding:'8px 10px'}}>{a.name}</td>
+              <td style={{padding:'8px 10px',color:'#7A7A8E'}}>{a.account_type||'—'}</td>
+              <td style={{padding:'8px 10px'}}><span style={{fontSize:11,padding:'2px 8px',borderRadius:10,background:a.is_active?'#E8F5E9':'#FEE',color:a.is_active?'#2E7D32':'#C62828'}}>{a.is_active?'Active':'Inactive'}</span></td>
+              <td style={{padding:'8px 10px',textAlign:'right'}}>
+                <button className="btn btn-xs btn-secondary" style={{marginRight:5}} onClick={()=>openEdit(a)}>Edit</button>
+                {a.is_active&&<button className="btn btn-xs btn-reject" onClick={()=>deactivate(a.id)}>Deactivate</button>}
+              </td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {filtered.length===0&&<div style={{textAlign:'center',padding:20,color:'#9A9AAE'}}>No GL accounts found</div>}
+      </div>
+    </>
+  );
+};
+
+// ── Categories Admin View ─────────────────────────────────────────────
+const CategoriesView=({showToast})=>{
+  const[cats,setCats]=React.useState([]);
+  const[glAccounts,setGlAccounts]=React.useState([]);
+  const[loading,setLoading]=React.useState(true);
+  const[showForm,setShowForm]=React.useState(false);
+  const[editId,setEditId]=React.useState(null);
+  const[form,setForm]=React.useState({slug:'',name:'',description:'',sort_order:0,is_active:true,default_gl_account_id:null});
+
+  const load=()=>{
+    Promise.all([
+      fetch('/api/expense-categories/?all=1').then(r=>r.json()),
+      fetch('/api/expense-gl-accounts/').then(r=>r.json()),
+    ]).then(([cData,gData])=>{
+      setCats(cData.categories||[]);
+      setGlAccounts(gData.gl_accounts||[]);
+      setLoading(false);
+    });
+  };
+  React.useEffect(load,[]);
+
+  const openAdd=()=>{setEditId(null);setForm({slug:'',name:'',description:'',sort_order:cats.length,is_active:true,default_gl_account_id:null});setShowForm(true);};
+  const openEdit=(c)=>{setEditId(c.id);setForm({slug:c.slug,name:c.name,description:c.description||'',sort_order:c.sort_order,is_active:c.is_active,default_gl_account_id:c.default_gl_account_id});setShowForm(true);};
+
+  const save=()=>{
+    if(!form.name.trim()){showToast('Name is required','error');return;}
+    if(!editId&&!form.slug.trim()){showToast('Slug is required','error');return;}
+    const url=editId?`/api/expense-categories/${editId}/`:'/api/expense-categories/';
+    const method=editId?'PUT':'POST';
+    const payload=editId?{name:form.name,description:form.description,sort_order:form.sort_order,is_active:form.is_active,default_gl_account_id:form.default_gl_account_id||null}:form;
+    fetch(url,{method,headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)})
+      .then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.error)});return r.json()})
+      .then(()=>{showToast(editId?'Category updated':'Category created','success');setShowForm(false);load();})
+      .catch(e=>showToast(e.message,'error'));
+  };
+
+  const remove=(id,name)=>{
+    if(!confirm(`Delete category "${name}"?`))return;
+    fetch(`/api/expense-categories/${id}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}})
+      .then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.error)});return r.json()})
+      .then(()=>{showToast('Category deleted','success');load();})
+      .catch(e=>showToast(e.message,'error'));
+  };
+
+  if(loading)return <div style={{padding:20,color:'#7A7A8E'}}>Loading...</div>;
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">Expense Categories</div><div className="page-subtitle">Manage expense categories and their default GL mappings</div></div>
+        <button className="btn btn-primary" onClick={openAdd}>+ Add Category</button>
+      </div>
+
+      {showForm&&(
+        <div className="card" style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:12}}>{editId?'Edit Category':'New Category'}</div>
+          <div className="form-grid">
+            {!editId&&<div className="form-group"><label className="form-label">Slug *</label><input className="form-input" value={form.slug} onChange={e=>setForm({...form,slug:e.target.value})} placeholder="e.g. travel"/></div>}
+            <div className="form-group"><label className="form-label">Name *</label><input className="form-input" value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Travel & Transportation"/></div>
+            <div className="form-group"><label className="form-label">Description</label><input className="form-input" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+            <div className="form-group"><label className="form-label">Sort Order</label><input className="form-input" type="number" value={form.sort_order} onChange={e=>setForm({...form,sort_order:parseInt(e.target.value)||0})}/></div>
+            <div className="form-group"><label className="form-label">Default GL Account</label>
+              <select className="form-select" value={form.default_gl_account_id||''} onChange={e=>setForm({...form,default_gl_account_id:e.target.value?parseInt(e.target.value):null})}>
+                <option value="">None</option>
+                {glAccounts.map(g=><option key={g.id} value={g.id}>{g.code} — {g.name}</option>)}
+              </select>
+            </div>
+            {editId&&<div className="form-group"><label style={{fontSize:12,display:'flex',alignItems:'center',gap:5}}><input type="checkbox" checked={form.is_active} onChange={e=>setForm({...form,is_active:e.target.checked})}/> Active</label></div>}
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:14}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-secondary" onClick={()=>setShowForm(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+          <thead><tr style={{textAlign:'left',borderBottom:'2px solid #E5E3DA'}}>
+            <th style={{padding:'8px 10px',width:50}}>#</th><th style={{padding:'8px 10px'}}>Slug</th>
+            <th style={{padding:'8px 10px'}}>Name</th><th style={{padding:'8px 10px'}}>Default GL</th>
+            <th style={{padding:'8px 10px'}}>Status</th><th style={{padding:'8px 10px',textAlign:'right'}}>Actions</th>
+          </tr></thead>
+          <tbody>{cats.map(c=>{
+            const gl=glAccounts.find(g=>g.id===c.default_gl_account_id);
+            return(
+              <tr key={c.id} style={{borderBottom:'1px solid #F0EEE6',opacity:c.is_active?1:0.5}}>
+                <td style={{padding:'8px 10px',color:'#7A7A8E'}}>{c.sort_order}</td>
+                <td style={{padding:'8px 10px',fontFamily:'monospace',fontSize:12}}>{c.slug}</td>
+                <td style={{padding:'8px 10px'}}>{c.name}</td>
+                <td style={{padding:'8px 10px',color:'#7A7A8E',fontSize:12}}>{gl?`${gl.code} — ${gl.name}`:'—'}</td>
+                <td style={{padding:'8px 10px'}}><span style={{fontSize:11,padding:'2px 8px',borderRadius:10,background:c.is_active?'#E8F5E9':'#FEE',color:c.is_active?'#2E7D32':'#C62828'}}>{c.is_active?'Active':'Inactive'}</span></td>
+                <td style={{padding:'8px 10px',textAlign:'right'}}>
+                  <button className="btn btn-xs btn-secondary" style={{marginRight:5}} onClick={()=>openEdit(c)}>Edit</button>
+                  <button className="btn btn-xs btn-reject" onClick={()=>remove(c.id,c.name)}>Delete</button>
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+        {cats.length===0&&<div style={{textAlign:'center',padding:20,color:'#9A9AAE'}}>No categories found</div>}
+      </div>
+    </>
+  );
+};
+
+// ── Export Mapping Admin View ──────────────────────────────────────────
+const ExportMappingView=({showToast})=>{
+  const[mappings,setMappings]=React.useState([]);
+  const[cats,setCats]=React.useState([]);
+  const[glAccounts,setGlAccounts]=React.useState([]);
+  const[loading,setLoading]=React.useState(true);
+  const[showForm,setShowForm]=React.useState(false);
+  const[form,setForm]=React.useState({category_id:'',property_number:'',gl_account_id:''});
+
+  const load=()=>{
+    Promise.all([
+      fetch('/api/expense-export-mappings/').then(r=>r.json()),
+      fetch('/api/expense-categories/').then(r=>r.json()),
+      fetch('/api/expense-gl-accounts/').then(r=>r.json()),
+    ]).then(([mData,cData,gData])=>{
+      setMappings(mData.mappings||[]);
+      setCats(cData.categories||[]);
+      setGlAccounts(gData.gl_accounts||[]);
+      setLoading(false);
+    });
+  };
+  React.useEffect(load,[]);
+
+  const save=()=>{
+    if(!form.category_id||!form.gl_account_id){showToast('Category and GL account are required','error');return;}
+    fetch('/api/expense-export-mappings/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({
+      category_id:parseInt(form.category_id),
+      property_number:form.property_number?parseInt(form.property_number):null,
+      gl_account_id:parseInt(form.gl_account_id),
+    })})
+      .then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.error)});return r.json()})
+      .then(()=>{showToast('Mapping created','success');setShowForm(false);setForm({category_id:'',property_number:'',gl_account_id:''});load();})
+      .catch(e=>showToast(e.message,'error'));
+  };
+
+  const remove=(id)=>{
+    if(!confirm('Delete this mapping?'))return;
+    fetch(`/api/expense-export-mappings/${id}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}})
+      .then(r=>{if(!r.ok)throw new Error();return r.json()})
+      .then(()=>{showToast('Mapping deleted','success');load();})
+      .catch(()=>showToast('Failed to delete','error'));
+  };
+
+  if(loading)return <div style={{padding:20,color:'#7A7A8E'}}>Loading...</div>;
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">Export Mapping</div><div className="page-subtitle">Map expense categories to GL accounts for export</div></div>
+        <button className="btn btn-primary" onClick={()=>setShowForm(true)}>+ Add Mapping</button>
+      </div>
+
+      {showForm&&(
+        <div className="card" style={{marginBottom:16}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:12}}>New Export Mapping</div>
+          <div className="form-grid">
+            <div className="form-group"><label className="form-label">Category *</label>
+              <select className="form-select" value={form.category_id} onChange={e=>setForm({...form,category_id:e.target.value})}>
+                <option value="">Select category...</option>
+                {cats.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label className="form-label">GL Account *</label>
+              <select className="form-select" value={form.gl_account_id} onChange={e=>setForm({...form,gl_account_id:e.target.value})}>
+                <option value="">Select GL account...</option>
+                {glAccounts.map(g=><option key={g.id} value={g.id}>{g.code} — {g.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label className="form-label">Property # (optional — blank = all properties)</label>
+              <input className="form-input" type="number" value={form.property_number} onChange={e=>setForm({...form,property_number:e.target.value})} placeholder="Leave blank for all"/>
+            </div>
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:14}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-secondary" onClick={()=>setShowForm(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>{mappings.length} mapping{mappings.length!==1?'s':''}</div>
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+          <thead><tr style={{textAlign:'left',borderBottom:'2px solid #E5E3DA'}}>
+            <th style={{padding:'8px 10px'}}>Category</th><th style={{padding:'8px 10px'}}>Property</th>
+            <th style={{padding:'8px 10px'}}>GL Account</th><th style={{padding:'8px 10px',textAlign:'right'}}>Actions</th>
+          </tr></thead>
+          <tbody>{mappings.map(m=>(
+            <tr key={m.id} style={{borderBottom:'1px solid #F0EEE6'}}>
+              <td style={{padding:'8px 10px'}}>{m.category_name}</td>
+              <td style={{padding:'8px 10px'}}>{m.property_number||<span style={{color:'#7A7A8E',fontStyle:'italic'}}>All properties</span>}</td>
+              <td style={{padding:'8px 10px'}}><span style={{fontFamily:'monospace',fontSize:12}}>{m.gl_code}</span> — {m.gl_name}</td>
+              <td style={{padding:'8px 10px',textAlign:'right'}}>
+                <button className="btn btn-xs btn-reject" onClick={()=>remove(m.id)}>Delete</button>
+              </td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {mappings.length===0&&<div style={{textAlign:'center',padding:20,color:'#9A9AAE'}}>No mappings configured. Exports will use the expense's manual GL code.</div>}
+      </div>
+    </>
+  );
+};
+
+// ── Approval Settings Admin View ──────────────────────────────────────
+const ApprovalSettingsView=({showToast})=>{
+  const[settings,setSettings]=React.useState(null);
+  const[loading,setLoading]=React.useState(true);
+  const[saving,setSaving]=React.useState(false);
+
+  React.useEffect(()=>{
+    fetch('/api/expense-approval-settings/').then(r=>r.json()).then(d=>{setSettings(d);setLoading(false);});
+  },[]);
+
+  const save=()=>{
+    setSaving(true);
+    fetch('/api/expense-approval-settings/',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(settings)})
+      .then(r=>{if(!r.ok)throw new Error();return r.json()})
+      .then(()=>{showToast('Approval settings saved','success');setSaving(false);})
+      .catch(()=>{showToast('Failed to save','error');setSaving(false);});
+  };
+
+  if(loading||!settings)return <div style={{padding:20,color:'#7A7A8E'}}>Loading...</div>;
+
+  const upd=(k,v)=>setSettings(s=>({...s,[k]:v}));
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">Approval Rules</div><div className="page-subtitle">Configure approval workflow thresholds and requirements</div></div>
+      </div>
+
+      <div className="card" style={{maxWidth:640}}>
+        <div style={{display:'flex',flexDirection:'column',gap:20}}>
+
+          <div>
+            <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>Auto-Approve Limit</div>
+            <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>Expenses at or below this amount will be automatically approved on submission. Set to $0 to disable.</div>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <span style={{fontSize:14,color:'#7A7A8E'}}>$</span>
+              <input className="form-input" type="number" step="0.01" min="0" value={settings.auto_approve_limit} onChange={e=>upd('auto_approve_limit',parseFloat(e.target.value)||0)} style={{maxWidth:160}}/>
+            </div>
+          </div>
+
+          <div style={{borderTop:'1px solid #E5E3DA',paddingTop:20}}>
+            <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>Manager Approval Limit</div>
+            <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>Managers can approve expenses up to this amount. Above this, Finance Admin approval is required. Set to $0 for no limit.</div>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <span style={{fontSize:14,color:'#7A7A8E'}}>$</span>
+              <input className="form-input" type="number" step="0.01" min="0" value={settings.manager_approve_limit} onChange={e=>upd('manager_approve_limit',parseFloat(e.target.value)||0)} style={{maxWidth:160}}/>
+            </div>
+          </div>
+
+          <div style={{borderTop:'1px solid #E5E3DA',paddingTop:20}}>
+            <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>Receipt Required Above</div>
+            <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>A receipt attachment will be required for expenses above this amount. Set to $0 to always require receipts.</div>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <span style={{fontSize:14,color:'#7A7A8E'}}>$</span>
+              <input className="form-input" type="number" step="0.01" min="0" value={settings.require_receipt_above} onChange={e=>upd('require_receipt_above',parseFloat(e.target.value)||0)} style={{maxWidth:160}}/>
+            </div>
+          </div>
+
+          <div style={{borderTop:'1px solid #E5E3DA',paddingTop:20}}>
+            <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>Minimum Description Length</div>
+            <div style={{fontSize:12,color:'#7A7A8E',marginBottom:8}}>Minimum number of characters required in the expense description. Set to 0 to not require a description.</div>
+            <input className="form-input" type="number" min="0" value={settings.require_description_min_length} onChange={e=>upd('require_description_min_length',parseInt(e.target.value)||0)} style={{maxWidth:160}}/>
+          </div>
+        </div>
+
+        <div style={{marginTop:24,paddingTop:16,borderTop:'1px solid #E5E3DA',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>{saving?'Saving...':'Save Settings'}</button>
+          <div style={{fontSize:12,color:'#9A9AAE'}}>
+            {settings.auto_approve_limit>0&&<div>Expenses under ${settings.auto_approve_limit.toLocaleString()} will auto-approve</div>}
+            {settings.manager_approve_limit>0&&<div>Managers can approve up to ${settings.manager_approve_limit.toLocaleString()}</div>}
+          </div>
+        </div>
+      </div>
     </>
   );
 };
