@@ -22014,8 +22014,7 @@ def renewal_conversion_unit_detail(request):
 			AND fl.occupancy_status IN ('Current resident', 'Former resident')
 			AND (
 				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision IS NULL)
+				OR (lr."ActualLeaseEnd" IS NULL)
 			)
 		ORDER BY lr.site_id_property_unit_number, lr."ScheduledLeaseEnd" DESC
 	"""
