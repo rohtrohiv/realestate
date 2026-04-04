@@ -17669,13 +17669,14 @@ def property_snapshots_api(request, _as_of_date=None):
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
 
 			# Add any active properties missing from the KPI data (e.g., newly acquired)
+			# Only include properties with a pms_id (on RealPage) to avoid polluting rankings
 			try:
 				_sr_names = {r['name'] for r in sr}
 				with connection.cursor() as _fill_cur:
 					_fill_cur.execute(
 						"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
 						" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
-						" AND community_name IS NOT NULL"
+						" AND community_name IS NOT NULL AND pms_id IS NOT NULL"
 					)
 					for _fn, _fc in _fill_cur.fetchall():
 						if _fn not in _sr_names:
