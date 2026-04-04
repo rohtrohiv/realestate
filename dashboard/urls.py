@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import sms_receipt
 
 urlpatterns = [
     path('', views.overview_page, name='home'),
@@ -150,6 +151,7 @@ urlpatterns = [
     path('api/expense-templates/', views.expense_templates_api, name='expense_templates_api'),
     path('api/expense-templates/<int:pk>/', views.expense_template_detail_api, name='expense_template_detail_api'),
     path('api/expense-send-reminders/', views.expense_send_reminders_api, name='expense_send_reminders_api'),
+    path('api/sms-receipt/', sms_receipt.sms_receipt_webhook, name='sms_receipt'),
     path('insights/move-out-analysis/', views.moveout_analysis, name='moveout_analysis'),
     path('insights/reputation/', views.reputation_analytics, name='reputation_analytics'),
     path('insights/revenue/', views.revenue_optimization, name='revenue_optimization'),
