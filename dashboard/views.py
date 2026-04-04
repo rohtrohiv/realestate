@@ -17663,10 +17663,11 @@ def property_snapshots_api(request, _as_of_date=None):
 			except Exception:
 				pass
 
-			# ── Renewal conversion: use ScheduledLeaseEnd from fact_lease_report ──
+			# ── Renewal conversion: use KPI table for current month, fact_lease_report for historical ──
 			try:
 				_kpi_month = latest.month
 				_kpi_year = latest.year
+				_snap_is_current_month = (_kpi_year == date.today().year and _kpi_month == date.today().month)
 				# Exclude properties acquired or sold DURING the KPI month
 				_snap_excl = set()
 				try:
@@ -17696,7 +17697,15 @@ def property_snapshots_api(request, _as_of_date=None):
 						if _pn in _snap_excl:
 							continue  # exclude properties acquired/sold during KPI month
 						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion']))
-				if _prop_code_map:
+				if _prop_code_map and _snap_is_current_month:
+					# Current month: use KPI table values (fact_lease_report has survivorship bias)
+					for _pc, (_pname, _rc_val) in _prop_code_map.items():
+						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').first()
+						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
+						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
+						_conv = round(_ren / _exp * 100, 2) if _exp > 0 else 0.0
+						rc.append({'name': _pname, 'code': _pc, 'value': _conv, 'expirations': _exp, 'renewed': _ren})
+				elif _prop_code_map:
 					from django.db import connection as _rc_conn
 					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
 					_rc_sql = f"""
