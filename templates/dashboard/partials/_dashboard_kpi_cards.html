@@ -331,7 +331,14 @@ function openDbTrend(key) {
   } else {
     document.getElementById('dbTrendSub').textContent = 'Loading\u2026';
     document.getElementById('dbTrendSummary').innerHTML = '';
-    fetch('/api/kpi-trends/')
+    var _trendParams = new URLSearchParams(window.location.search);
+    var _trendAsOf = _trendParams.get('as_of') || '';
+    if (!_trendAsOf) {
+      // Default to today so the API includes the current partial month
+      var _tn = new Date();
+      _trendAsOf = _tn.getFullYear() + '-' + String(_tn.getMonth()+1).padStart(2,'0') + '-' + String(_tn.getDate()).padStart(2,'0');
+    }
+    fetch('/api/kpi-trends/?as_of=' + _trendAsOf)
       .then(function(r) { return r.json(); })
       .then(function(data) {
         _dbTrendCache = data;
