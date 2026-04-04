@@ -16338,24 +16338,32 @@ def dashboard(request):
 				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
 				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
 			)""")
+			_rc_use_kpi_table = False
 			if _rc_date_clauses:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			else:
-				# Default: current KPI month (matches Portfolio Overview behavior)
+				# Default (no period selected = current month): use KPI table directly
+				# fact_lease_report has survivorship bias for incomplete months
 				from django.db.models import Max as _RcMax
 				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
 					investor__iexact='BLACKSTONE/LIVCOR'
 				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
+				_rc_kpi_qs = _filter_qs
 				if _rc_latest:
-					rc_where.append('EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s')
-					rc_where.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
-					rc_params.extend([_rc_latest.month, _rc_latest.year])
-				else:
-					rc_where.append('EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(MONTH FROM CURRENT_DATE)')
-					rc_where.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(YEAR FROM CURRENT_DATE)')
+					_rc_kpi_qs = _rc_kpi_qs.filter(enddateofmonth=_rc_latest)
+				_rc_kpi_agg = _rc_kpi_qs.aggregate(_exp=Sum('expirations'), _ren=Sum('renewed'))
+				_rc_kpi_exp = int(_rc_kpi_agg.get('_exp') or 0)
+				_rc_kpi_ren = int(_rc_kpi_agg.get('_ren') or 0)
+				if _rc_kpi_exp > 0:
+					kpi_overrides['renewal_conversion'] = round(_rc_kpi_ren / _rc_kpi_exp * 100, 1)
+					kpi_overrides['renewal_renewed_count'] = _rc_kpi_ren
+					kpi_overrides['renewal_expirations_count'] = _rc_kpi_exp
+					print(f'[RENEWAL_CONV] KPI table (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
+				_rc_use_kpi_table = True
 
-			# Use fact_lease_report (same as Portfolio Overview) for accurate renewal counting
-			rc_sql = f"""
+			if not _rc_use_kpi_table:
+				# Use fact_lease_report for historical months (accurate for completed months)
+				rc_sql = f"""
 				SELECT COUNT(*) AS total_exp,
 				       COUNT(*) FILTER (
 				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
@@ -16378,14 +16386,14 @@ def dashboard(request):
 				) fl ON true
 				WHERE {' AND '.join(rc_where)}
 			"""
-			with _conn.cursor() as _cur:
-				_cur.execute(rc_sql, rc_params)
-				rc_row = _cur.fetchone()
-			if rc_row and rc_row[0] and rc_row[0] > 0:
-				kpi_overrides['renewal_conversion'] = round(rc_row[1] / rc_row[0] * 100, 1)
-				kpi_overrides['renewal_renewed_count'] = rc_row[1]
-				kpi_overrides['renewal_expirations_count'] = rc_row[0]
-				print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
+				with _conn.cursor() as _cur:
+					_cur.execute(rc_sql, rc_params)
+					rc_row = _cur.fetchone()
+				if rc_row and rc_row[0] and rc_row[0] > 0:
+					kpi_overrides['renewal_conversion'] = round(rc_row[1] / rc_row[0] * 100, 1)
+					kpi_overrides['renewal_renewed_count'] = rc_row[1]
+					kpi_overrides['renewal_expirations_count'] = rc_row[0]
+					print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
 
 				# ── Prior-year renewal conversion for YoY comparison ──
 				# Uses same fact_lease_report methodology as current year
@@ -24797,10 +24805,16 @@ def overview_page(request):
 		except Exception as _ov_turn_exc:
 			print(f'[OVERVIEW_TURN_MTD] Live turn time failed: {_ov_turn_exc}')
 
-	# Expirations/renewed from fact_lease_report using ScheduledLeaseEnd
+	# Expirations/renewed: use KPI table for current month, fact_lease_report for historical
 	rc_expirations = 0
 	rc_renewed = 0
 	avg_renewal_conversion = 0
+	if _is_current_month_selected:
+		# Current month: KPI table is more accurate (fact_lease_report has survivorship bias)
+		_rc_fb = current_kpi.aggregate(total_expirations=Sum('expirations'), total_renewed=Sum('renewed'))
+		rc_expirations = int(_rc_fb.get('total_expirations') or 0)
+		rc_renewed = int(_rc_fb.get('total_renewed') or 0)
+		avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
 	# Exclude properties acquired or sold during the KPI month
 	_rc_month_start = latest_kpi_date.replace(day=1) if latest_kpi_date else None
 	_rc_excl = set()
@@ -24811,7 +24825,7 @@ def overview_page(request):
 			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
 				_rc_excl.add(_pn)
 	try:
-		if latest_kpi_date:
+		if latest_kpi_date and not _is_current_month_selected:
 			_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
 			if _rc_prop_codes:
 				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
