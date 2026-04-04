@@ -80,6 +80,11 @@ class Command(BaseCommand):
         if cov:
             all_issues.append(('Properties Missing from Reports', cov))
 
+        # ── 8. Ranking Count Validation ──
+        cnt = self._check_ranking_counts()
+        if cnt:
+            all_issues.append(('Ranking Count Mismatches', cnt))
+
         # Print summary
         for section, items in all_issues:
             for item in items:
@@ -425,6 +430,62 @@ class Command(BaseCommand):
                     'summary': (f'{name} (code {code}) — was in {prev_month} KPI data, '
                                 f'missing from {curr_month}'),
                 })
+        return issues
+
+    # ── 8. Ranking Count Validation ─────────────────────────────────────
+
+    def _check_ranking_counts(self):
+        """Verify that each ranking metric has the same property count as the overview page."""
+        issues = []
+        with connection.cursor() as c:
+            # Get the expected count: properties shown on the overview page
+            # This mirrors the overview_page logic: KPI properties for the latest month
+            c.execute("""
+                SELECT COUNT(DISTINCT community_name)
+                FROM web_ai.olympus_lease_kpis_trend_monthly
+                WHERE enddateofmonth = (
+                    SELECT MAX(enddateofmonth)
+                    FROM web_ai.olympus_lease_kpis_trend_monthly)
+                  AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+            """)
+            expected = c.fetchone()[0]
+
+            # Check each ranking metric's count
+            metrics = {
+                'Exposure': """
+                    SELECT COUNT(*) FROM web_ai.olympus_lease_kpis_trend_monthly
+                    WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)
+                      AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+                      AND exposure IS NOT NULL""",
+                'Delinquency': """
+                    SELECT COUNT(*) FROM web_ai.olympus_lease_kpis_trend_monthly
+                    WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)
+                      AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+                      AND delinquency IS NOT NULL AND delinquency >= 0 AND delinquency <= 1""",
+                'Service Requests': """
+                    SELECT COUNT(*) FROM web_ai.olympus_lease_kpis_trend_monthly
+                    WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)
+                      AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+                      AND service_request IS NOT NULL""",
+                'Avg Turn Time': """
+                    SELECT COUNT(*) FROM web_ai.olympus_lease_kpis_trend_monthly
+                    WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM web_ai.olympus_lease_kpis_trend_monthly)
+                      AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+                      AND average_turn_time IS NOT NULL""",
+            }
+
+            for metric_name, sql in metrics.items():
+                try:
+                    c.execute(sql)
+                    actual = c.fetchone()[0]
+                    if actual != expected:
+                        issues.append({
+                            'summary': (f'{metric_name} ranking has {actual} properties, '
+                                        f'expected {expected} (page header count)'),
+                        })
+                except Exception as e:
+                    issues.append({'summary': f'{metric_name} count check failed: {e}'})
+
         return issues
 
     # ── Alert Email ──────────────────────────────────────────────────────

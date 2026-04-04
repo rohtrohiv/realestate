@@ -2080,6 +2080,28 @@ function renderPerformers(key) {
     var highBetter = cfg.better === 'high';
     sorted.sort(function(a, b){ return highBetter ? b.value - a.value : a.value - b.value; });
 
+    // Validate ranking count matches the community count at the top of the page
+    var _expectedCount = parseInt((document.getElementById('kpiCommunities') || {}).textContent) || 0;
+    var _rankCount = sorted.length;
+    var _countBadge = document.getElementById('perfCountBadge');
+    if (!_countBadge) {
+        _countBadge = document.createElement('span');
+        _countBadge.id = 'perfCountBadge';
+        _countBadge.style.cssText = 'font-size:12px;font-weight:500;margin-left:10px;padding:2px 8px;border-radius:6px;';
+        var _hdr = document.getElementById('perfTopHdr');
+        if (_hdr) _hdr.parentNode.insertBefore(_countBadge, _hdr);
+    }
+    if (_expectedCount > 0 && _rankCount !== _expectedCount) {
+        _countBadge.style.background = '#FEE2E2';
+        _countBadge.style.color = '#DC2626';
+        _countBadge.textContent = _rankCount + ' of ' + _expectedCount + ' properties — mismatch';
+        console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount);
+    } else {
+        _countBadge.style.background = '#DCFCE7';
+        _countBadge.style.color = '#166534';
+        _countBadge.textContent = _rankCount + ' properties';
+    }
+
     var top5    = sorted.slice(0, 5);
     var bottom5 = sorted.slice(-5).reverse();
     if (sorted.length <= 10) {
