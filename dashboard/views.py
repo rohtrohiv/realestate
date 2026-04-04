@@ -22021,8 +22021,11 @@ def renewal_conversion_unit_detail(request):
 			ler.new_rent,
 			CASE
 				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN fl.renewal_start_date IS NOT NULL AND ler.decision IS DISTINCT FROM 'Vacating' THEN 'Renewed'
 				WHEN ler.decision = 'MTM' THEN 'Month-to-Month'
 				WHEN ler.decision IN ('Vacating', 'Vacate') THEN 'Vacating'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Vacating'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Vacating'
 				WHEN ler.decision = 'Moved out' THEN 'Moved Out'
 				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transfer'
 				ELSE COALESCE(ler.decision, 'Pending')
@@ -22035,7 +22038,8 @@ def renewal_conversion_unit_detail(request):
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
 		LEFT JOIN LATERAL (
-			SELECT fl2.occupancy_status, fl2.lease_end_date, fl2.moved_out_date, fl2.renewal_start_date
+			SELECT fl2.occupancy_status, fl2.lease_end_date, fl2.moved_out_date,
+				fl2.renewal_start_date, fl2.notice_given_date
 			FROM web_ai.vw_fact_lease fl2
 			WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
 				AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
