@@ -16339,9 +16339,25 @@ def dashboard(request):
 				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
 			)""")
 			_rc_use_kpi_table = False
-			if _rc_date_clauses:
+			# Check if the selected period is the current month — use KPI table if so
+			# (fact_lease_report has survivorship bias for incomplete months)
+			_rc_is_current_month = False
+			if _rc_date_clauses and len(_rc_date_clauses) == 1 and sel_mode == 'month' and selected_months:
+				import calendar as _rc_cal2
+				_rc_now = date.today()
+				for _pm in selected_months:
+					_mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm)
+					if _mm:
+						try:
+							_mn = list(_rc_cal.month_abbr).index(_mm.group(1))
+							_yr = int(_mm.group(2))
+							if _mn == _rc_now.month and _yr == _rc_now.year:
+								_rc_is_current_month = True
+						except Exception:
+							pass
+			if _rc_date_clauses and not _rc_is_current_month:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
-			else:
+			elif not _rc_date_clauses or _rc_is_current_month:
 				# Default (no period selected = current month): use KPI table directly
 				# fact_lease_report has survivorship bias for incomplete months
 				from django.db.models import Max as _RcMax
