@@ -574,7 +574,7 @@ def get_user_signature(user_email: str) -> str | None:
     try:
         token = get_access_token()
         url = (f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/mailFolders/SentItems/messages'
-               f'?$top=1&$select=body&$orderby=sentDateTime desc')
+               f'?$top=1&$select=body&$orderby=sentDateTime%20desc')
         req = urllib.request.Request(url, headers={
             'Authorization': f'Bearer {token}',
             'Accept': 'application/json',

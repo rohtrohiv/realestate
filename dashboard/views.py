@@ -25574,7 +25574,7 @@ def overview_page(request):
 				FROM unit_status
 			"""
 			with connection.cursor() as _pit_c:
-				_pit_c.execute(_pit_card_sql, [_pit_as_of]*5 + [_pit_exp_end] + [_pit_as_of]*2)
+				_pit_c.execute(_pit_card_sql, [_pit_as_of, _pit_as_of, _pit_as_of, _pit_as_of, _pit_exp_end, _pit_as_of, _pit_as_of])
 				_pit_r = _pit_c.fetchone()
 				if _pit_r and _pit_r[0] and _pit_r[0] > 0:
 					live_exposure = round(_pit_r[1] / _pit_r[0] * 100, 2)
