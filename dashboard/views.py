@@ -20361,6 +20361,10 @@ def kpi_trends_api(request):
 
 	from datetime import date as _date_cls
 	_today = _date_cls.today()
+	# If as_of is mid-month (e.g. 2026-04-03), round up to month-end so the query
+	# includes enddateofmonth=2026-04-30 (KPI data is stored at month-end dates)
+	import calendar as _trend_cal
+	ref = date(ref.year, ref.month, _trend_cal.monthrange(ref.year, ref.month)[1])
 	_is_partial_month = (ref.year == _today.year and ref.month == _today.month)
 
 	start = date(ref.year - 1, ref.month, 1) if ref.month <= 12 else date(ref.year, 1, 1)
@@ -22006,6 +22010,7 @@ def renewal_conversion_unit_detail(request):
 			AND (
 				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
 				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision IS NULL)
 			)
 		ORDER BY lr.site_id_property_unit_number, lr."ScheduledLeaseEnd" DESC
 	"""
