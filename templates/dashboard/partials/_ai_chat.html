@@ -1243,7 +1243,13 @@ var _askedIfDone = false;
 // Main entry point: toggle Olly voice conversation
 function ollyVoiceToggle() {
   if (_ollyConversationActive) {
-    _endConversation();
+    // If actively listening with transcript, stop mic and send it immediately
+    if (_isListening && _voiceTranscript && !_ollyProcessingVoice) {
+      _stopVoice();
+      _processVoice();
+    } else {
+      _endConversation();
+    }
   } else {
     _beginConversation();
   }
@@ -1330,6 +1336,18 @@ function _startVoice() {
     if (_lbl && _voiceTranscript) _lbl.textContent = '🎤 ' + _voiceTranscript.substring(0, 30) + (_voiceTranscript.length > 30 ? '...' : '');
     else if (_lbl && !_voiceTranscript) _lbl.textContent = 'Listening...';
     _resetIdleTimer(); // Reset idle on any speech
+    // "Finished" keyword — stop mic immediately and send transcript
+    if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
+      var _lastResult = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
+      if (_lastResult === 'finished' || _lastResult === 'finished.') {
+        // Strip "finished" from transcript — it's a command, not content
+        _voiceTranscript = _voiceTranscript.replace(/\s*finished\.?\s*$/i, '').trim();
+        clearTimeout(_silenceTimeout);
+        _stopVoice();
+        if (_voiceTranscript && !_ollyProcessingVoice) _processVoice();
+        return;
+      }
+    }
     // Auto-send after 1.8s of silence following speech
     clearTimeout(_silenceTimeout);
     if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {

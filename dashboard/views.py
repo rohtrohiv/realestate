@@ -17570,9 +17570,27 @@ def property_snapshots_api(request, _as_of_date=None):
 		except Exception:
 			_state_prop_nums = None
 
+	# ── Exclude sold properties from snapshots ──
+	_sold_codes = set()
+	_sold_names = set()
+	try:
+		with connection.cursor() as _sold_cur:
+			_sold_cur.execute(
+				"SELECT property_code, community_name FROM web_ai.vw_property_source_of_truth "
+				"WHERE original_sold_date IS NOT NULL AND property_code IS NOT NULL"
+			)
+			for _sc_row in _sold_cur.fetchall():
+				_sold_codes.add(int(_sc_row[0]))
+				if _sc_row[1]:
+					_sold_names.add(_sc_row[1])
+	except Exception:
+		pass
+
 	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
 	try:
 		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+		if _sold_codes:
+			kpi_qs = kpi_qs.exclude(property_number__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
 		elif allowed_property_names is not None:
@@ -18144,6 +18162,8 @@ def property_snapshots_api(request, _as_of_date=None):
 				for name, total, vacant, ntv in cur.fetchall():
 					if not name or not total:
 						continue
+					if name in _sold_names:
+						continue
 					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
@@ -18158,6 +18178,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
 	try:
 		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		if _sold_codes:
+			occ_qs = occ_qs.exclude(property_number__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
 		elif allowed_property_names is not None:
@@ -18220,6 +18242,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
 		fin_qs = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
+		if _sold_codes:
+			fin_qs = fin_qs.exclude(property_code__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			fin_qs = fin_qs.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
 		elif allowed_property_names is not None:
@@ -18324,6 +18348,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('executed_rent_yoy', {}).get('rows'):
 		try:
 			ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if _sold_codes:
+				ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
 			elif allowed_property_names is not None:
@@ -18381,6 +18407,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if snap.get('executed_rent_yoy', {}).get('rows'):
 			_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if _sold_codes:
+				_er_qs = _er_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				_er_qs = _er_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _er_qs.none()
 			elif allowed_property_names is not None:
@@ -18425,6 +18453,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
 		try:
 			ipr_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if _sold_codes:
+				ipr_qs = ipr_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				ipr_qs = ipr_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ipr_qs.none()
 			elif allowed_property_names is not None:
@@ -18709,6 +18739,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if 'occupancy' in snap and snap['occupancy'].get('rows'):
 			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if _sold_codes:
+				_oq = _oq.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
 			elif allowed_property_names is not None:
@@ -18754,6 +18786,8 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 		_fq = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
+		if _sold_codes:
+			_fq = _fq.exclude(property_code__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			_fq = _fq.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else _fq.none()
 		elif allowed_property_names is not None:
