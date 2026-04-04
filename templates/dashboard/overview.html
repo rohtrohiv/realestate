@@ -844,7 +844,7 @@
       </div>
       <div id="perfTopRow">
         <div class="perf-row-hdr top-hdr" id="perfTopHdr">&#9650; <strong>Top Performers</strong> <span>by Occupancy</span></div>
-        <div class="perf-cards" id="perfTopCards"></div>
+        <div class="perf-cards" id="perfTopCards"><div style="color:#94A3B8;font-size:13px;padding:16px;">Loading rankings...</div></div>
       </div>
       <div id="perfBottomRow" style="margin-top:20px;">
         <div class="perf-row-hdr bottom-hdr" id="perfBottomHdr">&#9660; <strong>Bottom Performers</strong> <span>by Occupancy</span></div>
@@ -2305,8 +2305,11 @@ document.addEventListener('DOMContentLoaded', function() {
             p.classList.toggle('active', p.getAttribute('data-perf') === _rankParam);
         });
     }
-    // Initial render using pre-embedded data
-    if (_snapshotData && !_perfRendered) {
+    // Load snapshot data async — page renders immediately, rankings fill in after
+    var _snapAsOf = "{{ snapshot_as_of }}";
+    if (_snapAsOf && (!_snapshotData || !_snapshotData.occupancy)) {
+        _refreshRankingsForDate(_snapAsOf);
+    } else if (_snapshotData && !_perfRendered) {
         _perfRendered = true;
         renderPerformers(_perfCurrentKey || 'occupancy');
     }

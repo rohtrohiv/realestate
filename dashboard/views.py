@@ -25993,14 +25993,9 @@ def overview_page(request):
 		context['user_signature_html'] = _user_sig or ''
 	except Exception:
 		context['user_signature_html'] = ''
-	# Embed snapshot data inline so Rankings renders on page load (no AJAX needed).
-	# For current month: use today's date so rankings reflect current data, not last month's snapshot.
-	_snap_as_of = _today if _is_current_month_selected else latest_kpi_date
-	try:
-		_snap_resp = property_snapshots_api(request, _as_of_date=_snap_as_of)
-		context['snapshot_data_json'] = _snap_resp.content.decode('utf-8')
-	except Exception:
-		context['snapshot_data_json'] = '{}'
+	# Snapshot data loads async via AJAX — page renders immediately, rankings fill in after.
+	context['snapshot_data_json'] = '{}'
+	context['snapshot_as_of'] = (_today if _is_current_month_selected else latest_kpi_date).strftime('%Y-%m-%d') if (_today if _is_current_month_selected else latest_kpi_date) else ''
 	# Cache the context for 30 minutes (overview data doesn't change frequently)
 	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
