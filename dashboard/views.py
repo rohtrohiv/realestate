@@ -17593,15 +17593,23 @@ def property_snapshots_api(request, _as_of_date=None):
 		except Exception:
 			_state_prop_nums = None
 
-	# ── Exclude sold properties from snapshots ──
+	# ── Exclude sold properties from snapshots (recap-aware) ──
 	_sold_codes = set()
 	_sold_names = set()
 	try:
 		with connection.cursor() as _sold_cur:
-			_sold_cur.execute(
-				"SELECT property_code, community_name FROM web_ai.vw_property_source_of_truth "
-				"WHERE original_sold_date IS NOT NULL AND property_code IS NOT NULL"
-			)
+			# Sold from source of truth, MINUS recapped codes still receiving data
+			_sold_cur.execute("""
+				SELECT s.property_code, s.community_name
+				FROM web_ai.vw_property_source_of_truth s
+				WHERE s.original_sold_date IS NOT NULL AND s.property_code IS NOT NULL
+				  AND s.property_code NOT IN (
+				    SELECT r.property_mapped_id FROM web_ai.map_recap_finincials_property r
+				    WHERE r.sold_date IS NOT NULL
+				    AND r.property_mapped_id IN (
+				      SELECT property_code FROM web_ai.olympus_lease_trend_analysis
+				      WHERE snapshot_date >= CURRENT_DATE - INTERVAL '90 days'))
+			""")
 			for _sc_row in _sold_cur.fetchall():
 				_sold_codes.add(int(_sc_row[0]))
 				if _sc_row[1]:
