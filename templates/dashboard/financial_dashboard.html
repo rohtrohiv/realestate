@@ -146,29 +146,169 @@ function buildPortfolioProp(){
   const totalUnits=props.reduce((s,p)=>s+(p.units||0),0);
   const months=props[0]?.months||[];
 
-  // Helper: sum stmt-like arrays across properties by matching line name + type
+  // Helper: sum stmt-like arrays across properties by matching line name + type + section
   function sumStmts(getStmt){
     const lineMap=new Map(); // key -> {n,t,l,a,m[]}
     const order=[];
+    // Determine canonical section for each line name using majority vote across properties
+    const lineSectionVotes=new Map(); // lineName -> {section -> count}
+    props.forEach(p=>{
+      const stmtArr=getStmt(p);
+      if(!stmtArr)return;
+      let curSection='';
+      stmtArr.forEach(line=>{
+        if(line.t==='hdr'){curSection=line.n;return;}
+        if(!lineSectionVotes.has(line.n))lineSectionVotes.set(line.n,{});
+        const votes=lineSectionVotes.get(line.n);
+        votes[curSection]=(votes[curSection]||0)+1;
+      });
+    });
+    // Resolve: each line belongs to whichever section most properties put it in
+    const canonicalSection=new Map();
+    lineSectionVotes.forEach((votes,name)=>{
+      let best='',bestCount=0;
+      for(const[sec,cnt] of Object.entries(votes)){if(cnt>bestCount){best=sec;bestCount=cnt;}}
+      canonicalSection.set(name,best);
+    });
+
+    // Use first property's statement as the ordering template, but place each line in its canonical section
+    const sectionOrder=[];const sectionLines=new Map();
     props.forEach(p=>{
       const stmtArr=getStmt(p);
       if(!stmtArr)return;
       stmtArr.forEach(line=>{
-        const key=line.n+'|'+line.t;
+        if(line.t==='hdr'){
+          if(!sectionLines.has(line.n)){sectionOrder.push(line.n);sectionLines.set(line.n,[]);}
+          return;
+        }
+        const sec=canonicalSection.get(line.n)||'';
+        const key=sec+'||'+line.n+'|'+line.t;
         if(!lineMap.has(key)){
-          lineMap.set(key,{n:line.n,t:line.t,l:line.l||0,a:0,m:line.m?new Array(line.m.length).fill(0):null});
-          order.push(key);
+          lineMap.set(key,{n:line.n,t:line.t,l:line.l||0,a:0,m:line.m?new Array(line.m.length).fill(0):null,_sec:sec});
+          if(sectionLines.has(sec)){
+            const arr=sectionLines.get(sec);
+            if(!arr.includes(key))arr.push(key);
+          }
         }
         const agg=lineMap.get(key);
         if(line.a!=null)agg.a+=line.a;
         if(line.m&&agg.m){line.m.forEach((v,i)=>{if(v!=null)agg.m[i]+=v;});}
       });
     });
-    return order.map(k=>{const l=lineMap.get(k);return{...l,a:Math.round(l.a),m:l.m?l.m.map(v=>Math.round(v)):null};});
+
+    // Build final output: sections in order, lines within each section
+    const result=[];
+    sectionOrder.forEach(sec=>{
+      result.push({n:sec,t:'hdr',l:0,a:null,m:null});
+      (sectionLines.get(sec)||[]).forEach(key=>{
+        const l=lineMap.get(key);
+        result.push({...l,a:Math.round(l.a),m:l.m?l.m.map(v=>Math.round(v)):null});
+      });
+    });
+    // Add any grand lines not in a section (Net Income, Adj NCF, etc.)
+    const deferred=[];
+    lineMap.forEach((l,key)=>{
+      if(!result.some(r=>r.n===l.n&&r.t===l.t)){
+        deferred.push({...l,a:Math.round(l.a),m:l.m?l.m.map(v=>Math.round(v)):null});
+      }
+    });
+    // Ensure correct P&L ordering: Net Income before Adj NCF, both after Debt Service
+    const orderedGrands=['Net Operating Income','Total Operating Cash Flow','Net Income','Adjusted Net Cash Flow'];
+    deferred.sort((a,b)=>{
+      const ai=orderedGrands.indexOf(a.n),bi=orderedGrands.indexOf(b.n);
+      return(ai===-1?99:ai)-(bi===-1?99:bi);
+    });
+    result.push(...deferred);
+    return result;
   }
 
   // Consolidated income statement
-  const stmt=sumStmts(p=>p.stmt);
+  const stmt=(()=>{
+    let raw=sumStmts(p=>p.stmt);
+
+    // Fix orphan items: detail items appearing after a 'total' or 'grand' line
+    // within their section should be tucked before the relevant subtotal.
+    // Build a map of which subtotal each item belongs under at the property level.
+    const itemToSubtotal=new Map();
+    props.forEach(p=>{
+      const st=p.stmt;if(!st)return;
+      let curSub=null;
+      // Walk backwards: when we hit a 'sub' starting with 'Total', note it,
+      // then all preceding items belong under it
+      for(let i=st.length-1;i>=0;i--){
+        const l=st[i];
+        if(l.t==='sub'&&l.n.startsWith('Total ')){curSub=l.n;}
+        else if(l.t==='hdr'){curSub=null;}
+        else if(l.t==='item'&&curSub&&!itemToSubtotal.has(l.n)){
+          itemToSubtotal.set(l.n,curSub);
+        }
+      }
+    });
+
+    // Find misplaced items: items that appear after their subtotal in raw
+    const subtotalPositions={};
+    raw.forEach((l,i)=>{if(l.t==='sub'&&l.n.startsWith('Total '))subtotalPositions[l.n]=i;});
+
+    const toMove=[];
+    raw=raw.filter((l,i)=>{
+      if(l.t!=='item')return true;
+      const belongsUnder=itemToSubtotal.get(l.n);
+      if(!belongsUnder)return true;
+      const subPos=subtotalPositions[belongsUnder];
+      if(subPos!=null&&i>subPos){
+        toMove.push({line:l,subtotal:belongsUnder});
+        return false;
+      }
+      return true;
+    });
+
+    // Re-insert moved items just before their subtotal
+    toMove.forEach(({line,subtotal})=>{
+      const pos=raw.findIndex(l=>l.n===subtotal&&l.t==='sub');
+      if(pos>=0)raw.splice(pos,0,line);
+      else raw.push(line);
+    });
+    // Reorder to match property-level P&L:
+    // ... → Capital Expenditures → Net Income → DEBT SERVICE → Adjusted Net Cash Flow
+    let niLine=null,ancfLine=null;
+    const filtered=raw.filter(l=>{
+      if(l.n==='Net Income'&&l.t==='grand'){niLine=l;return false;}
+      if(l.n==='Adjusted Net Cash Flow'&&l.t==='grand'){ancfLine=l;return false;}
+      return true;
+    });
+    // Find DEBT SERVICE header index
+    const debtIdx=filtered.findIndex(l=>l.n==='DEBT SERVICE'&&l.t==='hdr');
+    if(debtIdx>=0){
+      // Insert Net Income before Debt Service
+      if(niLine)filtered.splice(debtIdx,0,niLine);
+      // Append Adj NCF at the very end (after Debt Service items)
+      if(ancfLine)filtered.push(ancfLine);
+    } else {
+      // No Debt Service section — just append both at end
+      if(niLine)filtered.push(niLine);
+      if(ancfLine)filtered.push(ancfLine);
+    }
+    // Add Total Debt Service row if Debt Service section exists and has no total
+    const dsIdx=filtered.findIndex(l=>l.n==='DEBT SERVICE'&&l.t==='hdr');
+    if(dsIdx>=0&&!filtered.some(l=>l.n==='Total Debt Service')){
+      // Sum all detail items between DEBT SERVICE header and the next hdr/grand or end
+      let totalA=0;let totalM=null;
+      for(let i=dsIdx+1;i<filtered.length;i++){
+        const l=filtered[i];
+        if(l.t==='hdr'||l.t==='grand')break;
+        if(l.a)totalA+=l.a;
+        if(l.m){
+          if(!totalM)totalM=new Array(l.m.length).fill(0);
+          l.m.forEach((v,j)=>{totalM[j]+=v||0;});
+        }
+      }
+      // Find insertion point (before Adj NCF or end)
+      const ancfIdx=filtered.findIndex(l=>l.n==='Adjusted Net Cash Flow'&&l.t==='grand');
+      const insertAt=ancfIdx>=0?ancfIdx:filtered.length;
+      filtered.splice(insertAt,0,{n:'Total Debt Service',t:'sub',l:1,a:Math.round(totalA),m:totalM?totalM.map(v=>Math.round(v)):null});
+    }
+    return filtered;
+  })();
 
   // Consolidated budget
   let budget=null;

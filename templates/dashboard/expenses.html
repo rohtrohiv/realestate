@@ -291,6 +291,7 @@ const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov',
 
 // API helpers
 const getCsrf=()=>window.CSRF_TOKEN||'';
+const CSRF=window.CSRF_TOKEN||'';
 const apiPost=(url,body={})=>fetch(url,{method:'POST',headers:{'X-CSRFToken':getCsrf(),'Content-Type':'application/json'},body:JSON.stringify(body)});
 const apiPut=(url,body={})=>fetch(url,{method:'PUT',headers:{'X-CSRFToken':getCsrf(),'Content-Type':'application/json'},body:JSON.stringify(body)});
 const apiDelete=(url)=>fetch(url,{method:'DELETE',headers:{'X-CSRFToken':getCsrf()}});
@@ -312,6 +313,7 @@ const adaptExp=e=>({
   reviewedAt:e.reviewed_at||'',
   submittedAt:e.submitted_at?e.submitted_at.slice(0,10):'',splitGroup:e.split_group_key||null,
   glCode:e.gl_code||'',
+  reportId:e.report_id||null,
   paidDate:e.paid_date||null,
   paidReference:e.paid_reference||'',
   mileageMiles:e.mileage_miles||null,
@@ -328,13 +330,15 @@ const adaptExp=e=>({
 const adaptRpt=r=>({
   pk:r.id,id:r.report_number,submittedBy:r.submitted_by,title:r.title,purpose:'',
   status:r.status,approverNote:r.approver_note||'',
-  submittedAt:r.submitted_at?r.submitted_at.slice(0,10):'',
+  submittedAt:r.submitted_at?r.submitted_at.slice(0,10):(r.created_at?r.created_at.slice(0,10):''),
+  date:r.created_at?r.created_at.slice(0,10):'',
   paidDate:r.paid_date||null,
   paidReference:r.paid_reference||'',
   comments:(r.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
   auditLog:(r.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
-  items:(r.expenses||[]).map(e=>({key:String(e.id),date:e.expense_date||'',category:e.category,
-    property:e.property_name||'',amount:parseFloat(e.amount)||0,description:e.description,
+  items:(r.expenses||[]).map(e=>({key:String(e.id),pk:e.id,id:e.expense_number,date:e.expense_date||'',category:e.category,
+    property:e.property_name||(e.property_number?`Prop ${e.property_number}`:''),propertyNumber:e.property_number||'',
+    amount:parseFloat(e.amount)||0,description:e.description,glCode:e.gl_code||'',vendor:e.vendor||'',
     receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,allocations:null})),
 });
 
@@ -696,6 +700,26 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
   const upd=(f,v)=>onUpdate(item.key,f,v);
   const setAlloc=fn=>{const next=typeof fn==='function'?fn(item.allocations):fn;onUpdate(item.key,'allocations',next)};
   const fileRef=useRef();
+  const[scanning,setScanning]=useState(false);
+  const scanLineReceipt=async(file)=>{
+    if(!file)return;
+    setScanning(true);
+    try{
+      const fd=new FormData();fd.append('file',file);
+      const r=await fetch('/api/expense-receipt-scan/',{method:'POST',headers:{'X-CSRFToken':CSRF},body:fd});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Scan failed','error');setScanning(false);return;}
+      const ex=d.extracted||{};
+      if(ex.amount)upd('amount',ex.amount);
+      if(ex.date)upd('date',ex.date);
+      if(ex.vendor)upd('vendor',ex.vendor);
+      const parts=[];
+      if(ex.vendor)parts.push(ex.vendor);
+      if(ex.amount)parts.push('$'+parseFloat(ex.amount).toFixed(2));
+      showToast('Receipt scanned'+(parts.length?': '+parts.join(', '):''),'success');
+    }catch(err){showToast('Scan failed','error');}
+    setScanning(false);
+  };
   return(
     <div className="line-item">
       <div className="line-item-num"><span>Line item {idx+1}</span>{canRemove&&<button className="btn btn-xs" style={{background:'transparent',color:'#A32020',border:'1px solid #F4B8B8',display:'flex',alignItems:'center',gap:4}} onClick={()=>onRemove(item.key)}><IcoTrash/> Remove</button>}</div>
@@ -703,10 +727,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
         <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
         <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(item._err?.category?' err':'')} value={item.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
         <div className="form-group"><label className="form-label">Amount ($) *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
-        <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{item.receiptName||'Attach'}</span></div></div>
+        <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanLineReceipt(f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{scanning?'Scanning...':item.receiptName||'Attach / Scan'}</span></div></div>
       </div>
-      <div className="form-group" style={{marginTop:10}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
-      <div className="form-group" style={{marginTop:8}}><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
+        <div className="form-group"><label className="form-label">Vendor</label><input className="form-input" type="text" placeholder="e.g. Southwest Airlines" value={item.vendor||''} onChange={e=>upd('vendor',e.target.value)}/></div>
+        <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+      </div>
+      <div className="form-group" style={{marginTop:8}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
       <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName}/>
       <div style={{marginTop:10}}>
         <div className={'split-toggle-row'+(item.splitMode?' active':'')} onClick={()=>upd('splitMode',!item.splitMode)} style={{padding:'7px 10px'}}>
@@ -725,8 +752,9 @@ const App=()=>{
   const ROLES={employee:{name:USER_INFO.name,role:'Property Associate',initials:USER_INFO.initials},manager:{name:USER_INFO.name,role:'Regional Manager',initials:USER_INFO.initials},admin:{name:USER_INFO.name,role:'Finance Admin',initials:USER_INFO.initials}};
   // Map server role (finance_admin→admin internally for nav checks)
   const serverRole=(USER_INFO.role==='finance_admin'?'admin':USER_INFO.role)||'employee';
-  const[role]=useState(serverRole);
-  const[view,setView]=useState('submit');
+  const[role,setRole]=useState(serverRole);
+  const isActualAdmin=serverRole==='admin';
+  const[view,setView]=useState(serverRole==='admin'?'submit':'my-expenses');
   const[expenses,setExpenses]=useState([]);
   const[reports,setReports]=useState([]);
   const[dataLoading,setDataLoading]=useState(true);
@@ -740,7 +768,8 @@ const App=()=>{
   const[detailIsReport,setDetailIsReport]=useState(false);
   const[appNotes,setAppNotes]=useState({});
   const[selected,setSelected]=useState(new Set());
-  const[sForm,setSForm]=useState({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:''});
+  const[draftReportId,setDraftReportId]=useState(null); // report PK from "Create Report" in My Expenses
+  const[sForm,setSForm]=useState({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:'',vendor:''});
   const[sSplitMode,setSSplitMode]=useState(false);
   const[sAllocRows,setSAllocRows]=useState([newAllocRow(),newAllocRow()]);
   const[sErrors,setSErrors]=useState({});
@@ -795,7 +824,7 @@ const App=()=>{
   const totalPending=pendingExps.length+pendingRpts.length;
 
 
-  const clearSingle=()=>{setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:''});setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(null);clearDraft('single');setSDraftInfo(null)};
+  const clearSingle=()=>{setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:'',vendor:''});setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(null);clearDraft('single');setSDraftInfo(null)};
   const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([newLineItem()]);setRErrors({});clearDraft('report');setRDraftInfo(null)};
 
   const addAuditEntry=(isReport,id,action,note='')=>{/* audit trail is server-side */};
@@ -818,71 +847,111 @@ const App=()=>{
       if(resubmitId){
         const exp=expenses.find(e=>e.id===resubmitId);
         if(!exp)return;
-        await apiPut(`/api/expenses/${exp.pk}/`,{category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum});
+        await apiPut(`/api/expenses/${exp.pk}/`,{category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum,gl_code:sForm.glCode||'',vendor:sForm.vendor||''});
         if(sForm.receiptFile)await uploadFile(exp.pk,sForm.receiptFile);
         const sr=await apiPost(`/api/expenses/${exp.pk}/submit/`);
         const sd=await sr.json();
         setExpenses(p=>p.map(e=>e.id===resubmitId?adaptExp(sd.expense):e));
         showToast(resubmitId+' resubmitted');
       }else if(sSplitMode){
-        const createJobs=sAllocRows.map(r=>{
+        // Create individual expenses for each property allocation
+        const expIds=[];
+        for(const r of sAllocRows){
           const {property_number:rNum,property_name:rName}=parseProperty(r.property);
-          return apiPost('/api/expenses/',{category:sForm.category,amount:parseFloat(r.amount),expense_date:sForm.date,description:sForm.description,property_name:rName,property_number:rNum,split_group_key:grp}).then(res=>res.json());
-        });
-        const created=await Promise.all(createJobs);
-        await Promise.all(created.map(d=>sForm.receiptFile?uploadFile(d.expense.id,sForm.receiptFile):Promise.resolve()));
-        const submitJobs=created.map(d=>apiPost(`/api/expenses/${d.expense.id}/submit/`).then(r=>r.json()));
-        const submitted=await Promise.all(submitJobs);
-        setExpenses(p=>[...submitted.map(d=>adaptExp(d.expense)),...p]);
-        showToast('Split submitted ('+created.length+' items)');
+          const res=await apiPost('/api/expenses/',{category:sForm.category,amount:parseFloat(r.amount),expense_date:sForm.date,description:sForm.description,property_name:rName,property_number:rNum,gl_code:sForm.glCode||'',vendor:sForm.vendor||''});
+          const d=await res.json();
+          if(sForm.receiptFile)await uploadFile(d.expense.id,sForm.receiptFile);
+          expIds.push(d.expense.id);
+        }
+        // Bundle into a report so it shows as one grouped item
+        const rptTitle=`Multiple - ${sForm.description||sForm.category||'Split Expense'}`;
+        console.log('Creating split report:',{title:rptTitle,expense_ids:expIds});
+        const rptRes=await apiPost('/api/expense-reports/',{title:rptTitle,expense_ids:expIds});
+        const rptText=await rptRes.text();
+        console.log('Report response:',rptRes.status,rptText.substring(0,300));
+        if(!rptRes.ok){showToast('Expenses saved but report creation failed','error');}
+        // Reload expenses and reports
+        const expR=await fetch('/api/expenses/');const expD=await expR.json();
+        setExpenses((expD.expenses||[]).map(adaptExp));
+        const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
+        setReports((rptD.reports||[]).map(adaptRpt));
+        showToast('Split expense saved as report ('+sAllocRows.length+' properties)');
       }else{
-        const cr=await apiPost('/api/expenses/',{category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum,gl_code:sForm.glCode||''});
-        const cd=await cr.json();
+        const payload={category:sForm.category,amount:parseFloat(sForm.amount),expense_date:sForm.date,description:sForm.description,property_name:pName,property_number:pNum,gl_code:sForm.glCode||'',vendor:sForm.vendor||''};
+        console.log('Saving draft:',JSON.stringify(payload));
+        const cr=await apiPost('/api/expenses/',payload);
+        console.log('Response status:',cr.status);
+        const text=await cr.text();
+        console.log('Response body:',text.substring(0,500));
+        if(!cr.ok){showToast('Error saving: '+(text.includes('"error"')?JSON.parse(text).error:cr.status),'error');return;}
+        const cd=JSON.parse(text);
         if(sForm.receiptFile)await uploadFile(cd.expense.id,sForm.receiptFile);
-        const sr=await apiPost(`/api/expenses/${cd.expense.id}/submit/`);
-        const sd=await sr.json();
-        setExpenses(p=>[adaptExp(sd.expense),...p]);
-        showToast(sd.expense.expense_number+' submitted');
+        setExpenses(p=>[adaptExp(cd.expense),...p]);
+        showToast(cd.expense.expense_number+' saved as draft');
       }
       clearSingle();setDupWarn(null);setTimeout(()=>setView('my-expenses'),600);
-    }catch(err){showToast('Error submitting expense');}
+    }catch(err){console.error('Save draft error:',err);showToast('Error saving expense: '+err.message);}
   };
 
   const doSubmitReport=async(forceSubmit=false)=>{
     const errs={};
     if(!rTitle.trim())errs.title=1;
+    console.log('Report items before validation:',JSON.stringify(rItems.map(i=>({glCode:i.glCode,category:i.category,amount:i.amount,desc:i.description,keys:Object.keys(i)}))));
     const validatedItems=rItems.map(item=>{
       const ie={};
       if(!item.date)ie.date=1;if(!item.category)ie.category=1;if(!item.amount||+item.amount<=0)ie.amount=1;if(!item.description.trim())ie.description=1;if(!(item.glCode||'').trim())ie.glCode=1;
       const tn=parseFloat(item.amount)||0;
       if(!item.splitMode&&!item.property)ie.property=1;
       if(item.splitMode){const alloc=item.allocations.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);if(Math.abs(alloc-tn)>0.01||item.allocations.some(r=>!r.property))ie.split=1;}
-      return Object.keys(ie).length?{...item,_err:ie}:item;
+      return Object.keys(ie).length?{...item,_err:ie}:{...item,_err:null};
     });
-    if(Object.keys(errs).length||validatedItems.some(i=>i._err)){setRErrors(errs);setRItems(validatedItems);return;}
+    if(Object.keys(errs).length||validatedItems.some(i=>i._err&&Object.keys(i._err).length>0)){
+      setRErrors(errs);setRItems(validatedItems);
+      const missing=[];
+      if(errs.title)missing.push('report title');
+      validatedItems.forEach((item,idx)=>{if(item._err)missing.push(...Object.keys(item._err).map(f=>`line ${idx+1}: ${f}`));});
+      showToast('Missing required fields: '+missing.join(', '),'error');
+      return;
+    }
     try{
-      // Create report then create + submit each expense
-      const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim()});
-      const rd=await rr.json();
-      const reportPk=rd.report.id;
-      const expJobs=rItems.map(item=>{
-        const {property_number:pNum,property_name:pName}=item.splitMode?{property_number:null,property_name:'(split)'}:parseProperty(item.property);
-        return apiPost('/api/expenses/',{
-          category:item.category,amount:parseFloat(item.amount),expense_date:item.date,
-          description:item.description,property_name:pName,property_number:pNum,report_id:reportPk,gl_code:item.glCode||'',
-        }).then(r=>r.json()).then(async d=>{
+      // Create expenses sequentially to avoid duplicate number race condition
+      const expIds=[];
+      for(const item of rItems){
+        if(item.splitMode&&item.allocations){
+          // Split item: create one expense per property allocation
+          for(const alloc of item.allocations){
+            const {property_number:aN,property_name:aP}=parseProperty(alloc.property);
+            const res=await apiPost('/api/expenses/',{
+              category:item.category,amount:parseFloat(alloc.amount),expense_date:item.date,
+              description:item.description,property_name:aP,property_number:aN,gl_code:item.glCode||'',vendor:item.vendor||'',
+            });
+            const d=await res.json();
+            if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
+            expIds.push(d.expense.id);
+          }
+        }else{
+          const {property_number:pNum,property_name:pName}=parseProperty(item.property);
+          const res=await apiPost('/api/expenses/',{
+            category:item.category,amount:parseFloat(item.amount),expense_date:item.date,
+            description:item.description,property_name:pName,property_number:pNum,gl_code:item.glCode||'',vendor:item.vendor||'',
+          });
+          const d=await res.json();
           if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
-          return apiPost(`/api/expenses/${d.expense.id}/submit/`).then(r=>r.json());
-        });
-      });
-      await Promise.all(expJobs);
-      const sr=await apiPost(`/api/expense-reports/${reportPk}/submit/`);
-      const sd=await sr.json();
-      setReports(p=>[adaptRpt(sd.report),...p]);
+          expIds.push(d.expense.id);
+        }
+      }
+      // Create report and attach expenses
+      const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim(),expense_ids:expIds});
+      const rd=await rr.json();
+      // Reload data
+      const expR=await fetch('/api/expenses/');const expD=await expR.json();
+      setExpenses((expD.expenses||[]).map(adaptExp));
+      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
+      setReports((rptD.reports||[]).map(adaptRpt));
       clearReport();
-      showToast(sd.report.report_number+' submitted - '+rItems.length+' line items');
+      showToast(rd.report.report_number+' saved as draft — '+rItems.length+' line items');
       setTimeout(()=>setView('my-expenses'),600);
-    }catch(err){showToast('Error submitting report');}
+    }catch(err){console.error('Report save error:',err);showToast('Error saving report: '+err.message);}
   };
 
   const withdrawExp=async id=>{const exp=expenses.find(e=>e.id===id);if(!exp)return;try{await apiPost(`/api/expenses/${exp.pk}/withdraw/`);setExpenses(p=>p.map(e=>e.id===id?{...e,status:'draft'}:e));showToast(id+' withdrawn');}catch{showToast('Withdraw failed');}};
@@ -941,9 +1010,16 @@ const App=()=>{
     }catch{showToast('Failed to add comment');}
   };
 
-  const openResubmit=(exp)=>{
-    setSForm({category:exp.category,amount:String(exp.amount),date:exp.date,description:exp.description,receiptName:exp.receiptName,property:exp.property||''});
-    setSSplitMode(false);setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(exp.id);
+  const openResubmit=(item)=>{
+    const isRpt=!!item.items;
+    if(isRpt){
+      // For reports, go to Submit Report view to review and resubmit
+      setDraftReportId(item.pk||item.id);
+      setView('submit-drafts');
+      return;
+    }
+    setSForm({category:item.category||'',amount:String(item.amount||''),date:item.date||'',description:item.description||'',receiptName:item.receiptName||null,receiptFile:null,property:item.property||'',glCode:item.glCode||'',vendor:item.vendor||''});
+    setSSplitMode(false);setSAllocRows([newAllocRow(),newAllocRow()]);setSErrors({});setResubmitId(item.id);
     setSubmitMode('single');setView('submit');
   };
 
@@ -956,23 +1032,38 @@ const App=()=>{
     w.document.close();w.focus();setTimeout(()=>w.print(),400);
   };
 
-  const myExps=role==='admin'?expenses:expenses.filter(e=>e.submittedBy===user.name);
+  const myExps=(role==='admin'?expenses:expenses.filter(e=>e.submittedBy===user.name)).filter(e=>!e.reportId);
   const myRpts=role==='admin'?reports:reports.filter(r=>r.submittedBy===user.name);
   const globalAudit=[
     ...expenses.flatMap(e=>e.auditLog.map(a=>({...a,entityId:e.id,entityType:'expense',submittedBy:e.submittedBy}))),
     ...reports.flatMap(r=>r.auditLog.map(a=>({...a,entityId:r.id,entityType:'report',submittedBy:r.submittedBy}))),
   ].sort((a,b)=>b.at.localeCompare(a.at));
 
-  const submitNavs=[{id:'submit',label:'Submit expense',icon:<IcoPlus/>},{id:'perdiem',label:'Per diem',icon:<IcoPerdiem/>},{id:'mileage',label:'Mileage',icon:<IcoMile/>}];
-  const manageNavs=[
-    {id:'my-expenses',label:role==='admin'?'All expenses':'My expenses',icon:<IcoList/>},
-    ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
-    ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>},{id:'audit',label:'Audit trail',icon:<IcoAudit/>}]:[]),
-  ];
+  const draftCount=myExps.filter(e=>e.status==='draft').length;
+  const draftReportCount=myRpts.filter(r=>r.status==='draft').length;
   const approvedCount=expenses.filter(e=>e.status==='approved').length+reports.filter(r=>r.status==='approved').length;
-  const adminNavs=role==='admin'?[
+
+  // Employee sidebar: Create → Manage → Submit
+  const createNavs=[
+    {id:'submit',label:'New Expense',icon:<IcoPlus/>},
+    {id:'perdiem',label:'Per Diem',icon:<IcoPerdiem/>},
+    {id:'mileage',label:'Mileage',icon:<IcoMile/>},
+  ];
+  const manageNavs=[
+    {id:'my-expenses',label:role==='admin'?'All Expenses':'My Expenses',icon:<IcoList/>,badge:draftCount||0},
+    ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
+  ];
+  const submitNavs=[
+    {id:'submit-drafts',label:'Submit Report',icon:<IcoReport/>,badge:draftReportCount||0},
+  ];
+  // Admin-only sections
+  const adminManageNavs=role==='admin'?[
+    {id:'dashboard',label:'Dashboard',icon:<IcoChart/>},
+    {id:'audit',label:'Audit Trail',icon:<IcoAudit/>},
     {id:'accounting-review',label:'Accounting Review',icon:<IcoDollar/>,badge:approvedCount},
-    {id:'roles',label:'Manage roles',icon:<IcoUsers/>},
+  ]:[];
+  const adminNavs=role==='admin'?[
+    {id:'roles',label:'Manage Roles',icon:<IcoUsers/>},
     {id:'admin-gl',label:'GL Accounts',icon:<IcoList/>},
     {id:'admin-categories',label:'Categories',icon:<IcoCheck/>},
     {id:'admin-mapping',label:'Export Mapping',icon:<IcoChart/>},
@@ -984,13 +1075,25 @@ const App=()=>{
       <aside className="expense-sidebar">
         <div className="sb-logo"><div className="sb-logo-main">Spend Smart</div><div className="sb-logo-sub">Expense Portal</div></div>
         <nav className="sb-nav">
-          <div className="sb-section-label">Submit</div>
-          {submitNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}</div>)}
+          <div className="sb-section-label">Create</div>
+          {createNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}</div>)}
           <div className="sb-section-label">Manage</div>
-          {manageNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.id==='approvals'&&totalPending>0&&<span className="nav-badge">{totalPending}</span>}</div>)}
+          {manageNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{(i.id==='approvals'&&totalPending>0)?<span className="nav-badge">{totalPending}</span>:(i.badge>0?<span className="nav-badge">{i.badge}</span>:null)}</div>)}
+          {adminManageNavs.length>0&&adminManageNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}
+          <div className="sb-section-label">Submit</div>
+          {submitNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}
           {adminNavs.length>0&&<><div className="sb-section-label">Admin</div>{adminNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}</>}
         </nav>
         <div className="sb-bottom">
+          {isActualAdmin&&<div style={{padding:'0 10px 10px'}}>
+            <div className="sb-role-label">View as</div>
+            <select className="role-select" value={role} onChange={e=>{setRole(e.target.value);setView(e.target.value==='admin'?'submit':'my-expenses');}}>
+              <option value="admin">Finance Admin</option>
+              <option value="manager">Manager</option>
+              <option value="employee">Employee</option>
+            </select>
+            {role!=='admin'&&<div style={{fontSize:10,color:'#C9A96E',marginTop:4,padding:'0 4px'}}>Emulating {role} view</div>}
+          </div>}
           <div className="sb-user-card">
             <div className="sb-user-avatar">{user.initials}</div>
             <div><div className="sb-user-name">{user.name}</div><div className="sb-user-role">{user.role}</div></div>
@@ -1008,13 +1111,14 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} expTemplates={expTemplates} onSaveExpTemplate={saveExpTemplate} onDeleteExpTemplate={deleteExpTemplate} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}}/>}
-        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
-        {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView mode={submitMode} setMode={m=>{setSubmitMode(m);setSErrors({});setRErrors({})}} sForm={sForm} setSForm={setSForm} sErrors={sErrors} sSplitMode={sSplitMode} setSSplitMode={()=>{setSSplitMode(p=>!p);setSErrors({})}} sAllocRows={sAllocRows} setSAllocRows={setSAllocRows} sDraftInfo={sDraftInfo} onLoadSingleDraft={loadSingleDraft} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} expTemplates={expTemplates} onSaveExpTemplate={saveExpTemplate} onDeleteExpTemplate={deleteExpTemplate} resubmitId={resubmitId} onSubmitSingle={doSubmitSingle} onClearSingle={clearSingle} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports}/>}
+        {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
         {!dataLoading&&view==='perdiem'&&<PerDiemView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)}/>}
         {!dataLoading&&view==='mileage'&&<MileageView user={user} expenses={expenses} setExpenses={setExpenses} showToast={showToast} nextExpNum={()=>nextExpNum(expenses)} onExportMileage={exportMileage}/>}
+        {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast}/>}
         {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
         {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
         {!dataLoading&&view==='admin-gl'&&<GLAccountsView showToast={showToast}/>}
@@ -1059,7 +1163,7 @@ const App=()=>{
 };
 
 // -- Submit View --
-const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,sAllocRows,setSAllocRows,sDraftInfo,onLoadSingleDraft,rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,expTemplates,onSaveExpTemplate,onDeleteExpTemplate,resubmitId,onSubmitSingle,onClearSingle,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected})=>{
+const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,sAllocRows,setSAllocRows,sDraftInfo,onLoadSingleDraft,rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,expTemplates,onSaveExpTemplate,onDeleteExpTemplate,resubmitId,onSubmitSingle,onClearSingle,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses})=>{
   const fileRef=useRef();
   const upd=(k,v)=>setSForm(p=>({...p,[k]:v}));
   const[scanning,setScanning]=useState(false);
@@ -1076,7 +1180,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
         const updates={...prev,receiptName:file.name,receiptFile:file};
         if(ex.amount)updates.amount=ex.amount;
         if(ex.date)updates.date=ex.date;
-        if(ex.vendor)updates.description=prev.description?prev.description:`${ex.vendor} receipt`;
+        if(ex.vendor){updates.vendor=prev.vendor||ex.vendor;}
         return updates;
       });
       const parts=[];
@@ -1098,7 +1202,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
         <button className="btn btn-xs btn-reject" onClick={onGoToRejected}>View rejected</button>
       </div>}
       <div className="page-header">
-        <div><div className="page-title">{resubmitId?'Edit & Resubmit '+resubmitId:'Submit Expense'}</div><div className="page-subtitle">{resubmitId?'Correct the issue and resubmit':'Single expense or multi-line expense report'}</div></div>
+        <div><div className="page-title">{resubmitId?'Edit & Resubmit '+resubmitId:'New Expense'}</div><div className="page-subtitle">{resubmitId?'Correct the issue and resubmit':'Create an expense — it will save as a draft in My Expenses'}</div></div>
       </div>
       {!resubmitId&&(
         <div className="mode-tabs">
@@ -1108,7 +1212,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
       )}
       {mode==='single'&&(
         <>
-          {sDraftInfo&&<div className="draft-banner"><span>Draft saved {fmtTime(sDraftInfo)}</span><div className="draft-banner-btns"><button className="btn btn-warn btn-sm" onClick={onLoadSingleDraft}>Restore draft</button><button className="btn btn-secondary btn-sm" onClick={()=>{clearDraft('single');setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,property:''});}}>Discard</button></div></div>}
+          {sDraftInfo&&<div className="draft-banner"><span>Draft saved {fmtTime(sDraftInfo)}</span><div className="draft-banner-btns"><button className="btn btn-warn btn-sm" onClick={onLoadSingleDraft}>Restore draft</button><button className="btn btn-secondary btn-sm" onClick={()=>{clearDraft('single');setSForm({category:'',amount:'',date:todayStr(),description:'',receiptName:null,receiptFile:null,property:'',glCode:'',vendor:''});setSDraftInfo(null);}}>Discard</button></div></div>}
           <div className="card" style={{maxWidth:700}}>
             {expTemplates&&expTemplates.length>0&&(
               <div style={{marginBottom:14}}>
@@ -1131,10 +1235,10 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
               <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(sErrors.category?' err':'')} value={sForm.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
               <div className="form-group"><label className="form-label">Total amount ($) *</label><input className={'form-input'+(sErrors.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={sForm.amount} onChange={e=>upd('amount',e.target.value)}/></div>
               <div className="form-group"><label className="form-label">Expense date *</label><input className={'form-input'+(sErrors.date?' err':'')} type="date" value={sForm.date} onChange={e=>upd('date',e.target.value)}/></div>
-              <div className="form-group"><label className="form-label">Receipt</label><div style={{display:'flex',gap:8,alignItems:'center'}}>
-                <div className="upload-inline" style={{flex:1}}><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{sForm.receiptName||'Attach receipt'}</span></div>
-                <label className="btn btn-secondary" style={{cursor:'pointer',position:'relative',whiteSpace:'nowrap',fontSize:12,padding:'8px 12px'}}>{scanning?'Scanning...':'Scan Receipt'}<input type="file" accept=".jpg,.jpeg,.png" onChange={e=>{const f=e.target.files[0];if(f)scanReceipt(f);e.target.value='';}} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}} disabled={scanning}/></label>
-              </div></div>
+              <div className="form-group"><label className="form-label">Receipt</label>
+                <div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanReceipt(f);}}}/><IcoClip/><span style={{fontSize:13,color:sForm.receiptName?'#1E6B3E':'#7A7A8E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{scanning?'Scanning...':sForm.receiptName||'Attach / Scan receipt'}</span></div>
+              </div>
+              <div className="form-group"><label className="form-label">Vendor</label><input className="form-input" type="text" placeholder="e.g. Southwest Airlines" value={sForm.vendor||''} onChange={e=>upd('vendor',e.target.value)}/></div>
               <div className="form-group full"><label className="form-label">Description *</label><textarea className={'form-textarea'+(sErrors.description?' err':'')} placeholder="Describe the expense..." value={sForm.description} onChange={e=>upd('description',e.target.value)}/></div>
               <div className="form-group full"><label className="form-label">GL Code *</label><input className={'form-input'+(sErrors.glCode?' err':'')} type="text" placeholder="e.g. 6200-Marketing" value={sForm.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
               {warns.length>0&&<div className="form-group full">{warns.map((w,i)=><div key={i} className="policy-warn"><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}</div>}
@@ -1156,7 +1260,7 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
                 const pp=parseProperty(sForm.property||'');
                 onSaveExpTemplate({name:nm,category:sForm.category,description:sForm.description,property_name:pp.property_name||'',property_number:pp.property_number||null,gl_code:sForm.glCode||''});
               }}><IcoSave/> Save as template</button>}
-              <button className="btn btn-primary" onClick={()=>onSubmitSingle()}>{resubmitId?'Resubmit':'Submit expense'}</button>
+              <button className="btn btn-primary" onClick={()=>onSubmitSingle()}>{resubmitId?'Resubmit':<><IcoSave/> Save Draft</>}</button>
             </div>
           </div>
         </>
@@ -1182,18 +1286,237 @@ const SubmitView=({mode,setMode,sForm,setSForm,sErrors,sSplitMode,setSSplitMode,
           </div>
           <div style={{display:'flex',gap:10,justifyContent:'flex-end'}}>
             <button className="btn btn-secondary" onClick={onClearReport}>Clear report</button>
-            <button className="btn btn-primary" onClick={()=>onSubmitReport()}>Submit report</button>
+            <button className="btn btn-primary" onClick={()=>onSubmitReport()}><IcoSave/> Save Report Draft</button>
           </div>
         </>
       )}
+      {mode==='drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast}/>}
+    </>
+  );
+};
+
+// -- Draft Report Review View --
+const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast})=>{
+  const[editItem,setEditItem]=useState(null);
+  const[editForm,setEditForm]=useState({});
+  const[submitting,setSubmitting]=useState(false);
+  const[selectedReports,setSelectedReports]=useState(new Set());
+
+  // Find the draft report
+  const draftReports=reports.filter(r=>r.status==='draft'||r.status==='rejected');
+  const activeReport=draftReportId?draftReports.find(r=>r.pk===draftReportId||r.id===draftReportId):null;
+
+  const toggleReport=(pk)=>setSelectedReports(s=>{const n=new Set(s);n.has(pk)?n.delete(pk):n.add(pk);return n;});
+  const selectAll=()=>setSelectedReports(new Set(draftReports.map(r=>r.pk||r.id)));
+  const clearAll=()=>setSelectedReports(new Set());
+
+  // Submit multiple reports
+  const submitSelected=async()=>{
+    if(selectedReports.size===0){showToast('Select reports to submit','error');return;}
+    setSubmitting(true);
+    let success=0,fail=0;
+    for(const pk of selectedReports){
+      try{
+        const r=await fetch(`/api/expense-reports/${pk}/submit/`,{method:'POST',headers:{'X-CSRFToken':CSRF}});
+        const d=await r.json();
+        if(r.ok){setReports(p=>p.map(r=>(r.pk===pk||r.id===pk)?adaptRpt(d.report):r));success++;}
+        else{fail++;showToast(d.error||`Failed to submit report`,'error');}
+      }catch(err){fail++;}
+    }
+    if(success>0)showToast(`${success} report${success>1?'s':''} submitted for approval`,'success');
+    setSelectedReports(new Set());
+    setSubmitting(false);
+  };
+
+  // Edit item helpers
+  const openEdit=(item)=>{
+    setEditForm({category:item.category||'',amount:item.amount||'',date:item.date||'',description:item.description||'',property:item.property||'',glCode:item.glCode||'',vendor:item.vendor||''});
+    setEditItem(item);
+  };
+  const upd=(k,v)=>setEditForm(p=>({...p,[k]:v}));
+  const saveEdit=async()=>{
+    if(!editItem)return;
+    setSubmitting(true);
+    try{
+      const payload={category:editForm.category,amount:parseFloat(editForm.amount)||0,expense_date:editForm.date,description:editForm.description,gl_code:editForm.glCode,vendor:editForm.vendor};
+      const pm=editForm.property.match(/^(\d+)\s*-\s*(.+)$/);
+      if(pm){payload.property_number=parseInt(pm[1]);payload.property_name=pm[2].trim();}
+      else if(editForm.property){payload.property_name=editForm.property;}
+      const r=await fetch(`/api/expenses/${editItem.pk}/`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Save failed','error');setSubmitting(false);return;}
+      setExpenses(p=>p.map(e=>e.pk===editItem.pk?adaptExp(d.expense):e));
+      // Reload reports to get updated items
+      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
+      setReports((rptD.reports||[]).map(adaptRpt));
+      showToast('Expense updated','success');setEditItem(null);
+    }catch(err){showToast('Save failed','error');}
+    setSubmitting(false);
+  };
+
+  // Submit report
+  const submitReport=async(rptPk)=>{
+    setSubmitting(true);
+    try{
+      const r=await fetch(`/api/expense-reports/${rptPk}/submit/`,{method:'POST',headers:{'X-CSRFToken':CSRF}});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Submit failed','error');setSubmitting(false);return;}
+      setReports(p=>p.map(r=>r.pk===rptPk||r.id===rptPk?adaptRpt(d.report):r));
+      showToast(d.auto_approved?'Report auto-approved':'Report submitted for approval','success');
+      setDraftReportId(null);
+    }catch(err){showToast('Submit failed','error');}
+    setSubmitting(false);
+  };
+
+  if(draftReports.length===0){
+    return <div className="card" style={{textAlign:'center',padding:40}}><div style={{fontSize:13,color:'#7A7A8E'}}>No draft reports. Go to <strong>My Expenses</strong>, select draft expenses, and click <strong>Create Report</strong> to get started.</div></div>;
+  }
+
+  return(
+    <>
+      {/* Report selector if no specific report is active */}
+      {!activeReport&&<>
+        <div className="page-header">
+          <div><div className="page-title">Submit Report</div><div className="page-subtitle">Select reports to review and submit for approval</div></div>
+        </div>
+
+        {selectedReports.size>0&&<div style={{display:'flex',alignItems:'center',gap:12,padding:'10px 16px',background:'#EBF2FF',border:'1px solid #C2D5EA',borderRadius:8,marginBottom:12}}>
+          <span style={{fontSize:13,fontWeight:600,color:'#1C2C4A'}}>{selectedReports.size} report{selectedReports.size>1?'s':''} selected</span>
+          <div style={{flex:1}}/>
+          <button className="btn btn-primary" onClick={submitSelected} disabled={submitting}>{submitting?'Submitting...':'Submit Selected'}</button>
+          <button className="btn btn-secondary btn-sm" onClick={clearAll}>Clear</button>
+        </div>}
+
+        <div className="card" style={{padding:0}}>
+          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'12px 16px',borderBottom:'1px solid #E5E3DA'}}>
+            <div style={{display:'flex',alignItems:'center',gap:8}}>
+              <input type="checkbox" checked={selectedReports.size===draftReports.length&&draftReports.length>0} onChange={()=>selectedReports.size===draftReports.length?clearAll():selectAll()}/>
+              <span style={{fontSize:12,color:'#7A7A8E'}}>Select all ({draftReports.length})</span>
+            </div>
+          </div>
+          {draftReports.map(rpt=>{
+            const total=rpt.items?rpt.items.reduce((s,i)=>s+i.amount,0):0;
+            const pk=rpt.pk||rpt.id;
+            const isChecked=selectedReports.has(pk);
+            return <div key={rpt.id} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 16px',borderBottom:'1px solid #F0EEE6',cursor:'pointer',background:isChecked?'#F0F5FF':'transparent',transition:'all 0.12s'}} onMouseEnter={e=>{if(!isChecked)e.currentTarget.style.background='#FAFAF8'}} onMouseLeave={e=>{if(!isChecked)e.currentTarget.style.background='transparent'}}>
+              <input type="checkbox" checked={isChecked} onChange={()=>toggleReport(pk)} onClick={e=>e.stopPropagation()}/>
+              <div style={{flex:1,cursor:'pointer'}} onClick={()=>setDraftReportId(pk)}>
+                <div style={{fontWeight:600,fontSize:13}}>{rpt.title||'Untitled Report'}</div>
+                <div style={{fontSize:12,color:'#7A7A8E'}}>{rpt.id} · {rpt.items?.length||0} items · Created {fmtDate(rpt.submittedAt||rpt.date)}</div>
+              </div>
+              <div style={{fontWeight:600,fontSize:15}}>{fmt(total)}</div>
+              <button className="btn btn-xs btn-secondary" onClick={()=>setDraftReportId(pk)}>Review</button>
+            </div>;
+          })}
+        </div>
+      </>}
+
+      {/* Active report review */}
+      {activeReport&&(()=>{
+        const items=activeReport.items||[];
+        const total=items.reduce((s,i)=>s+i.amount,0);
+        const canSubmitAll=items.length>0&&items.every(i=>i.category&&i.amount>0&&(i.property||i.propertyNumber));
+        const missingItems=items.filter(i=>!i.category||!i.amount||(!i.property&&!i.propertyNumber));
+
+        return <div style={{display:'flex',flexDirection:'column',gap:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <div>
+              <div style={{fontSize:16,fontWeight:700,color:'#1C2C4A'}}>{activeReport.title}</div>
+              <div style={{fontSize:12,color:'#7A7A8E'}}>{activeReport.id} · {items.length} expense{items.length!==1?'s':''} · {fmt(total)}</div>
+            </div>
+            <div style={{display:'flex',gap:8}}>
+              <button className="btn btn-secondary btn-sm" onClick={()=>setDraftReportId(null)}>Back</button>
+              <button className="btn btn-primary" onClick={()=>submitReport(activeReport.pk||activeReport.id)} disabled={submitting||!canSubmitAll}>
+                {submitting?'Submitting...':'Submit Report'}
+              </button>
+            </div>
+          </div>
+
+          {missingItems.length>0&&<div style={{display:'flex',gap:10,padding:'10px 14px',background:'#FEF3CD',borderLeft:'3px solid #F0AD4E',borderRadius:'0 8px 8px 0',fontSize:12}}>
+            <span style={{flexShrink:0}}>&#9888;&#65039;</span>
+            <span><strong>{missingItems.length} item{missingItems.length>1?'s':''}</strong> missing required fields. Edit them before submitting.</span>
+          </div>}
+
+          <div className="card" style={{padding:0}}>
+            <table className="exp-table">
+              <thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th>GL Code</th><th style={{textAlign:'right'}}>Amount</th><th></th></tr></thead>
+              <tbody>
+                {items.map((item,idx)=>{
+                  const missing=[];
+                  if(!item.category)missing.push('category');
+                  if(!item.amount)missing.push('amount');
+                  if(!item.property&&!item.propertyNumber)missing.push('property');
+                  return <tr key={item.pk||idx} style={{background:missing.length>0?'#FFF8E7':'transparent'}}>
+                    <td style={{color:'#9A9AAE',fontSize:11}}>{idx+1}</td>
+                    <td className="muted">{fmtDate(item.date)}</td>
+                    <td>{item.category||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>—</span>}</td>
+                    <td className="muted">{item.property||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>—</span>}</td>
+                    <td className="desc-cell">{item.description||'—'}</td>
+                    <td className="muted" style={{fontSize:11,fontFamily:'monospace'}}>{item.glCode||'—'}</td>
+                    <td className="amount-cell">{fmt(item.amount)}</td>
+                    <td><button className="btn btn-xs btn-secondary" onClick={()=>openEdit(item)}><IcoEdit/> Edit</button></td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+            <div style={{display:'flex',justifyContent:'space-between',padding:'12px 16px',borderTop:'2px solid #E5E3DA',background:'#FAFAF8'}}>
+              <span style={{fontSize:12,color:'#7A7A8E'}}>{items.length} item{items.length!==1?'s':''}</span>
+              <span style={{fontSize:15,fontWeight:600}}>Total: {fmt(total)}</span>
+            </div>
+          </div>
+        </div>;
+      })()}
+
+      {/* Edit modal */}
+      {editItem&&<div className="paid-modal-overlay" onClick={()=>setEditItem(null)}>
+        <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
+          <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
+          <div className="form-grid" style={{gap:12}}>
+            <div className="form-group"><label className="form-label">Category *</label>
+              <select className="form-select" value={editForm.category} onChange={e=>upd('category',e.target.value)}>
+                <option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label className="form-label">Amount ($) *</label>
+              <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
+            </div>
+            <div className="form-group"><label className="form-label">Date *</label>
+              <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
+            </div>
+            <div className="form-group"><label className="form-label">Property *</label>
+              <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
+            </div>
+            <div className="form-group"><label className="form-label">GL Code</label>
+              <input className="form-input" value={editForm.glCode} onChange={e=>upd('glCode',e.target.value)} placeholder="e.g. 6200-Marketing"/>
+            </div>
+            <div className="form-group"><label className="form-label">Vendor</label>
+              <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
+            </div>
+            <div className="form-group full"><label className="form-label">Description</label>
+              <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
+            </div>
+          </div>
+          <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
+            <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+          </div>
+        </div>
+      </div>}
     </>
   );
 };
 
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
+  const[selected,setSelected]=useState(new Set());
+  const[editItem,setEditItem]=useState(null);
+  const[editForm,setEditForm]=useState({});
+  const[reportModal,setReportModal]=useState(false);
+  const[reportTitle,setReportTitle]=useState('');
+  const[submitting,setSubmitting]=useState(false);
+
   const allItems=[...exps,...rpts];
   const byStatus=s=>s==='all'?allItems:allItems.filter(i=>i.status===s);
   const counts={all:allItems.length,pending:allItems.filter(i=>i.status==='pending').length,approved:allItems.filter(i=>i.status==='approved').length,rejected:allItems.filter(i=>i.status==='rejected').length,draft:allItems.filter(i=>i.status==='draft').length,paid:allItems.filter(i=>i.status==='paid').length};
@@ -1207,10 +1530,148 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
     if(dateTo&&d>dateTo)return false;
     return true;
   });
+
+  // Draft selection helpers
+  const draftExps=exps.filter(e=>e.status==='draft');
+  const toggleSelect=(pk)=>setSelected(s=>{const n=new Set(s);n.has(pk)?n.delete(pk):n.add(pk);return n;});
+  const selectAllDrafts=()=>setSelected(new Set(filtered.filter(i=>!i.items&&i.status==='draft').map(i=>i.pk)));
+  const clearSelection=()=>setSelected(new Set());
+  const selectedDrafts=exps.filter(e=>selected.has(e.pk));
+  const selectedTotal=selectedDrafts.reduce((s,e)=>s+e.amount,0);
+
+  // Check if expense has required fields for submission
+  const canSubmit=(e)=>e.category&&e.amount>0&&(e.property||e.propertyNumber)&&e.glCode;
+  const missingFields=(e)=>{
+    const m=[];
+    if(!e.category)m.push('category');
+    if(!e.amount||e.amount<=0)m.push('amount');
+    if(!e.property&&!e.propertyNumber)m.push('property');
+    if(!e.glCode)m.push('GL code');
+    return m;
+  };
+
+  // Quick submit single expense
+  const quickSubmit=async(pk)=>{
+    const exp=exps.find(e=>e.pk===pk);
+    if(!exp||!canSubmit(exp)){showToast('Complete required fields before submitting','error');return;}
+    setSubmitting(true);
+    try{
+      const r=await fetch(`/api/expenses/${pk}/submit/`,{method:'POST',headers:{'X-CSRFToken':CSRF}});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Submit failed','error');setSubmitting(false);return;}
+      setExpenses(p=>p.map(e=>e.pk===pk?adaptExp(d.expense):e));
+      setSelected(s=>{const n=new Set(s);n.delete(pk);return n;});
+      showToast(d.auto_approved?`${exp.id} auto-approved`:`${exp.id} submitted for approval`,'success');
+    }catch(err){showToast('Submit failed','error');}
+    setSubmitting(false);
+  };
+
+  // Create report from selected drafts
+  const createReport=async()=>{
+    if(!reportTitle.trim()){showToast('Report title is required','error');return;}
+    const incompletePks=selectedDrafts.filter(e=>!canSubmit(e));
+    if(incompletePks.length>0){showToast(`${incompletePks.length} expense(s) missing required fields — edit them first`,'error');return;}
+    setSubmitting(true);
+    try{
+      const body={title:reportTitle,expense_ids:[...selected]};
+      console.log('Creating report with:',JSON.stringify(body));
+      const r=await fetch('/api/expense-reports/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(body)});
+      const text=await r.text();
+      console.log('Report API response:',r.status,text);
+      if(!r.ok){let msg='Failed to create report';try{msg=JSON.parse(text).error||msg;}catch(e){}showToast(msg,'error');setSubmitting(false);return;}
+      const rptData=JSON.parse(text);
+      showToast('Report created — review and submit','success');
+      setReportModal(false);setReportTitle('');setSelected(new Set());
+      // Reload expenses and reports
+      const expR=await fetch('/api/expenses/');const expD=await expR.json();
+      setExpenses((expD.expenses||[]).map(adaptExp));
+      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
+      setReports((rptD.reports||[]).map(adaptRpt));
+      // Navigate to Submit > From Drafts
+      if(onReportCreated&&rptData.report)onReportCreated(rptData.report.id);
+    }catch(err){console.error('Create report error:',err);showToast('Failed to create report: '+err.message,'error');}
+    setSubmitting(false);
+  };
+
+  // Edit draft expense
+  const openEdit=(item)=>{
+    setEditForm({
+      category:item.category||'',amount:item.amount||'',date:item.date||'',
+      description:item.description||'',property:item.property||'',
+      glCode:item.glCode||'',vendor:item.vendor||'',
+    });
+    setEditItem(item);
+  };
+  const saveEdit=async()=>{
+    if(!editItem)return;
+    setSubmitting(true);
+    try{
+      const payload={
+        category:editForm.category,amount:parseFloat(editForm.amount)||0,
+        expense_date:editForm.date,description:editForm.description,
+        gl_code:editForm.glCode,vendor:editForm.vendor,
+      };
+      // Parse property
+      const pm=editForm.property.match(/^(\d+)\s*-\s*(.+)$/);
+      if(pm){payload.property_number=parseInt(pm[1]);payload.property_name=pm[2].trim();}
+      else if(editForm.property){payload.property_name=editForm.property;}
+
+      const r=await fetch(`/api/expenses/${editItem.pk}/`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Save failed','error');setSubmitting(false);return;}
+      setExpenses(p=>p.map(e=>e.pk===editItem.pk?adaptExp(d.expense):e));
+      showToast('Expense updated','success');
+      setEditItem(null);
+    }catch(err){showToast('Save failed','error');}
+    setSubmitting(false);
+  };
+
+  // Delete a single draft
+  const deleteDraft=async(pk,id)=>{
+    if(!confirm(`Delete ${id}? This cannot be undone.`))return;
+    try{
+      const r=await fetch(`/api/expenses/${pk}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      if(!r.ok){const d=await r.json();showToast(d.error||'Delete failed','error');return;}
+      setExpenses(p=>p.filter(e=>e.pk!==pk));
+      setSelected(s=>{const n=new Set(s);n.delete(pk);return n;});
+      showToast(`${id} deleted`,'success');
+    }catch(err){showToast('Delete failed','error');}
+  };
+
+  // Bulk delete selected drafts
+  const bulkDelete=async()=>{
+    if(!confirm(`Delete ${selected.size} draft expense${selected.size>1?'s':''}? This cannot be undone.`))return;
+    let deleted=0;
+    for(const pk of selected){
+      try{
+        const r=await fetch(`/api/expenses/${pk}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+        if(r.ok)deleted++;
+      }catch(err){}
+    }
+    setExpenses(p=>p.filter(e=>!selected.has(e.pk)));
+    setSelected(new Set());
+    showToast(`${deleted} draft${deleted>1?'s':''} deleted`,'success');
+  };
+
   const colSpan=isAdmin?9:8;
+  const hasSelection=selected.size>0;
+  const upd=(k,v)=>setEditForm(p=>({...p,[k]:v}));
+
   return(
     <>
       <div className="page-header"><div><div className="page-title">{isAdmin?'All Expenses':'My Expenses'}</div><div className="page-subtitle">Single expenses and expense reports</div></div>{isAdmin&&<button className="btn btn-gold" onClick={onExport}><IcoDL/> Export CSV</button>}</div>
+
+      {/* Selection action bar */}
+      {hasSelection&&<div style={{display:'flex',alignItems:'center',gap:12,padding:'10px 16px',background:'#EBF2FF',border:'1px solid #C2D5EA',borderRadius:8,marginBottom:12}}>
+        <span style={{fontSize:13,fontWeight:600,color:'#1C2C4A'}}>{selected.size} expense{selected.size>1?'s':''} selected</span>
+        <span style={{fontSize:12,color:'#7A7A8E'}}>({fmt(selectedTotal)})</span>
+        <div style={{flex:1}}/>
+        {selected.size===1&&<button className="btn btn-primary btn-sm" onClick={()=>quickSubmit([...selected][0])} disabled={submitting||!canSubmit(selectedDrafts[0])}>Quick Submit</button>}
+        <button className="btn btn-secondary btn-sm" onClick={()=>setReportModal(true)} disabled={submitting}>Create Report ({selected.size})</button>
+        <button className="btn btn-reject btn-sm" onClick={bulkDelete} disabled={submitting}><IcoTrash/> Delete ({selected.size})</button>
+        <button className="btn btn-secondary btn-sm" onClick={clearSelection}>Clear</button>
+      </div>}
+
       <div className="filter-bar">
         {['all','pending','approved','rejected'].map(s=><button key={s} className={'filter-tab'+(filter===s?' active':'')} onClick={()=>setFilter(s)}>{s[0].toUpperCase()+s.slice(1)} ({counts[s]})</button>)}
         {counts.draft>0&&<button className={'filter-tab'+(filter==='draft'?' active':'')} onClick={()=>setFilter('draft')}>Draft ({counts.draft})</button>}
@@ -1224,28 +1685,40 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
       <div className="card" style={{padding:0}}>
         <div className="table-wrap">
           <table className="exp-table">
-            <thead><tr><th>ID</th>{isAdmin&&<th>Submitted by</th>}<th>Date</th><th>Type / Title</th><th>Property / Category</th><th>Description</th><th style={{textAlign:'center'}}>Receipt</th><th style={{textAlign:'right'}}>Amount</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th style={{width:36}}></th><th>ID</th>{isAdmin&&<th>Submitted by</th>}<th>Date</th><th>Type / Title</th><th>Property / Category</th><th>Description</th><th style={{textAlign:'center'}}>Receipt</th><th style={{textAlign:'right'}}>Amount</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              {filtered.length===0?<tr><td colSpan={colSpan+2}><div className="empty"><div style={{fontSize:30,marginBottom:8}}>&#128203;</div><div className="empty-msg">{filter==='all'?'No expenses yet':'No '+filter+' items'}</div><div className="empty-sub">{filter==='all'?'Submit your first expense to get started':'Try a different filter or submit a new expense'}</div></div></td></tr>:filtered.map(item=>{
+              {filtered.length===0?<tr><td colSpan={colSpan+3}><div className="empty"><div style={{fontSize:30,marginBottom:8}}>&#128203;</div><div className="empty-msg">{filter==='all'?'No expenses yet':'No '+filter+' items'}</div><div className="empty-sub">{filter==='all'?'Submit your first expense to get started':'Try a different filter or submit a new expense'}</div></div></td></tr>:filtered.map(item=>{
                 const isRpt=!!item.items;
                 const amt=isRpt?item.items.reduce((s,i)=>s+i.amount,0):item.amount;
                 const hasReceipt=isRpt?item.items.some(i=>i.receiptName):!!item.receiptName;
                 const isExp=expanded===item.id;
+                const isDraft=!isRpt&&item.status==='draft';
+                const isChecked=selected.has(item.pk);
+                const missing=isDraft?missingFields(item):[];
                 return[
-                  <tr key={item.id} className={isRpt?'report-row-bg':''} style={{cursor:'pointer'}} onClick={()=>onOpenDetail(item,isRpt)}>
+                  <tr key={item.id} className={isRpt?'report-row-bg':''} style={{cursor:'pointer',background:isChecked?'#F0F5FF':'transparent'}} onClick={()=>onOpenDetail(item,isRpt)}>
+                    <td onClick={e=>e.stopPropagation()} style={{textAlign:'center'}}>
+                      {isDraft&&<input type="checkbox" checked={isChecked} onChange={()=>toggleSelect(item.pk)}/>}
+                    </td>
                     <td><span className="id-cell">{item.id}</span></td>
                     {isAdmin&&<td style={{fontWeight:500,fontSize:13}}>{item.submittedBy}</td>}
                     <td className="muted">{fmtDate(item.submittedAt||item.date)}</td>
-                    <td>{isRpt?<span style={{display:'flex',alignItems:'center',gap:5}}><span className="badge badge-report" style={{fontSize:10,padding:'1px 6px'}}>Report</span><span style={{fontSize:13,fontWeight:500}}>{item.title}</span></span>:<span className="muted">{item.category}</span>}</td>
-                    <td className="muted">{isRpt?item.items.length+' items':item.property}</td>
-                    <td className="desc-cell">{isRpt?item.purpose||'-':item.description}</td>
+                    <td>{isRpt?<span style={{display:'flex',alignItems:'center',gap:5}}><span className="badge badge-report" style={{fontSize:10,padding:'1px 6px'}}>Report</span><span style={{fontSize:13,fontWeight:500}}>{item.title}</span></span>:<span className="muted">{item.category||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>No category</span>}</span>}</td>
+                    <td className="muted">{isRpt?item.items.length+' items':(item.property||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>No property</span>)}</td>
+                    <td className="desc-cell">{isRpt?item.purpose||'-':(item.description||<span style={{color:'#9A9AAE',fontStyle:'italic'}}>No description</span>)}</td>
                     <td style={{textAlign:'center'}}>{hasReceipt?<span style={{color:'#2D5A9E'}} title="Receipt attached"><IcoClip/></span>:<span style={{color:'#DCDAD0'}}>-</span>}</td>
                     <td className="amount-cell">{fmt(amt)}</td>
-                    <td><StatusBadge s={item.status}/></td>
-                    <td style={{whiteSpace:'nowrap'}}>{!isRpt&&item.status==='rejected'&&<button className="btn btn-xs btn-warn" style={{display:'inline-flex',alignItems:'center',gap:4}} onClick={e=>{e.stopPropagation();onResubmit(item)}}><IcoEdit/> Resubmit</button>}{item.status==='pending'&&<button className="btn btn-xs btn-secondary" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4}} onClick={e=>{e.stopPropagation();isRpt?onWithdrawRpt(item.id):onWithdraw(item.id)}}>Withdraw</button>}{role==='admin'&&item.status==='approved'&&<button className="btn btn-xs" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4,background:'#1C2C4A',color:'#fff',border:'none'}} onClick={e=>{e.stopPropagation();onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk)}}>Mark paid</button>}</td>
+                    <td><StatusBadge s={item.status}/>{isDraft&&missing.length>0&&<div style={{fontSize:9,color:'#CC3D3D',marginTop:2}}>Missing: {missing.join(', ')}</div>}</td>
+                    <td style={{whiteSpace:'nowrap'}}>
+                      {isDraft&&<button className="btn btn-xs btn-secondary" style={{display:'inline-flex',alignItems:'center',gap:4}} onClick={e=>{e.stopPropagation();openEdit(item)}}><IcoEdit/> Edit</button>}
+                      {isDraft&&<button className="btn btn-xs btn-reject" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4}} onClick={e=>{e.stopPropagation();deleteDraft(item.pk,item.id)}}><IcoTrash/> Delete</button>}
+                      {!isRpt&&item.status==='rejected'&&<button className="btn btn-xs btn-warn" style={{display:'inline-flex',alignItems:'center',gap:4}} onClick={e=>{e.stopPropagation();onResubmit(item)}}><IcoEdit/> Resubmit</button>}
+                      {item.status==='pending'&&<button className="btn btn-xs btn-secondary" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4}} onClick={e=>{e.stopPropagation();isRpt?onWithdrawRpt(item.id):onWithdraw(item.id)}}>Withdraw</button>}
+                      {role==='admin'&&item.status==='approved'&&<button className="btn btn-xs" style={{display:'inline-flex',alignItems:'center',gap:4,marginLeft:4,background:'#1C2C4A',color:'#fff',border:'none'}} onClick={e=>{e.stopPropagation();onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk)}}>Mark paid</button>}
+                    </td>
                   </tr>,
                   isExp&&<tr key={item.id+'-exp'}>
-                    <td colSpan={colSpan+2} style={{padding:0,background:'#FAFAF8'}}>
+                    <td colSpan={colSpan+3} style={{padding:0,background:'#FAFAF8'}}>
                       <div style={{padding:'14px 18px'}}>
                         {isRpt&&<div className="report-lines-wrap" style={{marginBottom:10}}><table className="report-lines-table"><thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th style={{textAlign:'right'}}>Amount</th></tr></thead><tbody>{item.items.map((li,i)=><tr key={li.key}><td style={{color:'#9A9AAE',fontSize:11}}>{i+1}</td><td>{fmtDate(li.date)}</td><td>{li.category}</td><td>{li.property}</td><td>{li.description}</td><td className="amt">{fmt(li.amount)}</td></tr>)}</tbody></table><div className="report-lines-footer"><span style={{color:'#7A7A8E'}}>{item.items.length} items</span><span>Total: <strong>{fmt(amt)}</strong></span></div></div>}
                         {item.approverNote&&<div style={{fontSize:13,color:'#5A1A1A',background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:6,padding:'8px 12px',marginBottom:10}}><strong>Note:</strong> {item.approverNote}</div>}
@@ -1259,12 +1732,79 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
           </table>
         </div>
       </div>
+
+      {/* Edit Draft Modal */}
+      {editItem&&<div className="paid-modal-overlay" onClick={()=>setEditItem(null)}>
+        <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
+          <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
+          <div className="form-grid" style={{gap:12}}>
+            <div className="form-group"><label className="form-label">Category *</label>
+              <select className="form-select" value={editForm.category} onChange={e=>upd('category',e.target.value)}>
+                <option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label className="form-label">Amount ($) *</label>
+              <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
+            </div>
+            <div className="form-group"><label className="form-label">Date *</label>
+              <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
+            </div>
+            <div className="form-group"><label className="form-label">Property *</label>
+              <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
+            </div>
+            <div className="form-group"><label className="form-label">GL Code *</label>
+              <input className="form-input" value={editForm.glCode} onChange={e=>upd('glCode',e.target.value)} placeholder="e.g. 6200-Marketing"/>
+            </div>
+            <div className="form-group"><label className="form-label">Vendor</label>
+              <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
+            </div>
+            <div className="form-group full"><label className="form-label">Description</label>
+              <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
+            </div>
+          </div>
+          <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
+            <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+          </div>
+        </div>
+      </div>}
+
+      {/* Create Report Modal */}
+      {reportModal&&<div className="paid-modal-overlay" onClick={()=>setReportModal(false)}>
+        <div className="paid-modal" style={{maxWidth:480,width:'90%'}} onClick={e=>e.stopPropagation()}>
+          <div className="paid-modal-title">Create Expense Report</div>
+          <div style={{fontSize:13,color:'#7A7A8E',marginBottom:12}}>
+            Bundling <strong style={{color:'#1A1A2E'}}>{selected.size} expense{selected.size>1?'s':''}</strong> totaling <strong style={{color:'#1A1A2E'}}>{fmt(selectedTotal)}</strong>
+          </div>
+          <div className="form-group" style={{marginBottom:14}}>
+            <label className="form-label">Report Title *</label>
+            <input className="form-input" value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder="e.g. March 2026 Travel Expenses"/>
+          </div>
+          <div style={{maxHeight:200,overflowY:'auto',marginBottom:14}}>
+            {selectedDrafts.map(e=>{
+              const m=missingFields(e);
+              return <div key={e.pk} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'6px 0',borderBottom:'1px solid #F0EEE6',fontSize:12}}>
+                <div>
+                  <span style={{fontWeight:500}}>{e.id}</span>
+                  <span className="muted" style={{marginLeft:8}}>{e.category||'No category'} — {e.property||'No property'}</span>
+                  {m.length>0&&<div style={{fontSize:10,color:'#CC3D3D'}}>Missing: {m.join(', ')}</div>}
+                </div>
+                <span style={{fontWeight:600}}>{fmt(e.amount)}</span>
+              </div>;
+            })}
+          </div>
+          <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setReportModal(false)}>Cancel</button>
+            <button className="btn btn-primary btn-sm" onClick={createReport} disabled={submitting||!reportTitle.trim()}>{submitting?'Creating...':'Create Report'}</button>
+          </div>
+        </div>
+      </div>}
     </>
   );
 };
 
 // -- Approvals View --
-const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport,rejectNoteErrs,onSendReminders})=>{
+const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport,rejectNoteErrs,onSendReminders,onOpenDetail})=>{
   const allPending=[...pendingRpts.map(r=>({...r,_type:'report'})),...pendingExps.map(e=>({...e,_type:'exp'}))];
   const toggleSelect=id=>setSelected(s=>{const n=new Set(s);n.has(id)?n.delete(id):n.add(id);return n});
   const toggleAll=()=>setSelected(s=>s.size===allPending.length?new Set():new Set(allPending.map(i=>i.id)));
@@ -1294,7 +1834,7 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
             <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
               <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(r.id)} style={{marginTop:4}} onClick={e=>e.stopPropagation()}/>
               <div style={{flex:1}}>
-                <div className="approval-header">
+                <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(r,true)}>
                   <div>
                     <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:3}}><span className="badge badge-report" style={{fontSize:10.5,padding:'2px 8px'}}>Expense report</span><span className="approval-name">{r.title}</span></div>
                     <div className="approval-meta">{r.submittedBy} - submitted {fmtDate(r.submittedAt)}{r.purpose&&' - '+r.purpose}</div>
@@ -1332,7 +1872,7 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
             <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
               <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(e.id)} style={{marginTop:4}}/>
               <div style={{flex:1}}>
-                <div className="approval-header">
+                <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(e,false)}>
                   <div>
                     <div className="approval-name">{e.submittedBy}</div>
                     <div className="approval-meta">{e.property} - {e.category} - {fmtDate(e.date)}{e.splitGroup&&<span className="badge badge-split" style={{marginLeft:6,fontSize:10,padding:'1px 6px',verticalAlign:'middle'}}>split {e.splitPct}%</span>}</div>

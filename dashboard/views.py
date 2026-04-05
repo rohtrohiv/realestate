@@ -35008,17 +35008,25 @@ def _scoped_report_qs(user, role_obj=None):
 
 
 def _next_expense_number():
+    import re
     from .models import Expense
-    from django.db.models import Max
-    last = Expense.objects.aggregate(m=Max('id'))['m'] or 0
-    return f'EXP-{last + 1:05d}'
+    last_num = 0
+    for en in Expense.objects.values_list('expense_number', flat=True):
+        m = re.search(r'(\d+)$', en or '')
+        if m:
+            last_num = max(last_num, int(m.group(1)))
+    return f'EXP-{last_num + 1:05d}'
 
 
 def _next_report_number():
+    import re
     from .models import ExpenseReport
-    from django.db.models import Max
-    last = ExpenseReport.objects.aggregate(m=Max('id'))['m'] or 0
-    return f'RPT-{last + 1:05d}'
+    last_num = 0
+    for rn in ExpenseReport.objects.values_list('report_number', flat=True):
+        m = re.search(r'(\d+)$', rn or '')
+        if m:
+            last_num = max(last_num, int(m.group(1)))
+    return f'RPT-{last_num + 1:05d}'
 
 
 def _serialize_expense(exp, user=None):
@@ -35048,7 +35056,7 @@ def _serialize_expense(exp, user=None):
         'submitted_by_id': exp.submitted_by_id,
         'property_number': exp.property_number,
         'property_name': exp.property_name,
-        'expense_date': exp.expense_date.isoformat() if exp.expense_date else None,
+        'expense_date': exp.expense_date.isoformat() if exp.expense_date and hasattr(exp.expense_date, 'isoformat') else str(exp.expense_date) if exp.expense_date else None,
         'category': exp.category,
         'vendor': exp.vendor,
         'description': exp.description,
@@ -35174,7 +35182,7 @@ def expense_list_api(request):
             split_total_amount=data.get('split_total_amount'),
             split_pct=data.get('split_pct'),
             report_id=data.get('report_id'),
-            split_group_key=data.get('split_group_key'),
+            split_group_key=data.get('split_group_key') or '',
             gl_code=data.get('gl_code', ''),
             mileage_origin=data.get('mileage_origin', ''),
             mileage_destination=data.get('mileage_destination', ''),

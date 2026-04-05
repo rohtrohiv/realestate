@@ -1502,7 +1502,7 @@ class Expense(models.Model):
     )
     property_number = models.IntegerField(null=True, blank=True)
     property_name = models.CharField(max_length=255, blank=True, default='')
-    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
+    category = models.CharField(max_length=100, choices=CATEGORY_CHOICES)
     expense_type = models.CharField(max_length=20, blank=True, default='standard',
         choices=[('standard', 'Standard'), ('perdiem', 'Per Diem'), ('mileage', 'Mileage')])
     vendor = models.CharField(max_length=255, blank=True, default='')
@@ -1818,7 +1818,7 @@ class OllyKnowledge(models.Model):
         ('property', 'Property Knowledge'),      # property-specific facts
     ]
 
-    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
+    category = models.CharField(max_length=100, choices=CATEGORY_CHOICES)
     title = models.CharField(max_length=255)  # short label
     content = models.TextField()  # the actual knowledge
     source_user = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True)
