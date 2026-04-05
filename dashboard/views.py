@@ -17594,13 +17594,17 @@ def property_snapshots_api(request, _as_of_date=None):
 			_state_prop_nums = None
 
 	# ── Exclude sold properties from snapshots ──
-	# When called from Property Overview (period_month is set), don't exclude —
-	# the snapshot data IS the source of truth for what was active in that month.
-	# When called from Portfolio Overview (no period_month), exclude sold properties.
+	# The snapshot data IS the source of truth for what was active in a given month.
+	# Only exclude sold properties for CURRENT month views — historical months
+	# should show all properties that had data at that time.
 	_sold_codes = set()
 	_sold_names = set()
 	_from_property_overview = bool(_period_month_labels)
-	if not _from_property_overview:
+	_is_historical_month = bool(
+		_as_of_date and _as_of_date < date.today().replace(day=1)
+	)
+	# Only apply sold exclusion for current month (not historical)
+	if not _from_property_overview and not _is_historical_month:
 		try:
 			with connection.cursor() as _sold_cur:
 				_sold_cur.execute("""
