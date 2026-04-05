@@ -5132,8 +5132,80 @@ function _getSelectedPropertyNames() {
 function drillSelectedProperties() {
     var names = _getSelectedPropertyNames();
     if (!names.length) return;
-    // Drill the first selected property
-    _dbDrillProperty(names[0]);
+    if (names.length === 1) {
+        _dbDrillProperty(names[0]);
+    } else {
+        _dbDrillMultipleProperties(names);
+    }
+}
+
+function _dbDrillMultipleProperties(names) {
+    var key = _snapCurrentKey;
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var titleEl = document.getElementById('db-unit-detail-title');
+    var countEl = document.getElementById('db-unit-detail-count');
+    _dbDetailPropertyName = names.join(', ');
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    titleEl.textContent = names.length + ' Properties \u2014 Detail';
+    countEl.textContent = 'Loading...';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+    // Fetch all properties in parallel, then combine results
+    var promises = names.map(function(name) {
+        var params = new URLSearchParams(window.location.search);
+        var asOf = params.get('as_of') || '';
+        if (!asOf) {
+            var pm = params.get('period_month') || '';
+            if (pm) {
+                var _months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+                var _pmMatch = pm.match(/([A-Za-z]{3})-(\d{4})/);
+                if (_pmMatch) {
+                    var _yr = parseInt(_pmMatch[2]), _mn = parseInt(_months[_pmMatch[1]] || '01');
+                    var _lastDay = new Date(_yr, _mn, 0).getDate();
+                    asOf = _yr + '-' + String(_mn).padStart(2,'0') + '-' + String(_lastDay).padStart(2,'0');
+                }
+            }
+        }
+        if (!asOf) { var _now = new Date(); asOf = _now.getFullYear() + '-' + String(_now.getMonth()+1).padStart(2,'0') + '-' + String(_now.getDate()).padStart(2,'0'); }
+        var apiUrl;
+        if (key === 'occupancy' || key === 'total_units') apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'exposure') apiUrl = '/api/exposure-pit/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'renewal_conversion') apiUrl = '/api/renewal-conversion-units/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'delinquency') apiUrl = '/api/delinquency-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'service_requests') apiUrl = '/api/service-request-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'avg_turn_time') apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'trade_out') apiUrl = '/api/trade-out-leases/?property_name=' + encodeURIComponent(name) + '&month=' + (params.get('period_month') || '');
+        else apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        return fetch(apiUrl).then(function(r) { return r.json(); }).then(function(data) { return {name: name, data: data}; });
+    });
+
+    Promise.all(promises).then(function(results) {
+        loading.style.display = 'none';
+        document.getElementById('dbDetailActions').style.display = 'inline';
+        // Combine all data and render each property section
+        var allUnits = [];
+        var combinedHtml = '';
+        results.forEach(function(result) {
+            _dbDetailData = result.data;
+            _dbDetailPropertyName = result.name;
+            _dbRenderDetail(key, result.data, result.name);
+            combinedHtml += body.innerHTML + '<div style="margin:16px 0;border-top:2px solid #E5E7EB;"></div>';
+        });
+        var totalUnits = 0;
+        results.forEach(function(r) { totalUnits += (r.data.units || []).length; });
+        titleEl.textContent = names.length + ' Properties \u2014 Detail';
+        countEl.textContent = totalUnits + ' total units';
+        body.innerHTML = combinedHtml;
+    }).catch(function(err) {
+        loading.style.display = 'none';
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error: ' + err.message + '</div>';
+    });
 }
 
 // ── Unit-level drill-down for all KPI types ──

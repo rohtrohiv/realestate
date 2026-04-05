@@ -17688,6 +17688,23 @@ def property_snapshots_api(request, _as_of_date=None):
 			_name_to_code = {}
 			# Build property_number -> property_name map for renewal lookup
 			_prop_map = {}
+			# Get total_units from snapshot for exposure totals
+			_prop_total_units = {}
+			try:
+				_snap_date_for_units = latest
+				with connection.cursor() as _tu_cur:
+					_tu_cur.execute("""
+						SELECT community_name, total_units FROM web_ai.olympus_lease_trend_analysis
+						WHERE snapshot_date = (
+							SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+							WHERE snapshot_date <= %s)
+						AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
+					""", [_snap_date_for_units])
+					for _tn, _tu in _tu_cur.fetchall():
+						if _tn:
+							_prop_total_units[_tn] = int(_tu or 0)
+			except Exception:
+				pass
 			for r in rows:
 				name = r['property_name']
 				pcode = r['property_number']
@@ -17695,7 +17712,11 @@ def property_snapshots_api(request, _as_of_date=None):
 					continue
 				_name_to_code[name] = pcode
 				if r['exposure'] is not None:
-					exp.append({'name': name, 'code': pcode, 'value': round(float(r['exposure']) * 100, 2)})
+					_total = _prop_total_units.get(name, 0)
+					_exp_val = round(float(r['exposure']) * 100, 2)
+					_exposed = round(_total * float(r['exposure'])) if _total else 0
+					exp.append({'name': name, 'code': pcode, 'value': _exp_val,
+								'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
 				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
 					deli.append({'name': name, 'code': pcode, 'value': round(float(r['delinquency']) * 100, 2)})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
@@ -18074,7 +18095,10 @@ def property_snapshots_api(request, _as_of_date=None):
 							'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
 							'total': int(_tot),
 						})
-			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
+			# Only use PIT if it returns at least as many properties as the KPI data
+			# Otherwise the KPI-based exposure (already in snap) is more complete
+			if len(exp_rows) >= len(exp):
+				snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 		except Exception as _pit_exc:
 			print(f'PIT exposure failed: {_pit_exc}')
 	try:
