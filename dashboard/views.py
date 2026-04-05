@@ -17703,24 +17703,8 @@ def property_snapshots_api(request, _as_of_date=None):
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
 
-			# Add any active properties missing from the KPI data (e.g., newly acquired)
-			# Only include properties with a pms_id (on RealPage) to avoid polluting rankings
-			try:
-				_sr_names = {r['name'] for r in sr}
-				with connection.cursor() as _fill_cur:
-					_fill_cur.execute(
-						"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
-						" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
-						" AND community_name IS NOT NULL AND pms_id IS NOT NULL"
-					)
-					for _fn, _fc in _fill_cur.fetchall():
-						if _fn not in _sr_names:
-							sr.append({'name': _fn, 'code': int(_fc), 'value': 0})
-							att.append({'name': _fn, 'code': int(_fc), 'value': 0})
-							exp.append({'name': _fn, 'code': int(_fc), 'value': 0})
-							deli.append({'name': _fn, 'code': int(_fc), 'value': 0})
-			except Exception:
-				pass
+			# No fill block — if a property isn't in the KPI data for a given month,
+			# it shouldn't appear with fabricated zero values. Only real data shows.
 
 			# ── Renewal conversion: use KPI table for current month, fact_lease_report for historical ──
 			try:
@@ -18023,67 +18007,74 @@ def property_snapshots_api(request, _as_of_date=None):
 
 	# ── Exposure: PIT calculation for historical dates, live for current ──
 	_skip_live_exposure = False
+	# Determine the exposure as-of date from either as_of param or _as_of_date (from period_month)
+	_exp_as_of = None
 	if _snap_as_of:
 		try:
 			_exp_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-			if _exp_as_of < date.today().replace(day=1):
-				_skip_live_exposure = True
-				# Compute PIT exposure from dim_unit + vw_fact_lease
-				from datetime import timedelta as _exp_td
-				_exp_end = _exp_as_of + _exp_td(days=56)
-				_pit_exp_sql = """
-					WITH unit_status AS (
-						SELECT d.property_name, d.property_number,
-							CASE
-								WHEN fl.move_in_date IS NOT NULL
-									 AND fl.move_in_date <= %s
-									 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
-								THEN CASE
-									WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
-									WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
-									ELSE 'Occupied'
-								END
-								ELSE 'Vacant'
-							END AS pit_status
-						FROM web_ai.unit_level_details d
-						LEFT JOIN LATERAL (
-							SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
-							FROM web_ai.vw_fact_lease fl2
-							WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
-							  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
-							  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
-							ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
-						) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
-						WHERE d.property_number IN (
-							SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
-							WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor'
-						)
+		except (ValueError, TypeError):
+			pass
+	if not _exp_as_of and _as_of_date:
+		_exp_as_of = _as_of_date
+	if _exp_as_of and _exp_as_of < date.today().replace(day=1):
+		try:
+			_skip_live_exposure = True
+			# Compute PIT exposure from dim_unit + vw_fact_lease
+			from datetime import timedelta as _exp_td
+			_exp_end = _exp_as_of + _exp_td(days=56)
+			_pit_exp_sql = """
+				WITH unit_status AS (
+					SELECT d.property_name, d.property_number,
+						CASE
+							WHEN fl.move_in_date IS NOT NULL
+								 AND fl.move_in_date <= %s
+								 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+							THEN CASE
+								WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+								WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+								ELSE 'Occupied'
+							END
+							ELSE 'Vacant'
+						END AS pit_status
+					FROM web_ai.unit_level_details d
+					LEFT JOIN LATERAL (
+						SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
+						FROM web_ai.vw_fact_lease fl2
+						WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+						  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+						  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+						ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+					) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+					WHERE d.property_number IN (
+						SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
+						WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor'
 					)
-					SELECT property_name, property_number,
-						COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed,
-						COUNT(*) FILTER (WHERE pit_status = 'Vacant') AS vacant,
-						COUNT(*) FILTER (WHERE pit_status = 'NTV') AS ntv,
-						COUNT(*) FILTER (WHERE pit_status = 'Expiring') AS expiring
-					FROM unit_status
-					GROUP BY property_name, property_number
-				"""
-				_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end, _exp_as_of, _exp_as_of, _exp_as_of]
-				with connection.cursor() as _pit_cur:
-					_pit_cur.execute(_pit_exp_sql, _pit_params)
-					exp_rows = []
-					for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
-						if _pn and _tot and _tot > 0:
-							# Only include properties active in the portfolio (and state-filtered)
-							if _pn not in _name_to_code:
-								continue
-							exp_pct = round(_exp / _tot * 100, 2)
-							exp_rows.append({
-								'name': _pn, 'code': _name_to_code[_pn], 'value': exp_pct,
-								'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
-								'total': int(_tot),
-							})
-				snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
+				)
+				SELECT property_name, property_number,
+					COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed,
+					COUNT(*) FILTER (WHERE pit_status = 'Vacant') AS vacant,
+					COUNT(*) FILTER (WHERE pit_status = 'NTV') AS ntv,
+					COUNT(*) FILTER (WHERE pit_status = 'Expiring') AS expiring
+				FROM unit_status
+				GROUP BY property_name, property_number
+			"""
+			_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end, _exp_as_of, _exp_as_of, _exp_as_of]
+			with connection.cursor() as _pit_cur:
+				_pit_cur.execute(_pit_exp_sql, _pit_params)
+				exp_rows = []
+				for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
+					if _pn and _tot and _tot > 0:
+						# Only include properties active in the portfolio (and state-filtered)
+						if _pn not in _name_to_code:
+							continue
+						exp_pct = round(_exp / _tot * 100, 2)
+						exp_rows.append({
+							'name': _pn, 'code': _name_to_code[_pn], 'value': exp_pct,
+							'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
+							'total': int(_tot),
+						})
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 		except Exception as _pit_exc:
 			print(f'PIT exposure failed: {_pit_exc}')
 	try:
@@ -18194,11 +18185,16 @@ def property_snapshots_api(request, _as_of_date=None):
 							_exp_name_code[_kr['property_name']] = _kr['property_number']
 				except Exception:
 					pass
+				# Build set of valid property names from KPI data for the selected period
+				_kpi_names = set(_name_to_code.keys()) if _name_to_code else None
 				exp_rows = []
 				for name, total, vacant, ntv in cur.fetchall():
 					if not name or not total:
 						continue
 					if name in _sold_names:
+						continue
+					# Only include properties that are in the KPI data for the selected period
+					if _kpi_names and name not in _kpi_names:
 						continue
 					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({
