@@ -124,24 +124,38 @@ def _find_user_by_phone(phone: str):
 
 def _download_media(media_url: str, account_sid: str) -> tuple:
     """Download an MMS media file from Twilio. Returns (content_bytes, content_type, filename)."""
-    auth_token = TWILIO_AUTH_TOKEN
-    # Twilio media URLs require basic auth
+    import ssl
     import base64
+    import time
+
+    auth_token = TWILIO_AUTH_TOKEN
     credentials = base64.b64encode(f'{account_sid}:{auth_token}'.encode()).decode()
-    req = urllib.request.Request(media_url, headers={
-        'Authorization': f'Basic {credentials}',
-    })
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        content_type = resp.headers.get('Content-Type', 'application/octet-stream')
-        data = resp.read()
-        # Determine extension from content type
-        ext_map = {
-            'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
-            'image/heic': '.heic', 'application/pdf': '.pdf',
-        }
-        ext = ext_map.get(content_type, '.bin')
-        filename = f'receipt_{date.today().strftime("%Y%m%d")}_{os.urandom(4).hex()}{ext}'
-        return data, content_type, filename
+
+    # Create SSL context that's more permissive for corporate networks
+    ctx = ssl.create_default_context()
+
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(media_url, headers={
+                'Authorization': f'Basic {credentials}',
+                'User-Agent': 'OlympusProperty/1.0',
+            })
+            with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+                content_type = resp.headers.get('Content-Type', 'application/octet-stream')
+                data = resp.read()
+                ext_map = {
+                    'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
+                    'image/heic': '.heic', 'application/pdf': '.pdf',
+                }
+                ext = ext_map.get(content_type, '.bin')
+                filename = f'receipt_{date.today().strftime("%Y%m%d")}_{os.urandom(4).hex()}{ext}'
+                return data, content_type, filename
+        except Exception as e:
+            print(f'[SMS] Download attempt {attempt + 1} failed: {e}')
+            if attempt < 2:
+                time.sleep(1)
+            else:
+                raise
 
 
 def _read_receipt_with_vision(image_data: bytes, content_type: str) -> dict:
@@ -266,10 +280,20 @@ def sms_receipt_webhook(request):
         )
 
     # Create a draft expense for each media attachment
+    message_sid = request.POST.get('MessageSid', '')
     created = []
     for i in range(num_media):
         media_url = request.POST.get(f'MediaUrl{i}', '')
         media_type = request.POST.get(f'MediaContentType{i}', '')
+
+        # Convert CDN URL to REST API URL for reliable download
+        # Twilio sends: https://api.twilio.com/2010-04-01/Accounts/ACxxx/Messages/MMxxx/Media/MExxx
+        # But sometimes sends CDN URLs that get blocked by corporate firewalls
+        if media_url and '/Media/' in media_url:
+            # Extract media SID from URL
+            media_sid = media_url.rstrip('/').split('/')[-1]
+            media_url = (f'https://api.twilio.com/2010-04-01/Accounts/{account_sid}'
+                         f'/Messages/{message_sid}/Media/{media_sid}')
 
         if not media_url:
             continue
