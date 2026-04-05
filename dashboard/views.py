@@ -2320,10 +2320,12 @@ def _extract_filter_list(request, params, key):
 def _month_label_to_date(label):
 	if not label:
 		return None
+	import calendar
 	for fmt in ('%b-%Y', '%Y-%m'):
 		try:
 			dt = datetime.strptime(label, fmt)
-			return date(dt.year, dt.month, 1)
+			last_day = calendar.monthrange(dt.year, dt.month)[1]
+			return date(dt.year, dt.month, last_day)
 		except Exception:
 			continue
 	return None
@@ -15400,8 +15402,12 @@ def dashboard(request):
 	from django.core.cache import cache as _db_cache
 	_db_as_of = request.GET.get('as_of', '')
 	_db_rls_key = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
-	_db_period = request.GET.get('period_month', request.GET.get('period_year', ''))
-	_db_cache_key = f'dashboard_page_{_db_rls_key}_{_db_as_of}_{_db_period}'
+	_db_mode = request.GET.get('period_mode', '')
+	_db_period = request.GET.get('period_month', request.GET.get('period_quarter', request.GET.get('period_year', '')))
+	_db_inv = ','.join(sorted(request.GET.getlist('investor')))
+	_db_mgr = ','.join(sorted(request.GET.getlist('regional_manager')))
+	_db_comm = ','.join(sorted(request.GET.getlist('community')))
+	_db_cache_key = f'dashboard_page_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
 	if request.GET.get('rebuild') == '1':
 		_db_cache.delete(_db_cache_key)
 	_db_cached_ctx = _db_cache.get(_db_cache_key)
@@ -17566,6 +17572,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
 	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
 	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
+
+	# If no as_of_date was provided but period_month is set, use it as the as_of_date
+	# so the popup data matches the Property Overview page's selected month
+	if _as_of_date is None and _period_month_date:
+		_as_of_date = _period_month_date
 
 	# ── State filter: restrict to properties in selected state ──
 	_state_filter = request.GET.get('state', '').strip().upper()

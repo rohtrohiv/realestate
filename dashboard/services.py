@@ -468,6 +468,19 @@ class DashboardService:
         # Build base queryset and apply simple filters from params
         qs = OlympusLeaseTrendAnalysis.objects.all()
         qs = self._filter_queryset(qs)
+        # Exclude sold properties
+        try:
+            from django.db import connection as _svc_conn
+            with _svc_conn.cursor() as _sold_cur:
+                _sold_cur.execute(
+                    "SELECT property_code FROM web_ai.vw_property_source_of_truth "
+                    "WHERE original_sold_date IS NOT NULL AND property_code IS NOT NULL"
+                )
+                _sold_codes = {int(r[0]) for r in _sold_cur.fetchall()}
+            if _sold_codes:
+                qs = qs.exclude(property_number__in=_sold_codes)
+        except Exception:
+            pass
         income_subquery = (OlympusLeaseKpisTrendMonthly.objects
             .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
             .order_by('-enddateofmonth')
@@ -1482,6 +1495,13 @@ class DashboardPageService:
             placeholders = ','.join(['%s'] * len(sel_comm))
             where.append(f'community_name IN ({placeholders})')
             params.extend(sel_comm)
+
+        # Exclude sold properties
+        where.append(
+            "property_code NOT IN ("
+            "SELECT property_code FROM web_ai.vw_property_source_of_truth "
+            "WHERE original_sold_date IS NOT NULL AND property_code IS NOT NULL)"
+        )
 
         if self.allowed_property_numbers is not None:
             if not self.allowed_property_numbers:
