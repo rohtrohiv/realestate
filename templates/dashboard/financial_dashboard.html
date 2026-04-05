@@ -138,11 +138,237 @@ function CommunitiesModal({onClose}){
   );
 }
 
+// ── Build consolidated portfolio property ──────────────────────────────
+function buildPortfolioProp(){
+  const props=D.props;
+  if(!props||props.length===0)return null;
+
+  const totalUnits=props.reduce((s,p)=>s+(p.units||0),0);
+  const months=props[0]?.months||[];
+
+  // Helper: sum stmt-like arrays across properties by matching line name + type
+  function sumStmts(getStmt){
+    const lineMap=new Map(); // key -> {n,t,l,a,m[]}
+    const order=[];
+    props.forEach(p=>{
+      const stmtArr=getStmt(p);
+      if(!stmtArr)return;
+      stmtArr.forEach(line=>{
+        const key=line.n+'|'+line.t;
+        if(!lineMap.has(key)){
+          lineMap.set(key,{n:line.n,t:line.t,l:line.l||0,a:0,m:line.m?new Array(line.m.length).fill(0):null});
+          order.push(key);
+        }
+        const agg=lineMap.get(key);
+        if(line.a!=null)agg.a+=line.a;
+        if(line.m&&agg.m){line.m.forEach((v,i)=>{if(v!=null)agg.m[i]+=v;});}
+      });
+    });
+    return order.map(k=>{const l=lineMap.get(k);return{...l,a:Math.round(l.a),m:l.m?l.m.map(v=>Math.round(v)):null};});
+  }
+
+  // Consolidated income statement
+  const stmt=sumStmts(p=>p.stmt);
+
+  // Consolidated budget
+  let budget=null;
+  const propsWithBudget=props.filter(p=>p.budget&&p.budget.stmt);
+  if(propsWithBudget.length>0){
+    const bStmt=sumStmts(p=>p.budget?.stmt);
+    const bMonths=propsWithBudget[0].budget.months||[];
+
+    // Sum budget KPIs
+    const bk={rev:0,opex:0,noi:0,ni:0,ancf:0,interest:0,capex:0,noi_margin:0};
+    propsWithBudget.forEach(p=>{
+      const k=p.budget.kpis||{};
+      for(const f in bk)if(k[f])bk[f]+=k[f];
+    });
+    bk.noi_margin=bk.rev?Math.round(bk.noi/bk.rev*1000)/10:0;
+
+    // Sum prev_kpis (2025 actuals)
+    const pk={rev:0,opex:0,noi:0,ni:0,ancf:0,interest:0,capex:0};
+    propsWithBudget.forEach(p=>{
+      const k=p.budget.prev_kpis||{};
+      for(const f in pk)if(k[f])pk[f]+=k[f];
+    });
+
+    budget={stmt:bStmt,months:bMonths,kpis:bk,prev_kpis:pk};
+  }
+
+  // Consolidated chart data
+  const chart=[];
+  if(months.length>0){
+    const chartKeys=['rev','opex','noi','rental','other','comm','interest','capex','vac','gpr'];
+    months.forEach((mo,i)=>{
+      const row={mo};
+      chartKeys.forEach(k=>{row[k]=0;});
+      props.forEach(p=>{
+        if(p.chart&&p.chart[i]){chartKeys.forEach(k=>{row[k]+=(p.chart[i][k]||0);});}
+      });
+      chart.push(row);
+    });
+  }
+
+  // Consolidated KPIs
+  const kpi={rev:0,opex:0,noi:0,ni:0,ancf:0,interest:0,capex:0,mpr:0,adj:0,gross:0,
+    noi_margin:0,opex_ratio:0,rev_pu:0,noi_pu:0,opex_pu:0,vac_pct:0,rev_yoy:0,noi_yoy:0};
+  props.forEach(p=>{
+    const k=p.kpis||{};
+    for(const f of ['rev','opex','noi','ni','ancf','interest','capex','mpr','adj','gross'])
+      kpi[f]+=(k[f]||0);
+  });
+  kpi.noi_margin=kpi.rev?Math.round(kpi.noi/kpi.rev*1000)/10:0;
+  kpi.opex_ratio=kpi.rev?Math.round(kpi.opex/kpi.rev*1000)/10:0;
+  kpi.rev_pu=totalUnits?Math.round(kpi.rev/totalUnits):0;
+  kpi.noi_pu=totalUnits?Math.round(kpi.noi/totalUnits):0;
+  kpi.opex_pu=totalUnits?Math.round(kpi.opex/totalUnits):0;
+
+  // Consolidated expense categories
+  const expCatMap={};
+  props.forEach(p=>{(p.exp_cats||[]).forEach(c=>{expCatMap[c.name]=(expCatMap[c.name]||0)+c.value;});});
+  const exp_cats=Object.entries(expCatMap).map(([name,value])=>({name,value:Math.round(value)})).sort((a,b)=>b.value-a.value);
+
+  // Consolidated expense monthly
+  const expMoMap={};
+  props.forEach(p=>{(p.exp_mo||[]).forEach((mo,i)=>{
+    if(!expMoMap[i])expMoMap[i]={mo:mo.mo};
+    Object.keys(mo).forEach(k=>{if(k!=='mo')expMoMap[i][k]=(expMoMap[i][k]||0)+(mo[k]||0);});
+  });});
+  const exp_mo=Object.values(expMoMap);
+
+  // Consolidated YoY
+  const yoy={ytd:{}};
+  const yoyKeys=['rev','opex','noi','ni'];
+  yoyKeys.forEach(k=>{
+    let cur=0,prior=0;
+    props.forEach(p=>{
+      const y=p.yoy?.ytd?.[k];
+      if(y){cur+=(y.current||0);prior+=(y.prior||0);}
+    });
+    const diff=cur-prior;
+    yoy.ytd[k]={current:Math.round(cur),prior:Math.round(prior),diff:Math.round(diff),pct:prior?Math.round(diff/Math.abs(prior)*1000)/10:0};
+  });
+
+  // Revenue pie
+  const rpMap={};
+  props.forEach(p=>{(p.rev_pie||[]).forEach(s=>{rpMap[s.name]=(rpMap[s.name]||0)+s.value;});});
+  const rev_pie=Object.entries(rpMap).map(([name,value])=>({name,value:Math.round(value)})).sort((a,b)=>b.value-a.value);
+
+  // Consolidated per-unit data
+  const pu=months.map((mo,i)=>{
+    const row={mo,rev:0,opex:0,noi:0};
+    props.forEach(p=>{if(p.pu&&p.pu[i]){const u=p.units||1;row.rev+=(p.pu[i].rev||0)*u;row.opex+=(p.pu[i].opex||0)*u;row.noi+=(p.pu[i].noi||0)*u;}});
+    if(totalUnits){row.rev=Math.round(row.rev/totalUnits);row.opex=Math.round(row.opex/totalUnits);row.noi=Math.round(row.noi/totalUnits);}
+    return row;
+  });
+
+  // Consolidated adj_detail
+  const adj_detail={concessions:{total:0,monthly:months.map(()=>0)},badDebt:{total:0,monthly:months.map(()=>0)},vacancy:{total:0,monthly:months.map(()=>0)}};
+  props.forEach(p=>{
+    const ad=p.adj_detail;if(!ad)return;
+    ['concessions','badDebt','vacancy'].forEach(k=>{
+      if(ad[k]){
+        adj_detail[k].total+=(ad[k].total||0);
+        (ad[k].monthly||[]).forEach((v,i)=>{if(adj_detail[k].monthly[i]!=null)adj_detail[k].monthly[i]+=(v||0);});
+      }
+    });
+  });
+
+  const period=props[0]?.period||'';
+  const as_of=props[0]?.as_of||'';
+
+  // Consolidated balance sheet
+  function consolidateBS(){
+    const propsWithBS=props.filter(p=>p.bs);
+    if(propsWithBS.length===0)return null;
+
+    // Sum sections by matching on section name + parent
+    const secMap=new Map(); // "parent|name" -> {name, parent, items Map<label,{current,prior,change}>, total}
+    const secOrder=[];
+    const summaryMap={};
+
+    propsWithBS.forEach(p=>{
+      const bs=p.bs;
+      // Sum sections
+      (bs.sections||[]).forEach(sec=>{
+        const key=`${sec.parent||''}|${sec.name}`;
+        if(!secMap.has(key)){
+          secMap.set(key,{name:sec.name,parent:sec.parent,itemMap:new Map(),total:null});
+          secOrder.push(key);
+        }
+        const agg=secMap.get(key);
+        // Sum items
+        (sec.items||[]).forEach(item=>{
+          if(!agg.itemMap.has(item.label))agg.itemMap.set(item.label,{label:item.label,current:0,prior:0,change:0});
+          const a=agg.itemMap.get(item.label);
+          a.current+=(item.current||0);a.prior+=(item.prior||0);a.change+=(item.change||0);
+        });
+        // Sum total
+        if(sec.total){
+          if(!agg.total)agg.total={label:sec.total.label,current:0,prior:0,change:0};
+          agg.total.current+=(sec.total.current||0);agg.total.prior+=(sec.total.prior||0);agg.total.change+=(sec.total.change||0);
+        }
+      });
+      // Sum summary
+      Object.entries(bs.summary||{}).forEach(([k,v])=>{
+        if(!summaryMap[k])summaryMap[k]={current:0,prior:0,change:0};
+        summaryMap[k].current+=(v.current||0);
+        summaryMap[k].prior+=(v.prior||0);
+        summaryMap[k].change+=(v.change||0);
+      });
+    });
+
+    const sections=secOrder.map(key=>{
+      const s=secMap.get(key);
+      return{name:s.name,parent:s.parent,items:Array.from(s.itemMap.values()),total:s.total};
+    });
+
+    return{
+      as_of:propsWithBS[0].bs.as_of,
+      prior_label:propsWithBS[0].bs.prior_label,
+      units:totalUnits,
+      sqft:0,
+      sections,
+      summary:summaryMap,
+    };
+  }
+
+  return{
+    id:'__portfolio__',
+    code:'ALL',
+    name:'Consolidated Portfolio',
+    short:'Portfolio',
+    units:totalUnits,
+    sqft:props.reduce((s,p)=>s+parseInt((p.sqft||'0').replace(/,/g,''),10),0).toLocaleString(),
+    city:'',
+    state:'',
+    has_mpr:props.some(p=>p.has_mpr),
+    kpis:kpi,
+    fc:null,
+    chart,
+    exp_cats,
+    exp_mo,
+    pu,
+    rev_pie,
+    stmt,
+    months,
+    period,
+    as_of,
+    yoy,
+    budget,
+    adj_detail,
+    bs:consolidateBS(),
+    _isPortfolio:true,
+  };
+}
+
+const _portfolioProp=buildPortfolioProp();
+
 function App(){
   const[view,setView]=useState({page:"portfolio",propId:null});
   const[showCommModal,setShowCommModal]=useState(false);
   const go=(page,propId=null)=>setView({page,propId});
-  const prop=view.propId?D.props.find(p=>p.id===view.propId):null;
+  const prop=view.propId==='__portfolio__'?_portfolioProp:view.propId?D.props.find(p=>p.id===view.propId):null;
 
   return(<div style={{background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
     {showCommModal&&<CommunitiesModal onClose={()=>setShowCommModal(false)}/>}
@@ -160,6 +386,10 @@ function App(){
           </div>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+          <button onClick={()=>go("property","__portfolio__")} style={{display:"flex",alignItems:"center",gap:5,padding:"6px 14px",borderRadius:8,background:"#273B56",border:"1px solid #273B56",color:"#fff",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',system-ui,sans-serif",transition:"all .15s"}} onMouseEnter={e=>{e.currentTarget.style.background="#1C2C4A"}} onMouseLeave={e=>{e.currentTarget.style.background="#273B56"}}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            Consolidated View
+          </button>
           <button onClick={()=>window.print()} style={{display:"flex",alignItems:"center",gap:5,padding:"6px 14px",borderRadius:8,background:"#fff",border:"1px solid #ECEAE5",color:"#6D6A63",fontSize:12,fontWeight:500,cursor:"pointer",fontFamily:"'DM Sans',system-ui,sans-serif",transition:"border-color .15s, color .15s"}} onMouseEnter={e=>{e.currentTarget.style.borderColor="#273B56";e.currentTarget.style.color="#273B56"}} onMouseLeave={e=>{e.currentTarget.style.borderColor="#ECEAE5";e.currentTarget.style.color="#6D6A63"}}>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             Print / PDF
@@ -956,8 +1186,9 @@ function Property({prop,onBack}){
   const[tab,setTab]=useState("summary");
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
-  const pc=PAL[pi%PAL.length];
-  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"budgetvar",l:"Budget Variance",hide:!prop.budget},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend"},{id:"budget",l:"2026 Budget"},{id:"budgetbuilder",l:"Budget Builder"},{id:"export",l:"Export Statements"}];
+  const pc=PAL[pi>=0?pi%PAL.length:0];
+  const isPF=prop._isPortfolio;
+  const tabs=[{id:"summary",l:"Summary"},{id:"statement",l:"Income Statement"},{id:"budgetvar",l:"Budget Variance",hide:!prop.budget},{id:"balancesheet",l:"Balance Sheet",hide:!prop.bs},{id:"annual",l:"Annual Trend",hide:isPF},{id:"budget",l:"2026 Budget"},{id:"budgetbuilder",l:"Budget Builder",hide:isPF},{id:"export",l:"Export Statements"}];
   const[stmtView,setStmtView]=useState("statement");
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
@@ -966,7 +1197,7 @@ function Property({prop,onBack}){
         <button onClick={onBack} style={{padding:"6px 12px",fontSize:12,background:C.card,border:`1px solid ${C.border}`,borderRadius:8,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>← Portfolio</button>
         <div>
           <div style={{fontSize:18,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif"}}>{prop.name}</div>
-          <div style={{fontSize:11,color:C.txL,marginTop:1}}>{prop.city}, {prop.state} · {prop.units} units · {prop.sqft} SF · {prop.period}</div>
+          <div style={{fontSize:11,color:C.txL,marginTop:1}}>{isPF?`${D.props.length} properties`:prop.city+', '+prop.state} · {prop.units?.toLocaleString()} units · {prop.sqft} SF · {prop.period}</div>
         </div>
       </div>
     </div>
@@ -2102,92 +2333,242 @@ function PropBudgetVariance({prop,pc}){
   const bStmt=budget?.stmt||[];
   const months=prop.months||[];
   const bMonths=budget?.months||[];
-  const THRESHOLD=5; // 5% variance threshold
+  const THRESHOLD=5;
+  const[viewMode,setViewMode]=useState('ytd');
+  const[openSections,setOpenSections]=useState(()=>{
+    // Default all sections to open (showing subtotals), subsections collapsed (detail hidden)
+    const init={};
+    (prop.stmt||[]).forEach(l=>{if(l.t==='hdr')init[l.n]=true;});
+    return init;
+  });
+  const[openSubSections,setOpenSubSections]=useState({});
 
-  // Build line-by-line comparison: actual vs budget for matching line names
-  const variances=useMemo(()=>{
-    const actualMap={};
-    stmt.forEach(l=>{if(l.t==='total'||l.t==='grand'||l.t==='sub'){actualMap[l.n]={a:l.a||0,t:l.t};}});
-    const budgetMap={};
-    bStmt.forEach(l=>{if(l.t==='total'||l.t==='grand'||l.t==='sub'){budgetMap[l.n]={a:l.a||0,t:l.t};}});
+  const toggleSec=name=>setOpenSections(p=>({...p,[name]:!p[name]}));
+  const toggleSubSec=key=>setOpenSubSections(p=>({...p,[key]:!p[key]}));
 
-    const rows=[];
-    const seen=new Set();
-    // Walk actual statement to preserve order
-    stmt.forEach(l=>{
-      if(l.t==='hdr'){rows.push({n:l.n,t:'hdr'});return;}
-      if(l.t!=='total'&&l.t!=='grand'&&l.t!=='sub')return;
-      if(seen.has(l.n))return;
-      seen.add(l.n);
-      const actual=l.a||0;
-      const bLine=budgetMap[l.n];
-      const budgetAmt=bLine?bLine.a:null;
-      if(budgetAmt==null)return;
-      const diff=actual-budgetAmt;
-      const pct=budgetAmt?((actual-budgetAmt)/Math.abs(budgetAmt)*100):0;
-      // For expenses, over budget is bad (positive diff = red)
-      const isExpense=l.n.toLowerCase().includes('expense')||l.n.toLowerCase().includes('payroll')||l.n.toLowerCase().includes('management')||l.n.toLowerCase().includes('marketing')||l.n.toLowerCase().includes('contract')||l.n.toLowerCase().includes('repair')||l.n.toLowerCase().includes('turnover')||l.n.toLowerCase().includes('utility')||l.n.toLowerCase().includes('insurance')||l.n.toLowerCase().includes('capital');
-      const isFlagged=Math.abs(pct)>=THRESHOLD;
-      rows.push({n:l.n,t:l.t,actual,budget:budgetAmt,diff,pct,isExpense,isFlagged});
+  // Determine current month index (last month with actual data)
+  const curMonthIdx=useMemo(()=>{
+    for(let i=months.length-1;i>=0;i--){
+      const hasData=stmt.some(l=>(l.t==='grand')&&l.m&&l.m[i]!=null&&l.m[i]!==0);
+      if(hasData)return i;
+    }
+    return months.length-1;
+  },[stmt,months]);
+  const curMonthLabel=months[curMonthIdx]||'Current';
+
+  // Build budget lookup by line name
+  const budgetMap=useMemo(()=>{
+    const m={};
+    bStmt.forEach(l=>{m[l.n]=l;});
+    return m;
+  },[bStmt]);
+
+  // Helper to compute variance for a line
+  const varFor=(aLine,bLine)=>{
+    if(!bLine)return null;
+    const actMo=aLine?.m?aLine.m[curMonthIdx]||0:0;
+    const budMo=bLine.m?bLine.m[curMonthIdx]||0:0;
+    const actYtd=aLine?.m?aLine.m.slice(0,curMonthIdx+1).reduce((s,v)=>s+(v||0),0):(aLine?.a||0);
+    const budYtd=bLine.m?bLine.m.slice(0,curMonthIdx+1).reduce((s,v)=>s+(v||0),0):(bLine.a||0);
+    const diffMo=actMo-budMo;const pctMo=budMo?((actMo-budMo)/Math.abs(budMo)*100):0;
+    const diffYtd=actYtd-budYtd;const pctYtd=budYtd?((actYtd-budYtd)/Math.abs(budYtd)*100):0;
+    const isExpense=((aLine||bLine).n||'').toLowerCase().match(/expense|payroll|management|marketing|contract|repair|turnover|utility|insurance|capital/);
+    const pct=viewMode==='month'?pctMo:pctYtd;
+    const isFlagged=Math.abs(pct)>=THRESHOLD;
+    return{actMo,budMo,diffMo,pctMo,actYtd,budYtd,diffYtd,pctYtd,isExpense:!!isExpense,isFlagged};
+  };
+
+  // Parse actual stmt into sections (same logic as Income Statement tab)
+  const sections=useMemo(()=>{
+    const out=[];let cur=null;
+    stmt.forEach(line=>{
+      if(line.t==='hdr'){
+        if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
+        cur={name:line.n,subsections:[],curSub:[],grandLine:null};
+      } else if(line.t==='sub'){
+        if(cur){
+          if(line.n.startsWith('Total ')){cur.subsections.push({totalLine:line,items:cur.curSub});cur.curSub=[];}
+          else{cur.subsections.push({totalLine:null,items:[...cur.curSub,line]});cur.curSub=[];}
+        }
+      } else if(line.t==='grand'){
+        if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}
+          if(cur.subsections.length>0&&!cur.grandLine){cur.grandLine=line;}
+          else{out.push(cur);out.push({name:null,subsections:[],curSub:[],grandLine:line});cur=null;}
+        } else{out.push({name:null,subsections:[],curSub:[],grandLine:line});}
+      } else if(cur){cur.curSub.push(line);}
     });
-    return rows;
-  },[stmt,bStmt]);
+    if(cur){if(cur.curSub.length>0){cur.subsections.push({totalLine:null,items:cur.curSub});cur.curSub=[];}out.push(cur);}
+    return out;
+  },[stmt]);
 
-  const flaggedCount=variances.filter(r=>r.isFlagged).length;
-  const overBudget=variances.filter(r=>r.isFlagged&&((r.isExpense&&r.diff>0)||(!r.isExpense&&r.diff<0)));
-  const underBudget=variances.filter(r=>r.isFlagged&&((r.isExpense&&r.diff<0)||(!r.isExpense&&r.diff>0)));
+  // Count flagged items for summary
+  const allVarLines=useMemo(()=>{
+    const out=[];
+    stmt.forEach(l=>{if(l.t==='total'||l.t==='grand'||l.t==='sub'){const v=varFor(l,budgetMap[l.n]);if(v)out.push({...v,n:l.n});}});
+    return out;
+  },[stmt,budgetMap,curMonthIdx,viewMode]);
+  const flaggedCount=allVarLines.filter(r=>r.isFlagged).length;
+  const gDiff=viewMode==='month'?'diffMo':'diffYtd';
+  const gPct=viewMode==='month'?'pctMo':'pctYtd';
+  const overBudget=allVarLines.filter(r=>r.isFlagged&&((r.isExpense&&r[gDiff]>0)||(!r.isExpense&&r[gDiff]<0)));
+  const underBudget=allVarLines.filter(r=>r.isFlagged&&((r.isExpense&&r[gDiff]<0)||(!r.isExpense&&r[gDiff]>0)));
 
-  const secColors={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
+  const allOpen=sections.every(sec=>sec.subsections.every(sub=>!sub.totalLine||openSubSections[sec.name+'|'+sub.totalLine.n]===true));
+  const toggleAll=()=>{
+    if(allOpen){
+      // Collapse to default: sections open, subsections collapsed
+      const o={};sections.forEach(sec=>{o[sec.name]=true;});
+      setOpenSections(o);setOpenSubSections({});
+    } else {
+      // Expand all: sections open, all subsections open
+      const o={};const s={};
+      sections.forEach(sec=>{o[sec.name]=true;sec.subsections.forEach(sub=>{if(sub.totalLine)s[sec.name+'|'+sub.totalLine.n]=true;});});
+      setOpenSections(o);setOpenSubSections(s);
+    }
+  };
+
+  const secAccent={'REVENUE':C.navy,'OPERATING EXPENSES':C.orange,'INTEREST EXPENSE':C.txM,'PARTNERSHIP & OTHER EXPENSES':C.txM,'CAPITAL EXPENDITURES':C.txM,'DEBT SERVICE':C.txM};
+  const COLS=10;
+  const mono={fontVariantNumeric:"tabular-nums"};
+
+  // Render a variance row
+  const VarRow=({line,indent,fw,fs,isSummary})=>{
+    const bLine=budgetMap[line.n];
+    const v=varFor(line,bLine);
+    if(!v){
+      const actMo=line.m?line.m[curMonthIdx]||0:0;
+      const actYtd=line.m?line.m.slice(0,curMonthIdx+1).reduce((s,val)=>s+(val||0),0):(line.a||0);
+      const bb=isSummary?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
+      const dash="\u2013";
+      return(
+        <tr><td style={{padding:`4px 10px 4px ${indent}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:bb}}>{line.n}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actMo<0?C.red:C.txM,borderBottom:bb,...mono}}>{actMo!==0?fF(actMo):dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actMo<0?C.red:actMo>0?C.green:C.txL,borderBottom:bb,...mono}}>{actMo!==0?(actMo>=0?"+":"")+fF(actMo):dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actYtd<0?C.red:C.txM,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{actYtd!==0?fF(actYtd):dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actYtd<0?C.red:actYtd>0?C.green:C.txL,borderBottom:bb,...mono}}>{actYtd!==0?(actYtd>=0?"+":"")+fF(actYtd):dash}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"4px 8px",borderBottom:bb}}></td>
+        </tr>);
+    }
+    const activeDiff=viewMode==='month'?v.diffMo:v.diffYtd;
+    const isNoi=line.n.includes('Net Operating Income')||line.n.includes('Net Income');
+    const bg=isNoi&&line.t==='grand'?C.goldBg:v.isFlagged?(v.isExpense&&activeDiff>0||!v.isExpense&&activeDiff<0?C.red+"06":C.green+"06"):"transparent";
+    const moVC=v.isExpense?(v.diffMo>0?C.red:v.diffMo<0?C.green:C.txM):(v.diffMo>=0?C.green:C.red);
+    const ytdVC=v.isExpense?(v.diffYtd>0?C.red:v.diffYtd<0?C.green:C.txM):(v.diffYtd>=0?C.green:C.red);
+    const bb=isSummary?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
+    const clr=isNoi?C.gold:isSummary?C.navy:C.txM;
+    return(
+      <tr style={{background:bg}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background=bg}>
+        <td style={{padding:`4px 10px 4px ${indent}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actMo<0?C.red:clr,borderBottom:bb,...mono}}>{fF(v.actMo)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budMo)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.diffMo>=0?"+":""}{fF(v.diffMo)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.pctMo>=0?"+":""}{v.pctMo.toFixed(1)}%</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actYtd<0?C.red:clr,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{fF(v.actYtd)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budYtd)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.diffYtd>=0?"+":""}{fF(v.diffYtd)}</td>
+        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.pctYtd>=0?"+":""}{v.pctYtd.toFixed(1)}%</td>
+        <td style={{padding:"4px 8px",textAlign:"center",borderBottom:bb}}>{v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&activeDiff>0||!v.isExpense&&activeDiff<0?C.red:C.green}}/>:""}</td>
+      </tr>
+    );
+  };
 
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
+    {/* Controls */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+      <div style={{fontSize:11,color:C.txL}}>Actuals vs 2026 budget{viewMode==='month'?` \u00B7 ${curMonthLabel}`:` \u00B7 YTD through ${curMonthLabel}`}</div>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={toggleAll} style={{padding:"6px 12px",fontSize:11,background:allOpen?C.navy:C.card,border:`1px solid ${allOpen?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:allOpen?"#fff":C.txM,fontWeight:500}}>
+          {allOpen?"Collapse All":"Expand All"}</button>
+        <div style={{display:"flex",gap:0,border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
+          <button onClick={()=>setViewMode('month')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",fontFamily:"inherit",background:viewMode==='month'?C.navy:"#fff",color:viewMode==='month'?"#fff":C.txM}}>{curMonthLabel}</button>
+          <button onClick={()=>setViewMode('ytd')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",borderLeft:`1px solid ${C.border}`,fontFamily:"inherit",background:viewMode==='ytd'?C.navy:"#fff",color:viewMode==='ytd'?"#fff":C.txM}}>Year-to-Date</button>
+        </div>
+      </div>
+    </div>
+
     {/* Summary callouts */}
     {overBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.red+"08",borderLeft:`3px solid ${C.red}`,borderRadius:"0 8px 8px 0"}}>
       <span style={{fontSize:13,flexShrink:0}}>{"\u26A0\uFE0F"}</span>
       <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
         <strong style={{color:C.red}}>{overBudget.length} line item{overBudget.length>1?"s":""} missing budget by {THRESHOLD}%+:</strong>{" "}
-        {overBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r.pct>=0?"+":""}{r.pct.toFixed(1)}%)</span>)}
+        {overBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r[gPct]>=0?"+":""}{r[gPct].toFixed(1)}%)</span>)}
       </div>
     </div>}
     {underBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.green+"08",borderLeft:`3px solid ${C.green}`,borderRadius:"0 8px 8px 0"}}>
       <span style={{fontSize:13,flexShrink:0}}>{"\u2B50"}</span>
       <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
         <strong style={{color:C.green}}>{underBudget.length} line item{underBudget.length>1?"s":""} outperforming budget by {THRESHOLD}%+:</strong>{" "}
-        {underBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r.pct>=0?"+":""}{r.pct.toFixed(1)}%)</span>)}
+        {underBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong>{r.n}</strong> ({r[gPct]>=0?"+":""}{r[gPct].toFixed(1)}%)</span>)}
       </div>
     </div>}
 
-    <Card title="Budget Variance Analysis" sub={`${prop.name} \u00B7 ${prop.period} \u00B7 ${flaggedCount} items flagged at \u00B1${THRESHOLD}%`} noPad>
-      <div style={{overflowX:"auto",padding:"0 0 8px"}}>
-        <table style={{width:"100%",borderCollapse:"collapse",minWidth:600}}>
+    <Card title="Budget Variance Analysis" sub={`${prop.name} \u00B7 ${viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel} \u00B7 ${flaggedCount} items flagged at \u00B1${THRESHOLD}%`} noPad>
+      <div style={{overflow:"auto",maxHeight:"70vh",padding:"0 0 8px"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",minWidth:1000}}>
           <thead style={{position:"sticky",top:0,zIndex:2}}><tr style={{background:C.alt}}>
             <TH style={{minWidth:220}}>Account</TH>
-            <TH align="right">Actual</TH>
-            <TH align="right">Budget</TH>
-            <TH align="right">Variance $</TH>
-            <TH align="right">Variance %</TH>
-            <TH align="center" style={{width:60}}>Flag</TH>
+            <TH align="right">{curMonthLabel} Actual</TH>
+            <TH align="right">{curMonthLabel} Budget</TH>
+            <TH align="right">Mo Var $</TH>
+            <TH align="right">Mo Var %</TH>
+            <TH align="right" style={{borderLeft:`2px solid ${C.border}`}}>YTD Actual</TH>
+            <TH align="right">YTD Budget</TH>
+            <TH align="right">YTD Var $</TH>
+            <TH align="right">YTD Var %</TH>
+            <TH align="center" style={{width:50}}>Flag</TH>
           </tr></thead>
           <tbody>
-            {variances.map((r,i)=>{
-              if(r.t==='hdr'){
-                const sc=secColors[r.n]||C.navy;
-                return(<tr key={i}><td colSpan={6} style={{padding:"10px 10px 4px",fontSize:11.5,fontWeight:700,color:sc,borderBottom:`2px solid ${sc}`,letterSpacing:".03em",textTransform:"uppercase"}}>{r.n}</td></tr>);
-              }
-              const isGrand=r.t==='grand';
-              const hl=isGrand&&(r.n.includes('Net Operating Income')||r.n.includes('Net Income'));
-              const bg=hl?C.goldBg:isGrand?"transparent":r.isFlagged?(r.isExpense&&r.diff>0||!r.isExpense&&r.diff<0?C.red+"06":C.green+"06"):"transparent";
-              const varColor=r.isExpense?(r.diff>0?C.red:r.diff<0?C.green:C.txM):(r.diff>=0?C.green:C.red);
-              const indent=r.t==='sub'?24:r.t==='total'?14:10;
-              const fw=isGrand?700:r.t==='total'?600:400;
-              const fs=isGrand?12:11.5;
-              return(<tr key={i} style={{background:bg}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background=bg}>
-                <td style={{padding:`6px 10px 6px ${indent}px`,fontSize:fs,fontWeight:fw,color:hl?C.gold:C.navy,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`}}>{r.n}</td>
-                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:fw,color:r.actual<0?C.red:C.navy,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.actual)}</td>
-                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,color:C.txM,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.budget)}</td>
-                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:600,color:varColor,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.diff>=0?"+":""}{fF(r.diff)}</td>
-                <td style={{padding:"6px 10px",textAlign:"right",fontSize:fs,fontWeight:600,color:varColor,borderBottom:`1px solid ${isGrand?C.border:C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.pct>=0?"+":""}{r.pct.toFixed(1)}%</td>
-                <td style={{padding:"6px 10px",textAlign:"center",borderBottom:`1px solid ${isGrand?C.border:C.borderL}`}}>{r.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:r.isExpense&&r.diff>0||!r.isExpense&&r.diff<0?C.red:C.green}}/>:""}</td>
-              </tr>);
+            {sections.map((sec,si)=>{
+              const accent=secAccent[sec.name]||C.navy;
+              const isOpen=openSections[sec.name]!==false;
+              const hasLines=sec.subsections.some(s=>s.items.length>0);
+              return(<React.Fragment key={si}>
+                {sec.name&&<tr onClick={()=>hasLines&&toggleSec(sec.name)} style={{cursor:hasLines?"pointer":"default"}} onMouseEnter={e=>{if(hasLines)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                  <td colSpan={COLS} style={{padding:"10px 10px 4px",fontSize:11.5,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase"}}>
+                    {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
+                    {sec.name}
+                  </td>
+                </tr>}
+                {isOpen&&sec.subsections.map((sub,subIdx)=>{
+                  const subKey=sec.name+'|'+(sub.totalLine?sub.totalLine.n:subIdx);
+                  const hasSubItems=sub.items.length>0;
+                  const isSubOpen=!sub.totalLine||openSubSections[subKey]===true;
+                  const canToggle=hasSubItems&&!!sub.totalLine;
+                  return(<React.Fragment key={subIdx}>
+                    {isSubOpen&&sub.items.map((line,li)=>{
+                      const isG=line.t==='total';const isS=line.t==='sub';
+                      return <VarRow key={li} line={line} indent={line.l?line.l*14+12:isG?12:isS?22:26} fw={isG?700:isS?600:400} fs={isG?11:isS?11:10.5} isSummary={isG||isS}/>;
+                    })}
+                    {sub.totalLine&&(()=>{
+                      const line=sub.totalLine;
+                      const bLine=budgetMap[line.n];
+                      const v=varFor(line,bLine);
+                      const moVC=v?(v.isExpense?(v.diffMo>0?C.red:v.diffMo<0?C.green:C.txM):(v.diffMo>=0?C.green:C.red)):C.txM;
+                      const ytdVC=v?(v.isExpense?(v.diffYtd>0?C.red:v.diffYtd<0?C.green:C.txM):(v.diffYtd>=0?C.green:C.red)):C.txM;
+                      return(<tr onClick={()=>canToggle&&toggleSubSec(subKey)} style={{cursor:canToggle?"pointer":"default",background:C.alt}}>
+                        <td style={{padding:"4px 12px",fontSize:11,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap"}}>
+                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
+                          {line.n}
+                        </td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:650,color:v&&v.actMo<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.actMo):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budMo):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffMo>=0?"+":"")+fF(v.diffMo):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctMo>=0?"+":"")+v.pctMo.toFixed(1)+"%":"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:650,color:v&&v.actYtd<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono,borderLeft:`2px solid ${C.border}`}}>{v?fF(v.actYtd):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budYtd):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffYtd>=0?"+":"")+fF(v.diffYtd):"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctYtd>=0?"+":"")+v.pctYtd.toFixed(1)+"%":"\u2013"}</td>
+                        <td style={{padding:"4px 8px",textAlign:"center",borderBottom:`2px solid ${C.border}`}}>{v&&v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)>0||!v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)<0?C.red:C.green}}/>:""}</td>
+                      </tr>);
+                    })()}
+                  </React.Fragment>);
+                })}
+                {sec.grandLine&&<VarRow line={sec.grandLine} indent={10} fw={700} fs={12} isSummary/>}
+              </React.Fragment>);
             })}
           </tbody>
         </table>

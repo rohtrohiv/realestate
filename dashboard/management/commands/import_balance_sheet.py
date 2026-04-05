@@ -103,13 +103,15 @@ class Command(BaseCommand):
         i = 0
         while i < len(raw_lines):
             line = raw_lines[i]
-            if 'Total Units:' in line:
+            if re.search(r'Total Units[:\s]\s*\d+', line):
                 # Start of a property block
-                units_match = re.search(r'Total Units:\s*(\d+)', line)
+                units_match = re.search(r'Total Units[:\s]\s*(\d+)', line)
                 total_units = int(units_match.group(1)) if units_match else None
 
                 sqft_line = raw_lines[i + 1] if i + 1 < len(raw_lines) else ''
-                sqft_match = re.search(r'Rentable Sqft:\s*([\d,]+)', sqft_line)
+                # Handle malformed sqft lines where comma in number merges with next field
+                # e.g. "Rentable Sqft 223,171403--Fusion" -> sqft=223171
+                sqft_match = re.search(r'Rentable Sqft[:\s]\s*([\d,]+)', sqft_line)
                 rentable_sqft = int(sqft_match.group(1).replace(',', '')) if sqft_match else None
 
                 # Find property name and code
@@ -242,9 +244,51 @@ class Command(BaseCommand):
         if unmapped:
             self.stdout.write(f'Could not find codes for {len(unmapped)} properties: {", ".join(sorted(unmapped))}')
 
+        # Deduplicate: when multiple entity blocks map to the same property code,
+        # keep only the LAST block's data (accounting exports list sub-entities
+        # first, then the consolidated entity last).
+        from collections import OrderedDict
+        items_by_prop = OrderedDict()
+        for item in items:
+            items_by_prop[item.property_code] = items_by_prop.get(item.property_code, [])
+        # Re-walk items to find block boundaries per property code
+        prop_blocks = {}  # property_code -> list of lists (each list = one block)
+        current_block = {}  # property_code -> current block list
+        prev_code = None
+        for item in items:
+            code = item.property_code
+            if code not in prop_blocks:
+                prop_blocks[code] = []
+                current_block[code] = []
+            # Detect new block: if we see this code again after seeing a different code,
+            # or if this is a header-level item that restarts a block
+            if prev_code != code and current_block.get(code):
+                prop_blocks[code].append(current_block[code])
+                current_block[code] = []
+            current_block[code].append(item)
+            prev_code = code
+        # Flush remaining blocks
+        for code, block in current_block.items():
+            if block:
+                prop_blocks[code].append(block)
+
+        # Keep only the first block per property (the consolidated property BS;
+        # subsequent blocks are sub-entities/funds that would double-count)
+        deduped = []
+        dup_count = 0
+        for code, block_list in prop_blocks.items():
+            if len(block_list) > 1:
+                dup_count += 1
+                self.stdout.write(f'  {code}: {len(block_list)} entity blocks found — keeping first block ({len(block_list[0])} rows)')
+            deduped.extend(block_list[0])
+
+        if dup_count:
+            self.stdout.write(f'Deduplicated {dup_count} properties with multiple entity blocks')
+        self.stdout.write(f'Final: {len(deduped)} rows from {len(prop_blocks)} properties')
+
         if dry_run:
             self.stdout.write('DRY RUN — no data saved')
-            for item in items[:10]:
+            for item in deduped[:10]:
                 self.stdout.write(f'  {item.property_code} | {item.account_code} {item.account_name} | curr={item.current_month_amount} | prior={item.prior_month_amount} | chg={item.net_change}')
             return
 
@@ -253,6 +297,6 @@ class Command(BaseCommand):
         ComparativeBalanceSheet.objects.all().delete()
         self.stdout.write(f'Cleared {old_count} existing rows')
 
-        ComparativeBalanceSheet.objects.bulk_create(items, batch_size=5000)
-        as_of = items[0].as_of_date if items else 'unknown'
-        self.stdout.write(f'Done! Imported {len(items)} rows from {len(blocks) - len(unmapped)} properties (as of {as_of})')
+        ComparativeBalanceSheet.objects.bulk_create(deduped, batch_size=5000)
+        as_of = deduped[0].as_of_date if deduped else 'unknown'
+        self.stdout.write(f'Done! Imported {len(deduped)} rows from {len(prop_blocks)} properties (as of {as_of})')

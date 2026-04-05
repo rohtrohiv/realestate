@@ -3788,6 +3788,12 @@ def card_transactions_analytics(request):
 		_cols = [d.name for d in _cur.description]
 		all_txns = [dict(zip(_cols, row)) for row in _cur.fetchall()]
 
+	# Cardholder filter
+	all_cardholders = sorted({t['cardholder'] for t in all_txns if t['cardholder']})
+	selected_cardholder = request.GET.get('cardholder', '').strip()
+	if selected_cardholder:
+		all_txns = [t for t in all_txns if t['cardholder'] == selected_cardholder]
+
 	# Core metrics
 	_amounts = [t['transaction_amount'] for t in all_txns if t['transaction_amount'] is not None]
 	total_spend = sum(_amounts) if _amounts else Decimal('0')
@@ -3967,12 +3973,14 @@ def card_transactions_analytics(request):
 		}]
 	}
 
-	transactions_table = sorted(
-		[{k: t[k] for k in ('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount', 'cardholder', 'merchant_city', 'transaction_type')}
-		 for t in all_txns if t['transaction_amount'] is not None],
-		key=lambda x: (x['effective_date'] or datetime.min.date(), x['transaction_amount'] or Decimal('0')),
-		reverse=True
-	)[:25]
+	_txn_rows = [{k: t[k] for k in ('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount', 'cardholder', 'merchant_city', 'transaction_type')}
+		 for t in all_txns if t['transaction_amount'] is not None]
+
+	# Recent: sorted by date descending
+	transactions_table = sorted(_txn_rows, key=lambda x: (x['effective_date'] or datetime.min.date()), reverse=True)[:25]
+
+	# High-value: sorted by amount descending
+	high_value_table = sorted(_txn_rows, key=lambda x: (x['transaction_amount'] or Decimal('0')), reverse=True)[:25]
 
 	range_days = max((end_date - start_date).days + 1, 1)
 	daily_average = total_spend / range_days if range_days else Decimal('0')
@@ -3985,10 +3993,11 @@ def card_transactions_analytics(request):
 		if t['transaction_amount'] is not None and t['merchant_country'].upper() not in _us
 	) or Decimal('0')
 
-	# Flagged / high-risk transactions
+	# Flagged / high-risk transactions (current month only)
 	_HIGH_VALUE = Decimal('2500')
+	_current_month_start = default_end.replace(day=1)
 	flagged_transactions = []
-	for t in all_txns:
+	for t in [t for t in all_txns if t['effective_date'] and t['effective_date'] >= _current_month_start]:
 		flags = []
 		if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'):
 			flags.append('Disputed')
@@ -4031,6 +4040,7 @@ def card_transactions_analytics(request):
 		'merchant_chart_json': json.dumps(merchant_chart),
 		'category_chart_json': json.dumps(category_chart),
 		'transactions_table': transactions_table,
+		'high_value_table': high_value_table,
 		'start_date': start_date.strftime(date_format) if start_date else '',
 		'end_date': end_date.strftime(date_format) if end_date else '',
 		'daily_average': daily_average,
@@ -4041,6 +4051,8 @@ def card_transactions_analytics(request):
 		'flagged_transactions': flagged_transactions[:50],
 		'flagged_count': flagged_count,
 		'flagged_total': flagged_total,
+		'all_cardholders': all_cardholders,
+		'selected_cardholder': selected_cardholder,
 	}
 
 	context = _apply_sso_context(context, request)
