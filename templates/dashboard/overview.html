@@ -2902,6 +2902,7 @@ function renderOvSnapshotTable(rows) {
   // Check if rows have extra detail fields
   var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
   var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
+  var hasExposure = _ovSnapCurrentKey === 'exposure' && sorted.length > 0 && sorted[0].vacant !== undefined;
   var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
   var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
   var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
@@ -2911,6 +2912,8 @@ function renderOvSnapshotTable(rows) {
   var codeHdr = '<th data-sort="code" onclick="sortOvSnapshot(\'code\');" style="width:50px;">Code <span class="ov-sort-arrow">&#9660;</span></th>';
   if (hasExpirations) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (hasExposure) {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasServiceReq) {
@@ -2964,6 +2967,12 @@ function renderOvSnapshotTable(rows) {
       sumRenewed += ren;
       html += '<td style="text-align:right;">' + exp + '</td>';
       html += '<td style="text-align:right;">' + ren + '</td>';
+    } else if (hasExposure) {
+      var _expUnits = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+      sumVacant += _expUnits;
+      sumTotal += (r.total || 0);
+      html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
+      html += '<td style="text-align:right;">' + _expUnits + '</td>';
     } else if (hasOccupied) {
       sumOcc += (r.occupied || 0);
       sumTotal += (r.total || 0);
@@ -2999,6 +3008,12 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + sumExp.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + sumRenewed.toLocaleString() + '</td>';
     html += '<td style="text-align:right;">' + totalConv + '%</td>';
+  } else if (hasExposure) {
+    var expFooterPct = sumTotal > 0 ? (sumVacant / sumTotal * 100).toFixed(2) : '0.00';
+    html += '<td>Total (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
+    html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
+    html += '<td style="text-align:right;">' + expFooterPct + '%</td>';
   } else if (hasOccupied) {
     var occFooterVal = sumTotal > 0 ? (sumOcc / sumTotal * 100).toFixed(2) : '0.00';
     html += '<td>Total (' + sorted.length + ')</td>';
