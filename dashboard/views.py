@@ -16541,7 +16541,29 @@ def dashboard(request):
 						kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
 						kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
 						kpi_overrides['renewal_yoy_show'] = True
-						print(f'[RENEWAL_CONV_YOY] py_rate={py_rate}%, cy_rate={cy_rate}%, diff={yoy_diff}%')
+					# Override: use snapshot API PY data for consistency with Portfolio Overview
+					try:
+						from datetime import date as _rc_date_cls
+						_rc_py_as_of = _rc_date_cls(_rc_latest.year - 1, _rc_latest.month, 1)
+						import calendar as _rc_cal
+						_rc_py_last = _rc_cal.monthrange(_rc_py_as_of.year, _rc_py_as_of.month)[1]
+						_rc_py_as_of = _rc_date_cls(_rc_py_as_of.year, _rc_py_as_of.month, _rc_py_last)
+						_rc_py_snap = property_snapshots_api(request, _as_of_date=_rc_py_as_of)
+						import json as _rc_json
+						_rc_py_data = _rc_json.loads(_rc_py_snap.content)
+						_rc_py_rows = (_rc_py_data.get('renewal_conversion') or {}).get('rows', [])
+						if _rc_py_rows:
+							_rc_py_exp_sum = sum(r.get('expirations', 0) or 0 for r in _rc_py_rows)
+							_rc_py_ren_sum = sum(r.get('renewed', 0) or 0 for r in _rc_py_rows)
+							if _rc_py_exp_sum > 0:
+								py_rate = round(_rc_py_ren_sum / _rc_py_exp_sum * 100, 1)
+								cy_rate = kpi_overrides['renewal_conversion']
+								yoy_diff = round(cy_rate - py_rate, 1)
+								kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
+								kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
+								kpi_overrides['renewal_yoy_show'] = True
+					except Exception:
+						pass
 
 		except Exception as _rc_exc:
 			import traceback; traceback.print_exc()
