@@ -1,14 +1,61 @@
 {% load static %}
 <!-- ── Olympus AI floating button ── -->
-<button class="ai-float-btn" id="aiToggle" onclick="toggleAI()" title="Olympus AI">
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-  <span class="ai-btn-label">Olympus AI</span>
+<button class="ai-float-btn" id="aiToggle" onclick="_ollyTier==='voice'?ollyVoiceToggle():toggleAI()" title="{{ olly_tier|default:'none' }}" >
+  <svg id="aiToggleIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+  <span class="ai-btn-label" id="aiToggleLabel">Olympus AI</span>
   <span class="ai-dot" id="aiDot"></span>
 </button>
+
+<!-- ── Olly response overlay (replaces panel for voice mode) ── -->
+<div id="ollyOverlay">
+  <button class="olly-close" onclick="closeOllyOverlay()">&times;</button>
+  <div class="olly-hdr">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+    Olly
+    <label style="margin-left:auto;cursor:pointer;display:flex;align-items:center;gap:4px;font-size:10px;color:#94A3B8;text-transform:none;letter-spacing:0;" title="Drop or paste images too">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <input type="file" id="ollyFileInput" accept=".png,.jpg,.jpeg,.gif,.webp,.xlsx,.csv,.txt,.pdf" style="display:none;" onchange="if(this.files[0]) _attachFile(this.files[0]);">
+      Upload
+    </label>
+  </div>
+  <div class="olly-body" id="ollyOverlayBody"></div>
+  <div style="padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.08);">
+    <div id="ollyTextBar" style="display:none;flex;gap:4px;align-items:center;">
+      <input type="text" id="ollyTextInput" placeholder="Paste a file path or type a message..."
+        style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:#E2E8F0;font-size:12px;outline:none;"
+        onkeydown="if(event.key==='Enter'&&this.value.trim()){_ollyProcessingVoice=false;_sendToOlly(this.value.trim());this.value='';document.getElementById('ollyTextBar').style.display='none';}" />
+      <button onclick="var inp=document.getElementById('ollyTextInput');if(inp.value.trim()){_ollyProcessingVoice=false;_sendToOlly(inp.value.trim());inp.value='';document.getElementById('ollyTextBar').style.display='none';}"
+        style="background:#E8B74A;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;color:#0F172A;font-size:11px;font-weight:600;">Send</button>
+    </div>
+    <button id="ollyTypeToggle" onclick="var bar=document.getElementById('ollyTextBar');var vis=bar.style.display==='flex';bar.style.display=vis?'none':'flex';if(!vis)document.getElementById('ollyTextInput').focus();"
+      style="background:none;border:none;cursor:pointer;color:#94A3B8;font-size:10px;display:flex;align-items:center;gap:4px;padding:2px 0;"
+      title="Type or paste a file path">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h8M6 16h12"/></svg>
+      Type / Paste
+    </button>
+  </div>
+</div>
+
+<!-- ── Olly Hand Raise Widget (shown during meeting mode when Olly has something to say) ── -->
+<div id="olly-hand-raise" style="display:none;position:fixed;bottom:90px;right:24px;z-index:99999;flex-direction:column;align-items:flex-end;gap:6px;">
+  <div id="olly-hand-raise-preview" style="background:#1e1b4b;color:#c4b5fd;font-size:12px;padding:8px 12px;border-radius:10px;max-width:260px;line-height:1.4;box-shadow:0 4px 20px rgba(0,0,0,0.4);border:1px solid #6c3fc5;"></div>
+  <button onclick="ollyMeetingSpeak()" title="Let Olly speak" style="background:#6c3fc5;border:none;border-radius:50%;width:52px;height:52px;font-size:22px;cursor:pointer;box-shadow:0 4px 16px rgba(108,63,197,0.6);animation:olly-hand-pulse 1.4s ease-in-out infinite;">🤚</button>
+</div>
+<style>
+@keyframes olly-hand-pulse {
+  0%,100% { transform:scale(1); box-shadow:0 4px 16px rgba(108,63,197,0.6); }
+  50% { transform:scale(1.12); box-shadow:0 4px 28px rgba(108,63,197,0.9); }
+}
+</style>
 
 <!-- ── AI Panel ── -->
 <div id="aiPanel">
   <div class="ai-panel-inner">
+
+    <!-- Left-edge resize handle -->
+    <div class="ai-resize-handle" id="aiResizeHandle" title="Drag to resize panel">
+      <div class="ai-resize-grip"></div>
+    </div>
 
     <!-- Header -->
     <div class="ai-panel-header">
@@ -29,18 +76,29 @@
       <button class="ai-tab active" data-mode="chat" style="--tab-color:#2E86C1" onclick="setMode('chat',this)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>Chat
       </button>
-      <button class="ai-tab" data-mode="insights" style="--tab-color:#E8B74A" onclick="setMode('insights',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg>Insights
+      <button class="ai-tab" data-mode="agent" style="--tab-color:#8B5CF6" onclick="setMode('agent',this)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>Agent
       </button>
-      <button class="ai-tab" data-mode="search" style="--tab-color:#48C9B0" onclick="setMode('search',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Search
+      <button id="olly-meeting-btn" class="ai-tab" style="--tab-color:#059669;background:#059669;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;margin-left:auto;" onclick="startMeetingMode()" title="Listen to your meeting silently — Olly raises her hand when she has something to say">
+        🎙 Meeting Mode
       </button>
-      <button class="ai-tab" data-mode="report" style="--tab-color:#A78BFA" onclick="setMode('report',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Reports
+    </div>
+
+    <!-- Mode description banner -->
+    <div class="ai-mode-banner" id="aiModeBanner" style="display:none;">
+      <div class="ai-mode-banner-inner">
+        <span class="ai-mode-banner-icon" id="aiModeBannerIcon"></span>
+        <span class="ai-mode-banner-text" id="aiModeBannerText"></span>
+      </div>
+      <button class="ai-mode-banner-close" onclick="dismissModeBanner()">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
-      <button class="ai-tab" data-mode="agent" style="--tab-color:#F97316" onclick="setMode('agent',this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Agent
-      </button>
+    </div>
+
+    <!-- Page context indicator -->
+    <div id="aiContextBar" style="display:none;padding:4px 16px;font-size:10px;color:#94A3B8;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.06);display:flex;align-items:center;gap:6px;">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span id="aiContextText">Using current portfolio context</span>
     </div>
 
     <!-- Quick Actions bar (persistent, below tabs) -->
@@ -63,31 +121,91 @@
         </div>
         <div>
           <div class="ai-empty-title" id="modeTitle">Chat Mode</div>
-          <div class="ai-empty-desc" id="modeDesc">Ask questions about your portfolio data and get instant answers.</div>
+          <div class="ai-empty-desc" id="modeDesc">Ask anything about your portfolio — occupancy, financials, draft emails, run queries, and more.</div>
         </div>
       </div>
     </div>
 
     <!-- Input -->
     <div class="ai-input-wrap">
+      <!-- File attachment preview (shown when file selected) -->
+      <div class="ai-file-preview" id="aiFilePreview" style="display:none;">
+        <img id="aiFileThumb" style="display:none;width:32px;height:32px;object-fit:cover;border-radius:4px;flex-shrink:0;" alt="preview"/>
+        <svg id="aiFileIcon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span id="aiFileName" class="ai-file-name"></span>
+        <button class="ai-file-remove" onclick="clearFile()" title="Remove file">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
       <div class="ai-input-row">
+        <!-- Hidden file input -->
+        <input type="file" id="aiFileInput" accept=".xlsx,.xls,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.pdf" style="display:none;" onchange="onFileSelected(this)"/>
+        <!-- Upload button -->
+        <button class="ai-upload-btn" id="aiUploadBtn" onclick="document.getElementById('aiFileInput').click()" title="Upload file or image (.xlsx, .csv, .txt, .png, .jpg)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="12" y1="18" x2="12" y2="12"/>
+            <polyline points="9 15 12 12 15 15"/>
+          </svg>
+        </button>
         <input class="ai-input" id="aiInput" placeholder="Ask about your portfolio data…"
           oninput="document.getElementById('aiSend').classList.toggle('ready', this.value.trim().length>0)"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendAI();}"/>
+        <button class="ai-voice-btn" id="aiMicBtn" onclick="toggleVoiceInput()" title="Click to talk to Olly">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
+            <path d="M19 10v2a7 7 0 01-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
         <button class="ai-send" id="aiSend" onclick="sendAI()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         </button>
       </div>
-      <div class="ai-footer">Powered by Claude · Olympus AI</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px;">
+        <div class="ai-footer">Powered by Claude · Olympus AI</div>
+        <button id="aiHandsFreeBtn" onclick="toggleHandsFree()" title="Hands-free mode: continuous voice chat with 'Hey Olly' wake word"
+          style="background:none;border:none;cursor:pointer;color:#64748B;font-size:9px;font-weight:600;display:flex;align-items:center;gap:4px;padding:2px 6px;border-radius:6px;transition:all .2s;"
+          onmouseover="this.style.color='#E8B74A'" onmouseout="this.style.color=_handsFree?'#E8B74A':'#64748B'">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>
+          Hey Olly
+        </button>
+      </div>
     </div>
 
   </div>
 </div>
 
 <script>
-// ── Olympus AI Panel ──
+// ── Olympus AI — tier: {{ olly_tier|default:"none" }} ──
+var _ollyTier = '{{ olly_tier|default:"none" }}';
 let aiOpen = false;
 let activeMode = 'chat';
+
+// ── Per-mode chat histories ──
+const chatHistories = { chat: '', agent: '' };
+// ── Per-mode structured message history (for API context) ──
+const messageHistories = { chat: [], agent: [] };
+
+function saveCurrentHistory() {
+  const msgs = document.getElementById('aiMessages');
+  const nodes = Array.from(msgs.children).filter(n => n.id !== 'aiEmpty');
+  chatHistories[activeMode] = nodes.map(n => n.outerHTML).join('');
+}
+
+function restoreHistory(mode) {
+  const msgs = document.getElementById('aiMessages');
+  Array.from(msgs.children).filter(n => n.id !== 'aiEmpty').forEach(n => n.remove());
+  if (chatHistories[mode]) {
+    msgs.insertAdjacentHTML('beforeend', chatHistories[mode]);
+    document.getElementById('aiEmpty').style.display = 'none';
+    msgs.scrollTop = msgs.scrollHeight;
+  } else {
+    document.getElementById('aiEmpty').style.display = 'flex';
+  }
+}
 
 // ── Detect current page from URL ──
 function getCurrentPage(){
@@ -102,112 +220,61 @@ function getCurrentPage(){
   return 'dashboard'; // default: /dashboard/ or /
 }
 
-// ── Base mode labels / colors (shared across pages) ──
+// ── Base mode labels / colors / descriptions (shared across pages) ──
 const modeBase = {
-  chat:     { label: 'Chat Mode',     color: '#2E86C1' },
-  insights: { label: 'Insights Mode', color: '#E8B74A' },
-  search:   { label: 'Search Mode',   color: '#48C9B0' },
-  report:   { label: 'Reports Mode',  color: '#A78BFA' },
-  agent:    { label: 'Agent Mode',    color: '#F97316' },
+  chat:  { label: 'Chat',  color: '#2E86C1', summary: 'Ask questions about your portfolio — occupancy, financials, staff contacts, property details, and more.' },
+  agent: { label: 'Agent', color: '#8B5CF6', summary: 'Execute actions — draft emails, generate reports, query databases, and analyze uploaded files. Results can be downloaded as PDF or Excel.' },
 };
 
 // ── Page-specific quick actions per mode ──
 const pageActions = {
   dashboard: {
-    chat:     { desc: 'Ask questions about portfolio occupancy, rents, and leasing activity.',
-                quick: ['What is our current occupancy rate?', 'Which properties have the lowest occupancy?', 'Summarize move-ins and move-outs this month'] },
-    insights: { desc: 'Get AI analysis of occupancy trends, exposure risk, and renewal opportunities.',
-                quick: ['Analyze occupancy trends over the last 6 months', 'Which properties have the highest exposure risk?', 'Renewal conversion opportunities this quarter'] },
-    search:   { desc: 'Search portfolio data by occupancy, rent, delinquency, and more.',
-                quick: ['Properties with occupancy below 90%', 'Top 5 properties by effective rent', 'Highest delinquency properties this month'] },
-    report:   { desc: 'Generate portfolio performance reports and investor summaries.',
-                quick: ['Monthly portfolio performance summary', 'Occupancy and revenue investor brief', 'Leasing activity report this month'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy', 'Compare top 3 vs bottom 3 properties by revenue'] },
+    chat:  { desc: 'Ask anything about portfolio occupancy, rents, leasing, staff contacts, and financials.',
+             quick: ['What is our current occupancy rate?', 'Which properties need the most attention right now?', 'Find properties with high delinquency and low occupancy'] },
+    agent: { desc: 'Generate reports, draft emails, query databases, or upload files for analysis.',
+             quick: ['Generate a monthly portfolio performance report', 'Draft an email summarizing portfolio performance', 'Which properties have the highest exposure risk?'] },
   },
   overview: {
-    chat:     { desc: 'Ask high-level questions about overall portfolio health and trends.',
-                quick: ['How is portfolio performance trending?', 'What are the biggest risks right now?', 'Compare this month to last month'] },
-    insights: { desc: 'Get executive-level analysis of portfolio health, growth, and risk.',
-                quick: ['Portfolio health score and key risks', 'Year-over-year occupancy comparison', 'Top 3 improvement opportunities'] },
-    search:   { desc: 'Search for portfolio-wide performance metrics and benchmarks.',
-                quick: ['Best performing regions by occupancy', 'Properties with rent growth above average', 'Communities below portfolio occupancy average'] },
-    report:   { desc: 'Generate executive summaries and regional performance overviews.',
-                quick: ['Executive portfolio overview report', 'Regional manager performance summary', 'Quarterly portfolio trend brief'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which properties are underperforming vs portfolio average?', 'Find the biggest risks across the portfolio right now', 'Which regional manager has the best occupancy performance?'] },
+    chat:  { desc: 'Ask high-level questions about portfolio health, trends, key metrics, and regional performance.',
+             quick: ['How is portfolio performance trending?', 'Which properties are underperforming vs the portfolio average?', 'Which regional manager has the best occupancy performance?'] },
+    agent: { desc: 'Generate executive reports, draft emails, or run custom queries on portfolio data.',
+             quick: ['Generate a quarterly portfolio trend report', 'Draft an email with portfolio health score and key risks', 'Year-over-year occupancy comparison report'] },
   },
   financial: {
-    chat:     { desc: 'Ask questions about revenue, delinquency, and financial performance.',
-                quick: ['What is total portfolio revenue this month?', 'Which properties have the highest delinquency?', 'Show revenue breakdown by investor'] },
-    insights: { desc: 'Get financial trend analysis, delinquency risk flags, and income insights.',
-                quick: ['Revenue trend analysis — last 6 months', 'Which properties are at delinquency risk?', 'Income growth vs prior year comparison'] },
-    search:   { desc: 'Search financial data by revenue, delinquency rate, and expense metrics.',
-                quick: ['Properties with delinquency above 5%', 'Top 10 properties by total rental income', 'Properties with declining revenue trend'] },
-    report:   { desc: 'Generate financial reports for investors, accounting, and management.',
-                quick: ['Monthly revenue and delinquency report', 'Investor financial performance summary', 'Delinquency aging breakdown report'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which properties have the worst delinquency trend over 3 months?', 'Find properties where revenue is declining and occupancy is also falling', 'Rank all properties by NOI per unit and flag outliers'] },
+    chat:  { desc: 'Ask about revenue, delinquency, expenses, NOI, and financial performance across the portfolio.',
+             quick: ['What is total portfolio revenue this month?', 'Which properties have the worst delinquency trend over 3 months?', 'Rank all properties by NOI per unit and flag outliers'] },
+    agent: { desc: 'Generate financial reports, draft emails, or run budget/actuals queries.',
+             quick: ['Generate a monthly revenue and delinquency report', 'Revenue trend analysis — last 6 months', 'Income growth vs prior year comparison report'] },
   },
   demographics: {
-    chat:     { desc: 'Ask questions about resident profiles, income, age, and employment.',
-                quick: ['What is the average resident age across the portfolio?', 'Summarize income distribution for residents', 'What is the employment rate for current residents?'] },
-    insights: { desc: 'Analyze resident demographic trends, screening flags, and affordability.',
-                quick: ['How do demographics vary across properties?', 'Screening flag risk analysis', 'Income-to-rent affordability analysis'] },
-    search:   { desc: 'Search resident demographics by age, income, status, or property.',
-                quick: ['Properties with the youngest resident average age', 'Highest average income communities', 'Eviction and broken lease history breakdown'] },
-    report:   { desc: 'Generate resident demographic profiles and screening summaries.',
-                quick: ['Resident demographic profile report', 'Screening flags and risk summary', 'Income and employment status report'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which properties have the highest concentration of screening risk flags?', 'Find communities where income-to-rent affordability is most stretched', 'Compare resident age and income profiles across top 5 properties'] },
+    chat:  { desc: 'Ask about resident profiles, income, age, employment, screening, and affordability.',
+             quick: ['What is the average resident age across the portfolio?', 'Which properties have the highest screening risk flags?', 'Find communities where income-to-rent affordability is most stretched'] },
+    agent: { desc: 'Generate demographic reports, draft emails, or analyze uploaded resident data.',
+             quick: ['Generate a resident demographic profile report', 'Income-to-rent affordability analysis report', 'How do demographics vary across properties?'] },
   },
   cards: {
-    chat:     { desc: 'Ask questions about corporate card transactions and spending.',
-                quick: ['What is total card spend this month?', 'Which property has the highest spending?', 'Top spending categories this month'] },
-    insights: { desc: 'Analyze corporate card spending patterns, trends, and anomalies.',
-                quick: ['Spending trend — last 3 months', 'Unusual or high-value transactions to review', 'Which categories are growing fastest?'] },
-    search:   { desc: 'Search card transactions by amount, category, property, or vendor.',
-                quick: ['Transactions over $500 this month', 'Maintenance spend by property', 'Top vendors by total spend'] },
-    report:   { desc: 'Generate card spending reports by property, category, or time period.',
-                quick: ['Monthly corporate card spend report', 'Property-by-property expense summary', 'Spend category breakdown report'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Find unusual or high-value card transactions that need review', 'Which properties are overspending vs their unit count?', 'Identify the fastest-growing spend categories over the last 3 months'] },
+    chat:  { desc: 'Ask about corporate card transactions, vendors, and spending patterns by property.',
+             quick: ['What is total card spend this month?', 'Find unusual or high-value transactions that need review', 'Which properties are overspending vs their unit count?'] },
+    agent: { desc: 'Generate expense reports, draft emails, or analyze uploaded transaction data.',
+             quick: ['Generate a property-by-property expense summary report', 'Spending trend report — last 3 months', 'Identify the fastest-growing spend categories over 3 months'] },
   },
   analytics: {
-    chat:     { desc: 'Ask questions about leasing velocity, market rent, and property analytics.',
-                quick: ['How does effective rent compare to market rent?', 'Which properties have the best leasing velocity?', 'Show application and denial trends'] },
-    insights: { desc: 'Get advanced analytics on market positioning, leasing performance, and turn times.',
-                quick: ['Market rent vs effective rent gap analysis', 'Leasing performance — best and worst properties', 'Turn time impact on occupancy and revenue'] },
-    search:   { desc: 'Search analytics data by rent, applications, renewals, and leasing metrics.',
-                quick: ['Properties with best renewal conversion rates', 'Highest application-to-approval rates', 'Properties with market rent upside opportunity'] },
-    report:   { desc: 'Generate leasing analytics and market positioning reports.',
-                quick: ['Leasing analytics and pipeline report', 'Market rent positioning summary', 'Property performance benchmarking report'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
+    chat:  { desc: 'Ask about leasing velocity, market rent, renewals, turn times, and property analytics.',
+             quick: ['Which properties have the biggest gap between market rent and effective rent?', 'Find properties with low renewal rates AND declining leasing velocity', 'Compare turn time impact on occupancy across all properties'] },
+    agent: { desc: 'Generate leasing analytics reports, draft emails, or run custom property queries.',
+             quick: ['Generate a leasing analytics and pipeline report', 'Market rent vs effective rent gap analysis report', 'Leasing performance — best and worst properties report'] },
   },
   acquisitions: {
-    chat:     { desc: 'Ask questions about acquisitions activity, AUM, IRR, and portfolio composition.',
-                quick: ['What is our total AUM and how many active assets?', 'Which state has the most units in the portfolio?', 'What is the average exit IRR across realized deals?'] },
-    insights: { desc: 'Analyze acquisition pipeline, equity deployment, hold periods, and return profiles.',
-                quick: ['Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?', 'Equity partner concentration and exposure analysis'] },
-    search:   { desc: 'Search acquisitions data by state, vintage, LTV, equity partner, or maturity.',
-                quick: ['Assets with LTV above 70%', 'Loans maturing in the next 12 months', 'Top 5 assets by total basis'] },
-    report:   { desc: 'Generate acquisitions intelligence reports for investors and deal teams.',
-                quick: ['Portfolio acquisitions summary report', 'Debt maturity and LTV risk brief', 'Capital deployment and IRR performance report'] },
-    agent:    { desc: 'Agent autonomously searches your live portfolio data to answer complex multi-step questions.',
-                quick: ['Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure', 'Compare IRR performance across vintages and identify best performers'] },
+    chat:  { desc: 'Ask about acquisitions activity, AUM, IRR, equity deployment, and portfolio composition.',
+             quick: ['What is our total AUM and how many active assets?', 'Which assets have both high LTV and near-term debt maturity?', 'Find equity partners with the most concentrated exposure'] },
+    agent: { desc: 'Generate acquisition reports, draft emails, or run custom investment queries.',
+             quick: ['Generate a debt maturity and LTV risk report', 'Capital deployment trend over the last 5 years', 'Which vintages have the highest IRR performance?'] },
   },
   incidents: {
-    chat:     { desc: 'Ask questions about critical incidents — status, trends, properties affected, and resolution times.',
-                quick: ['How many pending incidents do we have right now?', 'Which properties have the most critical incidents?', 'What is the average days to resolve an incident?'] },
-    insights: { desc: 'Analyze incident patterns, identify recurring issues, and highlight at-risk properties.',
-                quick: ['Which issue types are most common?', 'Are incidents trending up or down this quarter?', 'Properties with repeated incidents in the last 90 days'] },
-    search:   { desc: 'Search critical incidents by state, property, issue type, status, or date.',
-                quick: ['All critical incidents in Texas', 'Pending elevator incidents', 'Incidents older than 60 days still unresolved'] },
-    report:   { desc: 'Generate critical incident summary reports for management and compliance.',
-                quick: ['Weekly incident summary report', 'Critical incidents by state breakdown', 'Incident resolution time analysis report'] },
-    agent:    { desc: 'Agent autonomously queries your incident database to answer complex questions.',
-                quick: ['Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times', 'Compare incident rates across states and identify hotspots'] },
+    chat:  { desc: 'Ask about critical incidents — status, properties affected, resolution times, and patterns.',
+             quick: ['How many pending incidents do we have right now?', 'Which regional managers have the most unresolved incidents?', 'Find properties with both critical incidents and long resolution times'] },
+    agent: { desc: 'Generate incident reports, draft emails, or analyze uploaded incident data.',
+             quick: ['Generate a weekly incident summary report', 'Which issue types are most common?', 'Are incidents trending up or down this quarter?'] },
   },
 };
 
@@ -257,6 +324,15 @@ function getPageFilters(){
   const status = params.get('status');
   if (status && status !== 'all') f.status = status.charAt(0).toUpperCase() + status.slice(1) + ' Residents';
 
+  // As-of date (overview page)
+  const asOf = params.get('as_of');
+  if (asOf) f.as_of = asOf;
+  // Also check the dropdown selector in case URL doesn't have it
+  if (!f.as_of) {
+    const asOfSel = document.getElementById('asOfSelect');
+    if (asOfSel && asOfSel.value) f.as_of = asOfSel.value;
+  }
+
   // Critical Incidents page filters
   const view = params.get('view');
   if (view) f.view_mode = view;
@@ -300,11 +376,48 @@ function withFilters(q){
 
 function toggleAI(){
   aiOpen = !aiOpen;
-  document.getElementById('aiPanel').classList.toggle('open', aiOpen);
+  const panel = document.getElementById('aiPanel');
+  panel.classList.toggle('open', aiOpen);
+  panel.style.transition = 'width .35s cubic-bezier(.4,0,.2,1)';
+  if (aiOpen) {
+    const savedW = parseInt(localStorage.getItem('olympusAIPanelWidth')) || 440;
+    panel.style.width = Math.min(savedW, window.innerWidth - 60) + 'px';
+  } else {
+    panel.style.width = '0';
+  }
   document.getElementById('aiToggle').classList.toggle('active', aiOpen);
   document.getElementById('aiDot').style.background  = aiOpen ? '#48C9B0' : '';
   document.getElementById('aiDot').style.boxShadow   = aiOpen ? '0 0 8px rgba(72,201,176,.5)' : '';
 }
+
+function _updateAiContextBar() {
+  var bar = document.getElementById('aiContextBar');
+  var text = document.getElementById('aiContextText');
+  if (!bar || !text) return;
+  var filters = getPageFilters();
+  var parts = [];
+  if (filters.as_of) {
+    try {
+      var d = new Date(filters.as_of + 'T00:00:00');
+      var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      parts.push('As of ' + months[d.getMonth()] + ' ' + d.getFullYear());
+    } catch(e) {
+      parts.push('As of ' + filters.as_of);
+    }
+  }
+  if (filters.state) parts.push('State: ' + filters.state);
+  if (filters.property && !filters.property.includes('Properties')) parts.push(filters.property);
+  else if (filters.properties_list && filters.properties_list.length > 1) parts.push(filters.properties_list.length + ' properties');
+  if (parts.length) {
+    text.textContent = 'Page context: ' + parts.join(' · ');
+    bar.style.display = 'flex';
+  } else {
+    text.textContent = 'Using current portfolio context';
+    bar.style.display = 'flex';
+  }
+}
+// Update context bar on load and when panel opens
+document.addEventListener('DOMContentLoaded', _updateAiContextBar);
 
 function toggleQuickBar(){
   const toggle = document.getElementById('aiQuickToggle');
@@ -314,16 +427,47 @@ function toggleQuickBar(){
   drawer.classList.toggle('open', open);
 }
 
+let bannerTimer = null;
+
+function showModeBanner(mode) {
+  const base = modeBase[mode];
+  const banner = document.getElementById('aiModeBanner');
+  const text   = document.getElementById('aiModeBannerText');
+  const icon   = document.getElementById('aiModeBannerIcon');
+  const modeIcons = {
+    ask:     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
+    analyze: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+  };
+  icon.innerHTML = modeIcons[mode] || '';
+  icon.style.color = base.color;
+  text.textContent = base.summary;
+  banner.style.borderLeftColor = base.color;
+  banner.style.display = 'flex';
+  banner.classList.remove('ai-mode-banner-hide');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => dismissModeBanner(), 6000);
+}
+
+function dismissModeBanner() {
+  const banner = document.getElementById('aiModeBanner');
+  banner.classList.add('ai-mode-banner-hide');
+  setTimeout(() => { banner.style.display = 'none'; banner.classList.remove('ai-mode-banner-hide'); }, 300);
+  clearTimeout(bannerTimer);
+}
+
 function setMode(mode, el){
+  saveCurrentHistory();
   activeMode = mode;
   document.querySelectorAll('.ai-tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
   const cfg = getModeConfig(mode);
-  document.getElementById('activeModeLbl').textContent = cfg.label;
-  document.getElementById('modeTitle').textContent     = cfg.label;
+  document.getElementById('activeModeLbl').textContent = cfg.label + ' Mode';
+  document.getElementById('modeTitle').textContent     = cfg.label + ' Mode';
   document.getElementById('modeDesc').textContent      = cfg.desc;
-  document.getElementById('aiInput').placeholder       = cfg.label.split(' ')[0] + ' — type your question…';
+  document.getElementById('aiInput').placeholder       = mode === 'chat' ? 'Ask about your portfolio data…' : 'Ask the agent to do something…';
+  restoreHistory(mode);
   renderQuickBtns();
+  showModeBanner(mode);
 }
 
 function renderQuickBtns(){
@@ -340,30 +484,504 @@ function renderQuickBtns(){
 }
 renderQuickBtns();
 
-function appendMsg(role, text){
+function renderMarkdown(text) {
+  // Escape HTML first to prevent XSS
+  let html = text
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // Chart blocks (```chart ... ```) — extract before generic code blocks
+  html = html.replace(/```chart\n?([\s\S]*?)```/g, (_, chartJson) => {
+    const cid = 'aichart-' + Math.random().toString(36).slice(2, 10);
+    return `<div class="ai-chart-wrap" data-chart-id="${cid}" data-chart-config="${chartJson.trim().replace(/"/g, '&quot;')}">
+      <canvas id="${cid}"></canvas>
+      <button class="ai-chart-dl" onclick="downloadChartPDF('${cid}')">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Download PDF
+      </button>
+    </div>`;
+  });
+  // Code blocks (``` ... ```) — handle before inline code
+  html = html.replace(/```[\w]*\n?([\s\S]*?)```/g, (_, code) =>
+    `<pre><code>${code.trim()}</code></pre>`);
+  // Inline code
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // Headings
+  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  html = html.replace(/^## (.+)$/gm,  '<h2>$1</h2>');
+  html = html.replace(/^# (.+)$/gm,   '<h1>$1</h1>');
+  // Bold and italic
+  html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\*(.+?)\*/g,     '<em>$1</em>');
+  // Horizontal rule
+  html = html.replace(/^---+$/gm, '<hr>');
+  // Unordered lists — group consecutive items
+  html = html.replace(/((?:^[ \t]*[-*] .+\n?)+)/gm, match => {
+    const items = match.trim().split('\n').map(l => `<li>${l.replace(/^[ \t]*[-*] /, '')}</li>`).join('');
+    return `<ul>${items}</ul>`;
+  });
+  // Ordered lists
+  html = html.replace(/((?:^[ \t]*\d+\. .+\n?)+)/gm, match => {
+    const items = match.trim().split('\n').map(l => `<li>${l.replace(/^[ \t]*\d+\. /, '')}</li>`).join('');
+    return `<ol>${items}</ol>`;
+  });
+  // Tables — match header | separator | rows blocks
+  html = html.replace(/((?:^.+\|.+\n)+)/gm, match => {
+    const lines = match.trim().split('\n').filter(l => l.trim());
+    if (lines.length < 2) return match;
+    const isSep = l => /^[\s|:\-]+$/.test(l);
+    const sepIdx = lines.findIndex(isSep);
+    if (sepIdx < 1) return match;
+    const parseRow = l => l.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+    const headers = parseRow(lines[0]);
+    const sepLine = lines[sepIdx];
+    const aligns = sepLine.replace(/^\||\|$/g, '').split('|').map(c => {
+      c = c.trim();
+      if (c.startsWith(':') && c.endsWith(':')) return 'center';
+      if (c.endsWith(':')) return 'right';
+      return 'left';
+    });
+    const dataRows = lines.filter((_, i) => i !== 0 && !isSep(lines[i]));
+    const thead = `<thead><tr>${headers.map((h, i) =>
+      `<th style="text-align:${aligns[i]||'left'}">${h}</th>`).join('')}</tr></thead>`;
+    const tbody = dataRows.map(r => {
+      const cells = parseRow(r);
+      return `<tr>${cells.map((c, i) =>
+        `<td style="text-align:${aligns[i]||'left'}">${c}</td>`).join('')}</tr>`;
+    }).join('');
+    return `<div class="ai-table-wrap"><table class="ai-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table></div>`;
+  });
+  // Links — [text](url)
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (match, linkText, url) => {
+    return `<a href="${url}" target="_blank" rel="noopener">${linkText}</a>`;
+  });
+  // Paragraphs — wrap lines not already in a block tag
+  html = html.replace(/^(?!<[houpl]|<hr|<pre|<div|<a)(.+)$/gm, '<p>$1</p>');
+  // Clean up blank lines
+  html = html.replace(/\n{2,}/g, '\n').replace(/^\n+|\n+$/g, '');
+  return html;
+}
+
+// ── Outlook email compose (desktop app via mailto: fallback) ──
+function composeOutlookEmail(to, subject, body) {
+  var mailto = 'mailto:' + encodeURIComponent(to || '')
+    + '?subject=' + encodeURIComponent(subject || '')
+    + '&body=' + encodeURIComponent(body || '');
+  window.location.href = mailto;
+}
+
+// ── Send email via Graph API (Mail.Send) ──
+function _sendMailViaGraph(to, subject, body, btn, container) {
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  fetch('/ai-send-mail/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+    body: JSON.stringify({to: to, subject: subject, body: body.replace(/\n/g, '<br>')})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.success) {
+      var note = document.createElement('div');
+      note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
+      note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Email sent to ' + (d.to || []).join(', ');
+      container.appendChild(note);
+      btn.closest('div').remove();
+    } else {
+      btn.disabled = false;
+      btn.textContent = 'Send';
+      alert('Failed to send: ' + (d.error || 'Unknown error'));
+    }
+  })
+  .catch(function(e) {
+    btn.disabled = false;
+    btn.textContent = 'Send';
+    alert('Error: ' + e);
+  });
+}
+
+// ── Create calendar event via Graph API ──
+function _createEventViaGraph(subject, start, end, attendees, location, btn, container) {
+  btn.disabled = true;
+  btn.textContent = 'Creating…';
+  fetch('/ai-create-event/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+    body: JSON.stringify({subject: subject, start: start, end: end, attendees: attendees, location: location, is_online: true})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.success) {
+      var note = document.createElement('div');
+      note.style.cssText = 'margin-top:12px;padding:10px 16px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:10px;font-size:13px;color:#22915A;display:flex;align-items:center;gap:8px;';
+      note.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg> Meeting created: ' + (d.event && d.event.subject ? d.event.subject : subject);
+      container.appendChild(note);
+      btn.closest('div').remove();
+    } else {
+      btn.disabled = false;
+      btn.textContent = 'Create Meeting';
+      alert('Failed: ' + (d.error || 'Unknown error'));
+    }
+  })
+  .catch(function(e) {
+    btn.disabled = false;
+    btn.textContent = 'Create Meeting';
+    alert('Error: ' + e);
+  });
+}
+
+function _getCsrf() {
+  var c = document.cookie.split(';').find(function(x) { return x.trim().startsWith('csrftoken='); });
+  return c ? c.trim().split('=')[1] : '';
+}
+
+// Detect email drafts in Olly's response and add action buttons
+var _emailOpened = false;
+
+function _addEmailButtons(container) {
+  if (_emailOpened) return;
+  var text = container.innerText || '';
+  var toMatch = text.match(/To[:\s]+([a-zA-Z0-9._%+\-,;\s]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}(?:[,;\s]+[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})*)/i);
+  var subMatch = text.match(/Subject[:\s]+(.+?)(?:\n|$)/i);
+  if (!toMatch) return;
+
+  var to = toMatch[1].trim();
+  var subject = subMatch ? subMatch[1].trim() : '';
+  var bodyMatch = text.match(/Body[:\s]+([\s\S]+?)(?:\n\n---|\n\nHere'?s|\n\nReady|\n\nDraft opened|\n\nWant|\n\nI'?ve|\n\nLet me|\n\nShould|$)/i);
+  var body = bodyMatch ? bodyMatch[1].trim() : '';
+  body = body.replace(/\*\*/g, '').replace(/\*/g, '').replace(/^#+\s*/gm, '');
+
+  _emailOpened = true;
+  setTimeout(function() { _emailOpened = false; }, 60000);
+
+  var btnDiv = document.createElement('div');
+  btnDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(46,134,193,.08);border:1px solid rgba(46,134,193,.25);border-radius:12px;font-size:13px;';
+  btnDiv.innerHTML = '<div style="font-weight:600;color:#60A5FA;margin-bottom:10px;">📧 Ready to send this email?</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    + '<button id="_emailSendNow" style="padding:8px 20px;border-radius:8px;border:none;background:#22915A;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Send Now</button>'
+    + '<button id="_emailOutlook" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(96,165,250,.4);background:transparent;color:#60A5FA;font-size:12px;font-weight:600;cursor:pointer;">Open in Outlook</button>'
+    + '<button id="_emailDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button>'
+    + '</div>';
+  container.appendChild(btnDiv);
+
+  document.getElementById('_emailSendNow').onclick = function() {
+    _sendMailViaGraph(to, subject, body, document.getElementById('_emailSendNow'), container);
+  };
+  document.getElementById('_emailOutlook').onclick = function() {
+    composeOutlookEmail(to, subject, body);
+  };
+  document.getElementById('_emailDismiss').onclick = function() {
+    btnDiv.remove();
+    _emailOpened = false;
+  };
+}
+
+// Detect meeting/event creation requests in Olly's response
+function _addCalendarButtons(container) {
+  var text = container.innerText || '';
+  // Look for patterns like "I'll create that meeting" or meeting details with date/time
+  var createMatch = text.match(/I'?ll\s+(?:create|schedule|book|add)\s+(?:that\s+)?(?:meeting|event|appointment)/i);
+  var subjectMatch = text.match(/(?:Subject|Meeting|Title)[:\s]+(.+?)(?:\n|$)/i);
+  var dateMatch = text.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  if (!createMatch || !dateMatch) return;
+
+  var subject = subjectMatch ? subjectMatch[1].trim() : 'Meeting';
+  var startIso = dateMatch[1] + ':00';
+  // Default 1 hour
+  var endDate = new Date(startIso);
+  endDate.setHours(endDate.getHours() + 1);
+  var endIso = endDate.toISOString().slice(0, 19);
+
+  var attendeeMatch = text.match(/Attendees?[:\s]+(.+?)(?:\n|$)/i);
+  var attendees = attendeeMatch ? attendeeMatch[1].trim() : '';
+  var locationMatch = text.match(/Location[:\s]+(.+?)(?:\n|$)/i);
+  var location = locationMatch ? locationMatch[1].trim() : '';
+
+  var calDiv = document.createElement('div');
+  calDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(167,139,250,.08);border:1px solid rgba(167,139,250,.25);border-radius:12px;font-size:13px;';
+  calDiv.innerHTML = '<div style="font-weight:600;color:#A78BFA;margin-bottom:10px;">📅 Create this meeting on your calendar?</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    + '<button id="_calCreateNow" style="padding:8px 20px;border-radius:8px;border:none;background:#7C3AED;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Create Meeting</button>'
+    + '<button id="_calDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button>'
+    + '</div>';
+  container.appendChild(calDiv);
+
+  document.getElementById('_calCreateNow').onclick = function() {
+    _createEventViaGraph(subject, startIso, endIso, attendees, location, document.getElementById('_calCreateNow'), container);
+  };
+  document.getElementById('_calDismiss').onclick = function() { calDiv.remove(); };
+}
+
+// ── Inbox action buttons ──
+function _addInboxButtons(container) {
+  var text = container.innerText || '';
+
+  // Detect bulk mark-as-read suggestion
+  var markReadMatch = text.match(/mark\s+(?:all\s+)?(?:(\d+)\s+)?(?:unread\s+)?emails?\s+(?:from\s+([^\s,]+))?\s*as\s+read/i);
+  // Detect bulk move suggestion
+  var moveMatch = text.match(/move\s+(?:all\s+)?(?:emails?\s+)?from\s+([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/i);
+  // Detect create folder
+  var folderMatch = text.match(/create\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called\s+|named\s+)?[""']?([^"'\n,\.]{2,30})[""']?/i);
+
+  if (!markReadMatch && !moveMatch && !folderMatch) return;
+
+  var actionDiv = document.createElement('div');
+  actionDiv.style.cssText = 'margin-top:12px;padding:14px 18px;background:rgba(251,191,36,.06);border:1px solid rgba(251,191,36,.2);border-radius:12px;font-size:13px;';
+  var btns = '<div style="font-weight:600;color:#FBBF24;margin-bottom:10px;">📬 Apply this inbox action?</div><div style="display:flex;gap:10px;flex-wrap:wrap;">';
+
+  if (markReadMatch) {
+    var senderFilter = markReadMatch[2] || '';
+    btns += '<button class="_inboxAct" data-action="bulk_mark_read" data-sender="' + senderFilter + '" '
+      + 'style="padding:8px 20px;border-radius:8px;border:none;background:#D97706;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Mark as Read</button>';
+  }
+  if (folderMatch) {
+    var folderName = folderMatch[1].trim();
+    btns += '<button class="_inboxAct" data-action="create_folder" data-folder-name="' + folderName + '" '
+      + 'style="padding:8px 20px;border-radius:8px;border:none;background:#0369A1;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Create Folder</button>';
+  }
+  btns += '<button class="_inboxDismiss" style="padding:8px 20px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#94A3B8;font-size:12px;cursor:pointer;">Dismiss</button></div>';
+  actionDiv.innerHTML = btns;
+  container.appendChild(actionDiv);
+
+  actionDiv.querySelectorAll('._inboxAct').forEach(function(btn) {
+    btn.onclick = function() {
+      var act = btn.dataset.action;
+      var payload = {action: act};
+      if (btn.dataset.sender) payload.sender_email = btn.dataset.sender;
+      if (btn.dataset.folderName) payload.folder_name = btn.dataset.folderName;
+      btn.disabled = true; btn.textContent = 'Working…';
+      fetch('/ai-inbox-action/', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': _getCsrf()},
+        body: JSON.stringify(payload)
+      })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var note = document.createElement('div');
+        note.style.cssText = 'margin-top:10px;padding:8px 14px;background:rgba(34,145,90,.12);border:1px solid rgba(34,145,90,.3);border-radius:8px;font-size:12px;color:#22915A;';
+        if (d.success) {
+          var msg = act === 'bulk_mark_read' ? ('Marked ' + (d.marked || 0) + ' emails as read.')
+                  : act === 'create_folder' ? ('Folder "' + (payload.folder_name) + '" created.')
+                  : act === 'bulk_move' ? ('Moved ' + (d.moved || 0) + ' emails.')
+                  : 'Done.';
+          note.textContent = '✓ ' + msg;
+        } else {
+          note.style.color = '#F87171';
+          note.textContent = '✗ ' + (d.error || 'Action failed');
+        }
+        actionDiv.appendChild(note);
+        btn.closest('div').querySelectorAll('._inboxAct').forEach(function(b) { b.remove(); });
+      })
+      .catch(function(e) { btn.disabled = false; btn.textContent = 'Retry'; });
+    };
+  });
+
+  actionDiv.querySelector('._inboxDismiss').onclick = function() { actionDiv.remove(); };
+}
+
+// ── Chart rendering colors (dark-theme friendly, high contrast) ──
+const chartColors = [
+  '#60A5FA', '#A78BFA', '#34D399', '#FBBF24', '#F87171',
+  '#38BDF8', '#F472B6', '#2DD4BF', '#FB923C', '#A3E635',
+];
+const chartBgColors = [
+  'rgba(96,165,250,.30)', 'rgba(167,139,250,.30)', 'rgba(52,211,153,.30)',
+  'rgba(251,191,36,.30)', 'rgba(248,113,113,.30)', 'rgba(56,189,248,.30)',
+  'rgba(244,114,182,.30)', 'rgba(45,212,191,.30)', 'rgba(251,146,60,.30)',
+  'rgba(163,230,53,.30)',
+];
+
+function _ensureDataLabels() {
+  if (window.ChartDataLabels && !Chart._dlRegistered) {
+    Chart.register(ChartDataLabels);
+    Chart._dlRegistered = true;
+  }
+}
+
+function buildChartConfig(cfg, forPDF) {
+  _ensureDataLabels();
+  const hasDL = !!window.ChartDataLabels;
+  // Normalize: accept both custom format (chart_type/labels/datasets) AND standard Chart.js format (type/data.labels/data.datasets)
+  const chartType = cfg.chart_type || cfg.type || 'bar';
+  const chartLabels = cfg.labels || (cfg.data && cfg.data.labels) || [];
+  const chartDatasets = cfg.datasets || (cfg.data && cfg.data.datasets) || [];
+  const chartTitle = cfg.title || (cfg.options && cfg.options.plugins && cfg.options.plugins.title && cfg.options.plugins.title.text) || '';
+  // Merge y-axis options from Claude's output if present
+  const yOpts = (cfg.options && cfg.options.scales && cfg.options.scales.y) || {};
+
+  const isPie = chartType === 'pie' || chartType === 'doughnut';
+  const isLine = chartType === 'line';
+  const textColor = forPDF ? '#1E293B' : '#E2E8F0';
+  const subColor  = forPDF ? '#475569' : '#94A3B8';
+  const gridColor = forPDF ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)';
+  const bgColor   = forPDF ? '#FFFFFF' : undefined;
+
+  const datasets = (chartDatasets).map((ds, i) => ({
+    label: ds.label,
+    data: ds.data,
+    backgroundColor: ds.backgroundColor || (isPie ? chartColors.slice(0, ds.data.length) : (isLine ? (ds.borderColor ? ds.borderColor + '22' : chartBgColors[i % chartBgColors.length]) : chartColors.slice(0, ds.data.length))),
+    borderColor: ds.borderColor || (isPie ? chartColors.slice(0, ds.data.length) : chartColors[i % chartColors.length]),
+    borderWidth: isLine ? 3 : 2,
+    tension: ds.tension != null ? ds.tension : 0.3,
+    fill: ds.fill != null ? ds.fill : isLine,
+    pointRadius: isLine ? 5 : 0,
+    pointBackgroundColor: chartColors[i % chartColors.length],
+    pointBorderColor: forPDF ? '#fff' : '#1E293B',
+    pointBorderWidth: 2,
+    pointHoverRadius: 7,
+    barPercentage: 0.7,
+    borderRadius: isPie ? 0 : 4,
+  }));
+
+  return {
+    type: chartType,
+    data: { labels: chartLabels, datasets },
+    plugins: hasDL ? [ChartDataLabels] : [],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: forPDF ? false : { duration: 600 },
+      layout: { padding: { top: 10, bottom: 5, left: 5, right: 5 } },
+      plugins: {
+        title: { display: true, text: chartTitle, color: textColor, font: { size: forPDF ? 18 : 14, weight: '600' }, padding: { bottom: 16 } },
+        legend: { labels: { color: subColor, font: { size: forPDF ? 13 : 11 }, usePointStyle: true, pointStyle: 'circle', padding: 16 } },
+        datalabels: hasDL ? {
+          display: true,
+          color: forPDF ? '#1E293B' : '#E2E8F0',
+          font: { size: forPDF ? 12 : 10, weight: '600' },
+          anchor: isPie ? 'center' : 'end',
+          align: isPie ? 'center' : 'top',
+          offset: isPie ? 0 : 4,
+          formatter: (val) => {
+            if (val >= 1000000) return '$' + (val/1000000).toFixed(1) + 'M';
+            if (val >= 1000) return val >= 10000 ? '$' + (val/1000).toFixed(0) + 'K' : val.toLocaleString();
+            if (val % 1 !== 0) return val.toFixed(1) + (chartTitle.toLowerCase().includes('occupanc') || chartTitle.toLowerCase().includes('rate') || chartTitle.toLowerCase().includes('%') ? '%' : '');
+            return val.toLocaleString();
+          },
+        } : { display: false },
+      },
+      scales: isPie ? {} : {
+        x: {
+          ticks: { color: subColor, font: { size: forPDF ? 12 : 10 }, maxRotation: 45, minRotation: 0 },
+          grid: { color: gridColor },
+        },
+        y: {
+          ticks: { color: subColor, font: { size: forPDF ? 12 : 10 } },
+          grid: { color: gridColor },
+          beginAtZero: false,
+          ...(yOpts.min != null ? { min: yOpts.min } : {}),
+          ...(yOpts.max != null ? { max: yOpts.max } : {}),
+        },
+      },
+    },
+  };
+}
+
+function initCharts(container) {
+  container.querySelectorAll('.ai-chart-wrap[data-chart-config]').forEach(wrap => {
+    const cid = wrap.dataset.chartId;
+    const canvas = document.getElementById(cid);
+    if (!canvas || canvas._chartInit) return;
+    canvas._chartInit = true;
+    try {
+      const cfg = JSON.parse(wrap.dataset.chartConfig);
+      new Chart(canvas, buildChartConfig(cfg, false));
+    } catch(e) { console.error('Chart init error:', e); }
+  });
+}
+
+async function downloadChartPDF(chartId) {
+  const canvas = document.getElementById(chartId);
+  if (!canvas) return;
+  const btn = canvas.closest('.ai-chart-wrap').querySelector('.ai-chart-dl');
+  const origText = btn.innerHTML;
+  btn.innerHTML = 'Generating…';
+  btn.disabled = true;
+  try {
+    const wrap = canvas.closest('.ai-chart-wrap');
+    const cfg = JSON.parse(wrap.dataset.chartConfig || '{}');
+
+    // Render a high-res chart in a hidden DOM element for reliable Chart.js rendering
+    const tmpDiv = document.createElement('div');
+    tmpDiv.style.cssText = 'position:fixed;left:-9999px;top:0;width:1200px;height:700px;background:#fff;';
+    const offCanvas = document.createElement('canvas');
+    tmpDiv.appendChild(offCanvas);
+    document.body.appendChild(tmpDiv);
+
+    const pdfChart = new Chart(offCanvas, buildChartConfig(cfg, true));
+    await new Promise(r => setTimeout(r, 400));
+
+    const imgData = offCanvas.toDataURL('image/png', 1.0);
+    pdfChart.destroy();
+    document.body.removeChild(tmpDiv);
+
+    const resp = await fetch('/ai-chart-pdf/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({ image: imgData, title: cfg.title || 'Chart' }),
+    });
+    if (!resp.ok) throw new Error('PDF generation failed');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (cfg.title || 'chart').replace(/[^a-zA-Z0-9 ]/g, '') + '.pdf';
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch(e) {
+    console.error('Chart PDF error:', e);
+    alert('Failed to download chart PDF.');
+  } finally {
+    btn.innerHTML = origText;
+    btn.disabled = false;
+  }
+}
+
+function appendMsg(role, text, rawHtml=false){
   const empty = document.getElementById('aiEmpty');
   if(empty) empty.style.display = 'none';
   const msgs = document.getElementById('aiMessages');
   const div  = document.createElement('div');
   div.className = role === 'user' ? 'msg-user' : 'msg-asst';
   if(role === 'assistant'){
-    const pdfBtn = (activeMode === 'report')
-      ? `<button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${text.replace(/"/g,'&quot;')}">
-           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-           Download PDF
-         </button>`
+    const rendered = renderMarkdown(text);
+    const escapedContent = text.replace(/"/g,'&quot;');
+    const downloadBtns = (activeMode === 'agent')
+      ? `<div class="ai-download-btns">
+           <button class="ai-pdf-btn" onclick="downloadReportPDF(this)" data-content="${escapedContent}">
+             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+             PDF
+           </button>
+           <button class="ai-excel-btn" onclick="downloadReportExcel(this)" data-content="${escapedContent}">
+             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 8l4 8M12 8l-4 8M16 8v8"/></svg>
+             Excel
+           </button>
+         </div>`
       : '';
+    const speakBtn = `<button class="ai-speak-btn" onclick="speakText(this.closest('.msg-asst').querySelector('.bubble-asst').innerText)" title="Read aloud">
+           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/></svg>
+         </button>`;
     div.innerHTML = `<div class="bubble-asst-label">
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
       ${getModeConfig(activeMode).label}
+      ${speakBtn}
     </div>
-    <div class="bubble bubble-asst">${text}</div>
-    ${pdfBtn}`;
+    <div class="bubble bubble-asst">${rendered}</div>
+    ${downloadBtns}`;
+    // Auto-speak in hands-free mode
+    if (_handsFree) {
+      setTimeout(function() { speakText(div.querySelector('.bubble-asst').innerText); }, 200);
+    }
   } else {
-    div.innerHTML = `<div class="bubble bubble-user">${text}</div>`;
+    const userContent = rawHtml ? text : text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    div.innerHTML = `<div class="bubble bubble-user">${userContent}</div>`;
   }
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
+  // Initialize any charts and detect email drafts in the newly appended message
+  if (role === 'assistant') {
+    setTimeout(() => initCharts(div), 50);
+    setTimeout(() => { _addEmailButtons(div); _addCalendarButtons(div); }, 100);
+  }
 }
 
 async function downloadReportPDF(btn){
@@ -400,37 +1018,999 @@ async function downloadReportPDF(btn){
   }
 }
 
+async function downloadReportExcel(btn){
+  const content = btn.getAttribute('data-content');
+  const _pageTitles = {dashboard:'Portfolio',overview:'Executive Overview',financial:'Financial',demographics:'Demographics',cards:'Card Transactions',analytics:'Analytics',acquisitions:'Acquisitions Intelligence'};
+  const title = (_pageTitles[getCurrentPage()] || 'Portfolio') + ' Report';
+  btn.textContent = 'Generating Excel…';
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/ai-report-excel/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({ content: content, title: title })
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.error || 'Excel generation failed');
+    }
+    const blob = await resp.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = title.replace(/\s+/g, '_') + '_' + new Date().toISOString().slice(0,10) + '.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+    btn.innerHTML = '✓ Downloaded';
+  } catch(e) {
+    btn.textContent = e.message.includes('No tables') ? 'No tables to export' : 'Error — try again';
+    btn.disabled = false;
+  }
+}
+
+// ── File upload state ──
+let attachedFile = null;
+
+function _attachFile(file) {
+  if (!file) return;
+  const maxMB = 5;
+  if (file.size > maxMB * 1024 * 1024) {
+    alert(`File too large. Please upload a file under ${maxMB}MB.`);
+    return;
+  }
+  attachedFile = file;
+  const preview = document.getElementById('aiFilePreview');
+  const nameEl = document.getElementById('aiFileName');
+  const isImage = file.type.startsWith('image/');
+  // Show thumbnail for images
+  const thumb = document.getElementById('aiFileThumb');
+  if (isImage && thumb) {
+    const reader = new FileReader();
+    reader.onload = function(e) { thumb.src = e.target.result; thumb.style.display = 'block'; };
+    reader.readAsDataURL(file);
+  } else if (thumb) {
+    thumb.style.display = 'none';
+  }
+  nameEl.textContent = file.name;
+  preview.style.display = 'flex';
+  document.getElementById('aiUploadBtn').classList.add('has-file');
+  // If in voice conversation mode (no panel), auto-send the image
+  if (_ollyConversationActive && isImage) {
+    _showOllyToast('Got your image — analyzing...');
+    var formData = new FormData();
+    formData.append('file', file);
+    formData.append('message', 'What do you see in this image? Describe it and any data or insights.');
+    formData.append('mode', 'chat');
+    formData.append('page', getCurrentPage());
+    formData.append('filters', JSON.stringify(getPageFilters()));
+    formData.append('history', JSON.stringify(messageHistories.chat.slice(-18)));
+    attachedFile = null;
+    fetch('/ai-file-chat/', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+      body: formData,
+    }).then(function(r) { return r.json(); }).then(function(data) {
+      var reply = data.reply || 'I couldn\'t analyze that image.';
+      _showOllyResponse(reply);
+      speakText(reply);
+      messageHistories.chat.push({ role: 'user', content: '[Image uploaded]' });
+      messageHistories.chat.push({ role: 'assistant', content: reply });
+    }).catch(function() { _showOllyToast('Error analyzing image.'); });
+    return;
+  }
+  const aiInput = document.getElementById('aiInput');
+  if (!aiInput.value.trim()) {
+    aiInput.value = isImage ? 'What is in this image?' : 'Analyze this file and summarize the key insights.';
+    document.getElementById('aiSend').classList.add('ready');
+  }
+}
+function onFileSelected(input) {
+  _attachFile(input.files[0]);
+}
+
+function clearFile() {
+  attachedFile = null;
+  document.getElementById('aiFileInput').value = '';
+  document.getElementById('aiFilePreview').style.display = 'none';
+  document.getElementById('aiUploadBtn').classList.remove('has-file');
+  var thumb = document.getElementById('aiFileThumb');
+  if (thumb) { thumb.style.display = 'none'; thumb.src = ''; }
+}
+
+// ── Drag-and-drop support ──
+(function() {
+  var panel = document.getElementById('aiPanel');
+  if (!panel) return;
+  var dragCounter = 0;
+  panel.addEventListener('dragenter', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter++;
+    panel.classList.add('ai-dragover');
+  });
+  panel.addEventListener('dragleave', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter--;
+    if (dragCounter <= 0) { dragCounter = 0; panel.classList.remove('ai-dragover'); }
+  });
+  panel.addEventListener('dragover', function(e) { e.preventDefault(); e.stopPropagation(); });
+  panel.addEventListener('drop', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    dragCounter = 0;
+    panel.classList.remove('ai-dragover');
+    var files = e.dataTransfer.files;
+    if (files.length > 0) _attachFile(files[0]);
+  });
+})();
+
+// ── Paste support (Ctrl+V images) ──
+document.addEventListener('paste', function(e) {
+  // Handle paste if panel is open OR conversation is active
+  var items = (e.clipboardData || e.originalEvent.clipboardData).items;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].type.indexOf('image') !== -1) {
+      e.preventDefault();
+      var blob = items[i].getAsFile();
+      // Give it a name
+      var ext = blob.type.split('/')[1] || 'png';
+      var file = new File([blob], 'pasted-image.' + ext, { type: blob.type });
+      _attachFile(file);
+      return;
+    }
+  }
+});
+
 async function sendAI(prefill){
   const input = document.getElementById('aiInput');
   const msg   = (prefill || input.value).trim();
-  if(!msg) return;
+  if(!msg && !attachedFile) return;
   input.value = '';
   document.getElementById('aiSend').classList.remove('ready');
-  appendMsg('user', msg);
+
+  // Show user message with optional file badge
+  const displayMsg = attachedFile
+    ? `<span class="user-file-badge"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>${attachedFile.name}</span>${msg ? '<br>' + msg : ''}`
+    : msg;
+  appendMsg('user', displayMsg, true);
 
   const typingId  = 'typing-' + Date.now();
   const msgs      = document.getElementById('aiMessages');
   const typingDiv = document.createElement('div');
   typingDiv.className = 'msg-asst';
   typingDiv.id        = typingId;
-  const isAgent = activeMode === 'agent';
-  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${isAgent ? '⚡ Agent is working…' : 'Olympus AI is thinking…'}</div>`;
+  const hasFile = !!attachedFile;
+  typingDiv.innerHTML = `<div class="bubble bubble-asst" style="opacity:.6;font-style:italic;">${hasFile ? '📄 Reading file…' : 'Olympus AI is thinking…'}</div>`;
   msgs.appendChild(typingDiv);
   msgs.scrollTop = msgs.scrollHeight;
 
+  // Track user message in structured history
+  const userMsg = msg || (hasFile ? 'Analyze this file and summarize the key insights.' : '');
+  messageHistories[activeMode].push({ role: 'user', content: userMsg });
+
+  // Cap history to last 20 messages (10 turns) to avoid token overflow
+  const hist = messageHistories[activeMode];
+  if (hist.length > 20) messageHistories[activeMode] = hist.slice(hist.length - 20);
+
   try {
-    const endpoint = isAgent ? '/ai-agent/' : '/ai-chat/';
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
-      body: JSON.stringify({ message: msg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters() })
-    });
+    let resp;
+    if (hasFile) {
+      const formData = new FormData();
+      formData.append('file', attachedFile);
+      formData.append('message', userMsg);
+      formData.append('mode', activeMode);
+      formData.append('page', getCurrentPage());
+      formData.append('filters', JSON.stringify(getPageFilters()));
+      formData.append('history', JSON.stringify(messageHistories[activeMode].slice(0, -1)));
+      clearFile();
+      resp = await fetch('/ai-file-chat/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+        body: formData,
+      });
+    } else {
+      // Chat mode → /ai-chat/ (contextual Q&A), Agent mode → /ai-agent/ (actions, reports, queries)
+      const endpoint = activeMode === 'agent' ? '/ai-agent/' : '/ai-chat/';
+      resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+        body: JSON.stringify({ message: userMsg, mode: activeMode, page: getCurrentPage(), filters: getPageFilters(), history: messageHistories[activeMode].slice(0, -1) })
+      });
+    }
     const data = await resp.json();
     document.getElementById(typingId)?.remove();
-    appendMsg('assistant', data.reply || 'No response received.');
+    const reply = data.reply || 'No response received.';
+    appendMsg('assistant', reply);
+    // Track assistant reply in structured history
+    messageHistories[activeMode].push({ role: 'assistant', content: reply });
   } catch(err) {
     document.getElementById(typingId)?.remove();
     appendMsg('assistant', 'Connection error — please try again.');
   }
 }
+
+// ── Voice-First Olly (conversation loop) ──
+var _isListening = false;
+var _speechRec = null;
+var _handsFree = false;
+var _ollyConversationActive = false;
+var _ollyProcessingVoice = false; // Lock: true while a voice message is being sent/processed
+var _voiceTranscript = '';
+var _silenceTimeout = null;
+var _idleTimeout = null;
+var _sttSupported = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+var _IDLE_DURATION = 60000; // 60 seconds of silence AFTER Olly finishes speaking → ask if done
+var _askedIfDone = false;
+
+// Main entry point: toggle Olly voice conversation
+function ollyVoiceToggle() {
+  if (_ollyConversationActive) {
+    // If actively listening with transcript, stop mic and send it immediately
+    if (_isListening && _voiceTranscript && !_ollyProcessingVoice) {
+      _stopVoice();
+      _processVoice();
+    } else {
+      _endConversation();
+    }
+  } else {
+    _beginConversation();
+  }
+}
+
+function _beginConversation() {
+  if (!_sttSupported) { alert('Voice requires Chrome or Edge.'); return; }
+  // Stop wake word listener and any playing audio FIRST — prevents duplicate voices
+  _stopWakeWordListener();
+  _stopVoice();
+  stopOllyAudio();
+  // Reset all locks to ensure clean start
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
+  // Unlock AudioContext immediately on user click — must happen in direct gesture handler
+  _unlockAudioCtx();
+  sessionStorage.setItem('olly_voice_enabled', '1');
+  _ollyConversationActive = true;
+  var btn = document.getElementById('aiToggle');
+  btn.classList.add('voice-active');
+  _playTone(660, 80);
+  setTimeout(function() { _playTone(880, 80); }, 120);
+
+  // If there's a pending daily greeting (pre-fetched on page load), play it first
+  // AudioContext is now unlocked above, so audio will play immediately
+  if (window._ollyPendingGreet) {
+    var _greet = window._ollyPendingGreet;
+    window._ollyPendingGreet = null;
+    btn.classList.add('voice-thinking');
+    btn.classList.remove('voice-active');
+    document.getElementById('aiToggleLabel').textContent = 'Speaking...';
+    speakText(_greet);
+    // After greeting ends, _resumeListening() is called → starts listening
+  } else {
+    document.getElementById('aiToggleLabel').textContent = 'Listening...';
+    _startVoice();
+  }
+}
+
+function _endConversation() {
+  _ollyConversationActive = false;
+  _ollyProcessingVoice = false;
+  _ollySpeaking = false;
+  _ollyJustSpoke = false;
+  _stopVoice();
+  clearTimeout(_idleTimeout);
+  var btn = document.getElementById('aiToggle');
+  btn.classList.remove('voice-active', 'voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
+  stopOllyAudio();
+  _playTone(440, 100);
+}
+
+function _startVoice() {
+  if (_isListening || !_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
+  // Kill wake word listener completely before starting voice recognition
+  _stopWakeWordListener();
+  // Kill any existing speech rec to prevent duplicates
+  if (_speechRec) { try { _speechRec.onresult = null; _speechRec.onend = null; _speechRec.stop(); } catch(ex) {} _speechRec = null; }
+  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  _speechRec = new SpeechRec();
+  _speechRec.continuous = true;
+  _speechRec.interimResults = true;
+  _speechRec.lang = 'en-US';
+  _voiceTranscript = '';
+  _isListening = true;
+
+  var btn = document.getElementById('aiToggle');
+  btn.classList.add('voice-active');
+  btn.classList.remove('voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Listening...';
+
+  // Start idle timer
+  _resetIdleTimer();
+
+  _speechRec.onresult = function(e) {
+    if (_ollyProcessingVoice) return; // Already processing — ignore
+    var full = '';
+    for (var i = 0; i < e.results.length; i++) full += e.results[i][0].transcript;
+    _voiceTranscript = full.trim();
+    // Show live transcript on the button
+    var _lbl = document.getElementById('aiToggleLabel');
+    if (_lbl && _voiceTranscript) _lbl.textContent = '🎤 ' + _voiceTranscript.substring(0, 30) + (_voiceTranscript.length > 30 ? '...' : '');
+    else if (_lbl && !_voiceTranscript) _lbl.textContent = 'Listening...';
+    _resetIdleTimer(); // Reset idle on any speech
+    // "Finished" keyword — stop mic immediately and send transcript
+    if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
+      var _lastResult = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
+      if (_lastResult === 'finished' || _lastResult === 'finished.') {
+        // Strip "finished" from transcript — it's a command, not content
+        _voiceTranscript = _voiceTranscript.replace(/\s*finished\.?\s*$/i, '').trim();
+        clearTimeout(_silenceTimeout);
+        _stopVoice();
+        if (_voiceTranscript && !_ollyProcessingVoice) _processVoice();
+        return;
+      }
+    }
+    // Auto-send after 1.8s of silence following speech
+    clearTimeout(_silenceTimeout);
+    if (e.results[e.results.length - 1].isFinal && _voiceTranscript) {
+      _silenceTimeout = setTimeout(function() {
+        if (!_ollyProcessingVoice) _processVoice();
+      }, 1800);
+    }
+  };
+  _speechRec.onend = function() {
+    if (_isListening && _ollyConversationActive && !_ollySpeaking && !_ollyAudio && !_ollyAudioSource) {
+      // Restart immediately — Edge/Chrome kill continuous recognition randomly
+      setTimeout(function() {
+        if (_isListening && _ollyConversationActive && !_ollySpeaking) {
+          try { _speechRec.start(); } catch(ex) { _isListening = false; }
+        }
+      }, 100);  // 100ms restart — fast enough to not miss speech
+    }
+  };
+  _speechRec.onerror = function(e) {
+    if (e.error === 'not-allowed') {
+      _showOllyToast('Mic permission denied — click the lock icon in the address bar and allow microphone access, then try again.');
+      _isListening = false;
+      _ollyProcessingVoice = false;
+    } else if (e.error === 'network') {
+      _showOllyToast('Speech recognition network error — check your internet connection.');
+      _isListening = false;
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      console.warn('STT error:', e.error);
+    }
+  };
+  try {
+    _speechRec.start();
+  } catch(ex) {
+    _showOllyToast('Could not start mic — check microphone permissions.');
+    _isListening = false;
+  }
+}
+
+function _stopVoice() {
+  _isListening = false;
+  clearTimeout(_silenceTimeout);
+  if (_speechRec) { try { _speechRec.stop(); } catch(ex) {} }
+}
+
+function _resetIdleTimer() {
+  clearTimeout(_idleTimeout);
+  _askedIfDone = false;
+  if (_ollyConversationActive) {
+    _idleTimeout = setTimeout(function() {
+      if (!_ollyConversationActive || _ollyAudio || _ollyAudioSource) return;
+      // Just end quietly — no "anything else?" nagging
+      closeOllyOverlay();
+      _endConversation();
+    }, _IDLE_DURATION);
+  }
+}
+
+function _processVoice() {
+  if (!_voiceTranscript) return;
+  if (_ollyProcessingVoice) { console.log('Olly: already processing, ignoring:', _voiceTranscript); return; }
+  var text = _voiceTranscript;
+  _voiceTranscript = '';
+
+  // ── Echo suppression: ignore if Olly is speaking or just finished ──
+  if (_ollySpeaking || _ollyJustSpoke || _ollyAudio || _ollyAudioSource) {
+    console.log('Olly: suppressed echo/overlap transcript:', text);
+    return;
+  }
+  // Ignore very short transcripts (likely mic noise or echo fragments)
+  if (text.trim().length < 3) { return; }
+
+  // Lock — prevent duplicate sends
+  _ollyProcessingVoice = true;
+
+  // ── Voice commands Olly handles directly (no AI call needed) ──
+  var cmd = text.toLowerCase().trim();
+  if (cmd.includes('close') && (cmd.includes('window') || cmd.includes('overlay') || cmd.includes('that') || cmd.includes('this') || cmd === 'close' || cmd === 'close it')) {
+    _ollyProcessingVoice = false;
+    closeOllyOverlay();
+    _resetIdleTimer();
+    return;
+  }
+  if (cmd === 'stop' || cmd === 'stop talking' || cmd === 'shut up' || cmd === 'be quiet' || cmd === 'never mind') {
+    _ollyProcessingVoice = false;
+    stopOllyAudio();
+    closeOllyOverlay();
+    _resetIdleTimer();
+    return;
+  }
+  if (cmd.includes('goodbye') || cmd.includes('bye') || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done') || cmd.includes('no thank') || cmd.includes('no thanks') || cmd.includes('nope') || cmd.includes('nothing else') || cmd.includes('all good') || cmd.includes('that\'s it') || cmd.includes('that is it') || cmd.includes('we\'re good') || cmd.includes('go away')) {
+    _ollyProcessingVoice = false;
+    closeOllyOverlay();
+    stopOllyAudio();
+    speakText("Talk to you later! Just say Hey Olly when you need me.");
+    setTimeout(function() { _endConversation(); }, 4000);
+    return;
+  }
+
+  _stopVoice();
+
+  // Pause idle timer while thinking/speaking
+  clearTimeout(_idleTimeout);
+
+  // Show thinking state
+  var btn = document.getElementById('aiToggle');
+  btn.classList.remove('voice-active');
+  btn.classList.add('voice-thinking');
+  document.getElementById('aiToggleLabel').textContent = 'Thinking...';
+
+  // Send to AI
+  _sendToOlly(text);
+}
+
+async function _sendToOlly(text) {
+  try {
+    var endpoint = '/ai-chat/';
+    var resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+      body: JSON.stringify({
+        message: text,
+        mode: 'chat',
+        page: getCurrentPage(),
+        filters: getPageFilters(),
+        history: messageHistories.chat.slice(-18)
+      })
+    });
+    var data = await resp.json();
+    var reply = data.reply || 'Sorry, I didn\'t catch that.';
+
+    // Save to message history
+    messageHistories.chat.push({ role: 'user', content: text });
+    messageHistories.chat.push({ role: 'assistant', content: reply });
+    if (messageHistories.chat.length > 20) messageHistories.chat = messageHistories.chat.slice(-20);
+
+    // Show response overlay (full content with charts, tables, etc.)
+    _showOllyResponse(reply);
+
+    // Speak only a brief summary — strip charts, tables, code blocks, and long lists
+    var spokenText = reply
+      .replace(/```chart[\s\S]*?```/g, '')          // Remove chart blocks
+      .replace(/```[\s\S]*?```/g, '')                // Remove code blocks
+      .replace(/\|[^\n]+\|/g, '')                    // Remove table rows
+      .replace(/\|-+[\s|]*-+\|/g, '')                // Remove table separators
+      .replace(/^\s*[-*]\s+.+$/gm, function(line) {  // Keep max 3 bullet points
+        return line;
+      })
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    // Cap spoken text to first ~1500 chars for voice (rest is visual)
+    if (spokenText.length > 1500) {
+      var cutoff = spokenText.lastIndexOf('.', 1500);
+      if (cutoff < 500) cutoff = 1500;
+      spokenText = spokenText.substring(0, cutoff + 1);
+    }
+    _ollyProcessingVoice = false; // Unlock before speaking
+    speakText(spokenText);
+  } catch(e) {
+    _ollyProcessingVoice = false; // Unlock on error too
+    document.getElementById('aiToggleLabel').textContent = 'Olympus AI';
+    _showOllyToast('Connection error. Try again.');
+    if (_ollyConversationActive) setTimeout(function() { _startVoice(); }, 1000);
+  }
+}
+
+function _showOllyResponse(text) {
+  var overlay = document.getElementById('ollyOverlay');
+  var body = document.getElementById('ollyOverlayBody');
+  var rendered = renderMarkdown(text);
+  body.innerHTML = rendered;
+  // Expand overlay for charts or long content
+  var hasChart = text.includes('```chart');
+  var hasTable = rendered.includes('<table');
+  if (hasChart || hasTable || text.length > 800) {
+    overlay.style.maxWidth = '720px';
+    overlay.style.maxHeight = '80vh';
+  } else {
+    overlay.style.maxWidth = '480px';
+    overlay.style.maxHeight = '60vh';
+  }
+  overlay.style.display = 'block';
+  // Init charts and email buttons
+  setTimeout(function() { initCharts(overlay); }, 100);
+  setTimeout(function() { _addEmailButtons(overlay); _addCalendarButtons(overlay); }, 150);
+  // Do NOT auto-hide — user closes with X button
+}
+
+// Drag-and-drop on the whole page for voice mode
+document.addEventListener('dragover', function(e) { e.preventDefault(); });
+document.addEventListener('drop', function(e) {
+  e.preventDefault();
+  if (e.dataTransfer.files.length > 0) _attachFile(e.dataTransfer.files[0]);
+});
+
+function closeOllyOverlay() {
+  _emailOpened = false; // Reset email flag when overlay closes
+  document.getElementById('ollyOverlay').style.display = 'none';
+  clearTimeout(window._ollyOverlayTimer);
+}
+
+function _showOllyToast(text) {
+  var existing = document.getElementById('ollyQuickToast');
+  if (existing) existing.remove();
+  var toast = document.createElement('div');
+  toast.id = 'ollyQuickToast';
+  toast.style.cssText = 'position:fixed;bottom:100px;right:24px;z-index:9998;background:#1C2C4A;color:#F7FAFC;padding:12px 18px;border-radius:10px;font-size:13px;font-family:DM Sans,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;transition:opacity .3s;';
+  toast.textContent = text;
+  document.body.appendChild(toast);
+  setTimeout(function() { toast.style.opacity = '1'; }, 50);
+  setTimeout(function() { toast.style.opacity = '0'; setTimeout(function() { toast.remove(); }, 300); }, 5000);
+}
+
+// Legacy functions for panel compatibility
+function toggleVoiceInput() { ollyVoiceToggle(); }
+
+
+
+function toggleHandsFree() {
+  _handsFree = !_handsFree;
+  var btn = document.getElementById('aiHandsFreeBtn');
+  btn.style.color = _handsFree ? '#E8B74A' : '#64748B';
+  btn.style.background = _handsFree ? 'rgba(232,183,74,.12)' : '';
+  if (_handsFree) {
+    if (!aiOpen) toggleAI();
+    _playTone(660, 80);
+    setTimeout(function() { _playTone(880, 80); }, 120);
+    setTimeout(function() { _startVoice(); }, 300);
+  } else {
+    _stopVoice();
+    stopOllyAudio();
+  }
+}
+
+function _playTone(freq, dur) {
+  try {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.frequency.value = freq; gain.gain.value = 0.08;
+    osc.start(); osc.stop(ctx.currentTime + dur / 1000);
+  } catch(e) {}
+}
+
+// AudioContext — created and unlocked on first user interaction to bypass autoplay policy
+var _ollyAudioCtx = null;
+var _ollyAudioSource = null;
+var _ollyAudio = null; // blob URL Audio element fallback
+
+function _unlockAudioCtx() {
+  if (!_ollyAudioCtx) {
+    _ollyAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    console.log('Olly: AudioContext created, state:', _ollyAudioCtx.state);
+  }
+  if (_ollyAudioCtx.state === 'suspended') {
+    _ollyAudioCtx.resume().then(function() {
+      console.log('Olly: AudioContext resumed, state now:', _ollyAudioCtx.state);
+    }).catch(function(e) { console.warn('Olly: AudioContext resume failed:', e); });
+  }
+}
+
+// Await AudioContext running state before decoding — handles async resume
+function _withAudioCtx(buf, onReady, onFallback) {
+  if (!_ollyAudioCtx) { onFallback(); return; }
+  if (_ollyAudioCtx.state === 'running') { onReady(_ollyAudioCtx); return; }
+  if (_ollyAudioCtx.state === 'suspended') {
+    _ollyAudioCtx.resume().then(function() { onReady(_ollyAudioCtx); }).catch(function() { onFallback(); });
+  } else {
+    onFallback();
+  }
+}
+
+var _ollySpeaking = false;
+function speakText(text) {
+  // Stop any currently playing audio and kill any active speech recognition
+  if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
+  if (_ollyAudio) { _ollyAudio.pause(); try { URL.revokeObjectURL(_ollyAudio.src); } catch(ex) {} _ollyAudio = null; }
+  _stopVoice(); // Kill mic while speaking to prevent echo feedback
+  _stopWakeWordListener(); // Kill wake word while speaking
+  _ollySpeaking = true;
+
+  var clean = text.replace(/<[^>]+>/g, '').replace(/\|/g, ', ').replace(/#{1,6}\s*/g, '')
+    .replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').replace(/---+/g, '')
+    .replace(/\n{2,}/g, '. ').replace(/\n/g, ' ').trim();
+  if (!clean) { _resumeListening(); return; }
+
+  console.log('Olly TTS: fetching audio, ctx state:', _ollyAudioCtx ? _ollyAudioCtx.state : 'none');
+
+  fetch('/ai-tts/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+    body: JSON.stringify({ text: clean })
+  })
+  .then(function(r) {
+    if (!r.ok) { console.error('Olly TTS HTTP error:', r.status, r.statusText); return null; }
+    return r.json();
+  })
+  .then(function(data) {
+    if (data && data.audio) {
+      _stopWakeWordListener();
+      try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch(ex) {}
+
+      // Decode base64 → ArrayBuffer
+      var binary = atob(data.audio);
+      var buf = new ArrayBuffer(binary.length);
+      var view = new Uint8Array(buf);
+      for (var i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
+      console.log('Olly TTS: received', binary.length, 'bytes, ctx state:', _ollyAudioCtx ? _ollyAudioCtx.state : 'none');
+
+      // Use _withAudioCtx to properly await resume before decoding
+      _withAudioCtx(buf, function(ctx) {
+        ctx.decodeAudioData(buf, function(audioBuffer) {
+          var src = ctx.createBufferSource();
+          src.buffer = audioBuffer;
+          src.connect(ctx.destination);
+          src.onended = function() { _ollyAudioSource = null; console.log('Olly: AudioContext playback ended'); _resumeListening(); };
+          _ollyAudioSource = src;
+          src.start(0);
+          console.log('Olly: playing via AudioContext');
+        }, function(e) {
+          console.error('Olly AudioContext decode failed:', e, '— falling back to Blob URL');
+          _playViaBlobUrl(buf);
+        });
+      }, function() {
+        console.log('Olly: AudioContext unavailable — using Blob URL fallback');
+        _playViaBlobUrl(buf);
+      });
+    } else {
+      console.warn('Olly TTS failed, response:', data);
+      _resumeListening();
+    }
+  })
+  .catch(function(e) { console.error('Olly TTS fetch error:', e); _resumeListening(); });
+}
+
+function _playViaBlobUrl(buf) {
+  try {
+    var blob = new Blob([buf], { type: 'audio/mpeg' });
+    var url = URL.createObjectURL(blob);
+    var audio = new Audio(url);
+    _ollyAudio = audio;
+    audio.onended = function() {
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      console.log('Olly: Blob URL playback ended');
+      _resumeListening();
+    };
+    audio.onerror = function(e) {
+      console.error('Olly: Audio element error:', e, audio.error);
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      _resumeListening();
+    };
+    audio.play().then(function() {
+      console.log('Olly: playing via Blob URL Audio element');
+    }).catch(function(e) {
+      console.error('Olly: Audio.play() rejected:', e.name, e.message);
+      _ollyAudio = null;
+      try { URL.revokeObjectURL(url); } catch(ex) {}
+      _resumeListening();
+    });
+  } catch(e) {
+    console.error('Olly: _playViaBlobUrl failed:', e);
+    _resumeListening();
+  }
+}
+
+// Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
+
+var _ollyJustSpoke = false;
+function _resumeListening() {
+  _ollySpeaking = false;
+  // After Olly finishes speaking, resume listening and reset idle timer
+  // Use a longer delay to prevent mic from picking up speaker echo
+  if (_ollyConversationActive && !_ollyAudio && !_ollyAudioSource) {
+    _ollyJustSpoke = true;
+    _resetIdleTimer();
+    var btn = document.getElementById('aiToggle');
+    if (btn) { btn.classList.add('voice-active'); btn.classList.remove('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Listening...'; }
+    setTimeout(function() {
+      _ollyJustSpoke = false;
+      if (!_ollySpeaking && !_ollyAudio && !_ollyAudioSource && _ollyConversationActive) _startVoice();
+    }, 1500);
+  }
+}
+
+function stopOllyAudio() {
+  if (_ollyAudioSource) { try { _ollyAudioSource.stop(); } catch(ex) {} _ollyAudioSource = null; }
+  if (_ollyAudio) { _ollyAudio.pause(); _ollyAudio = null; }
+}
+// Nova voice only — all TTS goes through OpenAI /ai-tts/ endpoint
+
+// ── "Hey Olly" Wake Word Detection ──
+var _wakeWordRec = null;
+var _wakeWordActive = false;
+
+function _startWakeWordListener() {
+  if (!_sttSupported || _wakeWordActive || _ollyConversationActive || _isListening || _ollyAudio) return;
+  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  _wakeWordRec = new SpeechRec();
+  _wakeWordRec.continuous = true;
+  _wakeWordRec.interimResults = true;
+  _wakeWordRec.lang = 'en-US';
+  _wakeWordActive = true;
+  console.log('Olly: wake word listener started — say "Hey Olly"');
+
+  _wakeWordRec.onresult = function(e) {
+    // Ignore wake word while Olly is speaking to prevent feedback loop
+    if (_ollyAudio || _ollyConversationActive) return;
+    for (var i = e.resultIndex; i < e.results.length; i++) {
+      var t = e.results[i][0].transcript.toLowerCase().replace(/[^a-z\s]/g, '');
+      console.log('Olly wake word heard:', t);
+      if (t.includes('hey olly') || t.includes('hey oli') || t.includes('hey ally') ||
+          t.includes('hey holly') || t.includes('hey all') || t.includes('a olly') ||
+          t.includes('hey only') || t.includes('hey ollie') || t.includes('hey olli')) {
+        console.log('Olly: WAKE WORD DETECTED!');
+        _stopWakeWordListener();
+        _playTone(660, 80);
+        setTimeout(function() { _playTone(880, 80); }, 120);
+        _beginConversation();
+        return;
+      }
+    }
+  };
+
+  _wakeWordRec.onend = function() {
+    if (_wakeWordActive && !_ollyConversationActive && !_isListening && !_ollyAudio) {
+      setTimeout(function() {
+        if (!_ollyAudio && !_ollyConversationActive) { try { _wakeWordRec.start(); } catch(ex) {} }
+      }, 2000);
+    }
+  };
+
+  _wakeWordRec.onerror = function(e) {
+    console.warn('Olly wake word error:', e.error);
+    if (e.error === 'not-allowed') {
+      _wakeWordActive = false;
+      console.warn('Olly: mic permission denied — click the Olympus AI button to grant access, then "Hey Olly" will work');
+      return;
+    }
+    if (_wakeWordActive && !_ollyConversationActive) {
+      setTimeout(function() { try { _wakeWordRec.start(); } catch(ex) {} }, 2000);
+    }
+  };
+
+  try { _wakeWordRec.start(); } catch(ex) { _wakeWordActive = false; console.error('Olly: could not start wake word', ex); }
+}
+
+function _stopWakeWordListener() {
+  _wakeWordActive = false;
+  if (_wakeWordRec) {
+    try { _wakeWordRec.onresult = null; _wakeWordRec.onend = null; _wakeWordRec.onerror = null; _wakeWordRec.stop(); } catch(ex) {}
+    _wakeWordRec = null;
+  }
+}
+
+// When conversation ends, start wake word listener after idle period
+var _origEndConversation = _endConversation;
+_endConversation = function() {
+  _origEndConversation();
+  // Wait 60 seconds of idle before listening for wake word again
+  setTimeout(function() {
+    if (!_ollyConversationActive && !_isListening && !_ollyAudio) {
+      _startWakeWordListener();
+    }
+  }, 60000);
+};
+
+// Only request mic if user accepted the Olly intro dialog this session
+// The intro dialog sets 'olly_voice_enabled' in sessionStorage when user clicks "Yes"
+(function() {
+  if (!_sttSupported) return;
+  if (!sessionStorage.getItem('olly_voice_enabled')) return;
+  navigator.mediaDevices.getUserMedia({ audio: true })
+    .then(function(stream) {
+      stream.getTracks().forEach(function(t) { t.stop(); });
+      console.log('Olly: mic ready (voice enabled this session)');
+      setTimeout(function() {
+        if (!_ollyConversationActive && !_isListening && !_ollyAudio) {
+          _startWakeWordListener();
+        }
+      }, 15000);
+    })
+    .catch(function(e) {
+      console.warn('Olly: mic permission denied —', e.message);
+    });
+})();
+
+// ── Meeting Listener ─────────────────────────────────────────────────────────
+var _meetingSession = null;
+var _meetingRecorder = null;
+var _meetingStream = null;
+var _meetingChunkTimer = null;
+var _meetingActive = false;
+
+function _getMeetingCsrf() {
+  var m = document.cookie.match(/csrftoken=([^;]+)/);
+  return m ? m[1] : (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '';
+}
+
+async function startMeetingMode() {
+  if (_meetingActive) { stopMeetingMode(); return; }
+  var btn = document.getElementById('olly-meeting-btn');
+
+  // Request tab/system audio via display capture
+  try {
+    _meetingStream = await navigator.mediaDevices.getDisplayMedia({
+      video: false,
+      audio: { echoCancellation: false, noiseSuppression: false, sampleRate: 16000 }
+    });
+  } catch(e) {
+    alert('Audio capture cancelled or not supported. Please share a tab or window audio.');
+    return;
+  }
+
+  // Start session on server
+  var sr = await fetch('/api/meeting/start/', {
+    method: 'POST',
+    headers: { 'X-CSRFToken': _getMeetingCsrf() }
+  });
+  var sd = await sr.json();
+  _meetingSession = sd.session_id;
+  _meetingActive = true;
+  if (btn) { btn.textContent = '⏹ Stop Meeting Mode'; btn.style.background = '#c0392b'; }
+
+  // Record in 5-second slices
+  var mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+  _meetingRecorder = new MediaRecorder(_meetingStream, { mimeType: mimeType, timeslice: 5000 });
+  var _pendingChunks = [];
+
+  _meetingRecorder.ondataavailable = function(e) {
+    if (e.data && e.data.size > 100) _pendingChunks.push(e.data);
+  };
+
+  _meetingRecorder.start(5000);
+
+  // Every 5 seconds send chunk to server
+  _meetingChunkTimer = setInterval(async function() {
+    if (!_pendingChunks.length || !_meetingSession) return;
+    var blob = new Blob(_pendingChunks.splice(0), { type: mimeType });
+    var fd = new FormData();
+    fd.append('audio', blob, 'chunk.webm');
+    fd.append('session_id', _meetingSession);
+    try {
+      var cr = await fetch('/api/meeting/chunk/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': _getMeetingCsrf() },
+        body: fd
+      });
+      var cd = await cr.json();
+      if (cd.raise_hand && cd.question) {
+        _showHandRaise(cd.question);
+      }
+    } catch(err) { console.warn('[Meeting] chunk error:', err); }
+  }, 5000);
+
+  // If user stops sharing screen, stop meeting mode
+  _meetingStream.getAudioTracks()[0].onended = function() { stopMeetingMode(); };
+
+  console.log('[Olly] Meeting mode started, session:', _meetingSession);
+
+  // Auto-greet — tell Olly a meeting just started so she can ask about the project
+  setTimeout(function() {
+    if (typeof sendAI === 'function') {
+      sendAI('Meeting started.');
+    }
+  }, 800);
+}
+
+function stopMeetingMode() {
+  _meetingActive = false;
+  if (_meetingChunkTimer) { clearInterval(_meetingChunkTimer); _meetingChunkTimer = null; }
+  if (_meetingRecorder && _meetingRecorder.state !== 'inactive') _meetingRecorder.stop();
+  if (_meetingStream) { _meetingStream.getTracks().forEach(function(t){ t.stop(); }); _meetingStream = null; }
+  if (_meetingSession) {
+    fetch('/api/meeting/stop/', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': _getMeetingCsrf(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: _meetingSession })
+    });
+    _meetingSession = null;
+  }
+  var btn = document.getElementById('olly-meeting-btn');
+  if (btn) { btn.textContent = '🎙 Meeting Mode'; btn.style.background = '#6c3fc5'; }
+  _hideHandRaise();
+  console.log('[Olly] Meeting mode stopped');
+}
+
+function _showHandRaise(question) {
+  var widget = document.getElementById('olly-hand-raise');
+  var preview = document.getElementById('olly-hand-raise-preview');
+  if (!widget) return;
+  if (preview) preview.textContent = question;
+  widget.style.display = 'flex';
+  widget._pendingQuestion = question;
+  // subtle ping sound
+  try {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var o = ctx.createOscillator(); var g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = 880; g.gain.setValueAtTime(0.15, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    o.start(); o.stop(ctx.currentTime + 0.4);
+  } catch(e) {}
+}
+
+function _hideHandRaise() {
+  var widget = document.getElementById('olly-hand-raise');
+  if (widget) widget.style.display = 'none';
+}
+
+function ollyMeetingSpeak() {
+  var widget = document.getElementById('olly-hand-raise');
+  var question = widget && widget._pendingQuestion;
+  _hideHandRaise();
+  if (!question) return;
+  // Speak via TTS
+  fetch('/ai-tts/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': _getMeetingCsrf() },
+    body: JSON.stringify({ text: question })
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if (d.audio_base64) {
+      var audio = new Audio('data:audio/mp3;base64,' + d.audio_base64);
+      audio.play();
+    }
+  }).catch(function(e){ console.warn('[Meeting] TTS error:', e); });
+}
+
+// ── Panel resize ──
+(function(){
+  const MIN_W = 320, MAX_W = Math.min(900, window.innerWidth - 60);
+  const panel = document.getElementById('aiPanel');
+  const handle = document.getElementById('aiResizeHandle');
+  let dragging = false, startX = 0, startW = 0;
+
+  handle.addEventListener('mousedown', e => {
+    if (!aiOpen) return;
+    dragging = true;
+    startX   = e.clientX;
+    startW   = panel.offsetWidth;
+    panel.classList.add('resizing');
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'ew-resize';
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const delta = startX - e.clientX;  // dragging left = bigger
+    const newW  = Math.min(MAX_W, Math.max(MIN_W, startW + delta));
+    panel.style.width = newW + 'px';
+  });
+
+  document.addEventListener('mouseup', e => {
+    if (!dragging) return;
+    dragging = false;
+    panel.classList.remove('resizing');
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    const finalW = panel.offsetWidth;
+    panel._savedWidth = finalW;
+    localStorage.setItem('olympusAIPanelWidth', finalW);
+  });
+})();
 </script>

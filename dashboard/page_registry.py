@@ -19,7 +19,7 @@ HOW TO ADD A NEW PAGE (zero extra files to edit)
 3. Run `python manage.py migrate` (or `seed_group_policies`) — the new
    page appears in the Access Management UI automatically.
 
-If the new page should be accessible to spbusinessmanager by default,
+If the new page should be accessible to spbusinessmanagers by default,
 pass bm_allowed=True to the decorator.
 
 ────────────────────────────────────────────────────────────────
@@ -34,7 +34,7 @@ Field reference
 slug        Unique identifier used in GroupAccessPolicy and URLs.
 label       Human-readable name shown in the Access Management UI.
 url_prefix  URL prefix used by the middleware to allow/block requests.
-bm_allowed  Default access for spbusinessmanager (True = allowed by default).
+bm_allowed  Default access for spbusinessmanagers (True = allowed by default).
             Full-access groups (spcorporate, spregionalmanager, spdeveloper)
             are always allowed regardless of this flag.
 """
@@ -80,6 +80,7 @@ ALL_PAGES = [
     ('verification',        'Data Verification',            '/verification/',       False),
     ('critical_incidents',  'Critical Incidents',           '/critical-incidents/', False),
     ('access_management',   'Access Management',            '/access-management/',  False),
+    ('overview_verification', 'Overview Verification',      '/overview-verification/', False),
 ]
 
 
@@ -108,23 +109,23 @@ _SYSTEM_PREFIXES = (
 
 
 def get_bm_prefixes() -> tuple:
-    """URL prefixes spbusinessmanager can reach (page-derived + system paths)."""
+    """URL prefixes spbusinessmanagers can reach (page-derived + system paths)."""
     return tuple(
         url for _, _, url, bm in get_all_pages() if bm and url != '/'
     ) + _SYSTEM_PREFIXES
 
 
 def get_bm_exact() -> tuple:
-    """Exact paths spbusinessmanager can reach (e.g. '/')."""
+    """Exact paths spbusinessmanagers can reach (e.g. '/')."""
     return tuple(url for _, _, url, bm in get_all_pages() if bm and url == '/')
 
 
 # spdeveloper: always full access — NOT checked via DB, never displayed in UI toggles.
 # spcorporate / spregionalmanager: default full access but CONFIGURABLE via UI.
-# spbusinessmanager: restricted by default (bm_allowed flag per page).
+# spbusinessmanagers: restricted by default (bm_allowed flag per page).
 FULL_ACCESS_GROUPS = ('spdeveloper',)
 DEFAULT_TRUE_GROUPS = ('spcorporate', 'spregionalmanager')
-ALL_GROUPS = ('spcorporate', 'spregionalmanager', 'spdeveloper', 'spbusinessmanager')
+ALL_GROUPS = ('spcorporate', 'spregionalmanager', 'spdeveloper', 'spbusinessmanagers')
 
 
 def sync_registry_to_db():
@@ -137,8 +138,17 @@ def sync_registry_to_db():
 
     Rules applied for NEW rows only (existing rows are never overwritten):
       - Full-access groups  → is_allowed = True
-      - spbusinessmanager   → is_allowed = bm_allowed flag from registry
+      - spbusinessmanagers   → is_allowed = bm_allowed flag from registry
     """
+    # Ensure views.py is imported so all @register_page decorators have run
+    # and populated _dynamic_registry before we call get_all_pages().
+    # This is a lazy function-level import — no circular import risk since
+    # Python returns the cached module if views was already loaded.
+    try:
+        from . import views as _views  # noqa: F401
+    except Exception:
+        pass
+
     try:
         from .models import GroupAccessPolicy
     except Exception:
@@ -156,7 +166,7 @@ def sync_registry_to_db():
                 continue  # already seeded — leave existing value untouched
             # spdeveloper: always True (never DB-enforced, just for record-keeping)
             # spcorporate/spregionalmanager: default True but DB-enforced
-            # spbusinessmanager: follows bm_allowed flag
+            # spbusinessmanagers: follows bm_allowed flag
             if group in FULL_ACCESS_GROUPS or group in DEFAULT_TRUE_GROUPS:
                 is_allowed = True
             else:

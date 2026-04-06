@@ -10,7 +10,7 @@
   <style>
     /* Brand variables + shared design tokens */
     :root{
-      --nav-bg:#1F3639; --nav-text:#F7FAFC; --aqua:#59E6F6; --topbar-h:80px;
+      --nav-bg:#1C2C4A; --nav-text:#F7FAFC; --aqua:#59E6F6; --topbar-h:80px;
       /* Page & surface */
       --bg:#FDFCFA; --bg2:#F9F8F5; --bg3:#F0EFEA;
       --bdr:#ECEAE5; --bdr2:#D5D3CD; --bdr3:#A8A49D;
@@ -41,15 +41,7 @@
   .brand-logo{height:55px;width:auto;flex:0 0 auto;display:block}
   .brand-text{font-weight:700;letter-spacing:.02em;font-size:18.5px;color:var(--nav-text);font-family:'DM Sans',system-ui,sans-serif}
 
-    /* HAMBURGER */
-  .hamburger{width:32px;height:32px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-right:4px}
-  .hamburger .bar{position:absolute;width:18px;height:2px;background:var(--nav-text);transition:.25s}
-  .hamburger .bar:nth-child(1){transform:translateY(-5px)}
-  .hamburger .bar:nth-child(2){transform:translateY(0)}
-  .hamburger .bar:nth-child(3){transform:translateY(5px)}
-  .hamburger.open .bar:nth-child(1){transform:rotate(45deg)}
-  .hamburger.open .bar:nth-child(2){opacity:0}
-  .hamburger.open .bar:nth-child(3){transform:rotate(-45deg)}
+    /* HAMBURGER — removed */
 
     /* NAV */
   .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -137,21 +129,8 @@
     font-size:13px;
   }
   
-  /* Overlay / drawer (hidden by default) */
-  /* Drawer and overlay start below the fixed topbar */
-  .overlay{position:fixed;inset:var(--topbar-h) 0 0 0;background:rgba(0,0,0,.32);display:none;z-index:200}
-  .drawer{
-    position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;background:var(--nav-bg);color:var(--nav-text);
-    transform:translateX(-100%);transition:.25s;box-shadow:2px 0 20px rgba(0,0,0,.25);padding:12px 12px 18px 12px;
-    overflow:auto;z-index:210;
-  }
-  .drawer.open{transform:translateX(0)}
-  .overlay.open{display:block}
-  .drawer .big-item{
-    display:block;color:#E9F2F5;text-decoration:none;font-size:17px;font-weight:700;letter-spacing:.02em;
-    padding:10px 6px;border-radius:4px;font-family:'DM Sans',system-ui,sans-serif
-  }
-  .drawer .big-item:hover{background:#2A474B}
+  /* Loading overlay */
+  /* Drawer/overlay — removed */
   /* Global full-page loading overlay used across the app */
   .loading-overlay{position:fixed;inset:0;background:rgba(3,11,12,0.45);display:none;align-items:center;justify-content:center;z-index:1100}
   .loading-box{background:rgba(255,255,255,0.98);padding:12px 16px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 8px 40px rgba(2,6,8,0.35)}
@@ -171,66 +150,86 @@
   }
   .chart-details-btn svg{display:block; width:18px; height:18px; color:currentColor}
   
-  /* Dropdown menu for topbar links */
+  /* ===== GROUPED DROPDOWN NAV ===== */
   .nav-dropdown {
     position: relative;
     display: inline-block;
   }
-  
   .nav-dropdown .topbar-link {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    cursor: pointer;
+    user-select: none;
   }
-  
   .nav-dropdown-content {
     display: none;
     position: absolute;
     top: 100%;
     left: 0;
-    margin-top: 8px;
-    background: white;
-    min-width: 220px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-    border-radius: 8px;
+    /* padding-top bridges the gap so hover doesn't drop out */
+    padding-top: 8px;
+    background: transparent;
+    min-width: 210px;
     z-index: 1001;
-    overflow: hidden;
-    border: 1px solid rgba(0,0,0,0.06);
   }
-  
+  /* The visible card is inside a pseudo-wrapper so padding area stays transparent */
+  .nav-dropdown-content-inner {
+    background: #fff;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.16);
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(0,0,0,0.07);
+  }
   .nav-dropdown:hover .nav-dropdown-content {
     display: block;
   }
-  
-  .nav-dropdown-content a {
+  .nav-dropdown-content-inner a {
     display: block;
-    padding: 12px 16px;
-    color: var(--nav-bg);
+    padding: 11px 16px;
+    color: #1F3639;
     text-decoration: none;
     font-size: 13px;
     font-weight: 600;
-    transition: background 0.15s;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    transition: background 0.13s;
     border-bottom: 1px solid rgba(0,0,0,0.04);
   }
-  
-  .nav-dropdown-content a:last-child {
-    border-bottom: none;
+  .nav-dropdown-content-inner a:last-child { border-bottom: none; }
+  .nav-dropdown-content-inner a:hover { background: rgba(89,230,246,0.12); }
+  /* Sub-menu (nested dropdown) */
+  .nav-sub-menu { position: relative; }
+  .nav-sub-trigger { display:block;padding:11px 16px;color:#1F3639;font-size:13px;font-weight:600;font-family:'DM Sans',system-ui,sans-serif;cursor:pointer;border-bottom:1px solid rgba(0,0,0,0.04);transition:background .13s; }
+  .nav-sub-trigger:hover { background: rgba(89,230,246,0.12); }
+  .nav-sub-content { display:none;position:absolute;left:100%;top:0;min-width:200px;background:#fff;border-radius:0 8px 8px 0;box-shadow:4px 8px 24px rgba(0,0,0,.14);border:1px solid rgba(0,0,0,0.07);z-index:1002; }
+  .nav-sub-menu:hover .nav-sub-content { display:block; }
+  .nav-dropdown-content-inner { overflow:visible; }
+  .nav-sub-content a { display:block;padding:11px 16px;color:#1F3639;font-size:13px;font-weight:600;font-family:'DM Sans',system-ui,sans-serif;text-decoration:none;border-bottom:1px solid rgba(0,0,0,0.04);transition:background .13s; }
+  .nav-sub-content a:last-child { border-bottom:none; }
+  .nav-sub-content a:hover { background:rgba(89,230,246,0.12); }
+  .nav-dropdown-content-inner a.nav-child-active {
+    background: rgba(89,230,246,0.18);
+    border-left: 3px solid #59E6F6;
+    padding-left: 13px;
   }
-  
-  .nav-dropdown-content a:hover {
-    background: rgba(89, 230, 246, 0.1);
-    color: var(--nav-bg);
+  /* Active group label gets aqua underline */
+  .nav-dropdown.nav-dropdown-active > .topbar-link {
+    color: #59E6F6;
+    border-bottom: 2px solid #59E6F6;
+    padding-bottom: 4px;
   }
-  
   .dropdown-arrow {
     display: inline-block;
-    width: 0;
-    height: 0;
-    margin-left: 4px;
+    width: 0; height: 0;
+    margin-left: 3px;
     border-left: 4px solid transparent;
     border-right: 4px solid transparent;
     border-top: 4px solid currentColor;
+    transition: transform 0.15s;
   }
+  .nav-dropdown:hover .dropdown-arrow { transform: rotate(180deg); }
+
+  /* Drawer group styles — removed */
   </style>
   {% block extra_head %}{% endblock %}
 
@@ -249,9 +248,30 @@
   }
   .ai-float-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(39,59,86,.45); }
   .ai-float-btn.active { background: var(--gold3); }
+  .ai-float-btn.voice-active { background: #D44040; animation: voicePulse 1.5s infinite; }
+  .ai-float-btn.voice-active:hover { background: #B91C1C; }
+  .ai-float-btn.voice-thinking { background: #2E86C1; animation: none; }
+  @keyframes voicePulse { 0%,100% { box-shadow: 0 4px 16px rgba(212,64,64,.4); } 50% { box-shadow: 0 4px 24px rgba(212,64,64,.7), 0 0 0 8px rgba(212,64,64,.15); } }
   .ai-btn-label { white-space: nowrap; }
   .ai-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.4); transition: all .3s; }
   .ai-float-btn.active .ai-dot { background: var(--aqua); box-shadow: 0 0 8px rgba(89,230,246,.5); }
+  /* Voice response overlay */
+  #ollyOverlay { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:9998;max-width:580px;width:calc(100vw - 48px);background:linear-gradient(135deg,#1C2C4A,#273B56);color:#F7FAFC;border-radius:16px;padding:20px 24px;box-shadow:0 16px 48px rgba(0,0,0,.35);border:1px solid rgba(232,183,74,.25);font-family:'DM Sans',system-ui,sans-serif;display:none;max-height:80vh;overflow-y:auto;font-size:14px;line-height:1.7; }
+  #ollyOverlay .olly-hdr { display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:11px;color:#E8B74A;font-weight:600;text-transform:uppercase;letter-spacing:.08em; }
+  #ollyOverlay .olly-close { position:absolute;top:12px;right:14px;background:none;border:none;color:#64748B;cursor:pointer;font-size:18px;line-height:1; }
+  #ollyOverlay .olly-close:hover { color:#fff; }
+  #ollyOverlay .olly-body { color:#CBD5E1; }
+  #ollyOverlay .olly-body h2 { font-size:15px;color:#F7FAFC;margin:12px 0 6px; }
+  #ollyOverlay .olly-body h3 { font-size:13px;color:#E8B74A;margin:10px 0 4px; }
+  #ollyOverlay .olly-body strong { color:#F7FAFC; }
+  #ollyOverlay .olly-body table { width:100%;border-collapse:collapse;margin:8px 0;font-size:12px; }
+  #ollyOverlay .olly-body th { text-align:left;padding:4px 8px;border-bottom:1px solid rgba(255,255,255,.15);color:#E8B74A;font-size:11px; }
+  #ollyOverlay .olly-body td { padding:4px 8px;border-bottom:1px solid rgba(255,255,255,.06); }
+  #ollyOverlay .olly-body p { margin:6px 0; }
+  #ollyOverlay .ai-chart-wrap { margin:12px 0;background:rgba(255,255,255,.05);border-radius:10px;padding:12px;position:relative; }
+  #ollyOverlay .ai-chart-wrap canvas { max-height:280px; }
+  #ollyOverlay .ai-chart-dl { position:absolute;top:8px;right:8px;background:rgba(232,183,74,.15);color:#E8B74A;border:1px solid rgba(232,183,74,.3);border-radius:6px;padding:3px 8px;font-size:10px;cursor:pointer;display:flex;align-items:center;gap:4px; }
+  #ollyOverlay .ai-chart-dl:hover { background:rgba(232,183,74,.25); }
 
   #aiPanel {
     position: fixed; top: 0; right: 0; bottom: 0;
@@ -259,13 +279,32 @@
     transition: width .35s cubic-bezier(.4,0,.2,1);
     z-index: 1000;
   }
-  #aiPanel.open { width: 440px; }
+  #aiPanel.open { width: 440px; } /* default; JS overrides with saved width */
+  #aiPanel.resizing { transition: none !important; overflow: visible; }
+  #aiPanel.ai-dragover .ai-panel-inner { outline: 2px dashed #E8B74A; outline-offset: -4px; }
+  #aiPanel.ai-dragover .ai-messages::after { content: 'Drop file or image here'; position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(28,44,74,.85);color:#E8B74A;font-size:15px;font-weight:600;z-index:10;pointer-events:none;border-radius:8px; }
+  .ai-messages { position: relative; }
   .ai-panel-inner {
-    width: 440px; height: 100%;
-    background: linear-gradient(180deg, #1F3639 0%, #162d30 100%);
+    width: 100%; height: 100%;
+    background: linear-gradient(180deg, #1C2C4A 0%, #162240 100%);
     border-left: 1px solid rgba(255,255,255,.08);
     display: flex; flex-direction: column;
     font-family: 'DM Sans', sans-serif;
+    position: relative;
+  }
+  /* ── Resize handle (left edge of panel) ── */
+  .ai-resize-handle {
+    position: absolute; left: -4px; top: 0; bottom: 0; width: 8px;
+    cursor: ew-resize; z-index: 10;
+  }
+  .ai-resize-handle:hover .ai-resize-grip,
+  .ai-resize-handle:active .ai-resize-grip { opacity: 1; }
+  .ai-resize-grip {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 4px; height: 40px; border-radius: 2px;
+    background: rgba(255,255,255,.15); opacity: 0;
+    transition: opacity .2s;
+    pointer-events: none;
   }
   .ai-panel-header {
     padding: 18px 20px; border-bottom: 1px solid rgba(255,255,255,.07);
@@ -299,28 +338,119 @@
   .quick-btn:hover { background: rgba(255,255,255,.06); border-color: rgba(89,230,246,.25); color: #CBD5E1; }
   .quick-btn-text { line-height: 1.3; }
   .quick-filter-badge { font-size: 9px; color: #48C9B0; opacity: .8; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ai-pdf-btn {
-    display: inline-flex; align-items: center; gap: 5px; margin-top: 6px;
-    padding: 5px 12px; background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.3);
-    border-radius: 8px; color: #C4B5FD; font-size: 11px; font-family: 'DM Sans', sans-serif;
-    cursor: pointer; transition: all .2s;
+  .ai-download-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .ai-pdf-btn, .ai-excel-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 12px; border-radius: 8px; font-size: 11px;
+    font-family: 'DM Sans', sans-serif; cursor: pointer; transition: all .2s;
   }
+  .ai-pdf-btn { background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.3); color: #C4B5FD; }
   .ai-pdf-btn:hover { background: rgba(167,139,250,.22); border-color: rgba(167,139,250,.5); color: #DDD6FE; }
+  .ai-excel-btn { background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.28); color: #86EFAC; }
+  .ai-excel-btn:hover { background: rgba(34,197,94,.20); border-color: rgba(34,197,94,.45); color: #BBF7D0; }
+  .ai-chart-wrap {
+    margin: 12px 0; padding: 16px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.10);
+    border-radius: 10px; position: relative;
+  }
+  .ai-chart-wrap canvas { max-height: 320px; }
+  .ai-chart-title { font-size: 13px; font-weight: 600; color: #E2E8F0; margin-bottom: 10px; text-align: center; }
+  .ai-chart-dl {
+    display: inline-flex; align-items: center; gap: 4px; margin-top: 10px;
+    padding: 5px 12px; background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.3);
+    border-radius: 6px; color: #C4B5FD; font-size: 11px; font-family: 'DM Sans',sans-serif;
+    cursor: pointer; transition: all .2s; border-width: 1px;
+  }
+  .ai-chart-dl:hover { background: rgba(167,139,250,.22); border-color: rgba(167,139,250,.5); color: #DDD6FE; }
   .msg-user { align-self: flex-end; max-width: 85%; }
   .msg-asst { align-self: flex-start; max-width: 95%; }
-  .bubble { padding: 10px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }
-  .bubble-user { background: rgba(13,118,110,.25); border: 1px solid rgba(13,118,110,.4); color: #F0FDF4; border-radius: 12px 12px 2px 12px; }
+  .bubble { padding: 12px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.7; }
+  .bubble-user { background: rgba(28,44,74,.35); border: 1px solid rgba(28,44,74,.5); color: #F0FDF4; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
   .bubble-asst { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); color: #CBD5E1; border-radius: 12px 12px 12px 2px; }
+  /* Markdown-rendered assistant bubbles */
+  .bubble-asst.md-rendered { white-space: normal; }
+  .bubble-asst.md-rendered h1,.bubble-asst.md-rendered h2,.bubble-asst.md-rendered h3 { color:#E8B74A; font-family:'DM Sans',sans-serif; margin:14px 0 8px; line-height:1.3; }
+  .bubble-asst.md-rendered h1 { font-size:16px; font-weight:700; border-bottom:1px solid rgba(255,255,255,.1); padding-bottom:6px; }
+  .bubble-asst.md-rendered h2 { font-size:14px; font-weight:700; }
+  .bubble-asst.md-rendered h3 { font-size:13px; font-weight:600; color:#5DADE2; }
+  .bubble-asst.md-rendered p { margin:6px 0; }
+  .bubble-asst.md-rendered ul,.bubble-asst.md-rendered ol { margin:6px 0; padding-left:20px; }
+  .bubble-asst.md-rendered li { margin:3px 0; }
+  .bubble-asst.md-rendered strong { color:#F1F5F9; font-weight:600; }
+  .bubble-asst.md-rendered em { color:#94A3B8; }
+  .bubble-asst.md-rendered code { background:rgba(255,255,255,.08); padding:1px 5px; border-radius:4px; font-size:11.5px; font-family:'SF Mono',monospace; }
+  .bubble-asst.md-rendered hr { border:none; border-top:1px solid rgba(255,255,255,.1); margin:10px 0; }
+  /* Tables in AI responses */
+  .bubble-asst.md-rendered table { width:100%; border-collapse:collapse; margin:10px 0; font-size:11.5px; background:rgba(0,0,0,.15); border-radius:8px; overflow:hidden; }
+  .bubble-asst.md-rendered thead th { background:rgba(39,59,86,.6); color:#E8B74A; font-weight:700; text-transform:uppercase; letter-spacing:.04em; font-size:10px; padding:8px 10px; text-align:left; border-bottom:1px solid rgba(255,255,255,.12); }
+  .bubble-asst.md-rendered tbody td { padding:7px 10px; border-bottom:1px solid rgba(255,255,255,.06); color:#CBD5E1; }
+  .bubble-asst.md-rendered tbody tr:hover td { background:rgba(39,59,86,.25); }
+  .bubble-asst.md-rendered tbody tr:last-child td { border-bottom:none; }
+  /* Blockquotes as callout boxes */
+  .bubble-asst.md-rendered blockquote { margin:8px 0; padding:8px 12px; border-left:3px solid #E8B74A; background:rgba(232,183,74,.08); border-radius:0 6px 6px 0; }
+  .bubble-asst.md-rendered blockquote p { margin:2px 0; }
   .bubble-asst-label { font-size: 10px; color: #64748B; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; display: flex; align-items: center; gap: 5px; }
+  .ai-speak-btn { background:none;border:none;cursor:pointer;color:#64748B;padding:1px 3px;border-radius:4px;line-height:1;transition:all .2s;margin-left:auto; }
+  .ai-speak-btn:hover { color:#E8B74A;background:rgba(232,183,74,.12); }
+  /* ── Markdown rendering inside assistant bubbles ── */
+  .bubble-asst h1 { font-size: 16px; font-weight: 700; color: #F1F5F9; margin: 14px 0 6px; border-bottom: 1px solid rgba(255,255,255,.08); padding-bottom: 5px; }
+  .bubble-asst h2 { font-size: 14.5px; font-weight: 700; color: #E2E8F0; margin: 12px 0 5px; }
+  .bubble-asst h3 { font-size: 13.5px; font-weight: 600; color: #CBD5E1; margin: 10px 0 4px; }
+  .bubble-asst h1:first-child, .bubble-asst h2:first-child, .bubble-asst h3:first-child { margin-top: 0; }
+  .bubble-asst p { margin: 0 0 8px; }
+  .bubble-asst p:last-child { margin-bottom: 0; }
+  .bubble-asst strong { color: #F1F5F9; font-weight: 600; }
+  .bubble-asst em { color: #94A3B8; font-style: italic; }
+  .bubble-asst ul, .bubble-asst ol { margin: 6px 0 10px 18px; padding: 0; }
+  .bubble-asst li { margin-bottom: 4px; color: #CBD5E1; }
+  .bubble-asst ul li { list-style-type: disc; }
+  .bubble-asst ol li { list-style-type: decimal; }
+  .bubble-asst hr { border: none; border-top: 1px solid rgba(255,255,255,.08); margin: 12px 0; }
+  .bubble-asst code { background: rgba(255,255,255,.07); border-radius: 4px; padding: 1px 5px; font-family: monospace; font-size: 12px; color: #7DD3FC; }
+  .bubble-asst pre { background: rgba(0,0,0,.3); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 8px 0; }
+  .bubble-asst pre code { background: none; padding: 0; font-size: 12px; color: #BAE6FD; }
+  /* ── Tables in assistant bubbles ── */
+  .ai-table-wrap { overflow-x: auto; margin: 10px 0; border-radius: 8px; border: 1px solid rgba(255,255,255,.1); }
+  .ai-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ai-table thead tr { background: rgba(255,255,255,.07); border-bottom: 1px solid rgba(255,255,255,.1); }
+  .ai-table th { padding: 8px 12px; color: #F1F5F9; font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+  .ai-table td { padding: 7px 12px; color: #CBD5E1; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .ai-table tbody tr:last-child td { border-bottom: none; }
+  .ai-table tbody tr:hover { background: rgba(255,255,255,.03); }
   .ai-input-wrap { padding: 12px 16px 16px; border-top: 1px solid rgba(255,255,255,.06); }
+  /* ── File attachment preview bar ── */
+  .ai-file-preview {
+    display: flex; align-items: center; gap: 7px;
+    background: rgba(72,201,176,.08); border: 1px solid rgba(72,201,176,.2);
+    border-radius: 8px; padding: 5px 10px; margin-bottom: 8px;
+    color: #48C9B0; font-size: 12px;
+  }
+  .ai-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #7DD3FC; }
+  .ai-file-remove { background: none; border: none; color: #475569; cursor: pointer; padding: 1px; display: flex; align-items: center; border-radius: 3px; }
+  .ai-file-remove:hover { color: #94A3B8; }
   .ai-input-row {
     display: flex; align-items: center; gap: 8px;
     background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08);
-    border-radius: 12px; padding: 4px 6px 4px 16px; transition: border-color .2s;
+    border-radius: 12px; padding: 4px 6px 4px 8px; transition: border-color .2s;
   }
   .ai-input-row:focus-within { border-color: rgba(13,118,110,.4); }
+  /* ── Upload button ── */
+  .ai-upload-btn {
+    width: 34px; height: 34px; border-radius: 8px; border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.04); color: #475569; cursor: pointer; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; transition: all .2s;
+  }
+  .ai-upload-btn:hover { background: rgba(255,255,255,.08); color: #94A3B8; border-color: rgba(255,255,255,.15); }
+  .ai-upload-btn.has-file { background: rgba(72,201,176,.12); color: #48C9B0; border-color: rgba(72,201,176,.3); }
   .ai-input { flex: 1; background: none; border: none; outline: none; color: #E2E8F0; font-size: 13px; font-family: 'DM Sans', sans-serif; padding: 10px 0; }
   .ai-input::placeholder { color: #475569; }
+  .ai-voice-btn {
+    width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid rgba(232,183,74,.4); cursor: pointer;
+    background: rgba(232,183,74,.1); color: #E8B74A;
+    display: flex; align-items: center; justify-content: center; transition: all .2s; flex-shrink: 0;
+  }
+  .ai-voice-btn:hover { color: #fff; background: rgba(232,183,74,.25); border-color: #E8B74A; }
+  .ai-voice-btn.listening { color: #fff; background: rgba(212,64,64,.3); border-color: #D44040; animation: micPulse 1.2s infinite; }
+  @keyframes micPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(212,64,64,.4); } 50% { box-shadow: 0 0 0 8px rgba(212,64,64,0); } }
   .ai-send {
     width: 36px; height: 36px; border-radius: 8px; border: none; cursor: pointer;
     background: rgba(255,255,255,.06); color: #475569;
@@ -328,6 +458,33 @@
   }
   .ai-send.ready { background: var(--gold); color: #fff; }
   .ai-footer { font-size: 10px; color: #334155; text-align: center; margin-top: 8px; }
+  /* ── User file badge in chat ── */
+  .user-file-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: rgba(72,201,176,.12); border: 1px solid rgba(72,201,176,.25);
+    border-radius: 6px; padding: 3px 8px; font-size: 11.5px; color: #48C9B0;
+    margin-bottom: 4px;
+  }
+  /* ── Mode description banner ── */
+  .ai-mode-banner {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 8px 14px 0; padding: 8px 10px 8px 12px;
+    background: rgba(255,255,255,.05); border-radius: 8px;
+    border-left: 3px solid #2E86C1;
+    animation: bannerIn .2s ease;
+  }
+  .ai-mode-banner-hide { animation: bannerOut .3s ease forwards; }
+  @keyframes bannerIn  { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
+  @keyframes bannerOut { from { opacity:1; } to { opacity:0; transform:translateY(-4px); } }
+  .ai-mode-banner-inner { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+  .ai-mode-banner-icon { flex-shrink: 0; display: flex; align-items: center; }
+  .ai-mode-banner-text { font-size: 11.5px; color: #94A3B8; line-height: 1.4; }
+  .ai-mode-banner-close {
+    background: none; border: none; color: #475569; cursor: pointer;
+    padding: 2px; flex-shrink: 0; display: flex; align-items: center;
+    border-radius: 4px; margin-left: 6px;
+  }
+  .ai-mode-banner-close:hover { color: #94A3B8; }
   /* ── Quick Actions bar ── */
   .ai-quick-bar { border-bottom: 1px solid rgba(255,255,255,.05); }
   .ai-quick-toggle {
@@ -358,11 +515,6 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-            <!-- Hamburger -->
-            <button class="hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false" aria-controls="overlay">
-                <span class="bar"></span><span class="bar"></span><span class="bar"></span>
-            </button>
-
             <!-- Filter toggle (was here but now floating) -->
 
             <!-- Brand -->
@@ -374,24 +526,105 @@
             <!-- "Menu" text next to brand as requested -->
       
 
-            <!-- topbar nav: mirror of drawer items for quick access (keeps hamburger intact) -->
-            <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1">
-                <a href="/overview/" class="topbar-link">Portfolio Overview</a>
-                <a href="/dashboard" class="topbar-link">Property Dashboard</a>
-                <a href="/financial/" class="topbar-link">Financial Reporting</a>
-                <a href="/acquisitions/" class="topbar-link">Acquisitions</a>
-                <a href="/market-rent/" class="topbar-link">Market Rent</a>
-                <a href="/verification/" class="topbar-link">Verification</a>
-                <a href="/card-transactions/" class="topbar-link">Corporate Card</a>
-                <a href="/demographics/" class="topbar-link">Demographics</a>
-                <a href="/critical-incidents/" class="topbar-link">Critical Incidents</a>
-                <!-- <a href="#" class="topbar-link">Shout Outs</a> -->
-                <!-- <a href="#" class="topbar-link">Reports</a> -->
-                <!-- <a href="#" class="topbar-link">Settings</a> -->
-                <!-- Sign Out link removed: logout button already present in topbar -->
-                {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-                <a href="/access-management/" class="topbar-link" style="opacity:.75;border:1px solid rgba(89,230,246,.35);padding:4px 8px;border-radius:4px" title="Access Management (admin only)">&#9881; Access</a>
-                {% endif %}
+            <!-- topbar nav: grouped dropdowns -->
+            <nav class="nav" style="margin-top:8px;margin-left:16px;flex:1;flex-wrap:nowrap">
+
+              <!-- 1. Dashboard -->
+              {% if nav_full_access or '/overview/' in nav_allowed_prefixes or '/dashboard/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-dashboard">
+                <span class="topbar-link">Dashboard <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/overview/' in nav_allowed_prefixes %}<a href="/overview/">Portfolio Overview</a>{% endif %}
+                    {% if nav_full_access or '/dashboard/' in nav_allowed_prefixes %}<a href="/dashboard">Property Overview</a>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              <!-- 2. Operations -->
+              {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes or '/monday-reports/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-operations">
+                <span class="topbar-link">Operations <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes %}<a href="/critical-incidents/">Critical Incidents</a>{% endif %}
+                    {% if nav_full_access or '/monday-reports/' in nav_allowed_prefixes %}
+                    <div class="nav-sub-menu">
+                      <span class="nav-sub-trigger">Monday Reports <span style="float:right;opacity:.5;">&#9656;</span></span>
+                      <div class="nav-sub-content">
+                        <a href="/monday-reports/">Knock Report</a>
+                        <a href="/monday-reports/weekly/">Weekly Report (Sat–Fri)</a>
+                      </div>
+                    </div>
+                    {% endif %}
+                    {% if nav_full_access or '/operations/' in nav_allowed_prefixes %}<a href="/operations/move-in-gifts/">Move-In Gift Fulfillment</a>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              <!-- 3. Financials -->
+              {% if nav_full_access or '/financial/' in nav_allowed_prefixes or '/card-transactions/' in nav_allowed_prefixes or '/expenses/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-finance">
+                <span class="topbar-link">Financials <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/financial/' in nav_allowed_prefixes %}<a href="/financial/">Financial Reporting</a>{% endif %}
+                    {% if nav_full_access or '/card-transactions/' in nav_allowed_prefixes %}<a href="/card-transactions/">Corporate Card</a>{% endif %}
+                    {% if nav_full_access or '/expenses/' in nav_allowed_prefixes %}<a href="/expenses/">Expenses</a>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              <!-- 4. Acquisitions -->
+              {% if nav_full_access or '/acquisitions/' in nav_allowed_prefixes or '/acquisitions/market-research/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-acquisitions">
+                <span class="topbar-link">Acquisitions <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/acquisitions/' in nav_allowed_prefixes %}<a href="/acquisitions/">Dashboard</a>{% endif %}
+                    {% if nav_full_access or '/acquisitions/market-research/' in nav_allowed_prefixes %}<a href="/acquisitions/market-research/">Market Research</a>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              <!-- 5. Insights & Analytics -->
+              {% if nav_full_access or '/demographics/' in nav_allowed_prefixes or '/market-rent/' in nav_allowed_prefixes or '/insights/move-out-analysis/' in nav_allowed_prefixes or '/insights/reputation/' in nav_allowed_prefixes or '/insights/revenue/' in nav_allowed_prefixes or '/insights/market-benchmarking/' in nav_allowed_prefixes or '/insights/renewal-pipeline/' in nav_allowed_prefixes or '/insights/capex/' in nav_allowed_prefixes or '/insights/property-tax/' in nav_allowed_prefixes or '/insights/payroll/' in nav_allowed_prefixes or '/insights/investor/' in nav_allowed_prefixes or '/insights/lease-audit/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-insights">
+                <span class="topbar-link">Insights &amp; Analytics <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/demographics/' in nav_allowed_prefixes %}<a href="/demographics/">Demographics</a>{% endif %}
+                    {% if nav_full_access or '/market-rent/' in nav_allowed_prefixes %}<a href="/market-rent/">Market Rent</a>{% endif %}
+                    {% if nav_full_access or '/insights/move-out-analysis/' in nav_allowed_prefixes %}<a href="/insights/move-out-analysis/">Move-Out Analysis</a>{% endif %}
+                    {% if nav_full_access or '/insights/reputation/' in nav_allowed_prefixes %}<a href="/insights/reputation/">Reputation & Reviews</a>{% endif %}
+                    {% if nav_full_access or '/insights/revenue/' in nav_allowed_prefixes %}<a href="/insights/revenue/">Revenue Optimization</a>{% endif %}
+                    {% if nav_full_access or '/insights/market-benchmarking/' in nav_allowed_prefixes %}<a href="/insights/market-benchmarking/">Market Benchmarking</a>{% endif %}
+                    {% if nav_full_access or '/insights/renewal-pipeline/' in nav_allowed_prefixes %}<a href="/insights/renewal-pipeline/">Renewal Pipeline</a>{% endif %}
+                    {% if nav_full_access or '/insights/capex/' in nav_allowed_prefixes %}<a href="/insights/capex/">Capital Expenditures</a>{% endif %}
+                    {% if nav_full_access or '/insights/property-tax/' in nav_allowed_prefixes %}<a href="/insights/property-tax/">Property Tax</a>{% endif %}
+                    {% if nav_full_access or '/insights/payroll/' in nav_allowed_prefixes %}<a href="/insights/payroll/">Payroll & Staffing</a>{% endif %}
+                    {% if nav_full_access or '/insights/investor/' in nav_allowed_prefixes %}<a href="/insights/investor/">Investor Summary</a>{% endif %}
+                    {% if nav_full_access or '/insights/lease-audit/' in nav_allowed_prefixes %}<a href="/insights/lease-audit/">Lease Audit</a>{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              <!-- 6. Admin (superuser / spdeveloper only) -->
+              {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
+              <div class="nav-dropdown" id="g-admin">
+                <span class="topbar-link">&#9881; Admin <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/access-management/">Access Management</a>
+                  </div>
+                </div>
+              </div>
+              {% endif %}
             </nav>
 
             <!-- Period Indicator Badge -->
@@ -443,30 +676,7 @@
         <div class="loading-text">Loading…</div>
       </div>
     </div>
-  <!-- Overlay drawer (minimal) -->
-  <div class="overlay" id="overlay" aria-hidden="true">
-    <nav class="drawer" id="drawer" aria-label="Main Menu">
-  <a href="/overview/" class="big-item">Portfolio Overview</a>
-  <a href="/dashboard" class="big-item">Property Dashboard</a>
-  <a href="/financial/" class="big-item">Financial Reporting</a>
-  <a href="/acquisitions/" class="big-item">Acquisitions</a>
-  <a href="/market-rent/" class="big-item">Market Rent</a>
-  <a href="/verification/" class="big-item">Verification</a>
-  <a href="/card-transactions/" class="big-item">Corporate Card Spend</a>
-  <a href="/demographics/" class="big-item">Demographics</a>
-  <a href="/critical-incidents/" class="big-item">Critical Incidents</a>
-  <!-- <a href="#" class="big-item">Shout Outs</a> -->
-  <!-- <a href="#" class="big-item">Reports</a> -->
-  <!-- <a href="#" class="big-item">Settings</a> -->
-  {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-  <hr style="border:none;border-top:1px solid rgba(255,255,255,.12);margin:10px 6px 6px">
-  <a href="/access-management/" class="big-item" style="opacity:.8;font-size:14px">&#9881; Access Management</a>
-  {% endif %}
-      <!--<hr style="border:none;border-top:1px solid rgba(255,255,255,.15);margin:14px 8px;" />
-      <a href="#" class="big-item">Help & Support</a>
-      <a href="#" class="big-item">Sign Out</a> -->
-    </nav>
-  </div>
+  <!-- Sidebar/drawer removed — all navigation via top menu -->
 
   <main class="container">
     {% block content %}{% endblock %}
@@ -488,42 +698,37 @@
       applyTopbarPadding();
     })();
 
-    // Hamburger / overlay drawer (adapted from dashboard)
+    // ── Active nav group highlight ──
     (function(){
-      const hamburger = document.getElementById('hamburger');
-      const overlay = document.getElementById('overlay');
-      const drawer = document.getElementById('drawer');
-      const sidebar = document.querySelector('.sidebar');
-
-      function setMenu(open){
-        if(!hamburger) return;
-        hamburger.classList.toggle('open', open);
-        if(overlay) overlay.classList.toggle('open', open);
-        if(drawer) drawer.classList.toggle('open', open);
-        // Expose drawer-open at document level for layout consumption
-        document.documentElement.classList.toggle('drawer-open', open);
-        hamburger.setAttribute('aria-expanded', open);
-        if(overlay) overlay.setAttribute('aria-hidden', !open);
-
-        // Adjust main content when drawer is open (safe guards)
-        const mainEl = document.querySelector('.main');
-        if(mainEl) mainEl.classList.toggle('drawer-open', open);
-
-        const chartsContainer = document.querySelector('.charts-container');
-        if (chartsContainer) chartsContainer.classList.toggle('drawer-open', open);
-
-        const propertyTableParent = document.querySelector('div[style*="width:100%"][style*="margin-top"]');
-        if (propertyTableParent) propertyTableParent.classList.toggle('drawer-open', open);
+      const path = window.location.pathname;
+      const groupMap = [
+        [['/overview/', '/dashboard'], 'g-dashboard'],
+        [['/processes/', '/process-detail/', '/critical-incidents/'], 'g-operations'],
+        [['/financial/', '/card-transactions/', '/expenses/'], 'g-finance'],
+        [['/acquisitions/', '/acquisitions/market-research/'], 'g-acquisitions'],
+        [['/verification/', '/overview-verification/'], 'g-data'],
+        [['/demographics/', '/market-rent/', '/insights/'], 'g-insights'],
+        [['/access-management/'], 'g-admin'],
+      ];
+      for (const [paths, groupId] of groupMap) {
+        if (paths.some(p => path.startsWith(p) || path === p.replace(/\/$/, ''))) {
+          const grp = document.getElementById(groupId);
+          if (grp) grp.classList.add('nav-dropdown-active');
+          // Highlight matching child link inside the inner wrapper
+          const children = grp ? grp.querySelectorAll('.nav-dropdown-content-inner a') : [];
+          children.forEach(a => {
+            const href = a.getAttribute('href').replace(/\/$/, '');
+            const p = path.replace(/\/$/, '');
+            if (p === href || (p.startsWith(href + '/') && href.split('/').length > 2))
+              a.classList.add('nav-child-active');
+          });
+          break;
+        }
       }
-
-      if(hamburger){
-        hamburger.addEventListener('click', e=>{ e.stopPropagation(); setMenu(!overlay || !overlay.classList.contains('open')); });
-      }
-      if(overlay){
-        overlay.addEventListener('click', e=>{ if(e.target===overlay) setMenu(false); });
-      }
-      document.addEventListener('keydown', e=>{ if(e.key==='Escape') setMenu(false); });
+      // Drawer highlight — removed
     })();
+
+    // Hamburger / overlay drawer — removed
 
     // Profile panel toggle with outside click close
     (function(){
@@ -591,8 +796,348 @@
       }, {capture: true});
     })();
   </script>
-  {% include 'dashboard/partials/_ai_chat.html' %}
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+  {% block ai_widget %}
+  {% if user.is_authenticated %}
+    {% if olly_tier == 'voice' %}
+      {% include 'dashboard/partials/_ai_chat.html' %}
+    {% elif olly_tier == 'panel' %}
+      {% include 'dashboard/partials/_ai_chat.html' %}
+    {% endif %}
+  {% endif %}
+  {% endblock %}
   {% block extra_scripts %}{% endblock %}
+
+  {% if user.is_authenticated and olly_tier == 'voice' %}
+  <script>
+  // ── Olly intro dialog with self-diagnosis (voice tier only) ──
+  (function() {
+    var SETUP_KEY = 'olly_setup_passed';
+    var ASKED_KEY = 'olly_asked_this_session';
+    // User said "Not now" this session? Don't ask again
+    if (sessionStorage.getItem(ASKED_KEY)) return;
+    // Already passed setup? Skip to greeting
+    if (localStorage.getItem(SETUP_KEY) === 'true') {
+      // Setup already passed — just do the daily greeting
+      var GREET_KEY = 'olly_greeted_' + new Date().toDateString();
+      if (sessionStorage.getItem(GREET_KEY)) return;
+      sessionStorage.setItem(GREET_KEY, '1');
+      sessionStorage.setItem('olly_voice_enabled', '1');
+      // Pre-fetch greeting; store in global so _beginConversation plays it on button click
+      // (button click = user gesture = AudioContext can be unlocked synchronously)
+      window._ollyPendingGreet = null;
+      fetch('/ai-greeting/')
+        .then(function(r) { return r.json(); })
+        .then(function(data) { if (data && data.greeting) window._ollyPendingGreet = data.greeting; })
+        .catch(function() {});
+      return;
+    }
+
+    var checkStyle = 'display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;font-size:13px;margin-bottom:8px;';
+    var iconOk = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22915A" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>';
+    var iconFail = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D44040" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    var iconSpin = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6D6A63" stroke-width="2" style="animation:olly-spin 1s linear infinite"><path d="M12 2a10 10 0 0 1 10 10"/></svg>';
+    var iconWait = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>';
+
+    var modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .3s;';
+    modal.innerHTML = '<style>@keyframes olly-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}</style>'
+      + '<div style="background:#fff;border-radius:18px;padding:36px 32px;max-width:440px;width:90%;box-shadow:0 24px 64px rgba(0,0,0,.3);font-family:DM Sans,system-ui,sans-serif;">'
+      + '<div style="text-align:center;">'
+      + '<div style="width:72px;height:72px;border-radius:50%;background:linear-gradient(135deg,#1C2C4A,#273B56);display:flex;align-items:center;justify-content:center;margin:0 auto 20px;">'
+      + '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#E8B74A" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></div>'
+      + '<h2 style="margin:0 0 8px;font-size:22px;color:#1C2C4A;font-weight:700;">Hi, I\'m Olly!</h2>'
+      + '<p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.6;">Let me check that everything is set up so we can talk.</p>'
+      + '</div>'
+      // Diagnostic checklist
+      + '<div id="ollyDiag" style="margin-bottom:20px;">'
+      + '<div id="ollyChkBrowser" style="' + checkStyle + 'background:#F8FAFC;">' + iconWait + '<span style="color:#64748B;">Browser compatibility</span></div>'
+      + '<div id="ollyChkMic" style="' + checkStyle + 'background:#F8FAFC;">' + iconWait + '<span style="color:#64748B;">Microphone access</span></div>'
+      + '<div id="ollyChkAudio" style="' + checkStyle + 'background:#F8FAFC;">' + iconWait + '<span style="color:#64748B;">Speaker / audio playback</span></div>'
+      + '<div id="ollyChkTts" style="' + checkStyle + 'background:#F8FAFC;">' + iconWait + '<span style="color:#64748B;">Voice engine (Nova TTS)</span></div>'
+      + '</div>'
+      + '<div id="ollyDiagStatus" style="text-align:center;font-size:13px;color:#6D6A63;margin-bottom:16px;">Click below to start setup...</div>'
+      + '<div style="display:flex;gap:12px;justify-content:center;">'
+      + '<button id="ollySetup" style="padding:12px 32px;border-radius:12px;border:none;background:linear-gradient(135deg,#1C2C4A,#273B56);color:#fff;font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;transition:transform .15s;" onmouseover="this.style.transform=\'scale(1.03)\'" onmouseout="this.style.transform=\'\'">Set up Olly</button>'
+      + '<button id="ollySkip" style="padding:12px 32px;border-radius:12px;border:1.5px solid #D1D5DB;background:#fff;color:#64748B;font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;">Not now</button>'
+      + '</div></div>';
+    document.body.appendChild(modal);
+    setTimeout(function() { modal.style.opacity = '1'; }, 50);
+
+    function setCheck(id, status, msg) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var icon = status === 'ok' ? iconOk : status === 'fail' ? iconFail : iconSpin;
+      var bg = status === 'ok' ? '#F0FDF4' : status === 'fail' ? '#FEF2F2' : '#FFF7ED';
+      var color = status === 'ok' ? '#166534' : status === 'fail' ? '#991B1B' : '#92400E';
+      el.style.background = bg;
+      el.innerHTML = icon + '<span style="color:' + color + ';">' + msg + '</span>';
+    }
+    function setStatus(msg) {
+      var el = document.getElementById('ollyDiagStatus');
+      if (el) el.textContent = msg;
+    }
+
+    document.getElementById('ollySkip').onclick = function() {
+      modal.style.opacity = '0';
+      setTimeout(function() { modal.remove(); }, 300);
+      // Skip for this entire session — won't ask again until browser closes
+      sessionStorage.setItem(ASKED_KEY, '1');
+      sessionStorage.setItem('olly_greeted_' + new Date().toDateString(), '1');
+    };
+
+    document.getElementById('ollySetup').onclick = function() {
+      var btn = document.getElementById('ollySetup');
+      btn.disabled = true;
+      btn.style.opacity = '0.6';
+      btn.textContent = 'Checking...';
+
+      var allPassed = true;
+
+      // 1. Browser compatibility
+      setCheck('ollyChkBrowser', 'spin', 'Checking browser...');
+      setStatus('Checking browser compatibility...');
+      var hasMicApi = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      var hasAudioCtx = !!(window.AudioContext || window.webkitAudioContext);
+      if (hasMicApi && hasAudioCtx) {
+        setCheck('ollyChkBrowser', 'ok', 'Browser supported (' + (navigator.userAgent.indexOf('Chrome') > -1 ? 'Chrome' : navigator.userAgent.indexOf('Firefox') > -1 ? 'Firefox' : 'Other') + ')');
+      } else {
+        setCheck('ollyChkBrowser', 'fail', 'Browser missing ' + (!hasMicApi ? 'microphone API' : 'audio support') + '. Try Chrome.');
+        allPassed = false;
+      }
+
+      // 2. Microphone
+      setCheck('ollyChkMic', 'spin', 'Requesting microphone...');
+      setStatus('Please allow microphone access when prompted...');
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream) {
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        setCheck('ollyChkMic', 'ok', 'Microphone connected');
+
+        // 3. Audio playback test
+        testAudio();
+      }).catch(function(err) {
+        var reason = 'Denied';
+        if (err.name === 'NotAllowedError') reason = 'Permission denied. Check browser settings (lock icon in address bar).';
+        else if (err.name === 'NotFoundError') reason = 'No microphone found. Plug one in and reload.';
+        else reason = err.message || 'Unknown error';
+        setCheck('ollyChkMic', 'fail', 'Microphone: ' + reason);
+        allPassed = false;
+        testAudio();
+      });
+
+      function testAudio() {
+        setCheck('ollyChkAudio', 'spin', 'Testing speakers...');
+        setStatus('Testing audio playback...');
+        try {
+          var ctx = new (window.AudioContext || window.webkitAudioContext)();
+          // Play a very short, quiet beep to test
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          gain.gain.value = 0.05; // very quiet
+          osc.frequency.value = 440;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(function() {
+            osc.stop();
+            ctx.close();
+            setCheck('ollyChkAudio', 'ok', 'Speakers working (you may have heard a short beep)');
+            testTts();
+          }, 200);
+        } catch(e) {
+          setCheck('ollyChkAudio', 'fail', 'Audio playback failed: ' + e.message);
+          allPassed = false;
+          testTts();
+        }
+      }
+
+      function testTts() {
+        setCheck('ollyChkTts', 'spin', 'Testing voice engine...');
+        setStatus('Connecting to Olly voice engine...');
+        fetch('/ai-tts/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+          body: JSON.stringify({ text: 'Setup complete.' })
+        }).then(function(r) {
+          if (!r.ok) {
+            return r.text().then(function(txt) {
+              // Try to parse as JSON, otherwise show raw status
+              try { var d = JSON.parse(txt); throw new Error(d.error || 'HTTP ' + r.status); }
+              catch(e) { if (e.message.indexOf('HTTP') === 0) throw e; throw new Error('HTTP ' + r.status + ' — ' + (r.statusText || 'blocked') + ' (check page access permissions)'); }
+            });
+          }
+          return r.json();
+        }).then(function(data) {
+          if (data && data.audio) {
+            setCheck('ollyChkTts', 'ok', 'Nova voice engine ready');
+            finishDiag(allPassed);
+          } else {
+            setCheck('ollyChkTts', 'fail', 'Voice engine returned no audio');
+            allPassed = false;
+            finishDiag(allPassed);
+          }
+        }).catch(function(e) {
+          setCheck('ollyChkTts', 'fail', 'Voice engine error: ' + e.message);
+          allPassed = false;
+          finishDiag(allPassed);
+        });
+      }
+
+      function finishDiag(passed) {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+        if (passed) {
+          setStatus('All systems go!');
+          btn.textContent = 'Start talking';
+          btn.onclick = function() {
+            modal.style.opacity = '0';
+            setTimeout(function() { modal.remove(); }, 300);
+            localStorage.setItem(SETUP_KEY, 'true');
+            sessionStorage.setItem('olly_greeted_' + new Date().toDateString(), '1');
+            sessionStorage.setItem('olly_voice_enabled', '1');
+            // Fetch greeting and speak
+            fetch('/ai-greeting/')
+              .then(function(r) { return r.json(); })
+              .then(function(data) {
+                if (!data.greeting) return;
+                if (typeof speakText === 'function') {
+                  _ollyConversationActive = true;
+                  var tbtn = document.getElementById('aiToggle');
+                  if (tbtn) { tbtn.classList.add('voice-thinking'); document.getElementById('aiToggleLabel').textContent = 'Speaking...'; }
+                  speakText(data.greeting);
+                }
+              });
+          };
+        } else {
+          setStatus('Some checks failed. You can still use text chat, or fix the issues above and try again.');
+          btn.textContent = 'Retry setup';
+          btn.onclick = function() { document.getElementById('ollySetup').click(); };
+          // Re-bind to re-run
+          document.getElementById('ollySetup').onclick = arguments.callee.caller;
+        }
+      }
+    };
+  })();
+  </script>
+  {% endif %}
+
+  <!-- ── Session Timeout Modal ──────────────────────────────────────────── -->
+  {% if user.is_authenticated %}
+  <div id="session-timeout-modal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.65);align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:14px;padding:36px 32px;max-width:400px;width:90%;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,0.35);">
+      <div style="width:56px;height:56px;border-radius:50%;background:#FEF3C7;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:26px;">⏱</div>
+      <h2 style="margin:0 0 8px;font-size:19px;color:#111827;font-weight:700;">Session Expiring Soon</h2>
+      <p style="color:#6B7280;margin:0 0 6px;font-size:14px;">You've been inactive for a while.</p>
+      <p style="color:#374151;margin:0 0 28px;font-size:15px;">Logging out in <strong id="session-countdown" style="color:#DC2626;font-size:18px;font-variant-numeric:tabular-nums;">2:00</strong></p>
+      <button id="session-keepalive-btn" style="background:#1a3a5c;color:#fff;border:none;padding:13px 0;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;width:100%;letter-spacing:.3px;">Stay Logged In</button>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var IDLE_MS   = {{ IDLE_SESSION_TIMEOUT }} * 1000;  // matches server IDLE_SESSION_TIMEOUT
+    var WARN_MS   = Math.min(120000, IDLE_MS * 0.2);   // 2 min warning, or 20% of timeout if smaller
+    var LS_KEY    = 'oly_last_activity';
+    var PING_URL  = '/api/keepalive/';
+    var LOGIN_URL = '/login/';
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+    function now()             { return Date.now(); }
+    function getLS()           { return parseInt(localStorage.getItem(LS_KEY) || '0', 10); }
+    function setLS()           { localStorage.setItem(LS_KEY, now().toString()); }
+    function getCsrf() {
+      var m = document.cookie.match('(^|;)\\s*csrftoken=([^;]+)');
+      return m ? m[2] : '';
+    }
+    function ping(onExpired) {
+      fetch(PING_URL, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRFToken': getCsrf(), 'Content-Type': 'application/json' }
+      }).then(function (r) {
+        if (r.status === 401) { expireNow(); }
+      }).catch(function () {});
+    }
+    function expireNow() {
+      localStorage.removeItem(LS_KEY);
+      window.location.href = LOGIN_URL;
+    }
+
+    // ── Modal ─────────────────────────────────────────────────────────────
+    var modal       = document.getElementById('session-timeout-modal');
+    var countdownEl = document.getElementById('session-countdown');
+    var warnShown   = false;
+
+    function showModal() {
+      if (!modal || warnShown) return;
+      warnShown = true;
+      modal.style.display = 'flex';
+    }
+    function hideModal() {
+      if (!modal) return;
+      warnShown = false;
+      modal.style.display = 'none';
+    }
+
+    // "Stay logged in" button
+    document.getElementById('session-keepalive-btn').addEventListener('click', function () {
+      setLS();
+      hideModal();
+      ping();
+    });
+
+    // ── Activity tracking ─────────────────────────────────────────────────
+    // Page load counts as activity
+    setLS();
+
+    ['mousemove', 'keydown', 'scroll', 'click', 'touchstart'].forEach(function (evt) {
+      document.addEventListener(evt, function () {
+        setLS();
+        if (warnShown) hideModal();
+      }, { passive: true });
+    });
+
+    // Cross-tab: another tab updated localStorage → pick up its activity
+    window.addEventListener('storage', function (e) {
+      if (e.key === LS_KEY && warnShown) {
+        hideModal(); // Another tab was active — cancel the warning
+      }
+    });
+
+    // ── Main tick (every second) ──────────────────────────────────────────
+    setInterval(function () {
+      var elapsed   = now() - getLS();
+      var remaining = IDLE_MS - elapsed;
+
+      if (remaining <= 0) {
+        expireNow();
+        return;
+      }
+      if (remaining <= WARN_MS) {
+        showModal();
+        var secs = Math.ceil(remaining / 1000);
+        var m = Math.floor(secs / 60);
+        var s = secs % 60;
+        if (countdownEl) countdownEl.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+      } else {
+        if (warnShown) hideModal();
+      }
+    }, 1000);
+
+    // ── Heartbeat ─────────────────────────────────────────────────────────
+    // Fires at 1/3 of the idle timeout — keeps the server session alive
+    // while any tab is active, regardless of how short the timeout is.
+    var HEARTBEAT_MS = Math.max(10000, Math.floor(IDLE_MS / 3));
+    setInterval(function () {
+      var elapsed = now() - getLS();
+      if (elapsed < IDLE_MS) { ping(); }
+    }, HEARTBEAT_MS);
+
+  }());
+  </script>
+  {% endif %}
 </body>
 </html>
 

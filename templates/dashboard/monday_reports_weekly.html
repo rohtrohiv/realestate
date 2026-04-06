@@ -1,0 +1,365 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Weekly Report (Sat–Fri) | Olympus{% endblock %}
+
+{% block content %}
+<style>
+/* ── Page ── */
+.wr-page { padding:6px 16px 24px; }
+.wr-top { display:flex; align-items:flex-start; gap:16px; flex-wrap:wrap; margin-bottom:12px; }
+.wr-title { font-size:11px; font-weight:700; color:#1F3A52; margin:0 0 2px; }
+.wr-week-label { font-size:18px; font-weight:800; color:#1F3A52; line-height:1.1; margin:0; }
+
+/* ── Week selector ── */
+.wr-week-form { display:flex; align-items:center; gap:6px; }
+.wr-week-form label { font-size:10px; font-weight:700; color:#4A5568; text-transform:uppercase; letter-spacing:.05em; }
+select.wr-wsel { padding:5px 8px; border:1px solid #CBD5E0; border-radius:5px; font-size:11px; font-family:inherit; background:#fff; color:#1F3A52; font-weight:600; cursor:pointer; }
+select.wr-wsel:focus { outline:none; border-color:#0d766e; }
+
+/* ── Filter bar ── */
+.wr-filters { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; align-items:flex-end; }
+.wr-fgroup { display:flex; flex-direction:column; gap:3px; }
+.wr-fgroup label { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#64748B; }
+select.wr-fsel { padding:4px 8px; border:1px solid #CBD5E0; border-radius:5px; font-size:11px; font-family:inherit; background:#fff; color:#1F3A52; min-width:160px; }
+select.wr-fsel:focus { outline:none; border-color:#0d766e; }
+.wr-fbtn { padding:5px 14px; background:#0d766e; color:#fff; border:none; border-radius:5px; font-size:11px; font-weight:700; font-family:inherit; cursor:pointer; align-self:flex-end; }
+.wr-fbtn:hover { background:#0a5a54; }
+.wr-fclr { padding:5px 10px; background:#fff; color:#64748B; border:1px solid #CBD5E0; border-radius:5px; font-size:11px; font-weight:600; font-family:inherit; cursor:pointer; align-self:flex-end; text-decoration:none; }
+.wr-fclr:hover { background:#F8FAFC; }
+
+/* ── Table ── */
+.wr-wrap { background:#fff; border:1px solid #CBD5E0; border-radius:6px; overflow:hidden; }
+.wr-scroll { overflow-x:auto; max-height:80vh; overflow-y:auto; }
+
+table.wr {
+  width:100%; border-collapse:collapse;
+  font-size:10.5px; font-family:'DM Sans',system-ui,sans-serif;
+  white-space:nowrap;
+}
+table.wr thead { position:sticky; top:0; z-index:3; }
+table.wr th {
+  padding:5px 5px; font-size:9px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.04em;
+  text-align:right; border:1px solid #A0AEC0;
+  cursor:pointer; user-select:none;
+  background:#E2E8F0; color:#1A202C;
+}
+table.wr th.l { text-align:left; }
+table.wr th:hover { background:#CBD5E0; }
+
+/* Column group header row */
+.wr-grp-hdr th {
+  font-size:8.5px; font-weight:800; text-align:center;
+  padding:3px 2px; background:#2D3748; color:#fff;
+  border:1px solid #4A5568;
+}
+.wr-grp-hdr th.l { text-align:left; }
+
+/* Column group colors */
+.h-base  { background:#E2E8F0; }
+.h-close { background:#FEFCBF; color:#744210; }
+.h-vac   { background:#C6F6D5; color:#22543D; }
+.h-move  { background:#BEE3F8; color:#2A4365; }
+.h-exp   { background:#FED7D7; color:#742A2A; }
+
+table.wr td {
+  padding:3px 5px; border-bottom:1px solid #EDF2F7;
+  font-size:10.5px;
+}
+table.wr td.r { text-align:right; font-variant-numeric:tabular-nums; }
+table.wr tr:hover td { background:#F7FAFC; }
+
+/* Manager subtotal row */
+tr.mgr-row td {
+  background:#E8F0E9; font-weight:700; font-size:10.5px;
+  border-top:2px solid #68D391; border-bottom:1px solid #C6F6D5;
+  cursor:pointer;
+}
+tr.mgr-row td:first-child { padding-left:8px; color:#1F3A52; }
+tr.mgr-row:hover td { background:#D4EDDA; }
+
+/* Property row indent */
+tr.prop-row td:first-child { padding-left:20px; color:#2D3748; font-weight:500; }
+tr.prop-row.hidden { display:none; }
+
+/* Grand total */
+tr.grand-row td {
+  background:#1F3A52; color:#fff; font-weight:700; font-size:11px;
+  border-top:3px solid #2D3748;
+}
+
+/* Percent coloring */
+.pct-hi  { color:#22543D; font-weight:600; }
+.pct-lo  { color:#9B2C2C; font-weight:600; }
+.pct-mid { color:#744210; }
+</style>
+
+<div class="wr-page">
+
+  <!-- Title + Week Selector -->
+  <div class="wr-top">
+    <div>
+      <p class="wr-title">REPORTING WEEK</p>
+      <p class="wr-week-label">SATURDAY TO FRIDAY</p>
+      {% if week_start and week_end %}
+      <p style="font-size:11px;color:#64748B;margin:2px 0 0;">
+        {{ week_start|date:"m.d.Y" }} &ndash; {{ week_end|date:"m.d.Y" }}
+        &nbsp;|&nbsp; {{ total_properties }} properties
+      </p>
+      {% endif %}
+    </div>
+
+    <form method="get" class="wr-week-form" id="weekForm">
+      <label for="weekSel">Choose Week:</label>
+      <select id="weekSel" name="week" class="wr-wsel" onchange="submitFilters()">
+        {% for w in available_weeks %}
+        <option value="{{ w|date:'Y-m-d' }}" {% if w == week_end %}selected{% endif %}>
+          {{ w|date:"m.d.Y" }}
+        </option>
+        {% endfor %}
+      </select>
+      <!-- Preserve filter params -->
+      {% for v in filter_vp %}<input type="hidden" name="vp" value="{{ v }}">{% endfor %}
+      {% for v in filter_mgr %}<input type="hidden" name="mgr" value="{{ v }}">{% endfor %}
+      {% for v in filter_inv %}<input type="hidden" name="investor" value="{{ v }}">{% endfor %}
+    </form>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" id="filterForm">
+    <input type="hidden" name="week" value="{{ week_end|date:'Y-m-d' }}">
+    <div class="wr-filters">
+      <div class="wr-fgroup">
+        <label>Regional VP</label>
+        <select name="vp" class="wr-fsel" multiple size="4">
+          {% for vp in all_vps %}
+          <option value="{{ vp }}" {% if vp in filter_vp %}selected{% endif %}>{{ vp }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="wr-fgroup">
+        <label>Regional Manager</label>
+        <select name="mgr" class="wr-fsel" multiple size="4">
+          {% for m in all_mgrs %}
+          <option value="{{ m }}" {% if m in filter_mgr %}selected{% endif %}>{{ m }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="wr-fgroup">
+        <label>Investor</label>
+        <select name="investor" class="wr-fsel" multiple size="4">
+          {% for inv in all_investors %}
+          <option value="{{ inv }}" {% if inv in filter_inv %}selected{% endif %}>{{ inv }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button type="submit" class="wr-fbtn">Apply</button>
+        <a href="?week={{ week_end|date:'Y-m-d' }}" class="wr-fclr">Clear</a>
+      </div>
+    </div>
+  </form>
+
+  {% if no_data %}
+  <div style="padding:40px;text-align:center;color:#64748B;">No weekly data available.</div>
+  {% else %}
+
+  <!-- Table -->
+  <div class="wr-wrap">
+    <div class="wr-scroll">
+      <table class="wr" id="wrt">
+        <thead>
+          <!-- Group header row -->
+          <tr class="wr-grp-hdr">
+            <th class="l" colspan="2"></th>
+            <th colspan="4">Leasing</th>
+            <th colspan="4">Applications</th>
+            <th colspan="5">Vacancy</th>
+            <th colspan="4">Movement</th>
+            <th colspan="4">Expiring Leases</th>
+          </tr>
+          <!-- Column header row -->
+          <tr>
+            <th class="l" onclick="sortWr(0,'s')">Property</th>
+            <th onclick="sortWr(1,'n')">Units</th>
+            <th class="h-base" onclick="sortWr(2,'n')">Occ %</th>
+            <th class="h-base" onclick="sortWr(3,'n')">Exp %</th>
+            <th class="h-base" onclick="sortWr(4,'n')">Visits</th>
+            <th class="h-base" onclick="sortWr(5,'n')" style="border-right:2px solid #4A5568;">NTV</th>
+            <th class="h-close" onclick="sortWr(6,'n')">Apps</th>
+            <th class="h-close" onclick="sortWr(7,'n')">Cancel</th>
+            <th class="h-close" onclick="sortWr(8,'n')">Denied</th>
+            <th class="h-close" onclick="sortWr(9,'n')">Net Apps</th>
+            <th class="h-close" onclick="sortWr(10,'n')">Gross CR</th>
+            <th class="h-close" onclick="sortWr(11,'n')" style="border-right:2px solid #4A5568;">Net CR</th>
+            <th class="h-vac" onclick="sortWr(12,'n')">Vacant</th>
+            <th class="h-vac" onclick="sortWr(13,'n')">Vac Pre</th>
+            <th class="h-vac" onclick="sortWr(14,'n')">Occ Pre</th>
+            <th class="h-vac" onclick="sortWr(15,'n')">Made Rdy</th>
+            <th class="h-vac" onclick="sortWr(16,'n')" style="border-right:2px solid #4A5568;">% Rdy</th>
+            <th class="h-move" onclick="sortWr(17,'n')">Dn</th>
+            <th class="h-move" onclick="sortWr(18,'n')">MI</th>
+            <th class="h-move" onclick="sortWr(19,'n')">MO</th>
+            <th class="h-move" onclick="sortWr(20,'n')" style="border-right:2px solid #4A5568;">MTM</th>
+            <th class="h-exp" onclick="sortWr(21,'n')">0-30d</th>
+            <th class="h-exp" onclick="sortWr(22,'n')">31-60d</th>
+            <th class="h-exp" onclick="sortWr(23,'n')">61-90d</th>
+            <th class="h-exp" onclick="sortWr(24,'n')">TBD 90+</th>
+          </tr>
+        </thead>
+        <tbody id="wrtBody">
+
+          {% for grp in groups %}
+          <!-- Manager subtotal row -->
+          <tr class="mgr-row" onclick="toggleGroup('g{{ forloop.counter }}')" data-group="g{{ forloop.counter }}">
+            <td class="l">&#9660; {{ grp.manager }}{% if grp.vp %} <span style="font-weight:400;font-size:9px;color:#64748B;">({{ grp.vp }})</span>{% endif %}</td>
+            <td class="r">{{ grp.subtotal.units|intcomma }}</td>
+            <td class="r {% if grp.subtotal.occ_pct >= 95 %}pct-hi{% elif grp.subtotal.occ_pct < 90 %}pct-lo{% else %}pct-mid{% endif %}">{{ grp.subtotal.occ_pct }}%</td>
+            <td class="r">{{ grp.subtotal.exp_pct }}%</td>
+            <td class="r">{{ grp.subtotal.visits|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.ntv|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.apps|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.canceled|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.denied|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.net_apps|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.gcr }}%</td>
+            <td class="r">{{ grp.subtotal.ncr }}%</td>
+            <td class="r">{{ grp.subtotal.vacant|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.vac_pre|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.occ_pre|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.ready|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.ready_pct }}%</td>
+            <td class="r">{{ grp.subtotal.down|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.move_ins|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.move_outs|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.mtm|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.exp_030|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.exp_060|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.exp_090|intcomma }}</td>
+            <td class="r">{{ grp.subtotal.tbd_90|intcomma }}</td>
+          </tr>
+
+          <!-- Property rows -->
+          {% for p in grp.properties %}
+          <tr class="prop-row" data-grp="g{{ forloop.parentloop.counter }}">
+            <td class="l">{{ p.name }}</td>
+            <td class="r">{{ p.units|intcomma }}</td>
+            <td class="r {% if p.occ_pct >= 95 %}pct-hi{% elif p.occ_pct < 90 %}pct-lo{% else %}pct-mid{% endif %}">{{ p.occ_pct }}%</td>
+            <td class="r">{{ p.exp_pct }}%</td>
+            <td class="r">{{ p.visits }}</td>
+            <td class="r">{{ p.ntv }}</td>
+            <td class="r">{{ p.apps }}</td>
+            <td class="r">{{ p.canceled }}</td>
+            <td class="r">{{ p.denied }}</td>
+            <td class="r">{{ p.net_apps }}</td>
+            <td class="r">{% if p.gcr %}{{ p.gcr }}%{% else %}&mdash;{% endif %}</td>
+            <td class="r">{% if p.ncr %}{{ p.ncr }}%{% else %}&mdash;{% endif %}</td>
+            <td class="r">{{ p.vacant }}</td>
+            <td class="r">{{ p.vac_pre }}</td>
+            <td class="r">{{ p.occ_pre }}</td>
+            <td class="r">{{ p.ready }}</td>
+            <td class="r">{% if p.ready_pct %}{{ p.ready_pct }}%{% else %}&mdash;{% endif %}</td>
+            <td class="r">{{ p.down }}</td>
+            <td class="r">{{ p.move_ins }}</td>
+            <td class="r">{{ p.move_outs }}</td>
+            <td class="r">{{ p.mtm }}</td>
+            <td class="r">{{ p.exp_030 }}</td>
+            <td class="r">{{ p.exp_060 }}</td>
+            <td class="r">{{ p.exp_090 }}</td>
+            <td class="r">{{ p.tbd_90 }}</td>
+          </tr>
+          {% endfor %}
+          {% endfor %}
+
+        </tbody>
+
+        <!-- Grand Total -->
+        <tfoot>
+          <tr class="grand-row">
+            <td class="l">Grand Total</td>
+            <td class="r">{{ grand.units|intcomma }}</td>
+            <td class="r">{{ grand.occ_pct }}%</td>
+            <td class="r">{{ grand.exp_pct }}%</td>
+            <td class="r">{{ grand.visits|intcomma }}</td>
+            <td class="r">{{ grand.ntv|intcomma }}</td>
+            <td class="r">{{ grand.apps|intcomma }}</td>
+            <td class="r">{{ grand.canceled|intcomma }}</td>
+            <td class="r">{{ grand.denied|intcomma }}</td>
+            <td class="r">{{ grand.net_apps|intcomma }}</td>
+            <td class="r">{{ grand.gcr }}%</td>
+            <td class="r">{{ grand.ncr }}%</td>
+            <td class="r">{{ grand.vacant|intcomma }}</td>
+            <td class="r">{{ grand.vac_pre|intcomma }}</td>
+            <td class="r">{{ grand.occ_pre|intcomma }}</td>
+            <td class="r">{{ grand.ready|intcomma }}</td>
+            <td class="r">{{ grand.ready_pct }}%</td>
+            <td class="r">{{ grand.down|intcomma }}</td>
+            <td class="r">{{ grand.move_ins|intcomma }}</td>
+            <td class="r">{{ grand.move_outs|intcomma }}</td>
+            <td class="r">{{ grand.mtm|intcomma }}</td>
+            <td class="r">{{ grand.exp_030|intcomma }}</td>
+            <td class="r">{{ grand.exp_060|intcomma }}</td>
+            <td class="r">{{ grand.exp_090|intcomma }}</td>
+            <td class="r">{{ grand.tbd_90|intcomma }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+  {% endif %}
+</div>
+
+<script>
+(function() {
+  // ── Collapse/expand manager groups ──
+  var groupState = {};
+
+  window.toggleGroup = function(gid) {
+    var rows = document.querySelectorAll('tr.prop-row[data-grp="' + gid + '"]');
+    var btn  = document.querySelector('tr.mgr-row[data-group="' + gid + '"] td:first-child');
+    var collapsed = groupState[gid];
+    rows.forEach(function(r) { r.classList.toggle('hidden', !collapsed); });
+    if (btn) {
+      btn.textContent = btn.textContent.replace(collapsed ? '▶' : '▼', collapsed ? '▼' : '▶');
+    }
+    groupState[gid] = !collapsed;
+  };
+
+  // ── Sort ──
+  var _dir = {};
+  window.sortWr = function(col, type) {
+    var tbody = document.getElementById('wrtBody');
+    if (!tbody) return;
+    var dir = _dir[col] === 'asc' ? 'desc' : 'asc';
+    _dir[col] = dir;
+    // Collect group blocks: each manager row + its property rows
+    var blocks = [];
+    var mgrRows = Array.from(tbody.querySelectorAll('tr.mgr-row'));
+    mgrRows.forEach(function(mr) {
+      var gid = mr.getAttribute('data-group');
+      var prows = Array.from(tbody.querySelectorAll('tr.prop-row[data-grp="' + gid + '"]'));
+      var val = mr.cells[col] ? mr.cells[col].textContent.trim() : '';
+      var num = parseFloat(val.replace(/[^0-9.-]/g,'')) || 0;
+      blocks.push({ mr: mr, prows: prows, val: val, num: num });
+    });
+    blocks.sort(function(a,b) {
+      if (type === 'n') return dir === 'asc' ? a.num - b.num : b.num - a.num;
+      return dir === 'asc' ? a.val.localeCompare(b.val) : b.val.localeCompare(a.val);
+    });
+    blocks.forEach(function(b) {
+      tbody.appendChild(b.mr);
+      b.prows.forEach(function(r) { tbody.appendChild(r); });
+    });
+  };
+
+  // ── Week form sync ──
+  window.submitFilters = function() {
+    var wval = document.getElementById('weekSel').value;
+    document.querySelector('#filterForm input[name="week"]').value = wval;
+    document.getElementById('filterForm').submit();
+  };
+})();
+</script>
+{% endblock %}

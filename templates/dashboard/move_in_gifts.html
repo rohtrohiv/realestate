@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}Move-In Gift Fulfillment — Olympus{% endblock %}
+{% block content %}
+<div style="max-width:1400px;margin:0 auto;padding:24px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;">
+    <div>
+      <div style="font-size:11px;color:#94A3B8;">Operations · Move-In Gift Fulfillment</div>
+      <div style="font-size:18px;font-weight:700;color:#B8860B;text-transform:uppercase;letter-spacing:1px;margin:2px 0 0;">MOVE-IN GIFT FULFILLMENT</div>
+      <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
+        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} Properties</a>
+        · <span id="headerResCount">{{ total_count }}</span> New Residents
+        · Since {{ since_date }}
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <button onclick="downloadCSV()" style="padding:8px 16px;font-size:12px;font-weight:600;background:#fff;border:1px solid #D1D5DB;border-radius:8px;cursor:pointer;color:#374151;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px;"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download CSV
+      </button>
+      <button onclick="sendToVendor()" id="sendBtn" style="padding:8px 16px;font-size:12px;font-weight:600;background:#E8B74A;border:none;border-radius:8px;cursor:pointer;color:#1D1B18;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px;"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        Send to Vendor
+      </button>
+    </div>
+  </div>
+
+  <!-- KPI Strip -->
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:24px;">
+    <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #22915A;">
+      <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">New Residents</div>
+      <div style="font-size:28px;font-weight:700;color:#22915A;margin-top:4px;" id="kpiCount">{{ total_count }}</div>
+      <div style="font-size:11px;color:#94A3B8;">Ready to send</div>
+    </div>
+    <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #2E86C1;">
+      <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Properties</div>
+      <div style="font-size:28px;font-weight:700;color:#2E86C1;margin-top:4px;" id="kpiProps">{{ property_count }}</div>
+      <div style="font-size:11px;color:#94A3B8;">With new move-ins</div>
+    </div>
+    <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #E8B74A;">
+      <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Last Batch Sent</div>
+      <div style="font-size:28px;font-weight:700;color:#E8B74A;margin-top:4px;">{{ last_batch_date }}</div>
+      <div style="font-size:11px;color:#94A3B8;">Previous send date</div>
+    </div>
+    <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #6D28D9;">
+      <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Total History</div>
+      <div style="font-size:28px;font-weight:700;color:#6D28D9;margin-top:4px;">{{ history_count|intcomma }}</div>
+      <div style="font-size:11px;color:#94A3B8;">Gifts sent all-time</div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div style="display:flex;gap:4px;margin-bottom:16px;">
+    <button onclick="switchTab('new')" id="tabNew" class="gift-tab active" style="padding:8px 20px;font-size:12px;font-weight:600;border:1px solid #D1D5DB;border-radius:8px 8px 0 0;cursor:pointer;background:#fff;color:#1D1B18;border-bottom:2px solid #E8B74A;">New Residents</button>
+    <button onclick="switchTab('history')" id="tabHistory" class="gift-tab" style="padding:8px 20px;font-size:12px;font-weight:600;border:1px solid #D1D5DB;border-radius:8px 8px 0 0;cursor:pointer;background:#F8FAFC;color:#6D6A63;border-bottom:none;">Gift History</button>
+  </div>
+
+  <!-- Search, Filter & Date Range -->
+  <div id="filterBar" style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+    <input type="text" id="searchInput" placeholder="Search by name, property, email..." oninput="filterTable()"
+      style="flex:1;min-width:200px;padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;outline:none;">
+    <select id="propFilter" onchange="filterTable()" style="padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;">
+      <option value="">All Properties</option>
+    </select>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <label style="font-size:11px;color:#6D6A63;">From:</label>
+      <input type="date" id="dateFrom" onchange="filterTable()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
+      <label style="font-size:11px;color:#6D6A63;">To:</label>
+      <input type="date" id="dateTo" onchange="filterTable()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
+    </div>
+  </div>
+
+  <!-- New Residents Table -->
+  <div id="newPanel" style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;overflow:hidden;">
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;" id="residentsTable">
+        <thead>
+          <tr style="background:#F8FAFC;border-bottom:2px solid #ECEAE5;">
+            <th onclick="sortTable('property_name')" style="padding:10px 12px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;">Property <span class="sort-arrow" data-col="property_name">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('unit')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Unit <span class="sort-arrow" data-col="unit">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('name')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Name <span class="sort-arrow" data-col="name">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('email')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Email <span class="sort-arrow" data-col="email">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('phone')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Phone <span class="sort-arrow" data-col="phone">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('move_in')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Move-in <span class="sort-arrow" data-col="move_in">&#9650;&#9660;</span></th>
+            <th onclick="sortTable('source')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Source <span class="sort-arrow" data-col="source">&#9650;&#9660;</span></th>
+          </tr>
+        </thead>
+        <tbody id="residentsBody"></tbody>
+      </table>
+    </div>
+    <div id="tableFooter" style="padding:12px 16px;border-top:1px solid #ECEAE5;font-size:11px;color:#94A3B8;"></div>
+  </div>
+
+  <!-- History Table -->
+  <div id="historyPanel" style="display:none;background:#fff;border:1px solid #ECEAE5;border-radius:12px;overflow:hidden;">
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="background:#F8FAFC;border-bottom:2px solid #ECEAE5;">
+            <th onclick="sortHistory('property_name')" style="padding:10px 12px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Property</th>
+            <th onclick="sortHistory('unit_number')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Unit</th>
+            <th onclick="sortHistory('name')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Name</th>
+            <th style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;">Email</th>
+            <th onclick="sortHistory('move_in_date')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Move-in</th>
+            <th onclick="sortHistory('batch_date')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Batch Sent</th>
+            <th onclick="sortTable('source')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Source <span class="sort-arrow" data-col="source">&#9650;&#9660;</span></th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"><tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">Loading history...</td></tr></tbody>
+      </table>
+    </div>
+    <div id="historyFooter" style="padding:12px 16px;border-top:1px solid #ECEAE5;font-size:11px;color:#94A3B8;"></div>
+    <div style="padding:8px 16px;display:flex;gap:8px;justify-content:center;">
+      <button onclick="loadHistory(historyPage-1)" id="histPrev" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Prev</button>
+      <span id="histPageInfo" style="font-size:11px;color:#6D6A63;padding:4px 8px;"></span>
+      <button onclick="loadHistory(historyPage+1)" id="histNext" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Next</button>
+    </div>
+  </div>
+</div>
+
+<style>
+.sort-arrow { font-size:8px;opacity:.3;margin-left:2px; }
+.sort-active { opacity:1;color:#E8B74A; }
+</style>
+
+<script>
+var ALL_RESIDENTS = {{ residents_json|safe }};
+var PROP_COUNTS = {{ prop_counts_json|safe }};
+var currentSort = {key: 'move_in', dir: 'desc'};
+var historySort = {key: 'batch_date', dir: 'desc'};
+var historyPage = 1;
+var historyData = [];
+var activeTab = 'new';
+
+// Populate property filter
+var propSelect = document.getElementById('propFilter');
+PROP_COUNTS.forEach(function(pc) {
+  var opt = document.createElement('option');
+  opt.value = pc[0];
+  opt.textContent = pc[0] + ' (' + pc[1] + ')';
+  propSelect.appendChild(opt);
+});
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.getElementById('newPanel').style.display = tab === 'new' ? '' : 'none';
+  document.getElementById('historyPanel').style.display = tab === 'history' ? '' : 'none';
+  document.getElementById('tabNew').style.background = tab === 'new' ? '#fff' : '#F8FAFC';
+  document.getElementById('tabNew').style.color = tab === 'new' ? '#1D1B18' : '#6D6A63';
+  document.getElementById('tabNew').style.borderBottom = tab === 'new' ? '2px solid #E8B74A' : 'none';
+  document.getElementById('tabHistory').style.background = tab === 'history' ? '#fff' : '#F8FAFC';
+  document.getElementById('tabHistory').style.color = tab === 'history' ? '#1D1B18' : '#6D6A63';
+  document.getElementById('tabHistory').style.borderBottom = tab === 'history' ? '2px solid #6D28D9' : 'none';
+  if (tab === 'history' && historyData.length === 0) loadHistory(1);
+}
+
+function getFiltered() {
+  var search = document.getElementById('searchInput').value.toLowerCase();
+  var prop = document.getElementById('propFilter').value;
+  var dateFrom = document.getElementById('dateFrom').value;
+  var dateTo = document.getElementById('dateTo').value;
+  return ALL_RESIDENTS.filter(function(r) {
+    if (prop && r.property_name !== prop) return false;
+    if (search) {
+      var hay = (r.first_name + ' ' + r.last_name + ' ' + r.property_name + ' ' + r.email + ' ' + r.unit).toLowerCase();
+      if (hay.indexOf(search) === -1) return false;
+    }
+    if (dateFrom && r.move_in < dateFrom) return false;
+    if (dateTo && r.move_in > dateTo) return false;
+    return true;
+  });
+}
+
+function sortTable(key) {
+  if (key === 'name') {
+    if (currentSort.key === 'name') currentSort.dir = currentSort.dir === 'asc' ? 'desc' : 'asc';
+    else { currentSort.key = 'name'; currentSort.dir = 'asc'; }
+  } else {
+    if (currentSort.key === key) currentSort.dir = currentSort.dir === 'asc' ? 'desc' : 'asc';
+    else { currentSort.key = key; currentSort.dir = 'asc'; }
+  }
+  filterTable();
+}
+
+function renderTable(data) {
+  // Sort
+  var sorted = data.slice().sort(function(a, b) {
+    var va, vb;
+    if (currentSort.key === 'name') { va = a.first_name + ' ' + a.last_name; vb = b.first_name + ' ' + b.last_name; }
+    else { va = a[currentSort.key] || ''; vb = b[currentSort.key] || ''; }
+    if (va < vb) return currentSort.dir === 'asc' ? -1 : 1;
+    if (va > vb) return currentSort.dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  var body = document.getElementById('residentsBody');
+  body.innerHTML = sorted.map(function(r) {
+    return '<tr style="border-bottom:1px solid #F1F5F9;">' +
+      '<td style="padding:8px 12px;font-weight:500;color:#1D1B18;">' + r.property_name + '</td>' +
+      '<td style="padding:8px;">' + r.unit + '</td>' +
+      '<td style="padding:8px;font-weight:500;">' + r.first_name + ' ' + r.last_name + '</td>' +
+      '<td style="padding:8px;color:#2E86C1;">' + (r.email || '—') + '</td>' +
+      '<td style="padding:8px;">' + (r.phone || '—') + '</td>' +
+      '<td style="padding:8px;">' + r.move_in + '</td>' +
+      '<td style="padding:8px;"><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:' + (r.source==='yardi'?'#FEF3C7':'#E8F4FD') + ';color:' + (r.source==='yardi'?'#D97706':'#2E86C1') + ';">' + (r.source==='yardi'?'Yardi':'RealPage') + '</span></td>' +
+    '</tr>';
+  }).join('');
+  document.getElementById('tableFooter').textContent = 'Showing ' + sorted.length + ' of ' + ALL_RESIDENTS.length + ' residents';
+  document.getElementById('kpiCount').textContent = sorted.length;
+  // Update prop count
+  var props = {};
+  sorted.forEach(function(r) { props[r.property_name] = true; });
+  document.getElementById('kpiProps').textContent = Object.keys(props).length;
+}
+
+function filterTable() { renderTable(getFiltered()); }
+
+// History
+function loadHistory(page) {
+  if (page < 1) return;
+  historyPage = page;
+  document.getElementById('historyBody').innerHTML = '<tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">Loading...</td></tr>';
+  fetch('/api/move-in-gifts/history/?page=' + page + '&search=' + encodeURIComponent(document.getElementById('searchInput').value) + '&sort=' + historySort.key + '&dir=' + historySort.dir)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      historyData = data.results || [];
+      var body = document.getElementById('historyBody');
+      if (!historyData.length) {
+        body.innerHTML = '<tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">No history records found.</td></tr>';
+        return;
+      }
+      body.innerHTML = historyData.map(function(r) {
+        return '<tr style="border-bottom:1px solid #F1F5F9;">' +
+          '<td style="padding:8px 12px;font-weight:500;">' + (r.property_name||'') + '</td>' +
+          '<td style="padding:8px;">' + (r.unit_number||'') + '</td>' +
+          '<td style="padding:8px;font-weight:500;">' + (r.first_name||'') + ' ' + (r.last_name||'') + '</td>' +
+          '<td style="padding:8px;color:#2E86C1;">' + (r.email||'—') + '</td>' +
+          '<td style="padding:8px;">' + (r.move_in_date||'') + '</td>' +
+          '<td style="padding:8px;">' + (r.batch_date && r.batch_date !== 'None' ? r.batch_date : '<span style="color:#94A3B8;font-size:10px;">Prior to app</span>') + '</td>' +
+          '<td style="padding:8px;"><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#F3F4F6;color:#6D6A63;">' + (r.source||'realpage') + '</span></td>' +
+        '</tr>';
+      }).join('');
+      document.getElementById('historyFooter').textContent = 'Page ' + data.page + ' of ' + data.total_pages + ' (' + data.total + ' total records)';
+      document.getElementById('histPageInfo').textContent = 'Page ' + data.page + ' of ' + data.total_pages;
+      document.getElementById('histPrev').disabled = data.page <= 1;
+      document.getElementById('histNext').disabled = data.page >= data.total_pages;
+    });
+}
+
+function sortHistory(key) {
+  if (key === 'name') key = 'first_name';
+  if (historySort.key === key) historySort.dir = historySort.dir === 'asc' ? 'desc' : 'asc';
+  else { historySort.key = key; historySort.dir = 'asc'; }
+  loadHistory(1);
+}
+
+function downloadCSV() {
+  var data = getFiltered();
+  fetch('/api/move-in-gifts/download/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify({residents: data})
+  }).then(function(r) { return r.blob(); }).then(function(blob) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'LoopAndTie_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+function sendToVendor() {
+  var data = getFiltered();
+  if (!data.length) { alert('No residents to send. Adjust your filters.'); return; }
+  if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email CSV to chandler.chesnut@olympusproperty.com (with attachment)\n• Record ' + data.length + ' residents in history (no duplicates next time)')) return;
+  var btn = document.getElementById('sendBtn');
+  btn.disabled = true;
+  btn.textContent = 'Sending...';
+
+  fetch('/api/move-in-gifts/send/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify({residents: data})
+  }).then(function(r) { return r.json(); }).then(function(resp) {
+    btn.textContent = 'Sent!';
+    btn.style.background = '#22915A';
+    btn.style.color = '#fff';
+    alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
+    setTimeout(function() { location.reload(); }, 2000);
+  }).catch(function(e) {
+    btn.disabled = false;
+    btn.textContent = 'Send to Vendor';
+    alert('Error: ' + e);
+  });
+}
+
+// Set default date range from earliest move-in
+if (ALL_RESIDENTS.length) {
+  var dates = ALL_RESIDENTS.map(function(r) { return r.move_in; }).filter(Boolean).sort();
+  if (dates.length) {
+    document.getElementById('dateFrom').value = dates[0];
+    document.getElementById('dateTo').value = dates[dates.length - 1];
+  }
+}
+
+// Initial render
+renderTable(ALL_RESIDENTS);
+</script>
+{% endblock %}

@@ -1,0 +1,17 @@
+{
+  "name": "Olympus Site Visit",
+  "short_name": "Site Visit",
+  "description": "Schedule and track property site visits",
+  "start_url": "/site-visit/",
+  "display": "standalone",
+  "background_color": "#FDFCFA",
+  "theme_color": "#1F3639",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/static/favicon.ico",
+      "sizes": "64x64",
+      "type": "image/x-icon"
+    }
+  ]
+}

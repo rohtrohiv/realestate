@@ -147,10 +147,7 @@ def _month_label(year, month):
     return f"{calendar.month_abbr[month]} {str(year)[-2:]}"
 
 
-_BALANCE_SHEET_CSV = os.path.join(
-    'Z:', os.sep, 'BI_Reports', 'Financial Data',
-    '1 - Comparative Balance Sheet (w  CY Depr).csv',
-)
+import sys as _sys
 
 # Section labels that act as group headers (no numeric values)
 _BS_SECTION_HEADERS = {
@@ -176,19 +173,19 @@ _BS_TOTAL_KEYS = {
 }
 
 
-def _parse_balance_sheet_csv(path=None):
-    """Parse the comparative balance sheet CSV into per-property dicts.
+def _load_balance_sheet_from_db():
+    """Load comparative balance sheet data from the database.
 
     Returns dict keyed by *slugified* property name → {
         'as_of': str,             # e.g. '03/12/2026'
-        'prior_label': str,       # e.g. 'February 28, 2026'
+        'prior_label': str,       # prior month label
         'units': int,
         'sqft': int,
         'sections': [             # ordered list of sections
             {
                 'name': 'Current Assets',
                 'parent': 'Assets',
-                'items': [{'label': '1001 - Cash...', 'current': int, 'prior': int, 'change': int}, ...],
+                'items': [{'label': '...', 'current': int, 'prior': int, 'change': int}, ...],
                 'total': {'label': 'Total Current Assets', 'current': ..., 'prior': ..., 'change': ...},
             }, ...
         ],
@@ -200,166 +197,140 @@ def _parse_balance_sheet_csv(path=None):
         },
     }
     """
-    path = path or _BALANCE_SHEET_CSV
-    if not os.path.isfile(path):
-        logger.warning('_parse_balance_sheet_csv: file not found: %s', path)
-        return {}
+    from dashboard.models import ComparativeBalanceSheet
 
-    with open(path, 'r', encoding='utf-8-sig') as fh:
-        raw = fh.read()
+    qs = ComparativeBalanceSheet.objects.all().order_by(
+        'property_code', 'id'
+    ).values(
+        'property_code', 'property_name', 'total_units', 'rentable_sqft',
+        'account_name', 'category', 'subcategory', 'is_summary_line',
+        'current_month_amount', 'prior_month_amount', 'net_change', 'as_of_date',
+    )
+
+    # Group rows by property
+    from itertools import groupby
+    rows_by_prop = defaultdict(list)
+    for row in qs:
+        rows_by_prop[row['property_code']].append(row)
+
+    # Section ordering for consistent output
+    _SECTION_ORDER = [
+        ('Assets', 'Current Assets'),
+        ('Assets', 'Fixed Assets'),
+        ('Assets', 'Other Assets'),
+        ('Liabilities', 'Current Liabilities'),
+        ('Liabilities', 'Long-Term Liabilities'),
+        ('Equity', 'Retained Earnings'),
+        ('Equity', 'Current Year Earnings'),
+        ('Equity', 'Equity'),
+    ]
 
     result = {}
 
-    # Split into property blocks – each starts with "Total Units:"
-    blocks = re.split(r'(?=Total Units:)', raw)
-
-    for block in blocks:
-        block = block.strip()
-        if not block:
+    for prop_code, rows in rows_by_prop.items():
+        if not rows:
             continue
 
-        lines = block.splitlines()
+        first = rows[0]
+        prop_name = first['property_name'] or f'Property {prop_code}'
+        as_of_date = first['as_of_date']
+        as_of = as_of_date.strftime('%m/%d/%Y') if as_of_date else ''
+        units = first['total_units'] or 0
+        sqft = first['rentable_sqft'] or 0
 
-        # --- Parse header --------------------------------------------------
-        prop_name = None
-        as_of = ''
-        prior_label = ''
-        units = 0
-        sqft = 0
-
-        i = 0
-        # Scan header lines until we hit the "Assets" data section
-        while i < len(lines):
-            line = lines[i].strip()
-            # Stop at the start of the actual data
-            if line == 'Assets,,,':
-                break
-            # "Total Units: 187"
-            m_units = re.match(r'Total Units:\s*(\d+)', line)
-            if m_units:
-                units = int(m_units.group(1))
-            # "Rentable Sqft: 188,696Olympus Waterford" (sqft and name glued together)
-            m_sqft = re.match(r'(?:Total )?Rentable Sq(?:ft|Ft):\s*([\d,]+)(.*)', line)
-            if m_sqft:
-                sqft = int(m_sqft.group(1).replace(',', ''))
-                trailing = m_sqft.group(2).strip()
-                if trailing and not prop_name:
-                    prop_name = trailing
-            # " Property: Olympus Waterford,,,"
-            m_prop = re.match(r'\s*Property:\s*(.+?)(?:,|$)', line)
-            if m_prop:
-                prop_name = m_prop.group(1).strip()
-            # "As Of: 03/12/2026"
-            m_as = re.match(r'As Of:\s*(.+?)(?:,|$)', line)
-            if m_as:
-                as_of = m_as.group(1).strip()
-            # Prior label from column header row
-            m_prior = re.match(r',"As Of (.+?)","As Of (.+?)"', line)
-            if m_prior:
-                prior_label = m_prior.group(2).strip()
-            i += 1
-
-        if not prop_name:
-            continue
-
-        # --- Parse line items ---------------------------------------------
-        sections = []
-        current_parent = None    # 'Assets' or 'Liabilities & Equity'
-        current_section = None   # e.g. 'Current Assets'
-        section_items = []
-        section_total = None
+        # Build sections from subcategory grouping
+        section_map = defaultdict(lambda: {'items': [], 'total': None})
         summary = {}
 
-        def _flush_section():
-            nonlocal section_items, section_total, current_section
-            if current_section and (section_items or section_total):
+        for row in rows:
+            cat = row['category'] or ''
+            subcat = row['subcategory'] or cat
+            label = row['account_name'] or ''
+            current = _to_int(row['current_month_amount'])
+            prior = _to_int(row['prior_month_amount'])
+            change = _to_int(row['net_change'])
+
+            item = {'label': label, 'current': current, 'prior': prior, 'change': change}
+
+            if row['is_summary_line']:
+                total_key = _BS_TOTAL_KEYS.get(label)
+                if total_key:
+                    summary[total_key] = {'current': current, 'prior': prior, 'change': change}
+                # Set as section total (unless it's a top-level total)
+                if label not in ('Total Assets', 'Total Liabilities',
+                                 'Total Equity', 'Total Liabilities & Equity'):
+                    section_map[(cat, subcat)]['total'] = item
+            else:
+                section_map[(cat, subcat)]['items'].append(item)
+
+        # Build ordered sections list
+        sections = []
+        for cat, subcat in _SECTION_ORDER:
+            key = (cat, subcat)
+            if key in section_map:
+                data = section_map[key]
+                if data['items'] or data['total']:
+                    total = data['total']
+                    if not total and data['items']:
+                        total = {
+                            'label': f'Total {subcat}',
+                            'current': sum(it['current'] for it in data['items']),
+                            'prior': sum(it['prior'] for it in data['items']),
+                            'change': sum(it['change'] for it in data['items']),
+                        }
+                    sections.append({
+                        'name': subcat,
+                        'parent': cat,
+                        'items': data['items'],
+                        'total': total,
+                    })
+
+        # Include any sections not in the predefined order
+        seen = {(cat, subcat) for cat, subcat in _SECTION_ORDER}
+        for key, data in section_map.items():
+            if key not in seen and (data['items'] or data['total']):
+                cat, subcat = key
+                total = data['total']
+                if not total and data['items']:
+                    total = {
+                        'label': f'Total {subcat}',
+                        'current': sum(it['current'] for it in data['items']),
+                        'prior': sum(it['prior'] for it in data['items']),
+                        'change': sum(it['change'] for it in data['items']),
+                    }
                 sections.append({
-                    'name': current_section,
-                    'parent': current_parent or '',
-                    'items': section_items,
-                    'total': section_total,
+                    'name': subcat,
+                    'parent': cat,
+                    'items': data['items'],
+                    'total': total,
                 })
-            section_items = []
-            section_total = None
-
-        for line in lines[i:]:
-            line = line.strip()
-            if not line or line.startswith('Comparative Balance Sheet') or line.startswith('Property:') or line.startswith(','):
-                continue
-
-            parts = line.split(',')
-            label = parts[0].strip()
-            if not label:
-                continue
-
-            # Try to parse numeric values
-            vals = []
-            for v in parts[1:4]:
-                v = v.strip().replace('"', '')
-                if v == '' or v == '-':
-                    vals.append(0)
-                else:
-                    try:
-                        vals.append(int(round(float(v))))
-                    except ValueError:
-                        vals.append(0)
-            while len(vals) < 3:
-                vals.append(0)
-            current, prior, change = vals[0], vals[1], vals[2]
-
-            # Check if this is a total row
-            total_key = _BS_TOTAL_KEYS.get(label)
-            if total_key:
-                summary[total_key] = {'current': current, 'prior': prior, 'change': change}
-                # Parent-level totals (Total Assets, Total Liabilities, etc.)
-                # go only into summary; sub-section totals close the current section
-                if label in ('Total Assets', 'Total Liabilities',
-                             'Total Equity', 'Total Liabilities & Equity'):
-                    _flush_section()
-                else:
-                    section_total = {'label': label, 'current': current, 'prior': prior, 'change': change}
-                    _flush_section()
-                continue
-
-            # Check if section header
-            if label in _BS_SECTION_HEADERS:
-                _flush_section()
-                # Top-level parent
-                if label in ('Assets', 'Liabilities & Equity', 'Liabilities', 'Equity'):
-                    current_parent = label
-                current_section = label
-                continue
-
-            # Check for special equity rows (not section headers, but single-line items)
-            if label.startswith('Equity - ') or label.startswith('Current Year Earnings - '):
-                section_items.append({'label': label, 'current': current, 'prior': prior, 'change': change})
-                continue
-
-            # Regular line item (has account code prefix like "1001 - ...")
-            section_items.append({'label': label, 'current': current, 'prior': prior, 'change': change})
-
-        _flush_section()
 
         slug = _slugify(prop_name)
         result[slug] = {
             'property_name': prop_name,
             'as_of': as_of,
-            'prior_label': prior_label,
+            'prior_label': '',
             'units': units,
             'sqft': sqft,
             'sections': sections,
             'summary': summary,
         }
 
-    logger.info('_parse_balance_sheet_csv: parsed %d properties', len(result))
+    logger.info('_load_balance_sheet_from_db: loaded %d properties', len(result))
     return result
 
 
-def build_financial_data(investor_exclude='LivCor'):
+def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None):
     """
     Build the complete financial data dict (D) for the React SPA.
 
-    Returns dict with keys: portfolio, props
+    Args:
+        investor_exclude: investor name to exclude (default 'LivCor')
+        year: filter actuals to a specific year (int); None = all years
+        as_of_month: optional (year, month) tuple to filter actuals up to that month
+
+    Returns dict with keys: portfolio, props, selected_year, available_years,
+        as_of, available_months, selected_month
     """
     # ── 1. Gather property metadata ───────────────────────────────────────
     # From latest OlympusLeaseTrendAnalysis snapshot
@@ -410,6 +381,25 @@ def build_financial_data(investor_exclude='LivCor'):
     except Exception:
         pass
 
+    # Fallback: fill any missing city/state from web_ai.vw_property_source_of_truth (keyed by property_code)
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT property_code, city, state "
+                "FROM web_ai.vw_property_source_of_truth "
+                "WHERE property_code IS NOT NULL AND city IS NOT NULL"
+            )
+            for _pnum, _city, _state in _cur.fetchall():
+                _code = str(int(_pnum))
+                if _code not in prop_location or not prop_location[_code].get('city'):
+                    prop_location[_code] = {
+                        'city': (_city or '').strip(),
+                        'state': (_state or '').strip(),
+                    }
+    except Exception:
+        pass
+
     # ── 2. Determine which properties have financial data ─────────────────
     actual_props = set(
         IncomeStatementActual.objects.filter(is_mtd=False)
@@ -423,8 +413,8 @@ def build_financial_data(investor_exclude='LivCor'):
         IncomeStatementSummary.objects.values_list('property_code', flat=True).distinct()
     )
 
-    # Properties with actuals or budget (not summary-only)
-    all_prop_codes = actual_props | budget_props
+    # Properties with actuals or budget (not summary-only); discard blank codes
+    all_prop_codes = (actual_props | budget_props) - {'', None}
 
     # Filter out LivCor if requested
     if investor_exclude:
@@ -469,14 +459,72 @@ def build_financial_data(investor_exclude='LivCor'):
             }
 
     # ── 4. Load all actual data (non-MTD) ─────────────────────────────────
-    actual_rows = list(
+    # Determine available years and months
+    available_years = sorted(
         IncomeStatementActual.objects.filter(
             property_code__in=all_prop_codes, is_mtd=False
-        ).values(
+        ).values_list('year', flat=True).distinct(),
+        reverse=True,
+    )
+    if year is None or year not in available_years:
+        year = available_years[0] if available_years else None
+
+    # Build available months for the selected year (descending)
+    available_months_raw = sorted(
+        IncomeStatementActual.objects.filter(
+            property_code__in=all_prop_codes, is_mtd=False, year=year
+        ).values_list('month', flat=True).distinct(),
+        reverse=True,
+    )
+    _MONTH_NAMES = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    available_months = [{'value': m, 'label': f'{_MONTH_NAMES[m]} {year}'} for m in available_months_raw]
+
+    # Resolve selected month
+    if as_of_month:
+        sel_year, sel_month = as_of_month
+        if sel_year != year:
+            sel_month = available_months_raw[0] if available_months_raw else None
+        elif sel_month not in available_months_raw:
+            sel_month = available_months_raw[0] if available_months_raw else None
+    else:
+        sel_month = available_months_raw[0] if available_months_raw else None
+
+    actuals_qs = IncomeStatementActual.objects.filter(
+        property_code__in=all_prop_codes, is_mtd=False
+    )
+    if year is not None:
+        actuals_qs = actuals_qs.filter(year=year)
+    if sel_month is not None:
+        actuals_qs = actuals_qs.filter(month__lte=sel_month)
+
+    actual_rows = list(
+        actuals_qs.values(
             'property_code', 'year', 'month',
             'account_code', 'account_name',
             'category', 'subcategory',
             'is_summary_line', 'amount',
+        ).order_by('property_code', 'year', 'month', 'category', 'subcategory', 'account_code')
+    )
+
+    # ── 4b. Trailing 12-month actuals for chart data (unfiltered by month) ──
+    _t12_qs = IncomeStatementActual.objects.filter(
+        property_code__in=all_prop_codes, is_mtd=False
+    )
+    # Get the latest month endpoint
+    _end_ym = (year or 2026) * 12 + (sel_month or 12)
+    _start_ym = _end_ym - 11
+    _t12_rows = list(
+        _t12_qs.filter(
+            year__gte=_start_ym // 12 - 1  # broad filter, refined below
+        ).extra(
+            where=["(year * 12 + month) >= %s AND (year * 12 + month) <= %s"],
+            params=[_start_ym, _end_ym],
+        ).values(
+            'property_code', 'year', 'month',
+            'account_code', 'account_name',
+            'category', 'subcategory',
+            'is_summary_line', 'amount', 'as_of_date',
         ).order_by('property_code', 'year', 'month', 'category', 'subcategory', 'account_code')
     )
 
@@ -503,17 +551,21 @@ def build_financial_data(investor_exclude='LivCor'):
         ).order_by('property_code', 'year', 'period_type')
     )
 
-    # ── 6b. Load balance sheet data from CSV ──────────────────────────────
+    # ── 6b. Load balance sheet data from database ──────────────────────────
     try:
-        bs_by_slug = _parse_balance_sheet_csv()
+        bs_by_slug = _load_balance_sheet_from_db()
     except Exception:
-        logger.warning('build_financial_data: failed to parse balance sheet CSV', exc_info=True)
+        logger.warning('build_financial_data: failed to load balance sheet from DB', exc_info=True)
         bs_by_slug = {}
 
     # ── 7. Index data by property ─────────────────────────────────────────
     actual_by_prop = defaultdict(list)
     for r in actual_rows:
         actual_by_prop[r['property_code']].append(r)
+
+    t12_by_prop = defaultdict(list)
+    for r in _t12_rows:
+        t12_by_prop[r['property_code']].append(r)
 
     budget_by_prop = defaultdict(list)
     for r in budget_rows:
@@ -533,10 +585,20 @@ def build_financial_data(investor_exclude='LivCor'):
         '143': '142',   # Olympus Falcon Landing
     }
 
-    # Properties with no lease trend entry — hardcode units from Portfolio Excel
-    _MANUAL_UNITS = {
-        '139': 384,     # Coronado on Briarwood (acquired Nov 2025, no trend data yet)
-    }
+    # Load unit counts from single source of truth (vw_property_source_of_truth)
+    _sot_units = {}  # property_code (str) -> unit_count (int)
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT property_code, unit_count "
+                "FROM web_ai.vw_property_source_of_truth "
+                "WHERE property_code IS NOT NULL AND unit_count IS NOT NULL"
+            )
+            for _pcode, _ucount in _cur.fetchall():
+                _sot_units[str(int(_pcode))] = int(_ucount)
+    except Exception:
+        logger.warning('build_financial_data: failed to load units from vw_property_source_of_truth', exc_info=True)
 
     props = []
     portfolio_totals = defaultdict(float)
@@ -550,7 +612,7 @@ def build_financial_data(investor_exclude='LivCor'):
         info_a = prop_info_from_actuals.get(code, {})
         info_b = prop_info_from_budget.get(code, {})
         pname = meta.get('name') or info_a.get('name') or info_b.get('name') or f'Property {code}'
-        units = meta.get('units') or info_a.get('units') or info_b.get('units') or _MANUAL_UNITS.get(code, 0)
+        units = _sot_units.get(code) or meta.get('units') or info_a.get('units') or info_b.get('units') or 0
         sqft = info_a.get('sqft') or info_b.get('sqft') or 0
         location = prop_location.get(code, {})
         city = location.get('city', '')
@@ -564,9 +626,11 @@ def build_financial_data(investor_exclude='LivCor'):
         if not prop_actuals and not prop_budget:
             continue
 
+        prop_t12 = t12_by_prop.get(code, [])
         prop_data = _build_property(
             code, pname, units, sqft, city, state, meta,
             prop_actuals, prop_budget, prop_summary,
+            t12_rows=prop_t12,
         )
 
         # Attach balance sheet data (match by slugified property name)
@@ -627,22 +691,51 @@ def build_financial_data(investor_exclude='LivCor'):
         },
     }
 
-    return {'portfolio': portfolio, 'props': props}
+    # Determine the latest as-of month from actuals
+    latest_as_of = None
+    try:
+        latest_rec = IncomeStatementActual.objects.filter(
+            is_mtd=False, property_code__in=all_prop_codes
+        ).order_by('-as_of_date').values_list('as_of_date', flat=True).first()
+        if latest_rec:
+            latest_as_of = latest_rec.strftime('%b %Y')
+    except Exception:
+        pass
+
+    return {
+        'portfolio': portfolio,
+        'props': props,
+        'selected_year': year,
+        'available_years': available_years,
+        'selected_month': sel_month,
+        'available_months': available_months,
+        'as_of': f'{_MONTH_NAMES[sel_month]} {year}' if sel_month else latest_as_of,
+    }
 
 
 def _build_property(code, name, units, sqft, city, state, meta,
-                    actual_rows, budget_rows, summary_rows):
+                    actual_rows, budget_rows, summary_rows, t12_rows=None):
     """Build a single property's data dict."""
     # ── Determine actual period (trailing 12 months) ──────────────────────
     actual_months = sorted(set((r['year'], r['month']) for r in actual_rows))
     month_labels = [_month_label(y, m) for y, m in actual_months]
     period_str = f"{month_labels[0]} - {month_labels[-1]}" if month_labels else ""
 
+    # Determine the as-of date from actual rows
+    actual_as_of = None
+    for r in actual_rows:
+        d = r.get('as_of_date')
+        if d and (actual_as_of is None or d > actual_as_of):
+            actual_as_of = d
+    as_of_str = actual_as_of.strftime('%m/%d/%Y') if actual_as_of else ""
+
     # ── KPIs from actuals (sum over trailing 12 months) ───────────────────
     kpis = _build_kpis(actual_rows, units)
 
-    # ── Monthly chart data ────────────────────────────────────────────────
-    chart = _build_chart(actual_rows, actual_months)
+    # ── Monthly chart data (use trailing 12 months if available) ──────────
+    chart_rows = t12_rows if t12_rows else actual_rows
+    chart_months = sorted(set((r['year'], r['month']) for r in chart_rows))
+    chart = _build_chart(chart_rows, chart_months)
 
     # ── Expense categories & monthly breakdown ────────────────────────────
     exp_cats, exp_mo = _build_expense_breakdown(actual_rows, actual_months)
@@ -660,7 +753,7 @@ def _build_property(code, name, units, sqft, city, state, meta,
     yoy = _build_yoy(summary_rows)
 
     # ── Budget data ───────────────────────────────────────────────────────
-    budget = _build_budget(budget_rows, units) if budget_rows else None
+    budget = _build_budget(budget_rows, units, summary_rows) if budget_rows else None
 
     # ── Forecast (use budget if available, else annualize actuals) ─────────
     fc = _build_forecast(kpis, budget)
@@ -696,6 +789,7 @@ def _build_property(code, name, units, sqft, city, state, meta,
 
     return {
         'id': _slugify(name),
+        'code': code,
         'name': name,
         'short': _short_name(name),
         'units': units,
@@ -713,6 +807,7 @@ def _build_property(code, name, units, sqft, city, state, meta,
         'stmt': stmt,
         'months': month_labels,
         'period': period_str,
+        'as_of': as_of_str,
         'yoy': yoy,
         'budget': budget,
         'adj_detail': adj_detail,
@@ -1053,6 +1148,7 @@ def _build_statement(actual_rows, months):
                 stmt.append({
                     'n': acct_name, 'l': 2, 't': 'item',
                     'm': monthly_int, 'a': _to_int(total),
+                    'g': acct_code,
                 })
             else:
                 if acct_name in _GRAND_LINES:
@@ -1064,6 +1160,7 @@ def _build_statement(actual_rows, months):
                 stmt.append({
                     'n': acct_name, 'l': l, 't': t,
                     'm': monthly_int, 'a': _to_int(total),
+                    'g': acct_code,
                 })
 
     # Reorder grand lines to their correct P&L positions
@@ -1131,13 +1228,21 @@ def _build_yoy(summary_rows):
         r['year'] for r in summary_rows if r['period_type'] == 'annual'
     ))
 
-    # Build statement lines
-    yoy_stmt = []
-    _SUMMARY_CAT_ORDER = {
-        'Income': 0, 'Expense': 1, 'NOI': 2, 'CapEx': 3, 'Debt': 4,
-    }
+    # Build statement lines — structure mirrors the Income Statement tab exactly.
+    #
+    # Section layout:
+    #   REVENUE → items → Total Operating Revenue (grand)
+    #   OPERATING EXPENSES → above-line items → Total Operating Expense (grand)
+    #   [standalone] Net Operating Income (grand)
+    #   INTEREST EXPENSE → Interest Expense item (if present)
+    #   PARTNERSHIP & OTHER EXPENSES → Partnership item (if present)
+    #   [standalone] Total Operating Cash Flow (grand)
+    #   CAPITAL EXPENDITURES → items
+    #   [standalone] Net Income (grand)
+    #   DEBT SERVICE → items (if present)
+    #   [standalone] Adjusted Net Cash Flow (grand, always last)
 
-    # Group by category
+    # Collect all annual account names per category
     cat_names = defaultdict(list)
     seen_names = set()
     for r in summary_rows:
@@ -1145,43 +1250,103 @@ def _build_yoy(summary_rows):
             seen_names.add(r['account_name'])
             cat_names[r['category']].append(r['account_name'])
 
-    _SECTION_HEADERS_YOY = {
-        'Income': 'REVENUE',
-        'Expense': 'OPERATING EXPENSES',
-        'NOI': 'NET OPERATING INCOME',
-        'CapEx': 'CAPITAL EXPENDITURES',
-        'Debt': 'DEBT SERVICE',
+    # Below-the-line expense items get their own sub-headers (not in main OpEx block)
+    _BELOW_LINE = {'Interest Expense', 'Partnership & Other Expenses'}
+    _BELOW_LINE_HDR = {
+        'Interest Expense': 'INTEREST EXPENSE',
+        'Partnership & Other Expenses': 'PARTNERSHIP & OTHER EXPENSES',
     }
-
-    _TOTAL_NAMES = {
+    # Grand standalone lines placed outside any section
+    _GRAND_NAMES = {
         'Total Operating Revenue', 'Total Operating Expense',
         'Net Operating Income', 'Net Income', 'Adjusted Net Cash Flow',
         'Total Operating Cash Flow',
     }
 
-    for cat in ['Income', 'Expense', 'NOI', 'CapEx', 'Debt']:
-        names = cat_names.get(cat, [])
-        if not names:
-            continue
+    def _row(name):
+        years_data = annual_by_name.get(name, {})
+        y_dict = {str(yr): _to_int(years_data.get(yr, 0)) for yr in all_years}
+        if name in _GRAND_NAMES:
+            return {'n': name, 'l': 0, 't': 'grand', 'y': y_dict}
+        elif name.startswith('Total '):
+            return {'n': name, 'l': 0, 't': 'total', 'y': y_dict}
+        else:
+            return {'n': name, 'l': 2, 't': 'item', 'y': y_dict}
 
-        hdr = _SECTION_HEADERS_YOY.get(cat, cat.upper())
-        yoy_stmt.append({'n': hdr, 'l': 0, 't': 'hdr'})
+    yoy_stmt = []
 
-        for acct_name in names:
-            years_data = annual_by_name.get(acct_name, {})
-            y_dict = {str(yr): _to_int(years_data.get(yr, 0)) for yr in all_years}
+    # ── REVENUE ───────────────────────────────────────────────────────────
+    income_names = cat_names.get('Income', [])
+    if income_names:
+        _INCOME_ORDER = ['Operating Revenue', 'Adjustment', 'Total Rental Income',
+                         'Other Income', 'Retail and Commercial Income', 'Total Operating Revenue']
+        om = {n: i for i, n in enumerate(_INCOME_ORDER)}
+        income_names = sorted(income_names, key=lambda n: (om.get(n, 999), n))
+        yoy_stmt.append({'n': 'REVENUE', 'l': 0, 't': 'hdr'})
+        for name in income_names:
+            yoy_stmt.append(_row(name))
 
-            if acct_name in _TOTAL_NAMES:
-                t = 'grand'
-                l = 0
-            elif acct_name.startswith('Total '):
-                t = 'total'
-                l = 0
-            else:
-                t = 'item'
-                l = 2
+    # ── OPERATING EXPENSES (above-the-line only) ──────────────────────────
+    expense_names = cat_names.get('Expense', [])
+    above_line = [n for n in expense_names if n not in _BELOW_LINE and not n.startswith('Total ')]
+    above_total = [n for n in expense_names if n.startswith('Total ') and n not in _BELOW_LINE]
+    if above_line or above_total:
+        _OPEX_ORDER = ['Payroll & Benefits', 'General & Administrative', 'Management Fee',
+                       'Marketing', 'Contract Services', 'Repair & Maintenance',
+                       'Turnover Expense', 'Utility Expense', 'Insurance & Taxes',
+                       'Acquisition & Placement Costs', 'Total Operating Expense']
+        om = {n: i for i, n in enumerate(_OPEX_ORDER)}
+        above_line_sorted = sorted(above_line, key=lambda n: (om.get(n, 999), n))
+        above_total_sorted = sorted(above_total, key=lambda n: (om.get(n, 999), n))
+        yoy_stmt.append({'n': 'OPERATING EXPENSES', 'l': 0, 't': 'hdr'})
+        for name in above_line_sorted + above_total_sorted:
+            yoy_stmt.append(_row(name))
 
-            yoy_stmt.append({'n': acct_name, 'l': l, 't': t, 'y': y_dict})
+    # ── Net Operating Income (standalone grand) ───────────────────────────
+    if 'Net Operating Income' in seen_names:
+        yoy_stmt.append(_row('Net Operating Income'))
+
+    # ── INTEREST EXPENSE sub-section ──────────────────────────────────────
+    if 'Interest Expense' in seen_names:
+        yoy_stmt.append({'n': 'INTEREST EXPENSE', 'l': 0, 't': 'hdr'})
+        yoy_stmt.append(_row('Interest Expense'))
+
+    # ── PARTNERSHIP & OTHER EXPENSES sub-section ──────────────────────────
+    if 'Partnership & Other Expenses' in seen_names:
+        yoy_stmt.append({'n': 'PARTNERSHIP & OTHER EXPENSES', 'l': 0, 't': 'hdr'})
+        yoy_stmt.append(_row('Partnership & Other Expenses'))
+
+    # ── Total Operating Cash Flow (standalone grand) ───────────────────────
+    if 'Total Operating Cash Flow' in seen_names:
+        yoy_stmt.append(_row('Total Operating Cash Flow'))
+
+    # ── CAPITAL EXPENDITURES ──────────────────────────────────────────────
+    capex_names = cat_names.get('CapEx', [])
+    if capex_names:
+        _CAPEX_ORDER = ['Capital Expenditures', 'Total Capital Expenditures']
+        om = {n: i for i, n in enumerate(_CAPEX_ORDER)}
+        capex_names = sorted(capex_names, key=lambda n: (om.get(n, 999), n))
+        yoy_stmt.append({'n': 'CAPITAL EXPENDITURES', 'l': 0, 't': 'hdr'})
+        for name in capex_names:
+            yoy_stmt.append(_row(name))
+
+    # ── Net Income (standalone grand) ─────────────────────────────────────
+    if 'Net Income' in seen_names:
+        yoy_stmt.append(_row('Net Income'))
+
+    # ── DEBT SERVICE ──────────────────────────────────────────────────────
+    debt_names = cat_names.get('Debt', [])
+    if debt_names:
+        _DEBT_ORDER = ['Mortgage Principal', 'Total Debt Service']
+        om = {n: i for i, n in enumerate(_DEBT_ORDER)}
+        debt_names = sorted(debt_names, key=lambda n: (om.get(n, 999), n))
+        yoy_stmt.append({'n': 'DEBT SERVICE', 'l': 0, 't': 'hdr'})
+        for name in debt_names:
+            yoy_stmt.append(_row(name))
+
+    # ── Adjusted Net Cash Flow (always last) ──────────────────────────────
+    if 'Adjusted Net Cash Flow' in seen_names:
+        yoy_stmt.append(_row('Adjusted Net Cash Flow'))
 
     # ── Annual trend chart data ────────────────────────────────────────────
     _chart_kpi_accounts = {
@@ -1209,10 +1374,46 @@ def _build_yoy(summary_rows):
     return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart}
 
 
-def _build_budget(budget_rows, units):
+def _build_budget(budget_rows, units, summary_rows=None):
     """Build budget data dict."""
     if not budget_rows:
         return None
+
+    # ── Full-year 2025 actuals from IncomeStatementSummary ────────────────
+    # Budget is always 2026; the comparison column should be full-year 2025,
+    # NOT the partial-year actuals in IncomeStatementActual.
+    # Summary uses different names for some lines, so map budget → summary names.
+    _BNAME_TO_SUMMARY = {
+        'Gross Income':                        'Operating Revenue',
+        'Total Adjustment':                    'Adjustment',
+        'Total Other Income':                  'Other Income',
+        'Total Payroll & Benefits':            'Payroll & Benefits',
+        'Total General & Administrative':      'General & Administrative',
+        'Total Management Fee':                'Management Fee',
+        'Total Marketing':                     'Marketing',
+        'Total Contract Services':             'Contract Services',
+        'Total Repair & Maintenance':          'Repair & Maintenance',
+        'Total Turnover Expense':              'Turnover Expense',
+        'Total Utility Expense':               'Utility Expense',
+        'Total Insurance & Taxes':             'Insurance & Taxes',
+        'Total Interest Expense':              'Interest Expense',
+        'Total Partnership & Other Expenses':  'Partnership & Other Expenses',
+        'Total Capital Expenditures':          'Capital Expenditures',
+    }
+    summary_2025 = {}  # summary account_name → full-year 2025 amount
+    if summary_rows:
+        for r in summary_rows:
+            if r.get('period_type') == 'annual' and r.get('year') == 2025:
+                summary_2025[r['account_name']] = _to_int(_to_float(r['amount']))
+
+    def _prev_a(bname):
+        """Return full-year 2025 actual for a budget line name, or None."""
+        sname = _BNAME_TO_SUMMARY.get(bname, bname)
+        val = summary_2025.get(sname)
+        # If mapped name not found, try the original budget name as fallback
+        if val is None and sname != bname:
+            val = summary_2025.get(bname)
+        return val  # None if not found in summary at all
 
     # Monthly summary totals
     monthly_kpis = defaultdict(lambda: defaultdict(float))
@@ -1257,56 +1458,190 @@ def _build_budget(budget_rows, units):
         line_data[key]['monthly'][idx] += amt
         line_data[key]['total'] += amt
 
-    cat_order = {'Income': 0, 'Expense': 1, 'NOI': 2, 'CapEx': 3, 'Debt': 4}
+    # Collect summary lines AND detail lines
+    name_data = {}   # acct_name -> data dict (for summary lines)
+    cat_names = defaultdict(list)  # cat -> [acct_name, ...]
+    seen_bnames = set()
+    # detail_by_sub groups detail lines under their subcategory
+    detail_by_sub = defaultdict(list)  # subcategory -> [(acct_code, acct_name, data), ...]
+    for (cat, subcat, acct_code, acct_name, is_summary), data in line_data.items():
+        if is_summary and acct_name not in seen_bnames:
+            seen_bnames.add(acct_name)
+            name_data[acct_name] = data
+            cat_names[cat].append(acct_name)
+        elif not is_summary:
+            detail_by_sub[subcat].append((acct_code, acct_name, data))
 
-    bstmt = []
-    _SECTION_HEADERS = {
-        'Income': 'REVENUE',
-        'Expense': 'OPERATING EXPENSES',
-        'NOI': 'NET OPERATING INCOME',
-        'CapEx': 'CAPITAL EXPENDITURES',
-        'Debt': 'DEBT SERVICE',
+    # Grand lines styled with gold border (standalone, outside any section)
+    _BUDGET_GRAND = {
+        'Total Operating Revenue', 'Total Operating Expense',
+        'Net Operating Income', 'Net Income', 'Adjusted Net Cash Flow',
+        'Total Operating Cash Flow',
+    }
+    # Budget uses "Total Interest Expense" / "Total Partnership & Other Expenses"
+    # (import assigns these to Expense category; placed below NOI without a visible header)
+    _BELOW_LINE = {'Total Interest Expense', 'Total Partnership & Other Expenses'}
+    # These end up in category='Income' due to import logic ('Income' in label wins)
+    # but belong AFTER operating expenses as standalone grands
+    _INCOME_GRAND = {'Net Operating Income', 'Net Income'}
+
+    # Map summary "Total X" names to their subcategory for detail lookup
+    _TOTAL_TO_SUB = {
+        'Gross Income': 'Operating Revenue',
+        'Total Adjustment': 'Adjustment',
+        'Total Rental Income': 'Rental Income',
+        'Total Other Income': 'Other Income',
+        'Total Retail and Commercial Income': 'Retail and Commercial Income',
+        'Total Payroll & Benefits': 'Payroll & Benefits',
+        'Total General & Administrative': 'General & Administrative',
+        'Total Management Fee': 'Management Fee',
+        'Total Marketing': 'Marketing',
+        'Total Contract Services': 'Contract Services',
+        'Total Repair & Maintenance': 'Repair & Maintenance',
+        'Total Turnover Expense': 'Turnover Expense',
+        'Total Utility Expense': 'Utility Expense',
+        'Total Insurance & Taxes': 'Insurance & Taxes',
+        'Total Interest Expense': 'Interest Expense',
+        'Total Partnership & Other Expenses': 'Partnership & Other Expenses',
+        'Total Capital Expenditures': 'Capital Expenditures',
     }
 
-    section_lines = defaultdict(list)
-    for (cat, subcat, acct_code, acct_name, is_summary), data in line_data.items():
-        section_lines[(cat, subcat)].append((acct_code, acct_name, is_summary, data))
+    def _brow(acct_name):
+        data = name_data.get(acct_name, {'monthly': [0] * 12, 'total': 0})
+        monthly = [_to_int(v) for v in data['monthly']]
+        if acct_name in _BUDGET_GRAND:
+            t, l = 'grand', 0
+        elif acct_name.startswith('Total '):
+            t, l = 'total', 0
+        else:
+            t, l = 'item', 2
+        row = {'n': acct_name, 'l': l, 't': t, 'a': _to_int(data['total']), 'm': monthly}
+        p = _prev_a(acct_name)
+        if p is not None:
+            row['p'] = p
+        return row
 
-    for cat in ['Income', 'Expense', 'NOI', 'CapEx', 'Debt']:
-        subcats = [(sc, lines) for (c, sc), lines in section_lines.items() if c == cat]
-        if not subcats:
-            continue
+    def _detail_rows(summary_name):
+        """Return detail line rows for a given summary total name."""
+        subcat = _TOTAL_TO_SUB.get(summary_name, summary_name.replace('Total ', ''))
+        details = detail_by_sub.get(subcat, [])
+        if not details:
+            # Try with the raw summary name minus "Total " prefix
+            alt = summary_name.replace('Total ', '').strip()
+            details = detail_by_sub.get(alt, [])
+        rows = []
+        for acct_code, acct_name, data in sorted(details, key=lambda x: x[0]):
+            monthly = [_to_int(v) for v in data['monthly']]
+            total = _to_int(data['total'])
+            if total == 0 and all(m == 0 for m in monthly):
+                continue  # Skip zero lines
+            rows.append({'n': acct_name, 'l': 2, 't': 'detail', 'a': total, 'm': monthly})
+        return rows
 
-        hdr_name = _SECTION_HEADERS.get(cat, cat.upper())
-        bstmt.append({'n': hdr_name, 'l': 0, 't': 'hdr'})
+    bstmt = []
 
-        for subcat, lines in subcats:
-            summary_lines = [(ac, an, d) for ac, an, is_s, d in lines if is_s]
-            for acct_code, acct_name, data in summary_lines:
-                monthly = [_to_int(v) for v in data['monthly']]
-                t = 'sub'
-                l = 1
-                if 'Total Operating Revenue' in acct_name or 'Total Operating Expense' in acct_name:
-                    t = 'total'
-                    l = 0
-                elif 'Net Operating Income' in acct_name or 'Net Income' in acct_name or 'Adjusted Net Cash Flow' in acct_name:
-                    t = 'grand'
-                    l = 0
-                elif 'Total' in acct_name:
-                    t = 'sub'
+    # ── REVENUE ───────────────────────────────────────────────────────────
+    # Filter out grand-line names that landed in Income category due to import logic
+    income_names = [n for n in cat_names.get('Income', []) if n not in _INCOME_GRAND]
+    if income_names:
+        _INCOME_ORDER = ['Gross Income', 'Total Adjustment', 'Total Rental Income',
+                         'Total Other Income', 'Total Retail and Commercial Income',
+                         'Total Operating Revenue']
+        om = {n: i for i, n in enumerate(_INCOME_ORDER)}
+        income_names = sorted(income_names, key=lambda n: (om.get(n, 999), n))
+        bstmt.append({'n': 'REVENUE', 'l': 0, 't': 'hdr'})
+        for name in income_names:
+            # Insert detail rows before the summary total
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
+            bstmt.append(_brow(name))
 
-                bstmt.append({
-                    'n': acct_name,
-                    'l': l,
-                    't': t,
-                    'a': _to_int(data['total']),
-                    'm': monthly,
-                })
+    # ── OPERATING EXPENSES (above-the-line only) ──────────────────────────
+    expense_names = cat_names.get('Expense', [])
+    above_exp = [n for n in expense_names if n not in _BELOW_LINE]
+    if above_exp:
+        _OPEX_ORDER = [
+            'Total Payroll & Benefits', 'Total General & Administrative', 'Total Management Fee',
+            'Total Marketing', 'Total Contract Services', 'Total Repair & Maintenance',
+            'Total Turnover Expense', 'Total Utility Expense', 'Total Insurance & Taxes',
+            'Total Operating Expense',
+        ]
+        om = {n: i for i, n in enumerate(_OPEX_ORDER)}
+        above_exp_sorted = sorted(above_exp, key=lambda n: (om.get(n, 999), n))
+        bstmt.append({'n': 'OPERATING EXPENSES', 'l': 0, 't': 'hdr'})
+        for name in above_exp_sorted:
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
+            bstmt.append(_brow(name))
+
+    # ── Net Operating Income (standalone grand) ───────────────────────────
+    if 'Net Operating Income' in seen_bnames:
+        bstmt.append(_brow('Net Operating Income'))
+
+    # ── INTEREST EXPENSE sub-section (header hidden in frontend) ──────────
+    if 'Total Interest Expense' in seen_bnames:
+        bstmt.append({'n': 'INTEREST EXPENSE', 'l': 0, 't': 'hdr'})
+        bstmt.extend(_detail_rows('Total Interest Expense'))
+        bstmt.append(_brow('Total Interest Expense'))
+
+    # ── PARTNERSHIP & OTHER EXPENSES sub-section (header hidden) ──────────
+    if 'Total Partnership & Other Expenses' in seen_bnames:
+        bstmt.append({'n': 'PARTNERSHIP & OTHER EXPENSES', 'l': 0, 't': 'hdr'})
+        bstmt.extend(_detail_rows('Total Partnership & Other Expenses'))
+        bstmt.append(_brow('Total Partnership & Other Expenses'))
+
+    # ── Total Operating Cash Flow (standalone grand) ──────────────────────
+    if 'Total Operating Cash Flow' in seen_bnames:
+        bstmt.append(_brow('Total Operating Cash Flow'))
+
+    # ── CAPITAL EXPENDITURES ──────────────────────────────────────────────
+    capex_names = cat_names.get('CapEx', [])
+    if capex_names:
+        capex_names = sorted(capex_names, key=lambda n: (0 if n == 'Total Capital Expenditures' else 999, n))
+        bstmt.append({'n': 'CAPITAL EXPENDITURES', 'l': 0, 't': 'hdr'})
+        for name in capex_names:
+            if name not in _BUDGET_GRAND:
+                bstmt.extend(_detail_rows(name))
+            bstmt.append(_brow(name))
+
+    # ── Net Income (standalone grand) ─────────────────────────────────────
+    if 'Net Income' in seen_bnames:
+        bstmt.append(_brow('Net Income'))
+
+    # ── DEBT SERVICE ──────────────────────────────────────────────────────
+    debt_names = cat_names.get('Debt', [])
+    if debt_names:
+        debt_names = sorted(debt_names, key=lambda n: (0 if n == 'Total Debt Service' else 999, n))
+        bstmt.append({'n': 'DEBT SERVICE', 'l': 0, 't': 'hdr'})
+        for name in debt_names:
+            bstmt.append(_brow(name))
+
+    # ── Adjusted Net Cash Flow (always last) ──────────────────────────────
+    if 'Adjusted Net Cash Flow' in seen_bnames:
+        bstmt.append(_brow('Adjusted Net Cash Flow'))
 
     months = [f"{calendar.month_abbr[m]} 26" for m in range(1, 13)]
 
+    # ── Full-year 2025 KPIs for chart/card comparisons ────────────────────
+    _S2KPI = {
+        'Total Operating Revenue': 'rev',
+        'Total Operating Expense': 'opex',
+        'Net Operating Income':    'noi',
+        'Net Income':              'ni',
+        'Adjusted Net Cash Flow':  'ancf',
+        'Total Operating Cash Flow': 'ocf',
+        'Interest Expense':        'interest',
+        'Capital Expenditures':    'capex',
+        'Total Capital Expenditures': 'capex',
+    }
+    prev_kpis = {}
+    for sname, kkey in _S2KPI.items():
+        if sname in summary_2025 and kkey not in prev_kpis:
+            prev_kpis[kkey] = summary_2025[sname]
+
     return {
         'kpis': bkpis,
+        'prev_kpis': prev_kpis,
         'stmt': bstmt,
         'months': months,
     }

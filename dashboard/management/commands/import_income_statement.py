@@ -79,13 +79,33 @@ class Command(BaseCommand):
         parser.add_argument('file', help='Path to the Income Statement CSV file')
         parser.add_argument('--dry-run', action='store_true', help='Parse and report without saving')
 
+    # Manual name overrides for CSV names that don't match the source of truth
+    NAME_OVERRIDES = {
+        'Avion Apartments': '804',
+    }
+
     def _build_name_to_code_map(self):
-        """Build property name → code lookup from BudgetLineItem data."""
+        """Build property name → code lookup from source of truth + financial tables."""
         name_map = {}
+        # 1. Source of truth (canonical — highest priority)
+        try:
+            from django.db import connection
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT property_code, community_name "
+                    "FROM web_ai.vw_property_source_of_truth "
+                    "WHERE property_code IS NOT NULL AND community_name IS NOT NULL"
+                )
+                for code, name in cursor.fetchall():
+                    name_map[name.strip()] = str(int(float(code)))
+        except Exception:
+            pass
+        # 2. BudgetLineItem (fills gaps)
         pairs = BudgetLineItem.objects.values('property_code', 'property_name').distinct()
         for p in pairs:
-            name_map[p['property_name']] = p['property_code']
-        # Also try from IncomeStatementSummary if available
+            if p['property_name'] not in name_map:
+                name_map[p['property_name']] = p['property_code']
+        # 3. IncomeStatementSummary (fills more gaps)
         try:
             from dashboard.models import IncomeStatementSummary
             for p in IncomeStatementSummary.objects.values('property_code', 'property_name').distinct():
@@ -93,6 +113,8 @@ class Command(BaseCommand):
                     name_map[p['property_name']] = p['property_code']
         except Exception:
             pass
+        # 4. Manual overrides (catches known mismatches)
+        name_map.update(self.NAME_OVERRIDES)
         return name_map
 
     def handle(self, *args, **options):
@@ -182,7 +204,14 @@ class Command(BaseCommand):
         created = 0
         for i in range(0, len(objs), batch_size):
             chunk = objs[i:i + batch_size]
-            IncomeStatementActual.objects.bulk_create(chunk)
+            IncomeStatementActual.objects.bulk_create(
+                chunk,
+                update_conflicts=True,
+                unique_fields=['property_code', 'year', 'month', 'account_code', 'is_mtd'],
+                update_fields=['property_name', 'total_units', 'rentable_sqft',
+                               'account_name', 'category', 'subcategory',
+                               'is_summary_line', 'amount', 'as_of_date', 'import_batch'],
+            )
             created += len(chunk)
 
         self.stdout.write(self.style.SUCCESS(

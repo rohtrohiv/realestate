@@ -2,14 +2,32 @@
 {% load humanize %}
 {% block drillthrough_title %}Service Requests{% endblock %}
 {% block drill_page_title %}Service Requests{% endblock %}
-{% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {# criteria_date_filters moved below metric cards for layout consistency #}
 
 {% block extra_drillthrough_styles %}
-/* Metric cards — teal left accent with pastel hover */
-.metric-card { border-left: 3px solid #273B56 !important; }
-.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn,
+#srAgingStrip:hover .kpi-gear-btn,
+#srRepeatUnitsCard:hover .kpi-gear-btn,
+#srTechLbCard:hover .kpi-gear-btn,
+#srVolumeTrendCard:hover .kpi-gear-btn,
+#srResDistCard:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
+/* Metric cards — top-border accent matching Portfolio Overview */
+.metrics-grid { grid-template-columns: repeat(5, 1fr) !important; }
+.metric-card { border-left: none !important; border-top: 3px solid #273B56; }
+.metric-card:hover { box-shadow: 0 6px 20px rgba(39,59,86,.12) !important; }
+.metric-card strong { font-size: 28px !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 4px; }
 
 /* Metric card icon layout */
 .metric-card .kpi-card-top {
@@ -25,7 +43,7 @@
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 10px); right: 0;
-  background: #1E293B; color: #FDFCFA;
+  background: #1C2C4A; color: #FDFCFA;
   font-size: 12px; font-weight: 400; line-height: 1.55;
   padding: 9px 13px; border-radius: 7px; width: 230px;
   white-space: normal; text-align: left;
@@ -38,7 +56,7 @@
 .kpi-icon-plain::before {
   content: ''; position: absolute;
   bottom: calc(100% + 4px); right: 6px;
-  border: 6px solid transparent; border-top-color: #1E293B;
+  border: 6px solid transparent; border-top-color: #1C2C4A;
   pointer-events: none; opacity: 0;
   transition: opacity .15s ease; z-index: 500;
 }
@@ -62,8 +80,9 @@ section.charts-grid .chart-card {
   flex-direction: column !important;
   align-items: stretch !important;
   justify-content: flex-start !important;
-  height: 330px;
+  height: 380px;
   padding: 24px !important;
+  overflow: hidden;
 }
 
 /* Chart canvas wrapper — fills remaining card height */
@@ -98,16 +117,16 @@ section.charts-grid .chart-card {
 .prop-tip-box {
   display: none; flex-direction: column; gap: 2px;
   position: absolute; top: calc(100% + 8px); left: 0;
-  background: #1E293B; border-radius: 8px;
+  background: #1C2C4A; border-radius: 8px;
   padding: 10px 12px; z-index: 9999;
   min-width: 220px; max-width: 300px;
   max-height: min(70vh, 520px); overflow-y: auto;
   box-shadow: 0 8px 24px rgba(0,0,0,.25);
   text-transform: none; letter-spacing: 0;
-  scrollbar-width: thin; scrollbar-color: #475569 #1E293B;
+  scrollbar-width: thin; scrollbar-color: #475569 #1C2C4A;
 }
 .prop-tip-box::-webkit-scrollbar { width: 6px; }
-.prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
+.prop-tip-box::-webkit-scrollbar-track { background: #1C2C4A; border-radius: 4px; }
 .prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
 .prop-tip-hdr {
   font-size: 11px; font-weight: 600; color: #94A3B8;
@@ -190,11 +209,12 @@ section.charts-grid .chart-card {
 {% endblock %}
 
 {% block metric_cards %}
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:#273B56;">
   <div class="kpi-card-top">
     <span>Total # of Requests</span>
     <div class="sr-icon-col">
-      <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('total_requests')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+    <div class="kpi-icon-plain" data-tip="The total number of maintenance service requests submitted across the selected properties and date range.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
       </div>
       <button class="sr-prop-btn" onclick="openSrSnapshot('total_requests')" title="View by property">
@@ -202,7 +222,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.total_requests|floatformat:0|default:'0' }}</strong>
+  <strong>{{ metrics.total_requests|floatformat:0|intcomma|default:'0' }}</strong>
   {% if metrics.yoy.total_requests %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge" style="color:#6D6A63;">
@@ -210,13 +230,14 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.total_requests.curr and metrics.yoy.total_requests.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.total_requests.curr }} · Prior: {{ metrics.yoy.total_requests.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
+  <div class="mc-sub">{{ total_properties }} properties · {{ metrics.unit_count|intcomma }} units · avg {{ metrics.avg_per_property }}/property</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.completed == 'healthy' %}#22915A{% elif metrics.health.completed == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>Completed %</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('completed_pct')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The percentage of service requests that have been completed with a recorded completion date, indicating the overall resolution rate.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
       </div>
@@ -225,7 +246,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
+  <strong style="color:{% if metrics.health.completed == 'healthy' %}#22915A{% elif metrics.health.completed == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.completed_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_percentage %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.completed_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
@@ -233,16 +254,14 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.completed_percentage.curr and metrics.yoy.completed_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_percentage.curr }} · Prior: {{ metrics.yoy.completed_percentage.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.completed == 'healthy' %}kpi-healthy{% elif metrics.health.completed == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.completed == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.completed == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Needs Attention{% endif %}
-  </div>
+  <div class="mc-sub">{{ metrics.completed_count|intcomma }} of {{ metrics.total_requests|intcomma }} completed</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.avg_time == 'healthy' %}#22915A{% elif metrics.health.avg_time == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>Avg Time Spent (Days)</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('avg_time')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The average number of days taken to resolve service requests, from creation to completion. Lower values indicate faster resolution times.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
@@ -251,7 +270,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
+  <strong style="color:{% if metrics.health.avg_time == 'healthy' %}#22915A{% elif metrics.health.avg_time == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.avg_time_spent|floatformat:2|default:'0.00' }}</strong>
   {% if metrics.yoy.avg_time_spent %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.avg_time_spent.up %}yoy-down{% else %}yoy-up{% endif %}">
@@ -259,16 +278,14 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.avg_time_spent.curr and metrics.yoy.avg_time_spent.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.avg_time_spent.curr }} days · Prior: {{ metrics.yoy.avg_time_spent.prior }} days</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.avg_time == 'healthy' %}kpi-healthy{% elif metrics.health.avg_time == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.avg_time == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.avg_time == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Above Threshold{% endif %}
-  </div>
+  <div class="mc-sub">{{ metrics.same_day_pct }}% same-day · target ≤ 3 days</div>
 </article>
-<article class="metric-card">
+<article class="metric-card" style="border-top-color:{% if metrics.health.mobile == 'healthy' %}#22915A{% elif metrics.health.mobile == 'watch' %}#D47820{% else %}#D44040{% endif %};">
   <div class="kpi-card-top">
     <span>% Completed Mobile</span>
     <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('mobile_pct')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
       <div class="kpi-icon-plain" data-tip="The percentage of service requests completed via the Facilities Plus mobile app, reflecting the team's adoption of mobile-first maintenance workflows.">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/><line x1="7" y1="5" x2="17" y2="5"/><line x1="7" y1="17" x2="17" y2="17"/></svg>
       </div>
@@ -277,7 +294,7 @@ section.charts-grid .chart-card {
       </button>
     </div>
   </div>
-  <strong>{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
+  <strong style="color:{% if metrics.health.mobile == 'healthy' %}#22915A{% elif metrics.health.mobile == 'watch' %}#D47820{% else %}#D44040{% endif %};">{{ metrics.completed_mobile_percentage|floatformat:0|default:'0' }}%</strong>
   {% if metrics.yoy.completed_mobile_percentage %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if metrics.yoy.completed_mobile_percentage.up %}yoy-up{% else %}yoy-down{% endif %}">
@@ -285,11 +302,22 @@ section.charts-grid .chart-card {
     </div>
     {% if metrics.yoy.completed_mobile_percentage.curr and metrics.yoy.completed_mobile_percentage.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.completed_mobile_percentage.curr }} · Prior: {{ metrics.yoy.completed_mobile_percentage.prior }}</div>{% endif %}
   </div>
-  <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
   {% endif %}
-  <div class="kpi-status {% if metrics.health.mobile == 'healthy' %}kpi-healthy{% elif metrics.health.mobile == 'watch' %}kpi-watch{% else %}kpi-alert{% endif %}">
-    {% if metrics.health.mobile == 'healthy' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg> Healthy{% elif metrics.health.mobile == 'watch' %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Watch{% else %}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg> Low Adoption{% endif %}
+  <div class="mc-sub">{{ metrics.mobile_count|default:0|intcomma }} of {{ metrics.mobile_total|default:0|intcomma }} on mobile</div>
+</article>
+<article class="metric-card" id="srBacklogCard" style="border-top-color:#D44040;">
+  <div class="kpi-card-top">
+    <span>Open Backlog</span>
+    <div class="sr-icon-col">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('open_backlog')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Service requests that have not been completed yet. Aging breakdown shows how long open requests have been waiting.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+      </div>
+      <div style="height:24px;"></div>
+    </div>
   </div>
+  <strong id="srOpenCount" style="color:#D44040;">--</strong>
+  <div class="mc-sub" id="srAgingSub">Loading...</div>
 </article>
 {% endblock %}
 
@@ -299,25 +327,49 @@ section.charts-grid .chart-card {
   <div class="empty-state" style="grid-column:1 / -1;">You do not have access to service request data for the selected communities.</div>
 </section>
 {% else %}
+<!-- ── Service Request Summary ── -->
+<div style="background:#FDFCFA;border:1px solid #ECEAE5;border-radius:10px;padding:14px 20px;margin-bottom:16px;">
+  <p style="font-size:13px;font-weight:700;color:#1D1B18;margin:0 0 4px;letter-spacing:.02em;">Service Request Summary</p>
+  <p style="font-size:12.5px;color:#475569;line-height:1.6;margin:0;">
+    <strong>{{ metrics.total_requests|intcomma }}</strong> requests across {{ total_properties }} properties (avg {{ metrics.avg_per_property }}/property).
+    Completion rate is
+    {% if metrics.completed_percentage >= 80 %}<span style="color:#22915A;font-weight:600;">strong at {{ metrics.completed_percentage }}%</span>{% elif metrics.completed_percentage >= 60 %}<span style="color:#D47820;font-weight:600;">moderate at {{ metrics.completed_percentage }}%</span>{% else %}<span style="color:#D44040;font-weight:600;">low at {{ metrics.completed_percentage }}%</span>{% endif %}
+    ({{ metrics.completed_count|intcomma }} completed) with {{ metrics.same_day_pct }}% resolved same-day.
+    Average resolution time is
+    {% if metrics.avg_time_spent <= 2 %}<span style="color:#22915A;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% elif metrics.avg_time_spent <= 5 %}<span style="color:#D47820;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% else %}<span style="color:#D44040;font-weight:600;">{{ metrics.avg_time_spent }} days</span>{% endif %}.
+    Open backlog: <strong id="summaryBacklogCount">--</strong> requests{% if backlog_trend.direction == 'up' %}, <span style="color:#D44040;font-weight:600;">↑ {{ backlog_trend.pct_change }}% vs prior 30 days</span> — backlog is growing{% elif backlog_trend.direction == 'down' %}, <span style="color:#22915A;font-weight:600;">↓ {{ backlog_trend.pct_change|floatformat:1 }}% vs prior 30 days</span> — backlog is shrinking{% endif %}.
+    {% if move_in_alert.total > 0 %}<strong>{{ move_in_alert.total }}</strong> requests ({{ move_in_alert.pct_of_total }}%) were filed within 5 days of move-in — top issue: {{ move_in_alert.top_categories.0.name }} ({{ move_in_alert.top_categories.0.count }}).{% endif %}
+  </p>
+</div>
 {{ block.super }}
 {% endif %}
 {% endblock %}
 
 {% block charts_section %}
-{% if chart_has_data and not no_property_access %}
-<div class="sr-charts-section">
-  <div class="sr-charts-hdr">
-    <div>
-      <div class="charts-section-title">Service Request Analysis</div>
-      <div class="charts-section-sub">{{ period_display }}{% if num_properties %} &nbsp;·&nbsp; {{ num_properties }} PROPERT{% if num_properties == 1 %}Y{% else %}IES{% endif %}{% endif %} &nbsp;·&nbsp; Trend Charts</div>
+{% if move_in_alert.total > 0 %}
+<!-- ── Move-In Alert Banner ── -->
+<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;padding:14px 20px;margin-bottom:16px;display:flex;align-items:center;gap:12px;">
+  <span style="font-size:20px;">🏠</span>
+  <div>
+    <div style="font-size:13px;font-weight:700;color:#9A3412;">{{ move_in_alert.total }} service requests filed within 5 days of move-in ({{ move_in_alert.pct_of_total }}% of total)</div>
+    <div style="font-size:12px;color:#C2410C;margin-top:2px;">
+      Top issues: {% for cat in move_in_alert.top_categories %}{{ cat.name }} ({{ cat.count }}){% if not forloop.last %} · {% endif %}{% endfor %}
+      — may indicate unit-prep quality gaps
     </div>
   </div>
-  <section class="charts-grid">
+</div>
+{% endif %}
+{% if chart_has_data and not no_property_access %}
+<div class="sr-charts-section">
+  <section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
     <article class="chart-card">
       <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Top Request Types By Category</div>
-          <div class="chart-card-sub">Request volume by category</div>
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Top Request Types</div>
+            <div class="chart-card-sub">By category</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('top_request_types')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -326,16 +378,110 @@ section.charts-grid .chart-card {
     </article>
     <article class="chart-card">
       <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Top Service Requests Within 5 Days Of Move In</div>
-          <div class="chart-card-sub">Move-in related service requests</div>
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Move-In Requests (≤5 Days)</div>
+            <div class="chart-card-sub">Move-in related service requests</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('move_in_requests')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
         <canvas id="serviceMoveInChart"></canvas>
       </div>
     </article>
+    <article class="chart-card">
+      <div class="chart-card-hdr">
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <div>
+            <div class="chart-card-title">Highest Volume</div>
+            <div class="chart-card-sub">Top 5 properties by request count</div>
+          </div>
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('highest_volume')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="serviceTop5Chart"></canvas>
+      </div>
+    </article>
   </section>
+</div>
+{% endif %}
+
+<!-- ── Aging Strip ── -->
+<div id="srAgingStrip" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 24px;margin-top:20px;display:none;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <span style="display:flex;align-items:center;gap:4px;font-size:14px;font-weight:700;color:#1D1B18;">Open Request Aging{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('aging_strip')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</span>
+    <span id="srAgingBadge" style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;"></span>
+  </div>
+  <div id="srAgingBar" style="display:flex;width:100%;height:28px;border-radius:6px;overflow:hidden;gap:2px;"></div>
+  <div id="srAgingLabels" style="display:flex;margin-top:10px;gap:2px;"></div>
+</div>
+
+<!-- ── Repeat Unit Alert ── -->
+<div id="srRepeatAlert" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:14px 20px;margin-top:20px;display:none;">
+  <div style="display:flex;align-items:center;gap:12px;">
+    <span style="font-size:20px;">🔁</span>
+    <div>
+      <div style="font-size:13px;font-weight:700;color:#991B1B;" id="srRepeatAlertTitle"></div>
+      <div style="font-size:12px;color:#B91C1C;margin-top:2px;" id="srRepeatAlertDetail"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Repeat Units + Technician Leaderboard (row of 2) ── -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
+  <div id="srRepeatUnitsCard" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;display:flex;align-items:center;gap:4px;">Repeat Units{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('repeat_units')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Units with 3+ requests — may indicate systemic issues</div>
+    <div id="srRepeatUnitsBody" style="max-height:260px;overflow-y:auto;"></div>
+  </div>
+  <div id="srTechLbCard" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;display:flex;align-items:center;gap:4px;">Technician Leaderboard{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('technician_lb')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Top performers by volume resolved (min 5 requests)</div>
+    <div id="srTechLbBody" style="max-height:260px;overflow-y:auto;"></div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;">
+  <div id="srVolumeTrendCard" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;display:flex;align-items:center;gap:4px;">Request Volume Trend{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('volume_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">Daily request creation</div>
+    <div style="height:180px;"><canvas id="srVolumeTrendChart"></canvas></div>
+  </div>
+  <div id="srResDistCard" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;">
+    <div style="font-size:15px;font-weight:600;color:#1D1B18;margin-bottom:4px;display:flex;align-items:center;gap:4px;">Resolution Time Distribution{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('resolution_dist')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;margin-bottom:12px;">How fast are requests being resolved?</div>
+    <div style="height:180px;"><canvas id="srResDistChart"></canvas></div>
+  </div>
+</div>
+
+<!-- ── Property Detail Table ── -->
+{% if property_snapshot_json and not no_property_access %}
+<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;display:flex;align-items:center;gap:4px;">Property Detail{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openSrServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+      <div style="font-size:12px;color:#94a3b8;">Click any row to view by property</div>
+    </div>
+    <div id="srPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="srPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('total_requests')">Requests ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('completed_pct')">Completed % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('avg_time')">Avg Days ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortSrPropTable('mobile_pct')">Mobile % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="srPropTableBody"></tbody>
+  </table>
+  <div id="srPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleSrPropExpand()" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;" id="srPropExpandBtn">See all</button>
+  </div>
 </div>
 {% endif %}
 {% endblock %}
@@ -504,6 +650,385 @@ document.addEventListener('DOMContentLoaded', function(){
     _sortMode = mode;
     _render();
   };
+})();
+</script>
+
+<!-- ── Extended Analytics (Backlog, Aging, Trends, Repeat Units, Technician LB) ── -->
+<script>
+(function(){
+  var ext = {};
+  try { ext = JSON.parse('{{ sr_extended_json|default:"{}"|escapejs }}'); } catch(e){}
+
+  // Backlog card
+  var openEl = document.getElementById('srOpenCount');
+  var agingSub = document.getElementById('srAgingSub');
+  if (openEl) {
+    var oc = ext.open_count || 0;
+    openEl.textContent = oc.toLocaleString();
+    openEl.style.color = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
+    var summaryBl = document.getElementById('summaryBacklogCount');
+    if (summaryBl) summaryBl.textContent = oc.toLocaleString();
+    var card = document.getElementById('srBacklogCard');
+    if (card) card.style.borderTopColor = oc > 100 ? '#D44040' : oc > 30 ? '#D47820' : '#22915A';
+  }
+  var ab = ext.aging_buckets || {};
+  if (agingSub) {
+    var d14 = ab['14_plus'] || 0;
+    var agingText = (ab['0_3']||0) + ' new · ' + (ab['3_7']||0) + ' (3-7d) · ' + (ab['7_14']||0) + ' (7-14d) · ' + d14 + ' (14d+)';
+    var bt = {{ backlog_trend|safe }};
+    if (bt && bt.direction === 'up') {
+      agingText += ' · ▲ ' + Math.abs(bt.pct_change) + '% vs prior 30d';
+    } else if (bt && bt.direction === 'down') {
+      agingText += ' · ▼ ' + Math.abs(bt.pct_change) + '% vs prior 30d';
+    }
+    agingSub.textContent = agingText;
+  }
+
+  // Aging strip
+  var stripEl = document.getElementById('srAgingStrip');
+  var total = (ab['0_3']||0) + (ab['3_7']||0) + (ab['7_14']||0) + (ab['14_plus']||0);
+  if (stripEl && total > 0) {
+    stripEl.style.display = '';
+    var buckets = [
+      {key:'0_3', label:'0–3 days', color:'#F59E0B', val: ab['0_3']||0},
+      {key:'3_7', label:'3–7 days', color:'#F97316', val: ab['3_7']||0},
+      {key:'7_14', label:'7–14 days', color:'#EF4444', val: ab['7_14']||0},
+      {key:'14_plus', label:'14+ days', color:'#B91C1C', val: ab['14_plus']||0}
+    ];
+    var barHtml = '', labelHtml = '';
+    buckets.forEach(function(b){
+      var pct = (b.val / total * 100).toFixed(1);
+      barHtml += '<div style="flex:'+pct+';background:'+b.color+';display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;min-width:0;overflow:hidden;">'+(parseFloat(pct)>=8?pct+'%':'')+'</div>';
+      labelHtml += '<div style="flex:'+pct+';text-align:center;min-width:0;"><div style="font-size:11px;font-weight:600;color:#6D6A63;">'+b.label+'</div><div style="font-size:12px;font-weight:700;color:#1D1B18;">'+b.val+'</div></div>';
+    });
+    document.getElementById('srAgingBar').innerHTML = barHtml;
+    document.getElementById('srAgingLabels').innerHTML = labelHtml;
+    var d14pct = ((ab['14_plus']||0)/total*100).toFixed(1);
+    var badge = document.getElementById('srAgingBadge');
+    if (badge) {
+      var risk = d14pct >= 30 ? 'High' : d14pct >= 15 ? 'Medium' : 'Low';
+      var riskColor = d14pct >= 30 ? '#D44040' : d14pct >= 15 ? '#D47820' : '#22915A';
+      badge.textContent = d14pct + '% aged 14+ days · ' + risk + ' Risk';
+      badge.style.background = riskColor + '15';
+      badge.style.color = riskColor;
+    }
+  }
+
+  // Volume trend chart
+  var volEl = document.getElementById('srVolumeTrendChart');
+  if (volEl && typeof Chart !== 'undefined' && ext.volume_trend && ext.volume_trend.labels.length) {
+    new Chart(volEl, {
+      type: 'bar',
+      data: {
+        labels: ext.volume_trend.labels,
+        datasets: [{ data: ext.volume_trend.values, backgroundColor: 'rgba(39,59,86,.6)', borderRadius: 3, barPercentage: 0.7 }]
+      },
+      options: {
+        responsive:true, maintainAspectRatio:false,
+        plugins: { legend:{display:false}, tooltip:{callbacks:{label:function(c){return c.parsed.y+' requests';}}} },
+        scales: {
+          x: { grid:{display:false}, ticks:{maxRotation:45,autoSkip:true,maxTicksLimit:15,font:{size:10}} },
+          y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10}} }
+        }
+      }
+    });
+  }
+
+  // Resolution distribution chart
+  var resEl = document.getElementById('srResDistChart');
+  var rd = ext.resolution_dist || {};
+  if (resEl && typeof Chart !== 'undefined') {
+    var resLabels = ['Same Day', '1–3 Days', '3–7 Days', '7+ Days'];
+    var resValues = [rd.same_day||0, rd.d1_3||0, rd.d3_7||0, rd.d7_plus||0];
+    var resColors = ['#22915A', '#48C9B0', '#D47820', '#D44040'];
+    new Chart(resEl, {
+      type: 'doughnut',
+      data: { labels: resLabels, datasets: [{ data: resValues, backgroundColor: resColors, borderWidth: 0 }] },
+      options: {
+        responsive:true, maintainAspectRatio:false, cutout:'55%',
+        plugins: {
+          legend: { position:'right', labels:{boxWidth:12,padding:12,font:{size:11}} },
+          tooltip: { callbacks: { label:function(c){ var t=c.dataset.data.reduce(function(a,b){return a+b;},0); return c.label+': '+c.parsed+' ('+((c.parsed/t)*100).toFixed(1)+'%)'; } } }
+        }
+      }
+    });
+  }
+
+  // Repeat units table
+  var repEl = document.getElementById('srRepeatUnitsBody');
+  if (repEl && ext.repeat_units && ext.repeat_units.length) {
+    var html = '<table style="width:100%;font-size:12px;border-collapse:collapse;">';
+    html += '<tr style="border-bottom:2px solid #ECEAE5;"><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Property</th><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Unit</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Requests</th><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Categories</th></tr>';
+    ext.repeat_units.forEach(function(r){
+      var clr = r.count >= 5 ? '#D44040' : r.count >= 4 ? '#D47820' : '#273B56';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;"><td style="padding:6px 8px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+r.property+'</td><td style="padding:6px 8px;">'+r.unit+'</td><td style="text-align:center;padding:6px 8px;font-weight:700;color:'+clr+';">'+r.count+'</td><td style="padding:6px 8px;font-size:11px;color:#6D6A63;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+r.categories+'</td></tr>';
+    });
+    html += '</table>';
+    repEl.innerHTML = html;
+    // Populate repeat unit alert callout
+    var alertEl = document.getElementById('srRepeatAlert');
+    if (alertEl && ext.repeat_units.length > 0) {
+      var critical = ext.repeat_units.filter(function(r){ return r.count >= 5; });
+      var totalRepeat = ext.repeat_units.length;
+      alertEl.style.display = 'block';
+      var titleEl = document.getElementById('srRepeatAlertTitle');
+      var detailEl = document.getElementById('srRepeatAlertDetail');
+      if (titleEl) titleEl.textContent = totalRepeat + ' units with 3+ service requests — ' + critical.length + ' units have 5+ requests';
+      if (detailEl && ext.repeat_units.length >= 3) {
+        var top3 = ext.repeat_units.slice(0, 3);
+        detailEl.textContent = 'Worst: ' + top3.map(function(r){ return r.property + ' #' + r.unit + ' (' + r.count + ' requests)'; }).join(' · ');
+      }
+    }
+  } else if (repEl) {
+    repEl.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No units with 3+ requests in this period.</div>';
+  }
+
+  // Technician leaderboard
+  var techEl = document.getElementById('srTechLbBody');
+  if (techEl && ext.technician_lb && ext.technician_lb.length) {
+    var html = '<table style="width:100%;font-size:12px;border-collapse:collapse;">';
+    html += '<tr style="border-bottom:2px solid #ECEAE5;"><th style="text-align:left;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Technician</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Completed</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Comp %</th><th style="text-align:center;padding:6px 8px;font-size:10px;font-weight:700;color:#6D6A63;text-transform:uppercase;">Avg Days</th></tr>';
+    ext.technician_lb.forEach(function(t, i){
+      var pctClr = t.completion_pct >= 80 ? '#22915A' : t.completion_pct >= 60 ? '#D47820' : '#D44040';
+      var dayClr = t.avg_days <= 3 ? '#22915A' : t.avg_days <= 7 ? '#D47820' : '#D44040';
+      var medal = i < 3 ? ['🥇','🥈','🥉'][i] + ' ' : '';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;"><td style="padding:6px 8px;">'+medal+t.name+'</td><td style="text-align:center;padding:6px 8px;font-weight:600;">'+t.completed+'</td><td style="text-align:center;padding:6px 8px;font-weight:600;color:'+pctClr+';">'+t.completion_pct+'%</td><td style="text-align:center;padding:6px 8px;font-weight:600;color:'+dayClr+';">'+t.avg_days+'d</td></tr>';
+    });
+    html += '</table>';
+    techEl.innerHTML = html;
+  } else if (techEl) {
+    techEl.innerHTML = '<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No technician data available.</div>';
+  }
+})();
+</script>
+
+<!-- ── Property Detail Table + Top 5 Chart ── -->
+<script>
+(function(){
+  var snapData = [];
+  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  if (!snapData || !snapData.length) return;
+
+  // Compute risk for each property
+  snapData.forEach(function(p){
+    var risk = 'ok';
+    if ((p.completed_pct || 0) < 60 || (p.avg_time || 0) > 7) risk = 'high';
+    else if ((p.completed_pct || 0) < 80 || (p.avg_time || 0) > 3 || (p.mobile_pct || 0) < 25) risk = 'watch';
+    p.risk = risk;
+  });
+
+  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+  var riskCounts = {high:0, watch:0, ok:0};
+  snapData.forEach(function(p){ riskCounts[p.risk]++; });
+
+  // Risk pills
+  var pillsEl = document.getElementById('srPropRiskPills');
+  if (pillsEl) {
+    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterSrPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+    }).join('');
+  }
+
+  var sortCol = 'total_requests', sortAsc = false, expanded = false, riskFilter = null;
+  var LIMIT = 10;
+
+  function renderTable(){
+    var data = snapData.slice();
+    if (riskFilter) data = data.filter(function(p){ return p.risk === riskFilter; });
+    data.sort(function(a,b){
+      var va = a[sortCol] || 0, vb = b[sortCol] || 0;
+      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+      return sortAsc ? va - vb : vb - va;
+    });
+    var show = expanded ? data : data.slice(0, LIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dotColor = riskColors[p.risk];
+      var compColor = (p.completed_pct||0) >= 80 ? '#22915A' : (p.completed_pct||0) >= 60 ? '#D47820' : '#D44040';
+      var timeColor = (p.avg_time||0) <= 3 ? '#22915A' : (p.avg_time||0) <= 7 ? '#D47820' : '#D44040';
+      var mobColor = (p.mobile_pct||0) >= 50 ? '#22915A' : (p.mobile_pct||0) >= 25 ? '#D47820' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;cursor:pointer;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dotColor+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.total_requests||0).toLocaleString()+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+compColor+';">'+(p.completed_pct||0).toFixed(1)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+timeColor+';">'+(p.avg_time||0).toFixed(1)+'d</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+mobColor+';">'+(p.mobile_pct||0).toFixed(0)+'%</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dotColor+';color:'+dotColor+';">'+riskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('srPropTableBody').innerHTML = html;
+    var seeAllEl = document.getElementById('srPropSeeAll');
+    if (seeAllEl) seeAllEl.style.display = data.length > LIMIT ? '' : 'none';
+    var btnEl = document.getElementById('srPropExpandBtn');
+    if (btnEl) btnEl.textContent = expanded ? 'Show less' : 'See all ' + data.length + ' properties';
+  }
+
+  window.sortSrPropTable = function(col){
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = false; }
+    renderTable();
+  };
+  window.toggleSrPropExpand = function(){
+    expanded = !expanded;
+    renderTable();
+  };
+  window.filterSrPropRisk = function(r){
+    riskFilter = riskFilter === r ? null : r;
+    // Highlight active pill
+    document.querySelectorAll('#srPropRiskPills span').forEach(function(s){
+      var isActive = s.getAttribute('data-risk') === riskFilter;
+      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
+      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
+    });
+    renderTable();
+  };
+
+  renderTable();
+
+  // ── Top 5 Properties by Volume Chart ──
+  var chartEl = document.getElementById('serviceTop5Chart');
+  if (chartEl && typeof Chart !== 'undefined') {
+    var top5 = snapData.slice().sort(function(a,b){ return (b.total_requests||0) - (a.total_requests||0); }).slice(0,5);
+    var labels = top5.map(function(p){ return p.name.length > 20 ? p.name.substring(0,18) + '…' : p.name; });
+    var values = top5.map(function(p){ return p.total_requests || 0; });
+    var colors = top5.map(function(p){ return riskColors[p.risk]; });
+    new Chart(chartEl, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ data: values, backgroundColor: colors, borderRadius: 4, barPercentage: 0.6 }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(ctx){ return ctx.parsed.x.toLocaleString() + ' requests'; } } } },
+        scales: {
+          x: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { font: { size: 11 } } },
+          y: { grid: { display: false }, ticks: { font: { size: 11 } } }
+        }
+      }
+    });
+  }
+})();
+</script>
+
+{% if is_developer %}
+<div id="srServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Service Requests Drill-Through</div>
+        <h3 id="srScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('srServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="srScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var SR_SC = JSON.parse('{{ sr_service_card_json|escapejs }}');
+var SR_SC_META = {
+  total_requests:    { title: 'Total # of Requests',          formula: 'COUNT(DISTINCT service_request_id)',                                                        notes: 'Total service requests submitted in the selected period across all filtered properties.' },
+  completed_pct:     { title: 'Completed %',                  formula: 'COUNT(completed_date IS NOT NULL) / COUNT(*) * 100',                                        notes: 'Percentage of requests with a recorded completion date. Healthy ≥80%, Watch 60–80%, Alert <60%.' },
+  avg_time:          { title: 'Avg Time Spent (Days)',        formula: 'AVG(completed_date - created_date) WHERE completed_date IS NOT NULL',                        notes: 'Average days from creation to completion. Target ≤3 days. Healthy ≤2d, Watch 2–5d, Alert >5d.' },
+  mobile_pct:        { title: '% Completed Mobile',           formula: "COUNT(completion_system ILIKE '%Facilities Plus%') / COUNT(completed) * 100",               notes: 'Percentage of completions recorded via Facilities Plus mobile app. Reflects mobile workflow adoption.' },
+  open_backlog:      { title: 'Open Backlog',                 formula: 'COUNT(*) WHERE completed_date IS NULL',                                                      notes: 'Currently open (unresolved) requests. Aging breakdown shows distribution by days open.' },
+  top_request_types: { title: 'Top Request Types',            formula: 'COUNT(*) GROUP BY category ORDER BY count DESC',                                            notes: 'Distribution of service requests by category. Click a bar to drill into that category.' },
+  move_in_requests:  { title: 'Move-In Requests (≤5 Days)',  formula: 'COUNT(*) WHERE created_date - move_in_date BETWEEN 0 AND 5',                                 notes: 'Requests filed within 5 days of move-in. High counts may indicate unit preparation quality gaps.' },
+  highest_volume:    { title: 'Highest Volume Properties',    formula: 'TOP 5 properties by COUNT(*)',                                                               notes: 'Top 5 properties by total request volume, color-coded by risk (red=high, orange=watch, green=ok).' },
+  property_detail:   { title: 'Property Detail',              formula: 'Per-property breakdown of all KPI metrics',                                                  notes: 'Property-level table: requests, completion %, avg days, mobile %, risk. Risk: red = completed <60% OR avg >7d.' },
+  aging_strip:       { title: 'Open Request Aging',           formula: 'COUNT(open requests) GROUP BY days_open buckets: 0–3, 3–7, 7–14, 14+',                       notes: 'Buckets computed from created_date for all requests where completed_date IS NULL. Risk badge based on 14+ day share.' },
+  repeat_units:      { title: 'Repeat Units',                 formula: 'SELECT unit, COUNT(*) WHERE count >= 3 GROUP BY property, unit ORDER BY count DESC',           notes: 'Units with 3 or more requests in the period — may indicate systemic maintenance issues. 5+ flagged as critical.' },
+  technician_lb:     { title: 'Technician Leaderboard',       formula: 'COUNT(completed) / COUNT(total) per assigned technician WHERE total >= 5',                    notes: 'Top 15 technicians by volume resolved. Minimum 5 requests. Avg days = AVG(completed_date - created_date).' },
+  volume_trend:      { title: 'Request Volume Trend',         formula: 'COUNT(*) GROUP BY created_date::date ORDER BY date',                                          notes: 'Daily request creation volume over the selected period. Shows demand patterns and seasonal spikes.' },
+  resolution_dist:   { title: 'Resolution Time Distribution', formula: 'COUNT(*) GROUP BY CASE same_day / 1-3d / 3-7d / 7+d based on completed - created',           notes: 'Breakdown of how quickly requests are resolved. Same Day and 1-3 Days are healthy; 7+ Days indicates backlog.' },
+};
+function _srCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _srGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _srRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openSrServiceCard(key) {
+  var meta = SR_SC_META[key];
+  if (!meta) return;
+  document.getElementById('srScTitle').textContent = meta.title;
+  var sc = SR_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _srGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _srGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _srGrey('Full portfolio access');
+  var colHtml = (sc.all_columns||[]).length ? '<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _srCode(c);}).join(' '))+'</div>' : _srGrey('Not available');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _srCode(c,'#F3F4F6');}).join(' ')) : _srGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _srRow('Period', period, false, true);
+  html += _srRow('Active Filters', filterHtml, false, true);
+  html += _srRow('Datasource', _srCode(sc.datasource||'web_ai.service_request_drill_through'));
+  html += _srRow('All MV Columns', colHtml);
+  html += _srRow('Table Columns', tableColHtml);
+  html += _srRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _srRow('SQL Filters', clauseNote);
+  html += _srRow('Coverage', coverage);
+  html += _srRow('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _srRow('RLS', rlsHtml);
+  html += _srRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('srScBody').innerHTML = html;
+  document.getElementById('srServiceCardModal').style.display = 'flex';
+}
+document.getElementById('srServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
+
+<script>
+(function(){
+  var _totalProps = {{ total_properties|default:0 }};
+  var _portfolioName = {% if total_properties == 1 and property_list %}'{{ property_list.0|escapejs }}'{% else %}null{% endif %};
+  var _unitCount = {{ metrics.unit_count|default:0 }};
+  var _propUnitMap = JSON.parse('{{ property_unit_map_json|escapejs }}');
+
+  function _fmtNum(n){ return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g,','); }
+
+  function syncSrDrillSub(){
+    var propsEl = document.getElementById('srSubProps');
+    if (!propsEl) return;
+    var checked = Array.from(document.querySelectorAll('input[name="community_name"]:checked'));
+    var n = checked.length;
+    if (n === 0) {
+      if (_totalProps === 1 && _portfolioName) {
+        propsEl.textContent = _portfolioName;
+      } else {
+        propsEl.innerHTML = '<span onclick="document.getElementById(\'drill-property-modal\').style.display=\'flex\'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">' + _totalProps + ' Propert' + (_totalProps === 1 ? 'y' : 'ies') + '</span>';
+      }
+    } else if (n === 1) {
+      propsEl.textContent = checked[0].value;
+    } else {
+      propsEl.innerHTML = '<span onclick="document.getElementById(\'drill-property-modal\').style.display=\'flex\'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">' + n + ' Propert' + (n === 1 ? 'y' : 'ies') + '</span>';
+    }
+    var unitsEl = document.getElementById('srSubUnits');
+    if (unitsEl) {
+      if (n === 0) {
+        unitsEl.textContent = _fmtNum(_unitCount) + ' Units';
+      } else {
+        var filteredUnits = 0;
+        checked.forEach(function(cb){ filteredUnits += _propUnitMap[cb.value] || 0; });
+        unitsEl.textContent = _fmtNum(filteredUnits) + ' Units';
+      }
+    }
+  }
+
+  // Update header when Apply Filters is clicked
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest('.filter-apply-btn');
+    if (btn) syncSrDrillSub();
+  });
+  // On page load: sync to reflect pre-checked filters after form submit + reload
+  syncSrDrillSub();
 })();
 </script>
 {% endblock %}

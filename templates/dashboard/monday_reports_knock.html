@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Monday Reports — Knock | Olympus{% endblock %}
+
+{% block content %}
+<style>
+.mr-header { margin-bottom:18px; }
+.mr-header h1 { font-size:22px; font-weight:700; color:var(--t1); margin:0 0 4px; }
+.mr-header .mr-date { font-size:13px; color:var(--t3); margin-top:2px; }
+.mr-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:16px; }
+.mr-kpi { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); padding:12px 14px; border-top:3px solid var(--gold); }
+.mr-kpi-label { font-size:10px; font-weight:600; color:var(--t2); text-transform:uppercase; letter-spacing:.07em; margin-bottom:4px; }
+.mr-kpi-value { font-size:22px; font-weight:700; color:var(--t1); line-height:1; }
+.mr-kpi-wow { font-size:10px; font-weight:600; margin-top:4px; }
+.mr-kpi-wow.up { color:var(--green); }
+.mr-kpi-wow.down { color:var(--red); }
+.mr-kpi-wow.flat { color:var(--t3); }
+.mr-table-wrap { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); overflow:hidden; }
+.mr-table-bar { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-bottom:1px solid var(--bdr); }
+.mr-table-bar h2 { font-size:14px; font-weight:700; color:var(--t1); margin:0; }
+.mr-search { padding:6px 10px; border:1px solid var(--bdr); border-radius:6px; font-size:11px; width:200px; outline:none; font-family:inherit; }
+.mr-search:focus { border-color:var(--gold); }
+.mr-scroll { max-height:74vh; overflow:auto; }
+
+table.knock { width:100%; border-collapse:collapse; font-size:11px; font-family:'DM Sans',system-ui,sans-serif; }
+table.knock thead { position:sticky; top:0; z-index:2; }
+table.knock th {
+  padding:6px 5px; font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.03em;
+  cursor:pointer; user-select:none; white-space:nowrap; text-align:right;
+  background:#D2D6DC; color:#1A202C; border:1px solid #A0AEC0;
+}
+table.knock th.l { text-align:left; }
+
+/* ── Header colors matching Excel exactly ── */
+.h-fu   { background:#B3D4FC; color:#1A365D; }   /* blue: Follow-ups, Email */
+.h-bulk { background:#FC8181; color:#742A2A; }   /* red: Bulk Email */
+.h-call { background:#9AE6B4; color:#22543D; }   /* green: Call */
+.h-text { background:#D2D6DC; }                   /* default gray: Text */
+.h-vis  { background:#C6F6D5; color:#276749; }   /* light green: Visits-Shows */
+.h-leas { background:#D2D6DC; }                   /* gray: Gross Leases */
+.h-rat  { background:#FEFCBF; color:#744210; }   /* yellow: Ratios */
+.h-ratb { background:#FEEBC8; color:#7B341E; }   /* orange: BulkEm ratio */
+
+table.knock td { padding:4px 5px; white-space:nowrap; border-bottom:1px solid #E2E8F0; }
+table.knock td.r { text-align:right; font-variant-numeric:tabular-nums; }
+table.knock tr:hover td { background:#FAFBFC; }
+table.knock tfoot td { font-weight:700; background:#F7FAFC; border-top:2px solid #A0AEC0; }
+
+/* ── Cell shading matching Excel column groups ── */
+/* Follow-ups through Text: blue */
+.cf  { background:#BFD7FF; }
+.cf-l { background:#BFD7FF; border-left:2px solid #1A202C; }  /* first in group */
+.cf-r { background:#BFD7FF; border-right:2px solid #1A202C; } /* last in group */
+/* Bulk Email: orange highlight when > 0 */
+.cb-warn { background:#FC8181 !important; color:#742A2A; font-weight:600; }
+/* Call: green highlight when > 0 */
+.cc-pos { background:#68D391 !important; color:#1C4532; }
+/* Visits through Shows: green */
+.cv  { background:#C6F6D5; }
+.cv-l { background:#C6F6D5; border-left:2px solid #1A202C; }
+.cv-r { background:#C6F6D5; border-right:2px solid #1A202C; }
+/* Gross Leases: bold with borders */
+.cl  { font-weight:700; border-left:2px solid #1A202C; border-right:2px solid #1A202C; }
+/* Ratios: yellow */
+.cr  { background:#FEFCBF; }
+.cr-l { background:#FEFCBF; border-left:2px solid #1A202C; }
+.cr-r { background:#FEFCBF; border-right:2px solid #1A202C; }
+.crb-warn { background:#FBD38D !important; color:#7B341E; }
+/* Info group borders */
+.bdr-r { border-right:2px solid #1A202C; }
+.bdr-lr { border-left:2px solid #1A202C; border-right:2px solid #1A202C; }
+
+.prop-name { font-weight:600; color:var(--t1); }
+.regional { color:#718096; font-size:10px; }
+.eng-pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:10px; font-weight:700; min-width:44px; text-align:center; }
+.eng-pill.g { background:#C6F6D5; color:#22543D; }
+.eng-pill.y { background:#FEFCBF; color:#744210; }
+.eng-pill.o { background:#FEEBC8; color:#7B341E; }
+.eng-pill.r { background:#FED7D7; color:#9B2C2C; }
+</style>
+
+<div style="padding:4px 24px;">
+  <div class="mr-header">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <h1 style="margin:0 0 4px;">Knock Monday Report {{ week_start|date:"m/d/Y" }} &ndash; {{ week_end|date:"m/d/Y" }}</h1>
+      {% if is_developer %}
+      <button type="button" onclick="(function(){var p=document.getElementById('knock-ds-info');p.style.display=p.style.display==='none'?'block':'none';})()" style="background:none;border:none;outline:none;cursor:pointer;padding:3px;color:#94A3B8;display:inline-flex;align-items:center;vertical-align:middle;margin-bottom:4px;" title="Data source info">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      </button>
+      {% endif %}
+    </div>
+    <div class="mr-date">Prior: {{ prior_week_start|date:"m/d/Y" }} &ndash; {{ prior_week_end|date:"m/d/Y" }}</div>
+    {% if is_developer %}
+    <div id="knock-ds-info" style="display:none;margin-top:10px;background:#F8FAFC;border:1px solid #CBD5E0;border-radius:8px;padding:12px 16px;font-size:11.5px;color:#374151;line-height:1.7;max-width:680px;">
+      <div style="font-weight:700;font-size:12px;color:#1D1B18;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        Data Sources — Knock Monday Report
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;">
+        <thead><tr style="border-bottom:1px solid #E2E8F0;">
+          <th style="text-align:left;padding:4px 8px;color:#6D6A63;font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:10px;">Data Point</th>
+          <th style="text-align:left;padding:4px 8px;color:#6D6A63;font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:10px;">Source Table / Field</th>
+          <th style="text-align:left;padding:4px 8px;color:#6D6A63;font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:10px;">Notes</th>
+        </tr></thead>
+        <tbody>
+          <tr style="border-bottom:1px solid #F3F2EE;"><td style="padding:4px 8px;font-weight:600;">Activity (Prospects, Follow-ups, Visits, Leases, etc.)</td><td style="padding:4px 8px;font-family:monospace;color:#2563EB;">analytics.fact_knock_activity_feed_stage_weekly</td><td style="padding:4px 8px;color:#6D6A63;">Rows where Agent = '-' (property-level summary). Two most recent EndDates = current &amp; prior week.</td></tr>
+          <tr style="border-bottom:1px solid #F3F2EE;"><td style="padding:4px 8px;font-weight:600;">Engagement Score</td><td style="padding:4px 8px;font-family:monospace;color:#2563EB;">analytics.fact_knock_engagement_feed</td><td style="padding:4px 8px;color:#6D6A63;">Recent Score and Average Score per property, filtered to latest EndDate.</td></tr>
+          <tr style="border-bottom:1px solid #F3F2EE;"><td style="padding:4px 8px;font-weight:600;">Conversion Ratios</td><td style="padding:4px 8px;font-family:monospace;color:#2563EB;">analytics.fact_knock_conversion_feed</td><td style="padding:4px 8px;color:#6D6A63;">Prospect→Visit→Lease funnel percentages, latest EndDate.</td></tr>
+          <tr style="border-bottom:1px solid #F3F2EE;"><td style="padding:4px 8px;font-weight:600;">Regional Manager</td><td style="padding:4px 8px;font-family:monospace;color:#2563EB;">vw_property_source_of_truth / employee DB</td><td style="padding:4px 8px;color:#6D6A63;">Joined by property name. Falls back to hard-coded overrides for new/unmapped properties.</td></tr>
+          <tr><td style="padding:4px 8px;font-weight:600;">EliseAI (Tours, Applications)</td><td style="padding:4px 8px;font-family:monospace;color:#2563EB;">web_ai.elise_ai_metrics</td><td style="padding:4px 8px;color:#6D6A63;">LivCor properties only. Falls back to CSV from Z:\Monday Reports\EliseAI Reports if DB is empty.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+  <div class="mr-kpis">
+    <div class="mr-kpi"><div class="mr-kpi-label">Prospects</div><div class="mr-kpi-value">{{ total_prospects|intcomma }}</div><div class="mr-kpi-wow {% if total_prospects > prior_total_prospects %}up{% elif total_prospects < prior_total_prospects %}down{% else %}flat{% endif %}">{% if total_prospects > prior_total_prospects %}&#9650;{% elif total_prospects < prior_total_prospects %}&#9660;{% else %}—{% endif %} {{ prior_total_prospects|intcomma }} prior</div></div>
+    <div class="mr-kpi"><div class="mr-kpi-label">Follow-ups</div><div class="mr-kpi-value">{{ total_followups|intcomma }}</div><div class="mr-kpi-wow {% if total_followups > prior_total_followups %}up{% elif total_followups < prior_total_followups %}down{% else %}flat{% endif %}">{% if total_followups > prior_total_followups %}&#9650;{% elif total_followups < prior_total_followups %}&#9660;{% else %}—{% endif %} {{ prior_total_followups|intcomma }} prior</div></div>
+    <div class="mr-kpi"><div class="mr-kpi-label">Visits</div><div class="mr-kpi-value">{{ total_visits|intcomma }}</div><div class="mr-kpi-wow {% if total_visits > prior_total_visits %}up{% elif total_visits < prior_total_visits %}down{% else %}flat{% endif %}">{% if total_visits > prior_total_visits %}&#9650;{% elif total_visits < prior_total_visits %}&#9660;{% else %}—{% endif %} {{ prior_total_visits|intcomma }} prior</div></div>
+    <div class="mr-kpi"><div class="mr-kpi-label">Appointments</div><div class="mr-kpi-value">{{ total_appointments|intcomma }}</div><div class="mr-kpi-wow {% if total_appointments > prior_total_appointments %}up{% elif total_appointments < prior_total_appointments %}down{% else %}flat{% endif %}">{% if total_appointments > prior_total_appointments %}&#9650;{% elif total_appointments < prior_total_appointments %}&#9660;{% else %}—{% endif %} {{ prior_total_appointments|intcomma }} prior</div></div>
+    <div class="mr-kpi"><div class="mr-kpi-label">Gross Leases</div><div class="mr-kpi-value">{{ total_leases|intcomma }}</div><div class="mr-kpi-wow {% if total_leases > prior_total_leases %}up{% elif total_leases < prior_total_leases %}down{% else %}flat{% endif %}">{% if total_leases > prior_total_leases %}&#9650;{% elif total_leases < prior_total_leases %}&#9660;{% else %}—{% endif %} {{ prior_total_leases|intcomma }} prior</div></div>
+    <div class="mr-kpi"><div class="mr-kpi-label">Avg Engagement</div><div class="mr-kpi-value">{{ avg_engagement }}%</div><div class="mr-kpi-wow {% if avg_engagement > prior_avg_engagement %}up{% elif avg_engagement < prior_avg_engagement %}down{% else %}flat{% endif %}">{% if avg_engagement > prior_avg_engagement %}&#9650;{% elif avg_engagement < prior_avg_engagement %}&#9660;{% else %}—{% endif %} {{ prior_avg_engagement }}% prior</div></div>
+  </div>
+  <div class="mr-table-wrap">
+    <div class="mr-table-bar">
+      <h2>Knock Monday Report <span style="font-weight:400;font-size:13px;color:var(--t2);margin-left:8px;">{{ week_start|date:"m/d/Y" }} &ndash; {{ week_end|date:"m/d/Y" }}</span></h2>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <a href="/monday-reports/knock-export/" target="_blank" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:6px;background:var(--gold);color:#fff;font-size:11px;font-weight:600;text-decoration:none;font-family:inherit;" title="Download Excel"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Excel</a>
+        <input type="text" class="mr-search" placeholder="Search..." oninput="filterMr(this.value)">
+      </div>
+    </div>
+    <div class="mr-scroll">
+      <table class="knock" id="kt">
+        <thead><tr>
+          <th class="l" onclick="s(0,'s')">Property</th>
+          <th class="l" onclick="s(1,'s')">Regional</th>
+          <th onclick="s(2,'n')" style="border-right:2px solid #1A202C;">Prop ID</th>
+          <th onclick="s(3,'n')" style="border-left:2px solid #1A202C;border-right:2px solid #1A202C;">Engagement</th>
+          <th onclick="s(4,'n')" style="border-right:2px solid #1A202C;">Prospect</th>
+          <th class="h-fu" onclick="s(5,'n')" style="border-left:2px solid #1A202C;">Follow-ups</th>
+          <th class="h-fu" onclick="s(6,'n')">Email</th>
+          <th class="h-bulk" onclick="s(7,'n')">Bulk Email</th>
+          <th class="h-fu" onclick="s(8,'n')">Call</th>
+          <th class="h-fu" onclick="s(9,'n')" style="border-right:2px solid #1A202C;">Text</th>
+          <th class="h-vis" onclick="s(10,'n')" style="border-left:2px solid #1A202C;">Visits</th>
+          <th class="h-vis" onclick="s(11,'n')">Walk-In</th>
+          <th class="h-vis" onclick="s(12,'n')">Appts</th>
+          <th class="h-vis" onclick="s(13,'n')" style="border-right:2px solid #1A202C;">Shows</th>
+          <th onclick="s(14,'n')" style="border-left:2px solid #1A202C;border-right:2px solid #1A202C;">Gross Leases</th>
+          <th class="h-rat" onclick="s(15,'n')" style="border-left:2px solid #1A202C;">FU/Prosp</th>
+          <th class="h-rat" onclick="s(16,'n')">Email/Prosp</th>
+          <th class="h-ratb" onclick="s(17,'n')">BulkEm/Prosp</th>
+          <th class="h-rat" onclick="s(18,'n')">Call/Prosp</th>
+          <th class="h-rat" onclick="s(19,'n')" style="border-right:2px solid #1A202C;">Text/Prosp</th>
+        </tr></thead>
+        <tbody>
+          {% for p in properties %}
+          <tr>
+            <td><span class="prop-name">{{ p.property }}</span>{% if p.source == 'EliseAI' %} <span style="font-size:8px;color:#6B46C1;background:#F3E8FF;padding:1px 5px;border-radius:4px;font-weight:600;">EliseAI</span>{% endif %}</td>
+            <td><span class="regional">{{ p.regional|default:"" }}</span></td>
+            <td class="r bdr-r">{{ p.prop_id|default:"" }}</td>
+            <td class="r bdr-lr">{% if p.engagement is not None %}<span class="eng-pill {% if p.engagement >= 97 %}g{% elif p.engagement >= 93 %}y{% elif p.engagement >= 88 %}o{% else %}r{% endif %}">{{ p.engagement }}%</span>{% else %}<span style="color:#94A3B8;font-size:9px;">N/A</span>{% endif %}</td>
+            <td class="r bdr-r">{{ p.prospects }}</td>
+            <td class="r cf-l">{{ p.followups }}</td>
+            <td class="r cf">{{ p.email }}</td>
+            <td class="r cf{% if p.bulk_email and p.bulk_email > 0 %} cb-warn{% endif %}">{% if p.bulk_email is not None %}{{ p.bulk_email }}{% else %}<span style="color:#94A3B8;font-size:9px;">N/A</span>{% endif %}</td>
+            <td class="r cf{% if p.call and p.call > 0 %} cc-pos{% endif %}">{{ p.call }}</td>
+            <td class="r cf-r">{{ p.text }}</td>
+            <td class="r cv-l">{{ p.visits }}</td>
+            <td class="r cv">{% if p.walkin is not None %}{{ p.walkin }}{% else %}<span style="color:#94A3B8;font-size:9px;">N/A</span>{% endif %}</td>
+            <td class="r cv">{{ p.appointments }}</td>
+            <td class="r cv-r">{{ p.shows }}</td>
+            <td class="r cl">{{ p.gross_leases }}</td>
+            <td class="r cr-l">{{ p.fu_per_prospect }}</td>
+            <td class="r cr">{{ p.email_per_prospect }}</td>
+            <td class="r cr{% if p.bulkemail_per_prospect != '0.0' and p.bulkemail_per_prospect != '0' and p.bulkemail_per_prospect != 'N/A' %} crb-warn{% endif %}">{{ p.bulkemail_per_prospect }}</td>
+            <td class="r cr">{{ p.call_per_prospect }}</td>
+            <td class="r cr-r">{{ p.text_per_prospect }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr>
+          <td><strong>Total ({{ properties|length }})</strong></td>
+          <td></td><td class="bdr-r"></td><td class="r bdr-lr"><strong>{{ avg_engagement }}%</strong></td>
+          <td class="r bdr-r">{{ total_prospects|intcomma }}</td>
+          <td class="r cf-l">{{ total_followups|intcomma }}</td><td class="r cf"></td>
+          <td class="r cf"></td><td class="r cf"></td><td class="r cf-r"></td>
+          <td class="r cv-l">{{ total_visits|intcomma }}</td><td class="r cv"></td>
+          <td class="r cv">{{ total_appointments|intcomma }}</td><td class="r cv-r"></td>
+          <td class="r cl">{{ total_leases|intcomma }}</td>
+          <td class="r cr-l"></td><td class="r cr"></td><td class="r cr"></td><td class="r cr"></td><td class="r cr-r"></td>
+        </tr></tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function filterMr(q){q=q.toLowerCase();document.getElementById('kt').querySelectorAll('tbody tr').forEach(function(r){r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'});}
+var _s={};function s(c,t){var a=_s[c]=!_s[c];var b=document.getElementById('kt').querySelector('tbody');Array.from(b.querySelectorAll('tr')).sort(function(x,y){var va=x.cells[c]?x.cells[c].textContent.trim():'';var vb=y.cells[c]?y.cells[c].textContent.trim():'';if(t==='n'){va=parseFloat(va.replace(/[^0-9.\-]/g,''))||0;vb=parseFloat(vb.replace(/[^0-9.\-]/g,''))||0;}else{va=va.toLowerCase();vb=vb.toLowerCase();}return a?(va<vb?-1:va>vb?1:0):(va>vb?-1:va<vb?1:0);}).forEach(function(r){b.appendChild(r);});}
+</script>
+{% endblock %}

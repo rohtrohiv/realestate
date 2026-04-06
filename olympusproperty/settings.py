@@ -12,6 +12,22 @@ load_dotenv(BASE_DIR / ".env")
 # ======================
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
+AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
+AZURE_CLIENT_SECRET = os.getenv("AZURE_CLIENT_SECRET", "")
+PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
+GOOGLE_VISION_API_KEY = os.getenv("GOOGLE_VISION_API_KEY", "AIzaSyBimoWN5qsx4n8tTDX0pw_HR-pdTfKFPIc")
+HAPPYFOX_API_KEY = os.getenv("HAPPYFOX_API_KEY", "")
+HAPPYFOX_AUTH_CODE = os.getenv("HAPPYFOX_AUTH_CODE", "")
+HAPPYFOX_SUBDOMAIN = os.getenv("HAPPYFOX_SUBDOMAIN", "olympusproperty")
+
+# SharePoint – Home Office Information
+SHAREPOINT_SITE_HOST  = os.getenv("SHAREPOINT_SITE_HOST", "")
+SHAREPOINT_SITE_PATH  = os.getenv("SHAREPOINT_SITE_PATH", "")
+SHAREPOINT_LIBRARY    = os.getenv("SHAREPOINT_LIBRARY", "")
+SHAREPOINT_FILE_PATH  = os.getenv("SHAREPOINT_FILE_PATH", "")
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 
@@ -20,6 +36,9 @@ DEBUG = os.getenv("DJANGO_DEBUG", "False") == "True"
 ENV = os.getenv("DJANGO_ENV", "production")
 
 ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",")
+
+# Allow larger POST bodies for chart image uploads (base64 PNGs)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
 
 # CSRF_TRUSTED_ORIGINS = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
 
@@ -63,8 +82,18 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'dashboard.middleware.IdleTimeoutMiddleware',
     'dashboard.middleware.AccessControlMiddleware',
 ]
+
+
+# ======================
+# SESSION TIMEOUT
+# ======================
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
+SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
+SESSION_SAVE_EVERY_REQUEST = True        # Ensure last_activity always persists
+IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
 
@@ -78,6 +107,8 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'dashboard.context_processors.sso_profile_context',
+                'dashboard.context_processors.nav_permissions',
             ],
         },
     },
@@ -137,7 +168,24 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
+# ======================
+# MEDIA FILES (expense receipts, etc.)
+# ======================
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# ======================
+# EMAIL (expense notifications)
+# ======================
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.office365.com')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Olympus Expenses <noreply@olympusproperty.com>')
 
 # ======================
 # CACHING
@@ -189,11 +237,10 @@ AUTH_ADFS = {
 # Leave empty: access control falls back to Graph-resolved display names.
 # Populate: access decisions work instantly on first login, even if Graph API is down.
 AZURE_GROUP_UUID_MAP = {
-    # Example (replace with real UUIDs from Azure AD):
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spcorporate',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spregionalmanager',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spbusinessmanager',
-    # 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'spdeveloper',
+    '254c88e9-f5b9-4d2e-beb8-bd3287be42b1': 'spcorporate',
+    '56824eaa-7dea-4d96-a7fa-c53dacdf7399': 'spdeveloper',
+    '8b637945-45fd-4cc4-a787-ae0a7ed6c99f': 'spbusinessmanagers',
+    '854a3437-cb4c-4c68-8989-78a176c747c5': 'spregionalmanager',
 }
 
 LOGGING = {
@@ -212,6 +259,19 @@ LOGGING = {
             "handlers": ["console"],
             "level": "DEBUG",
         },
+        "dashboard.renewal_tracking": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
 }
 
+# Local-only overrides (not tracked by git) — MUST be at the very end
+try:
+    from pathlib import Path as _P
+    _local = _P(__file__).with_name('local_settings.py')
+    if _local.exists():
+        exec(_local.read_text(), globals())
+except Exception as _local_err:
+    print(f'[LOCAL_SETTINGS] Failed to load: {_local_err}')

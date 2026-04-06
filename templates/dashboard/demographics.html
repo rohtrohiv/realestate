@@ -23,15 +23,16 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 
 
 /* ── Page wrapper ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 .demo-wrap {
-    padding: 0 24px 48px;
+    padding: 0;
     max-width: none;
 }
 
 /* ── Page header ── */
 .dash-header {
     background: #fff; border-bottom: 1px solid var(--bdr);
-    padding: 10px 32px; margin: 0 -24px 28px;
+    padding: 10px 32px 10px 180px; margin: 0 -24px 28px;
     display: flex; align-items: center; justify-content: space-between;
     position: sticky; top: 0; z-index: 50;
 }
@@ -363,6 +364,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
     <div>
       <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Demographics</div>
       <div class="page-title-text">Demographics Analytics</div>
+      {% include 'dashboard/partials/_insights_subheader.html' %}
     </div>
     <div class="dash-actions">
       {% if not no_property_access %}
@@ -553,12 +555,17 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
       </div>
     </div>
 
-    <!-- Middle: Avg Annual Income by Property -->
+    <!-- Middle: Avg Annual Income by Property OR Income Distribution -->
     <div class="chart-card" style="height:380px;">
       <div class="chart-card-hdr">
         <div>
+          {% if single_community_name %}
+          <div class="chart-card-title">Income Distribution</div>
+          <div class="chart-card-sub">{{ single_community_name }}</div>
+          {% else %}
           <div class="chart-card-title">Avg Annual Income by Property</div>
           <div class="chart-card-sub">Top 20 properties</div>
+          {% endif %}
         </div>
       </div>
       <div class="chart-canvas-wrap">
@@ -587,37 +594,34 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
   </div>
   <div class="data-grid">
 
-    <!-- Ethnicity -->
-    <div class="data-section">
-      <div class="section-hdr">
-        <span class="section-title">Ethnicity Distribution</span>
+    <!-- State Heat Map -->
+    <div class="data-section" style="padding:20px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+        <div>
+          <span class="section-title" style="margin:0;">Portfolio Heat Map</span>
+          <div style="font-size:11px;color:var(--t3);margin-top:2px;">Color intensity by selected metric · hover a state for details</div>
+        </div>
+        <select id="mapMetric" onchange="updateStateMap()" style="padding:6px 12px;border-radius:6px;border:1px solid var(--bdr);font-size:12px;font-family:'DM Sans',sans-serif;background:#fff;color:var(--t1);cursor:pointer;">
+          <option value="residents">Residents</option>
+          <option value="avg_income">Avg Income</option>
+          <option value="avg_age">Avg Age</option>
+          <option value="emp_rate">Employment Rate</option>
+          <option value="avg_balance">Avg Balance</option>
+        </select>
       </div>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Ethnicity</th>
-            <th>Count</th>
-            <th>% Share</th>
-            <th style="min-width:120px;">Visual</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in ethnicity_dist %}
-          <tr>
-            <td><strong>{{ item.ethnicity }}</strong></td>
-            <td>{{ item.count|intcomma }}</td>
-            <td>{% widthratio item.count total_residents 100 %}%</td>
-            <td>
-              <div class="progress-bar">
-                <div class="progress-fill" style="width:{% widthratio item.count total_residents 100 %}%"></div>
-              </div>
-            </td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="4" style="color:var(--muted);text-align:center;padding:24px;">No data available</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      {% if state_filter %}
+      <div id="stateMapSelected" style="margin-bottom:10px;padding:8px 14px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:12px;color:#166534;">
+        Filtered to: <strong id="stateMapSelectedName">{{ state_filter }}</strong>
+        <button onclick="clearStateFilter()" style="margin-left:10px;background:none;border:none;color:#166534;cursor:pointer;font-weight:700;font-size:14px;">&times;</button>
+      </div>
+      {% endif %}
+      <div id="stateMapContainer" style="position:relative;width:100%;"></div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+        <span id="mapLegendMin" style="font-size:11px;color:var(--t2);"></span>
+        <div style="width:140px;height:10px;border-radius:4px;background:linear-gradient(to right,#DCFCE7,#166534);"></div>
+        <span id="mapLegendMax" style="font-size:11px;color:var(--t2);"></span>
+      </div>
+      <div id="mapTooltip" style="display:none;position:fixed;background:#1C2C4A;color:#E2E8F0;padding:10px 14px;border-radius:8px;font-size:12px;line-height:1.6;pointer-events:none;z-index:1000;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:220px;"></div>
     </div>
 
     <!-- Resident Types + Screening -->
@@ -641,12 +645,12 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
           <div class="mini-kpi">
             <div class="mini-kpi-label">Current</div>
             <div class="mini-kpi-value">{{ resident_types.current|intcomma }}</div>
-            <span class="badge badge-success">{% widthratio resident_types.current total_residents 100 %}%</span>
+            <span class="badge badge-success">{% widthratio resident_types.current total_all_residents 100 %}%</span>
           </div>
           <div class="mini-kpi">
             <div class="mini-kpi-label">Former</div>
             <div class="mini-kpi-value">{{ resident_types.former|intcomma }}</div>
-            <span class="badge badge-neutral">{% widthratio resident_types.former total_residents 100 %}%</span>
+            <span class="badge badge-neutral">{% widthratio resident_types.former total_all_residents 100 %}%</span>
           </div>
         </div>
       </div>
@@ -726,7 +730,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
           {% for r in resident_data %}
           <tr>
             <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              <strong>{{ r.property_name|default:"-" }}</strong>
+              <strong>{{ r.community_name|default:"-" }}</strong>
             </td>
             <td>{{ r.first_name|default:"" }} {{ r.last_name|default:"" }}</td>
             <td>{{ r.age|default:"-" }}</td>
@@ -915,7 +919,37 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
 
-  // ── AVG INCOME BY PROPERTY (horizontal bar) ──
+  // ── AVG INCOME BY PROPERTY or INCOME DISTRIBUTION ──
+  {% if single_community_name %}
+  var incDistData = JSON.parse('{{ income_dist_json|escapejs }}');
+  new Chart(document.getElementById('incomeByPropChart'), {
+    type: 'bar',
+    data: incDistData,
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) { return ctx.raw.toLocaleString() + ' residents'; }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 } }
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: '#F1F5F9' },
+          ticks: { color: '#6D6A63', font: { size: 10 }, stepSize: 1 }
+        }
+      }
+    }
+  });
+  {% else %}
   var incByPropData = JSON.parse('{{ income_by_prop_json|escapejs }}');
   incByPropData.datasets.forEach(function(ds) {
     ds.backgroundColor = '#273B56'; ds.borderColor = '#273B56';
@@ -949,6 +983,7 @@ document.addEventListener('DOMContentLoaded', function() {
       }
     }
   });
+  {% endif %}
 
   // ── TOP EMPLOYERS (horizontal bar) ──
   var empData = JSON.parse('{{ top_employers_json|escapejs }}');
@@ -1004,6 +1039,362 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
 }); // end DOMContentLoaded
+</script>
+{% endif %}
+
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://d3js.org/topojson.v3.min.js"></script>
+<script>
+window.addEventListener('load', function(){
+  if (typeof d3 === 'undefined') { console.error('D3 not loaded'); return; }
+  if (typeof topojson === 'undefined') { console.error('TopoJSON not loaded'); return; }
+  var stateData;
+  try { stateData = JSON.parse('{{ state_map_json|escapejs }}'); } catch(e) { console.error('State JSON parse error', e); stateData = {}; }
+  console.log('Map: states with data:', Object.keys(stateData).join(', '));
+  const selectedState = '{{ state_filter|default:"" }}' || null;
+  const stateNames = {AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming',DC:'District of Columbia'};
+  const fipsToState = {'01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT','10':'DE','11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL','18':'IN','19':'IA','20':'KS','21':'KY','22':'LA','23':'ME','24':'MD','25':'MA','26':'MI','27':'MN','28':'MS','29':'MO','30':'MT','31':'NE','32':'NV','33':'NH','34':'NJ','35':'NM','36':'NY','37':'NC','38':'ND','39':'OH','40':'OK','41':'OR','42':'PA','44':'RI','45':'SC','46':'SD','47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA','54':'WV','55':'WI','56':'WY'};
+
+  const container = document.getElementById('stateMapContainer');
+  if (!container) { console.error('stateMapContainer not found'); return; }
+  const tooltip = document.getElementById('mapTooltip');
+
+  const svg = d3.select('#stateMapContainer').append('svg')
+    .attr('viewBox', '0 0 975 610')
+    .attr('width', '100%')
+    .attr('preserveAspectRatio', 'xMidYMid meet')
+    .style('display', 'block')
+    .style('background', '#FAFAFA');
+
+  d3.json('/static/us-states-10m.json').then(function(us) {
+    console.log('TopoJSON loaded, objects:', Object.keys(us.objects));
+    const states = topojson.feature(us, us.objects.states).features;
+    console.log('States features:', states.length, 'first id:', states[0] && states[0].id);
+    const projection = d3.geoAlbersUsa().fitSize([975, 610], topojson.feature(us, us.objects.states));
+    const path = d3.geoPath(projection);
+
+    svg.selectAll('path.state')
+      .data(states)
+      .join('path')
+      .attr('class', 'state')
+      .attr('d', path)
+      .attr('fill', '#F1F5F9')
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 1.5)
+      .style('transition', 'fill .2s, opacity .2s')
+      .attr('cursor', function(d) {
+        var abbr = fipsToState[d.id] || fipsToState[String(d.id).padStart(2,'0')];
+        return stateData[abbr] ? 'pointer' : 'default';
+      })
+      .on('click', function(event, d) {
+        var abbr = fipsToState[d.id] || fipsToState[String(d.id).padStart(2,'0')];
+        if (abbr) onStateClick(abbr);
+      })
+      .on('mouseenter', function(event, d) {
+        var abbr = fipsToState[d.id] || fipsToState[String(d.id).padStart(2,'0')];
+        if (abbr) showTooltip(event, abbr);
+      })
+      .on('mousemove', function(event) {
+        tooltip.style.left = (event.clientX + 14) + 'px';
+        tooltip.style.top = (event.clientY - 14) + 'px';
+      })
+      .on('mouseleave', function() { tooltip.style.display = 'none'; });
+
+    // Apply colors immediately after paths are created
+    applyColors();
+    console.log('Map rendered, SVG children:', svg.node().children.length);
+  }).catch(function(err) { console.error('TopoJSON fetch/parse error:', err); });
+
+  function getMetric() { return document.getElementById('mapMetric').value; }
+
+  function applyColors() {
+    var m = getMetric();
+    var vals = Object.values(stateData).map(function(d) { return d[m]; }).filter(function(v) { return v > 0; });
+    if (!vals.length) return;
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    var colorScale = d3.scaleLinear().domain([mn, mx]).range(['#DCFCE7', '#166534']);
+
+    svg.selectAll('path.state').attr('fill', function(d) {
+      if (!d || !d.id) return '#F1F5F9';
+      var abbr = fipsToState[d.id] || fipsToState[String(d.id).padStart(2,'0')];
+      var sd = stateData[abbr];
+      if (!sd) return '#F1F5F9';
+      return colorScale(sd[m]);
+    }).style('opacity', function(d) {
+      if (!d || !d.id) return 0.6;
+      var abbr = fipsToState[d.id] || fipsToState[String(d.id).padStart(2,'0')];
+      var sd = stateData[abbr];
+      if (!sd) return 0.6;
+      return (selectedState && selectedState !== abbr) ? 0.35 : 1;
+    });
+
+    document.getElementById('mapLegendMin').textContent = formatVal(m, mn);
+    document.getElementById('mapLegendMax').textContent = formatVal(m, mx);
+  }
+
+  function formatVal(m, v) {
+    if (m === 'avg_income' || m === 'avg_balance') return '$' + v.toLocaleString();
+    if (m === 'emp_rate') return v + '%';
+    if (m === 'avg_age') return v.toFixed(1) + ' yrs';
+    return v.toLocaleString();
+  }
+
+  function showTooltip(event, abbr) {
+    var d = stateData[abbr];
+    if (!d) { tooltip.style.display = 'none'; return; }
+    var m = getMetric();
+    var label = document.getElementById('mapMetric').selectedOptions[0].text;
+    tooltip.innerHTML = '<strong style="font-size:13px;">' + (stateNames[abbr]||abbr) + '</strong><br>' +
+      label + ': <strong>' + formatVal(m, d[m]) + '</strong><br>' +
+      '<span style="color:#94A3B8;">' + d.residents.toLocaleString() + ' residents · ' + d.properties + ' properties</span>';
+    tooltip.style.display = 'block';
+    tooltip.style.left = (event.clientX + 14) + 'px';
+    tooltip.style.top = (event.clientY - 14) + 'px';
+  }
+
+  window.updateStateMap = function() { applyColors(); };
+
+  window.onStateClick = function(abbr) {
+    if (!stateData[abbr]) return;
+    if (selectedState === abbr) { clearStateFilter(); return; }
+    var url = new URL(window.location);
+    url.searchParams.set('state', abbr);
+    url.searchParams.delete('property');
+    window.location = url.toString();
+  };
+
+  window.clearStateFilter = function() {
+    var url = new URL(window.location);
+    url.searchParams.delete('state');
+    window.location = url.toString();
+  };
+});
+</script>
+
+{% if is_developer %}
+<!-- ══ Service Card Modal (developer only) ══ -->
+<div id="demoServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
+        <h3 id="demoScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('demoServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="demoScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+(function(){
+  var gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+
+  var serviceCards = {
+    total_residents: {
+      title: 'Total Residents',
+      formula: 'COUNT(DISTINCT resident_member_id) from demographics materialized view',
+      tables: ['web_ai.demographics'],
+      fields: ['resident_member_id', 'lease_level_occupancy_status', 'community_name'],
+      filters: ['Status: {{ status_filter|default:"current" }}', 'Excludes LivCor (equity_partner)', 'Excludes test/support accounts', 'Deduplicated by resident_member_id'],
+      notes: 'Total unique residents matching the current status filter. Each person counted once regardless of how many lease records they have.'
+    },
+    avg_age: {
+      title: 'Average Age',
+      formula: 'AVG(age) WHERE age BETWEEN 18 AND 99',
+      tables: ['web_ai.demographics'],
+      fields: ['age', 'resident_member_id'],
+      filters: ['Age range: 18–99 (excludes children listed as occupants)', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Average age of adult residents only. Children (under 18) are excluded as they are occupants, not the target demographic for analysis.'
+    },
+    avg_income: {
+      title: 'Avg Annual Income',
+      formula: 'AVG(current_employment_estimated_annual_income) WHERE income > 0 AND income ≤ $300,000',
+      tables: ['web_ai.demographics'],
+      fields: ['current_employment_estimated_annual_income', 'resident_member_id'],
+      filters: ['Income cap: $300,000 (excludes bad data entry)', 'Only records with reported income > $0', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Average annual income capped at $300K to exclude data entry errors (e.g. commas entered as zeros producing $10B+ values). Income reported count is deduplicated by resident.'
+    },
+    employment_rate: {
+      title: 'Employment Rate',
+      formula: 'COUNT(DISTINCT employed residents) / COUNT(DISTINCT total residents) × 100',
+      tables: ['web_ai.demographics'],
+      fields: ['current_employment_name', 'resident_member_id'],
+      filters: ['Excludes: unemployed, none, n/a, blank employer names', 'Deduplicated by resident_member_id', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Percentage of unique residents with a valid employer on file. Both numerator and denominator are deduplicated by resident_member_id to avoid double-counting.'
+    },
+    lease_signers: {
+      title: 'Lease Signers',
+      formula: 'COUNT(DISTINCT resident_member_id) WHERE lease_signer = Yes',
+      tables: ['web_ai.demographics'],
+      fields: ['lease_signer', 'resident_member_id'],
+      filters: ['lease_signer = "Yes"', 'Deduplicated by resident_member_id', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Number of unique residents flagged as the primary lease signer. Percentage is relative to total residents.'
+    },
+    avg_balance: {
+      title: 'Avg Ledger Balance',
+      formula: 'AVG(ledger_balance) WHERE ledger_balance > 0',
+      tables: ['web_ai.demographics'],
+      fields: ['ledger_balance'],
+      filters: ['Only positive balances (amounts owed)', 'Credits/zero balances excluded', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Average outstanding balance for residents who owe money. Zero and negative balances are excluded.'
+    },
+    heat_map: {
+      title: function() {
+        var labels = {residents:'Residents',avg_income:'Avg Income',avg_age:'Avg Age',emp_rate:'Employment Rate',avg_balance:'Avg Balance'};
+        var m = document.getElementById('mapMetric') ? document.getElementById('mapMetric').value : 'residents';
+        return 'Heat Map — ' + (labels[m] || 'Residents');
+      },
+      formula: function() {
+        var m = document.getElementById('mapMetric') ? document.getElementById('mapMetric').value : 'residents';
+        var formulas = {
+          residents: 'COUNT(DISTINCT d.resident_member_id) per state',
+          avg_income: 'AVG(current_employment_estimated_annual_income) per state WHERE income > 0 AND income ≤ $300,000',
+          avg_age: 'AVG(age) per state WHERE age BETWEEN 18 AND 99',
+          emp_rate: '100 × COUNT(DISTINCT employed residents) / COUNT(DISTINCT total residents) per state',
+          avg_balance: 'AVG(ledger_balance) per state WHERE ledger_balance > 0'
+        };
+        return formulas[m] || formulas.residents;
+      },
+      tables: ['web_ai.demographics', 'web_ai.vw_property_source_of_truth'],
+      fields: function() {
+        var m = document.getElementById('mapMetric') ? document.getElementById('mapMetric').value : 'residents';
+        var base = ['state', 'community_name'];
+        var specific = {
+          residents: ['resident_member_id'],
+          avg_income: ['current_employment_estimated_annual_income'],
+          avg_age: ['age'],
+          emp_rate: ['current_employment_name', 'resident_member_id'],
+          avg_balance: ['ledger_balance']
+        };
+        return base.concat(specific[m] || specific.residents);
+      },
+      filters: function() {
+        var m = document.getElementById('mapMetric') ? document.getElementById('mapMetric').value : 'residents';
+        var f = ['Status: {{ status_filter|default:"current" }}', 'Excludes LivCor (equity_partner NOT ILIKE livcor)', 'Joined on community_name'];
+        if (m === 'avg_income') f.push('Income capped at $300K');
+        if (m === 'avg_age') f.push('Age filtered 18–99 (adults only)');
+        if (m === 'emp_rate') f.push('Excludes: unemployed, none, n/a');
+        if (m === 'avg_balance') f.push('Only positive balances (amounts owed)');
+        if (m === 'residents') f.push('Deduplicated by resident_member_id');
+        return f;
+      },
+      notes: 'Interactive choropleth map showing demographic metrics by state. Click a state to filter the entire page. Toggle between: Residents, Avg Income, Avg Age, Employment Rate, Avg Balance.'
+    },
+    age_distribution: {
+      title: 'Age Distribution',
+      formula: 'COUNT per age bucket: 18-25, 26-35, 36-45, 46-55, 56-65, 66+',
+      tables: ['web_ai.demographics'],
+      fields: ['age'],
+      filters: ['Age buckets start at 18 (adults only)', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Distribution of resident ages across 6 buckets. Switchable with Gender, Income, and Marital Status distributions.'
+    },
+    income_by_property: {
+      title: 'Avg Annual Income by Property',
+      formula: 'AVG(current_employment_estimated_annual_income) GROUP BY community_name, TOP 20',
+      tables: ['web_ai.demographics'],
+      fields: ['current_employment_estimated_annual_income', 'community_name'],
+      filters: ['Income: $0 < income ≤ $300,000', 'Top 20 properties by average income', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Horizontal bar chart showing the 20 properties with highest average resident income.'
+    },
+    top_employers: {
+      title: 'Top Employers',
+      formula: 'COUNT(DISTINCT resident_member_id) GROUP BY current_employment_name, TOP 15',
+      tables: ['web_ai.demographics'],
+      fields: ['current_employment_name', 'resident_member_id'],
+      filters: ['Excludes non-employers: Retired, Student, Unemployed, Self Employed, Self, N/A, None, Disabled, Homemaker, Stay at Home', 'Status: {{ status_filter|default:"current" }}', 'Excludes LivCor'],
+      notes: 'Top 15 actual employers by resident count. Non-employer entries are excluded for cleaner analysis.'
+    },
+    screening: {
+      title: 'Screening & History Flags',
+      formula: 'Criminal: COUNT WHERE criminal_history=Yes | Eviction/Sued/Broken: from vw_fact_lease move_out_reason patterns',
+      tables: ['web_ai.demographics', 'web_ai.vw_fact_lease'],
+      fields: ['criminal_history', 'move_out_reason'],
+      filters: ['Criminal history from demographics table', 'Eviction: move_out_reason ILIKE evict', 'Broken lease: move_out_reason ILIKE skip/abandon', 'Sued for rent: move_out_reason ILIKE sued/non-pay/nonpay'],
+      notes: 'Screening flags from two sources. Criminal history is from the demographics materialized view. Eviction, sued, and broken lease counts are from the vw_fact_lease view based on move-out reason text patterns.'
+    }
+  };
+
+  function _resolve(val) { return typeof val === 'function' ? val() : val; }
+
+  function openDemoServiceCard(key) {
+    var sc = serviceCards[key];
+    if (!sc) return;
+    var title = _resolve(sc.title);
+    var formula = _resolve(sc.formula);
+    var tables = _resolve(sc.tables);
+    var fields = _resolve(sc.fields);
+    var filters = _resolve(sc.filters);
+    var notes = _resolve(sc.notes);
+    document.getElementById('demoScTitle').textContent = title;
+    var html = '<table style="width:100%;border-collapse:collapse;">';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(' , ') + '</td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+    html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+    html += '</table>';
+    document.getElementById('demoScBody').innerHTML = html;
+    document.getElementById('demoServiceCardModal').style.display = 'flex';
+  }
+
+  // Inject gear buttons into KPI cards
+  var kpiMap = {
+    'Total Residents': 'total_residents',
+    'Average Age': 'avg_age',
+    'Avg Annual Income': 'avg_income',
+    'Employment Rate': 'employment_rate',
+    'Lease Signers': 'lease_signers',
+    'Avg Ledger Balance': 'avg_balance'
+  };
+  document.querySelectorAll('.kpi-card').forEach(function(card) {
+    var label = card.querySelector('.kpi-label');
+    if (!label) return;
+    var key = kpiMap[label.textContent.trim()];
+    if (!key) return;
+    var btn = document.createElement('button');
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card: ' + label.textContent.trim();
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openDemoServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    card.style.position = 'relative';
+    card.appendChild(btn);
+    card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+
+  // Inject gear into chart sections and data sections
+  var sectionMap = {
+    'Portfolio Heat Map': 'heat_map',
+    'Age Distribution': 'age_distribution',
+    'Avg Annual Income by Property': 'income_by_property',
+    'Top Employers': 'top_employers',
+    'Resident Types': 'screening',
+    'Screening & History Flags': 'screening'
+  };
+  document.querySelectorAll('.data-section, .chart-card, .section-hdr').forEach(function(section) {
+    var titleEl = section.querySelector('.section-title, .chart-title, h3');
+    if (!titleEl) return;
+    var key = sectionMap[titleEl.textContent.trim()];
+    if (!key) return;
+    var container = section.closest('.data-section') || section.closest('.chart-card') || section;
+    if (container._gearAdded) return;
+    container._gearAdded = true;
+    var btn = document.createElement('button');
+    btn.innerHTML = gearSvg;
+    btn.title = 'Service Card: ' + titleEl.textContent.trim();
+    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openDemoServiceCard(key); };
+    btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+    container.style.position = 'relative';
+    container.appendChild(btn);
+    container.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+    container.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+  });
+
+  // Close modal on backdrop click
+  document.getElementById('demoServiceCardModal').addEventListener('click', function(e) {
+    if (e.target === this) this.style.display = 'none';
+  });
+})();
 </script>
 {% endif %}
 {% endblock %}

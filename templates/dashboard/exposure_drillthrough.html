@@ -1,15 +1,23 @@
 {% extends "dashboard/drillthrough_base.html" %}
+{% load humanize %}
 
 {% block drillthrough_title %}Exposure{% endblock %}
-{% block drill_page_title %}Exposure | Olympus{% endblock %}
-{% block drill_subtitle %}As of {% if metrics.exposure_as_of %}{{ metrics.exposure_as_of }}{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ metrics.total_properties }} Propert{{ metrics.total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}{% if filters.community %}&nbsp;&nbsp;·&nbsp;&nbsp;<span class="subtitle-chip" data-names="{% for c in filters.community %}{{ c }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}">{{ filters.community|length }} Communit{{ filters.community|length|pluralize:"y,ies" }}</span>{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count }} Units{% else %}--{% endif %}{% endblock %}
+{% block drill_page_title %}Exposure Drill-Through{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
 <style>
-/* ── 4-column metric grid for Exposure page ── */
+/* ── 7-column metric grid for Exposure page ── */
 .metrics-grid {
-  grid-template-columns: repeat(4, 1fr) !important;
+  grid-template-columns: repeat(7, 1fr) !important;
+  display: grid !important;
 }
+section.metrics-grid {
+  grid-template-columns: repeat(7, 1fr) !important;
+}
+.metric-card { border-left: none !important; }
+.metric-card strong { font-size: 28px !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 4px; }
 
 /* ── Metric card icon chip — anchored to top-right of card ── */
 .metrics-grid .metric-card {
@@ -45,7 +53,7 @@
   right: 0;
   left: auto;
   transform: none;
-  background: #1E293B;
+  background: #1C2C4A;
   color: #FDFCFA;
   font-size: 12px;
   font-weight: 400;
@@ -65,7 +73,7 @@
   left: auto;
   transform: none;
   border: 6px solid transparent;
-  border-bottom-color: #1E293B;
+  border-bottom-color: #1C2C4A;
 }
 .mc-icon:hover::before,
 .mc-icon:hover::after {
@@ -129,7 +137,7 @@
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  background: #1E293B;
+  background: #1C2C4A;
   color: #FDFCFA;
   font-size: 11px;
   font-weight: 400;
@@ -214,177 +222,280 @@
 }
 
 /* ── Responsive grid breakpoints ── */
-@media (max-width: 1100px) {
+@media (max-width: 800px) {
   .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
 @media (max-width: 600px) {
   .metrics-grid { grid-template-columns: 1fr !important; }
 }
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.chart-card:hover .kpi-gear-btn,
+.table-card:hover .kpi-gear-btn,
+#expPropDetailCard:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 </style>
 {% endblock %}
 
 {% block extra_filters %}{% endblock %}
 
+{% block metrics_section %}
+<section class="metrics-grid" style="grid-template-columns:repeat(7,1fr) !important;">
 {% block metric_cards %}
 
-  {# ── 1. Current Occupancy — up is GOOD ── #}
-  <article class="metric-card a-green">
+  {# ── 1. Current Occupancy ── #}
+  <article class="metric-card" style="border-top:3px solid #22915A;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-green" data-tip="The percentage of total units currently occupied with an active lease. This reflects real-time physical occupancy across the selected portfolio.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
-          <polyline points="22 4 12 14.01 9 11.01"/>
-        </svg>
+      <div class="mc-icon mc-green" data-tip="The percentage of total units currently occupied with an active lease across the selected portfolio.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('current_occupancy')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('current_occupancy')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      
+      
     </div>
     <span>Current Occupancy</span>
-    <strong>{{ metrics.current_occupancy|default:'--' }}</strong>
+    <strong style="color:#22915A;">{{ metrics.current_occupancy|default:'--' }}</strong>
     {% if metrics.yoy.current_occupancy %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.current_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-          {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.current_occupancy.pct }}% YoY
+          {% if metrics.yoy.current_occupancy.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.current_occupancy.pct }}% YoY
         </div>
         {% if metrics.yoy.current_occupancy.curr and metrics.yoy.current_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.current_occupancy.curr }} · Prior: {{ metrics.yoy.current_occupancy.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">{{ metrics.unit_count|intcomma }} total units · {{ total_properties }} properties</div>
   </article>
 
-  {# ── 2. Units Not Leased — up is BAD (more units unleased) ── #}
-  <article class="metric-card a-amber">
+  {# ── 2. Units Not Leased ── #}
+  <article class="metric-card" style="border-top:3px solid #D47820;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-amber" data-tip="Total units that are currently vacant, on notice, or down and not yet secured with a signed lease. A lower number indicates stronger leasing performance.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-          <line x1="12" y1="9"  x2="12"   y2="13"/>
-          <line x1="12" y1="17" x2="12.01" y2="17"/>
-        </svg>
+      <div class="mc-icon mc-amber" data-tip="Total units currently vacant, on notice, or down and not yet secured with a signed lease. Lower is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('units_not_leased')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('units_not_leased')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
     <span>Units Not Leased</span>
-    <strong>{{ metrics.units_not_leased|default:'--' }}</strong>
+    <strong style="color:#D47820;">{{ metrics.units_not_leased|default:'--' }}</strong>
     {% if metrics.yoy.units_not_leased %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.units_not_leased.up %}yoy-down{% else %}yoy-up{% endif %}">
-          {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.units_not_leased.pct }}% YoY
+          {% if metrics.yoy.units_not_leased.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.units_not_leased.pct }}% YoY
         </div>
         {% if metrics.yoy.units_not_leased.curr and metrics.yoy.units_not_leased.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.units_not_leased.curr }} · Prior: {{ metrics.yoy.units_not_leased.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">Vacant + on notice + down · not yet leased</div>
   </article>
 
-  {# ── 3. Exposure 8 Weeks — up is BAD (higher exposure = worse) ── #}
-  <article class="metric-card a-amber">
+  {# ── 3. Exposure 8 Weeks ── #}
+  <article class="metric-card" style="border-top:3px solid #D44040;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-amber" data-tip="The number of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-        </svg>
+      <div class="mc-icon mc-amber" data-tip="Projected vacancy rate within the next 8 weeks, combining current vacancies with upcoming move-outs. Lower is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('exposure_8wk')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('exposure_8wk')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      
     </div>
     <span>Exposure 8 Weeks</span>
-    <strong>{{ metrics.exposure_8_weeks|default:'--' }}</strong>
+    <strong style="color:#D44040;">{{ metrics.exposure_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.exposure_8_weeks %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.exposure_8_weeks.up %}yoy-down{% else %}yoy-up{% endif %}">
-          {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
+          {% if metrics.yoy.exposure_8_weeks.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.exposure_8_weeks.pct }}% YoY
         </div>
         {% if metrics.yoy.exposure_8_weeks.curr and metrics.yoy.exposure_8_weeks.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.exposure_8_weeks.curr }} · Prior: {{ metrics.yoy.exposure_8_weeks.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">Vacant + upcoming move-outs · 8-week window</div>
   </article>
 
-  {# ── 4. Forecasted Occupancy — up is GOOD ── #}
-  <article class="metric-card a-green">
+  {# ── 4. Forecasted Occupancy ── #}
+  <article class="metric-card" style="border-top:3px solid #2E86C1;">
     <div class="exp-icon-col">
-      <div class="mc-icon mc-green" data-tip="Projected occupancy percentage 8 weeks from today, accounting for scheduled move-outs and anticipated lease-ups. A higher percentage indicates a stronger leasing outlook.">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="20" x2="18" y2="10"/>
-          <line x1="12" y1="20" x2="12" y2="4"/>
-          <line x1="6"  y1="20" x2="6"  y2="14"/>
-        </svg>
+      <div class="mc-icon mc-green" data-tip="Projected occupancy 8 weeks from today, accounting for move-outs and lease-ups. Higher is better.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
       </div>
       <button class="exp-prop-btn" onclick="openExpSnapshot('current_occupancy')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('forecasted_occ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+      
     </div>
     <span>Forecasted Occ. 8 Wks</span>
-    <strong>{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
+    <strong style="color:#2E86C1;">{{ metrics.forecasted_occupancy_8_weeks|default:'--' }}</strong>
     {% if metrics.yoy.forecasted_occupancy %}
       <div class="yoy-tip-wrap">
         <div class="yoy-badge {% if metrics.yoy.forecasted_occupancy.up %}yoy-up{% else %}yoy-down{% endif %}">
-          {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %}
-          {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
+          {% if metrics.yoy.forecasted_occupancy.up %}▲{% else %}▼{% endif %} {{ metrics.yoy.forecasted_occupancy.pct }}% YoY
         </div>
         {% if metrics.yoy.forecasted_occupancy.curr and metrics.yoy.forecasted_occupancy.prior %}<div class="yoy-tip">Current: {{ metrics.yoy.forecasted_occupancy.curr }} · Prior: {{ metrics.yoy.forecasted_occupancy.prior }}</div>{% endif %}
       </div>
-      <div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>
     {% endif %}
-
+    <div class="mc-sub">100% minus 8-week exposure rate</div>
   </article>
 
-{% endblock %}
+  {# ── 5. Avg Days on Market ── #}
+  <article class="metric-card" style="border-top:3px solid #7640BF;" id="expDomCard">
+    <div class="exp-icon-col">
+      <div class="mc-icon" style="background:#F3E8FF;color:#7640BF;" data-tip="Average number of days vacant units have been listed on the market without being leased. Lower is better — indicates faster leasing velocity.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+    
+      
+          
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('avg_dom')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+    </div>
+    <span>Avg Days on Market</span>
+    <strong style="color:#7640BF;" id="expDomVal">--</strong>
+    <div class="mc-sub" id="expDomSub">Vacant unleased units</div>
+  </article>
+
+  {# ── 6. Lost Revenue (Current Vacancy) ── #}
+  <article class="metric-card" style="border-top:3px solid #D44040;">
+    <div class="exp-icon-col">
+      <div class="mc-icon" style="background:#FEF2F2;color:#D44040;" data-tip="Estimated monthly rent lost from currently vacant units, based on market rent for each unit.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+      </div>
+          
+          {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('lost_revenue')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+    </div>
+    <span>Lost Revenue / Mo</span>
+    <strong style="color:#D44040;">${{ metrics.lost_revenue_monthly|floatformat:0|intcomma }}</strong>
+    <div class="mc-sub">{{ metrics.vacant_units_with_rent|default:0|intcomma }} vacant units · ${{ metrics.lost_revenue_annual|floatformat:0|intcomma }}/yr</div>
+  </article>
+
+  {# ── 7. Revenue at Risk (8-Week Exposure) ── #}
+  <article class="metric-card" style="border-top:3px solid #D47820;">
+    <div class="exp-icon-col">
+      <div class="mc-icon mc-amber" data-tip="Monthly rent at risk from occupied units with leases expiring in the next 8 weeks that have not yet renewed.">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('revenue_at_risk')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
+    </div>
+    <span>Revenue at Risk / Mo</span>
+    <strong style="color:#D47820;">${{ metrics.revenue_at_risk_monthly|floatformat:0|intcomma }}</strong>
+    <div class="mc-sub">{{ metrics.expiring_units_8wk|default:0|intcomma }} units expiring in 8 weeks</div>
+  </article>
+
+{% endblock metric_cards %}
+</section>
+{% endblock metrics_section %}
 
 {% block charts_section %}
 {% if chart_data and not no_property_access %}
-<section class="charts-grid">
+<section class="charts-grid" style="grid-template-columns:1fr 1fr 1fr;">
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Availability by Unit Status</h3>
+      <div><div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Availability by Status</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('avail_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div><div style="font-size:11px;color:#6D6A63;">Unit condition breakdown</div></div>
       <select class="chart-select" id="availChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
         <option value="horizontalBar">Horizontal Bar</option>
-        <option value="line">Line</option>
-        <option value="polarArea">Polar Area</option>
       </select>
     </div>
-    <div class="chart-container" style="height:320px;">
+    <div class="chart-container" style="height:280px;">
       <canvas id="availabilityChart"></canvas>
     </div>
   </article>
   <article class="chart-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <h3 style="margin:0;">Vacant Unit Make-Ready Status</h3>
+      <div><div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Make-Ready Status</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('make_ready_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div><div style="font-size:11px;color:#6D6A63;">Vacant unit readiness</div></div>
       <select class="chart-select" id="vacantChartType">
         <option value="doughnut">Donut</option>
         <option value="bar">Bar</option>
         <option value="horizontalBar">Horizontal Bar</option>
-        <option value="line">Line</option>
-        <option value="polarArea">Polar Area</option>
       </select>
     </div>
-    <div class="chart-container" style="height:320px;">
+    <div class="chart-container" style="height:280px;">
       <canvas id="vacantStatusChart"></canvas>
     </div>
     <div id="vacantStatusEmpty" style="display:flex;align-items:center;justify-content:center;height:180px;color:#94a3b8;font-size:13px;">No vacant unit data for the selected filters.</div>
   </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Highest Exposure</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('top5_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
+      <div style="font-size:11px;color:#6D6A63;">Top 5 properties by units not leased</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="expTop5Chart"></canvas>
+    </div>
+  </article>
 </section>
+{% endif %}
+
+<!-- ── Row 2: Exposure Trend · NTV Pipeline · Concession Impact ── -->
+<section class="charts-grid" style="margin-top:20px;">
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Exposure Trend</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('trend_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
+      <div style="font-size:11px;color:#6D6A63;">12-month weekly vacancy rate (%)</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="exposureTrendChart"></canvas>
+    </div>
+  </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Move-Out Pipeline</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('ntv_pipeline_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
+      <div style="font-size:11px;color:#6D6A63;">Upcoming lease expirations by 2-week window</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="ntvPipelineChart"></canvas>
+    </div>
+  </article>
+  <article class="chart-card">
+    <div style="margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:15px;font-weight:600;color:#1D1B18;">Concession Impact</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('concession_chart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
+      <div style="font-size:11px;color:#6D6A63;">Top 10 properties — actual vs budget</div>
+    </div>
+    <div class="chart-container" style="height:280px;">
+      <canvas id="concessionChart"></canvas>
+    </div>
+  </article>
+</section>
+
+<!-- ── Property Detail Table ── -->
+{% if property_snapshot_json and not no_property_access %}
+<div id="expPropDetailCard" style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+    <div>
+      <div style="font-size:16px;font-weight:700;color:#1D1B18;display:flex;align-items:center;gap:4px;">Property Detail{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
+      <div style="font-size:12px;color:#94a3b8;">Exposure metrics by property</div>
+    </div>
+    <div id="expPropRiskPills" style="display:flex;gap:8px;"></div>
+  </div>
+  <table id="expPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead>
+      <tr style="border-bottom:2px solid #ECEAE5;">
+        <th style="text-align:left;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('name')">Property ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('occupancy')">Occupancy ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('not_leased')">Not Leased ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('exposure')">Exposure % ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;" onclick="sortExpPropTable('avg_dom')">Avg DOM ▼</th>
+        <th style="text-align:center;padding:8px 12px;font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Risk</th>
+      </tr>
+    </thead>
+    <tbody id="expPropTableBody"></tbody>
+  </table>
+  <div id="expPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
+    <button onclick="toggleExpPropExpand()" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;" id="expPropExpandBtn">See all</button>
+  </div>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -499,6 +610,134 @@ document.addEventListener('DOMContentLoaded', function(){
     document.getElementById('vacantChartType').addEventListener('change', function(){
       vacantStatusChartInstance = buildChart('vacantStatusChart', this.value, vacLabels, vacValues, vacColors);
     });
+  }
+
+  /* ── Exposure Trend (line chart) ── */
+  var expTrendEl = document.getElementById('exposureTrendChart');
+  if(expTrendEl){
+    try {
+      var trendData = {{ exposure_trend_json|safe }};
+      if(trendData.labels && trendData.labels.length > 0){
+        new Chart(expTrendEl, {
+          type: 'line',
+          data: {
+            labels: trendData.labels,
+            datasets: [{
+              label: 'Vacancy %',
+              data: trendData.values,
+              borderColor: '#D47820',
+              backgroundColor: 'rgba(212,120,32,0.08)',
+              fill: true, tension: 0.3, pointRadius: 0, pointHoverRadius: 5,
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: {display:false}, tooltip: { callbacks: { label: function(c){ return c.parsed.y.toFixed(1)+'%'; } } } },
+            scales: {
+              x: { grid:{display:false}, ticks:{font:{size:10}, maxTicksLimit:12, maxRotation:0} },
+              y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}, callback:function(v){ return v+'%'; }}, beginAtZero:true }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('Exposure trend chart error:', e); }
+  }
+
+  /* ── NTV / Move-Out Pipeline (bar chart) ── */
+  var ntvEl = document.getElementById('ntvPipelineChart');
+  if(ntvEl){
+    try {
+      var ntvData = {{ ntv_pipeline_json|safe }};
+      if(ntvData.labels && ntvData.labels.length > 0){
+        var ntvTotal = ntvData.values.reduce(function(a,b){ return a+b; }, 0);
+        new Chart(ntvEl, {
+          type: 'bar',
+          data: {
+            labels: ntvData.labels,
+            datasets: [{
+              label: 'Lease Expirations',
+              data: ntvData.values,
+              backgroundColor: ['#F59E0B', '#F97316', '#EF4444', '#B91C1C'],
+              borderRadius: 6, barPercentage: 0.6
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: {display:false},
+              tooltip: { callbacks: { label: function(c){ return c.parsed.y + ' units (' + (ntvTotal > 0 ? (c.parsed.y/ntvTotal*100).toFixed(0) : 0) + '%)'; } } },
+              title: { display:true, text: ntvTotal + ' total in next 8 weeks', font:{size:12,weight:'normal'}, color:'#6D6A63', padding:{bottom:8} }
+            },
+            scales: {
+              x: { grid:{display:false}, ticks:{font:{size:12}} },
+              y: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}}, beginAtZero:true }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('NTV pipeline chart error:', e); }
+  }
+
+  /* ── Concession Impact (grouped bar chart) ── */
+  var concEl = document.getElementById('concessionChart');
+  if(concEl){
+    try {
+      var concData = {{ concession_json|safe }};
+      if(concData.length > 0){
+        var concLabels = concData.map(function(d){ return d.property.length > 18 ? d.property.substring(0,16)+'...' : d.property; });
+        new Chart(concEl, {
+          type: 'bar',
+          data: {
+            labels: concLabels,
+            datasets: [
+              { label: 'Actual', data: concData.map(function(d){ return Math.abs(d.actual); }), backgroundColor: '#D44040', borderRadius: 4, barPercentage: 0.7 },
+              { label: 'Budget', data: concData.map(function(d){ return Math.abs(d.budget); }), backgroundColor: '#94a3b8', borderRadius: 4, barPercentage: 0.7 }
+            ]
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { position:'bottom', labels:{usePointStyle:true, padding:12, font:{size:11}} },
+              tooltip: { callbacks: { label: function(c){ return c.dataset.label + ': $' + c.parsed.x.toLocaleString(); } } }
+            },
+            scales: {
+              x: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:10}, callback:function(v){ return '$'+v.toLocaleString(); }} },
+              y: { grid:{display:false}, ticks:{font:{size:10}} }
+            }
+          }
+        });
+      }
+    } catch(e){ console.warn('Concession chart error:', e); }
+  }
+
+  /* ── Top 5 Highest Exposure chart ── */
+  var top5El = document.getElementById('expTop5Chart');
+  if(top5El){
+    var snapForChart = [];
+    try { snapForChart = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+    if(snapForChart.length){
+      var riskClrs = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+      snapForChart.forEach(function(p){
+        p._nl = p.units_not_leased || 0;
+        p._occ = p.current_occupancy || 0;
+        p._exp = p.exposure_8wk || 0;
+        p.risk = (p._occ < 90 || p._exp > 10) ? 'high' : (p._occ < 94 || p._exp > 7) ? 'watch' : 'ok';
+      });
+      var top5 = snapForChart.slice().sort(function(a,b){ return b._nl - a._nl; }).slice(0,5);
+      new Chart(top5El, {
+        type: 'bar',
+        data: {
+          labels: top5.map(function(p){ return p.property_name.length > 20 ? p.property_name.substring(0,18)+'...' : p.property_name; }),
+          datasets: [{ data: top5.map(function(p){ return p._nl; }), backgroundColor: top5.map(function(p){ return riskClrs[p.risk]; }), borderRadius: 4, barPercentage: 0.6 }]
+        },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+          plugins: { legend: {display:false}, tooltip: { callbacks: { label: function(c){ return c.parsed.x + ' units not leased'; } } } },
+          scales: { x: { grid:{color:'rgba(0,0,0,.06)'}, ticks:{font:{size:11}} }, y: { grid:{display:false}, ticks:{font:{size:11}} } }
+        }
+      });
+    }
   }
 });
 </script>
@@ -696,4 +935,182 @@ document.addEventListener('DOMContentLoaded', function(){
 </script>
 
 {% include "dashboard/partials/_property_list_modal.html" %}
+
+<!-- ── Property Detail + Top 5 Chart + Avg DOM ── -->
+<script>
+(function(){
+  var snapData = [];
+  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
+  if (!snapData || !snapData.length) return;
+
+  // Compute avg days on market from table rows
+  // Property snapshot has: name, occupancy/exposure/units data
+  // We'll compute DOM from the snapshot data structure
+
+  // Avg DOM card — compute from property snapshot if available
+  var totalDom = 0, domCount = 0;
+  snapData.forEach(function(p){
+    if (p.avg_dom !== undefined && p.avg_dom !== null) { totalDom += p.avg_dom; domCount++; }
+  });
+  var avgDom = domCount > 0 ? Math.round(totalDom / domCount) : null;
+  var domEl = document.getElementById('expDomVal');
+  if (domEl && avgDom !== null) {
+    domEl.textContent = avgDom + 'd';
+    domEl.style.color = avgDom <= 14 ? '#22915A' : avgDom <= 30 ? '#D47820' : '#D44040';
+    var domCard = document.getElementById('expDomCard');
+    if (domCard) domCard.style.borderTopColor = avgDom <= 14 ? '#22915A' : avgDom <= 30 ? '#D47820' : '#D44040';
+  }
+  var domSub = document.getElementById('expDomSub');
+  if (domSub && domCount > 0) domSub.textContent = domCount + ' properties with vacant units';
+
+  // Risk classification
+  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+  snapData.forEach(function(p){
+    p.name = p.property_name || p.name || '--';
+    p._occ = p.current_occupancy || 0;
+    p._exp = p.exposure_8wk || 0;
+    p._not_leased = p.units_not_leased || 0;
+    p._avg_dom = p.avg_dom || 0;
+    p.risk = (p._occ < 90 || p._exp > 10) ? 'high' : (p._occ < 94 || p._exp > 7) ? 'watch' : 'ok';
+  });
+
+  var riskCounts = {high:0, watch:0, ok:0};
+  snapData.forEach(function(p){ riskCounts[p.risk]++; });
+
+  // Risk pills
+  var pillsEl = document.getElementById('expPropRiskPills');
+  if (pillsEl) {
+    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterExpPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+    }).join('');
+  }
+
+  var sortCol = 'not_leased', sortAsc = false, expanded = false, riskFilter = null;
+  var LIMIT = 10;
+
+  function render(){
+    var data = snapData.slice();
+    if (riskFilter) data = data.filter(function(p){ return p.risk === riskFilter; });
+    data.sort(function(a,b){
+      var va, vb;
+      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+      if (sortCol === 'occupancy') { va = a._occ; vb = b._occ; }
+      else if (sortCol === 'not_leased') { va = a._not_leased; vb = b._not_leased; }
+      else if (sortCol === 'exposure') { va = a._exp; vb = b._exp; }
+      else if (sortCol === 'avg_dom') { va = a._avg_dom; vb = b._avg_dom; }
+      else { va = a[sortCol]||0; vb = b[sortCol]||0; }
+      return sortAsc ? (va||0) - (vb||0) : (vb||0) - (va||0);
+    });
+    var show = expanded ? data : data.slice(0, LIMIT);
+    var html = '';
+    show.forEach(function(p){
+      var dot = riskColors[p.risk];
+      var occClr = p._occ >= 95 ? '#22915A' : p._occ >= 93 ? '#D47820' : '#D44040';
+      var expClr = p._exp <= 5 ? '#22915A' : p._exp <= 8 ? '#D47820' : '#D44040';
+      var domClr = p._avg_dom <= 14 ? '#22915A' : p._avg_dom <= 30 ? '#D47820' : '#D44040';
+      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+occClr+';">'+(typeof p._occ==='number'?p._occ.toFixed(1)+'%':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p._not_leased+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+expClr+';">'+(typeof p._exp==='number'?p._exp.toFixed(1)+'%':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+domClr+';">'+(p._avg_dom?p._avg_dom.toFixed(0)+'d':'--')+'</td>'
+        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[p.risk]+'</span></td>'
+        + '</tr>';
+    });
+    var tbody = document.getElementById('expPropTableBody');
+    if (tbody) tbody.innerHTML = html;
+    var seeAll = document.getElementById('expPropSeeAll');
+    if (seeAll) seeAll.style.display = data.length > LIMIT ? '' : 'none';
+    var btn = document.getElementById('expPropExpandBtn');
+    if (btn) btn.textContent = expanded ? 'Show less' : 'See all ' + data.length + ' properties';
+  }
+
+  window.sortExpPropTable = function(col){
+    if (sortCol === col) sortAsc = !sortAsc;
+    else { sortCol = col; sortAsc = false; }
+    render();
+  };
+  window.toggleExpPropExpand = function(){ expanded = !expanded; render(); };
+  window.filterExpPropRisk = function(r){
+    riskFilter = riskFilter === r ? null : r;
+    document.querySelectorAll('#expPropRiskPills span').forEach(function(s){
+      var isActive = s.getAttribute('data-risk') === riskFilter;
+      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
+      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
+    });
+    render();
+  };
+  render();
+
+})();
+</script>
+
+{% if is_developer %}
+{% include "dashboard/partials/_property_list_modal.html" %}
+<div id="drillServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Exposure Drill-Through</div>
+        <h3 id="drillScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('drillServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="drillScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var DRILL_SC = JSON.parse('{{ service_card_json|escapejs }}');
+var DRILL_SC_PAGE_META = {
+  current_occupancy:{title:'Current Occupancy',formula:'COUNT(occupied units) / COUNT(total units) * 100',notes:'Percentage of units with active lease. Leased/Not Leased = Leased from MV.'},
+  units_not_leased:{title:'Units Not Leased',formula:'COUNT(unit) WHERE Leased/Not Leased IN (Vacant, On Notice, Down)',notes:'Units currently vacant, on notice, or down without a signed lease.'},
+  exposure_8wk:{title:'Exposure 8 Weeks',formula:'(Vacant + expiring leases in 8wk) / Total Units * 100',notes:'Projected vacancy rate within next 8 weeks combining current vacancies with upcoming move-outs.'},
+  forecasted_occ:{title:'Forecasted Occupancy 8 Wks',formula:'100% - Exposure 8 Weeks',notes:'Projected occupancy 8 weeks from today accounting for move-outs and lease-ups.'},
+  avg_dom:{title:'Avg Days on Market',formula:'AVG(days_on_market) WHERE vacant and unleased',notes:'Average days vacant units listed without being leased. Lower = faster leasing velocity.'},
+  lost_revenue:{title:'Lost Revenue / Month',formula:'SUM(Market Rent) WHERE vacant',notes:'Estimated monthly rent lost from currently vacant units based on market rent.'},
+  revenue_at_risk:{title:'Revenue at Risk / Month',formula:'SUM(Market Rent) WHERE lease expires within 8wk AND not renewed',notes:'Monthly rent at risk from occupied units with leases expiring in 8 weeks not yet renewed.'},
+  avail_chart:{title:'Availability by Status',formula:'COUNT(unit) GROUP BY Unit Condition / Leased status',notes:'Distribution of units across statuses. Same MV with active sidebar filters.'},
+  make_ready_chart:{title:'Make-Ready Status',formula:'COUNT(vacant units) GROUP BY make-ready state',notes:'Vacant unit readiness breakdown. Helps prioritize make-ready pipeline.'},
+  top5_chart:{title:'Highest Exposure (Top 5)',formula:'SUM(units not leased) GROUP BY community_name ORDER BY DESC LIMIT 5',notes:'Top 5 properties by units not leased — shows where portfolio exposure is concentrated.'},
+  trend_chart:{title:'Exposure Trend (12 Months)',formula:'Weekly exposure rate (%) over trailing 12 months',notes:'Shows how portfolio exposure has moved over time from historical snapshots.'},
+  ntv_pipeline_chart:{title:'Move-Out Pipeline',formula:'COUNT(units) WHERE lease end date falls in each 2-week window',notes:'Upcoming lease expirations by 2-week window — signals future vacancy risk.'},
+  concession_chart:{title:'Concession Impact',formula:'AVG(concession) vs budget per property (top 10)',notes:'Actual vs budgeted concessions. High concessions may signal leasing difficulty.'},
+  data_table:{title:'Unit Exposure Details Table',formula:'SELECT mapped columns FROM MV with sidebar filters applied',notes:'Paginated unit-level data. Column mapping is dynamic. Export bypasses pagination.'},
+  property_detail:{title:'Property Detail',formula:'Per-property: occupancy %, not leased count, exposure %, avg DOM, risk tier',notes:'Risk: High = exposure >10% OR avg DOM >45d. Watch = exposure >7% OR avg DOM >30d. On Track otherwise.'}
+};
+function _code(t,bg){return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">'+t+'</code>';}
+function _grey(t){return '<span style="color:#9CA3AF;">'+t+'</span>';}
+function _row(l,v,last,blue){var b=blue?'#F0F9FF':'transparent';var bd=last?'':(blue?'1px solid #DBEAFE':'1px solid #F1F5F9');return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+l+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+v+'</td></tr>';}
+function openDrillServiceCard(key){
+  var meta=DRILL_SC_PAGE_META[key];if(!meta)return;
+  document.getElementById('drillScTitle').textContent=meta.title;
+  var sc=DRILL_SC;
+  var period=sc.period?'<strong>'+sc.period+'</strong>':_grey('All periods');
+  var filterRows=sc.active_filters||[];
+  var filterHtml=filterRows.length?filterRows.map(function(f){return '<strong>'+f.key+'</strong>: '+f.values.join(', ');}).join(' &nbsp;&middot;&nbsp; '):_grey('None (showing all)');
+  var rlsCount=(sc.rls_allowed_numbers||[]).length||(sc.rls_allowed_names||[]).length;
+  var rlsHtml=sc.rls_active?'<strong style="color:#D97706;">Active</strong> &mdash; '+rlsCount+' propert'+(rlsCount===1?'y':'ies'):_grey('Full portfolio access');
+  var colHtml=(sc.all_columns||[]).length?'<div style="max-height:80px;overflow-y:auto;line-height:2.2;">'+(sc.all_columns.map(function(c){return _code(c);}).join(' '))+'</div>':_grey('Not available');
+  var tableColHtml=(sc.table_columns||[]).length?sc.table_columns.map(function(c){return _code(c,'#F3F4F6');}).join(' '):_grey('Not available');
+  var coverage='<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var html='<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html+=_row('Period',period,false,true);
+  html+=_row('Active Filters',filterHtml,false,true);
+  html+=_row('Datasource',_code(sc.datasource||'web_ai.total_unit_occupancy_drill_through'));
+  html+=_row('All MV Columns',colHtml);
+  html+=_row('Table Columns',tableColHtml);
+  html+=_row('Formula','<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html+=_row('SQL Clauses',(sc.filter_clauses_count||0)+' active WHERE clause'+(sc.filter_clauses_count!==1?'s':''));
+  html+=_row('Coverage',coverage);
+  html+=_row('Exclusions','<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html+=_row('RLS',rlsHtml);
+  html+=_row('Notes',meta.notes,true);
+  html+='</table>';
+  document.getElementById('drillScBody').innerHTML=html;
+  document.getElementById('drillServiceCardModal').style.display='flex';
+}
+document.getElementById('drillServiceCardModal').addEventListener('click',function(e){if(e.target===this)this.style.display='none';});
+</script>
+{% endif %}
 {% endblock %}

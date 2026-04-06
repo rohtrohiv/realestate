@@ -37,7 +37,11 @@
 .policy-table th,.policy-table td{padding:.55rem .85rem;border:1px solid var(--bdr);text-align:center}
 .policy-table th:first-child,.policy-table td:first-child{text-align:left;min-width:210px}
 .policy-table thead th{background:#334155;color:#fff;font-weight:700;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+.policy-table thead th.sortable{cursor:pointer;user-select:none}
+.policy-table thead th.sortable:hover{background:#3e5068}
+.sort-icon{margin-left:5px;opacity:.6;font-style:normal;font-size:.8em}
 .policy-table td.page-name{font-weight:600;color:var(--t1);background:#fafaf9}
+.policy-table tr.group-hdr td{background:#EEF2F7;color:#273B56;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;padding:.4rem .85rem;border-top:2px solid #C8D5E8;text-align:left}
 .policy-table tbody tr:hover td{background:#f4f3ef}
 .policy-table tbody tr:hover td.page-name{background:#eeede8}
 
@@ -109,6 +113,7 @@ input:checked+.slider:before{transform:translateX(18px)}
   <div class="am-tabs" role="tablist">
     <button class="am-tab active" data-tab="policies" role="tab">Group Policies</button>
     <button class="am-tab" data-tab="overrides" role="tab">User Overrides</button>
+    <button class="am-tab" data-tab="olly" role="tab">Olly AI Access</button>
     <button class="am-tab" data-tab="audit" role="tab">Audit Log</button>
   </div>
 
@@ -179,6 +184,46 @@ input:checked+.slider:before{transform:translateX(18px)}
     </div>
   </div>
 
+  <!-- ══ TAB: OLLY AI ACCESS ══ -->
+  <div id="tab-olly" class="am-tab-panel" style="display:none">
+    <div class="am-card">
+      <div class="am-card-header"><h2>Assign Olly AI Tier</h2></div>
+      <div class="add-form-body">
+        <h3>Set voice or panel access for a user</h3>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;min-width:220px">
+            <label>Email Address</label>
+            <input type="email" id="olly-email" placeholder="user@olympusproperty.com">
+          </div>
+          <div class="form-group">
+            <label>Tier</label>
+            <select id="olly-tier">
+              <option value="voice">Voice (Olly full experience)</option>
+              <option value="panel">Panel (text chat only)</option>
+              <option value="none">None (no AI access)</option>
+            </select>
+          </div>
+          <div class="form-group" style="min-width:auto;flex:none">
+            <label>&nbsp;</label>
+            <button class="btn-primary" onclick="saveOllyTier()">Save</button>
+          </div>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="overrides-table" id="ollyTable">
+          <thead>
+            <tr><th>Email</th><th>Name</th><th>Tier</th><th style="width:80px"></th></tr>
+          </thead>
+          <tbody id="ollyTbody"></tbody>
+        </table>
+        <div id="noOlly" class="am-empty" style="display:none">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+          No Olly AI assignments yet.
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ TAB: AUDIT LOG ══ -->
   <div id="tab-audit" class="am-tab-panel" style="display:none">
     <div class="am-card">
@@ -203,12 +248,13 @@ input:checked+.slider:before{transform:translateX(18px)}
 <div class="am-toast" id="amToast"></div>
 
 <script>
-var POLICY_MATRIX = {{ policy_matrix_json|safe }};
-var OVERRIDES     = {{ overrides_json|safe }};
-var AUDIT_LOG     = {{ audit_log_json|safe }};
-var ALL_PAGES     = {{ all_pages_json|safe }};
+var POLICY_MATRIX    = {{ policy_matrix_json|safe }};
+var OVERRIDES        = {{ overrides_json|safe }};
+var AUDIT_LOG        = {{ audit_log_json|safe }};
+var ALL_PAGES        = {{ all_pages_json|safe }};
+var OLLY_ASSIGNMENTS = {{ olly_assignments_json|safe }};
 // spdeveloper always has full access and is not shown in the matrix.
-var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanager'];
+var ALL_GROUPS    = ['spcorporate','spregionalmanager','spbusinessmanagers'];
 var LOCKED_GROUPS = new Set([]);  // all groups are editable
 var CSRF = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
 
@@ -233,51 +279,92 @@ document.querySelectorAll('.am-tab').forEach(function(btn){
   });
 });
 
+// ── Nav category groups (mirrors top-bar order) ────────────────────────────
+var PAGE_GROUPS = [
+  { label: 'Dashboard',            slugs: ['overview','dashboard','drillthrough'] },
+  { label: 'Operations',           slugs: ['critical_incidents','monday_reports','processes','site_visit'] },
+  { label: 'Financials',           slugs: ['financial','financial_reporting','card_transactions','expenses'] },
+  { label: 'Acquisitions',         slugs: ['acquisitions','market_research'] },
+  { label: 'Insights & Analytics', slugs: ['demographics','market_rent','moveout_analysis','reputation_analytics','revenue_optimization','market_benchmarking','renewal_pipeline','capex_tracker','property_tax','payroll_staffing','investor_asset_summary','lease_audit','insurance_tax','renewal_conversion','analytics'] },
+  { label: 'AI',                   slugs: ['ai_chat','ai_agent'] },
+  { label: 'Admin',                slugs: ['access_management','verification','overview_verification'] },
+];
+
 // ── Policy matrix ──────────────────────────────────────────────────────────
-(function buildPolicyTable(){
+function buildPolicyTable(){
   var thead = document.querySelector('#policyTable thead tr');
+  // Remove existing group headers (keep the Page th)
+  while (thead.children.length > 1) thead.removeChild(thead.lastChild);
   ALL_GROUPS.forEach(function(g){
     var th = document.createElement('th');
     th.textContent = g; th.style.minWidth = '120px';
     thead.appendChild(th);
   });
 
+  // Build slug→page lookup
+  var pageMap = {};
+  ALL_PAGES.forEach(function(p){ pageMap[p.slug] = p; });
+
+  // Collect all slugs that appear in a group
+  var groupedSlugs = new Set();
+  PAGE_GROUPS.forEach(function(g){ g.slugs.forEach(function(s){ groupedSlugs.add(s); }); });
+
+  // Any pages not in a defined group go to "Other"
+  var otherSlugs = ALL_PAGES.filter(function(p){ return !groupedSlugs.has(p.slug); }).map(function(p){ return p.slug; });
+
+  var groups = PAGE_GROUPS.slice();
+  if (otherSlugs.length) groups.push({ label: 'Other', slugs: otherSlugs });
+
   var tbody = document.querySelector('#policyTable tbody');
-  ALL_PAGES.forEach(function(page){
-    var tr = document.createElement('tr');
+  tbody.innerHTML = '';
+  var colSpan = ALL_GROUPS.length + 1;
 
-    var tdName = document.createElement('td');
-    tdName.className = 'page-name';
-    tdName.innerHTML = esc(page.label) +
-      '<div style="font-size:.72rem;color:var(--t3,#A8A49D);font-weight:400;margin-top:.1rem">' + esc(page.slug) + '</div>';
-    tr.appendChild(tdName);
+  groups.forEach(function(group){
+    // Filter to only slugs that exist in ALL_PAGES
+    var pagesInGroup = group.slugs.map(function(s){ return pageMap[s]; }).filter(Boolean);
+    if (!pagesInGroup.length) return;
 
-    ALL_GROUPS.forEach(function(group){
-      var td = document.createElement('td');
-      var isAllowed = !!(POLICY_MATRIX[group] && POLICY_MATRIX[group][page.slug]);
-      var locked = LOCKED_GROUPS.has(group);
+    // Group header row
+    var hdrTr = document.createElement('tr');
+    hdrTr.className = 'group-hdr';
+    var hdrTd = document.createElement('td');
+    hdrTd.colSpan = colSpan;
+    hdrTd.textContent = group.label;
+    hdrTr.appendChild(hdrTd);
+    tbody.appendChild(hdrTr);
 
-      var label = document.createElement('label');
-      label.className = 'toggle' + (locked ? ' locked' : '');
-      label.title = locked ? group + ' always has full access' : '';
+    pagesInGroup.forEach(function(page){
+      var tr = document.createElement('tr');
+      var tdName = document.createElement('td');
+      tdName.className = 'page-name';
+      tdName.innerHTML = esc(page.label) +
+        '<div style="font-size:.72rem;color:var(--t3,#A8A49D);font-weight:400;margin-top:.1rem">' + esc(page.slug) + '</div>';
+      tr.appendChild(tdName);
 
-      var input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = locked ? true : isAllowed;
-      input.disabled = locked;
-      input.addEventListener('change', function(){
-        togglePolicy(group, page.slug, page.label, input.checked, input);
+      ALL_GROUPS.forEach(function(grp){
+        var td = document.createElement('td');
+        var isAllowed = !!(POLICY_MATRIX[grp] && POLICY_MATRIX[grp][page.slug]);
+        var locked = LOCKED_GROUPS.has(grp);
+        var lbl = document.createElement('label');
+        lbl.className = 'toggle' + (locked ? ' locked' : '');
+        lbl.title = locked ? grp + ' always has full access' : '';
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = locked ? true : isAllowed;
+        input.disabled = locked;
+        input.addEventListener('change', function(){
+          togglePolicy(grp, page.slug, page.label, input.checked, input);
+        });
+        var span = document.createElement('span'); span.className = 'slider';
+        lbl.appendChild(input); lbl.appendChild(span);
+        var wrap = document.createElement('div'); wrap.className = 'toggle-wrap'; wrap.appendChild(lbl);
+        td.appendChild(wrap); tr.appendChild(td);
       });
-
-      var span = document.createElement('span'); span.className = 'slider';
-      label.appendChild(input); label.appendChild(span);
-
-      var wrap = document.createElement('div'); wrap.className = 'toggle-wrap'; wrap.appendChild(label);
-      td.appendChild(wrap); tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
-})();
+      tbody.appendChild(tr);
+    });   // end pagesInGroup.forEach
+  });     // end groups.forEach
+}
+buildPolicyTable();
 
 function togglePolicy(group, pageSlug, pageLabel, newVal, inputEl){
   fetch('/access-management/', {
@@ -378,6 +465,63 @@ function removeOverride(id, btn){
       '<td style="font-size:.75rem;color:var(--t2)">' + esc(details) + '</td>';
   });
 })();
+
+// ── Olly AI ─────────────────────────────────────────────────────────────────
+var TIER_LABELS = {voice:'Voice',panel:'Panel',none:'None'};
+var TIER_COLORS = {voice:'#d4f4e4;color:#0d5c33',panel:'#dbeafe;color:#1e3a5f',none:'#f1f5f9;color:#475569'};
+
+function renderOlly(){
+  var tbody = document.getElementById('ollyTbody');
+  tbody.innerHTML = '';
+  if(!OLLY_ASSIGNMENTS.length){ document.getElementById('noOlly').style.display=''; return; }
+  document.getElementById('noOlly').style.display='none';
+  OLLY_ASSIGNMENTS.forEach(function(a){
+    var name = ((a.user__first_name||'')+' '+(a.user__last_name||'')).trim() || '—';
+    var colors = TIER_COLORS[a.tier] || TIER_COLORS.none;
+    var tr = tbody.insertRow();
+    tr.innerHTML =
+      '<td>'+esc(a.user__email)+'</td>'+
+      '<td>'+esc(name)+'</td>'+
+      '<td><span style="background:'+colors.split(';')[0].split(':')[1]+';'+colors.split(';')[1]+';padding:.2rem .6rem;border-radius:20px;font-size:.72rem;font-weight:700;">'+esc(TIER_LABELS[a.tier]||a.tier)+'</span></td>'+
+      '<td><button class="btn-del" onclick="removeOllyTier('+esc(a.id)+',\''+esc(a.user__email)+'\',this)">Remove</button></td>';
+  });
+}
+renderOlly();
+
+function saveOllyTier(){
+  var email = document.getElementById('olly-email').value.trim().toLowerCase();
+  var tier  = document.getElementById('olly-tier').value;
+  if(!email){ showToast('Email is required', true); return; }
+  fetch('/access-management/', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':CSRF},
+    body: new URLSearchParams({action:'set_olly_tier', email:email, tier:tier})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){ showToast('Olly tier saved for '+email); location.reload(); }
+    else { showToast(d.error||'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
+
+function removeOllyTier(id, email, btn){
+  if(!confirm('Remove Olly AI access for '+email+'?')) return;
+  fetch('/access-management/', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRFToken':CSRF},
+    body: new URLSearchParams({action:'set_olly_tier', email:email, tier:'none'})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(d){
+    if(d.ok){
+      OLLY_ASSIGNMENTS = OLLY_ASSIGNMENTS.filter(function(a){ return a.id !== id; });
+      renderOlly();
+      showToast('Olly access removed for '+email);
+    } else { showToast(d.error||'Error', true); }
+  })
+  .catch(function(){ showToast('Network error', true); });
+}
 
 function esc(s){
   if(s == null) return '';

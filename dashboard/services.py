@@ -98,7 +98,7 @@ def _compute_live_occupancy(selected_community=None, selected_investor=None,
 
     # Investor filter
     if selected_investor:
-        inv_col = next((c for c in columns if c and c.lower() == 'investor'), None)
+        inv_col = next((c for c in columns if c and c.lower() in ('equity_partner', 'investor')), None)
         if inv_col:
             phs = ','.join(['%s'] * len(selected_investor))
             clauses.append(f'TRIM("{inv_col}"::text) IN ({phs})')
@@ -468,6 +468,10 @@ class DashboardService:
         # Build base queryset and apply simple filters from params
         qs = OlympusLeaseTrendAnalysis.objects.all()
         qs = self._filter_queryset(qs)
+        # No sold-property exclusion for the Property Overview page.
+        # The snapshot data IS the source of truth for what was active in a given month.
+        # If a property has data in the selected period, it was active and should show.
+        # LivCor exclusion is handled separately below.
         income_subquery = (OlympusLeaseKpisTrendMonthly.objects
             .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
             .order_by('-enddateofmonth')
@@ -673,6 +677,8 @@ class DashboardService:
         # Match the exposure drill-through methodology: query the unit-level
         # materialized view and count nonoccupiable units (status NOT IN
         # ('NTV Leased', 'NTV Not Leased')).
+        # Note: This produces a slightly different number than Portfolio Overview
+        # (which uses per-property AVG) because it weights by unit count.
         try:
             live_occ = _compute_live_occupancy(
                 selected_community=selected_community,
@@ -916,16 +922,45 @@ class DashboardService:
                 kpi_qs = kpi_qs.order_by('-enddateofmonth')
 
                 # Aggregate delinquency and exposure per property
-                kpi_agg = kpi_qs.values('property_number', 'delinquency', 'exposure')
+                # Only use delinquency from rows with income data (incomplete months
+                # like the current month have NULL/0 income and garbage delinquency).
+                kpi_agg = kpi_qs.values('property_number', 'delinquency', 'exposure', 'total_rental_income')
+                _period_has_income = False
                 for r in kpi_agg:
                     prop_num = r['property_number']
+                    if r.get('total_rental_income') and float(r['total_rental_income']) > 0:
+                        _period_has_income = True
                     # Convert decimal values to percentages (multiply by 100)
                     # Filter out extreme outliers: valid range is 0–1 (0%–100%)
                     if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                         delinq_map[prop_num] = r['delinquency'] * 100
                     if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
                         exposure_map[prop_num] = r['exposure'] * 100
-                
+
+                # If the period has no income data, the month is incomplete —
+                # fall back to the most recent complete month for delinquency.
+                if not _period_has_income and delinq_map:
+                    delinq_map = {}
+                    fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
+                        total_rental_income__isnull=False,
+                        total_rental_income__gt=0,
+                        delinquency__gte=0,
+                        delinquency__lte=1,
+                    )
+                    fb_qs = self._filter_queryset(fb_qs)
+                    if selected_investor:
+                        fb_qs = fb_qs.filter(investor__in=selected_investor)
+                    if selected_regional_manager:
+                        fb_qs = fb_qs.filter(regional_area_manager__in=selected_regional_manager)
+                    if selected_community:
+                        fb_qs = fb_qs.filter(property_name__in=selected_community)
+                    fb_month = fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
+                    if fb_month:
+                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency'):
+                            if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
+                                delinq_map[r['property_number']] = r['delinquency'] * 100
+                        kpi['delinquency_fallback_month'] = fb_month.strftime('%b %Y')
+
                 # Calculate average delinquency and exposure for KPI cards
                 if delinq_map:
                     kpi_delinquency = sum(delinq_map.values()) / len(delinq_map)
@@ -1441,7 +1476,7 @@ class DashboardPageService:
 
         if sel_inv:
             placeholders = ','.join(['%s'] * len(sel_inv))
-            where.append(f'investor IN ({placeholders})')
+            where.append(f'equity_partner IN ({placeholders})')
             params.extend(sel_inv)
         if sel_mgr:
             placeholders = ','.join(['%s'] * len(sel_mgr))
@@ -1449,22 +1484,25 @@ class DashboardPageService:
             params.extend(sel_mgr)
         if sel_comm:
             placeholders = ','.join(['%s'] * len(sel_comm))
-            where.append(f'property_name IN ({placeholders})')
+            where.append(f'community_name IN ({placeholders})')
             params.extend(sel_comm)
+
+        # No sold-property exclusion for the Property Overview SQL path.
+        # The snapshot data IS the source of truth for what was active.
 
         if self.allowed_property_numbers is not None:
             if not self.allowed_property_numbers:
                 where.append('1=0')
             else:
                 placeholders = ','.join(['%s'] * len(self.allowed_property_numbers))
-                where.append(f'property_number IN ({placeholders})')
+                where.append(f'property_code IN ({placeholders})')
                 params.extend(self.allowed_property_numbers)
         elif self.allowed_property_names is not None:
             if not self.allowed_property_names:
                 where.append('1=0')
             else:
                 placeholders = ','.join(['%s'] * len(self.allowed_property_names))
-                where.append(f'property_name IN ({placeholders})')
+                where.append(f'community_name IN ({placeholders})')
                 params.extend(self.allowed_property_names)
 
         try:
@@ -1507,7 +1545,7 @@ class DashboardPageService:
             sel_up = [s.upper() for s in sel_inv] if sel_inv else []
             livcor_selected = any(x in sel_up for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
             if _period_after_jun_2025_p(period_mode, period_year, period_month, period_quarter) and not livcor_selected:
-                where = where + ["(investor <> %s AND investor <> %s)"]
+                where = where + ["(equity_partner <> %s AND equity_partner <> %s)"]
                 params = params + ['BLACKSTONE/LIVCOR', 'Livcor']
         except Exception:
             pass
@@ -1517,16 +1555,16 @@ class DashboardPageService:
 
     def _fetch_latest_rows(self, where_sql, params):
         rows_sql = f"""
-        SELECT property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
-               effective_rent, market_rent, investor, regional_area_manager
+        SELECT property_code AS property_number, community_name AS property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+               effective_rent, market_rent, equity_partner AS investor, regional_area_manager
         FROM (
-          SELECT DISTINCT ON (property_number) property_number, property_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
-                 effective_rent, market_rent, investor, regional_area_manager
+          SELECT DISTINCT ON (property_code) property_code, community_name, snapshotdate, total_units, occupied_units, percentage_occupacy,
+                 effective_rent, market_rent, equity_partner, regional_area_manager
           FROM web_ai.lease_trend_summary
           {where_sql}
-          ORDER BY property_number, snapshotdate DESC
+          ORDER BY property_code, snapshotdate DESC
         ) t
-        ORDER BY property_name
+        ORDER BY community_name
         ;
         """
         with connection.cursor() as cur:
@@ -1541,12 +1579,12 @@ class DashboardPageService:
           COUNT(*) AS total_properties,
           COALESCE(SUM(total_units),0) AS total_units,
           COALESCE(SUM(occupied_units),0) AS occupied_units,
-          COALESCE(AVG(percentage_occupacy),0) AS avg_occupancy
+          COALESCE(AVG(CASE WHEN percentage_occupacy > 0 THEN percentage_occupacy END),0) AS avg_occupancy
         FROM (
-          SELECT DISTINCT ON (property_number) property_number, total_units, occupied_units, percentage_occupacy, snapshotdate
+          SELECT DISTINCT ON (property_code) property_code, total_units, occupied_units, percentage_occupacy, snapshotdate
           FROM web_ai.lease_trend_summary
           {where_sql}
-          ORDER BY property_number, snapshotdate DESC
+          ORDER BY property_code, snapshotdate DESC
         ) t;
         """
         with connection.cursor() as cur:
@@ -1583,17 +1621,17 @@ class DashboardPageService:
 
         has_investor_param = any((isinstance(p, str) and p.upper() in ['BLACKSTONE/LIVCOR', 'LIVCOR']) for p in params)
         if not has_investor_param:
-            where_pred += " AND NOT ((investor = %s OR investor = %s) AND EXTRACT(YEAR FROM snapshot_date) = 2025 AND EXTRACT(MONTH FROM snapshot_date) > 6)"
+            where_pred += " AND NOT ((equity_partner = %s OR equity_partner = %s) AND EXTRACT(YEAR FROM snapshot_date) = 2025 AND EXTRACT(MONTH FROM snapshot_date) > 6)"
             extra_params.extend(['BLACKSTONE/LIVCOR', 'Livcor'])
 
         yearly_sql = f"""
         WITH property_yearly_latest AS (
-            SELECT DISTINCT ON ("property_number", DATE_TRUNC('year', "snapshot_date"))
+            SELECT DISTINCT ON ("property_code", DATE_TRUNC('year', "snapshot_date"))
                 DATE_TRUNC('year', "snapshot_date") AS year,
                 "snapshot_date" AS last_snapshot_date,
-                "property_number",
-                "property_name",
-                "investor",
+                "property_code" AS "property_number",
+                "community_name" AS "property_name",
+                "equity_partner" AS "investor",
                 "regional_area_manager",
                 "regional_director",
                 "senior_regional",
@@ -1627,7 +1665,7 @@ class DashboardPageService:
             FROM web_ai.olympus_lease_trend_analysis
             WHERE {base_where}{where_pred}
             ORDER BY
-                "property_number",
+                "property_code",
                 DATE_TRUNC('year', "snapshot_date"),
                 "snapshot_date" DESC,
                 COALESCE("eff_rent_modified_date", "snapshot_date") DESC
@@ -1703,7 +1741,7 @@ class DashboardPageService:
                 SELECT "delinquency",
                        "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE "property_number" = olt."property_number"
+                WHERE "property_code" = olt."property_code"
                     AND "enddateofmonth" = '{period_month}'::date
                 LIMIT 1
             ) kpi_latest ON true
@@ -1714,7 +1752,7 @@ class DashboardPageService:
                 SELECT "delinquency",
                        "total_rental_income"
                 FROM web_ai.olympus_lease_kpis_trend_monthly
-                WHERE "property_number" = olt."property_number"
+                WHERE "property_code" = olt."property_code"
                     AND "enddateofmonth" <= olt."snapshot_date"
                 ORDER BY "enddateofmonth" DESC
                 LIMIT 1
@@ -1722,10 +1760,10 @@ class DashboardPageService:
             '''
 
         rows_sql = f'''
-        SELECT DISTINCT ON (olt."property_number")
-            olt."property_number",
-            olt."property_name",
-            olt."investor",
+        SELECT DISTINCT ON (olt."property_code")
+            olt."property_code" AS "property_number",
+            olt."community_name" AS "property_name",
+            olt."equity_partner" AS "investor",
             olt."regional_area_manager",
             olt."regional_director",
             olt."senior_regional",
@@ -1734,7 +1772,7 @@ class DashboardPageService:
             olt."total_units",
             olt."occupied_units",
             ROUND(
-                CASE 
+                CASE
                     WHEN olt."total_units" > 0 THEN (olt."occupied_units"::numeric / olt."total_units") * 100
                     ELSE NULL
                 END, 2
@@ -1746,8 +1784,8 @@ class DashboardPageService:
         FROM web_ai.olympus_lease_trend_analysis olt
         {kpi_join}
         {where_sql}
-        ORDER BY 
-            olt."property_number", 
+        ORDER BY
+            olt."property_code",
             olt."snapshot_date" DESC,
             COALESCE(olt."eff_rent_modified_date", olt."snapshot_date") DESC;
         '''

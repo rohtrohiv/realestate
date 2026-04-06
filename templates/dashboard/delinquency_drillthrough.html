@@ -1,19 +1,45 @@
 {% extends "dashboard/drillthrough_base.html" %}
 {% load humanize %}
-{% block drillthrough_title %}Delinquency{% endblock %}
-{% block drill_page_title %}Delinquency{% endblock %}
-{% block drill_subtitle %}{% if period_display %}{{ period_display }}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% if total_properties %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ total_properties }} Propert{{ total_properties|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if metrics.unit_count %}{{ metrics.unit_count|intcomma }} Units{% else %}--{% endif %}{% endblock %}
+{% block drillthrough_title %}Delinquency Tracker{% endblock %}
+{% block drill_page_title %}Delinquency Tracker &nbsp;<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF2F2;color:#D44040;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;vertical-align:middle;">&#9650; {{ delinquency_group_count|intcomma }} Residents</span>{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
+{% block metrics_section %}
+{% if filters.property_name %}
+<div id="propFilterBanner" style="display:flex;align-items:center;gap:10px;padding:10px 16px;margin-bottom:12px;background:#EEF3FB;border:1px solid #C7D7F0;border-radius:8px;font-size:13px;color:#273B56;">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#273B56" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+  <span>Filtered to: <strong>{{ filters.property_name|join:", " }}</strong></span>
+  <a href="?{{ request.GET.urlencode }}" id="clearPropFilter" style="margin-left:auto;color:#D44040;font-weight:600;text-decoration:none;cursor:pointer;">✕ Clear filter</a>
+</div>
+<script>
+document.getElementById('clearPropFilter').addEventListener('click', function(e){
+  e.preventDefault();
+  var url = new URL(window.location.href);
+  url.searchParams.delete('property_name');
+  window.location.href = url.toString();
+});
+</script>
+{% endif %}
+<section class="metrics-grid">
 {% block metric_cards %}
-<article class="metric-card" style="position:relative;">
+<!-- Card 1: Delinquent Residents -->
+<article class="metric-card" style="position:relative;border-top-color:#D44040;">
   <div class="kpi-card-top">
-    <span>Delinquent As Of</span>
-    <div class="kpi-icon-plain snapshot-date-trigger" id="snapshotDateTrigger" data-tip="Click to open calendar and select a daily snapshot date." style="cursor:pointer;">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    <span>Delinquent Residents</span>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('total_delinquent')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_delinquent')" title="View by property">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+      </button>
+      <div class="kpi-icon-plain" data-tip="Total unique residents with a delinquent balance across all properties for the selected snapshot.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
     </div>
   </div>
-  <strong id="snapshotDateDisplay">{% if metrics.delinquency_as_of %}{{ metrics.delinquency_as_of }}{% else %}--{% endif %}</strong>
-  <!-- Snapshot calendar picker -->
+  <strong>{{ delinquency_group_count|intcomma }}</strong>
+  <div class="yoy-tip-wrap"><div class="yoy-badge" style="background:#FEF2F2;color:#D44040;">{{ metrics.pct_units_delinquent|floatformat:1 }}% of portfolio</div></div>
+  <div class="mc-sub">{{ metrics.unit_count|intcomma }} total units · {{ total_properties }} propert{{ total_properties|pluralize:"y,ies" }}</div>
+  <!-- Snapshot calendar picker (kept for date navigation) -->
   <div id="snapshotCalendar" class="snap-cal" style="display:none;">
     <div class="snap-cal-nav">
       <button type="button" id="calPrev" class="snap-cal-arrow">&#8249;</button>
@@ -29,57 +55,62 @@
     </div>
   </div>
 </article>
-<article class="metric-card">
+
+<!-- Card 2: Outstanding Balance -->
+<article class="metric-card" style="border-top-color:#D44040;">
   <div class="kpi-card-top">
-    <span>Total Delinquent</span>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-      <div class="kpi-icon-plain" data-tip="The total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <span>Outstanding Balance</span>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('outstanding_balance')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Total dollar amount of delinquent balances across all residents for the selected properties and snapshot date.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       </div>
-      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_delinquent')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
-      </button>
     </div>
   </div>
   <strong>${{ metrics.total_delinquent|default_if_none:0|floatformat:2|intcomma }}</strong>
   {% with metrics.yoy.total_delinquent as y %}{% if y %}
   <div class="yoy-tip-wrap">
     <div class="yoy-badge {% if y.up %}yoy-down{% else %}yoy-up{% endif %}">
-      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
+      {% if y.up %}&#9650;{% else %}&#9660;{% endif %} {{ y.pct|floatformat:1 }}% YoY
     </div>
-    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
   </div>
   {% endif %}{% endwith %}
-  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <div class="mc-sub">Across {{ delinquency_group_count|intcomma }} residents · avg ${{ metrics.avg_delinquent_per_resident|floatformat:0|intcomma }}/resident</div>
 </article>
-<article class="metric-card">
+
+<!-- Card 3: Avg Days Past Due (estimated) -->
+<article class="metric-card" style="border-top-color:{% if metrics.avg_dpd_estimate > 60 %}#D44040{% elif metrics.avg_dpd_estimate > 30 %}#D47820{% else %}#22915A{% endif %};">
   <div class="kpi-card-top">
-    <span>Total Prepaid</span>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-      <div class="kpi-icon-plain" data-tip="The total dollar amount of prepaid credits held across all residents for the selected properties.">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+    <span>Avg Days Past Due</span>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('avg_dpd')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Weighted average days past due estimated from aging bucket distribution. 0-30d=15d, 30-60d=45d, 60-90d=75d, 90+=120d weighted by dollar amount.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
-      <button class="delinq-prop-btn" onclick="openDelinqSnapshot('total_prepaid')" title="View by property">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/>
-        </svg>
-      </button>
     </div>
   </div>
-  <strong>${{ metrics.total_prepaid|default_if_none:0|floatformat:2|intcomma }}</strong>
-  {% with metrics.yoy.total_prepaid as y %}{% if y %}
-  <div class="yoy-tip-wrap">
-    <div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">
-      {% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY
-    </div>
-    {% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}
-  </div>
-  {% endif %}{% endwith %}
-  {% if metrics.yoy.py_label %}<div class="yoy-label">vs. {{ metrics.yoy.py_label }}</div>{% endif %}
+  <strong>{{ metrics.avg_dpd_estimate|default_if_none:0 }}d</strong>
+  <div class="mc-sub">Portfolio average</div>
 </article>
-{% endblock %}
+
+<!-- Card 4: Collection Risk -->
+<article class="metric-card" style="border-top-color:{{ metrics.collection_risk_color }};">
+  <div class="kpi-card-top">
+    <span>Collection Risk</span>
+    <div style="display:flex;align-items:center;gap:6px;">
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('collection_risk')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+      <div class="kpi-icon-plain" data-tip="Percentage of total delinquent balance aged 60+ days. Higher percentage means a larger share of debt is harder to collect. High ≥ 40%, Medium ≥ 20%, Low < 20%.">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+    </div>
+  </div>
+  <strong style="color:{{ metrics.collection_risk_color }};">{{ metrics.collection_risk_pct|floatformat:1 }}%</strong>
+  <div class="mc-sub" style="font-weight:700;color:{{ metrics.collection_risk_color }};">{{ metrics.collection_risk_label }} Risk</div>
+  <div class="mc-sub">60+ days: ${{ metrics.days_60_90|default_if_none:0|floatformat:0|intcomma }} + ${{ metrics.days_90_plus|default_if_none:0|floatformat:0|intcomma }}</div>
+</article>
+{% endblock metric_cards %}
+</section>
+{% endblock metrics_section %}
 
 {% block filter_panel_extra_fields %}
 {% if selected_snapshot_date %}<input type="hidden" name="snapshot_date" value="{{ selected_snapshot_date }}">{% endif %}
@@ -90,11 +121,13 @@
 body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FDFCFA !important; }
 .container { padding: 0 24px 48px !important; }
 
-/* Metric cards — teal left accent to match dashboard KPI financial cards */
+/* Metric cards — top border accent matching Portfolio Overview health cards */
 .metric-card {
-  border-left: 3px solid #273B56 !important;
+  border-left: none !important;
+  border-top: 3px solid #ECEAE5;   /* overridden per-card by inline style */
+  transition: box-shadow .15s, transform .15s !important;
 }
-.metric-card:hover { background: color-mix(in srgb, #273B56 10%, #fff) !important; box-shadow: 0 6px 20px rgba(39,59,86,.15) !important; }
+.metric-card:hover { transform: translateY(-2px) !important; box-shadow: 0 6px 20px rgba(0,0,0,.10) !important; }
 .metric-card .kpi-card-top {
   display: flex; align-items: flex-start; justify-content: space-between;
   width: 100%; margin-bottom: 14px;
@@ -104,10 +137,13 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   text-transform: uppercase; color: #6D6A63; margin-bottom: 0;
 }
 .metric-card strong {
-  font-size: 32px; font-weight: 700; color: #1D1B18;
-  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1;
+  font-size: 24px !important; font-weight: 700; color: #1D1B18;
+  font-family: 'DM Sans', system-ui, sans-serif; line-height: 1 !important;
+  margin-top: 2px !important;
 }
 .metric-card small { font-size: 11px; color: #94a3b8; margin-top: auto; padding-top: 6px; }
+.yoy-label { display: none !important; }
+.mc-sub { font-size: 11px; color: #94a3b8; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Icon in top-right of metric card — matches dashboard kpi-icon-plain */
 .kpi-icon-plain {
@@ -117,7 +153,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 10px); right: 0;
-  background: #1E293B; color: #FDFCFA;
+  background: #1C2C4A; color: #FDFCFA;
   font-size: 12px; font-weight: 400; line-height: 1.55;
   padding: 9px 13px; border-radius: 7px; width: 230px;
   white-space: normal; text-align: left;
@@ -130,7 +166,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 .kpi-icon-plain::before {
   content: ''; position: absolute;
   bottom: calc(100% + 4px); right: 6px;
-  border: 6px solid transparent; border-top-color: #1E293B;
+  border: 6px solid transparent; border-top-color: #1C2C4A;
   pointer-events: none; opacity: 0;
   transition: opacity .15s ease; z-index: 500;
 }
@@ -264,16 +300,16 @@ section.charts-grid .chart-card {
 .prop-tip-box {
   display: none; flex-direction: column; gap: 2px;
   position: absolute; top: calc(100% + 8px); left: 0;
-  background: #1E293B; border-radius: 8px;
+  background: #1C2C4A; border-radius: 8px;
   padding: 10px 12px; z-index: 9999;
   min-width: 220px; max-width: 300px;
   max-height: min(70vh, 520px); overflow-y: auto;
   box-shadow: 0 8px 24px rgba(0,0,0,.25);
   text-transform: none; letter-spacing: 0;
-  scrollbar-width: thin; scrollbar-color: #475569 #1E293B;
+  scrollbar-width: thin; scrollbar-color: #475569 #1C2C4A;
 }
 .prop-tip-box::-webkit-scrollbar { width: 6px; }
-.prop-tip-box::-webkit-scrollbar-track { background: #1E293B; border-radius: 4px; }
+.prop-tip-box::-webkit-scrollbar-track { background: #1C2C4A; border-radius: 4px; }
 .prop-tip-box::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
 .prop-tip-hdr { font-size: 11px; font-weight: 600; color: #94A3B8; text-transform: uppercase; letter-spacing: .08em; padding-bottom: 6px; border-bottom: 1px solid #334155; margin-bottom: 4px; white-space: nowrap; }
 .prop-tip-item { font-size: 12px; color: #ECEAE5; padding: 2px 0; border-bottom: 1px solid #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -449,107 +485,330 @@ section.charts-grid .chart-card {
 .delinquency-table thead th[draggable="true"] { cursor:grab; }
 .delinquency-table thead th.col-dragging { opacity:0.4; cursor:grabbing; }
 .delinquency-table thead th.col-drag-over { box-shadow:inset 3px 0 0 #273B56; }
+/* ── 4-card metric grid ── */
+.metrics-grid { grid-template-columns: repeat(4, 1fr) !important; }
+@media (max-width: 1100px) { .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; } }
+@media (max-width: 700px) { .metrics-grid { grid-template-columns: 1fr !important; } }
+/* ── Aging breakdown strip ── */
+.aging-strip-card {
+  background:#fff; border:1px solid #ECEAE5; border-radius:12px;
+  padding:20px 24px; margin-bottom:20px;
+}
+.aging-strip-hdr {
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:16px;
+}
+.aging-strip-title { font-size:14px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; }
+.aging-risk-badge {
+  display:inline-flex; align-items:center; gap:5px;
+  font-size:12px; font-weight:700; padding:4px 10px;
+  border-radius:20px; background:#FEF2F2; color:#D44040;
+}
+.aging-risk-badge.medium { background:#FFF7ED; color:#D47820; }
+.aging-risk-badge.low { background:#F0FDF4; color:#22915A; }
+.aging-bar-track {
+  display:flex; width:100%; height:28px; border-radius:6px; overflow:hidden; gap:2px;
+}
+.aging-segment {
+  display:flex; align-items:center; justify-content:center;
+  min-width:0; height:100%; transition:flex .4s ease;
+  font-size:11px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden;
+}
+.aging-labels { display:flex; margin-top:10px; gap:2px; }
+.aging-label-item {
+  display:flex; flex-direction:column; align-items:center;
+  min-width:0; transition:flex .4s ease;
+}
+.aging-label-bucket { font-size:11px; font-weight:600; color:#6D6A63; }
+.aging-label-amount { font-size:12px; font-weight:700; color:#1D1B18; white-space:nowrap; }
+.aging-label-pct { font-size:10px; color:#94a3b8; }
+/* ── Status pill row ── */
+.status-pill-row {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  padding:14px 24px; border-bottom:1px solid #F1F5F9;
+  background:#FDFCFA;
+}
+.status-pill-label { font-size:11px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.07em; margin-right:4px; }
+.status-pill {
+  display:inline-flex; align-items:center; gap:5px;
+  padding:4px 10px; border-radius:20px; font-size:12px; font-weight:600;
+  border:1px solid #ECEAE5; background:#fff; color:#334155; cursor:default;
+}
+.status-pill-count { font-size:13px; font-weight:700; color:#273B56; }
+/* Property row click affordance */
+#propDetailBody tr[data-prop]:hover { background:#F8F7F4; }
+#propDetailBody tr[data-prop]:hover .prop-name { color:#273B56; text-decoration:underline; }
+#propDetailBody tr.active-prop { background:#EEF3FB; }
+#propDetailBody tr.active-prop .prop-name { color:#273B56; font-weight:700; }
+/* ── 3-chart row ── */
+.del-insight-row {
+  display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-bottom:20px;
+}
+@media (max-width: 1000px) { .del-insight-row { grid-template-columns:1fr; } }
+.del-insight-card {
+  background:#fff; border:1px solid #ECEAE5; border-radius:12px;
+  padding:20px; min-height:260px;
+}
+.del-insight-card-hdr { margin-bottom:4px; }
+.del-insight-card-title {
+  font-size:13px; font-weight:700; color:#1D1B18; text-transform:uppercase;
+  letter-spacing:.04em; font-family:'DM Sans',system-ui,sans-serif;
+}
+.del-insight-card-sub {
+  font-size:11px; color:#6D6A63; margin-top:2px;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.del-insight-card canvas { max-height:200px; }
+.del-insight-card canvas#delStatusDonut { max-height:none; }
+/* ── Property Detail Table ── */
+.prop-detail-card {
+  background:#fff; border:1px solid #ECEAE5; border-radius:12px;
+  padding:0; margin-bottom:20px; overflow:hidden;
+}
+.prop-detail-hdr {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:16px 20px; border-bottom:1px solid #F1F5F9;
+}
+.prop-detail-title { font-size:15px; font-weight:700; color:#1D1B18; font-family:'DM Sans',system-ui,sans-serif; }
+.prop-detail-sub { font-size:11px; color:#6D6A63; margin-top:2px; }
+.prop-risk-pills { display:flex; gap:6px; }
+.prop-risk-pill {
+  padding:4px 10px; border-radius:20px; font-size:11px; font-weight:700;
+  cursor:pointer; border:1px solid transparent; transition:opacity .15s;
+}
+.prop-risk-pill.high { background:#FEF2F2; color:#D44040; border-color:#FCA5A5; }
+.prop-risk-pill.watch { background:#FFF7ED; color:#D47820; border-color:#FDBA74; }
+.prop-risk-pill.ok { background:#F0FDF4; color:#22915A; border-color:#86EFAC; }
+.prop-risk-pill.dim { opacity:.4; }
+.prop-detail-table {
+  width:100%; border-collapse:collapse; font-size:13px;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.prop-detail-table thead th {
+  padding:10px 14px; text-align:left; font-size:10px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.06em; color:#6D6A63;
+  border-bottom:1px solid #ECEAE5; cursor:pointer; white-space:nowrap;
+  user-select:none;
+}
+.prop-detail-table thead th:hover { color:#273B56; }
+.prop-detail-table thead th.num { text-align:right; }
+.prop-detail-table tbody tr { border-bottom:1px solid #F8F7F4; transition:background .1s; }
+.prop-detail-table tbody tr:hover { background:#FDFCFA; }
+.prop-detail-table tbody td { padding:10px 14px; color:#1D1B18; }
+.prop-detail-table tbody td.num { text-align:right; font-variant-numeric:tabular-nums; }
+.prop-detail-table .risk-dot {
+  display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:8px;
+}
+.prop-detail-table .risk-dot.high { background:#D44040; }
+.prop-detail-table .risk-dot.watch { background:#D47820; }
+.prop-detail-table .risk-dot.ok { background:#22915A; }
+.prop-detail-table .prop-name { font-weight:600; }
+.prop-detail-table .sort-arrow { font-size:9px; margin-left:3px; color:#94a3b8; }
+.prop-detail-table .sort-arrow.active { color:#273B56; }
+{% if is_developer %}
+.kpi-gear-btn {
+  background:none; border:none; cursor:pointer; padding:3px;
+  color:#94A3B8; opacity:0.6; transition:opacity .2s, color .2s;
+  display:inline-flex; align-items:center; vertical-align:middle;
+}
+.kpi-gear-btn:hover { color:#273B56; opacity:1; }
+.metric-card:hover .kpi-gear-btn,
+.del-insight-card:hover .kpi-gear-btn,
+.prop-detail-card:hover .kpi-gear-btn { opacity:1; }
+{% endif %}
 {% endblock %}
 {% block charts_section %}
-{% if leaderboard_data or prepaid_leaderboard_data %}
-<div style="margin-bottom:24px;">
-  <div class="lb-collapse-hdr" id="lbCollapseToggle" onclick="toggleLeaderboards()">
-    <div class="lb-collapse-left">
-      <span class="lb-collapse-title">Leaderboards</span>
-      <span class="lb-collapse-sub">Delinquency &amp; Prepaid Top 10</span>
+<!-- ── 3-Chart Insight Row ── -->
+<div class="del-insight-row">
+  <!-- Chart 1: Delinquency Trend -->
+  <div class="del-insight-card">
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Delinquency Trend</div>
+        <div class="del-insight-card-sub">6-month · total balance</div>
+      </div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('del_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
     </div>
-    <svg class="lb-collapse-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    <canvas id="delTrendBarChart" height="180"></canvas>
   </div>
-  <div class="lb-collapse-body" id="lbCollapseBody">
-    <div class="leaderboard-row">
-      {% if leaderboard_data %}
-      <div class="del-charts-section">
-        <div class="del-charts-hdr">
-          <div>
-            <div class="charts-section-title">Delinquency Rankings</div>
-            <div class="charts-section-sub">Top &amp; Bottom Performers by Total Delinquent Balance</div>
-          </div>
-        </div>
-        <div class="rank-by-bar">
-          <span class="rank-by-label">View by:</span>
-          <button class="rank-pill active" data-dim="by_property" onclick="switchDelDim(this)">Property</button>
-          <button class="rank-pill" data-dim="by_state" onclick="switchDelDim(this)">State</button>
-          <button class="rank-pill" data-dim="by_manager" onclick="switchDelDim(this)">Regional Manager</button>
-        </div>
-        <div id="delTopRow">
-          <div class="perf-row-hdr top-hdr">&#9650; <strong>Top Performers</strong> <span>Lowest Delinquency</span></div>
-          <div class="perf-cards" id="delTopCards"></div>
-        </div>
-        <div id="delBottomRow" style="margin-top:20px;">
-          <div class="perf-row-hdr bottom-hdr">&#9660; <strong>Bottom Performers</strong> <span>Highest Delinquency</span></div>
-          <div class="perf-cards" id="delBottomCards"></div>
-        </div>
+  <!-- Chart 2: Aging Breakdown -->
+  <div class="del-insight-card">
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Aged Receivables</div>
+        <div class="del-insight-card-sub">Balance by aging bucket</div>
       </div>
-      {% endif %}
-
-      {% if prepaid_leaderboard_data %}
-      <div class="del-charts-section">
-        <div class="del-charts-hdr">
-          <div>
-            <div class="charts-section-title">Prepaid Rankings</div>
-            <div class="charts-section-sub">Top &amp; Bottom by Total Prepaid Balance</div>
-          </div>
-        </div>
-        <div class="rank-by-bar" id="plbRankBar">
-          <span class="rank-by-label">View by:</span>
-          <button class="rank-pill active" data-dim="by_property" onclick="switchPlbDim(this)">Property</button>
-          <button class="rank-pill" data-dim="by_state" onclick="switchPlbDim(this)">State</button>
-          <button class="rank-pill" data-dim="by_manager" onclick="switchPlbDim(this)">Regional Manager</button>
-        </div>
-        <div id="plbTopRow">
-          <div class="perf-row-hdr top-hdr">&#9650; <strong>Top Performers</strong> <span>Lowest Prepaid</span></div>
-          <div class="perf-cards" id="plbTopCards"></div>
-        </div>
-        <div id="plbBottomRow" style="margin-top:20px;">
-          <div class="perf-row-hdr bottom-hdr">&#9660; <strong>Bottom Performers</strong> <span>Highest Prepaid</span></div>
-          <div class="perf-cards" id="plbBottomCards"></div>
-        </div>
-      </div>
-      {% endif %}
-    </div><!-- .leaderboard-row -->
-  </div><!-- .lb-collapse-body -->
-</div><!-- collapsible wrapper -->
-{% endif %}
-
-{% if chart_data %}
-<div class="del-charts-section">
-  <div class="del-charts-hdr">
-    <div>
-      <div class="charts-section-title">Delinquency Analysis</div>
-      <div class="charts-section-sub">{% if metrics.delinquency_as_of %}As of {{ metrics.delinquency_as_of }}{% else %}Latest Snapshot{% endif %} &nbsp;·&nbsp; Trend &amp; Aging Charts</div>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('aging_breakdown')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
     </div>
+    <canvas id="delAgingBarChart" height="180"></canvas>
   </div>
-  <section class="charts-grid">
-    <article class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Delinquency Trend</div>
-          <div class="chart-card-sub">Total delinquent balance over time</div>
-        </div>
+  <!-- Chart 3: Top 5 Properties by Balance -->
+  <div class="del-insight-card">
+    <div class="del-insight-card-hdr" style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div class="del-insight-card-title">Highest Balance</div>
+        <div class="del-insight-card-sub">Top 5 properties by delinquent balance</div>
       </div>
-      <div class="chart-canvas-wrap">
-        <canvas id="delinquencyTrendChart"></canvas>
-      </div>
-    </article>
-    <article class="chart-card">
-      <div class="chart-card-hdr">
-        <div>
-          <div class="chart-card-title">Aged Receivables</div>
-          <div class="chart-card-sub">Delinquency by aging bucket</div>
-        </div>
-      </div>
-      <div class="chart-canvas-wrap">
-        <canvas id="agedReceivablesChart"></canvas>
-      </div>
-    </article>
-  </section>
+      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('highest_balance')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}
+    </div>
+    <canvas id="delTop5Chart" height="180"></canvas>
+  </div>
 </div>
-{% endif %}
+
+<!-- ── Property Detail Table ── -->
+<div class="prop-detail-card">
+  <div class="prop-detail-hdr">
+    <div>
+      <div class="prop-detail-title" style="display:flex;align-items:center;gap:4px;">Property Detail{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDelServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>{% endif %}</div>
+      <div class="prop-detail-sub">Click any row to view unit-level breakdown</div>
+    </div>
+    <div class="prop-risk-pills" id="propRiskPills">
+      <span class="prop-risk-pill high" data-risk="high" onclick="filterPropRisk('high')">High Risk</span>
+      <span class="prop-risk-pill watch" data-risk="watch" onclick="filterPropRisk('watch')">Watch</span>
+      <span class="prop-risk-pill ok" data-risk="ok" onclick="filterPropRisk('ok')">On Track</span>
+    </div>
+  </div>
+  <table class="prop-detail-table" id="propDetailTable">
+    <thead>
+      <tr>
+        <th onclick="sortPropDetail('name')">Property <span class="sort-arrow" data-col="name">&#9660;</span></th>
+        <th class="num" onclick="sortPropDetail('residents')">Del. Residents <span class="sort-arrow" data-col="residents">&#9660;</span></th>
+        <th class="num" onclick="sortPropDetail('balance')">Balance <span class="sort-arrow active" data-col="balance">&#9660;</span></th>
+        <th class="num" onclick="sortPropDetail('pct')">% of Total <span class="sort-arrow" data-col="pct">&#9660;</span></th>
+        <th class="num" onclick="sortPropDetail('avg')">Avg / Resident <span class="sort-arrow" data-col="avg">&#9660;</span></th>
+        <th class="num" onclick="sortPropDetail('dpd')">Est. Avg DPD <span class="sort-arrow" data-col="dpd">&#9660;</span></th>
+        <th>Risk</th>
+      </tr>
+    </thead>
+    <tbody id="propDetailBody"></tbody>
+  </table>
+  <div id="propSeeAllWrap" style="text-align:center;padding:12px 0;border-top:1px solid #F1F5F9;display:none;">
+    <button id="propSeeAllBtn" onclick="togglePropSeeAll()" style="background:none;border:1px solid #ECEAE5;border-radius:8px;padding:8px 20px;font-size:12px;font-weight:600;color:#273B56;cursor:pointer;font-family:'DM Sans',system-ui,sans-serif;transition:background .15s;">
+      See all properties
+    </button>
+  </div>
+</div>
+
+<script>
+(function(){
+  /* ── Property detail from dedicated backend query (unpaginated) ── */
+  var rawProps = JSON.parse('{{ property_summary_json|default:"[]"|escapejs }}');
+  var totalDelinquent = {{ metrics.total_delinquent|default_if_none:0 }};
+
+  var propList = rawProps.map(function(r){
+    var balance = parseFloat(r.total_delinquent) || 0;
+    var residents = parseInt(r.residents) || 0;
+    var d0 = parseFloat(r.d0_30) || 0;
+    var d30 = parseFloat(r.d30_60) || 0;
+    var d60 = parseFloat(r.d60_90) || 0;
+    var d90 = parseFloat(r.d90_plus) || 0;
+    var agingTotal = d0 + d30 + d60 + d90 || 1;
+    var avg = residents > 0 ? balance / residents : 0;
+    var pct = totalDelinquent > 0 ? balance / totalDelinquent * 100 : 0;
+    var dpd = Math.round((d0*15 + d30*45 + d60*75 + d90*120) / agingTotal);
+    var risk = (balance > 50000 || dpd > 60) ? 'high' : (balance > 20000 || dpd > 30) ? 'watch' : 'ok';
+    return {name: r.property_name || 'Unknown', residents:residents, balance:balance, avg:avg, pct:pct, dpd:dpd, risk:risk};
+  });
+
+  var _propSort = 'balance', _propAsc = false, _propRiskFilter = null, _propShowAll = false;
+  var PROP_LIMIT = 10;
+
+  function fmt$(v){ return '$' + Math.round(v).toLocaleString(); }
+
+  function renderPropTable(){
+    var sorted = propList.slice().sort(function(a,b){
+      var va = a[_propSort], vb = b[_propSort];
+      if(typeof va === 'string') return _propAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+      return _propAsc ? va - vb : vb - va;
+    });
+    if(_propRiskFilter) sorted = sorted.filter(function(p){ return p.risk === _propRiskFilter; });
+
+    var totalFiltered = sorted.length;
+    var visible = _propShowAll ? sorted : sorted.slice(0, PROP_LIMIT);
+
+    var html = '';
+    visible.forEach(function(p){
+      html += '<tr data-risk="' + p.risk + '" data-prop="' + p.name.replace(/"/g, '&quot;') + '" style="cursor:pointer;" title="Click to filter residents for ' + p.name.replace(/"/g, '&quot;') + '">'
+        + '<td><span class="risk-dot ' + p.risk + '"></span><span class="prop-name">' + p.name + '</span></td>'
+        + '<td class="num" style="font-weight:700;color:#D44040;">' + p.residents + '</td>'
+        + '<td class="num" style="font-weight:700;">' + fmt$(p.balance) + '</td>'
+        + '<td class="num">' + p.pct.toFixed(1) + '%</td>'
+        + '<td class="num">' + fmt$(p.avg) + '</td>'
+        + '<td class="num" style="color:' + (p.dpd > 60 ? '#D44040' : p.dpd > 30 ? '#D47820' : '#22915A') + ';font-weight:600;">' + p.dpd + 'd</td>'
+        + '<td><span class="prop-risk-pill ' + p.risk + '" style="font-size:10px;padding:2px 8px;">'
+        + (p.risk === 'high' ? 'High Risk' : p.risk === 'watch' ? 'Watch' : 'On Track') + '</span></td>'
+        + '</tr>';
+    });
+    document.getElementById('propDetailBody').innerHTML = html || '<tr><td colspan="7" style="text-align:center;padding:20px;color:#94a3b8;">No data</td></tr>';
+
+    // See all button
+    var seeWrap = document.getElementById('propSeeAllWrap');
+    var seeBtn = document.getElementById('propSeeAllBtn');
+    if(totalFiltered > PROP_LIMIT){
+      seeWrap.style.display = '';
+      seeBtn.textContent = _propShowAll ? 'Show less' : 'See all ' + totalFiltered + ' properties';
+    } else {
+      seeWrap.style.display = 'none';
+    }
+
+    // Update pill counts
+    var counts = {high:0, watch:0, ok:0};
+    propList.forEach(function(p){ counts[p.risk]++; });
+    document.querySelectorAll('#propRiskPills .prop-risk-pill').forEach(function(pill){
+      var r = pill.dataset.risk;
+      pill.textContent = (r === 'high' ? 'High Risk' : r === 'watch' ? 'Watch' : 'On Track') + ' (' + counts[r] + ')';
+      pill.classList.toggle('dim', _propRiskFilter !== null && _propRiskFilter !== r);
+    });
+  }
+
+  window.togglePropSeeAll = function(){
+    _propShowAll = !_propShowAll;
+    renderPropTable();
+  };
+
+  window.sortPropDetail = function(col){
+    if(_propSort === col) _propAsc = !_propAsc;
+    else { _propSort = col; _propAsc = false; }
+    document.querySelectorAll('.prop-detail-table .sort-arrow').forEach(function(a){
+      a.classList.remove('active');
+      a.innerHTML = '&#9660;';
+    });
+    var arrow = document.querySelector('.sort-arrow[data-col="' + col + '"]');
+    if(arrow){ arrow.classList.add('active'); arrow.innerHTML = _propAsc ? '&#9650;' : '&#9660;'; }
+    renderPropTable();
+  };
+
+  window.filterPropRisk = function(risk){
+    _propRiskFilter = _propRiskFilter === risk ? null : risk;
+    renderPropTable();
+  };
+
+  renderPropTable();
+
+  // Click a property row → reload page filtered to that property
+  document.getElementById('propDetailBody').addEventListener('click', function(e){
+    var tr = e.target.closest('tr[data-prop]');
+    if(!tr) return;
+    var propName = tr.dataset.prop;
+
+    // Highlight selected row
+    document.querySelectorAll('#propDetailBody tr.active-prop').forEach(function(r){ r.classList.remove('active-prop'); });
+    tr.classList.add('active-prop');
+
+    // Build URL preserving existing filters but adding/replacing property_name
+    var url = new URL(window.location.href);
+    url.searchParams.set('property_name', propName);
+    url.searchParams.delete('page'); // reset to page 1
+    window.location.href = url.toString();
+  });
+
+  /* ── Insight charts are initialized after Chart.js loads (see extra_scripts) ── */
+  window._delInsightGroupData = rawProps;
+  window._delInsightTotalDelinquent = totalDelinquent;
+})();
+</script>
+
+
 {% endblock %}
 
 {% block data_table %}
@@ -562,9 +821,9 @@ section.charts-grid .chart-card {
       </span>
     </div>
     <div class="table-tools">
-      <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="false">
-        <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;"><polyline points="6 9 12 15 18 9"/></svg>
-        <span class="js-collapse-label">Show table</span>
+      <button type="button" class="js-table-collapse-btn table-collapse-btn" aria-expanded="true">
+        <svg class="js-collapse-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s;transform:rotate(180deg);"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="js-collapse-label">Hide table</span>
       </button>
       {% if export_url %}
       <div class="export-dropdown-wrap" style="position:relative;display:inline-block;">
@@ -597,7 +856,7 @@ section.charts-grid .chart-card {
       </div>
     </div>
   </header>
-  <div class="js-table-collapsible" style="display:none;">
+  <div class="js-table-collapsible">
   <div class="table-hint">Click a resident to expand and review the full delinquency breakdown.</div>
   <footer id="delinquencyPagerTop" style="display:none;border-bottom:1px solid #e5e9f0;border-top:none;">
     <span id="delinquencyPagerTopSummary">Showing 0 to 0 of 0 residents</span>
@@ -780,265 +1039,112 @@ section.charts-grid .chart-card {
   }
 })();
 </script>
-{% if chart_data %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<!-- ── Insight Charts (Trend, Aging, Status Donut) ── -->
 <script>
 document.addEventListener('DOMContentLoaded', function(){
-  const payload = JSON.parse('{{ chart_data|escapejs }}');
+  if(typeof Chart === 'undefined') return;
 
-  // Delinquency Trend (line) — ensure chronological order and last 6 months
-  const trendCtx = document.getElementById('delinquencyTrendChart');
-  if(trendCtx && payload.trend && payload.trend.labels && payload.trend.labels.length){
-    // Normalize labels to dates for sorting. Labels expected like 'Jan-2025'.
-    const pairs = payload.trend.labels.map((lab, i) => {
-      // try parsing 'Mon-YYYY' or ISO date
-      let d = null;
-      try {
-        // Accept formats like 'Jan-2025' or '2025-01-01'
-        if (/^[A-Za-z]{3}-\d{4}$/.test(lab)) {
-          d = new Date(lab.replace(/-(\d{4})$/, ' 01, $1'));
-        } else {
-          d = new Date(lab);
-        }
-      } catch(e){ d = new Date(lab); }
-      return { d: d instanceof Date && !isNaN(d) ? d : null, label: lab, value: payload.trend.values[i] || 0 };
-    }).filter(p => p.d);
-    // Sort ascending
-    pairs.sort((a,b) => a.d - b.d);
-    // Keep only last 6 months
-    const sliced = pairs.slice(-6);
-    const labels = sliced.map(p => p.label);
-    const values = sliced.map(p => p.value);
+  var chartData = {};
+  try { chartData = JSON.parse('{{ chart_data|default:"{}"|escapejs }}'); } catch(e){}
+  var groupData = window._delInsightGroupData || [];
 
+  // Chart 1: Delinquency Trend (bar)
+  var trendCtx = document.getElementById('delTrendBarChart');
+  if(trendCtx && chartData.trend && chartData.trend.labels){
     new Chart(trendCtx, {
-      type: 'line',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: 'Total Delinquent',
-          data: values,
-          borderColor: '#06b6d4',
-          backgroundColor: 'rgba(6,182,212,0.08)',
-          tension: 0.3,
-          pointRadius: 4,
-          pointBackgroundColor: '#06b6d4',
-          pointBorderColor: '#ffffff',
-          pointBorderWidth: 2
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          y: {
-            beginAtZero: true,
-            ticks: {
-              callback: function(val){
-                const v = Number(val);
-                if (v >= 1000000) return (v/1000000).toFixed(2) + 'M';
-                if (v >= 1000) return (v/1000).toFixed(0) + 'K';
-                return v.toLocaleString();
-              }
-            }
-          }
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: function(context){
-                const v = Number(context.parsed.y || 0);
-                return context.dataset.label + ': $' + v.toLocaleString();
-              }
-            }
-          }
-        }
-      }
-    });
-  }
-
-  // Aged Receivables (side-by-side bars)
-  const agedCtx = document.getElementById('agedReceivablesChart');
-  if(agedCtx && payload.aged && payload.aged.values && payload.aged.values.length >= 4){
-    const labels = ['Total Delinquent', '0-30 Days', '30-60 Days', '60-90 Days'];
-    const data = [
-      payload.aged.values[0] || 0,
-      payload.aged.values[1] || 0,
-      payload.aged.values[2] || 0,
-      payload.aged.values[3] || 0
-    ];
-    const colors = ['#22d3ee', '#06b6d4', '#0891b2', '#0e7490'];
-
-    const valuePlugin = {
-      id: 'valueLabel',
-      afterDatasetsDraw: function(chart){
-        const ctx = chart.ctx;
-        chart.data.datasets[0].data.forEach(function(val, i){
-          const meta = chart.getDatasetMeta(0);
-          const bar = meta.data[i];
-          const x = bar.x;
-          const y = bar.y - 8;
-          ctx.save();
-          ctx.fillStyle = '#111827';
-          ctx.font = '600 11px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('$' + (val ? val.toLocaleString(undefined, {maximumFractionDigits:0}) : '0'), x, y);
-          ctx.restore();
-        });
-      }
-    };
-
-    new Chart(agedCtx, {
       type: 'bar',
-      data: { 
-        labels: labels, 
+      data: {
+        labels: chartData.trend.labels,
         datasets: [{
-          label: payload.aged.month || 'Latest',
-          data: data,
-          backgroundColor: colors
+          data: chartData.trend.values,
+          backgroundColor: chartData.trend.values.map(function(v,i,arr){
+            return i === arr.length - 1 ? '#273B56' : '#CBD5E1';
+          }),
+          borderRadius: 4, barPercentage: 0.6
         }]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          x: { grid: { display: false } },
-          y: { 
-            beginAtZero: true, 
-            ticks: { 
-              callback: function(v){ 
-                if (v>=1000000) return (v/1000000).toFixed(2) + 'M'; 
-                if (v>=1000) return (v/1000).toFixed(0) + 'K'; 
-                return v.toLocaleString(); 
-              } 
-            } 
-          }
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false },
+          tooltip: { callbacks: { label: function(c){ return '$' + Math.round(c.raw).toLocaleString(); } } }
         },
+        scales: {
+          y: { ticks: { callback: function(v){ return v >= 1000 ? Math.round(v/1000) + 'K' : v; }, font:{size:10} }, grid:{color:'#F1F5F9'} },
+          x: { ticks: { font:{size:10} }, grid:{display:false} }
+        }
+      }
+    });
+  }
+
+  // Chart 2: Aging Breakdown (horizontal bar)
+  var agingCtx = document.getElementById('delAgingBarChart');
+  if(agingCtx){
+    var agingLabels = ['0\u201330 days', '30\u201360 days', '60\u201390 days', '90+ days'];
+    var agingValues = [{{ metrics.days_0_30|default_if_none:0 }}, {{ metrics.days_30_60|default_if_none:0 }}, {{ metrics.days_60_90|default_if_none:0 }}, {{ metrics.days_90_plus|default_if_none:0 }}];
+    var agingColors = ['#F59E0B', '#F97316', '#EF4444', '#B91C1C'];
+    new Chart(agingCtx, {
+      type: 'bar',
+      data: {
+        labels: agingLabels,
+        datasets: [{
+          data: agingValues,
+          backgroundColor: agingColors,
+          borderRadius: 4, barPercentage: 0.65
+        }]
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false },
+          tooltip: { callbacks: { label: function(c){ return '$' + Math.round(c.raw).toLocaleString(); } } }
+        },
+        scales: {
+          x: { ticks: { callback: function(v){ return v >= 1000 ? '$' + Math.round(v/1000) + 'K' : '$' + v; }, font:{size:10} }, grid:{color:'#F1F5F9'} },
+          y: { ticks: { font:{size:11, weight:'600'} }, grid:{display:false} }
+        }
+      }
+    });
+  }
+
+  // Chart 3: Top 5 Properties by Balance
+  var top5Ctx = document.getElementById('delTop5Chart');
+  if(top5Ctx){
+    var propSummary = JSON.parse('{{ property_summary_json|default:"[]"|escapejs }}');
+    var top5 = propSummary.slice(0, 5);
+    var top5Labels = top5.map(function(p){ var n = p.property_name || 'Unknown'; return n.length > 22 ? n.substring(0,20) + '\u2026' : n; });
+    var top5Values = top5.map(function(p){ return parseFloat(p.total_delinquent) || 0; });
+    var top5Colors = ['#D44040','#EF4444','#F97316','#F59E0B','#FBBF24'];
+    new Chart(top5Ctx, {
+      type: 'bar',
+      data: {
+        labels: top5Labels,
+        datasets: [{
+          data: top5Values,
+          backgroundColor: top5Colors,
+          borderRadius: 4, barPercentage: 0.65
+        }]
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
         plugins: {
           legend: { display: false },
-          tooltip: { 
-            callbacks: { 
-              label: function(ctx){ 
-                return ctx.label + ': $' + (Number(ctx.parsed.y || 0)).toLocaleString(); 
-              } 
-            } 
-          }
+          tooltip: { callbacks: { label: function(c){ return '$' + Math.round(c.raw).toLocaleString(); } } }
+        },
+        scales: {
+          x: { ticks: { callback: function(v){ return v >= 1000 ? '$' + Math.round(v/1000) + 'K' : '$' + v; }, font:{size:10} }, grid:{color:'#F1F5F9'} },
+          y: { ticks: { font:{size:11, weight:'600'} }, grid:{display:false} }
         }
-      },
-      plugins: [valuePlugin]
+      }
     });
   }
 });
 </script>
-{% endif %}
-<script>
-function toggleLeaderboards(){
-  var hdr = document.getElementById('lbCollapseToggle');
-  var body = document.getElementById('lbCollapseBody');
-  hdr.classList.toggle('open');
-  body.classList.toggle('open');
-}
-</script>
-{% if leaderboard_data %}
-<script>
-document.addEventListener('DOMContentLoaded', function(){
-  var delData = JSON.parse('{{ leaderboard_data|escapejs }}');
-
-  function formatCurrency(val){
-    return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
-  }
-
-  function buildDelCard(item, isTop){
-    var cls = isTop ? 'top' : 'bottom';
-    return '<div class="perf-card ' + cls + '">' +
-      '<div class="perf-card-hdr"><div>' +
-        '<div class="perf-card-name">' + item.name + '</div>' +
-        '<div class="perf-card-sub">' + item.count + ' Resident' + (item.count !== 1 ? 's' : '') + '</div>' +
-      '</div></div>' +
-      '<div class="perf-card-metrics"><div>' +
-        '<div class="perf-metric-val primary">' + formatCurrency(item.total) + '</div>' +
-      '</div></div>' +
-    '</div>';
-  }
-
-  function renderDelRankings(dim){
-    var items = (delData[dim] || []).slice();
-    /* Sort ascending by total (lowest = top performer) */
-    items.sort(function(a, b){ return a.total - b.total; });
-    var nonZero = items.filter(function(x){ return x.total > 0; });
-    var top5 = nonZero.slice(0, 5);
-    var bottom5 = nonZero.slice(-5).reverse(); /* highest 5, descending */
-
-    document.getElementById('delTopCards').innerHTML =
-      top5.length ? top5.map(function(it){ return buildDelCard(it, true); }).join('') :
-      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
-    document.getElementById('delBottomCards').innerHTML =
-      bottom5.length ? bottom5.map(function(it){ return buildDelCard(it, false); }).join('') :
-      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
-  }
-
-  window.switchDelDim = function(btn){
-    btn.parentElement.querySelectorAll('.rank-pill').forEach(function(p){ p.classList.remove('active'); });
-    btn.classList.add('active');
-    renderDelRankings(btn.getAttribute('data-dim'));
-  };
-
-  renderDelRankings('by_property');
-});
-</script>
-{% endif %}
-{% if prepaid_leaderboard_data %}
-<script>
-document.addEventListener('DOMContentLoaded', function(){
-  var plbData = JSON.parse('{{ prepaid_leaderboard_data|escapejs }}');
-
-  function plbFormatCurrency(val){
-    return '$' + Number(val || 0).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:0});
-  }
-
-  function buildPlbCard(item, isTop){
-    var cls = isTop ? 'top' : 'bottom';
-    return '<div class="perf-card ' + cls + '">' +
-      '<div class="perf-card-hdr"><div>' +
-        '<div class="perf-card-name">' + item.name + '</div>' +
-        '<div class="perf-card-sub">' + item.count + ' Resident' + (item.count !== 1 ? 's' : '') + '</div>' +
-      '</div></div>' +
-      '<div class="perf-card-metrics"><div>' +
-        '<div class="perf-metric-val primary">' + plbFormatCurrency(item.total) + '</div>' +
-      '</div></div>' +
-    '</div>';
-  }
-
-  function renderPlbRankings(dim){
-    var items = (plbData[dim] || []).slice();
-    items.sort(function(a, b){ return a.total - b.total; });
-    var nonZero = items.filter(function(x){ return x.total > 0; });
-    var top5 = nonZero.slice(0, 5);
-    var bottom5 = nonZero.slice(-5).reverse();
-
-    document.getElementById('plbTopCards').innerHTML =
-      top5.length ? top5.map(function(it){ return buildPlbCard(it, true); }).join('') :
-      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
-    document.getElementById('plbBottomCards').innerHTML =
-      bottom5.length ? bottom5.map(function(it){ return buildPlbCard(it, false); }).join('') :
-      '<div style="color:#94a3b8;font-size:13px;">No data available.</div>';
-  }
-
-  window.switchPlbDim = function(btn){
-    btn.parentElement.querySelectorAll('.rank-pill').forEach(function(p){ p.classList.remove('active'); });
-    btn.classList.add('active');
-    renderPlbRankings(btn.getAttribute('data-dim'));
-  };
-
-  renderPlbRankings('by_property');
-});
-</script>
-{% endif %}
 <script>
 document.addEventListener('DOMContentLoaded', function(){
   const groupData = JSON.parse('{{ delinquency_groups_json|default:"[]"|escapejs }}');
   const groupColumns = JSON.parse('{{ delinquency_group_columns_json|default:"[]"|escapejs }}');
   const detailColumns = JSON.parse('{{ delinquency_detail_columns_json|default:"[]"|escapejs }}');
+
 
   const table = document.getElementById('delinquencyTable');
   if(!table || !Array.isArray(groupData) || !groupData.length){
@@ -1348,8 +1454,8 @@ document.addEventListener('DOMContentLoaded', function(){
     propertyMap[pname].total_prepaid += parseFloat(g.total_prepaid) || 0;
   });
   var snapData = {
-    total_delinquent: {label:'Total Delinquent', prefix:'$', unit:'', rows:[]},
-    total_prepaid:    {label:'Total Prepaid',    prefix:'$', unit:'', rows:[]}
+    total_delinquent: {label:'Total Delinquent by Property', prefix:'$', unit:'', rows:[]},
+    total_prepaid:    {label:'Total Prepaid by Property',    prefix:'$', unit:'', rows:[]}
   };
   Object.keys(propertyMap).forEach(function(name){
     snapData.total_delinquent.rows.push({name:name, value: Math.round(propertyMap[name].total_delinquent*100)/100});
@@ -1589,4 +1695,68 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 })();
 </script>
+
+{% if is_developer %}
+<div id="delServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;width:660px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+      <div>
+        <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card &middot; Delinquency Drill-Through</div>
+        <h3 id="delScTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+      </div>
+      <button onclick="document.getElementById('delServiceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+    </div>
+    <div id="delScBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+  </div>
+</div>
+<script>
+var DEL_SC = JSON.parse('{{ del_service_card_json|escapejs }}');
+var DEL_SC_META = {
+  total_delinquent:   { title: 'Delinquent Residents',       formula: 'COUNT(DISTINCT resident_id) WHERE balance > 0',                                              notes: 'Unique residents with a delinquent balance for the selected snapshot date and property filters.' },
+  outstanding_balance:{ title: 'Outstanding Balance',        formula: 'SUM(total_delinquent_balance)',                                                              notes: 'Total dollar value of all delinquent balances. Includes all aging buckets: 0–30, 30–60, 60–90, 90+ days.' },
+  avg_dpd:            { title: 'Avg Days Past Due',          formula: 'WEIGHTED_AVG(dpd_midpoint, bucket_balance) — 0-30=15d, 30-60=45d, 60-90=75d, 90+=120d',    notes: 'Estimated from aging bucket distribution weighted by dollar amount. Not exact — derived from bucket midpoints.' },
+  collection_risk:    { title: 'Collection Risk',            formula: '(d60_90 + d90_plus) / total_balance * 100',                                                  notes: 'Share of balance aged 60+ days. High ≥40%, Medium ≥20%, Low <20%. Higher = harder to collect.' },
+  del_trend:          { title: 'Delinquency Trend',          formula: 'SUM(balance) GROUP BY snapshot_month ORDER BY month DESC LIMIT 6',                          notes: '6-month rolling total delinquent balance trend using the most recent snapshot per month.' },
+  aging_breakdown:    { title: 'Aged Receivables',           formula: 'SUM(d0_30), SUM(d30_60), SUM(d60_90), SUM(d90_plus)',                                       notes: 'Current snapshot balance broken into aging buckets. Larger 60+ share = higher collection risk.' },
+  highest_balance:    { title: 'Highest Balance Properties', formula: 'TOP 5 properties by SUM(total_delinquent_balance)',                                         notes: 'Top 5 properties by delinquent balance, color-coded by risk tier.' },
+  property_detail:    { title: 'Property Detail',            formula: 'Per-property: residents, balance, % of total, avg/resident, est. avg DPD, risk',            notes: 'Risk: High = balance >$50k OR avg DPD >60d. Watch = balance >$20k OR avg DPD >30d.' },
+};
+function _delCode(t,bg) { return '<code style="background:'+(bg||'#E8F4FD')+';padding:2px 6px;border-radius:4px;font-size:11px;">' + t + '</code>'; }
+function _delGrey(t) { return '<span style="color:#9CA3AF;">' + t + '</span>'; }
+function _delRow(label, val, last, blue) {
+  var b = blue ? '#F0F9FF' : 'transparent';
+  var bd = last ? '' : (blue ? '1px solid #DBEAFE' : '1px solid #F1F5F9');
+  return '<tr style="background:'+b+';"><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:130px;border-bottom:'+bd+';">'+label+'</td><td style="padding:8px 12px;border-bottom:'+bd+';">'+val+'</td></tr>';
+}
+function openDelServiceCard(key) {
+  var meta = DEL_SC_META[key];
+  if (!meta) return;
+  document.getElementById('delScTitle').textContent = meta.title;
+  var sc = DEL_SC;
+  var period = sc.period ? '<strong>' + sc.period + '</strong>' : _delGrey('All periods');
+  var filterRows = sc.active_filters || [];
+  var filterHtml = filterRows.length ? filterRows.map(function(f){ return '<strong>'+f.key+'</strong>: '+f.values.join(', '); }).join(' &nbsp;&middot;&nbsp; ') : _delGrey('None (showing all)');
+  var rlsCount = (sc.rls_allowed_numbers||[]).length || (sc.rls_allowed_names||[]).length;
+  var rlsHtml = sc.rls_active ? '<strong style="color:#D97706;">Active</strong> &mdash; restricted to ' + rlsCount + ' propert'+(rlsCount===1?'y':'ies') : _delGrey('Full portfolio access');
+  var tableColHtml = (sc.table_columns||[]).length ? (sc.table_columns.map(function(c){return _delCode(c,'#F3F4F6');}).join(' ')) : _delGrey('Not available');
+  var coverage = '<strong>'+(sc.total_properties||0)+'</strong> propert'+((sc.total_properties||0)===1?'y':'ies')+' &nbsp;&middot;&nbsp; <strong>'+(sc.unit_count||0).toLocaleString()+'</strong> units';
+  var clauseNote = (sc.filter_clauses_count||0) + ' active SQL clause'+(sc.filter_clauses_count!==1?'s':'');
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+  html += _delRow('Period', period, false, true);
+  html += _delRow('Active Filters', filterHtml, false, true);
+  html += _delRow('Datasource', _delCode(sc.datasource||'web_ai.delinquency_drill_through'));
+  html += _delRow('Table Columns', tableColHtml);
+  html += _delRow('Formula', '<code style="font-family:monospace;font-size:12px;background:#FDFCFA;display:block;padding:4px 6px;border-radius:4px;">'+meta.formula+'</code>');
+  html += _delRow('SQL Filters', clauseNote);
+  html += _delRow('Coverage', coverage);
+  html += _delRow('Exclusions', '<strong style="color:#D44040;">LivCor</strong> excluded from all queries');
+  html += _delRow('RLS', rlsHtml);
+  html += _delRow('Notes', meta.notes, true);
+  html += '</table>';
+  document.getElementById('delScBody').innerHTML = html;
+  document.getElementById('delServiceCardModal').style.display = 'flex';
+}
+document.getElementById('delServiceCardModal').addEventListener('click', function(e){ if(e.target===this) this.style.display='none'; });
+</script>
+{% endif %}
 {% endblock %}

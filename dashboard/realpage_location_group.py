@@ -26,9 +26,9 @@ from selenium.common.exceptions import (
     TimeoutException, NoSuchElementException, UnexpectedAlertPresentException
 )
 
-# -- RealPage credentials --
-RP_USER = 'revenuemanagement@olympusproperty.com'
-RP_PASS = 'RevMgmt2026#'
+# -- RealPage credentials (set REALPAGE_USER and REALPAGE_PASSWORD in .env) --
+RP_USER = os.environ.get('REALPAGE_USER', 'revenuemanagement@olympusproperty.com')
+RP_PASS = os.environ.get('REALPAGE_PASSWORD', '')
 RP_LOGIN_URL = 'https://www.realpage.com/home/'
 RP_FINANCIAL_SUITE = (
     'https://www.realpage.com/home/product-redirect.html?prod=8&persona=362742'

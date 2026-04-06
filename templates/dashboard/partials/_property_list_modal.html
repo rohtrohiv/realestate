@@ -2,7 +2,26 @@
 <div id="drill-property-modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
   <div style="background:#fff;border-radius:16px;max-width:520px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
     <button onclick="document.getElementById('drill-property-modal').style.display='none'" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
-    <h2 style="margin-bottom:18px;color:#273B56;font-size:22px;font-weight:700;">Properties <span style="font-size:15px;color:#273B56;font-weight:500;">({{ property_list|length }})</span></h2>
+    <h2 style="margin-bottom:{% if is_developer %}10{% else %}18{% endif %}px;color:#273B56;font-size:22px;font-weight:700;display:flex;align-items:center;gap:8px;">
+      Properties <span style="font-size:15px;color:#273B56;font-weight:500;">({{ property_list|length }})</span>
+      {% if is_developer %}
+      <button type="button" onclick="(function(){var p=document.getElementById('drill-prop-sc');p.style.display=p.style.display==='none'?'block':'none';})()" style="background:none;border:none;outline:none;cursor:pointer;padding:3px;color:#94A3B8;display:inline-flex;align-items:center;vertical-align:middle;" title="Data source info">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      </button>
+      {% endif %}
+    </h2>
+    {% if is_developer %}
+    <div id="drill-prop-sc" style="display:none;margin-bottom:14px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;font-size:12px;line-height:1.6;color:#374151;">
+      <div style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">Data Source</div>
+      <div style="font-family:monospace;font-size:11px;background:#EFF6FF;border-radius:4px;padding:4px 8px;color:#1D4ED8;margin-bottom:8px;">{{ property_list_sc_source|default:"web_ai.total_unit_occupancy_drill_through" }}</div>
+      <div style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">Logic</div>
+      <div>{{ property_list_sc_logic|default:"DISTINCT community_name with active filters applied." }}</div>
+      {% if property_list_sc_count_reason %}
+      <div style="font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;margin:8px 0 4px;">Why {{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}?</div>
+      <div>{{ property_list_sc_count_reason }}</div>
+      {% endif %}
+    </div>
+    {% endif %}
     <div style="margin-bottom:14px;">
       <input id="drill-prop-search" type="text" placeholder="Search properties..." style="width:100%;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:15px;outline:none;box-sizing:border-box;" />
     </div>

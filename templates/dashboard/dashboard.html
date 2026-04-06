@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load humanize %}
-{% block title %}Property Dashboard | Olympus{% endblock %}
+{% block title %}Property Overview | Olympus{% endblock %}
 
 {% block period_indicator %}{% endblock %}
 
@@ -87,7 +87,7 @@ div[style*="width:100%"].drawer-open {
     background:#273B56;
     border:1px solid rgba(255,255,255,.15);
     color:#fff;font-size:13px;font-weight:600;
-    font-family:'DM Sans',Inter,sans-serif;
+    font-family:'DM Sans',system-ui,sans-serif;
     cursor:pointer;box-shadow:0 4px 16px rgba(39,59,86,.35);
     z-index:90;transition:left .28s ease, transform .18s, box-shadow .2s;
     white-space:nowrap;
@@ -100,9 +100,11 @@ div[style*="width:100%"].drawer-open {
     background:#1C2E47;
 }
 .filter-btn-label{ white-space:nowrap; }
+/* Page Health button removed */
 
 /* When filter pane is open, move the floating toggle to sit at the edge of the pane */
 .filter-open .filter-toggle-floating{left:calc(260px + 16px);transform:translateY(0)}
+/* removed */
 @media (max-width:1200px){
     .filter-open .filter-toggle-floating{left:calc(260px + 16px)}
 }
@@ -113,6 +115,7 @@ div[style*="width:100%"].drawer-open {
 
 /* When drawer opens, move the floating toggle to the drawer edge */
 .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
+/* removed */
 @media (max-width:1200px){
     .drawer-open .filter-toggle-floating{left:calc(280px + 16px)}
 }
@@ -577,12 +580,14 @@ select[multiple] option:checked {
    ═══════════════════════════════════════════ */
 
 /* Body font */
-body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; background: var(--page-bg) !important; }
+body { font-family: 'DM Sans', system-ui, sans-serif !important; background: var(--page-bg) !important; }
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 
 /* ── Page header ── */
 .dash-header {
     background: #fff; border-bottom: 1px solid var(--bdr);
-    padding: 10px 16px; margin-bottom: 24px; width: 100%;
+    padding: 10px 32px; margin: 0 -24px 28px;
+    position: sticky; top: 0; z-index: 50;
     display: flex; align-items: center; justify-content: space-between;
 }
 .page-crumb { font-size:11px; font-weight:500; color:var(--t3); letter-spacing:.04em; }
@@ -590,7 +595,7 @@ body { font-family: 'DM Sans', Inter, system-ui, sans-serif !important; backgrou
 .page-crumb a:hover { color:var(--gold); }
 .page-crumb-sep { color:var(--bdr2); margin:0 4px; }
 .page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
-.dash-sub { font-size:11px; color:var(--t3); }
+.dash-sub { font-size:12px; color:var(--t2); margin-top:2px; }
 
 /* ── Portfolio Summary ── */
 .portfolio-summary {
@@ -688,7 +693,7 @@ a.card.kpi:hover, div.card.kpi:hover {
     position: absolute;
     bottom: calc(100% + 10px);
     right: 0;
-    background: #1E293B;
+    background: #1C2C4A;
     color: #FDFCFA;
     font-size: 12px;
     font-weight: 400;
@@ -713,7 +718,7 @@ a.card.kpi:hover, div.card.kpi:hover {
     bottom: calc(100% + 4px);
     right: 6px;
     border: 6px solid transparent;
-    border-top-color: #1E293B;
+    border-top-color: #1C2C4A;
     pointer-events: none;
     opacity: 0;
     transition: opacity .15s ease;
@@ -768,7 +773,7 @@ a.card.kpi:hover, div.card.kpi:hover {
 .highlight-search { background: #fef9c3; color: #0B3A3F; }
 
 /* Container */
-.container { padding: 0 24px 48px !important; }
+.container { max-width: none !important; padding: 0 24px 48px !important; }
 
 /* Loading spinner */
 .loading-spinner { border-top-color: var(--aqua) !important; }
@@ -903,6 +908,7 @@ a.card.kpi:hover, div.card.kpi:hover {
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="filter-btn-label">Filters</span>
     </button>
+    {% comment %}Page Health button removed per user request{% endcomment %}
 
         <!-- FILTER PANE (inserted) -->
         <aside class="filter-pane" id="filterPane" aria-hidden="true">
@@ -1218,31 +1224,235 @@ a.card.kpi:hover, div.card.kpi:hover {
           <!-- Page header -->
           <div class="dash-header">
             <div>
-              <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Property Dashboard</div>
-              <div class="page-title-text">Property Dashboard</div>
+              <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Property Overview</div>
+              <div class="page-title-text">Property Overview</div>
             </div>
-            <div class="dash-sub">
-              {{ period_display_label|default:selected_period }} &nbsp;·&nbsp;
-              {% if property_list %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ property_list|length }} Propert{{ property_list|length|pluralize:"y,ies" }}</span>{% else %}{{ kpi.total_properties }} Properties{% endif %}
-              &nbsp;·&nbsp;{{ kpi.total_units|default:"—"|intcomma }} Units
+              {% include 'dashboard/partials/_insights_subheader.html' %}
             </div>
           </div>
 
           <!-- Portfolio Summary -->
+          {% if kpi.occupancy_raw or kpi.exposure or kpi.delinquency or kpi.renewal_conversion %}
           <div class="portfolio-summary">
             <p class="portfolio-summary-title">Portfolio Summary</p>
             <p class="portfolio-summary-text">
-              Portfolio performance remains stable with
+              {% if kpi.occupancy_raw >= 95 and kpi.exposure <= 7 and kpi.delinquency <= 2 %}Portfolio performance is <span class="ps-strong">strong</span> with{% elif kpi.occupancy_raw >= 93 and kpi.exposure <= 10 and kpi.delinquency <= 5 %}Portfolio performance remains <span class="ps-watch">stable</span> with{% else %}Portfolio performance <span class="ps-weak">needs attention</span> with{% endif %}
               {% if kpi.occupancy_raw >= 95 %}<span class="ps-strong">strong occupancy ({{ kpi.occupancy }})</span>{% elif kpi.occupancy_raw >= 93 %}<span class="ps-watch">moderate occupancy ({{ kpi.occupancy }})</span>{% else %}<span class="ps-weak">low occupancy ({{ kpi.occupancy }})</span>{% endif %}.
-              {% if kpi.exposure <= 5 %}Exposure is <span class="ps-strong">healthy</span>{% elif kpi.exposure <= 7 %}Exposure is <span class="ps-watch">worth monitoring</span>{% else %}Exposure is <span class="ps-weak">elevated</span>{% endif %} at {{ kpi.exposure|floatformat:1 }}%.
-              {% if kpi.delinquency <= 2 %}Delinquency is <span class="ps-strong">well-controlled</span>{% elif kpi.delinquency <= 5 %}Delinquency <span class="ps-watch">requires monitoring</span>{% else %}Delinquency is <span class="ps-weak">above threshold</span>{% endif %} at {{ kpi.delinquency|floatformat:1 }}%.
-              {% if kpi.renewal_conversion >= 55 %}Renewal conversion is <span class="ps-strong">strong</span> at {{ kpi.renewal_conversion }}%.{% elif kpi.renewal_conversion >= 45 %}Renewal conversion is <span class="ps-watch">moderate</span> at {{ kpi.renewal_conversion }}%.{% else %}Renewal conversion <span class="ps-weak">needs attention</span> at {{ kpi.renewal_conversion }}%.{% endif %}
+              {% if kpi.exposure %}{% if kpi.exposure <= 5 %}Exposure is <span class="ps-strong">healthy</span>{% elif kpi.exposure <= 7 %}Exposure is <span class="ps-watch">worth monitoring</span>{% else %}Exposure is <span class="ps-weak">elevated</span>{% endif %} at {{ kpi.exposure|floatformat:1 }}%.{% endif %}
+              {% if kpi.delinquency %}{% if kpi.delinquency <= 2 %}Delinquency is <span class="ps-strong">well-controlled</span>{% elif kpi.delinquency <= 5 %}Delinquency <span class="ps-watch">requires monitoring</span>{% else %}Delinquency is <span class="ps-weak">above threshold</span>{% endif %} at {{ kpi.delinquency|floatformat:1 }}%.{% endif %}
+              {% if kpi.renewal_conversion %}{% if kpi.renewal_conversion >= 55 %}Renewal conversion is <span class="ps-strong">strong</span>{% elif kpi.renewal_conversion >= 45 %}Renewal conversion is <span class="ps-watch">moderate</span>{% else %}Renewal conversion <span class="ps-weak">needs attention</span>{% endif %} at {{ kpi.renewal_conversion }}%.{% endif %}
+              {% if kpi.avg_turn_time %}Avg turn time is {% if kpi.avg_turn_time <= 10 %}<span class="ps-strong">fast</span>{% elif kpi.avg_turn_time <= 14 %}<span class="ps-watch">average</span>{% else %}<span class="ps-weak">slow</span>{% endif %} at {{ kpi.avg_turn_time }} days.{% endif %}
             </p>
           </div>
+          {% endif %}
 
-          {% include 'dashboard/partials/_kpi_cards.html' %}
+          {% include 'dashboard/partials/_dashboard_kpi_cards.html' %}
         </div>
         <div style="height:24px;"></div>
+
+        <!-- ══ Service Card Modal ══ -->
+        <div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
+          <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+              <div>
+                <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
+                <h3 id="scTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+              </div>
+              <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+            </div>
+            <div id="scBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+          </div>
+        </div>
+        <script>
+        var KPI_SERVICE_CARDS = {
+          occupancy: {
+            title: 'Occupancy',
+            formula: '(Occupied Units / Total Units) × 100',
+            tables: ['web_ai.olympus_lease_trend_analysis'],
+            fields: ['snapshotdate', 'total_units', 'occupied_units', 'percentage_occupacy'],
+            filters: ['Excludes LivCor (investor)', 'Filters: percentage_occupacy > 0 for avg', 'Manual overrides: #139 Coronado (384 units)'],
+            yoy: 'Compares selected period snapshot vs same date prior year from olympus_lease_trend_analysis',
+            exclusion_notes: ['Properties with 0% occupancy excluded from average calculation', 'Manual override: #139 Coronado on Briarwood (384 units) added when not in snapshot'],
+            notes: '<strong>Current month:</strong> Uses latest available snapshot_date (today or most recent).<br><strong>Prior month:</strong> Uses the last snapshot_date within that month (e.g. Apr-2025 → snapshot from 2025-04-30).<br>Snapshot data is daily from RealPage. Employee units count as occupied.'
+          },
+          exposure: {
+            title: 'Exposure (8 Weeks)',
+            formula: 'AVG(exposure) × 100  — exposure is stored as decimal fraction (0.089 = 8.9%)',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['exposure', 'enddateofmonth', 'property_number'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month end-date'],
+            yoy: 'Compares selected month vs same month prior year (e.g. Apr-2025 vs Apr-2024)',
+            notes: 'Represents % of units projected vacant and unleased within 8 weeks. Lower is better.<br><strong>Prior month:</strong> Uses enddateofmonth matching the selected period (e.g. 2025-04-30).'
+          },
+          renewal_conversion: {
+            title: 'Renewal Conversion',
+            formula: 'AVG(renewel_conversion) × 100',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth'],
+            filters: function() { return ['Excludes LivCor', 'Period: {{ selected_period|default:""|escapejs }}', 'Sub-line counts use SUM(renewed) / SUM(expirations)']; },
+            yoy: 'Compares selected month vs same month prior year',
+            notes: function() { return 'Percentage of expiring leases that were renewed as of {{ selected_period|default:""|escapejs }}.<br>renewel_conversion stored as decimal fraction (0.50 = 50%).<br>The displayed % is the average of per-property renewal rates. The sub-line (e.g. "678 of 1346") shows portfolio-wide totals.'; }
+          },
+          trade_out: {
+            title: 'Trade Out Analysis',
+            formula: 'AVG(new_lease_rent - prior_lease_rent) across all new leases',
+            tables: ['web_ai.olympus_lease_trend_analysis'],
+            fields: ['effective_rent (current)', 'effective_rent (prior year)'],
+            filters: ['Excludes LivCor', 'Only properties with positive trade-out data'],
+            yoy: 'N/A — shows current period trade-out amount',
+            notes: 'Shows average dollar difference between new lease rent and prior lease rent. Positive = rent increase on turnover.'
+          },
+          service_requests: {
+            title: 'Service Requests',
+            formula: 'SUM(service_request) across all properties',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['service_request', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'Period filter: enddateofmonth matches selected month'],
+            yoy: 'Compares selected month total vs same month prior year',
+            notes: 'Total open work orders (maintenance requests) across portfolio.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          avg_turn_time: {
+            title: 'Avg Turn Time',
+            formula: {% if kpi.turn_is_mtd %}'AVG(turnover_days) from completed turns MTD in analytics.fact_turnover_history WHERE is_current_turn = 1 AND move_in_date >= first of current month'{% else %}'Weighted pooled AVG(average_turn_time) from web_ai.olympus_lease_kpis_trend_monthly for period: {{ selected_period|default:""|escapejs }}'{% endif %},
+            tables: {% if kpi.turn_is_mtd %}['analytics.fact_turnover_history (LIVE MTD)']{% else %}['web_ai.olympus_lease_kpis_trend_monthly']{% endif %},
+            fields: ['turnover_days', 'move_in_date', 'is_current_turn', 'average_turn_time', 'enddateofmonth'],
+            filters: {% if kpi.turn_is_mtd %}['Excludes LivCor/Blackstone', 'Date filter: move_in_date >= first of current month', 'is_current_turn = 1 (only completed turns)', 'Mode: LIVE MTD — {{ kpi.turn_unit_count }} units turned as of today']{% else %}['Excludes LivCor/Blackstone', 'Period filter: enddateofmonth = {{ selected_period|default:""|escapejs }}']{% endif %},
+            yoy: 'Compares selected month vs same month prior year (historical only, not shown for MTD)',
+            notes: {% if kpi.turn_is_mtd %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Current mode: LIVE MTD</strong> \u2014 querying analytics.fact_turnover_history for units that completed their turn this month.<br><strong>{{ kpi.turn_unit_count }} units</strong> turned so far with an average of <strong>{{ kpi.avg_turn_time }} days</strong>.'{% else %}'Average days to make a unit rent-ready after move-out. Target: \u226410 days.<br><strong>Historical mode:</strong> Weighted pooled average from KPI monthly table for the selected period.'{% endif %}
+          },
+          delinquency: {
+            title: 'Delinquency',
+            formula: 'AVG(delinquency) × 100  — stored as decimal (0.032 = 3.2%)',
+            tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
+            fields: ['delinquency', 'd0_30', 'd30_60', 'd60_90', 'enddateofmonth'],
+            filters: ['Excludes LivCor', 'delinquency >= 0 AND delinquency <= 1 (outlier filter)', 'Falls back to prior month if current month data is incomplete'],
+            yoy: 'Compares selected month vs same month prior year',
+            exclusion_notes: ['Properties with delinquency &lt; 0 or &gt; 1 (100%) are excluded as outliers'],
+            notes: 'Percentage of rent past due. Extreme negative outliers filtered. Dollar amounts from d0_30 + d30_60 + d60_90.<br><strong>Current month:</strong> If data incomplete, falls back to last complete month and shows warning.<br><strong>Prior month:</strong> Uses enddateofmonth for the selected period.'
+          },
+          executed_rent_yoy: {
+            title: 'Executed Rent YoY',
+            formula: '((Current Avg Effective Rent − Prior Year Avg Effective Rent) / Prior Year Avg Effective Rent) × 100',
+            tables: ['web_ai.finance_scorecard (primary)', 'web_ai.olympus_lease_trend_analysis (fallback)'],
+            fields: ['executed_rent_yoy (scorecard)', 'effective_rent (trend analysis)', 'snapshotdate', 'month_end_date'],
+            filters: ['Excludes LivCor (both current and prior year)', 'Primary: finance scorecard filtered by period month_end_date', 'Fallback: snapshot effective_rent when scorecard returns NULL — LivCor excluded from both current snapshot AND prior year snapshot'],
+            yoy: 'Primary: scorecard executed_rent_yoy column filtered by month_end_date.<br>Fallback: AVG(effective_rent) on selected period snapshot vs AVG(effective_rent) on same date prior year.',
+            notes: '<strong>Current month:</strong> Scorecard usually has no data (month not closed). Fallback computes from latest daily snapshot effective_rent vs same date last year.<br><strong>Prior month:</strong> Scorecard should have data if month is closed. If not, same fallback applies using the last snapshot of that month.<br>Sub-line ($X,XXX avg rent · ±$XX vs PY) always uses snapshot effective_rent data.'
+          },
+          in_place_rent_per_sqft: {
+            title: 'In-Place Rent / Sq.Ft.',
+            formula: 'AVG(in_place_rent_per_sqft) OR AVG(avg_amount_per_sqft) from property portfolio',
+            tables: ['web_ai.finance_scorecard', 'DashboardPageService properties_list'],
+            fields: ['in_place_rent_per_sqft', 'avg_amount_per_sqft'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date'],
+            yoy: 'N/A',
+            notes: 'Average monthly rent per square foot across all occupied units.<br><strong>Prior month:</strong> Uses finance scorecard data for that month if available, otherwise portfolio avg from properties_list.'
+          },
+          yoy_change_operating_revenue: {
+            title: 'YoY Operating Revenue',
+            formula: 'AVG(yoy_operating_revenue) from finance scorecard',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['yoy_operating_revenue', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date matches selected month'],
+            yoy: 'Value IS the YoY comparison — scorecard pre-computes it',
+            notes: 'Year-over-year change in total operating revenue.<br><strong>Current month:</strong> Shows "—" if month not yet closed in finance scorecard.<br><strong>Prior month:</strong> Should have data if that month has been closed financially.'
+          },
+          yoy_change_expense: {
+            title: 'YoY Expense',
+            formula: 'AVG(yoy_operating_expense) from finance scorecard',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['yoy_operating_expense', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Period filter: month_end_date matches selected month'],
+            yoy: 'Value IS the YoY comparison — scorecard pre-computes it',
+            notes: 'Year-over-year change in total operating expenses.<br><strong>Current month:</strong> Shows "—" if month not yet closed in finance scorecard.<br><strong>Prior month:</strong> Should have data if that month has been closed financially.'
+          },
+          noi_percent_revenue: {
+            title: 'NOI as % of Revenue',
+            formula: '(Net Operating Income / Total Revenue) × 100',
+            tables: ['web_ai.finance_scorecard'],
+            fields: ['noi_percent_revenue', 'month_end_date'],
+            filters: ['Excludes LivCor', 'Shows N/A for current month (incomplete data)'],
+            yoy: 'N/A',
+            notes: 'Net Operating Income as a percentage of total revenue.<br><strong>Current month:</strong> Shows N/A since financial data is incomplete until month-end close.<br><strong>Prior month:</strong> Shows calculated value from finance scorecard if month is closed.'
+          }
+        };
+
+        // Exclusions data from server
+        var SC_EXCLUSIONS = {
+          livcor: {{ excluded_livcor_json|default:"[]"|safe }},
+          period: '{{ selected_period|default:""|escapejs }}',
+          total_props_before_filter: {{ total_props_before_filter|default:"0" }},
+          total_props_after_filter: {{ kpi.total_properties|default:"0" }},
+        };
+
+        function openServiceCard(kpiKey) {
+          var sc = KPI_SERVICE_CARDS[kpiKey];
+          if (!sc) return;
+          document.getElementById('scTitle').textContent = sc.title;
+          var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
+          var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
+          var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+          var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+          // Exclusions section
+          var exHtml = '<div style="margin-bottom:8px;"><strong style="color:#D44040;">LivCor properties excluded:</strong> ' + (SC_EXCLUSIONS.livcor.length || 0) + ' properties</div>';
+          if (SC_EXCLUSIONS.livcor.length > 0) {
+            exHtml += '<details style="margin-bottom:8px;"><summary style="cursor:pointer;color:#6B7280;font-size:12px;">Show excluded LivCor properties (' + SC_EXCLUSIONS.livcor.length + ')</summary>';
+            exHtml += '<div style="max-height:150px;overflow-y:auto;margin-top:6px;font-size:11px;color:#6B7280;columns:2;column-gap:16px;">';
+            SC_EXCLUSIONS.livcor.forEach(function(p){ exHtml += '<div style="break-inside:avoid;padding:1px 0;">' + p + '</div>'; });
+            exHtml += '</div></details>';
+          }
+          if (sc.exclusion_notes) {
+            sc.exclusion_notes.forEach(function(n){ exHtml += '<div style="margin-top:4px;">' + n + '</div>'; });
+          }
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Exclusions</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + exHtml + '</td></tr>';
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
+          var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
+          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+          html += '</table>';
+          document.getElementById('scBody').innerHTML = html;
+          document.getElementById('serviceCardModal').style.display = 'flex';
+        }
+        // ── Inject gear icons onto KPI cards ──
+        var _gearSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>';
+        var _kpiLabelMap = {
+          'occupancy': 'occupancy',
+          'exposure (8 wks)': 'exposure',
+          'exposure': 'exposure',
+          'renewal conv.': 'renewal_conversion',
+          'renewal conversion': 'renewal_conversion',
+          'trade out': 'trade_out',
+          'service requests': 'service_requests',
+          'avg turn time': 'avg_turn_time',
+          'delinquency': 'delinquency',
+          'executed rent yoy': 'executed_rent_yoy',
+          'in-place rent/sqft': 'in_place_rent_per_sqft',
+          'in-place rent / sq.ft.': 'in_place_rent_per_sqft',
+          'yoy operating revenue': 'yoy_change_operating_revenue',
+          'yoy expense': 'yoy_change_expense',
+          'noi as % of revenue': 'noi_percent_revenue',
+          'noi % revenue': 'noi_percent_revenue',
+        };
+        document.querySelectorAll('.health-card').forEach(function(card) {
+          var labelEl = card.querySelector('div[style*="text-transform:uppercase"]') || card.querySelector('div[style*="letter-spacing"]');
+          if (!labelEl) return;
+          var label = labelEl.textContent.toLowerCase().trim();
+          var key = _kpiLabelMap[label];
+          if (!key || !KPI_SERVICE_CARDS[key]) return;
+          var btn = document.createElement('button');
+          btn.innerHTML = _gearSvg;
+          btn.title = 'Service Card: ' + KPI_SERVICE_CARDS[key].title;
+          btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); openServiceCard(key); };
+          btn.style.cssText = 'position:absolute;bottom:8px;right:8px;background:none;border:none;cursor:pointer;opacity:0;transition:opacity .2s;color:#9CA3AF;padding:4px;border-radius:6px;z-index:10;';
+          card.style.position = 'relative';
+          card.appendChild(btn);
+          card.addEventListener('mouseenter', function() { btn.style.opacity = '1'; });
+          card.addEventListener('mouseleave', function() { btn.style.opacity = '0'; });
+        });
+        </script>
 
         <!-- Modal for Total Units List -->
     <div id="units-modal" class="modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;">
@@ -2240,6 +2450,72 @@ a.card.kpi:hover, div.card.kpi:hover {
             }
         }
     });
+})();
+</script>
+<script>
+// ── Pass dashboard filters to drill-through links ──────────────────────────
+// When a user clicks a KPI card or chart drill-through link, carry the
+// current dashboard filters (investor, regional_manager, community, period)
+// so the drill-through page shows the same filtered data.
+(function(){
+    var FILTER_KEYS = [
+        'investor', 'regional_manager', 'community',
+        'period_mode', 'period_year', 'period_quarter', 'period_month', 'period'
+    ];
+
+    // Server-resolved period params (handles defaulted period not in URL)
+    var SERVER_PERIOD = {{ drill_period_json|default:"{}"|safe }};
+
+    function getDashboardFilterParams(){
+        var cur = new URLSearchParams(window.location.search);
+        var out = new URLSearchParams();
+        FILTER_KEYS.forEach(function(key){
+            cur.getAll(key).forEach(function(v){ if(v) out.append(key, v); });
+        });
+        // If no period params from URL, use server-resolved defaults
+        var hasPeriod = out.has('period_mode') || out.has('period_month') || out.has('period_year');
+        if(!hasPeriod && SERVER_PERIOD){
+            Object.keys(SERVER_PERIOD).forEach(function(k){
+                if(SERVER_PERIOD[k]) out.append(k, SERVER_PERIOD[k]);
+            });
+        }
+        return out;
+    }
+
+    function updateDrillLinks(){
+        var filterParams = getDashboardFilterParams();
+        if(!filterParams.toString()) return;  // no active filters or period — leave links as-is
+
+        // Build return_url so the drill-through "Back" button restores the filtered dashboard
+        var returnUrl = window.location.pathname + window.location.search;
+
+        document.querySelectorAll('a.card.kpi, a.chart-details-btn').forEach(function(link){
+            var href = link.getAttribute('href');
+            if(!href || href === '#' || href.startsWith('javascript:')) return;
+
+            // Parse existing href and merge dashboard filters
+            var parts = href.split('?');
+            var base = parts[0];
+            var existing = new URLSearchParams(parts[1] || '');
+
+            // Add dashboard filters (don't overwrite if the link already has them)
+            filterParams.forEach(function(val, key){
+                if(!existing.has(key)) existing.append(key, val);
+            });
+
+            // Always set return_url so "Back to Dashboard" preserves filters
+            if(!existing.has('return_url')) existing.set('return_url', returnUrl);
+
+            link.setAttribute('href', base + '?' + existing.toString());
+        });
+    }
+
+    // Run after DOM is ready
+    if(document.readyState === 'loading'){
+        document.addEventListener('DOMContentLoaded', updateDrillLinks);
+    } else {
+        updateDrillLinks();
+    }
 })();
 </script>
 
@@ -4426,32 +4702,112 @@ document.addEventListener('click', function(e) {
 </script>
 
 <!-- ── Property Snapshot Modal ── -->
-<div id="property-snapshot-modal" onclick="event.stopPropagation();event.preventDefault();if(event.target===this)closePropertySnapshot();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();">
-    <div class="snap-content">
-        <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
-        <h2 id="snapshot-title">Property Snapshot</h2>
-        <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
-        <table id="snapshot-table">
-            <thead>
-                <tr>
-                    <th style="width:40px;">#</th>
-                    <th data-sort="name" onclick="sortSnapshot('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
-                    <th data-sort="value" onclick="sortSnapshot('value');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
-                </tr>
-            </thead>
-            <tbody id="snapshot-tbody"></tbody>
-        </table>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+#property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
+#property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
+#property-snapshot-modal .snap-header { flex-shrink:0;padding:28px 32px 12px 32px;cursor:move; }
+.dragging { opacity:0.95;box-shadow:0 30px 80px rgba(0,0,0,0.35) !important; }
+#property-snapshot-modal .snap-body { flex:1;overflow-y:auto;padding:0 32px 28px 32px; }
+#property-snapshot-modal .snap-close { float:right;background:none;border:none;font-size:26px;cursor:pointer;color:#6D6A63;line-height:1; }
+#property-snapshot-modal .snap-close:hover { color:#0B3A3F; }
+#property-snapshot-modal h2 { margin:0 0 16px;color:#0B3A3F;font-size:20px;font-weight:700; }
+#snapshot-search { width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none;box-sizing:border-box; }
+#snapshot-search:focus { border-color:#273B56;box-shadow:0 0 0 2px rgba(39,59,86,0.15); }
+#snapshot-table { width:100%;border-collapse:collapse; }
+#snapshot-table th { text-align:left;padding:8px 10px;border-bottom:2px solid #E5E7EB;font-size:12px;color:#6B7280;cursor:pointer;user-select:none;position:sticky;top:0;background:#fff;z-index:1; }
+#snapshot-table td { padding:8px 10px;border-bottom:1px solid #F3F4F6;font-size:13px; }
+#snapshot-table tr:hover td { background:#F9FAFB; }
+.snap-rank { display:inline-block;width:22px;text-align:center;font-weight:600;color:#9CA3AF; }
+.snap-rank.top3 { color:#C69214;font-weight:700; }
+.snap-selectable { transition: background .15s, border-left .15s; border-left: 3px solid transparent; cursor: pointer; }
+.snap-selectable:hover { background: #FAFAFA; }
+.snap-selectable.selected { background: #F5F3FF; border-left: 3px solid #6D28D9; }
+.snap-selectable.selected:hover { background: #EDE9FE; }
+.snap-selectable.selected td:first-child { color: #6D28D9; font-weight: 700; }
+</style>
+<div id="property-snapshot-modal" onmousedown="if(event.target===this)this._closeIntent=true;else this._closeIntent=false;" onclick="if(event.target===this&&this._closeIntent)closePropertySnapshot();this._closeIntent=false;">
+  <div class="snap-content">
+    <div class="snap-header">
+      <button class="snap-close" onclick="event.preventDefault();event.stopPropagation();closePropertySnapshot();">&times;</button>
+      <h2 id="snapshot-title">Property Snapshot</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:-10px 0 12px;flex-wrap:wrap;gap:8px;">
+        <span id="snapshot-asof" style="font-size:13px;color:#6D6A63;font-weight:500;"></span>
+        <span id="snapHeaderSelected" style="display:none;">
+          <button id="snapHeaderShowBtn" onclick="drillSelectedProperties();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 14px;border-radius:8px;font-size:12px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#F5F3FF;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#EDE9FE'" onmouseout="this.style.background='#F5F3FF'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapHeaderSelectedLabel">Show Selected (0)</span>
+          </button>
+          <button onclick="_snapSelected.clear();document.querySelectorAll('.snap-selectable.selected').forEach(function(r){r.classList.remove('selected');});_updateSnapSelectedBtn();" style="background:none;border:none;color:#94A3B8;cursor:pointer;font-size:11px;font-weight:600;padding:4px 6px;" title="Clear selection">Clear</button>
+        </span>
+      </div>
+      <input type="text" id="snapshot-search" placeholder="Search properties..." oninput="filterSnapshotTable();">
     </div>
+    <div class="snap-body">
+      <div id="snapExportBar" style="display:none;margin-bottom:10px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button onclick="toggleSelectAll();" id="snapSelectAllBtn" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #94A3B8;color:#64748B;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F8FAFC'" onmouseout="this.style.background=_snapSelected.size?'#F5F3FF':'#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapSelectAllLabel">Select All</span>
+          </button>
+          <button onclick="exportSnapshotExcel();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Excel
+          </button>
+          <button onclick="emailSnapshot();" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+            Email
+          </button>
+          <button id="snapShowSelected" onclick="drillSelectedProperties();" style="display:none;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;font-size:11px;font-weight:600;border:1.5px solid #6D28D9;color:#6D28D9;background:#fff;cursor:pointer;transition:all .15s;" onmouseover="this.style.background='#F5F3FF'" onmouseout="this.style.background='#fff'">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span id="snapSelectedLabel">Show Selected (0)</span>
+          </button>
+        </div>
+      </div>
+      <table id="snapshot-table">
+        <thead><tr>
+          <th style="width:40px;">#</th>
+          <th data-sort="name" onclick="sortSnapshot('name');">Property Name <span class="sort-arrow">&#9660;</span></th>
+          <th data-sort="value" onclick="sortSnapshot('value');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>
+        </tr></thead>
+        <tbody id="snapshot-tbody"></tbody>
+      </table>
+      <!-- Unit Detail Panel (drill-down on row click) -->
+      <div id="db-unit-detail-panel" style="display:none;margin-top:16px;border-top:2px solid #273B56;padding-top:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="db-unit-detail-title" style="font-size:16px;font-weight:700;color:#0B3A3F;"></span>
+            <span id="db-unit-detail-count" style="font-size:13px;color:#6D6A63;"></span>
+            <span id="dbDetailActions" style="display:none;">
+              <button onclick="_dbExportDetailExcel();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #22915A;color:#22915A;background:#fff;cursor:pointer;" onmouseover="this.style.background='#F0FDF4'" onmouseout="this.style.background='#fff'">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Excel
+              </button>
+              <button onclick="_dbEmailDetailEml();" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;font-size:10px;font-weight:600;border:1.5px solid #2E86C1;color:#2E86C1;background:#fff;cursor:pointer;" onmouseover="this.style.background='#EFF6FF'" onmouseout="this.style.background='#fff'">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                Email
+              </button>
+            </span>
+          </div>
+          <button onclick="document.getElementById('db-unit-detail-panel').style.display='none';" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6D6A63;">&times;</button>
+        </div>
+        <div id="db-unit-detail-loading" style="display:none;text-align:center;padding:20px;color:#6D6A63;">Loading unit details...</div>
+        <div id="db-unit-detail-body" style="max-height:600px;overflow:auto;resize:both;min-height:150px;min-width:300px;border:1px solid #E5E7EB;padding-bottom:4px;"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
 // ── Property Snapshot logic (lazy-loaded via AJAX) ──
 var _snapshotData = null;  // null = not yet fetched
+var _userSignature = '{{ user_signature_html|escapejs }}';
 var _snapSortKey = 'value';
 var _snapSortAsc = false;
 var _snapCurrentKey = '';
 var _snapFetching = false;
 var _snapModalOpen = false;
+var _snapSelected = new Set();
 
 function _getSnapshotUrl() {
     // Build URL preserving current dashboard filters
@@ -4464,10 +4820,11 @@ function openPropertySnapshot(kpiKey) {
     _snapModalOpen = true;
     _snapSortKey = 'value';
     _snapSortAsc = false;
+    _snapSelected.clear();
+    _updateSnapSelectedBtn();
     document.getElementById('snapshot-search').value = '';
-    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
-    document.querySelector('#snapshot-table thead th[data-sort="value"]').classList.add('active-sort');
-    document.querySelector('#snapshot-table thead th[data-sort="value"] .sort-arrow').innerHTML = '&#9660;';
+    document.getElementById('snapExportBar').style.display = 'block';
+    document.getElementById('db-unit-detail-panel').style.display = 'none';
 
     if (_snapshotData) {
         // Data already cached — show immediately
@@ -4510,6 +4867,20 @@ function _showSnapshot(kpiKey) {
         return;
     }
     document.getElementById('snapshot-title').textContent = kpi.label + ' by Property';
+    // Show "As of" date — use snapshot data date, URL param, or today
+    var asOfEl = document.getElementById('snapshot-asof');
+    if (asOfEl) {
+        var asOfDisplay = '';
+        if (_snapshotData && _snapshotData._as_of_date) {
+            asOfDisplay = _snapshotData._as_of_date;
+        } else {
+            var params = new URLSearchParams(window.location.search);
+            var pm = params.get('period_month') || params.get('period') || '';
+            if (pm) { asOfDisplay = pm; }
+            else { var _d = new Date(); asOfDisplay = String(_d.getMonth()+1).padStart(2,'0') + '-' + String(_d.getDate()).padStart(2,'0') + '-' + _d.getFullYear(); }
+        }
+        asOfEl.textContent = 'As of ' + asOfDisplay;
+    }
     renderSnapshotTable(kpi.rows);
     document.getElementById('property-snapshot-modal').style.display = 'flex';
 }
@@ -4532,38 +4903,150 @@ function renderSnapshotTable(rows) {
             va = (va || '').toLowerCase(); vb = (vb || '').toLowerCase();
             return _snapSortAsc ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
         }
+        if (_snapSortKey === 'code') {
+            va = parseInt(va) || 0; vb = parseInt(vb) || 0;
+            return _snapSortAsc ? va - vb : vb - va;
+        }
         va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
         return _snapSortAsc ? va - vb : vb - va;
     });
     var kpi = _snapshotData[_snapCurrentKey] || {};
-    var unit = kpi.unit || '';
-    var prefix = kpi.prefix || '';
-    var tbody = document.getElementById('snapshot-tbody');
+    var unit = kpi.unit || '', prefix = kpi.prefix || '';
+    var isPercent = unit === '%';
+
+    // Check if rows have extra detail fields
+    var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
+    var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
+    var hasExposure = _snapCurrentKey === 'exposure' && sorted.length > 0 && sorted[0].vacant !== undefined;
+    var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
+    var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
+    var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
+
+    // Update table header dynamically
+    var thead = document.querySelector('#snapshot-table thead tr');
+    var codeHdr = '<th data-sort="code" onclick="sortSnapshot(\'code\');" style="width:50px;">Code <span class="sort-arrow">&#9660;</span></th>';
+    if (hasExpirations) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Conv % <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasExposure) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasOccupied) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasServiceReq) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
+    } else if (hasDelinquency) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th>';
+    } else {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+    }
+
     var html = '';
+    var sumVal = 0, sumExp = 0, sumRenewed = 0, sumOcc = 0, sumTotal = 0, sumVacant = 0;
+
     for (var i = 0; i < sorted.length; i++) {
         var r = sorted[i];
-        var rankCls = i < 3 ? 'snap-rank top3' : 'snap-rank';
-        var displayVal = prefix + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: unit === '%' ? 2 : 0, maximumFractionDigits: 2}) : r.value) + unit;
-        html += '<tr><td><span class="' + rankCls + '">' + (i + 1) + '</span></td>';
-        html += '<td>' + r.name + '</td>';
-        html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+        var _dp = hasDelinquency ? '$' : prefix;
+        var displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
+        sumVal += (parseFloat(r.value) || 0);
+
+        var eNameAttr = r.name.replace(/"/g,'&quot;');
+        var eName = r.name.replace(/'/g, "\\'");
+        var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
+        html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
+        html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
+        html += '<td>' + r.name + ' <span onclick="event.stopPropagation();_dbDrillProperty(\'' + eName + '\');" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
+
+        if (hasExpirations) {
+            var exp = r.expirations || 0;
+            var ren = r.renewed || 0;
+            sumExp += exp;
+            sumRenewed += ren;
+            html += '<td style="text-align:right;">' + exp + '</td>';
+            html += '<td style="text-align:right;">' + ren + '</td>';
+        } else if (hasExposure) {
+            var _expUnits = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+            sumVacant += _expUnits;
+            sumTotal += (r.total || 0);
+            html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
+            html += '<td style="text-align:right;">' + _expUnits + '</td>';
+        } else if (hasOccupied) {
+            sumOcc += (r.occupied || 0);
+            sumTotal += (r.total || 0);
+            sumVacant += (r.vacant || 0);
+            html += '<td style="text-align:right;">' + (r.occupied || 0).toLocaleString() + '</td>';
+            html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
+            html += '<td style="text-align:right;">' + (r.vacant || 0).toLocaleString() + '</td>';
+        } else if (hasDelinquency) {
+            var _d030 = r.d0_30 || 0, _d3160 = r.d31_60 || 0, _d6190 = r.d61_90 || 0, _d90p = r.d90_plus || 0;
+            html += '<td style="text-align:right;color:#D47820;">' + (_d030 > 0 ? '$' + _d030.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#D44040;">' + (_d3160 > 0 ? '$' + _d3160.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#B91C1C;">' + (_d6190 > 0 ? '$' + _d6190.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:#7F1D1D;">' + (_d90p > 0 ? '$' + _d90p.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+        } else if (hasServiceReq) {
+            html += '<td style="text-align:right;font-weight:600;">' + r.opened + '</td>';
+            html += '<td style="text-align:right;color:#22915A;">' + r.closed + '</td>';
+            html += '<td style="text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+            html += '</tr>';
+        }
+
+        if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
     }
-    tbody.innerHTML = html;
+
+    // Footer / total row
+    html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+    html += '<td></td>';
+
+    if (hasExpirations) {
+        var totalConv = sumExp > 0 ? (sumRenewed / sumExp * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + sumExp.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumRenewed.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + totalConv + '%</td>';
+    } else if (hasExposure) {
+        var expFooterPct = sumTotal > 0 ? (sumVacant / sumTotal * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + expFooterPct + '%</td>';
+    } else if (hasOccupied) {
+        var occFooterVal = sumTotal > 0 ? (sumOcc / sumTotal * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + sumOcc.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumTotal.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + sumVacant.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;">' + prefix + occFooterVal + unit + '</td>';
+    } else if (hasServiceReq) {
+        var _srOpened = 0, _srClosed = 0, _srDaysSum = 0, _srDaysCount = 0;
+        sorted.forEach(function(r) { _srOpened += r.opened; _srClosed += r.closed; if (r.avg_days !== null && r.closed > 0) { _srDaysSum += r.avg_days * r.closed; _srDaysCount += r.closed; } });
+        var _srAvg = _srDaysCount > 0 ? (_srDaysSum / _srDaysCount).toFixed(1) + 'd' : '\u2014';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;font-weight:700;">' + _srOpened.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;color:#22915A;">' + _srClosed.toLocaleString() + '</td>';
+        html += '<td style="text-align:right;color:#6D6A63;">' + _srAvg + '</td>';
+    } else if (hasDelinquency) {
+        var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
+        sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">$' + _ft030.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft3160.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    } else {
+        html += '<td>Total (' + sorted.length + ')</td>';
+        if (isPercent) {
+            html += '<td style="text-align:right;">' + prefix + (sumVal / sorted.length).toFixed(2) + unit + '</td>';
+        } else {
+            html += '<td style="text-align:right;">' + prefix + sumVal.toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
+        }
+    }
+    html += '</tr>';
+
+    document.getElementById('snapshot-tbody').innerHTML = html;
 }
 
 function sortSnapshot(key) {
-    if (_snapSortKey === key) {
-        _snapSortAsc = !_snapSortAsc;
-    } else {
-        _snapSortKey = key;
-        _snapSortAsc = key === 'name';
-    }
-    document.querySelectorAll('#snapshot-table thead th').forEach(function(th) { th.classList.remove('active-sort'); });
-    var activeTh = document.querySelector('#snapshot-table thead th[data-sort="' + key + '"]');
-    if (activeTh) {
-        activeTh.classList.add('active-sort');
-        activeTh.querySelector('.sort-arrow').innerHTML = _snapSortAsc ? '&#9650;' : '&#9660;';
-    }
+    if (_snapSortKey === key) { _snapSortAsc = !_snapSortAsc; }
+    else { _snapSortKey = key; _snapSortAsc = key === 'name'; }
     filterSnapshotTable();
 }
 
@@ -4573,6 +5056,748 @@ function filterSnapshotTable() {
     var q = document.getElementById('snapshot-search').value.toLowerCase();
     var filtered = kpi.rows.filter(function(r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
     renderSnapshotTable(filtered);
+}
+
+// ── Selection tracking ──
+function toggleSnapRow(tr, name) {
+    if (_snapSelected.has(name)) {
+        _snapSelected.delete(name);
+        tr.classList.remove('selected');
+    } else {
+        _snapSelected.add(name);
+        tr.classList.add('selected');
+    }
+    _updateSnapSelectedBtn();
+}
+
+function toggleSelectAll() {
+    var rows = document.querySelectorAll('#snapshot-tbody .snap-selectable');
+    var allNames = [];
+    rows.forEach(function(tr) { var n = tr.getAttribute('data-prop'); if (n) allNames.push(n); });
+    var allSelected = allNames.length > 0 && allNames.every(function(n) { return _snapSelected.has(n); });
+    if (allSelected) {
+        _snapSelected.clear();
+        rows.forEach(function(tr) { tr.classList.remove('selected'); });
+    } else {
+        allNames.forEach(function(n) { _snapSelected.add(n); });
+        rows.forEach(function(tr) { tr.classList.add('selected'); });
+    }
+    _updateSnapSelectedBtn();
+}
+
+function _updateSnapSelectedBtn() {
+    var n = _snapSelected.size;
+    // Update "Show Selected" button in scroll area
+    var btn = document.getElementById('snapShowSelected');
+    var label = document.getElementById('snapSelectedLabel');
+    if (btn) {
+        if (n > 0) { btn.style.display = 'inline-flex'; label.textContent = 'Show Selected (' + n + ')'; }
+        else { btn.style.display = 'none'; }
+    }
+    // Update sticky header "Show Selected" indicator
+    var hdrWrap = document.getElementById('snapHeaderSelected');
+    var hdrLabel = document.getElementById('snapHeaderSelectedLabel');
+    if (hdrWrap) {
+        if (n > 0) {
+            hdrWrap.style.display = 'inline-flex';
+            hdrWrap.style.alignItems = 'center';
+            hdrWrap.style.gap = '4px';
+            hdrLabel.textContent = 'Show Selected (' + n + ')';
+        } else {
+            hdrWrap.style.display = 'none';
+        }
+    }
+    // Update "Select All" / "Clear All" button label
+    var rows = document.querySelectorAll('#snapshot-tbody .snap-selectable');
+    var totalRows = 0;
+    rows.forEach(function(tr) { if (tr.getAttribute('data-prop')) totalRows++; });
+    var allSelected = totalRows > 0 && n >= totalRows;
+    var lbl = allSelected ? 'Clear All' : 'Select All';
+    var saBtn = document.getElementById('snapSelectAllBtn');
+    if (saBtn) {
+        var span = saBtn.querySelector('span');
+        if (span) span.textContent = lbl;
+        if (allSelected) {
+            saBtn.style.borderColor = '#6D28D9'; saBtn.style.color = '#6D28D9'; saBtn.style.background = '#F5F3FF';
+        } else {
+            saBtn.style.borderColor = '#94A3B8'; saBtn.style.color = '#64748B'; saBtn.style.background = '#fff';
+        }
+    }
+}
+
+function _getSelectedPropertyNames() {
+    return Array.from(_snapSelected);
+}
+
+function drillSelectedProperties() {
+    var names = _getSelectedPropertyNames();
+    if (!names.length) return;
+    if (names.length === 1) {
+        _dbDrillProperty(names[0]);
+    } else {
+        _dbDrillMultipleProperties(names);
+    }
+}
+
+function _dbDrillMultipleProperties(names) {
+    var key = _snapCurrentKey;
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var titleEl = document.getElementById('db-unit-detail-title');
+    var countEl = document.getElementById('db-unit-detail-count');
+    _dbDetailPropertyName = names.join(', ');
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    titleEl.textContent = names.length + ' Properties \u2014 Detail';
+    countEl.textContent = 'Loading...';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+    // Fetch all properties in parallel, then combine results
+    var promises = names.map(function(name) {
+        var params = new URLSearchParams(window.location.search);
+        var asOf = params.get('as_of') || '';
+        if (!asOf) {
+            var pm = params.get('period_month') || '';
+            if (pm) {
+                var _months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+                var _pmMatch = pm.match(/([A-Za-z]{3})-(\d{4})/);
+                if (_pmMatch) {
+                    var _yr = parseInt(_pmMatch[2]), _mn = parseInt(_months[_pmMatch[1]] || '01');
+                    var _lastDay = new Date(_yr, _mn, 0).getDate();
+                    asOf = _yr + '-' + String(_mn).padStart(2,'0') + '-' + String(_lastDay).padStart(2,'0');
+                }
+            }
+        }
+        if (!asOf) { var _now = new Date(); asOf = _now.getFullYear() + '-' + String(_now.getMonth()+1).padStart(2,'0') + '-' + String(_now.getDate()).padStart(2,'0'); }
+        var apiUrl;
+        if (key === 'occupancy' || key === 'total_units') apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'exposure') apiUrl = '/api/exposure-pit/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'renewal_conversion') apiUrl = '/api/renewal-conversion-units/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'delinquency') apiUrl = '/api/delinquency-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'service_requests') apiUrl = '/api/service-request-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'avg_turn_time') apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        else if (key === 'trade_out') apiUrl = '/api/trade-out-leases/?property_name=' + encodeURIComponent(name) + '&month=' + (params.get('period_month') || '');
+        else apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(name) + '&as_of=' + asOf;
+        return fetch(apiUrl).then(function(r) { return r.json(); }).then(function(data) { return {name: name, data: data}; });
+    });
+
+    Promise.all(promises).then(function(results) {
+        loading.style.display = 'none';
+        document.getElementById('dbDetailActions').style.display = 'inline';
+        // Combine all data and render each property section
+        var allUnits = [];
+        var combinedHtml = '';
+        results.forEach(function(result) {
+            _dbDetailData = result.data;
+            _dbDetailPropertyName = result.name;
+            _dbRenderDetail(key, result.data, result.name);
+            combinedHtml += body.innerHTML + '<div style="margin:16px 0;border-top:2px solid #E5E7EB;"></div>';
+        });
+        var totalUnits = 0;
+        results.forEach(function(r) { totalUnits += (r.data.units || []).length; });
+        titleEl.textContent = names.length + ' Properties \u2014 Detail';
+        countEl.textContent = totalUnits + ' total units';
+        body.innerHTML = combinedHtml;
+    }).catch(function(err) {
+        loading.style.display = 'none';
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error: ' + err.message + '</div>';
+    });
+}
+
+// ── Unit-level drill-down for all KPI types ──
+var _dbDetailData = null;
+var _dbDetailPropertyName = null;
+
+function _dbDrillProperty(propertyName) {
+    var key = _snapCurrentKey;
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var titleEl = document.getElementById('db-unit-detail-title');
+    var countEl = document.getElementById('db-unit-detail-count');
+    _dbDetailPropertyName = propertyName;
+    _dbDetailData = null;
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    countEl.textContent = '';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+    // Determine API and label based on KPI type
+    var apiUrl, label;
+    var params = new URLSearchParams(window.location.search);
+    var asOf = params.get('as_of') || '';
+    // Convert period_month (e.g. "Jan-2026") to as_of date (end of month)
+    if (!asOf) {
+        var pm = params.get('period_month') || '';
+        if (pm) {
+            var _months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+            var _pmMatch = pm.match(/([A-Za-z]{3})-(\d{4})/);
+            if (_pmMatch) {
+                var _yr = parseInt(_pmMatch[2]), _mn = parseInt(_months[_pmMatch[1]] || '01');
+                var _lastDay = new Date(_yr, _mn, 0).getDate();
+                asOf = _yr + '-' + String(_mn).padStart(2,'0') + '-' + String(_lastDay).padStart(2,'0');
+            }
+        }
+    }
+    if (!asOf) {
+        var _now = new Date();
+        asOf = _now.getFullYear() + '-' + String(_now.getMonth()+1).padStart(2,'0') + '-' + String(_now.getDate()).padStart(2,'0');
+    }
+    var asOfQS = '&as_of=' + asOf;
+    if (key === 'occupancy' || key === 'total_units') {
+        label = 'Unit Detail';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'renewal_conversion') {
+        label = 'Renewal Detail';
+        apiUrl = '/api/renewal-conversion-units/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'trade_out') {
+        label = 'Trade Out Leases';
+        apiUrl = '/api/trade-out-leases/?property_name=' + encodeURIComponent(propertyName) + '&month=' + (params.get('period_month') || '');
+    } else if (key === 'exposure') {
+        label = 'Exposure Detail';
+        apiUrl = '/api/exposure-pit/?property_name=' + encodeURIComponent(propertyName) + (asOf ? '&as_of=' + asOf : '');
+    } else if (key === 'delinquency') {
+        label = 'Delinquency Detail';
+        apiUrl = '/api/delinquency-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'service_requests') {
+        label = 'Service Requests';
+        apiUrl = '/api/service-request-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'avg_turn_time') {
+        label = 'Turn Time Detail';
+        apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
+        label = 'Rent / Sq.Ft. by Unit';
+        apiUrl = '/api/rent-sqft-detail/?property_name=' + encodeURIComponent(propertyName);
+    } else {
+        label = 'Detail';
+        apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    }
+    titleEl.textContent = propertyName + ' \u2014 ' + label;
+
+    fetch(apiUrl)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            loading.style.display = 'none';
+            document.getElementById('dbDetailActions').style.display = 'inline';
+            _dbDetailData = data;
+            _dbRenderDetail(key, data, propertyName);
+        })
+        .catch(function(err) {
+            loading.style.display = 'none';
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading data: ' + err.message + '</div>';
+        });
+}
+
+function _dbRenderDetail(key, data, propName) {
+    var body = document.getElementById('db-unit-detail-body');
+    var countEl = document.getElementById('db-unit-detail-count');
+
+    if (key === 'occupancy' || key === 'total_units') {
+        var units = data.units || [];
+        // Show occupied, vacant, occ%, and as-of date from the snapshot row
+        var _propRow = (_snapshotData && _snapshotData.occupancy && _snapshotData.occupancy.rows || [])
+            .find(function(r) { return r.name === propName; });
+        var _asOfDate = (_snapshotData && _snapshotData._as_of_date) || '';
+        if (_propRow) {
+            var _occ = _propRow.occupied || 0;
+            var _tot = _propRow.total || 0;
+            var _vac = _tot - _occ;
+            var _pct = _tot > 0 ? (_occ / _tot * 100).toFixed(1) : '0.0';
+            countEl.innerHTML = '<span>' + _occ + ' occupied</span>'
+                + ' &middot; <span>' + _vac + ' vacant</span>'
+                + ' &middot; <span>' + _tot + ' units</span>'
+                + ' &middot; <span style="font-weight:600;">' + _pct + '% occupancy</span>'
+                + (_asOfDate ? ' &middot; <span>As of ' + _asOfDate + '</span>' : '');
+        } else {
+            countEl.textContent = units.length + ' units' + (_asOfDate ? ' \u00B7 As of ' + _asOfDate : '');
+        }
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease Start</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040'};
+        units.forEach(function(u) {
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_start||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.eff_rent != null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.mkt_rent != null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'renewal_conversion') {
+        var units = data.units || [];
+        var total = units.length;
+        var renewed = units.filter(function(u) { return u.status === 'Renewed'; }).length;
+        var mtm = units.filter(function(u) { return u.status === 'Month-to-Month'; }).length;
+        var vacating = units.filter(function(u) { return u.status === 'Vacating' || u.status === 'Transfer'; }).length;
+        var pending = units.filter(function(u) { return u.status === 'Pending'; }).length;
+        var convPct = total > 0 ? (renewed / total * 100).toFixed(1) : '0.0';
+        var convColor = convPct >= 65 ? '#22915A' : convPct >= 50 ? '#D47820' : '#D44040';
+        countEl.textContent = renewed + ' renewed of ' + total + ' expirations';
+
+        // Summary card (matches Portfolio Overview design)
+        var sumHtml = '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + propName + '</div>';
+        sumHtml += '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+        sumHtml += '<div style="font-weight:700;font-size:13px;">Conversion: <span style="color:' + convColor + ';">' + convPct + '%</span> \u2014 ' + renewed + ' of ' + total + ' renewed</div>';
+        sumHtml += '<div style="display:flex;gap:14px;margin-top:4px;">';
+        sumHtml += '<span style="color:#22915A;"><strong>' + renewed + '</strong> Renewed</span>';
+        if (mtm) sumHtml += '<span style="color:#2E86C1;"><strong>' + mtm + '</strong> MTM</span>';
+        if (vacating) sumHtml += '<span style="color:#D44040;"><strong>' + vacating + '</strong> Vacating/Transfer</span>';
+        if (pending) sumHtml += '<span style="color:#9CA3AF;"><strong>' + pending + '</strong> Pending</span>';
+        sumHtml += '<span style="color:#6D6A63;">' + total + ' total expirations</span>';
+        sumHtml += '</div></div>';
+
+        var sc = {'Renewed':'#22915A','Month-to-Month':'#2E86C1','Vacating':'#D44040','Transfer':'#D47820','Pending':'#9CA3AF'};
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr><th colspan="9" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+        tbl += '<tr style="background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Sched End</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Actual End</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '</tr></thead><tbody>';
+        units.forEach(function(u) {
+            var c = sc[u.status] || '#6D6A63';
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit_number||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.resident_name||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.lease_rent != null ? '$' + u.lease_rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.scheduled_lease_end||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.actual_lease_end||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.moved_out_date||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;color:#6D6A63;font-size:11px;">' + (u.resident_type||'\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;"><span style="background:' + c + '22;color:' + c + ';padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;">' + u.status + '</span></td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = sumHtml + tbl;
+
+    } else if (key === 'trade_out') {
+        var leases = data.leases || [];
+        countEl.textContent = leases.length + ' leases';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Type</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Start</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Prev Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Curr Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Trade Out $</th>';
+        tbl += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #E5E7EB;">Trade Out %</th>';
+        tbl += '</tr></thead><tbody>';
+        leases.forEach(function(l) {
+            var tc = l.trade_out != null ? (l.trade_out >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 6px;font-weight:500;">' + (l.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;"><span style="background:' + (l.type==='New'?'#EFF6FF':'#F0FDF4') + ';color:' + (l.type==='New'?'#1D4ED8':'#166534') + ';padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;">' + (l.type||'') + '</span></td>';
+            tbl += '<td style="padding:3px 6px;">' + (l.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;">' + (l.start||'') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.prev_rent != null ? '$' + l.prev_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;">' + (l.curr_rent != null ? '$' + l.curr_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;font-weight:600;color:' + tc + ';">' + (l.trade_out != null ? (l.trade_out >= 0 ? '+':'') + '$' + Math.abs(l.trade_out).toLocaleString(undefined,{minimumFractionDigits:2}) : '--') + '</td>';
+            tbl += '<td style="padding:3px 6px;text-align:right;color:' + tc + ';">' + (l.trade_out_pct != null ? l.trade_out_pct.toFixed(1) + '%' : '--') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'exposure') {
+        var units = data.units || [];
+        // Get property snapshot data for summary
+        var _expRow = (_snapshotData && _snapshotData.exposure && _snapshotData.exposure.rows || [])
+            .find(function(r) { return r.name === propName; });
+        var _expTotal = _expRow ? (_expRow.total || 0) : 0;
+        var _expVacant = _expRow ? (_expRow.vacant || 0) : 0;
+        var _expNtv = _expRow ? (_expRow.ntv || 0) : 0;
+        var _expExpiring = _expRow ? (_expRow.expiring || 0) : 0;
+        var _expPct = _expRow ? _expRow.value : (units.length && _expTotal ? (units.length / _expTotal * 100).toFixed(1) : 0);
+        var _asOfDate = (_snapshotData && _snapshotData._as_of_date) || '';
+        countEl.textContent = units.length + ' exposed of ' + _expTotal + ' units';
+
+        // Summary banner (matching Portfolio Overview style)
+        var _vacCount = 0, _ntvCount = 0, _expiringCount = 0;
+        units.forEach(function(u) {
+            if (u.status === 'Vacant') _vacCount++;
+            else if (u.status === 'NTV') _ntvCount++;
+            else if (u.status === 'Expiring') _expiringCount++;
+        });
+        var bannerHtml = '<div style="margin-bottom:12px;">';
+        bannerHtml += '<div style="font-weight:700;font-size:14px;margin-bottom:2px;">' + propName + '</div>';
+        bannerHtml += '<div style="background:#FEF2F2;border-left:4px solid #D47820;border-radius:8px;padding:12px 16px;margin-bottom:8px;">';
+        bannerHtml += '<div style="font-weight:700;font-size:14px;">Exposure: ' + _expPct + '%';
+        if (_asOfDate) bannerHtml += ' &mdash; Through ' + _asOfDate;
+        bannerHtml += '</div>';
+        bannerHtml += '<div style="margin-top:4px;font-size:13px;">';
+        bannerHtml += '<span style="color:#D44040;font-weight:600;">' + _vacCount + ' Vacant</span> &nbsp; ';
+        bannerHtml += '<span style="color:#D47820;font-weight:600;">' + _ntvCount + ' NTV</span> &nbsp; ';
+        bannerHtml += '<span style="color:#2E86C1;font-weight:600;">' + _expiringCount + ' Expiring</span> &nbsp; ';
+        bannerHtml += '<span>' + _expTotal + ' total units</span>';
+        bannerHtml += '</div></div></div>';
+
+        var tbl = bannerHtml;
+        tbl += '<div style="font-weight:700;font-size:13px;margin-bottom:6px;">' + propName + '</div>';
+        tbl += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Move Out</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Notice</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Days</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Vacant':'#D44040','NTV':'#D47820','Expiring':'#2E86C1'};
+        units.forEach(function(u) {
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;font-weight:600;color:' + (sc[u.status]||'#374151') + ';">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.lease_end||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.move_out||u.scheduled_move_out||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.notice_date||u.notice||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.days_until != null ? u.days_until + 'd' : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.rent != null ? '$' + u.rent.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = tbl;
+
+    } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
+        // Rent / Sq.Ft. detail with proper columns
+        var units = data.units || [];
+        var occCount = data.occupied_count || 0;
+        countEl.textContent = units.length + ' units' + (data.avg_rent_per_sqft ? ' \u00B7 Avg $' + data.avg_rent_per_sqft.toFixed(2) + '/sqft' : '');
+        // Summary bar
+        var sumHtml = '<div style="display:flex;gap:16px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;">';
+        sumHtml += '<div><span style="color:#6D6A63;">Occupied:</span> <strong>' + occCount + '</strong></div>';
+        if (data.avg_eff_rent) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent:</span> <strong>$' + data.avg_eff_rent.toLocaleString(undefined,{minimumFractionDigits:0}) + '</strong></div>';
+        if (data.avg_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg SqFt:</span> <strong>' + Math.round(data.avg_sqft) + '</strong></div>';
+        if (data.avg_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent/SqFt:</span> <strong style="color:#2E86C1;">$' + data.avg_rent_per_sqft.toFixed(2) + '</strong></div>';
+        sumHtml += '</div>';
+        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
+        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Beds</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">SqFt</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
+        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent/SqFt</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
+        tbl += '</tr></thead><tbody>';
+        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040','Vacant Leased Ready':'#D47820','Vacant Not Leased Ready':'#D44040'};
+        units.forEach(function(u) {
+            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.beds||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.sqft ? u.sqft.toLocaleString() : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (u.eff_rent != null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.mkt_rent != null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#2E86C1;">' + (u.rent_per_sqft != null ? '$' + u.rent_per_sqft.toFixed(2) : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;font-size:11px;">' + (u.status||'') + '</td>';
+            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        });
+        tbl += '</tbody></table>';
+        body.innerHTML = sumHtml + tbl;
+
+    } else {
+        // Generic: render whatever tables/data came back from the API
+        body.innerHTML = '<div style="padding:12px;font-size:12px;color:#6D6A63;">Detail data loaded. Use the drillthrough link on the KPI card for the full view.</div>';
+        var items = data.units || data.leases || data.requests || data.all_units || [];
+        if (items.length) {
+            countEl.textContent = items.length + ' items';
+            var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+            tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+            var keys = Object.keys(items[0]).slice(0, 8);
+            keys.forEach(function(k) { tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">' + k.replace(/_/g,' ') + '</th>'; });
+            tbl += '</tr></thead><tbody>';
+            items.forEach(function(item) {
+                tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                keys.forEach(function(k) { tbl += '<td style="padding:3px 8px;">' + (item[k] != null ? item[k] : '') + '</td>'; });
+                tbl += '</tr>';
+            });
+            tbl += '</tbody></table>';
+            body.innerHTML = tbl;
+        }
+    }
+}
+
+// ── Detail Excel/Email exports ──
+function _dbExportDetailExcel() {
+    var body = document.getElementById('db-unit-detail-body');
+    if (!body) return;
+    var tables = body.querySelectorAll('table');
+    if (!tables.length) return;
+    var title = document.getElementById('db-unit-detail-title').textContent || 'Detail';
+    var params = new URLSearchParams(window.location.search);
+    var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var wb = XLSX.utils.book_new();
+    tables.forEach(function(tbl) {
+        var ws = XLSX.utils.table_to_sheet(tbl);
+        var tabName = (tbl.getAttribute('data-property') || title).substring(0, 31);
+        XLSX.utils.book_append_sheet(wb, ws, tabName);
+    });
+    var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.xlsx';
+    XLSX.writeFile(wb, fn);
+}
+
+function _dbEmailDetailEml() {
+    var body = document.getElementById('db-unit-detail-body');
+    if (!body) return;
+    var title = document.getElementById('db-unit-detail-title').textContent || 'Detail';
+    var params = new URLSearchParams(window.location.search);
+    var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+
+    var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+    h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+    h += '<h2 style="margin:0;font-size:18px;">' + title + '</h2>';
+    h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
+    h += '<div style="padding:16px 20px;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;">' + body.innerHTML + '</div></div>';
+    if (typeof _userSignature !== 'undefined' && _userSignature) h += '<br><br>' + _userSignature;
+
+    var subject = title + ' - ' + asOf;
+    var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+    var eml = 'Subject: ' + subject + '\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+    eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+    eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+    eml += '<html><body>' + h + '</body></html>\r\n';
+    eml += '--' + boundary + '--\r\n';
+
+    var fn = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOf + '.eml';
+    var blob = new Blob([eml], {type: 'message/rfc822'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a'); a.href = url; a.download = fn; a.click();
+    URL.revokeObjectURL(url);
+}
+
+// ── Draggable modals ──
+(function() {
+  function makeDraggable(modal, handle) {
+    if (!modal || !handle) return;
+    var isDragging = false, startX, startY, origX, origY;
+    handle.addEventListener('mousedown', function(e) {
+      if (e.target.closest('button, input, select, a, .snap-close')) return;
+      isDragging = true;
+      modal.classList.add('dragging');
+      var rect = modal.getBoundingClientRect();
+      if (!modal.dataset.dragged) {
+        modal.style.position = 'fixed';
+        modal.style.left = rect.left + 'px';
+        modal.style.top = rect.top + 'px';
+        modal.style.margin = '0';
+        modal.dataset.dragged = '1';
+      }
+      startX = e.clientX; startY = e.clientY;
+      origX = parseInt(modal.style.left) || rect.left;
+      origY = parseInt(modal.style.top) || rect.top;
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function(e) {
+      if (!isDragging) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      var newX = Math.max(0, Math.min(origX + dx, window.innerWidth - (modal.offsetWidth || 680)));
+      var newY = Math.max(0, Math.min(origY + dy, window.innerHeight - 40));
+      modal.style.left = newX + 'px';
+      modal.style.top = newY + 'px';
+    });
+    document.addEventListener('mouseup', function() {
+      if (isDragging) { isDragging = false; modal.classList.remove('dragging'); }
+    });
+  }
+  document.addEventListener('DOMContentLoaded', function() {
+    var snapContent = document.querySelector('#property-snapshot-modal .snap-content');
+    var snapHandle = document.querySelector('#property-snapshot-modal .snap-header');
+    makeDraggable(snapContent, snapHandle);
+    var trendContent = document.querySelector('#dbTrendModal .ktp-content');
+    var trendHandle = document.querySelector('#dbTrendModal .ktp-header');
+    makeDraggable(trendContent, trendHandle);
+  });
+})();
+
+// ── Export Excel ──
+function exportSnapshotExcel() {
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi || !kpi.rows || !kpi.rows.length) return;
+    var label = kpi.label || _snapCurrentKey;
+    var selected = _getSelectedPropertyNames();
+    var exportRows = kpi.rows;
+    if (selected.length > 0) {
+        var selSet = {};
+        selected.forEach(function(n) { selSet[n] = true; });
+        exportRows = kpi.rows.filter(function(r) { return selSet[r.name]; });
+    }
+    if (!exportRows.length) exportRows = kpi.rows;
+
+    var hasOcc = exportRows[0] && exportRows[0].occupied !== undefined;
+    var hasExp = exportRows[0] && exportRows[0].expirations !== undefined;
+    var hasDel = exportRows[0] && exportRows[0].d0_30 !== undefined;
+    var hasSR = exportRows[0] && exportRows[0].opened !== undefined && exportRows[0].closed !== undefined;
+
+    // Build header
+    var hdr = ['Code', 'Property'];
+    if (hasOcc) { hdr.push('Occupied', 'Total', 'Vacant', 'Occ %'); }
+    else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
+    else if (hasDel) { hdr.push('0-30', '31-60', '61-90', '90+', 'Total'); }
+    else if (hasSR) { hdr.push('Opened', 'Closed', 'Avg Days'); }
+    else { hdr.push('Value'); }
+
+    var params = new URLSearchParams(window.location.search);
+    var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var data = [
+        [label + ' by Property'],
+        ['As of: ' + asOfDate],
+        [],
+        hdr
+    ];
+    exportRows.forEach(function(r) {
+        var row = [r.code || '', r.name || ''];
+        if (hasOcc) { row.push(r.occupied || 0, r.total || 0, r.vacant || 0, r.value); }
+        else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
+        else if (hasDel) { row.push(r.d0_30 || 0, r.d31_60 || 0, r.d61_90 || 0, r.d90_plus || 0, r.value); }
+        else if (hasSR) { row.push(r.opened || 0, r.closed || 0, r.avg_days !== null ? r.avg_days : ''); }
+        else { row.push(r.value); }
+        data.push(row);
+    });
+
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    if (ws['A1']) ws['A1'].s = { font: { bold: true, sz: 14 } };
+    if (ws['A2']) ws['A2'].s = { font: { bold: true } };
+    ws['!cols'] = hdr.map(function(h, i) {
+        var max = h.length;
+        data.forEach(function(row) { var v = String(row[i] || ''); if (v.length > max) max = v.length; });
+        return { wch: Math.min(max + 2, 40) };
+    });
+    var wb = XLSX.utils.book_new();
+    var tabName = (label + ' - ' + asOfDate).substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, tabName);
+    var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+    var filename;
+    if (selected.length === 1) {
+        var r0 = exportRows[0];
+        filename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.xlsx';
+    } else if (selected.length > 1) {
+        filename = 'Selected_' + labelClean + '_By_Property_' + asOfDate + '.xlsx';
+    } else {
+        filename = labelClean + '_By_Property_' + asOfDate + '.xlsx';
+    }
+    XLSX.writeFile(wb, filename);
+}
+
+// ── Email Snapshot as .eml ──
+function emailSnapshot() {
+    var kpi = _snapshotData[_snapCurrentKey];
+    if (!kpi || !kpi.rows || !kpi.rows.length) return;
+    var label = kpi.label || _snapCurrentKey;
+    var unit = kpi.unit || '';
+    var prefix = kpi.prefix || '';
+
+    var selected = _getSelectedPropertyNames();
+    var emailRows = kpi.rows;
+    if (selected.length > 0) {
+        var selSet = {};
+        selected.forEach(function(n) { selSet[n] = true; });
+        emailRows = kpi.rows.filter(function(r) { return selSet[r.name]; });
+    }
+    if (!emailRows.length) emailRows = kpi.rows;
+
+    var hasOcc = emailRows[0] && emailRows[0].occupied !== undefined;
+    var hasExp = emailRows[0] && emailRows[0].expirations !== undefined;
+    var hasDel = emailRows[0] && emailRows[0].d0_30 !== undefined;
+    var hasSR = emailRows[0] && emailRows[0].opened !== undefined && emailRows[0].closed !== undefined;
+    var _dp = hasDel ? '$' : prefix;
+
+    var params = new URLSearchParams(window.location.search);
+    var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
+    var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
+    var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
+    h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+    h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Property' + selLabel + '</h2>';
+    h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOfDate + '</p></div>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
+    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Property</th>';
+    if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
+    if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
+    if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
+    if (hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Opened</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Closed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Avg Days</th>';
+    if (!hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
+    h += '</tr>';
+
+    var sortedEmail = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+    for (var i = 0; i < sortedEmail.length; i++) {
+        var r = sortedEmail[i];
+        var bg = i % 2 ? '#F9FAFB' : '#fff';
+        h += '<tr style="background:' + bg + ';"><td style="padding:4px 8px;">' + (r.code||'') + '</td><td style="padding:4px 8px;">' + r.name + '</td>';
+        if (hasOcc) h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupied||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.vacant||0).toLocaleString() + '</td>';
+        if (hasExp) h += '<td style="padding:4px 8px;text-align:right;">' + (r.expirations||0) + '</td><td style="padding:4px 8px;text-align:right;">' + (r.renewed||0) + '</td>';
+        if (hasDel) h += '<td style="padding:4px 8px;text-align:right;">' + (r.d0_30 > 0 ? '$' + r.d0_30.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d31_60 > 0 ? '$' + r.d31_60.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d61_90 > 0 ? '$' + r.d61_90.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d90_plus > 0 ? '$' + r.d90_plus.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+        if (hasSR) {
+            h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + r.opened + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#22915A;">' + r.closed + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
+        }
+        if (!hasSR) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
+        h += '</tr>';
+    }
+    h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>';
+    if (_userSignature) h += '<br><br>' + _userSignature;
+
+    // Build .eml file
+    var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
+    var emlFilename;
+    if (selected.length === 1) {
+        var r0 = emailRows[0];
+        emlFilename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.eml';
+    } else if (selected.length > 1) {
+        emlFilename = 'Selected_' + labelClean + '_By_Property_' + asOfDate + '.eml';
+    } else {
+        emlFilename = labelClean + '_By_Property_' + asOfDate + '.eml';
+    }
+
+    var subject = label + ' by Property' + selLabel + ' - ' + asOfDate;
+    var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
+    var eml = 'Subject: ' + subject + '\r\n';
+    eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+    eml += 'Content-Type: multipart/mixed; boundary="' + boundary + '"\r\n\r\n';
+    eml += '--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+    eml += '<html><body>' + h + '</body></html>\r\n';
+    eml += '--' + boundary + '--\r\n';
+
+    var blob = new Blob([eml], {type: 'message/rfc822'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = emlFilename;
+    a.click();
+    URL.revokeObjectURL(url);
 }
 
 // Invalidate cache when page filters change (full page reload handles this naturally,

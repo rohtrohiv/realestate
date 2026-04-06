@@ -3,7 +3,7 @@
 
 {% block drillthrough_title %}Vacancy Cost{% endblock %}
 {% block drill_page_title %}Vacancy Cost — Currently Vacant Units{% endblock %}
-{% block drill_subtitle %}{% if community_count == 1 %}{{ property_list.0 }}{% elif community_count > 1 %}<span onclick="document.getElementById('drill-property-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">{{ community_count }} Communit{{ community_count|pluralize:"y,ies" }}</span>{% else %}--{% endif %}&nbsp;&nbsp;·&nbsp;&nbsp;{% if total_units_in_scope == 1 %}1 Vacant Unit{% elif total_units_in_scope > 1 %}{{ total_units_in_scope|intcomma }} Vacant Units{% else %}--{% endif %}{% endblock %}
+{% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
 /* ── Match Property Dashboard look & feel ── */
@@ -37,7 +37,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 .kpi-icon-plain::after {
   content: attr(data-tip);
   position: absolute; bottom: calc(100% + 10px); right: 0;
-  background: #1E293B; color: #FDFCFA;
+  background: #1C2C4A; color: #FDFCFA;
   font-size: 12px; font-weight: 400; line-height: 1.55;
   padding: 9px 13px; border-radius: 7px; width: 230px;
   white-space: normal; text-align: left;
@@ -50,7 +50,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: #FD
 .kpi-icon-plain::before {
   content: ''; position: absolute;
   bottom: calc(100% + 4px); right: 6px;
-  border: 6px solid transparent; border-top-color: #1E293B;
+  border: 6px solid transparent; border-top-color: #1C2C4A;
   pointer-events: none; opacity: 0;
   transition: opacity .15s ease; z-index: 500;
 }
@@ -83,14 +83,14 @@ section.charts-grid .chart-card {
 /* Cost cell tooltip */
 .cost-tip-popup {
   position: fixed; z-index: 9999; pointer-events: none;
-  background: #1E293B; color: #FDFCFA; border-radius: 8px;
+  background: #1C2C4A; color: #FDFCFA; border-radius: 8px;
   padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
   font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.5;
   max-width: 380px;
 }
 .cost-tip-popup::after {
   content: ''; position: absolute; top: 100%; left: 24px;
-  border: 6px solid transparent; border-top-color: #1E293B;
+  border: 6px solid transparent; border-top-color: #1C2C4A;
 }
 
 @media (max-width: 900px) {

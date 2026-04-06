@@ -82,10 +82,92 @@ def breadcrumbs(request):
 	return {'breadcrumbs': crumbs}
 
 
+def nav_permissions(request):
+	"""
+	Exposes nav access flags to every template.
+
+	nav_full_access  — True for spdeveloper / superuser (show all nav items).
+	nav_allowed_prefixes — frozenset of URL prefixes the user's groups allow.
+
+	Usage in templates:
+	  {% if nav_full_access or '/insights/revenue/' in nav_allowed_prefixes %}
+	"""
+	if not getattr(request, 'user', None) or not request.user.is_authenticated:
+		return {'nav_full_access': False, 'nav_allowed_prefixes': frozenset()}
+
+	group_slugs = getattr(request, 'user_group_slugs', set())
+
+	if 'spdeveloper' in group_slugs or request.user.is_superuser:
+		return {'nav_full_access': True, 'nav_allowed_prefixes': frozenset()}
+
+	try:
+		from dashboard.middleware import _get_allowed_prefixes
+		allowed = _get_allowed_prefixes(group_slugs)
+	except Exception:
+		allowed = frozenset()
+
+	return {'nav_full_access': False, 'nav_allowed_prefixes': allowed}
+
+
 def auth_settings(request):
 	azure_enabled = getattr(settings, 'ENABLE_AZURE_SSO', False)
 	return {
 		'ENABLE_AZURE_SSO': azure_enabled,
 		'AZURE_LOGIN_URL_NAME': 'django_auth_adfs:login' if azure_enabled else 'login',
 		'AZURE_LOGOUT_URL_NAME': 'django_auth_adfs:logout' if azure_enabled else 'logout',
+	}
+
+
+def sso_profile_context(request):
+	"""
+	Make SSO group names and profile available on every page.
+	Uses the same sources as _resolve_sso_context:
+	  - sso_claims: from request.sso_claims (set by ADFS middleware) or session['sso_claims']
+	  - group display names: from session['sso_group_names'] (cached after first dashboard load)
+	"""
+	if not getattr(request, 'user', None) or not request.user.is_authenticated:
+		return {}
+
+	session = getattr(request, 'session', None)
+
+	# Read claims — prefer request attribute (set by ADFS middleware on every request)
+	sso_claims = (
+		getattr(request, 'sso_claims', None)
+		or (session.get('sso_claims') if session else None)
+		or {}
+	)
+
+	group_uuids = sso_claims.get('groups', [])
+	if isinstance(group_uuids, str):
+		group_uuids = [group_uuids]
+
+	# Resolve display names from session cache (populated after first visit to dashboard)
+	session_group_names = (session.get('sso_group_names') if session else None) or {}
+
+	sso_group_names = {
+		uuid: session_group_names.get(uuid, uuid)
+		for uuid in group_uuids
+	}
+
+	sso_profile = {
+		'object_id': sso_claims.get('oid'),
+		'email': sso_claims.get('email') or sso_claims.get('upn') or sso_claims.get('unique_name'),
+		'name': sso_claims.get('name'),
+		'given_name': sso_claims.get('given_name'),
+		'family_name': sso_claims.get('family_name'),
+		'groups': group_uuids,
+	}
+
+	# Olly AI access tier
+	try:
+		from dashboard.views import _get_olly_tier
+		olly_tier = _get_olly_tier(request.user)
+	except Exception:
+		olly_tier = 'none'
+
+	return {
+		'sso_group_names': sso_group_names,
+		'sso_profile': sso_profile,
+		'IDLE_SESSION_TIMEOUT': getattr(settings, 'IDLE_SESSION_TIMEOUT', 1800),
+		'olly_tier': olly_tier,
 	}

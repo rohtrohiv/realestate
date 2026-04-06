@@ -202,11 +202,11 @@ class Command(BaseCommand):
                     created += 1
                     continue
 
-                # Upsert: match on property_address + incident_datetime + description
+                # Upsert: match on property_address + incident_datetime + issue type
                 lookup = {
                     'property_address': fields['property_address'],
                     'incident_datetime': fields['incident_datetime'],
-                    'description': fields['description'],
+                    'critical_issue_type': fields.get('critical_issue_type', ''),
                 }
                 # Fields to update on match
                 update_fields = {k: v for k, v in fields.items()

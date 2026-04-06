@@ -209,8 +209,8 @@ def get_website_counts():
                 WHEN ler.decision IS NOT NULL THEN ler.decision
                 ELSE 'Unknown'
             END AS category
-        FROM analytics.fact_lease fl
-        LEFT JOIN analytics.fact_lease_expiration_renewal ler
+        FROM web_ai.vw_fact_lease fl
+        LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
             ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
             AND ler.import_type = 'Current'
             AND ler.lease_end_date = fl.lease_end_date
@@ -263,10 +263,9 @@ def get_website_counts():
 def get_property_map():
     """Get property_number -> property_name mapping."""
     sql = """
-    SELECT DISTINCT ON (property_number) property_number, property_name
-    FROM analytics.dim_info_property
-    WHERE property_number IS NOT NULL
-    ORDER BY property_number, modified_date DESC NULLS LAST
+    SELECT property_code, community_name
+    FROM web_ai.vw_property_source_of_truth
+    WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
     """
     with connection.cursor() as cur:
         cur.execute(sql)
@@ -323,7 +322,7 @@ def verify_renewal_tracking():
                 SELECT DISTINCT
                     SPLIT_PART(site_id_property_unit_number, '-', 1) AS oid,
                     SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_num
-                FROM analytics.fact_lease
+                FROM web_ai.vw_fact_lease
                 WHERE SPLIT_PART(site_id_property_unit_number, '-', 1) IN ({placeholders})
                 LIMIT 500
             """, list(all_oids))
