@@ -619,7 +619,7 @@
           {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
         </div>
         {% endif %}
-        {% if exposure_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed units</div>{% endif %}
+        {% if exposure_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed{% if exposure_total_units %} of {{ exposure_total_units|intcomma }} units{% else %} units{% endif %}</div>{% endif %}
         <span class="at-risk-badge" id="arExposure" style="display:none;"></span>
       </div>
 
