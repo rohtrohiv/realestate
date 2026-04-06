@@ -17715,14 +17715,14 @@ def property_snapshots_api(request, _as_of_date=None):
 				if not name:
 					continue
 				_name_to_code[name] = pcode
-				if r['exposure'] is not None:
-					_total = _prop_total_units.get(name, 0)
-					_exp_val = round(float(r['exposure']) * 100, 2)
-					_exposed = round(_total * float(r['exposure'])) if _total else 0
-					exp.append({'name': name, 'code': pcode, 'value': _exp_val,
-								'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
-				if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
-					deli.append({'name': name, 'code': pcode, 'value': round(float(r['delinquency']) * 100, 2)})
+				_total = _prop_total_units.get(name, 0)
+				_exp_raw = float(r['exposure']) if r['exposure'] is not None else 0
+				_exp_val = round(_exp_raw * 100, 2)
+				_exposed = round(_total * _exp_raw) if _total else 0
+				exp.append({'name': name, 'code': pcode, 'value': _exp_val,
+							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
+				_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
+				deli.append({'name': name, 'code': pcode, 'value': round(_deli_raw * 100, 2)})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
 				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
 				if r['total_rental_income'] is not None:
