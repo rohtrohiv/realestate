@@ -17416,13 +17416,48 @@ def dashboard(request):
 							_rc_diff = round(_cur_rc - _py_rc_pct, 1)
 							kpi['renewal_yoy'] = abs(_rc_diff)
 							kpi['renewal_yoy_dir'] = 'up' if _rc_diff >= 0 else 'down'
-						# Properties below 50% renewal
+						# Properties below 50% renewal — use fact_lease_report
+						# to match the popup module (same source as card value)
 						_low_rc = 0
-						for _row in _align_qs.values('property_number', 'expirations', 'renewed'):
-							_pe = int(_row.get('expirations') or 0)
-							_pr = int(_row.get('renewed') or 0)
-							if _pe > 0 and (_pr / _pe * 100) < 50:
-								_low_rc += 1
+						try:
+							with connection.cursor() as _low_cur:
+								_low_cur.execute("""
+									SELECT COUNT(*) FROM (
+										SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
+											COUNT(*) AS total_exp,
+											COUNT(*) FILTER (
+												WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+												AND lr."ActualLeaseEnd" IS NOT NULL
+												AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+												AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+											) AS total_renewed
+										FROM web_ai.fact_lease_report lr
+										LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+											ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+											AND ler.import_type = 'Current'
+											AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+										LEFT JOIN LATERAL (
+											SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+											FROM web_ai.vw_fact_lease fl2
+											WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+												AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+											ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC LIMIT 1
+										) fl ON true
+										WHERE EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+											AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+											AND fl.occupancy_status IN ('Current resident', 'Former resident')
+											AND (
+												(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+												OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+											)
+										GROUP BY prop_code
+										HAVING COUNT(*) > 0
+									) sub
+									WHERE total_exp > 0 AND (total_renewed::float / total_exp * 100) < 50
+								""", [_kpi_date.month, _kpi_date.year])
+								_low_rc = _low_cur.fetchone()[0] or 0
+						except Exception:
+							pass
 						if _low_rc:
 							kpi['renewal_below_50'] = _low_rc
 					except Exception:
