@@ -18812,6 +18812,9 @@ def property_snapshots_api(request, _as_of_date=None):
 			_to_rows = []
 			for _name, _avg, _pct, _cnt, _pos in _cur.fetchall():
 				if _name and _avg is not None:
+					# Only include properties in the KPI data for the selected period
+					if _name_to_code and _name not in _name_to_code:
+						continue
 					_to_rows.append({
 						'name': _name,
 						'code': _name_to_code.get(_name, ''),
