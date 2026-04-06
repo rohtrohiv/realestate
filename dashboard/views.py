@@ -18823,15 +18823,7 @@ def property_snapshots_api(request, _as_of_date=None):
 						'count': int(_cnt),
 						'positive': int(_pos or 0),
 					})
-		# Add any KPI properties missing from trade out data (with $0)
-		if _to_rows and _name_to_code:
-			_to_names = {r['name'] for r in _to_rows}
-			for _kpi_name, _kpi_code in _name_to_code.items():
-				if _kpi_name not in _to_names:
-					_to_rows.append({
-						'name': _kpi_name, 'code': _kpi_code, 'value': 0,
-						'pct': 0, 'count': 0, 'positive': 0,
-					})
+		# No fill — only show properties with actual trade out lease data
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
 	except Exception as _to_exc:
