@@ -16184,9 +16184,7 @@ def dashboard(request):
 							kpi_overrides['exposure'] = round(_ratio * 100, 2)
 							kpi_overrides['exposure_unit_count'] = round(_ratio * _tot)
 		except Exception as _exc:
-			print('Dashboard exposure live calc failed:', _exc)
-			if exp_den:
-				kpi_overrides['exposure'] = round((exp_num / exp_den) * 100, 3)
+			pass  # Exposure already set from snapshot API above
 		# Check whether the selected period has complete data (income > 0).
 		# Months with no income data are incomplete (e.g. current month) and
 		# delinquency values are unreliable — fall back to the last complete month.
