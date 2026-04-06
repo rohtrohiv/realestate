@@ -16156,7 +16156,7 @@ def dashboard(request):
 				if _exp_month:
 					with connection.cursor() as _wexp_cur:
 						_wexp_cur.execute("""
-							SELECT SUM(ROUND(t.total_units * k.exposure)) AS exposed,
+							SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
 								   SUM(t.total_units) AS total
 							FROM web_ai.olympus_lease_kpis_trend_monthly k
 							JOIN web_ai.olympus_lease_trend_analysis t
@@ -16166,7 +16166,6 @@ def dashboard(request):
 									WHERE snapshot_date <= %s)
 							WHERE k.enddateofmonth = %s
 							  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
-							  AND k.exposure IS NOT NULL
 						""", [_exp_month, _exp_month])
 						_wexp = _wexp_cur.fetchone()
 						if _wexp and _wexp[1] and _wexp[1] > 0:
@@ -25651,7 +25650,7 @@ def overview_page(request):
 		try:
 			with connection.cursor() as _wexp_cur:
 				_wexp_cur.execute("""
-					SELECT SUM(ROUND(t.total_units * k.exposure)) AS exposed,
+					SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
 						   SUM(t.total_units) AS total
 					FROM web_ai.olympus_lease_kpis_trend_monthly k
 					JOIN web_ai.olympus_lease_trend_analysis t
@@ -25661,7 +25660,6 @@ def overview_page(request):
 							WHERE snapshot_date <= %s)
 					WHERE k.enddateofmonth = %s
 					  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
-					  AND k.exposure IS NOT NULL
 				""", [_selected_as_of, latest_kpi_date])
 				_wexp = _wexp_cur.fetchone()
 				if _wexp and _wexp[1] and _wexp[1] > 0:
