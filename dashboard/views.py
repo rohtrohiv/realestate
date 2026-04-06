@@ -26377,6 +26377,40 @@ def overview_page(request):
 		except Exception:
 			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
 
+	def _build_current_month_revenue_by_property():
+		"""Current month revenue from income_statement_actual (MTD) when KPI has no revenue."""
+		try:
+			_rev_rows = []
+			_rev_seen = set()
+			with connection.cursor() as _rev_cur:
+				_rev_cur.execute("""
+					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					GROUP BY s.community_name, s.property_code
+					ORDER BY SUM(i.amount) DESC
+				""", [_today.year, _today.month])
+				for _rn, _rc, _ra in _rev_cur.fetchall():
+					if _rn and _ra is not None:
+						_rev_seen.add(_rn)
+						_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra))})
+			# Filter to only current KPI properties (remove extras from ISA/SOT)
+			_kpi_names = set(current_kpi.values_list('property_name', flat=True).distinct())
+			_rev_rows = [r for r in _rev_rows if r['name'] in _kpi_names]
+			_rev_seen = {r['name'] for r in _rev_rows}
+			# Backfill active KPI properties with $0 if missing from ISA
+			for _kr in current_kpi.values('property_name', 'property_number').distinct():
+				if _kr['property_name'] and _kr['property_name'] not in _rev_seen:
+					_rev_rows.append({'name': _kr['property_name'], 'code': _kr['property_number'], 'value': 0})
+			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
+		except Exception:
+			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': []}
+
 	context = {
 		'total_units':       total_units,
 		'total_properties':  total_properties,
@@ -26421,7 +26455,10 @@ def overview_page(request):
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
-		'revenue_by_property_json': json.dumps(_build_revenue_by_property(current_kpi)),
+		'revenue_by_property_json': json.dumps(
+			(lambda _r: _r if _r.get('rows') or not _is_current_month_selected else _build_current_month_revenue_by_property())
+			(_build_revenue_by_property(current_kpi))
+		),
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
