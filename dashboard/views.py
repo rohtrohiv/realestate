@@ -15437,7 +15437,19 @@ def dashboard(request):
 	if _as_of_dt:
 		_dashboard_is_current_month = (_as_of_dt.year == _now.year and _as_of_dt.month == _now.month)
 	else:
-		_dashboard_is_current_month = True  # No param = current month
+		# Check period_month param (e.g. "Jan-2026") to determine if historical
+		_pm_param = request.GET.get('period_month', '').strip()
+		if _pm_param:
+			import re as _pm_re, calendar as _pm_cal
+			_pm_match = _pm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm_param)
+			if _pm_match:
+				_pm_mon = list(_pm_cal.month_abbr).index(_pm_match.group(1))
+				_pm_yr = int(_pm_match.group(2))
+				_dashboard_is_current_month = (_pm_yr == _now.year and _pm_mon == _now.month)
+			else:
+				_dashboard_is_current_month = True
+		else:
+			_dashboard_is_current_month = True  # No param = current month
 
 	# If the user didn't supply any period-related parameters, default to the
 	# CURRENT month (server-side) so users always see the latest data.
@@ -16134,8 +16146,13 @@ def dashboard(request):
 		_dashboard_is_historical = not _dashboard_is_current_month
 		if _dashboard_is_historical:
 			try:
-				# Weighted exposure from KPI table (exposure * total_units from snapshot)
-				_exp_month = latest_kpi_date if latest_kpi_date else None
+				# Determine the KPI month from period_month param
+				_exp_month = None
+				_db_pm = request.GET.get('period_month', '').strip()
+				if _db_pm:
+					_exp_month = _month_label_to_date(_db_pm)
+				if not _exp_month:
+					_exp_month = svc_ctx.get('latest_snapshot_date') or date.today()
 				if _exp_month:
 					with connection.cursor() as _wexp_cur:
 						_wexp_cur.execute("""
