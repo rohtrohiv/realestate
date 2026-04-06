@@ -2308,6 +2308,7 @@ function _refreshRankingsForDate(dateStr) {
             _rebuildSnapshotDerived();
             _perfRendered = false;
             renderPerformers(_perfCurrentKey || 'occupancy');
+            if (typeof computeAtRisk === 'function') computeAtRisk();
         })
         .catch(function() { _snapFetching = false; });
 }
