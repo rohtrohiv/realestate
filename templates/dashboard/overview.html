@@ -2864,18 +2864,43 @@ function openOvPropertySnapshot(kpiKey) {
   document.getElementById('ov-unit-detail-panel').style.display = 'none';
   document.getElementById('toSnapActions').style.display = 'none';
   document.getElementById('snapExportBar').style.display = 'block';
+  var _reconEl = document.getElementById('toSnapReconNote');
+  if (_reconEl) _reconEl.style.display = 'none';
   _updateSnapSelectedBtn();
+  document.getElementById('ov-property-snapshot-modal').style.display = 'flex';
   var kpi = _snapshotData[kpiKey];
   if (!kpi || !kpi.rows || !kpi.rows.length) {
-    document.getElementById('ov-snapshot-title').textContent = 'No Data';
-    document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
+    if (_snapFetching || !_snapshotData.occupancy) {
+      // Data still loading — show spinner and render when ready
+      document.getElementById('ov-snapshot-title').textContent = 'Loading...';
+      document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">Loading data\u2026</td></tr>';
+      var _waitKey = kpiKey;
+      (function _poll() {
+        setTimeout(function() {
+          var d = _snapshotData[_waitKey];
+          if (d && d.rows && d.rows.length) {
+            document.getElementById('ov-snapshot-title').textContent = d.label + ' by Community';
+            var asOfEl = document.getElementById('ov-snapshot-asof');
+            if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[_waitKey] ? _snapshotData._dates[_waitKey].date : 'As of {{ snapshot_date_display }}';
+            renderOvSnapshotTable(d.rows);
+          } else if (_snapFetching) {
+            _poll();
+          } else {
+            document.getElementById('ov-snapshot-title').textContent = 'No Data';
+            document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
+          }
+        }, 300);
+      })();
+    } else {
+      document.getElementById('ov-snapshot-title').textContent = 'No Data';
+      document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
+    }
   } else {
     document.getElementById('ov-snapshot-title').textContent = kpi.label + ' by Community';
     var asOfEl = document.getElementById('ov-snapshot-asof');
-    if (asOfEl) asOfEl.textContent = 'As of {{ snapshot_date_display }}';
+    if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[kpiKey] ? _snapshotData._dates[kpiKey].date : 'As of {{ snapshot_date_display }}';
     renderOvSnapshotTable(kpi.rows);
   }
-  document.getElementById('ov-property-snapshot-modal').style.display = 'flex';
 }
 
 function closeOvSnapshot() {

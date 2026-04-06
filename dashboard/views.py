@@ -16140,7 +16140,9 @@ def dashboard(request):
 		# Compute KPI overrides
 		kpi_overrides = {}
 		kpi_overrides['service_requests'] = int(total_service_requests)
-		# Override exposure with weighted calculation (same methodology as popup)
+		# ── LOCKED: Exposure card = same source as popup module ──
+		# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
+		# Current month: live drill-through. Historical: PIT reconstruction.
 		_dashboard_is_historical = not _dashboard_is_current_month
 		try:
 			_db_exp_date = None
@@ -16149,54 +16151,95 @@ def dashboard(request):
 				_db_exp_date = _month_label_to_date(_db_pm)
 			if not _db_exp_date:
 				_db_exp_date = date.today()
-			with connection.cursor() as _db_exp_cur:
-				_db_exp_cur.execute("""
-					SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
-					       SUM(t.total_units) AS total
-					FROM web_ai.olympus_lease_kpis_trend_monthly k
-					JOIN web_ai.olympus_lease_trend_analysis t
-						ON t.property_code = k.property_code
-						AND t.snapshot_date = (SELECT MAX(snapshot_date)
-							FROM web_ai.olympus_lease_trend_analysis
-							WHERE snapshot_date <= %s)
-					WHERE k.enddateofmonth = %s
-					  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
-				""", [_db_exp_date, _db_exp_date])
-				_db_exp_r = _db_exp_cur.fetchone()
-				if _db_exp_r and _db_exp_r[1] and _db_exp_r[1] > 0:
-					kpi_overrides['exposure'] = round(float(_db_exp_r[0]) / float(_db_exp_r[1]) * 100, 2)
-					kpi_overrides['exposure_unit_count'] = int(_db_exp_r[0])
-					kpi_overrides['exposure_total_units'] = int(_db_exp_r[1])
+			if _dashboard_is_current_month:
+				# ── Current month: live drill-through (matches popup) ──
+				from datetime import timedelta as _exp_td
+				_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+				_db_kpi_latest = (
+					monthly_qs.exclude(investor__iexact='Livcor')
+					.filter(total_rental_income__isnull=False)
+					.aggregate(latest=Max('enddateofmonth'))['latest']
+				)
+				_db_kpi_names = set(
+					monthly_qs.exclude(investor__iexact='Livcor')
+					.filter(enddateofmonth=_db_kpi_latest)
+					.values_list('property_name', flat=True).distinct()
+				) if _db_kpi_latest else set()
+				with connection.cursor() as _db_exp_cur:
+					_db_exp_cur.execute("""
+						SELECT community_name,
+						       COUNT(*) AS total_units,
+						       COUNT(*) FILTER (
+						           WHERE type IN (%s, %s)
+						           AND move_out_date::date <= %s
+						       ) AS vacant_not_leased,
+						       COUNT(*) FILTER (
+						           WHERE type = %s
+						           AND move_out_date::date <= %s
+						       ) AS ntv_not_leased
+						FROM web_ai.total_unit_occupancy_drill_through
+						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+						GROUP BY community_name
+					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
+					      'NTV Not Leased', _exp_cutoff])
+					_exp_total = 0
+					_exp_exposed = 0
+					for _name, _units, _vac, _ntv in _db_exp_cur.fetchall():
+						if not _name or not _units:
+							continue
+						if _db_kpi_names and _name not in _db_kpi_names:
+							continue
+						_exp_total += _units
+						_exp_exposed += (_vac or 0) + (_ntv or 0)
+					if _exp_total > 0:
+						kpi_overrides['exposure'] = round(_exp_exposed / _exp_total * 100, 2)
+						kpi_overrides['exposure_unit_count'] = _exp_exposed
+						kpi_overrides['exposure_total_units'] = _exp_total
+			else:
+				# ── Historical month: PIT reconstruction (matches popup) ──
+				from datetime import timedelta as _exp_td
+				_db_exp_end = _db_exp_date + _exp_td(days=56)
+				with connection.cursor() as _db_exp_cur:
+					_db_exp_cur.execute("""
+						WITH unit_status AS (
+							SELECT d.property_name,
+								CASE
+									WHEN fl.move_in_date IS NOT NULL
+										 AND fl.move_in_date <= %s
+										 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+									THEN CASE
+										WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+										WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+										ELSE 'Occupied'
+									END
+									ELSE 'Vacant'
+								END AS pit_status
+							FROM web_ai.unit_level_details d
+							LEFT JOIN LATERAL (
+								SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
+								FROM web_ai.vw_fact_lease fl2
+								WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+								  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+								  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+								ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+							) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+							WHERE d.property_number IN (
+								SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
+								WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
+							)
+						)
+						SELECT COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+						FROM unit_status
+					""", [_db_exp_date, _db_exp_date, _db_exp_date, _db_exp_date, _db_exp_end,
+					      _db_exp_date, _db_exp_date, _db_exp_date])
+					_db_exp_r = _db_exp_cur.fetchone()
+					if _db_exp_r and _db_exp_r[0] and _db_exp_r[0] > 0:
+						kpi_overrides['exposure'] = round(float(_db_exp_r[1]) / float(_db_exp_r[0]) * 100, 2)
+						kpi_overrides['exposure_unit_count'] = int(_db_exp_r[1])
+						kpi_overrides['exposure_total_units'] = int(_db_exp_r[0])
 		except Exception as _db_exp_exc:
-			print(f'Dashboard exposure weighted calc failed: {_db_exp_exc}')
-		try:
-			if True:  # Skip live calc — we already have weighted exposure above
-				raise Exception('Using weighted exposure')
-			_exp_info = _prepare_exposure_drill_query(request)
-			if not _exp_info.get('error'):
-				_exp_cols    = _exp_info['columns']
-				_exp_clauses = _exp_info['filter_clauses']
-				_exp_params  = _exp_info['filter_params']
-				# Count total units from the view with the same filters
-				_where = ' WHERE ' + ' AND '.join(_exp_clauses) if _exp_clauses else ''
-				with connection.cursor() as _cur:
-					_cur.execute(f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}{_where}", _exp_params)
-					_tot = (_cur.fetchone() or [0])[0] or 0
-				if _tot:
-					_unit_type_col  = next((c for c in _exp_cols if c.lower() in ('unit type', 'vacant status', 'type')), None)
-					_move_out_col   = next((c for c in _exp_cols if 'move' in c.lower() and 'out' in c.lower()), None)
-					if not _unit_type_col:
-						_unit_type_col = _find_column_by_keywords(_exp_cols, ['unit', 'type']) or _find_column_by_keywords(_exp_cols, ['vacant', 'status'])
-					if not _move_out_col:
-						_move_out_col = _find_column_by_keywords(_exp_cols, ['move', 'out'])
-					if _unit_type_col and _move_out_col:
-						_mc = {'unit_type': _unit_type_col, 'move_out_date': _move_out_col}
-						_, _ratio = _compute_exposure_8_weeks(_exp_clauses, _exp_params, _mc, _tot)
-						if _ratio is not None:
-							kpi_overrides['exposure'] = round(_ratio * 100, 2)
-							kpi_overrides['exposure_unit_count'] = round(_ratio * _tot)
-		except Exception as _exc:
-			pass  # Exposure already set from snapshot API above
+			print(f'Dashboard exposure calc failed: {_db_exp_exc}')
 		# Check whether the selected period has complete data (income > 0).
 		# Months with no income data are incomplete (e.g. current month) and
 		# delinquency values are unreliable — fall back to the last complete month.
@@ -17712,6 +17755,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	# should show all properties that had data at that time.
 	_sold_codes = set()
 	_sold_names = set()
+	_snap_as_of = request.GET.get('as_of', '')
+	_viewing_current_month = (
+		_as_of_date is None or
+		(_as_of_date.year == date.today().year and _as_of_date.month == date.today().month)
+	)
 	_from_property_overview = bool(_period_month_labels)
 	_is_historical_month = bool(
 		_as_of_date and _as_of_date < date.today().replace(day=1)
@@ -17724,12 +17772,12 @@ def property_snapshots_api(request, _as_of_date=None):
 					SELECT s.property_code, s.community_name
 					FROM web_ai.vw_property_source_of_truth s
 					WHERE s.original_sold_date IS NOT NULL AND s.property_code IS NOT NULL
+					  AND s.is_current_flag = 'N'
 					  AND s.property_code NOT IN (
-					    SELECT r.property_mapped_id FROM web_ai.map_recap_finincials_property r
-					    WHERE r.sold_date IS NOT NULL
-					    AND r.property_mapped_id IN (
-					      SELECT property_code FROM web_ai.olympus_lease_trend_analysis
-					      WHERE snapshot_date >= CURRENT_DATE - INTERVAL '90 days'))
+					    SELECT property_code FROM web_ai.vw_property_source_of_truth
+					    WHERE is_current_flag = 'Y' AND original_sold_date IS NULL
+					    AND property_code IS NOT NULL
+					  )
 				""")
 				for _sc_row in _sold_cur.fetchall():
 					_sold_codes.add(int(_sc_row[0]))
@@ -17741,7 +17789,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
 	try:
 		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
-		if _sold_codes:
+		# Historical: exclude sold properties. Current month: KPI data is the source of truth.
+		if _sold_codes and not _viewing_current_month:
 			kpi_qs = kpi_qs.exclude(property_number__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
@@ -17790,10 +17839,26 @@ def property_snapshots_api(request, _as_of_date=None):
 				enddateofmonth__month=_period_month_date.month,
 			).aggregate(latest=Max('enddateofmonth'))['latest']
 		else:
-			_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
-			if _as_of_date:
-				_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
-			latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+			# Detect if user is viewing the current month
+			_viewing_current_month = (
+				_as_of_date is None or
+				(_as_of_date.year == date.today().year and _as_of_date.month == date.today().month)
+			)
+			if _viewing_current_month:
+				# Current month: use today's date to find this month's KPI data (no revenue required)
+				import calendar as _cm_cal
+				_today = date.today()
+				_cm_end = date(_today.year, _today.month, _cm_cal.monthrange(_today.year, _today.month)[1])
+				latest = kpi_qs.filter(enddateofmonth=_cm_end).aggregate(latest=Max('enddateofmonth'))['latest']
+				if not latest:
+					# Fallback: last month with revenue
+					latest = kpi_qs.filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
+			else:
+				# Historical: require revenue
+				_kpi_base = kpi_qs.filter(total_rental_income__isnull=False)
+				if _as_of_date:
+					_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
+				latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
 		if latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
@@ -17849,41 +17914,72 @@ def property_snapshots_api(request, _as_of_date=None):
 				_kpi_month = latest.month
 				_kpi_year = latest.year
 				_snap_is_current_month = (_kpi_year == date.today().year and _kpi_month == date.today().month)
-				# Exclude properties acquired or sold DURING the KPI month
+				# Exclude properties acquired or sold DURING the KPI month (current month only)
+				# Historical months: if a property has KPI data, it should show regardless
 				_snap_excl = set()
-				try:
-					from django.db import connection as _excl_conn
-					_month_start = latest.replace(day=1)
-					with _excl_conn.cursor() as _excl_cur:
-						_excl_cur.execute(
-							"SELECT property_code, acquisition_date, original_sold_date "
-							"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
-						)
-						for _pc, _acq, _sold in _excl_cur.fetchall():
-							_pc = int(_pc)
-							# Exclude if acquired during this month
-							if _acq and _month_start <= _acq <= latest:
-								_snap_excl.add(_pc)
-							# Exclude if sold during this month
-							if _sold and _month_start <= _sold <= latest:
-								_snap_excl.add(_pc)
-				except Exception:
-					pass
+				if _snap_is_current_month:
+					try:
+						from django.db import connection as _excl_conn
+						_month_start = latest.replace(day=1)
+						with _excl_conn.cursor() as _excl_cur:
+							_excl_cur.execute(
+								"SELECT property_code, acquisition_date, original_sold_date "
+								"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
+							)
+							for _pc, _acq, _sold in _excl_cur.fetchall():
+								_pc = int(_pc)
+								# Exclude if acquired during this month
+								if _acq and _month_start <= _acq <= latest:
+									_snap_excl.add(_pc)
+								# Exclude if sold during this month
+								if _sold and _month_start <= _sold <= latest:
+									_snap_excl.add(_pc)
+					except Exception:
+						pass
 				# Get property codes for the current KPI rows
 				_prop_rows = list(kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number', 'renewel_conversion'))
 				_prop_code_map = {}  # property_number -> (property_name, renewel_conversion)
 				for _pr in _prop_rows:
-					if _pr['property_name'] and _pr['property_number'] and _pr['renewel_conversion'] is not None:
+					if _pr['property_name'] and _pr['property_number']:
 						_pn = int(_pr['property_number'])
 						if _pn in _snap_excl:
 							continue  # exclude properties acquired/sold during KPI month
-						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion']))
+						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion'] or 0))
 				if _prop_code_map and _snap_is_current_month:
-					# Current month: use KPI table values (fact_lease_report has survivorship bias)
+					# Current month: use KPI table, then confirm/override with FLER decisions
+					# Build FLER lookup first (has real-time resident decisions)
+					_fler_by_code = {}
+					try:
+						_fler_ph = ','.join(['%s'] * len(_prop_code_map))
+						with connection.cursor() as _fler_cur:
+							_fler_cur.execute(f"""
+								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+									COUNT(*) AS total_exp,
+									COUNT(*) FILTER (WHERE decision = 'Renewed') AS renewed
+								FROM web_ai.fact_lease_expiration_renewal
+								WHERE lease_end_date >= %s AND lease_end_date <= %s
+								AND import_type = 'Current'
+								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_fler_ph})
+								GROUP BY prop_code
+							""", [latest.replace(day=1), latest] + list(_prop_code_map.keys()))
+							for _fc, _fe, _fr in _fler_cur.fetchall():
+								_fler_by_code[int(_fc)] = (int(_fe), int(_fr))
+					except Exception:
+						pass
 					for _pc, (_pname, _rc_val) in _prop_code_map.items():
-						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').first()
+						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').order_by('enddateofmonth')[:1]
+						_kpi_r = _kpi_r[0] if _kpi_r else None
 						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
 						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
+						# FLER confirmation: if KPI shows 0 renewed but FLER has data, use FLER
+						_fler = _fler_by_code.get(_pc)
+						if _fler and _fler[0] > 0:
+							if _ren == 0 and _fler[1] > 0:
+								# KPI missed renewals — use FLER
+								_exp, _ren = _fler
+							elif _fler[0] > _exp:
+								# FLER has more expirations (more complete) — use FLER
+								_exp, _ren = _fler
 						_conv = round(_ren / _exp * 100, 2) if _exp > 0 else 0.0
 						rc.append({'name': _pname, 'code': _pc, 'value': _conv, 'expirations': _exp, 'renewed': _ren})
 				elif _prop_code_map:
@@ -17959,6 +18055,40 @@ def property_snapshots_api(request, _as_of_date=None):
 			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
 			if rev:
 				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
+
+			# Current month: KPI has no revenue yet — pull from income_statement_actual (MTD)
+			# Bridge through vw_property_source_of_truth to handle code/name mismatches
+			if _viewing_current_month and not rev and _name_to_code:
+				try:
+					_today = date.today()
+					with connection.cursor() as _rev_cur:
+						_rev_cur.execute("""
+							SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+							FROM web_ai.income_statement_actual i
+							JOIN web_ai.vw_property_source_of_truth s
+								ON s.property_code::text = i.property_code
+								AND s.is_current_flag = 'Y'
+							WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+							AND i.account_name = 'Total Operating Revenue'
+							AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+							GROUP BY s.community_name, s.property_code
+						""", [_today.year, _today.month])
+						_rev_rows = []
+						_rev_seen = set()
+						for _rn, _rc, _ra in _rev_cur.fetchall():
+							if _rn and _rn in _name_to_code:
+								_rev_seen.add(_rn)
+								_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra or 0))})
+						# Backfill current month properties with no ISA data yet ($0)
+						for _rn, _rc in _name_to_code.items():
+							if _rn not in _rev_seen:
+								_rev_rows.append({'name': _rn, 'code': _rc, 'value': 0})
+						if _rev_rows:
+							snap['revenue'] = {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
+				except Exception as _rev_exc:
+					print(f'Current month revenue from ISA failed: {_rev_exc}')
+
+			# (Current month backfill is applied at the end of the function, after all overrides)
 	except Exception:
 		pass
 
@@ -17999,16 +18129,40 @@ def property_snapshots_api(request, _as_of_date=None):
 					') u GROUP BY community_name ORDER BY community_name',
 					_att_params,
 				)
+				# Use snapshot property list for current month (matches page header),
+				# _name_to_code for historical months
+				_att_filter = None
+				if _viewing_current_month:
+					try:
+						with connection.cursor() as _att_snap:
+							_att_snap.execute("""
+								SELECT DISTINCT community_name, property_code
+								FROM web_ai.olympus_lease_trend_analysis
+								WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+								AND snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
+							""")
+							_att_filter = {r[0]: int(r[1]) for r in _att_snap.fetchall() if r[0]}
+					except Exception:
+						pass
+				if not _att_filter:
+					_att_filter = _name_to_code
 				_att_rows = []
+				_att_seen = set()
 				for _pn, _avg, _att_code in _cur.fetchall():
 					_pn = (_pn or '').strip()
 					if not _pn or _avg is None:
 						continue
-					# Only include properties active in the portfolio for the selected period
-					if _pn not in _name_to_code:
+					if _att_filter and _pn not in _att_filter:
 						continue
-					_code = _name_to_code[_pn]
+					_att_seen.add(_pn)
+					_code = _att_filter.get(_pn, _att_code or '')
 					_att_rows.append({'name': _pn, 'code': _code, 'value': round(float(_avg), 1)})
+				# Backfill active properties with no turns (KPI fallback for historical, 0 for current)
+				if _att_filter:
+					for _fn, _fc in _att_filter.items():
+						if _fn not in _att_seen:
+							_kpi_att = next((r['average_turn_time'] for r in rows if r['property_name'] == _fn and r['average_turn_time'] is not None), None)
+							_att_rows.append({'name': _fn, 'code': _fc, 'value': round(float(_kpi_att), 1) if _kpi_att is not None else 0})
 			if _att_rows:
 				snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except:
@@ -18044,33 +18198,43 @@ def property_snapshots_api(request, _as_of_date=None):
 					GROUP BY community_name
 					ORDER BY community_name
 				""", [_sr_ts_start, _sr_ts_end] + _sr_p)
+				# Build the active property set for the current month from the latest snapshot
+				# (matches the page header community count). Historical uses _name_to_code.
+				_sr_active_names = None
+				if _viewing_current_month:
+					try:
+						with connection.cursor() as _sr_snap:
+							_sr_snap.execute("""
+								SELECT DISTINCT community_name, property_code
+								FROM web_ai.olympus_lease_trend_analysis
+								WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+								AND snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
+							""")
+							_sr_active_names = {r[0]: int(r[1]) for r in _sr_snap.fetchall() if r[0]}
+					except Exception:
+						_sr_active_names = None
+				_sr_filter = _sr_active_names if _viewing_current_month and _sr_active_names else _name_to_code
 				_sr_rows = []
 				_sr_seen_names = set()
 				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
 					_pn = (_pn or '').strip()
 					if not _pn:
 						continue
+					if _sr_filter and _pn not in _sr_filter:
+						continue
 					_sr_seen_names.add(_pn)
-					_sr_code = _name_to_code.get(_pn, '')
+					_sr_code = _sr_filter.get(_pn, '') if _sr_filter else ''
 					_sr_rows.append({
 						'name': _pn, 'code': _sr_code,
 						'value': int(_opened or 0),
 						'opened': int(_opened or 0), 'closed': int(_closed or 0),
 						'avg_days': float(_avg) if _avg is not None else None,
 					})
-				# Backfill properties with 0 requests
-				try:
-					with connection.cursor() as _sr_fill:
-						_sr_fill.execute(
-							"SELECT DISTINCT community_name, property_code FROM web_ai.vw_property_source_of_truth"
-							" WHERE equity_partner NOT ILIKE '%%livcor%%' AND original_sold_date IS NULL"
-							" AND community_name IS NOT NULL"
-						)
-						for _fn, _fc in _sr_fill.fetchall():
-							if _fn not in _sr_seen_names:
-								_sr_rows.append({'name': _fn, 'code': int(_fc), 'value': 0, 'opened': 0, 'closed': 0, 'avg_days': None})
-				except Exception:
-					pass
+				# Backfill active properties with 0 requests
+				if _sr_filter:
+					for _fn, _fc in _sr_filter.items():
+						if _fn not in _sr_seen_names:
+							_sr_rows.append({'name': _fn, 'code': _fc, 'value': 0, 'opened': 0, 'closed': 0, 'avg_days': None})
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
@@ -18341,7 +18505,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				for name, total, vacant, ntv in cur.fetchall():
 					if not name or not total:
 						continue
-					if name in _sold_names:
+					if not _viewing_current_month and name in _sold_names:
 						continue
 					# Only include properties that are in the KPI data for the selected period
 					if _kpi_names and name not in _kpi_names:
@@ -18360,7 +18524,7 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
 	try:
 		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _sold_codes:
+		if _sold_codes and not _viewing_current_month:
 			occ_qs = occ_qs.exclude(property_number__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
@@ -18388,7 +18552,10 @@ def property_snapshots_api(request, _as_of_date=None):
 			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
 		# Use the physical month close date (matching KPI period) for consistency.
 		# If _as_of_date is provided use it directly; otherwise look it up.
-		if _as_of_date:
+		# Current month: use today's date so we get the latest snapshot (not last month with revenue)
+		if _viewing_current_month:
+			_occ_kpi_date = date.today()
+		elif _as_of_date:
 			_occ_kpi_date = _as_of_date
 		else:
 			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
@@ -18403,12 +18570,32 @@ def property_snapshots_api(request, _as_of_date=None):
 				'property_number', 'property_name', 'total_units', 'occupied_units',
 			))
 			occ_rows = []
+			_occ_zero_alerts = []  # Properties with 0 occupied — data issue
 			for r in occ_rows_raw:
 				name = r['property_name']
 				pcode = r['property_number']
 				total = r['total_units'] or 0
 				occupied = r['occupied_units'] or 0
 				if name and total > 0:
+					# Current month: if 0 occupied, fall back to last known occupied count
+					if _viewing_current_month and occupied == 0:
+						try:
+							_prev_snap = occ_qs.filter(
+								property_number=pcode,
+								snapshotdate__lt=occ_latest,
+								occupied_units__gt=0,
+							).order_by('-snapshotdate').values('occupied_units', 'total_units', 'snapshotdate')[:1]
+							if _prev_snap:
+								_prev = _prev_snap[0]
+								occupied = int(_prev['occupied_units'])
+								total = int(_prev['total_units'] or total)
+								_occ_zero_alerts.append({
+									'name': name, 'code': pcode,
+									'fallback_date': _prev['snapshotdate'].strftime('%m/%d/%Y'),
+									'occupied': occupied, 'total': total,
+								})
+						except Exception:
+							pass
 					occ_rows.append({
 						'name': name,
 						'code': pcode,
@@ -18418,13 +18605,41 @@ def property_snapshots_api(request, _as_of_date=None):
 						'vacant': int(total - occupied),
 					})
 			snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
+			# Send email alert for 0-occupied properties (current month only)
+			if _viewing_current_month and _occ_zero_alerts:
+				try:
+					from .graph_api import create_draft
+					_alert_lines = []
+					for _a in _occ_zero_alerts:
+						_alert_lines.append(
+							f"<tr><td style='padding:4px 8px;'>{_a['code']}</td>"
+							f"<td style='padding:4px 8px;'>{_a['name']}</td>"
+							f"<td style='padding:4px 8px;'>{_a['occupied']} / {_a['total']}</td>"
+							f"<td style='padding:4px 8px;'>{_a['fallback_date']}</td></tr>"
+						)
+					_alert_body = (
+						"<p>The following properties reported <b>0 occupied units</b> in today's snapshot. "
+						"The last known occupancy was used as a fallback. Please investigate the data source.</p>"
+						"<table border='1' cellpadding='0' cellspacing='0' style='border-collapse:collapse;font-size:13px;'>"
+						"<tr style='background:#f5f5f5;font-weight:600;'>"
+						"<td style='padding:4px 8px;'>Code</td><td style='padding:4px 8px;'>Community</td>"
+						"<td style='padding:4px 8px;'>Fallback Occ</td><td style='padding:4px 8px;'>As Of</td></tr>"
+						+ ''.join(_alert_lines) + "</table>"
+					)
+					create_draft(
+						'theresa.morgan@olympusproperty.com',
+						f'Data Alert: {len(_occ_zero_alerts)} properties with 0% occupancy — fallback used',
+						_alert_body,
+					)
+				except Exception as _email_exc:
+					print(f'[SNAPSHOT] Occupancy alert email failed: {_email_exc}')
 	except Exception:
 		pass
 
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
 		fin_qs = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes:
+		if _sold_codes and not _viewing_current_month:
 			fin_qs = fin_qs.exclude(property_code__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			fin_qs = fin_qs.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
@@ -18530,7 +18745,7 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('executed_rent_yoy', {}).get('rows'):
 		try:
 			ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes:
+			if _sold_codes and not _viewing_current_month:
 				ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
@@ -18589,7 +18804,7 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if snap.get('executed_rent_yoy', {}).get('rows'):
 			_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes:
+			if _sold_codes and not _viewing_current_month:
 				_er_qs = _er_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				_er_qs = _er_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _er_qs.none()
@@ -18635,7 +18850,7 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
 		try:
 			ipr_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes:
+			if _sold_codes and not _viewing_current_month:
 				ipr_qs = ipr_qs.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				ipr_qs = ipr_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ipr_qs.none()
@@ -18921,7 +19136,7 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if 'occupancy' in snap and snap['occupancy'].get('rows'):
 			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes:
+			if _sold_codes and not _viewing_current_month:
 				_oq = _oq.exclude(property_number__in=_sold_codes)
 			if allowed_property_numbers is not None:
 				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
@@ -18968,7 +19183,7 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 		_fq = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes:
+		if _sold_codes and not _viewing_current_month:
 			_fq = _fq.exclude(property_code__in=_sold_codes)
 		if allowed_property_numbers is not None:
 			_fq = _fq.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else _fq.none()
@@ -22215,10 +22430,15 @@ def renewal_conversion_unit_detail(request):
 			fl.occupancy_status AS resident_type,
 			fl.lease_end_date AS fl_lease_end_date
 		FROM web_ai.fact_lease_report lr
-		LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+		LEFT JOIN LATERAL (
+			SELECT ler2.*
+			FROM web_ai.fact_lease_expiration_renewal ler2
+			WHERE ler2.site_id_property_unit_number = lr.site_id_property_unit_number
+				AND ler2.import_type = 'Current'
+				AND ler2.lease_end_date = lr."ScheduledLeaseEnd"::date
+			ORDER BY ler2.insert_date DESC
+			LIMIT 1
+		) ler ON true
 		LEFT JOIN LATERAL (
 			SELECT fl2.occupancy_status, fl2.lease_end_date, fl2.moved_out_date,
 				fl2.renewal_start_date, fl2.notice_given_date
@@ -25008,6 +25228,25 @@ def overview_page(request):
 
 	rev_agg       = current_kpi.aggregate(total=Sum('total_rental_income'))
 	total_revenue  = rev_agg.get('total') or 0
+	# Current month: KPI has no revenue — pull MTD from income_statement_actual
+	if not total_revenue and _is_current_month_selected:
+		try:
+			with connection.cursor() as _rev_card_cur:
+				_rev_card_cur.execute("""
+					SELECT COALESCE(SUM(i.amount), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+				""", [_today.year, _today.month])
+				_rev_mtd = _rev_card_cur.fetchone()
+				if _rev_mtd and _rev_mtd[0]:
+					total_revenue = float(_rev_mtd[0])
+		except Exception as _rev_exc:
+			print(f'[OVERVIEW] Current month revenue from ISA failed: {_rev_exc}')
 	total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
 
 	# Secondary health KPIs (latest complete month)
@@ -25078,6 +25317,7 @@ def overview_page(request):
 				_rc_excl.add(_pn)
 			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
 				_rc_excl.add(_pn)
+	_rc_prop_codes = []
 	try:
 		if latest_kpi_date and not _is_current_month_selected:
 			_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
@@ -25717,59 +25957,96 @@ def overview_page(request):
 		property_list_with_units = []
 		portfolio_unit_count = 0
 
-	# ── Override exposure with weighted calculation (same as popup) ──
+	# ── LOCKED: Exposure card = same source as popup module ──
+	# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
+	# Current month: live drill-through (total_unit_occupancy_drill_through).
+	# Historical month: PIT reconstruction (unit_level_details × vw_fact_lease).
 	live_exposure = avg_exposure  # fallback
 	exposure_total_units = 0
-	_skip_live_exp_card = bool(_selected_as_of and _selected_as_of < date.today().replace(day=1))
 	try:
-		_ov_exp_date = _selected_as_of or latest_kpi_date or _today
-		with connection.cursor() as _ov_exp_cur:
-			_ov_exp_cur.execute("""
-				SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
-				       SUM(t.total_units) AS total
-				FROM web_ai.olympus_lease_kpis_trend_monthly k
-				JOIN web_ai.olympus_lease_trend_analysis t
-					ON t.property_code = k.property_code
-					AND t.snapshot_date = (SELECT MAX(snapshot_date)
-						FROM web_ai.olympus_lease_trend_analysis
-						WHERE snapshot_date <= %s)
-				WHERE k.enddateofmonth = %s
-				  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
-			""", [_ov_exp_date, latest_kpi_date or _ov_exp_date])
-			_ov_exp_r = _ov_exp_cur.fetchone()
-			if _ov_exp_r and _ov_exp_r[1] and _ov_exp_r[1] > 0:
-				live_exposure = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
-				exposure_unit_count = int(_ov_exp_r[0])
-				exposure_total_units = int(_ov_exp_r[1])
+		if _is_current_month_selected:
+			# ── Current month: live drill-through (matches popup) ──
+			from datetime import timedelta as _exp_td
+			_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+			_kpi_prop_names = set(
+				current_kpi.values_list('property_name', flat=True).distinct()
+			)
+			with connection.cursor() as _ov_exp_cur:
+				_ov_exp_cur.execute("""
+					SELECT community_name,
+					       COUNT(*) AS total_units,
+					       COUNT(*) FILTER (
+					           WHERE type IN (%s, %s)
+					           AND move_out_date::date <= %s
+					       ) AS vacant_not_leased,
+					       COUNT(*) FILTER (
+					           WHERE type = %s
+					           AND move_out_date::date <= %s
+					       ) AS ntv_not_leased
+					FROM web_ai.total_unit_occupancy_drill_through
+					WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+					GROUP BY community_name
+				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
+				      'NTV Not Leased', _exp_cutoff])
+				_exp_total = 0
+				_exp_exposed = 0
+				for _name, _units, _vac, _ntv in _ov_exp_cur.fetchall():
+					if not _name or not _units:
+						continue
+					if _kpi_prop_names and _name not in _kpi_prop_names:
+						continue
+					_exp_total += _units
+					_exp_exposed += (_vac or 0) + (_ntv or 0)
+				if _exp_total > 0:
+					live_exposure = round(_exp_exposed / _exp_total * 100, 2)
+					exposure_unit_count = _exp_exposed
+					exposure_total_units = _exp_total
+		else:
+			# ── Historical month: PIT reconstruction (matches popup) ──
+			from datetime import timedelta as _exp_td
+			_ov_exp_date = _selected_as_of or latest_kpi_date or _today
+			_ov_exp_end = _ov_exp_date + _exp_td(days=56)
+			with connection.cursor() as _ov_exp_cur:
+				_ov_exp_cur.execute("""
+					WITH unit_status AS (
+						SELECT d.property_name,
+							CASE
+								WHEN fl.move_in_date IS NOT NULL
+									 AND fl.move_in_date <= %s
+									 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+								THEN CASE
+									WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+									WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+									ELSE 'Occupied'
+								END
+								ELSE 'Vacant'
+							END AS pit_status
+						FROM web_ai.unit_level_details d
+						LEFT JOIN LATERAL (
+							SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
+							FROM web_ai.vw_fact_lease fl2
+							WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+							  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+							  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+							ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+						) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+						WHERE d.property_number IN (
+							SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
+						)
+					)
+					SELECT COUNT(*) AS total,
+						COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+					FROM unit_status
+				""", [_ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_end,
+				      _ov_exp_date, _ov_exp_date, _ov_exp_date])
+				_ov_exp_r = _ov_exp_cur.fetchone()
+				if _ov_exp_r and _ov_exp_r[0] and _ov_exp_r[0] > 0:
+					live_exposure = round(float(_ov_exp_r[1]) / float(_ov_exp_r[0]) * 100, 2)
+					exposure_unit_count = int(_ov_exp_r[1])
+					exposure_total_units = int(_ov_exp_r[0])
 	except Exception as _ov_exp_exc:
-		print(f'Portfolio exposure weighted calc failed: {_ov_exp_exc}')
-	try:
-		if True:  # Skip old live calc — we already got exposure from snapshot API above
-			raise Exception('Using PIT exposure for historical date')
-		_exp_info = _prepare_exposure_drill_query(request)
-		if not _exp_info.get('error'):
-			_exp_cols    = _exp_info['columns']
-			_exp_clauses = _exp_info['filter_clauses']
-			_exp_params  = _exp_info['filter_params']
-			# Count total units with the same filters
-			_where = ' WHERE ' + ' AND '.join(_exp_clauses) if _exp_clauses else ''
-			with connection.cursor() as _cur:
-				_cur.execute(f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}{_where}", _exp_params)
-				_tot = (_cur.fetchone() or [0])[0] or 0
-			if _tot:
-				_unit_type_col = next((c for c in _exp_cols if c.lower() in ('unit type', 'vacant status', 'type')), None)
-				_move_out_col  = next((c for c in _exp_cols if 'move' in c.lower() and 'out' in c.lower()), None)
-				if not _unit_type_col:
-					_unit_type_col = _find_column_by_keywords(_exp_cols, ['unit', 'type']) or _find_column_by_keywords(_exp_cols, ['vacant', 'status'])
-				if not _move_out_col:
-					_move_out_col = _find_column_by_keywords(_exp_cols, ['move', 'out'])
-				if _unit_type_col and _move_out_col:
-					_mc = {'unit_type': _unit_type_col, 'move_out_date': _move_out_col}
-					_, _ov_ratio = _compute_exposure_8_weeks(_exp_clauses, _exp_params, _mc, _tot)
-					if _ov_ratio is not None:
-						live_exposure = round(_ov_ratio * 100, 2)
-	except Exception as _exp_exc:
-		print('Overview live exposure calc failed:', _exp_exc)
+		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
 
 	# ── Year-over-Year for Portfolio Health cards ──
 	health_yoy = {}
