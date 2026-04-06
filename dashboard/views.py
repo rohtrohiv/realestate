@@ -25624,52 +25624,35 @@ def overview_page(request):
 		property_list_with_units = []
 		portfolio_unit_count = 0
 
-	# ── Override exposure with live 8-week calculation (current month only) ──
-	# For historical as-of dates, compute PIT exposure from dim_unit + vw_fact_lease.
-	live_exposure = avg_exposure  # fallback to KPI-based value
+	# ── Override exposure with weighted calculation ──
+	# For historical months: use KPI table exposure * snapshot total_units (weighted).
+	# For current month: use live drill-through (below).
+	live_exposure = avg_exposure  # fallback to KPI-based simple average
+	exposure_total_units = 0
 	_skip_live_exp_card = bool(_selected_as_of and _selected_as_of < date.today().replace(day=1))
 	if _skip_live_exp_card and _selected_as_of:
 		try:
-			from datetime import timedelta as _exp_td2
-			_pit_as_of = _selected_as_of
-			_pit_exp_end = _pit_as_of + _exp_td2(days=56)
-			_pit_card_sql = """
-				WITH unit_status AS (
-					SELECT
-						CASE
-							WHEN fl.move_in_date IS NOT NULL
-								 AND fl.move_in_date <= %s
-								 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
-							THEN CASE
-								WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
-								WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
-								ELSE 'Occupied'
-							END
-							ELSE 'Vacant'
-						END AS pit_status
-					FROM web_ai.unit_level_details d
-					LEFT JOIN LATERAL (
-						SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
-						FROM web_ai.vw_fact_lease fl2
-						WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
-						  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
-						  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
-						ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
-					) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
-				)
-				SELECT
-					COUNT(*) AS total,
-					COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
-				FROM unit_status
-			"""
-			with connection.cursor() as _pit_c:
-				_pit_c.execute(_pit_card_sql, [_pit_as_of, _pit_as_of, _pit_as_of, _pit_as_of, _pit_exp_end, _pit_as_of, _pit_as_of])
-				_pit_r = _pit_c.fetchone()
-				if _pit_r and _pit_r[0] and _pit_r[0] > 0:
-					live_exposure = round(_pit_r[1] / _pit_r[0] * 100, 2)
-					exposure_unit_count = int(_pit_r[1])
-		except Exception as _pit_card_exc:
-			print(f'PIT exposure card calc failed: {_pit_card_exc}')
+			with connection.cursor() as _wexp_cur:
+				_wexp_cur.execute("""
+					SELECT SUM(ROUND(t.total_units * k.exposure)) AS exposed,
+						   SUM(t.total_units) AS total
+					FROM web_ai.olympus_lease_kpis_trend_monthly k
+					JOIN web_ai.olympus_lease_trend_analysis t
+						ON t.property_code = k.property_code
+						AND t.snapshot_date = (SELECT MAX(snapshot_date)
+							FROM web_ai.olympus_lease_trend_analysis
+							WHERE snapshot_date <= %s)
+					WHERE k.enddateofmonth = %s
+					  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
+					  AND k.exposure IS NOT NULL
+				""", [_selected_as_of, latest_kpi_date])
+				_wexp = _wexp_cur.fetchone()
+				if _wexp and _wexp[1] and _wexp[1] > 0:
+					live_exposure = round(float(_wexp[0]) / float(_wexp[1]) * 100, 2)
+					exposure_unit_count = int(_wexp[0])
+					exposure_total_units = int(_wexp[1])
+		except Exception as _wexp_exc:
+			print(f'Portfolio weighted exposure failed: {_wexp_exc}')
 	try:
 		if _skip_live_exp_card:
 			raise Exception('Using PIT exposure for historical date')
@@ -26051,6 +26034,7 @@ def overview_page(request):
 		'trade_out_py_avg':         trade_out_py_avg,
 		'trade_out_yoy_diff':       trade_out_yoy_diff,
 		'exposure_unit_count':       exposure_unit_count,
+		'exposure_total_units':      exposure_total_units,
 		'delinquency_total_dollars': delinquency_total_dollars,
 		'service_avg_days':          service_avg_days,
 		'turn_unit_count':           turn_unit_count,
