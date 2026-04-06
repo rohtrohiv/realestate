@@ -73,7 +73,7 @@
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.exposure|floatformat:2 }}%</div>
     {% if kpi.exposure_yoy %}<div class="db-yoy {% if kpi.exposure_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.exposure_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.exposure_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.exposure_unit_count %}{{ kpi.exposure_unit_count }} exposed units{% else %}Portfolio exposure{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if kpi.exposure_unit_count %}{{ kpi.exposure_unit_count }} exposed{% if kpi.exposure_total_units %} of {{ kpi.exposure_total_units }} units{% else %} units{% endif %}{% else %}Portfolio exposure{% endif %}</div>
     {% if kpi.exposure_at_risk %}<div class="db-alert">{{ kpi.exposure_at_risk }} properties above 8%</div>{% endif %}
   </div>
 

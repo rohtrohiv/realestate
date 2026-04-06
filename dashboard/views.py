@@ -16128,12 +16128,36 @@ def dashboard(request):
 		# Compute KPI overrides
 		kpi_overrides = {}
 		kpi_overrides['service_requests'] = int(total_service_requests)
-		# Override exposure with live unit-count calculation for CURRENT month only.
-		# For historical months, the KPI table value (already in kpi from DashboardService) is correct.
+		# Override exposure with weighted calculation (total exposed / total units).
+		# For historical months, use KPI table + snapshot total_units.
+		# For current month, use live drill-through.
 		_dashboard_is_historical = not _dashboard_is_current_month
 		if _dashboard_is_historical:
-			# Use KPI table exposure — already set by DashboardService
-			pass
+			try:
+				# Weighted exposure from KPI table (exposure * total_units from snapshot)
+				_exp_month = latest_kpi_date if latest_kpi_date else None
+				if _exp_month:
+					with connection.cursor() as _wexp_cur:
+						_wexp_cur.execute("""
+							SELECT SUM(ROUND(t.total_units * k.exposure)) AS exposed,
+								   SUM(t.total_units) AS total
+							FROM web_ai.olympus_lease_kpis_trend_monthly k
+							JOIN web_ai.olympus_lease_trend_analysis t
+								ON t.property_code = k.property_code
+								AND t.snapshot_date = (SELECT MAX(snapshot_date)
+									FROM web_ai.olympus_lease_trend_analysis
+									WHERE snapshot_date <= %s)
+							WHERE k.enddateofmonth = %s
+							  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
+							  AND k.exposure IS NOT NULL
+						""", [_exp_month, _exp_month])
+						_wexp = _wexp_cur.fetchone()
+						if _wexp and _wexp[1] and _wexp[1] > 0:
+							kpi_overrides['exposure'] = round(float(_wexp[0]) / float(_wexp[1]) * 100, 2)
+							kpi_overrides['exposure_unit_count'] = int(_wexp[0])
+							kpi_overrides['exposure_total_units'] = int(_wexp[1])
+			except Exception as _wexp_exc:
+				print(f'Dashboard weighted exposure failed: {_wexp_exc}')
 		try:
 			if _dashboard_is_historical:
 				raise Exception('Using KPI exposure for historical month')
