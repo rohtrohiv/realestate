@@ -25318,11 +25318,13 @@ def overview_page(request):
 			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
 				_rc_excl.add(_pn)
 	_rc_prop_codes = []
+	_rc_ph = ''
+	if latest_kpi_date:
+		_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
+		_rc_ph = ','.join(['%s'] * len(_rc_prop_codes)) if _rc_prop_codes else ''
 	try:
 		if latest_kpi_date and not _is_current_month_selected:
-			_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
 			if _rc_prop_codes:
-				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
 				_rc_sql = f"""
 					SELECT COUNT(*) AS total_exp,
 					       COUNT(*) FILTER (
@@ -25369,46 +25371,51 @@ def overview_page(request):
 	avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
 
 	# ── Prior-year renewal conversion using same fact_lease_report formula ──
+	# Cached per-month: PY values are static once the month rolls over.
 	rc_py_rate = None
 	try:
 		if latest_kpi_date and _rc_prop_codes:
 			_rc_py_month = latest_kpi_date.month
 			_rc_py_year = latest_kpi_date.year - 1
-			_rc_py_sql = f"""
-				SELECT COUNT(*) AS total_exp,
-				       COUNT(*) FILTER (
-				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-				           AND lr."ActualLeaseEnd" IS NOT NULL
-				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-				       ) AS total_renewed
-				FROM web_ai.fact_lease_report lr
-				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-					AND ler.import_type = 'Current'
-					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-				LEFT JOIN LATERAL (
-					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-					FROM web_ai.vw_fact_lease fl2
-					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-					LIMIT 1
-				) fl ON true
-				WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
-					AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-					AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-					AND fl.occupancy_status IN ('Current resident', 'Former resident')
-					AND (
-						(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-						OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-					)
-			"""
-			with connection.cursor() as _rc_py_cur:
-				_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
-				_rc_py_row = _rc_py_cur.fetchone()
-				if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
-					rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
+			_rc_py_cache_key = f'overview_rc_py_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			rc_py_rate = _ov_cache.get(_rc_py_cache_key)
+			if rc_py_rate is None:
+				_rc_py_sql = f"""
+					SELECT COUNT(*) AS total_exp,
+					       COUNT(*) FILTER (
+					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+					           AND lr."ActualLeaseEnd" IS NOT NULL
+					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+					       ) AS total_renewed
+					FROM web_ai.fact_lease_report lr
+					LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+						AND ler.import_type = 'Current'
+						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+					LEFT JOIN LATERAL (
+						SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+						FROM web_ai.vw_fact_lease fl2
+						WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+							AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+						ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+						LIMIT 1
+					) fl ON true
+					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+						AND fl.occupancy_status IN ('Current resident', 'Former resident')
+						AND (
+							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+						)
+				"""
+				with connection.cursor() as _rc_py_cur:
+					_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
+					_rc_py_row = _rc_py_cur.fetchone()
+					if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
+						rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
+						_ov_cache.set(_rc_py_cache_key, rc_py_rate, None)  # No expiry — key rotates monthly
 	except Exception as _rc_py_exc:
 		print(f'[OVERVIEW] Prior-year renewal conversion failed: {_rc_py_exc}')
 
@@ -26048,6 +26055,57 @@ def overview_page(request):
 	except Exception as _ov_exp_exc:
 		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
 
+	# ── Prior-year exposure using same PIT reconstruction (cached monthly) ──
+	exp_py_rate = None
+	try:
+		if latest_kpi_date:
+			from datetime import timedelta as _exp_py_td
+			_exp_py_cache_key = f'overview_exp_py_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			exp_py_rate = _ov_cache.get(_exp_py_cache_key)
+			if exp_py_rate is None:
+				_exp_py_date = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+				_exp_py_end = _exp_py_date + _exp_py_td(days=56)
+				with connection.cursor() as _exp_py_cur:
+					_exp_py_cur.execute("""
+						WITH unit_status AS (
+							SELECT d.property_name,
+								CASE
+									WHEN fl.move_in_date IS NOT NULL
+										 AND fl.move_in_date <= %s
+										 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+									THEN CASE
+										WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+										WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+										ELSE 'Occupied'
+									END
+									ELSE 'Vacant'
+								END AS pit_status
+							FROM web_ai.unit_level_details d
+							LEFT JOIN LATERAL (
+								SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
+								FROM web_ai.vw_fact_lease fl2
+								WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+								  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+								  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+								ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+							) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+							WHERE d.property_number IN (
+								SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
+								WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
+							)
+						)
+						SELECT COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+						FROM unit_status
+					""", [_exp_py_date, _exp_py_date, _exp_py_date, _exp_py_date, _exp_py_end,
+					      _exp_py_date, _exp_py_date, _exp_py_date])
+					_exp_py_row = _exp_py_cur.fetchone()
+					if _exp_py_row and _exp_py_row[0] and _exp_py_row[0] > 0:
+						exp_py_rate = round(float(_exp_py_row[1]) / float(_exp_py_row[0]) * 100, 2)
+						_ov_cache.set(_exp_py_cache_key, exp_py_rate, None)
+	except Exception as _exp_py_exc:
+		print(f'[OVERVIEW] Prior-year exposure failed: {_exp_py_exc}')
+
 	# ── Year-over-Year for Portfolio Health cards ──
 	health_yoy = {}
 	try:
@@ -26113,7 +26171,7 @@ def overview_page(request):
 						return None
 
 				# Exposure: use live_exposure for current (pp diff, up = bad)
-				health_yoy['exposure'] = _pp_yoy(live_exposure, py_exposure_pct)
+				health_yoy['exposure'] = _pp_yoy(live_exposure, exp_py_rate) if exp_py_rate is not None else _pp_yoy(live_exposure, py_exposure_pct)
 				# Delinquency: pp diff, up = bad
 				health_yoy['delinquency'] = _pp_yoy(avg_delinquency, py_delinquency_pct)
 				# Service requests: relative % change, up = bad
