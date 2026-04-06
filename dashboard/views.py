@@ -16534,58 +16534,54 @@ def dashboard(request):
 					with _conn.cursor() as _cur_py:
 						_cur_py.execute(rc_py_sql, rc_py_params)
 						rc_py_row = _cur_py.fetchone()
-					if rc_py_row and rc_py_row[0] and rc_py_row[0] > 0:
-						py_rate = round(rc_py_row[1] / rc_py_row[0] * 100, 1)
-						cy_rate = kpi_overrides['renewal_conversion']
-						yoy_diff = round(cy_rate - py_rate, 1)
-						kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
-						kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
-						kpi_overrides['renewal_yoy_show'] = True
-					# Override: use same fact_lease_report PY formula as Portfolio Overview
-					# Query PY without property code filter (same as Portfolio popup)
-					try:
-						_rc_py_month2 = _rc_latest.month
-						_rc_py_year2 = _rc_latest.year - 1
-						with connection.cursor() as _rc_py_cur2:
-							_rc_py_cur2.execute("""
-								SELECT COUNT(*) AS total_exp,
-								       COUNT(*) FILTER (
-								           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-								           AND lr."ActualLeaseEnd" IS NOT NULL
-								           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-								           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-								       ) AS total_renewed
-								FROM web_ai.fact_lease_report lr
-								LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-									ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-									AND ler.import_type = 'Current'
-									AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-								LEFT JOIN LATERAL (
-									SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-									FROM web_ai.vw_fact_lease fl2
-									WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-										AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-									ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-									LIMIT 1
-								) fl ON true
-								WHERE EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-									AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-									AND fl.occupancy_status IN ('Current resident', 'Former resident')
-									AND (
-										(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-										OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-									)
-							""", [_rc_py_month2, _rc_py_year2])
-							_rc_py2 = _rc_py_cur2.fetchone()
-							if _rc_py2 and _rc_py2[0] and _rc_py2[0] > 0:
-								py_rate = round(_rc_py2[1] / _rc_py2[0] * 100, 1)
-								cy_rate = kpi_overrides['renewal_conversion']
-								yoy_diff = round(cy_rate - py_rate, 1)
-								kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
-								kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
-								kpi_overrides['renewal_yoy_show'] = True
-					except Exception:
-						pass
+					pass  # Original PY calc removed — using override below
+
+			# Override renewal YoY: use same fact_lease_report PY formula as Portfolio Overview
+			# Query PY without property code filter (same as Portfolio popup)
+			if _rc_latest and kpi_overrides.get('renewal_conversion'):
+				try:
+					_rc_py_month2 = _rc_latest.month
+					_rc_py_year2 = _rc_latest.year - 1
+					with connection.cursor() as _rc_py_cur2:
+						_rc_py_cur2.execute("""
+							SELECT COUNT(*) AS total_exp,
+							       COUNT(*) FILTER (
+							           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+							           AND lr."ActualLeaseEnd" IS NOT NULL
+							           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+							           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+							       ) AS total_renewed
+							FROM web_ai.fact_lease_report lr
+							LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+								ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+								AND ler.import_type = 'Current'
+								AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+							LEFT JOIN LATERAL (
+								SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+								FROM web_ai.vw_fact_lease fl2
+								WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+									AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+								ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+								LIMIT 1
+							) fl ON true
+							WHERE EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+								AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+								AND fl.occupancy_status IN ('Current resident', 'Former resident')
+								AND (
+									(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+									OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+								)
+						""", [_rc_py_month2, _rc_py_year2])
+						_rc_py2 = _rc_py_cur2.fetchone()
+						if _rc_py2 and _rc_py2[0] and _rc_py2[0] > 0:
+							py_rate = round(_rc_py2[1] / _rc_py2[0] * 100, 1)
+							cy_rate = kpi_overrides['renewal_conversion']
+							yoy_diff = round(cy_rate - py_rate, 1)
+							kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
+							kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
+							kpi_overrides['renewal_yoy_show'] = True
+				except Exception as _rc_yoy_exc:
+					print(f'Renewal YoY override failed: {_rc_yoy_exc}')
 
 		except Exception as _rc_exc:
 			import traceback; traceback.print_exc()
