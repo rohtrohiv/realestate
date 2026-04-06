@@ -18070,6 +18070,15 @@ def property_snapshots_api(request, _as_of_date=None):
 					'd61_90': round(float(_d6090 or 0), 2),
 					'd90_plus': round(float(_d90p or 0), 2),
 				})
+			# Add any KPI properties missing from delinquency data (with $0)
+			if _del_rows and _name_to_code:
+				_del_names = {r['name'] for r in _del_rows}
+				for _kpi_name, _kpi_code in _name_to_code.items():
+					if _kpi_name not in _del_names:
+						_del_rows.append({
+							'name': _kpi_name, 'code': _kpi_code, 'value': 0,
+							'count': 0, 'd0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0,
+						})
 			if _del_rows:
 				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:
@@ -18742,6 +18751,15 @@ def property_snapshots_api(request, _as_of_date=None):
 						'pct': round(float(_pct), 2) if _pct is not None else None,
 						'count': int(_cnt),
 						'positive': int(_pos or 0),
+					})
+		# Add any KPI properties missing from trade out data (with $0)
+		if _to_rows and _name_to_code:
+			_to_names = {r['name'] for r in _to_rows}
+			for _kpi_name, _kpi_code in _name_to_code.items():
+				if _kpi_name not in _to_names:
+					_to_rows.append({
+						'name': _kpi_name, 'code': _kpi_code, 'value': 0,
+						'pct': 0, 'count': 0, 'positive': 0,
 					})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
