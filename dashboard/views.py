@@ -16140,26 +16140,38 @@ def dashboard(request):
 		# Compute KPI overrides
 		kpi_overrides = {}
 		kpi_overrides['service_requests'] = int(total_service_requests)
-		# Override exposure using the same snapshot API data the popup uses.
-		# This ensures card and popup always show identical numbers.
+		# Override exposure with weighted calculation (same methodology as popup)
 		_dashboard_is_historical = not _dashboard_is_current_month
 		try:
-			_snap_resp = property_snapshots_api(request)
-			import json as _snap_json
-			_snap_data = _snap_json.loads(_snap_resp.content)
-			_exp_rows = (_snap_data.get('exposure') or {}).get('rows', [])
-			if _exp_rows:
-				_sum_exposed = sum((r.get('vacant', 0) or 0) + (r.get('ntv', 0) or 0) + (r.get('expiring', 0) or 0) for r in _exp_rows)
-				_sum_total = sum(r.get('total', 0) or 0 for r in _exp_rows)
-				if _sum_total > 0:
-					kpi_overrides['exposure'] = round(_sum_exposed / _sum_total * 100, 2)
-					kpi_overrides['exposure_unit_count'] = int(_sum_exposed)
-					kpi_overrides['exposure_total_units'] = int(_sum_total)
-		except Exception as _snap_exp_exc:
-			print(f'Dashboard exposure from snapshot failed: {_snap_exp_exc}')
+			_db_exp_date = None
+			_db_pm = request.GET.get('period_month', '').strip()
+			if _db_pm:
+				_db_exp_date = _month_label_to_date(_db_pm)
+			if not _db_exp_date:
+				_db_exp_date = date.today()
+			with connection.cursor() as _db_exp_cur:
+				_db_exp_cur.execute("""
+					SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
+					       SUM(t.total_units) AS total
+					FROM web_ai.olympus_lease_kpis_trend_monthly k
+					JOIN web_ai.olympus_lease_trend_analysis t
+						ON t.property_code = k.property_code
+						AND t.snapshot_date = (SELECT MAX(snapshot_date)
+							FROM web_ai.olympus_lease_trend_analysis
+							WHERE snapshot_date <= %s)
+					WHERE k.enddateofmonth = %s
+					  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
+				""", [_db_exp_date, _db_exp_date])
+				_db_exp_r = _db_exp_cur.fetchone()
+				if _db_exp_r and _db_exp_r[1] and _db_exp_r[1] > 0:
+					kpi_overrides['exposure'] = round(float(_db_exp_r[0]) / float(_db_exp_r[1]) * 100, 2)
+					kpi_overrides['exposure_unit_count'] = int(_db_exp_r[0])
+					kpi_overrides['exposure_total_units'] = int(_db_exp_r[1])
+		except Exception as _db_exp_exc:
+			print(f'Dashboard exposure weighted calc failed: {_db_exp_exc}')
 		try:
-			if True:  # Skip live calc — we already got exposure from snapshot API above
-				raise Exception('Using snapshot API exposure')
+			if True:  # Skip live calc — we already have weighted exposure above
+				raise Exception('Using weighted exposure')
 			_exp_info = _prepare_exposure_drill_query(request)
 			if not _exp_info.get('error'):
 				_exp_cols    = _exp_info['columns']
@@ -25679,25 +25691,32 @@ def overview_page(request):
 		property_list_with_units = []
 		portfolio_unit_count = 0
 
-	# ── Override exposure using snapshot API data (same as popup) ──
+	# ── Override exposure with weighted calculation (same as popup) ──
 	live_exposure = avg_exposure  # fallback
 	exposure_total_units = 0
 	_skip_live_exp_card = bool(_selected_as_of and _selected_as_of < date.today().replace(day=1))
 	try:
-		_snap_as_of_date = _selected_as_of or _today
-		_snap_resp = property_snapshots_api(request, _as_of_date=_snap_as_of_date)
-		import json as _ov_snap_json
-		_ov_snap_data = _ov_snap_json.loads(_snap_resp.content)
-		_ov_exp_rows = (_ov_snap_data.get('exposure') or {}).get('rows', [])
-		if _ov_exp_rows:
-			_ov_sum_exposed = sum((r.get('vacant', 0) or 0) + (r.get('ntv', 0) or 0) + (r.get('expiring', 0) or 0) for r in _ov_exp_rows)
-			_ov_sum_total = sum(r.get('total', 0) or 0 for r in _ov_exp_rows)
-			if _ov_sum_total > 0:
-				live_exposure = round(_ov_sum_exposed / _ov_sum_total * 100, 2)
-				exposure_unit_count = int(_ov_sum_exposed)
-				exposure_total_units = int(_ov_sum_total)
+		_ov_exp_date = _selected_as_of or latest_kpi_date or _today
+		with connection.cursor() as _ov_exp_cur:
+			_ov_exp_cur.execute("""
+				SELECT SUM(ROUND(t.total_units * COALESCE(k.exposure, 0))) AS exposed,
+				       SUM(t.total_units) AS total
+				FROM web_ai.olympus_lease_kpis_trend_monthly k
+				JOIN web_ai.olympus_lease_trend_analysis t
+					ON t.property_code = k.property_code
+					AND t.snapshot_date = (SELECT MAX(snapshot_date)
+						FROM web_ai.olympus_lease_trend_analysis
+						WHERE snapshot_date <= %s)
+				WHERE k.enddateofmonth = %s
+				  AND LOWER(k.equity_partner) NOT LIKE '%%livcor%%'
+			""", [_ov_exp_date, latest_kpi_date or _ov_exp_date])
+			_ov_exp_r = _ov_exp_cur.fetchone()
+			if _ov_exp_r and _ov_exp_r[1] and _ov_exp_r[1] > 0:
+				live_exposure = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
+				exposure_unit_count = int(_ov_exp_r[0])
+				exposure_total_units = int(_ov_exp_r[1])
 	except Exception as _ov_exp_exc:
-		print(f'Portfolio exposure from snapshot failed: {_ov_exp_exc}')
+		print(f'Portfolio exposure weighted calc failed: {_ov_exp_exc}')
 	try:
 		if True:  # Skip old live calc — we already got exposure from snapshot API above
 			raise Exception('Using PIT exposure for historical date')
