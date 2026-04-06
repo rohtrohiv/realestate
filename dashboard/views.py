@@ -16128,10 +16128,15 @@ def dashboard(request):
 		# Compute KPI overrides
 		kpi_overrides = {}
 		kpi_overrides['service_requests'] = int(total_service_requests)
-		# Override exposure with live unit-count calculation (matches drill-through page).
-		# _prepare_exposure_drill_query uses the same request filters and the same
-		# TOTAL_UNIT_DRILL_VIEW, so the result is identical to what the drill-through shows.
+		# Override exposure with live unit-count calculation for CURRENT month only.
+		# For historical months, the KPI table value (already in kpi from DashboardService) is correct.
+		_dashboard_is_historical = not _dashboard_is_current_month
+		if _dashboard_is_historical:
+			# Use KPI table exposure — already set by DashboardService
+			pass
 		try:
+			if _dashboard_is_historical:
+				raise Exception('Using KPI exposure for historical month')
 			_exp_info = _prepare_exposure_drill_query(request)
 			if not _exp_info.get('error'):
 				_exp_cols    = _exp_info['columns']
