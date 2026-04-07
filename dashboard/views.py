@@ -19620,60 +19620,125 @@ def property_snapshots_api(request, _as_of_date=None):
 		else:
 			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
 
+		# Use property code (from site_id_property_unit_number) instead of Property_Name
+		# to avoid name mismatches (e.g. "Cedar Park and Canyon Falls Townhomes" vs "Cedar Park")
 		_to_rls = [
-			'"Trade_Out_$" IS NOT NULL',
-			'"Current_lease_Lease_Start"::date >= %s',
-			'"Current_lease_Lease_Start"::date < %s',
+			't."Trade_Out_$" IS NOT NULL',
+			't."Current_lease_Lease_Start"::date >= %s',
+			't."Current_lease_Lease_Start"::date < %s',
 		]
 		_to_params = [_snap_month_start, _snap_month_end]
-		if allowed_property_names:
-			ph = ','.join(['%s'] * len(allowed_property_names))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(allowed_property_names)
-		elif allowed_property_numbers:
+		if allowed_property_numbers:
 			ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
+			_to_rls.append(f'prop_code IN ({ph})')
 			_to_params.extend(allowed_property_numbers)
-		if inv_list:
-			ph = ','.join(['%s'] * len(inv_list))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(inv_list)
-		if comm_list:
-			ph = ','.join(['%s'] * len(comm_list))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(comm_list)
-		# State filter: restrict trade out to state-filtered property codes
 		if _state_prop_nums is not None and _state_prop_nums:
 			ph = ','.join(['%s'] * len(_state_prop_nums))
-			_to_rls.append(f'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ({ph})')
+			_to_rls.append(f'prop_code IN ({ph})')
 			_to_params.extend(_state_prop_nums)
 		elif _state_prop_nums is not None:
 			_to_rls.append('1=0')
-		_to_where = (' WHERE ' + ' AND '.join(_to_rls)) if _to_rls else ''
+		# comm_list and inv_list: convert to property codes via _name_to_code
+		if comm_list:
+			_to_comm_codes = [_name_to_code[c] for c in comm_list if c in _name_to_code]
+			if _to_comm_codes:
+				ph = ','.join(['%s'] * len(_to_comm_codes))
+				_to_rls.append(f'prop_code IN ({ph})')
+				_to_params.extend(_to_comm_codes)
+		if inv_list:
+			_to_inv_codes = [v for k, v in _name_to_code.items() if any(
+				OlympusLeaseKpisTrendMonthly.objects.filter(property_number=v, investor__in=inv_list).exists()
+				for _ in [None]
+			)] if inv_list else []
+			# Simpler: filter via source of truth
+			if inv_list:
+				try:
+					with _to_conn.cursor() as _inv_cur:
+						_inv_ph = ','.join(['%s'] * len(inv_list))
+						_inv_cur.execute(f"SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE equity_partner IN ({_inv_ph}) AND property_code IS NOT NULL", inv_list)
+						_to_inv_codes = [int(r[0]) for r in _inv_cur.fetchall()]
+					if _to_inv_codes:
+						ph = ','.join(['%s'] * len(_to_inv_codes))
+						_to_rls.append(f'prop_code IN ({ph})')
+						_to_params.extend(_to_inv_codes)
+				except Exception:
+					pass
+		_to_where = ' AND '.join(_to_rls)
+		# Build code-to-name map from source of truth
+		_to_code_name = {}
+		try:
+			with _to_conn.cursor() as _cn_cur:
+				# Include all flags — some recap codes have is_current_flag='N' but still receive data
+				_cn_cur.execute("SELECT property_code, community_name, is_current_flag FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL ORDER BY is_current_flag DESC")
+				for _cc in _cn_cur.fetchall():
+					_c = int(_cc[0])
+					if _c not in _to_code_name:  # 'Y' rows come first due to ORDER BY DESC, so they take priority
+						_to_code_name[_c] = _cc[1]
+		except Exception:
+			pass
+		# Fallback: use _name_to_code reverse mapping for any still missing
+		_to_code_name_rev = {v: k for k, v in _name_to_code.items()}
+		for _rc, _rn in _to_code_name_rev.items():
+			if _rc not in _to_code_name:
+				_to_code_name[_rc] = _rn
+		# Build recap mapping: old_code → new_code (for trade-out data that flows under old codes)
+		_to_recap_map = {}  # old_code → new_code
+		try:
+			with _to_conn.cursor() as _rc_cur:
+				_rc_cur.execute("""
+					SELECT old_r.property_id AS old_code, new_r.property_id AS new_code
+					FROM analytics.dim_map_recap_finincials_property old_r
+					JOIN analytics.dim_map_recap_finincials_property new_r
+					    ON new_r.property_mapped_id = old_r.property_mapped_id
+					    AND new_r.sold_date IS NULL
+					    AND new_r.property_id != old_r.property_id
+					WHERE old_r.sold_date IS NOT NULL
+				""")
+				for _old, _new in _rc_cur.fetchall():
+					_to_recap_map[int(_old)] = int(_new)
+		except Exception:
+			pass
 		_to_sql = f"""
-			SELECT "Property_Name" AS property_name,
-				AVG("Trade_Out_$"::numeric) AS avg_trade_out,
-				AVG("Trade_Out_%%"::numeric) AS avg_trade_pct,
+			SELECT prop_code, AVG(trade_out_val) AS avg_trade_out,
+				AVG(trade_pct) AS avg_trade_pct,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
-			FROM web_ai.fact_lease_trade_out
-			{_to_where}
-			GROUP BY "Property_Name"
+				SUM(CASE WHEN trade_out_val > 0 THEN 1 ELSE 0 END) AS positive_count
+			FROM (
+				SELECT SPLIT_PART(t.site_id_property_unit_number, '-', 2)::int AS prop_code,
+					t."Trade_Out_$"::numeric AS trade_out_val,
+					t."Trade_Out_%%"::numeric AS trade_pct
+				FROM web_ai.fact_lease_trade_out t
+				WHERE {_to_where}
+			) sub
+			GROUP BY prop_code
 			HAVING COUNT(*) >= 1
-			ORDER BY "Property_Name"
+			ORDER BY prop_code
 		"""
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
+			# Collect raw rows, then merge recap codes into their active code
+			_to_raw = {}  # active_code → {avg_sum, pct_sum, count, positive, weight}
+			for _code, _avg, _pct, _cnt, _pos in _cur.fetchall():
+				_active_code = _to_recap_map.get(int(_code), int(_code))  # remap old→new
+				if _active_code not in _to_raw:
+					_to_raw[_active_code] = {'avg_sum': 0.0, 'pct_sum': 0.0, 'count': 0, 'positive': 0, 'pct_count': 0}
+				_to_raw[_active_code]['avg_sum'] += float(_avg) * int(_cnt)
+				_to_raw[_active_code]['count'] += int(_cnt)
+				_to_raw[_active_code]['positive'] += int(_pos or 0)
+				if _pct is not None:
+					_to_raw[_active_code]['pct_sum'] += float(_pct) * int(_cnt)
+					_to_raw[_active_code]['pct_count'] += int(_cnt)
 			_to_rows = []
-			for _name, _avg, _pct, _cnt, _pos in _cur.fetchall():
-				if _name and _avg is not None:
+			for _ac, _d in _to_raw.items():
+				_prop_name = _to_code_name.get(_ac, '')
+				if _prop_name and _d['count'] > 0:
 					_to_rows.append({
-						'name': _name,
-						'code': _name_to_code.get(_name, ''),
-						'value': round(float(_avg), 2),
-						'pct': round(float(_pct), 2) if _pct is not None else None,
-						'count': int(_cnt),
-						'positive': int(_pos or 0),
+						'name': _prop_name,
+						'code': str(_ac),
+						'value': round(_d['avg_sum'] / _d['count'], 2),
+						'pct': round(_d['pct_sum'] / _d['pct_count'], 2) if _d['pct_count'] > 0 else None,
+						'count': _d['count'],
+						'positive': _d['positive'],
 					})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
