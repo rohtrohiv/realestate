@@ -4907,6 +4907,8 @@ function renderSnapshotTable(rows) {
             va = parseInt(va) || 0; vb = parseInt(vb) || 0;
             return _snapSortAsc ? va - vb : vb - va;
         }
+        if (va === null || va === undefined) return 1;
+        if (vb === null || vb === undefined) return -1;
         va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
         return _snapSortAsc ? va - vb : vb - va;
     });
@@ -4921,6 +4923,7 @@ function renderSnapshotTable(rows) {
     var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
     var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
     var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
+    var hasYorRevenue = _snapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
 
     // Update table header dynamically
     var thead = document.querySelector('#snapshot-table thead tr');
@@ -4935,6 +4938,8 @@ function renderSnapshotTable(rows) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
     } else if (hasDelinquency) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasYorRevenue) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
     } else {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
     }
@@ -4945,8 +4950,13 @@ function renderSnapshotTable(rows) {
     for (var i = 0; i < sorted.length; i++) {
         var r = sorted[i];
         var _dp = hasDelinquency ? '$' : prefix;
-        var displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
-        sumVal += (parseFloat(r.value) || 0);
+        var displayVal;
+        if (r.value === null || r.value === undefined) {
+            displayVal = '<span style="color:#2E86C1;font-weight:600;">New</span>';
+        } else {
+            displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
+        }
+        if (r.value !== null && r.value !== undefined) sumVal += (parseFloat(r.value) || 0);
 
         var eNameAttr = r.name.replace(/"/g,'&quot;');
         var eName = r.name.replace(/'/g, "\\'");
@@ -4988,6 +4998,12 @@ function renderSnapshotTable(rows) {
             html += '</tr>';
         }
 
+        if (hasYorRevenue) {
+            var _yrCurr = r.revenue || 0;
+            var _yrPrior = r.prior_revenue || 0;
+            html += '<td style="text-align:right;">' + _yrCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+            html += '<td style="text-align:right;">' + _yrPrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+        }
         if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
     }
 
@@ -5031,6 +5047,14 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    } else if (hasYorRevenue) {
+        var _yrSumCurr = 0, _yrSumPrior = 0;
+        sorted.forEach(function(r) { _yrSumCurr += (r.revenue || 0); _yrSumPrior += (r.prior_revenue || 0); });
+        var _yrTotalPct = _yrSumPrior > 0 ? ((_yrSumCurr - _yrSumPrior) / _yrSumPrior * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
     } else {
         html += '<td>Total (' + sorted.length + ')</td>';
         if (isPercent) {
@@ -5132,6 +5156,36 @@ function _getSelectedPropertyNames() {
 function drillSelectedProperties() {
     var names = _getSelectedPropertyNames();
     if (!names.length) return;
+    if (_snapCurrentKey === 'yoy_operating_revenue') {
+        // YoY Revenue: always use financial detail, single or multi
+        var panel = document.getElementById('db-unit-detail-panel');
+        var loading = document.getElementById('db-unit-detail-loading');
+        var body = document.getElementById('db-unit-detail-body');
+        var titleEl = document.getElementById('db-unit-detail-title');
+        panel.style.display = 'block';
+        loading.style.display = 'block';
+        body.innerHTML = '';
+        titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Properties') + ' \u2014 YoY Revenue Breakdown';
+        document.getElementById('db-unit-detail-count').textContent = '';
+        document.getElementById('dbDetailActions').style.display = 'none';
+        panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        var params = new URLSearchParams(window.location.search);
+        var asOf = params.get('as_of') || '';
+        if (!asOf) {
+            var pm = params.get('period_month') || '';
+            if (pm) {
+                var _months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+                var _pmMatch = pm.match(/([A-Za-z]{3})-(\d{4})/);
+                if (_pmMatch) {
+                    var _yr = parseInt(_pmMatch[2]), _mn = parseInt(_months[_pmMatch[1]] || '01');
+                    var _lastDay = new Date(_yr, _mn, 0).getDate();
+                    asOf = _yr + '-' + String(_mn).padStart(2,'0') + '-' + String(_lastDay).padStart(2,'0');
+                }
+            }
+        }
+        _dbDrillYorRevenue(names, asOf);
+        return;
+    }
     if (names.length === 1) {
         _dbDrillProperty(names[0]);
     } else {
@@ -5208,6 +5262,88 @@ function _dbDrillMultipleProperties(names) {
     });
 }
 
+// ── YoY Revenue GL drill-down ──
+function _dbDrillYorRevenue(names, asOf) {
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var countEl = document.getElementById('db-unit-detail-count');
+
+    var qs = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
+    if (asOf) qs += '&as_of=' + asOf;
+
+    fetch('/api/yoy-revenue-breakdown/?' + qs)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            loading.style.display = 'none';
+            document.getElementById('dbDetailActions').style.display = 'none';
+            if (!data.sections || !data.sections.length) {
+                body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No income statement data found for this period.</div>';
+                return;
+            }
+            countEl.textContent = data.count + ' line items \u00B7 Current: ' + data.month + ' \u00B7 Prior: ' + data.prior_month;
+
+            function _fmt(v) {
+                if (v === 0) return '$0';
+                var abs = Math.abs(v);
+                var sign = v < 0 ? '-' : '';
+                return sign + '$' + abs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
+            }
+
+            var html = '';
+            data.sections.forEach(function(sec, si) {
+                if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
+                html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+                html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
+                html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Account</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
+                html += '</tr></thead><tbody>';
+
+                sec.lines.forEach(function(l) {
+                    var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
+                    var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct >= 0 ? '#22915A' : '#D44040');
+                    html += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                    html += '<td style="padding:5px 8px;">' + l.account + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
+                    html += '</tr>';
+                });
+
+                // If no ISA prior detail, show KPI total as a single prior line
+                if (!sec.has_prior_detail && sec.prior_total > 0) {
+                    html += '<tr style="border-bottom:1px solid #E5E7EB;background:#FFFBEB;">';
+                    html += '<td style="padding:5px 8px;font-style:italic;color:#92400E;">Total Rental Income (KPI)</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">\u2014</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;font-weight:600;">' + _fmt(sec.prior_total) + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">\u2014</td>';
+                    html += '</tr>';
+                }
+
+                var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
+                var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total >= 0 ? '#22915A' : '#D44040');
+                html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+                html += '<td style="padding:6px 8px;">Total Revenue</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+                html += '</tr></tbody></table>';
+                if (!sec.has_prior_detail && sec.prior_total > 0) {
+                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source (matches module).</div>';
+                }
+            });
+
+            body.innerHTML = html;
+        })
+        .catch(function(err) {
+            loading.style.display = 'none';
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Failed to load data: ' + err.message + '</div>';
+        });
+}
+
 // ── Unit-level drill-down for all KPI types ──
 var _dbDetailData = null;
 var _dbDetailPropertyName = null;
@@ -5272,6 +5408,11 @@ function _dbDrillProperty(propertyName) {
     } else if (key === 'avg_turn_time') {
         label = 'Turn Time Detail';
         apiUrl = '/api/turn-time-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
+    } else if (key === 'yoy_operating_revenue') {
+        // YoY Revenue: show financial GL detail, not unit detail
+        titleEl.textContent = propertyName + ' \u2014 YoY Revenue Breakdown';
+        _dbDrillYorRevenue([propertyName], asOf);
+        return;
     } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
         label = 'Rent / Sq.Ft. by Unit';
         apiUrl = '/api/rent-sqft-detail/?property_name=' + encodeURIComponent(propertyName);

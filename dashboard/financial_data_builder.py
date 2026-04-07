@@ -432,6 +432,10 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     except Exception:
         logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
+    # Exclude legacy recap codes — their new codes already represent them
+    _RECAP_LEGACY_CODES = {'328', '351', '329', '131', '142'}
+    all_prop_codes -= _RECAP_LEGACY_CODES
+
     # ── 3. Get property names/units from financial tables ─────────────────
     # Some properties might not be in OlympusLeaseTrendAnalysis
     prop_info_from_actuals = {}

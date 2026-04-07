@@ -131,6 +131,7 @@ DATABASES = {
             'options': f"-c search_path={os.getenv('DB_SCHEMA', 'public')}"
         },
         'CONN_MAX_AGE': int(os.getenv("DB_CONN_MAX_AGE", 600)),
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 

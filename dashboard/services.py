@@ -938,14 +938,13 @@ class DashboardService:
                         exposure_map[prop_num] = r['exposure'] * 100
 
                 # If the period has no income data, the month is incomplete —
-                # fall back to the most recent complete month for delinquency.
-                if not _period_has_income and delinq_map:
+                # fall back to the most recent complete month for delinquency AND exposure.
+                if not _period_has_income and (delinq_map or exposure_map):
                     delinq_map = {}
+                    exposure_map = {}
                     fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
                         total_rental_income__isnull=False,
                         total_rental_income__gt=0,
-                        delinquency__gte=0,
-                        delinquency__lte=1,
                     )
                     fb_qs = self._filter_queryset(fb_qs)
                     if selected_investor:
@@ -956,9 +955,11 @@ class DashboardService:
                         fb_qs = fb_qs.filter(property_name__in=selected_community)
                     fb_month = fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
                     if fb_month:
-                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency'):
+                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency', 'exposure'):
                             if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                                 delinq_map[r['property_number']] = r['delinquency'] * 100
+                            if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
+                                exposure_map[r['property_number']] = r['exposure'] * 100
                         kpi['delinquency_fallback_month'] = fb_month.strftime('%b %Y')
 
                 # Calculate average delinquency and exposure for KPI cards

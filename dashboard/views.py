@@ -15600,6 +15600,43 @@ def dashboard(request):
 				_isa_qs = _isa_qs.filter(property_name__in=_fkpi_props)
 			else:
 				_isa_qs = _isa_qs.none()
+		# ── YoY Revenue: use KPI model (has full history) with period-appropriate properties ──
+		# Determine the dashboard's selected month-end date for KPI lookup
+		_fkpi_kpi_date = None
+		_fkpi_recap_reverse = {}  # new_code → old_code
+		try:
+			import calendar as _fkpi_cal
+			# Parse selected period from request params
+			_fkpi_pm = request.GET.get('period_month', '').strip()
+			if _fkpi_pm:
+				import re as _fkpi_re
+				_fkpi_match = _fkpi_re.match(r'([A-Za-z]{3})[- ](\d{4})', _fkpi_pm)
+				if _fkpi_match:
+					_fkpi_mon = list(_fkpi_cal.month_abbr).index(_fkpi_match.group(1))
+					_fkpi_yr = int(_fkpi_match.group(2))
+					_fkpi_kpi_date = date(_fkpi_yr, _fkpi_mon, _fkpi_cal.monthrange(_fkpi_yr, _fkpi_mon)[1])
+			if not _fkpi_kpi_date:
+				# Default to latest complete KPI month with revenue
+				_fkpi_kpi_date = (
+					OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+					.filter(total_rental_income__isnull=False)
+					.aggregate(latest=_FKPI_Max('enddateofmonth'))
+				)['latest']
+		except Exception as _fkpi_dt_exc:
+			print(f'[DASHBOARD] KPI date resolution failed: {_fkpi_dt_exc}')
+		# Get recap mapping
+		try:
+			with connection.cursor() as _fkpi_cur:
+				_fkpi_cur.execute(
+					"SELECT property_id, property_mapped_id FROM web_ai.map_recap_finincials_property "
+					"WHERE property_id != property_mapped_id"
+				)
+				for _pid, _mapped in _fkpi_cur.fetchall():
+					if _pid and _mapped and int(_pid) != int(_mapped):
+						_fkpi_recap_reverse[int(_pid)] = int(_mapped)
+		except Exception as _fkpi_rc_exc:
+			print(f'[DASHBOARD] recap lookup failed: {_fkpi_rc_exc}')
+		# ISA enrichment (revenue/NOI/expense dollar amounts for sub-lines)
 		_isa_lr = _isa_qs.order_by('-year', '-month').values('year', 'month').first()
 		if _isa_lr:
 			_isa_y, _isa_m = _isa_lr['year'], _isa_lr['month']
@@ -15614,12 +15651,76 @@ def dashboard(request):
 			if _exp:
 				finance_kpi_display['fin_expense'] = _fkpi_fmt(abs(_exp))
 			_py_qs = _isa_qs.filter(year=_isa_y - 1, month=_isa_m)
-			_py_rev = float((_py_qs.filter(account_name='Total Operating Revenue').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
 			_py_exp = float((_py_qs.filter(account_name='Total Operating Expenses').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
-			if _py_rev > 0:
-				finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_py_rev)
 			if _py_exp:
 				finance_kpi_display['fin_py_expense'] = _fkpi_fmt(abs(_py_exp))
+		# ── YoY Revenue from KPI model (has full month data back to 2021) ──
+		# For current (incomplete) month, fall back to last complete KPI month
+		# so we compare full month vs full month (apples to apples).
+		if _fkpi_kpi_date:
+			try:
+				_kpi_rev_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+				if _fkpi_props is not None and _fkpi_props:
+					_kpi_rev_qs = _kpi_rev_qs.filter(property_name__in=_fkpi_props)
+				# Check if selected month has KPI revenue (complete month)
+				_yoy_kpi_date = _fkpi_kpi_date
+				_yoy_has_kpi_rev = _kpi_rev_qs.filter(
+					enddateofmonth=_yoy_kpi_date, total_rental_income__isnull=False
+				).aggregate(t=_FKPI_Sum('total_rental_income'))['t']
+				_yoy_label = None
+				if not _yoy_has_kpi_rev or float(_yoy_has_kpi_rev) == 0:
+					# Current month incomplete — use last complete KPI month
+					_yoy_kpi_date = (
+						_kpi_rev_qs.filter(total_rental_income__isnull=False, total_rental_income__gt=0)
+						.exclude(enddateofmonth=_fkpi_kpi_date)
+						.aggregate(latest=_FKPI_Max('enddateofmonth'))
+					)['latest']
+					if _yoy_kpi_date:
+						_yoy_label = _yoy_kpi_date.strftime('%b %Y')
+				if _yoy_kpi_date:
+					# Properties active in the YoY comparison month
+					_fkpi_active_codes = set(
+						_kpi_rev_qs.filter(enddateofmonth=_yoy_kpi_date)
+						.values_list('property_number', flat=True).distinct()
+					)
+					# Build prior-year code set (current codes + old recap codes)
+					_fkpi_py_codes = set(_fkpi_active_codes)
+					for _nc in _fkpi_active_codes:
+						if _nc in _fkpi_recap_reverse:
+							_fkpi_py_codes.add(_fkpi_recap_reverse[_nc])
+					# Prior year month-end
+					_fkpi_py_date = date(
+						_yoy_kpi_date.year - 1, _yoy_kpi_date.month,
+						_fkpi_cal.monthrange(_yoy_kpi_date.year - 1, _yoy_kpi_date.month)[1]
+					)
+					# Current period revenue (full month from KPI)
+					_yoy_curr_rev = float(
+						_kpi_rev_qs.filter(
+							enddateofmonth=_yoy_kpi_date,
+							property_number__in=_fkpi_active_codes,
+							total_rental_income__isnull=False,
+						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
+					)
+					# Prior year revenue (include recap old codes)
+					_kpi_py_rev = float(
+						_kpi_rev_qs.filter(
+							enddateofmonth=_fkpi_py_date,
+							property_number__in=_fkpi_py_codes,
+							total_rental_income__isnull=False,
+						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
+					)
+					if _yoy_curr_rev > 0 and _kpi_py_rev > 0:
+						finance_kpi_display['fin_revenue'] = _fkpi_fmt(_yoy_curr_rev)
+						finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_kpi_py_rev)
+						_yoy_rev_pct = round((_yoy_curr_rev - _kpi_py_rev) / _kpi_py_rev * 100, 2)
+						finance_kpi_display['yoy_change_operating_revenue'] = f'{_yoy_rev_pct:+.2f}%'
+						finance_kpi_display['fin_rev_yoy_pct'] = _yoy_rev_pct
+						finance_kpi_display['fin_rev_yoy_up'] = _yoy_rev_pct >= 0
+						finance_kpi_display['fin_rev_prop_count'] = len(_fkpi_active_codes)
+						if _yoy_label:
+							finance_kpi_display['fin_rev_yoy_label'] = _yoy_label
+			except Exception as _kpi_yoy_exc:
+				print(f'[DASHBOARD] KPI YoY revenue failed: {_kpi_yoy_exc}')
 		_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
 		if _fkpi_props is not None:
 			if _fkpi_props:
@@ -16192,9 +16293,13 @@ def dashboard(request):
 						_exp_total += _units
 						_exp_exposed += (_vac or 0) + (_ntv or 0)
 					if _exp_total > 0:
-						kpi_overrides['exposure'] = round(_exp_exposed / _exp_total * 100, 2)
+						# Use lease-trend total_units as denominator (excludes retail/non-standard)
+						# to match Portfolio Overview methodology
+						_lease_total = int(svc_ctx.get('kpi', {}).get('total_units') or 0)
+						_exp_denom = _lease_total if _lease_total > 0 else _exp_total
+						kpi_overrides['exposure'] = round(_exp_exposed / _exp_denom * 100, 2)
 						kpi_overrides['exposure_unit_count'] = _exp_exposed
-						kpi_overrides['exposure_total_units'] = _exp_total
+						kpi_overrides['exposure_total_units'] = _exp_denom
 			else:
 				# ── Historical month: PIT reconstruction (matches popup) ──
 				from datetime import timedelta as _exp_td
@@ -17254,10 +17359,15 @@ def dashboard(request):
 				'current_expense': 'fin_expense',
 				'current_revenue_display': 'fin_revenue',
 				'current_noi': 'fin_noi',
+				'rev_yoy_up': 'fin_rev_yoy_up',
+				'rev_yoy_pct': 'fin_rev_yoy_pct',
+				'rev_yoy_prop_count': 'fin_rev_prop_count',
+				'prior_revenue': 'fin_py_revenue',
+				'rev_yoy_label': 'fin_rev_yoy_label',
 			}
 			for tpl_key, fkpi_key in _fkpi_map.items():
 				val = finance_kpi_display.get(fkpi_key)
-				if val and val != '--':
+				if val is not None and val != '--':
 					kpi[tpl_key] = val
 		context['kpi'] = kpi
 	except Exception:
@@ -18960,6 +19070,8 @@ def property_snapshots_api(request, _as_of_date=None):
 					}
 
 				rev_rows, exp_rows, noi_rows = [], [], []
+				_yor_curr_total = len(curr_data)
+				_yor_prior_total = len(prior_data)
 				for name, curr in curr_data.items():
 					prior = prior_data.get(name, {})
 					c_rev = float(curr.get('total_rental_income') or 0)
@@ -18967,16 +19079,59 @@ def property_snapshots_api(request, _as_of_date=None):
 					p_rev = float(prior.get('total_rental_income') or 0)
 					p_exp = float(prior.get('total_operating_expense') or 0)
 
-					if _need_rev and p_rev > 0 and c_rev > 0:
-						rev_rows.append({'name': name, 'value': round(((c_rev - p_rev) / p_rev) * 100, 2)})
+					if _need_rev and c_rev > 0:
+						_yoy_val = round(((c_rev - p_rev) / p_rev) * 100, 2) if p_rev > 0 else None
+						rev_rows.append({'name': name, 'value': _yoy_val, 'revenue': c_rev, 'prior_revenue': p_rev})
 					if _need_exp and p_exp > 0 and c_exp > 0:
 						exp_rows.append({'name': name, 'value': round(((c_exp - p_exp) / p_exp) * 100, 2)})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
 						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
 
+				# ── YoY Revenue ranking: if current month has no revenue, use last complete month ──
+				if _need_rev and not rev_rows:
+					try:
+						_rev_rank_month = (
+							_fin_fb_base.filter(total_rental_income__isnull=False, total_rental_income__gt=0)
+							.exclude(enddateofmonth=curr_month)
+							.aggregate(latest=Max('enddateofmonth'))
+						)['latest']
+						if _rev_rank_month:
+							import calendar as _rr_cal
+							_rev_rank_py = date(
+								_rev_rank_month.year - 1, _rev_rank_month.month,
+								_rr_cal.monthrange(_rev_rank_month.year - 1, _rev_rank_month.month)[1]
+							)
+							_rev_rank_py_actual = (
+								fin_qs.filter(enddateofmonth__lte=_rev_rank_py)
+								.aggregate(latest=Max('enddateofmonth'))
+							)['latest']
+							_rr_curr = {
+								r['property_name']: float(r['total_rental_income'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_rev_rank_month).values(
+									'property_name', 'total_rental_income')
+								if r['property_name']
+							}
+							_rr_prior = {}
+							if _rev_rank_py_actual:
+								_rr_prior = {
+									r['property_name']: float(r['total_rental_income'] or 0)
+									for r in fin_qs.filter(enddateofmonth=_rev_rank_py_actual).values(
+										'property_name', 'total_rental_income')
+									if r['property_name']
+								}
+							for _rn, _rc in _rr_curr.items():
+								_rp = _rr_prior.get(_rn, 0)
+								if _rc > 0:
+									_yoy_val = round((_rc - _rp) / _rp * 100, 2) if _rp > 0 else None
+									rev_rows.append({'name': _rn, 'value': _yoy_val, 'revenue': _rc, 'prior_revenue': _rp})
+							_yor_curr_total = len(_rr_curr)
+							_yor_prior_total = len(_rr_prior)
+					except Exception as _rr_exc:
+						print(f'[DASHBOARD] YoY Revenue ranking fallback failed: {_rr_exc}')
+
 				if rev_rows:
-					snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': rev_rows}
+					snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': rev_rows, 'curr_count': _yor_curr_total, 'prior_count': _yor_prior_total}
 				if exp_rows:
 					snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': exp_rows}
 				if noi_rows:
@@ -21335,6 +21490,204 @@ def revenue_breakdown_api(request):
 		'month': f'{month:02d}/{year}',
 		'property_names': prop_names,
 		'count': len(lines),
+	})
+
+
+@login_required
+def yoy_revenue_breakdown_api(request):
+	"""API: return YoY revenue breakdown — current vs prior year by account for selected properties."""
+	from django.http import JsonResponse
+	from .models import IncomeStatementActual, OlympusLeaseKpisTrendMonthly
+	from django.db.models import Sum, Max
+	import calendar as _yrcal
+
+	prop_names = request.GET.getlist('property_name')
+	if not prop_names:
+		prop_names = [request.GET.get('property_name', '').strip()]
+	prop_names = [p for p in prop_names if p]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	# Determine month from as_of param
+	_as_of = request.GET.get('as_of', '').strip()
+	year, month = None, None
+	if _as_of:
+		try:
+			_dt = datetime.strptime(_as_of, '%Y-%m-%d').date()
+			year, month = _dt.year, _dt.month
+		except (ValueError, TypeError):
+			pass
+
+	# Use KPI model to find the comparison month (last complete month with revenue)
+	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+	if year and month:
+		_target_end = date(year, month, _yrcal.monthrange(year, month)[1])
+		_has_kpi = kpi_qs.filter(
+			enddateofmonth=_target_end, total_rental_income__isnull=False, total_rental_income__gt=0
+		).exists()
+		if not _has_kpi:
+			# Fall back to last complete month
+			_target_end = kpi_qs.filter(
+				total_rental_income__isnull=False, total_rental_income__gt=0
+			).aggregate(latest=Max('enddateofmonth'))['latest']
+			if _target_end:
+				year, month = _target_end.year, _target_end.month
+	if not year:
+		_latest = kpi_qs.filter(
+			total_rental_income__isnull=False, total_rental_income__gt=0
+		).aggregate(latest=Max('enddateofmonth'))['latest']
+		if _latest:
+			year, month = _latest.year, _latest.month
+		else:
+			return JsonResponse({'sections': [], 'month': '', 'prior_month': ''})
+
+	py_year = year - 1
+	_kpi_month_end = date(year, month, _yrcal.monthrange(year, month)[1])
+	_kpi_py_end = date(py_year, month, _yrcal.monthrange(py_year, month)[1])
+
+	# ── Get KPI totals (same source as the module) ──
+	# Also get recap mapping to resolve property codes
+	_recap_map = {}  # old_mapped_id → new_property_id
+	_recap_reverse = {}  # new_property_id → old_mapped_id
+	try:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT property_id, property_mapped_id FROM web_ai.map_recap_finincials_property "
+				"WHERE property_id != property_mapped_id"
+			)
+			for _pid, _mapped in _cur.fetchall():
+				if _pid and _mapped and int(_pid) != int(_mapped):
+					_recap_map[int(_mapped)] = int(_pid)
+					_recap_reverse[int(_pid)] = int(_mapped)
+	except Exception:
+		pass
+
+	# Map property names to KPI property numbers
+	_name_to_code = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_month_end, property_name__in=prop_names).values('property_name', 'property_number').distinct():
+		_name_to_code[r['property_name']] = r['property_number']
+
+	# Get KPI revenue for current and prior year per property
+	_kpi_curr = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_month_end, property_name__in=prop_names).values('property_name', 'total_rental_income'):
+		if r['property_name']:
+			_kpi_curr[r['property_name']] = float(r['total_rental_income'] or 0)
+
+	# Prior year: need to check both current code and old recap code
+	_kpi_prior = {}
+	for prop_name in prop_names:
+		code = _name_to_code.get(prop_name)
+		if not code:
+			continue
+		codes = {code}
+		old_code = _recap_reverse.get(code)
+		if old_code:
+			codes.add(old_code)
+		py_rev = kpi_qs.filter(
+			enddateofmonth=_kpi_py_end, property_number__in=codes,
+			total_rental_income__isnull=False,
+		).aggregate(t=Sum('total_rental_income'))['t']
+		if py_rev:
+			_kpi_prior[prop_name] = float(py_rev)
+
+	# ── Get ISA GL breakdown for current month ──
+	curr_lines = list(
+		IncomeStatementActual.objects.filter(
+			property_name__in=prop_names, year=year, month=month,
+			category='Income', is_summary_line=False,
+		).exclude(amount__isnull=True)
+		.order_by('property_name', 'subcategory', 'account_name')
+		.values('property_name', 'account_name', 'subcategory', 'amount')
+	)
+
+	# Prior year ISA lines (may not exist for all properties due to trailing 12-month window)
+	prior_lines = list(
+		IncomeStatementActual.objects.filter(
+			property_name__in=prop_names, year=py_year, month=month,
+			category='Income', is_summary_line=False,
+		).exclude(amount__isnull=True)
+		.order_by('property_name', 'subcategory', 'account_name')
+		.values('property_name', 'account_name', 'subcategory', 'amount')
+	)
+
+	prior_map = {}
+	for r in prior_lines:
+		key = (r['property_name'], r['account_name'])
+		prior_map[key] = prior_map.get(key, 0) + float(r['amount'] or 0)
+
+	# Track which properties have ISA prior year data
+	_props_with_prior_isa = set(r['property_name'] for r in prior_lines)
+
+	# For properties missing ISA prior year, use income_statement_summary annual / 12
+	_props_missing_prior = [p for p in prop_names if p not in _props_with_prior_isa]
+	if _props_missing_prior:
+		from .models import IncomeStatementSummary
+		_summary_lines = list(
+			IncomeStatementSummary.objects.filter(
+				property_name__in=_props_missing_prior,
+				year=py_year, period_type='annual', category='Income',
+			).exclude(amount__isnull=True).exclude(amount=0)
+			.exclude(account_name__startswith='Total ')
+			.values('property_name', 'account_name', 'amount')
+		)
+		for r in _summary_lines:
+			key = (r['property_name'], r['account_name'])
+			monthly_est = round(float(r['amount'] or 0) / 12, 2)
+			prior_map[key] = prior_map.get(key, 0) + monthly_est
+
+	from collections import OrderedDict
+	sections = OrderedDict()
+	for r in curr_lines:
+		prop = r['property_name']
+		if prop not in sections:
+			sections[prop] = []
+		curr_amt = float(r['amount'] or 0)
+		prior_amt = prior_map.pop((prop, r['account_name']), 0)
+		yoy_pct = round((curr_amt - prior_amt) / prior_amt * 100, 2) if prior_amt else None
+		sections[prop].append({
+			'account': r['account_name'],
+			'subcategory': r['subcategory'] or '',
+			'current': round(curr_amt, 2),
+			'prior': round(prior_amt, 2),
+			'yoy_pct': yoy_pct,
+		})
+
+	# Add any prior-only ISA lines
+	for (prop, acct), amt in prior_map.items():
+		if prop in sections or prop in prop_names:
+			if prop not in sections:
+				sections[prop] = []
+			sections[prop].append({
+				'account': acct, 'subcategory': '', 'current': 0, 'prior': round(amt, 2), 'yoy_pct': -100.0,
+			})
+
+	result = []
+	for prop in prop_names:
+		lines = sections.get(prop, [])
+		# Use KPI totals (matches module) — fall back to ISA sum if no KPI
+		kpi_curr_rev = _kpi_curr.get(prop, 0)
+		kpi_prior_rev = _kpi_prior.get(prop, 0)
+		isa_curr_total = sum(l['current'] for l in lines)
+		isa_prior_total = sum(l['prior'] for l in lines)
+		# Module total = KPI value; GL breakdown = ISA lines
+		curr_total = kpi_curr_rev if kpi_curr_rev else isa_curr_total
+		prior_total = kpi_prior_rev if kpi_prior_rev else isa_prior_total
+		yoy_total = round((curr_total - prior_total) / prior_total * 100, 2) if prior_total else None
+		has_prior_detail = prop in _props_with_prior_isa
+		result.append({
+			'property': prop,
+			'lines': lines,
+			'curr_total': round(curr_total, 2),
+			'prior_total': round(prior_total, 2),
+			'yoy_total': yoy_total,
+			'has_prior_detail': has_prior_detail,
+		})
+
+	return JsonResponse({
+		'sections': result,
+		'month': f'{month:02d}/{year}',
+		'prior_month': f'{month:02d}/{py_year}',
+		'count': sum(len(s['lines']) for s in result),
 	})
 
 
@@ -24848,12 +25201,15 @@ _PORTFOLIO_EXCEL_PATH = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real 
 def _get_disposed_property_codes():
 	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel.
 
-	A code is only treated as disposed if ALL rows with that code have a Disposition Date.
+	A code is only treated as disposed if ALL rows with that code have a Disposition Date
+	AND the Recap column is not marked (i.e. not 'X').
 	If a code appears again with no Disposition Date (recapitalized / reused), it is active.
+	Recapitalized properties (Recap = 'X') are kept even if they have a Disposition Date.
 	"""
 	import openpyxl as _openpyxl
 	disposed = set()
 	active = set()
+	recaped = set()
 	try:
 		wb = _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True)
 		try:
@@ -24868,6 +25224,9 @@ def _get_disposed_property_codes():
 					pass
 				if not code:
 					continue
+				recap = str(row[24] or '').strip().upper()
+				if recap == 'X':
+					recaped.add(code)
 				if row[26]:  # Disposition Date present — disposed entry
 					disposed.add(code)
 				else:  # No Disposition Date — active entry
@@ -24876,8 +25235,8 @@ def _get_disposed_property_codes():
 			wb.close()
 	except Exception:
 		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
-	# A code with any active row is not disposed (handles recapitalized properties)
-	return disposed - active
+	# A code with any active row is not disposed; recaped properties are never disposed
+	return disposed - active - recaped
 
 
 def _load_property_excel_data():
@@ -25239,10 +25598,14 @@ def overview_page(request):
 	total_properties = snap_agg.get('total_properties') or 0
 	_snap_prop_numbers = set(current_snap.values_list('property_number', flat=True))
 	# Occupancy: average of per-property percentage (exclude new/empty properties)
+	# Unit-weighted occupancy: occupied / total * 100 (matches Property Overview)
 	occ_agg = current_snap.filter(percentage_occupacy__gt=0).aggregate(
-		avg_occ_pct=Avg('percentage_occupacy')
+		sum_occupied=Sum('occupied_units'),
+		sum_total=Sum('total_units'),
 	)
-	avg_occ = round(occ_agg.get('avg_occ_pct') or 0, 1)
+	_occ_occupied = occ_agg.get('sum_occupied') or 0
+	_occ_total = occ_agg.get('sum_total') or 0
+	avg_occ = round(_occ_occupied / _occ_total * 100, 1) if _occ_total > 0 else 0
 
 	rev_agg       = current_kpi.aggregate(total=Sum('total_rental_income'))
 	total_revenue  = rev_agg.get('total') or 0
@@ -25267,10 +25630,61 @@ def overview_page(request):
 			print(f'[OVERVIEW] Current month revenue from ISA failed: {_rev_exc}')
 	total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
 
+	# ── YoY Revenue: use the same property set shown on the page vs prior year ──
+	# Uses recap mapping so recapped properties compare correctly (old code → new code)
+	_rev_yoy = None
+	try:
+		if latest_kpi_date and total_revenue:
+			_rev_py_date_target = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+			# Find actual prior year KPI month
+			_rev_py_date = (
+				kpi_qs.filter(
+					enddateofmonth__year=_rev_py_date_target.year,
+					enddateofmonth__month=_rev_py_date_target.month,
+					total_rental_income__isnull=False,
+				).aggregate(latest=Max('enddateofmonth'))
+			)['latest']
+			if _rev_py_date:
+				# Use the SAME property set as the page: current_kpi properties
+				_rev_curr_props = set(
+					current_kpi.values_list('property_number', flat=True).distinct()
+				)
+				# Build lookup including recap-mapped old codes → current codes
+				_rev_reverse_recap = {}
+				for _old, _new in _recap_map.items():
+					_rev_reverse_recap[_new] = _old
+				# For prior year query, include both current codes and their old recap codes
+				_rev_py_codes = set(_rev_curr_props)
+				for _cp in _rev_curr_props:
+					if _cp in _rev_reverse_recap:
+						_rev_py_codes.add(_rev_reverse_recap[_cp])
+				if _rev_py_codes:
+					_rev_py_total = (
+						kpi_qs.filter(
+							enddateofmonth=_rev_py_date,
+							property_number__in=_rev_py_codes,
+							total_rental_income__isnull=False,
+						).aggregate(total=Sum('total_rental_income'))
+					)['total'] or 0
+					if _rev_py_total > 0:
+						_rev_yoy_pct = round((total_revenue - _rev_py_total) / _rev_py_total * 100, 1)
+						_rev_curr_str = f"${total_revenue_m}M"
+						_rev_py_m = round(_rev_py_total / 1_000_000, 2)
+						_rev_py_str = f"${_rev_py_m}M"
+						_rev_yoy = {
+							'pct': abs(_rev_yoy_pct),
+							'up': _rev_yoy_pct >= 0,
+							'curr': _rev_curr_str,
+							'prior': _rev_py_str,
+							'curr_props': len(_rev_curr_props),
+						}
+	except Exception as _rev_yoy_exc:
+		print(f'[OVERVIEW] YoY revenue failed: {_rev_yoy_exc}')
+
 	# Secondary health KPIs (latest complete month)
 	# exposure/delinquency are stored as decimal fractions (0.089 = 8.9%)
 	health_agg = current_kpi.aggregate(
-		avg_exposure=Avg('exposure'),
+		avg_exposure=Avg('exposure', filter=Q(exposure__gte=0, exposure__lte=1)),
 		total_service_req=Sum('service_request'),
 	)
 	# Avg turn time: weighted pooled average (same method as Property Dashboard)
@@ -26252,6 +26666,10 @@ def overview_page(request):
 	except Exception as _yoy_exc:
 		print('Overview health YoY failed:', _yoy_exc)
 		health_yoy = {}
+
+	# Attach revenue YoY (computed earlier, outside health_yoy try block)
+	if _rev_yoy:
+		health_yoy['revenue'] = _rev_yoy
 
 	# ── Same-store KPI computation ──
 	# For the snapshot month, exclude properties acquired or sold during that month.

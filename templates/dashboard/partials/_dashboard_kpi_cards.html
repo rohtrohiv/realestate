@@ -215,19 +215,22 @@
   </div>
 
   <!-- YoY Operating Revenue -->
-  <div class="health-card" id="operating-revenue-yoy-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+  <div class="health-card" id="operating-revenue-yoy-card" style="--card-accent:{% if kpi.rev_yoy_up %}#22915A{% elif kpi.rev_yoy_pct is not None %}#D44040{% else %}#2E86C1{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.rev_yoy_up %}#22915A{% elif kpi.rev_yoy_pct is not None %}#D44040{% else %}#2E86C1{% endif %};">
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">YoY Operating Revenue</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-        <span class="kpi-tip">The year-over-year change in total operating revenue, including rental income and other fees, compared to the same period in the prior year.</span>
+        <span class="kpi-tip">Year-over-year change in total operating revenue for active non-LivCor properties. Compares current period revenue to the same month in the prior year, using recap mapping for recapitalized properties.</span>
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('yoy_operating_revenue');" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.yoy_revenue }}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.current_revenue %}{{ kpi.current_revenue }} current{% else %}Revenue change{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if kpi.yoy_revenue %}{{ kpi.yoy_revenue }}{% else %}N/A{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">
+      {% if kpi.current_revenue and kpi.prior_revenue %}{{ kpi.current_revenue }}{% if kpi.rev_yoy_label %} ({{ kpi.rev_yoy_label }}){% endif %} · {{ kpi.prior_revenue }} prior yr{% elif kpi.current_revenue %}{{ kpi.current_revenue }} current{% else %}Revenue change{% endif %}
+      {% if kpi.rev_yoy_prop_count %}<span style="color:#94A3B8;"> ({{ kpi.rev_yoy_prop_count }} properties)</span>{% endif %}
+    </div>
   </div>
 
   <!-- YoY Expense -->

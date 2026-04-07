@@ -40,6 +40,7 @@ urlpatterns = [
     path('api/unit-detail/', views.unit_detail_api, name='unit_detail_api'),
     path('api/rent-sqft-detail/', views.rent_sqft_detail_api, name='rent_sqft_detail_api'),
     path('api/revenue-breakdown/', views.revenue_breakdown_api, name='revenue_breakdown_api'),
+    path('api/yoy-revenue-breakdown/', views.yoy_revenue_breakdown_api, name='yoy_revenue_breakdown_api'),
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
     path('api/delinquency-detail/', views.delinquency_detail_api, name='delinquency_detail_api'),
     path('api/kpi-trends/', views.kpi_trends_api, name='kpi_trends_api'),
