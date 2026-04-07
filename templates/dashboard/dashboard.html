@@ -1375,6 +1375,12 @@ a.card.kpi:hover, div.card.kpi:hover {
                        'Per-property averages: each property weighted equally in portfolio avg (not unit-weighted)'];
               return f;
             },
+            exclusion_notes: [
+              'Units with rent &gt; $10,000 or &lt; -$10,000 excluded from all averages (still shown in unit detail)',
+              'Vacant and NTV units excluded — only occupied units (type IS NULL = Current Resident)',
+              'LivCor properties excluded from trend analysis queries (investor NOT ILIKE \'%livcor%\')',
+              'Per-property averaging: each property weighted equally regardless of unit count'
+            ],
             yoy: '<strong>Eff/SqFt YoY:</strong> AVG of per-property avg_amount_per_sqft from olympus_lease_trend_analysis — current snapshot vs closest snapshot one year prior.<br><br><strong>Gross/SqFt YoY:</strong> Per-property avg gross/sqft from fact_lease — current LATERAL join vs DISTINCT ON at prior year date. Only properties present in BOTH periods are compared. Portfolio YoY = (avg_curr - avg_prior) / avg_prior × 100.',
             notes: '<strong>Card:</strong> Shows Eff/SqFt (blue) and Gross/SqFt (purple) with YoY arrows.<br>' +
                    '<strong>Property summary modal:</strong> Per-property Eff Rent, Gross Rent, Eff/SqFt, Gross/SqFt — sortable columns.<br>' +
