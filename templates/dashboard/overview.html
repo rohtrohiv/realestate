@@ -2119,7 +2119,7 @@ function renderPerformers(key) {
         }
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
         var _missingCount = _expectedCount - _rankCount;
-        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' missing (no prior year data — properties not owned or no activity in comparison period)';
+        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' not owned in prior year';
         _countBadge.style.background = '#FEF3C7';
         _countBadge.style.color = '#92400E';
         _countBadge.textContent = _badgeText;
