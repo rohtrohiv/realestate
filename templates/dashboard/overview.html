@@ -2103,11 +2103,7 @@ function renderPerformers(key) {
         var _hdr = document.getElementById('perfTopHdr');
         if (_hdr) _hdr.parentNode.insertBefore(_countBadge, _hdr);
     }
-    if (key === 'yoy_operating_revenue' && kpiData.curr_count !== undefined) {
-        _countBadge.style.background = '#EFF6FF';
-        _countBadge.style.color = '#1D4ED8';
-        _countBadge.textContent = _rankCount + ' ranked · ' + kpiData.curr_count + ' current · ' + (kpiData.prior_count || 0) + ' prior yr';
-    } else if (_expectedCount > 0 && _rankCount !== _expectedCount) {
+    if (_expectedCount > 0 && _rankCount !== _expectedCount) {
         // Find which properties are missing and why
         var _rankedNames = {};
         sorted.forEach(function(r) { _rankedNames[r.name] = true; });
