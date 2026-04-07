@@ -210,7 +210,26 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.in_place_rent_sqft }}</div>
+    <div style="display:flex;gap:16px;align-items:baseline;margin-bottom:6px;">
+      <div>
+        <div style="font-size:10px;font-weight:600;color:#6D6A63;margin-bottom:2px;">Eff/SqFt</div>
+        <div style="font-size:22px;font-weight:700;color:#2E86C1;line-height:1;">{{ kpi.in_place_eff_sqft|default:kpi.in_place_rent_sqft }}</div>
+        {% if kpi.in_place_eff_sqft_yoy %}
+        <div style="font-size:10px;margin-top:2px;color:{% if kpi.in_place_eff_sqft_yoy_up %}#22915A{% else %}#D44040{% endif %};font-weight:600;">
+          {% if kpi.in_place_eff_sqft_yoy_up %}&uarr;{% else %}&darr;{% endif %} {{ kpi.in_place_eff_sqft_yoy }}% YoY
+        </div>
+        {% endif %}
+      </div>
+      <div>
+        <div style="font-size:10px;font-weight:600;color:#6D6A63;margin-bottom:2px;">Gross/SqFt</div>
+        <div style="font-size:22px;font-weight:700;color:#8E44AD;line-height:1;">{{ kpi.in_place_gross_sqft|default:"--" }}</div>
+        {% if kpi.in_place_gross_sqft_yoy %}
+        <div style="font-size:10px;margin-top:2px;color:{% if kpi.in_place_gross_sqft_yoy_up %}#22915A{% else %}#D44040{% endif %};font-weight:600;">
+          {% if kpi.in_place_gross_sqft_yoy_up %}&uarr;{% else %}&darr;{% endif %} {{ kpi.in_place_gross_sqft_yoy }}% YoY
+        </div>
+        {% endif %}
+      </div>
+    </div>
     <div style="font-size:11px;color:#6D6A63;">Per square foot</div>
   </div>
 

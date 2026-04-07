@@ -4810,8 +4810,9 @@ var _snapModalOpen = false;
 var _snapSelected = new Set();
 
 function _getSnapshotUrl() {
-    // Build URL preserving current dashboard filters
+    // Build URL preserving current dashboard filters, with cache-buster
     var params = new URLSearchParams(window.location.search);
+    params.set('_t', Date.now());
     return '/api/property-snapshots/?' + params.toString();
 }
 
@@ -4924,6 +4925,7 @@ function renderSnapshotTable(rows) {
     var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
     var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
     var hasYorRevenue = _snapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
+    var hasRentDetail = _snapCurrentKey === 'in_place_rent_per_sqft' && sorted.length > 0 && sorted[0].eff_rent !== undefined;
 
     // Update table header dynamically
     var thead = document.querySelector('#snapshot-table thead tr');
@@ -4940,6 +4942,8 @@ function renderSnapshotTable(rows) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasYorRevenue) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasRentDetail) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
     } else {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
     }
@@ -4962,7 +4966,7 @@ function renderSnapshotTable(rows) {
         var eName = r.name.replace(/'/g, "\\'");
         var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
         html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
-        html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code || (i+1)) + '</td>';
+        html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code != null && r.code !== '' ? r.code : (i+1)) + '</td>';
         html += '<td>' + r.name + ' <span onclick="event.stopPropagation();_dbDrillProperty(\'' + eName + '\');" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
 
         if (hasExpirations) {
@@ -5004,7 +5008,15 @@ function renderSnapshotTable(rows) {
             html += '<td style="text-align:right;">' + _yrCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
             html += '<td style="text-align:right;">' + _yrPrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
         }
-        if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+        if (hasRentDetail) {
+            var _er = r.eff_rent, _gr = r.gross_rent, _es = r.eff_sqft, _gs = r.gross_sqft;
+            html += '<td style="text-align:right;">' + (_er != null ? '$' + _er.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;">' + (_gr != null ? '$' + _gr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;font-weight:600;color:#2E86C1;">' + (_es != null ? '$' + _es.toFixed(2) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">' + (_gs != null ? '$' + _gs.toFixed(2) : '\u2014') + '</td>';
+            html += '</tr>';
+        }
+        if (!hasServiceReq && !hasRentDetail) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
     }
 
     // Footer / total row
@@ -5055,6 +5067,20 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
+    } else if (hasRentDetail) {
+        var _ftEff = 0, _ftGross = 0, _ftEffSq = 0, _ftGrossSq = 0, _cEff = 0, _cGross = 0, _cEffSq = 0, _cGrossSq = 0;
+        sorted.forEach(function(r) {
+            if (r.eff_rent != null) { _ftEff += r.eff_rent; _cEff++; }
+            if (r.gross_rent != null) { _ftGross += r.gross_rent; _cGross++; }
+            if (r.eff_sqft != null) { _ftEffSq += r.eff_sqft; _cEffSq++; }
+            if (r.gross_sqft != null) { _ftGrossSq += r.gross_sqft; _cGrossSq++; }
+        });
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">$' + (_cEff > 0 ? (_ftEff/_cEff).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;">$' + (_cGross > 0 ? (_ftGross/_cGross).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;font-weight:600;color:#2E86C1;">$' + (_cEffSq > 0 ? (_ftEffSq/_cEffSq).toFixed(2) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">$' + (_cGrossSq > 0 ? (_ftGrossSq/_cGrossSq).toFixed(2) : '\u2014') + '</td>';
+        html += '</tr><tr><td colspan="6" style="padding:8px;font-size:10px;color:#9CA3AF;font-style:italic;border:none;">* Outliers excluded: units with rent above $10,000 or below -$10,000 are not included in averages. Occupied units only.</td></tr>';
     } else {
         html += '<td>Total (' + sorted.length + ')</td>';
         if (isPercent) {
@@ -5276,7 +5302,8 @@ function _dbDrillYorRevenue(names, asOf) {
         .then(function(r) { return r.json(); })
         .then(function(data) {
             loading.style.display = 'none';
-            document.getElementById('dbDetailActions').style.display = 'none';
+            document.getElementById('dbDetailActions').style.display = 'inline';
+            _dbDetailData = data;
             if (!data.sections || !data.sections.length) {
                 body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No income statement data found for this period.</div>';
                 return;
@@ -5415,7 +5442,7 @@ function _dbDrillProperty(propertyName) {
         return;
     } else if (key === 'in_place_rent_per_sqft' || key === 'executed_rent_yoy') {
         label = 'Rent / Sq.Ft. by Unit';
-        apiUrl = '/api/rent-sqft-detail/?property_name=' + encodeURIComponent(propertyName);
+        apiUrl = '/api/rent-sqft-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
     } else {
         label = 'Detail';
         apiUrl = '/api/unit-detail/?property_name=' + encodeURIComponent(propertyName) + asOfQS;
@@ -5636,39 +5663,65 @@ function _dbRenderDetail(key, data, propName) {
         var occCount = data.occupied_count || 0;
         countEl.textContent = units.length + ' units' + (data.avg_rent_per_sqft ? ' \u00B7 Avg $' + data.avg_rent_per_sqft.toFixed(2) + '/sqft' : '');
         // Summary bar
-        var sumHtml = '<div style="display:flex;gap:16px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;">';
+        var sumHtml = '<div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;">';
+        sumHtml += '<div><span style="color:#6D6A63;">Unit Count:</span> <strong>' + units.length + '</strong></div>';
         sumHtml += '<div><span style="color:#6D6A63;">Occupied:</span> <strong>' + occCount + '</strong></div>';
-        if (data.avg_eff_rent) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent:</span> <strong>$' + data.avg_eff_rent.toLocaleString(undefined,{minimumFractionDigits:0}) + '</strong></div>';
+        if (data.avg_eff_rent) sumHtml += '<div><span style="color:#6D6A63;">Avg Eff Rent:</span> <strong>$' + data.avg_eff_rent.toLocaleString(undefined,{minimumFractionDigits:0}) + '</strong></div>';
+        if (data.avg_gross_rent) sumHtml += '<div><span style="color:#6D6A63;">Avg Gross Rent:</span> <strong>$' + data.avg_gross_rent.toLocaleString(undefined,{minimumFractionDigits:0}) + '</strong></div>';
         if (data.avg_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg SqFt:</span> <strong>' + Math.round(data.avg_sqft) + '</strong></div>';
-        if (data.avg_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Avg Rent/SqFt:</span> <strong style="color:#2E86C1;">$' + data.avg_rent_per_sqft.toFixed(2) + '</strong></div>';
+        if (data.avg_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Eff Rent/SqFt:</span> <strong style="color:#2E86C1;">$' + data.avg_rent_per_sqft.toFixed(2) + '</strong></div>';
+        if (data.avg_gross_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Gross Rent/SqFt:</span> <strong style="color:#8E44AD;">$' + data.avg_gross_rent_per_sqft.toFixed(2) + '</strong></div>';
         sumHtml += '</div>';
-        var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
-        tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
-        tbl += '<th style="text-align:center;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Beds</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">SqFt</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Mkt Rent</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Rent/SqFt</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Resident</th>';
-        tbl += '</tr></thead><tbody>';
         var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040','Vacant Leased Ready':'#D47820','Vacant Not Leased Ready':'#D44040'};
-        units.forEach(function(u) {
-            tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
-            tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:center;">' + (u.beds||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.sqft ? u.sqft.toLocaleString() : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (u.eff_rent != null ? '$' + u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.mkt_rent != null ? '$' + u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#2E86C1;">' + (u.rent_per_sqft != null ? '$' + u.rent_per_sqft.toFixed(2) : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;font-size:11px;">' + (u.status||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;color:#6D6A63;">' + (u.resident||'') + '</td></tr>';
+        var _rsSort = {col: null, asc: true};
+        var _rsCols = [
+            {key:'unit',      label:'Unit',      align:'left',   fmt:function(u){return '<td style="padding:3px 8px;font-weight:500;">'+(u.unit||'')+'</td>';}},
+            {key:'floor_plan',label:'Floor Plan', align:'left',   fmt:function(u){return '<td style="padding:3px 8px;">'+(u.floor_plan||'')+'</td>';}},
+            {key:'beds',      label:'Beds',       align:'center', fmt:function(u){return '<td style="padding:3px 8px;text-align:center;">'+(u.beds||'')+'</td>';}},
+            {key:'sqft',      label:'SqFt',       align:'right',  fmt:function(u){return '<td style="padding:3px 8px;text-align:right;">'+(u.sqft?u.sqft.toLocaleString():'\u2014')+'</td>';}},
+            {key:'eff_rent',  label:'Eff Rent',   align:'right',  fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;">'+(u.eff_rent!=null?'$'+u.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2}):'\u2014')+'</td>';}},
+            {key:'gross_rent',label:'Gross Rent', align:'right',  fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;">'+(u.gross_rent!=null?'$'+u.gross_rent.toLocaleString(undefined,{minimumFractionDigits:2}):'\u2014')+'</td>';}},
+            {key:'mkt_rent',  label:'Mkt Rent',   align:'right',  fmt:function(u){return '<td style="padding:3px 8px;text-align:right;">'+(u.mkt_rent!=null?'$'+u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}):'\u2014')+'</td>';}},
+            {key:'rent_per_sqft',label:'Eff/SqFt', align:'right', fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#2E86C1;">'+(u.rent_per_sqft!=null?'$'+u.rent_per_sqft.toFixed(2):'\u2014')+'</td>';}},
+            {key:'gross_rent_per_sqft',label:'Gross/SqFt',align:'right', fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#8E44AD;">'+(u.gross_rent_per_sqft!=null?'$'+u.gross_rent_per_sqft.toFixed(2):'\u2014')+'</td>';}},
+            {key:'status',    label:'Status',     align:'left',   fmt:function(u){return '<td style="padding:3px 8px;color:'+(sc[u.status]||'#374151')+';font-weight:600;font-size:11px;">'+(u.status||'')+'</td>';}},
+            {key:'resident',  label:'Resident',   align:'left',   fmt:function(u){return '<td style="padding:3px 8px;color:#6D6A63;">'+(u.resident||'')+'</td>';}}
+        ];
+        function _rsBuildTable(sorted) {
+            var t = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+            t += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+            _rsCols.forEach(function(c) {
+                var arrow = _rsSort.col===c.key ? (_rsSort.asc?' \u25B2':' \u25BC') : ' <span style="opacity:.3;">\u25B2</span>';
+                t += '<th data-sort-key="'+c.key+'" style="text-align:'+c.align+';padding:4px 8px;border-bottom:2px solid #E5E7EB;cursor:pointer;user-select:none;white-space:nowrap;">'+c.label+arrow+'</th>';
+            });
+            t += '</tr></thead><tbody>';
+            sorted.forEach(function(u) {
+                t += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                _rsCols.forEach(function(c) { t += c.fmt(u); });
+                t += '</tr>';
+            });
+            t += '</tbody></table>';
+            return t;
+        }
+        body.innerHTML = sumHtml + _rsBuildTable(units);
+        body.addEventListener('click', function(e) {
+            var th = e.target.closest('th[data-sort-key]');
+            if (!th) return;
+            var k = th.getAttribute('data-sort-key');
+            if (_rsSort.col === k) { _rsSort.asc = !_rsSort.asc; } else { _rsSort.col = k; _rsSort.asc = true; }
+            var sorted = units.slice().sort(function(a,b) {
+                var va = a[k], vb = b[k];
+                if (va == null && vb == null) return 0;
+                if (va == null) return 1;
+                if (vb == null) return -1;
+                if (typeof va === 'number' && typeof vb === 'number') return _rsSort.asc ? va - vb : vb - va;
+                va = String(va).toLowerCase(); vb = String(vb).toLowerCase();
+                return _rsSort.asc ? va.localeCompare(vb) : vb.localeCompare(va);
+            });
+            var sumEl = body.querySelector('div');
+            var sumHtmlCurrent = sumEl ? sumEl.outerHTML : '';
+            body.innerHTML = sumHtmlCurrent + _rsBuildTable(sorted);
         });
-        tbl += '</tbody></table>';
-        body.innerHTML = sumHtml + tbl;
 
     } else {
         // Generic: render whatever tables/data came back from the API
@@ -5786,8 +5839,9 @@ function _dbEmailDetailEml() {
 
 // ── Export Excel ──
 function exportSnapshotExcel() {
+  try {
     var kpi = _snapshotData[_snapCurrentKey];
-    if (!kpi || !kpi.rows || !kpi.rows.length) return;
+    if (!kpi || !kpi.rows || !kpi.rows.length) { console.error('exportSnapshotExcel: no data', _snapCurrentKey, _snapshotData); return; }
     var label = kpi.label || _snapCurrentKey;
     var selected = _getSelectedPropertyNames();
     var exportRows = kpi.rows;
@@ -5802,6 +5856,7 @@ function exportSnapshotExcel() {
     var hasExp = exportRows[0] && exportRows[0].expirations !== undefined;
     var hasDel = exportRows[0] && exportRows[0].d0_30 !== undefined;
     var hasSR = exportRows[0] && exportRows[0].opened !== undefined && exportRows[0].closed !== undefined;
+    var hasRent = _snapCurrentKey === 'in_place_rent_per_sqft';
 
     // Build header
     var hdr = ['Code', 'Property'];
@@ -5809,6 +5864,7 @@ function exportSnapshotExcel() {
     else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
     else if (hasDel) { hdr.push('0-30', '31-60', '61-90', '90+', 'Total'); }
     else if (hasSR) { hdr.push('Opened', 'Closed', 'Avg Days'); }
+    else if (hasRent) { hdr.push('Eff Rent', 'Gross Rent', 'Eff/SqFt', 'Gross/SqFt'); }
     else { hdr.push('Value'); }
 
     var params = new URLSearchParams(window.location.search);
@@ -5825,6 +5881,7 @@ function exportSnapshotExcel() {
         else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
         else if (hasDel) { row.push(r.d0_30 || 0, r.d31_60 || 0, r.d61_90 || 0, r.d90_plus || 0, r.value); }
         else if (hasSR) { row.push(r.opened || 0, r.closed || 0, r.avg_days !== null ? r.avg_days : ''); }
+        else if (hasRent) { row.push(r.eff_rent != null ? r.eff_rent : '', r.gross_rent != null ? r.gross_rent : '', r.eff_sqft != null ? r.eff_sqft : '', r.gross_sqft != null ? r.gross_sqft : ''); }
         else { row.push(r.value); }
         data.push(row);
     });
@@ -5838,7 +5895,7 @@ function exportSnapshotExcel() {
         return { wch: Math.min(max + 2, 40) };
     });
     var wb = XLSX.utils.book_new();
-    var tabName = (label + ' - ' + asOfDate).substring(0, 31);
+    var tabName = (label + ' - ' + asOfDate).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
     XLSX.utils.book_append_sheet(wb, ws, tabName);
     var labelClean = label.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_');
     var filename;
@@ -5851,6 +5908,7 @@ function exportSnapshotExcel() {
         filename = labelClean + '_By_Property_' + asOfDate + '.xlsx';
     }
     XLSX.writeFile(wb, filename);
+  } catch(e) { console.error('exportSnapshotExcel error:', e); alert('Excel export error: ' + e.message); }
 }
 
 // ── Email Snapshot as .eml ──
@@ -5874,6 +5932,7 @@ function emailSnapshot() {
     var hasExp = emailRows[0] && emailRows[0].expirations !== undefined;
     var hasDel = emailRows[0] && emailRows[0].d0_30 !== undefined;
     var hasSR = emailRows[0] && emailRows[0].opened !== undefined && emailRows[0].closed !== undefined;
+    var hasRent = _snapCurrentKey === 'in_place_rent_per_sqft';
     var _dp = hasDel ? '$' : prefix;
 
     var params = new URLSearchParams(window.location.search);
@@ -5889,7 +5948,8 @@ function emailSnapshot() {
     if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
     if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
     if (hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Opened</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Closed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Avg Days</th>';
-    if (!hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
+    if (hasRent) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Eff Rent</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Gross Rent</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Eff/SqFt</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Gross/SqFt</th>';
+    else if (!hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
     h += '</tr>';
 
     var sortedEmail = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
@@ -5905,7 +5965,12 @@ function emailSnapshot() {
             h += '<td style="padding:4px 8px;text-align:right;color:#22915A;">' + r.closed + '</td>';
             h += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
         }
-        if (!hasSR) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
+        if (hasRent) {
+            h += '<td style="padding:4px 8px;text-align:right;">' + (r.eff_rent != null ? '$' + r.eff_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;">' + (r.gross_rent != null ? '$' + r.gross_rent.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#2E86C1;font-weight:600;">' + (r.eff_sqft != null ? '$' + r.eff_sqft.toFixed(2) : '\u2014') + '</td>';
+            h += '<td style="padding:4px 8px;text-align:right;color:#8E44AD;font-weight:600;">' + (r.gross_sqft != null ? '$' + r.gross_sqft.toFixed(2) : '\u2014') + '</td>';
+        } else if (!hasSR) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
         h += '</tr>';
     }
     h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>';
