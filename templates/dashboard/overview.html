@@ -2108,10 +2108,26 @@ function renderPerformers(key) {
         _countBadge.style.color = '#1D4ED8';
         _countBadge.textContent = _rankCount + ' ranked · ' + kpiData.curr_count + ' current · ' + (kpiData.prior_count || 0) + ' prior yr';
     } else if (_expectedCount > 0 && _rankCount !== _expectedCount) {
-        _countBadge.style.background = '#FEE2E2';
-        _countBadge.style.color = '#DC2626';
-        _countBadge.textContent = _rankCount + ' of ' + _expectedCount + ' properties — mismatch';
-        console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount);
+        // Find which properties are missing and why
+        var _rankedNames = {};
+        sorted.forEach(function(r) { _rankedNames[r.name] = true; });
+        var _allNames = [];
+        // Build full property list from occupancy or any KPI that has all properties
+        var _refKpi = _snapshotData.occupancy || _snapshotData.total_units || _snapshotData.exposure;
+        if (_refKpi && _refKpi.rows) {
+            _refKpi.rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
+        }
+        var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
+        var _missingCount = _expectedCount - _rankCount;
+        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties';
+        if (_missingNames.length > 0) {
+            _badgeText += ' — missing: ' + _missingNames.join(', ');
+            _badgeText += ' (no ' + cfg.label + ' data for selected period)';
+        }
+        _countBadge.style.background = '#FEF3C7';
+        _countBadge.style.color = '#92400E';
+        _countBadge.textContent = _badgeText;
+        console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount, 'missing:', _missingNames);
     } else {
         _countBadge.style.background = '#DCFCE7';
         _countBadge.style.color = '#166534';
