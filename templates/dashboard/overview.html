@@ -2119,14 +2119,11 @@ function renderPerformers(key) {
         }
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
         var _missingCount = _expectedCount - _rankCount;
-        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties';
-        if (_missingNames.length > 0) {
-            _badgeText += ' — missing: ' + _missingNames.join(', ');
-            _badgeText += ' (no ' + cfg.label + ' data for selected period)';
-        }
+        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' missing (no prior year data — properties not owned or no activity in comparison period)';
         _countBadge.style.background = '#FEF3C7';
         _countBadge.style.color = '#92400E';
         _countBadge.textContent = _badgeText;
+        _countBadge.title = 'Missing: ' + _missingNames.join(', ');
         console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount, 'missing:', _missingNames);
     } else {
         _countBadge.style.background = '#DCFCE7';
