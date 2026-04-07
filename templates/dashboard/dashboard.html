@@ -1341,12 +1341,47 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           in_place_rent_per_sqft: {
             title: 'In-Place Rent / Sq.Ft.',
-            formula: 'AVG(in_place_rent_per_sqft) OR AVG(avg_amount_per_sqft) from property portfolio',
-            tables: ['web_ai.finance_scorecard', 'DashboardPageService properties_list'],
-            fields: ['in_place_rent_per_sqft', 'avg_amount_per_sqft'],
-            filters: ['Excludes LivCor', 'Period filter: month_end_date'],
-            yoy: 'N/A',
-            notes: 'Average monthly rent per square foot across all occupied units.<br><strong>Prior month:</strong> Uses finance scorecard data for that month if available, otherwise portfolio avg from properties_list.'
+            formula: function() {
+              var f = '<strong>Eff/SqFt (card value):</strong><br>';
+              f += '&bull; Current month: AVG per property of (unit Effective Rent / unit SqFt), then AVG of those per-property values<br>';
+              f += '&bull; Historical month: AVG of olympus_lease_trend_analysis.avg_amount_per_sqft at closest snapshot to selected date<br><br>';
+              f += '<strong>Gross/SqFt:</strong><br>';
+              f += '&bull; Current month: AVG per property of (unit fact_lease.lease_rent / unit SqFt), then AVG of those per-property values<br>';
+              f += '&bull; Historical month: DISTINCT ON per unit from fact_lease at that date, per-property AVG, then portfolio AVG<br><br>';
+              f += '<strong>YoY:</strong> (current_value - prior_year_value) / prior_year_value × 100<br>';
+              f += '&bull; Eff/SqFt YoY: trend analysis avg_amount_per_sqft current vs prior year<br>';
+              f += '&bull; Gross/SqFt YoY: per-property avg gross/sqft, only properties in BOTH periods compared';
+              return f;
+            },
+            tables: function() {
+              var t = ['web_ai.total_unit_occupancy_drill_through — live unit data (current month only)',
+                       'analytics.dim_unit — sqft, beds, floor_plan per unit',
+                       'analytics.fact_lease — gross/contract rent (lease_rent field, money type)',
+                       'web_ai.olympus_lease_trend_analysis — historical eff/sqft (avg_amount_per_sqft, effective_rent)',
+                       'web_ai.finance_kpi_scorecard — primary in_place_rent_per_sqft for property snapshot modal'];
+              return t;
+            },
+            fields: ['total_unit_occupancy_drill_through."Effective Rent" (money→numeric)',
+                     'fact_lease.lease_rent (money→numeric, gross/contract rent)',
+                     'fact_lease.lease_start_date, lease_end_date, occupancy_status, is_current_lease',
+                     'dim_unit.sqft, number_of_bedrooms, site_id_property_unit_number',
+                     'olympus_lease_trend_analysis.avg_amount_per_sqft, effective_rent, snapshotdate'],
+            filters: function() {
+              var f = ['Occupied units only: COALESCE(d.type, \'Current Resident\') = \'Current Resident\'',
+                       'Outliers excluded: rent must be BETWEEN -10000 AND 10000',
+                       'Excludes LivCor (investor NOT ILIKE \'%livcor%\')',
+                       'Gross rent join: LATERAL subquery picks one lease per unit — date-range match first (lease_start ≤ today ≤ lease_end), then is_current_lease=1 fallback for MTM residents',
+                       'Historical gross: DISTINCT ON (site_id_property_unit_number) ORDER BY lease_start_date DESC, filtered to leases active at the as-of date',
+                       'Per-property averages: each property weighted equally in portfolio avg (not unit-weighted)'];
+              return f;
+            },
+            yoy: '<strong>Eff/SqFt YoY:</strong> AVG of per-property avg_amount_per_sqft from olympus_lease_trend_analysis — current snapshot vs closest snapshot one year prior.<br><br><strong>Gross/SqFt YoY:</strong> Per-property avg gross/sqft from fact_lease — current LATERAL join vs DISTINCT ON at prior year date. Only properties present in BOTH periods are compared. Portfolio YoY = (avg_curr - avg_prior) / avg_prior × 100.',
+            notes: '<strong>Card:</strong> Shows Eff/SqFt (blue) and Gross/SqFt (purple) with YoY arrows.<br>' +
+                   '<strong>Property summary modal:</strong> Per-property Eff Rent, Gross Rent, Eff/SqFt, Gross/SqFt — sortable columns.<br>' +
+                   '<strong>Unit detail modal:</strong> Per-unit breakdown with all columns (current month = live drill-through, historical = reconstructed from fact_lease + dim_unit).<br><br>' +
+                   '<strong>Current vs Historical:</strong> total_unit_occupancy_drill_through is a LIVE snapshot (overwritten daily). Historical months fall back to olympus_lease_trend_analysis for eff/sqft and fact_lease for gross/sqft. Per-unit historical effective rent is NOT available (not stored historically).<br><br>' +
+                   '<strong>Outlier note:</strong> Units with rent above $10,000 or below -$10,000 are excluded from all averages but still shown in the unit detail table.<br><br>' +
+                   '<strong>Gross rent edge case:</strong> For units with a pending renewal where is_current_lease has shifted to the new lease, the LATERAL join picks the lease whose dates contain today (the actual current lease) over the is_current_lease=1 row (the pending renewal).'
           },
           yoy_change_operating_revenue: {
             title: 'YoY Operating Revenue',

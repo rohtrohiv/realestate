@@ -2071,6 +2071,10 @@ function renderPerformers(key) {
             if (r.revenue !== undefined) propMap[r.name][mk + '_revenue'] = r.revenue;
             if (r.prior_revenue !== undefined) propMap[r.name][mk + '_prior_revenue'] = r.prior_revenue;
             if (r.implied_noi !== undefined) propMap[r.name][mk + '_implied_noi'] = r.implied_noi;
+            if (r.eff_rent !== undefined) propMap[r.name][mk + '_eff_rent'] = r.eff_rent;
+            if (r.gross_rent !== undefined) propMap[r.name][mk + '_gross_rent'] = r.gross_rent;
+            if (r.eff_sqft !== undefined) propMap[r.name][mk + '_eff_sqft'] = r.eff_sqft;
+            if (r.gross_sqft !== undefined) propMap[r.name][mk + '_gross_sqft'] = r.gross_sqft;
         });
     });
 
@@ -2255,6 +2259,32 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
         var delUnits = data['delinquency_count'];
         if (delUnits !== undefined && delUnits > 0) {
             extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + delUnits.toLocaleString() + ' delinquent unit' + (delUnits !== 1 ? 's' : '') + '</div>';
+        }
+    }
+    if (primaryKey === 'in_place_rent_per_sqft') {
+        var iprEff = data['in_place_rent_per_sqft_eff_rent'];
+        var iprGross = data['in_place_rent_per_sqft_gross_rent'];
+        var iprEffSq = data['in_place_rent_per_sqft_eff_sqft'];
+        var iprGrossSq = data['in_place_rent_per_sqft_gross_sqft'];
+        if (iprEff !== undefined || iprGross !== undefined) {
+            extraHtml += '<div style="display:flex;gap:12px;margin-top:6px;font-size:10px;">';
+            if (iprEff !== undefined && iprEff !== null) {
+                extraHtml += '<div><span style="color:#94A3B8;">Eff Rent:</span> <strong>$' + iprEff.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</strong></div>';
+            }
+            if (iprGross !== undefined && iprGross !== null) {
+                extraHtml += '<div><span style="color:#94A3B8;">Gross:</span> <strong>$' + iprGross.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</strong></div>';
+            }
+            extraHtml += '</div>';
+        }
+        if (iprEffSq !== undefined || iprGrossSq !== undefined) {
+            extraHtml += '<div style="display:flex;gap:12px;margin-top:3px;font-size:10px;">';
+            if (iprEffSq !== undefined && iprEffSq !== null) {
+                extraHtml += '<div><span style="color:#94A3B8;">Eff/SqFt:</span> <strong style="color:#2E86C1;">$' + iprEffSq.toFixed(2) + '</strong></div>';
+            }
+            if (iprGrossSq !== undefined && iprGrossSq !== null) {
+                extraHtml += '<div><span style="color:#94A3B8;">Gross/SqFt:</span> <strong style="color:#8E44AD;">$' + iprGrossSq.toFixed(2) + '</strong></div>';
+            }
+            extraHtml += '</div>';
         }
     }
     if (primaryKey === 'service_requests') {
