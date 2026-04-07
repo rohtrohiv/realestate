@@ -12189,3 +12189,34 @@ def demographics_export_csv(request):
 		])
 
 	return response
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# HappyFox Support Tickets Dashboard
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def happyfox_dashboard(request):
+	"""Render the HappyFox support-ticket analytics dashboard."""
+	import json as _json
+	from .happyfox_service import build_dashboard_data
+
+	since_days = int(request.GET.get("days", 90))
+	data = build_dashboard_data(since_days=since_days)
+
+	context = {
+		"data":       data,
+		"data_json":  _json.dumps({
+			"by_category":    data["by_category"],
+			"by_status":      data["by_status"],
+			"by_priority":    data["by_priority"],
+			"by_property":    data["by_property"][:20],
+			"by_assignee":    data["by_assignee"],
+			"by_source":      data["by_source"],
+			"by_month":       data["by_month"],
+			"by_day_of_week": data["by_day_of_week"],
+			"prop_cat_matrix": data["prop_cat_matrix"],
+			"cat_names":      data["cat_names"],
+		}),
+		"since_days": since_days,
+	}
+	return render(request, "dashboard/happyfox_dashboard.html", context)

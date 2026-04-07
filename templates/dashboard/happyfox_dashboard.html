@@ -1,0 +1,430 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% load custom_filters %}
+
+{% block title %}HappyFox Ticket Analytics{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+/* ── Layout ── */
+.hf-page { padding: 24px 28px; margin-top: 80px; }
+.hf-title-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:24px; }
+.hf-title { font-size:26px; font-weight:700; color:#0F172A; font-family:'Playfair Display',Georgia,serif; margin:0; }
+.hf-subtitle { font-size:12px; color:#64748B; letter-spacing:.06em; text-transform:uppercase; margin-top:4px; }
+.hf-period-bar { display:flex; gap:6px; }
+.hf-period-btn {
+  font-size:11px; font-weight:600; padding:6px 14px; border-radius:6px;
+  border:1px solid #CBD5E1; background:#fff; color:#475569; cursor:pointer;
+  text-decoration:none; transition:all .15s;
+}
+.hf-period-btn:hover { border-color:#0E555A; color:#0E555A; background:#F0FDFA; }
+.hf-period-btn.active { background:#0E555A; color:#fff; border-color:#0E555A; }
+
+/* ── KPI Cards ── */
+.hf-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:28px; }
+.hf-kpi {
+  background:#fff; border-radius:10px; padding:20px; position:relative;
+  box-shadow:0 1px 4px rgba(0,0,0,.06); border-left:4px solid #0E555A;
+}
+.hf-kpi-label { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#64748B; font-weight:600; }
+.hf-kpi-val { font-size:28px; font-weight:800; color:#0F172A; font-family:'Playfair Display',Georgia,serif; margin:6px 0 2px; }
+.hf-kpi-sub { font-size:11px; color:#94A3B8; }
+.hf-kpi.open { border-left-color:#D97706; }
+.hf-kpi.open .hf-kpi-val { color:#D97706; }
+.hf-kpi.closed { border-left-color:#059669; }
+.hf-kpi.closed .hf-kpi-val { color:#059669; }
+.hf-kpi.breach { border-left-color:#DC2626; }
+.hf-kpi.breach .hf-kpi-val { color:#DC2626; }
+.hf-kpi.unresp { border-left-color:#6366F1; }
+.hf-kpi.unresp .hf-kpi-val { color:#6366F1; }
+
+/* ── Chart Grid ── */
+.hf-charts { display:grid; grid-template-columns:repeat(2,1fr); gap:20px; margin-bottom:28px; }
+.hf-chart-card {
+  background:#fff; border-radius:10px; padding:24px;
+  box-shadow:0 1px 4px rgba(0,0,0,.06);
+}
+.hf-chart-card.wide { grid-column:1/-1; }
+.hf-chart-title { font-size:14px; font-weight:700; color:#0F172A; font-family:'Playfair Display',Georgia,serif; margin:0 0 4px; }
+.hf-chart-sub { font-size:11px; color:#64748B; margin-bottom:14px; }
+.hf-chart-wrap { position:relative; height:280px; }
+.hf-chart-wrap canvas { width:100%!important; height:100%!important; }
+.hf-chart-wrap.tall { height:380px; }
+
+/* ── Heatmap Table ── */
+.hf-heat-wrap { overflow-x:auto; }
+.hf-heat { border-collapse:collapse; width:100%; font-size:12px; }
+.hf-heat th { padding:8px 10px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.06em; font-size:10px; text-align:center; border-bottom:2px solid #E5E7EB; white-space:nowrap; }
+.hf-heat th:first-child { text-align:left; }
+.hf-heat td { padding:7px 10px; text-align:center; border-bottom:1px solid #F1F5F9; }
+.hf-heat td:first-child { text-align:left; font-weight:600; color:#0F172A; white-space:nowrap; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+.hf-heat tbody tr:hover { background:#F8FAFC; }
+.hf-heat-cell { display:inline-flex; align-items:center; justify-content:center; min-width:28px; padding:2px 6px; border-radius:4px; font-weight:600; font-size:11px; }
+
+/* ── Recent Tickets Table ── */
+.hf-table-card { background:#fff; border-radius:10px; padding:24px; box-shadow:0 1px 4px rgba(0,0,0,.06); margin-bottom:28px; overflow-x:auto; }
+.hf-table { width:100%; border-collapse:collapse; font-size:12px; }
+.hf-table thead th { padding:10px 12px; font-size:10px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.06em; border-bottom:2px solid #E5E7EB; text-align:left; white-space:nowrap; cursor:pointer; user-select:none; }
+.hf-table thead th:hover { color:#0E555A; }
+.hf-table tbody td { padding:9px 12px; border-bottom:1px solid #F1F5F9; color:#0F172A; }
+.hf-table tbody tr:hover { background:#F0FDFA; }
+.hf-badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:700; }
+.hf-badge.pending { background:#FEF3C7; color:#92400E; }
+.hf-badge.completed { background:#D1FAE5; color:#065F46; }
+.hf-table .subj { max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+@media (max-width:1024px) {
+  .hf-charts { grid-template-columns:1fr; }
+}
+@media (max-width:768px) {
+  .hf-kpis { grid-template-columns:repeat(2,1fr); }
+  .hf-page { padding:16px; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="hf-page">
+
+  <!-- Title Bar -->
+  <div class="hf-title-bar">
+    <div>
+      <h1 class="hf-title">HappyFox Ticket Analytics</h1>
+      <div class="hf-subtitle">Last {{ since_days }} Days &middot; {{ data.total_tickets|intcomma }} Tickets</div>
+    </div>
+    <div class="hf-period-bar">
+      <a href="?days=30" class="hf-period-btn {% if since_days == 30 %}active{% endif %}">30 Days</a>
+      <a href="?days=60" class="hf-period-btn {% if since_days == 60 %}active{% endif %}">60 Days</a>
+      <a href="?days=90" class="hf-period-btn {% if since_days == 90 %}active{% endif %}">90 Days</a>
+      <a href="?days=180" class="hf-period-btn {% if since_days == 180 %}active{% endif %}">180 Days</a>
+      <a href="?days=365" class="hf-period-btn {% if since_days == 365 %}active{% endif %}">1 Year</a>
+    </div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="hf-kpis">
+    <div class="hf-kpi">
+      <div class="hf-kpi-label">Total Tickets</div>
+      <div class="hf-kpi-val">{{ data.total_tickets|intcomma }}</div>
+      <div class="hf-kpi-sub">last {{ since_days }} days</div>
+    </div>
+    <div class="hf-kpi open">
+      <div class="hf-kpi-label">Open</div>
+      <div class="hf-kpi-val">{{ data.open_count|intcomma }}</div>
+      <div class="hf-kpi-sub">pending resolution</div>
+    </div>
+    <div class="hf-kpi closed">
+      <div class="hf-kpi-label">Closed</div>
+      <div class="hf-kpi-val">{{ data.closed_count|intcomma }}</div>
+      <div class="hf-kpi-sub">completed</div>
+    </div>
+    <div class="hf-kpi">
+      <div class="hf-kpi-label">Avg Age (Open)</div>
+      <div class="hf-kpi-val">{{ data.avg_open_age }} <span style="font-size:14px;font-weight:400;">days</span></div>
+      <div class="hf-kpi-sub">open tickets</div>
+    </div>
+    <div class="hf-kpi breach">
+      <div class="hf-kpi-label">SLA Breaches</div>
+      <div class="hf-kpi-val">{{ data.sla_breaches|intcomma }}</div>
+      <div class="hf-kpi-sub">breached tickets</div>
+    </div>
+    <div class="hf-kpi unresp">
+      <div class="hf-kpi-label">Unresponded</div>
+      <div class="hf-kpi-val">{{ data.unresponded|intcomma }}</div>
+      <div class="hf-kpi-sub">awaiting first reply</div>
+    </div>
+  </div>
+
+  <!-- Row 1: Trend + Category -->
+  <div class="hf-charts">
+    <div class="hf-chart-card wide">
+      <div class="hf-chart-title">Ticket Volume Over Time</div>
+      <div class="hf-chart-sub">Monthly ticket creation trend</div>
+      <div class="hf-chart-wrap" style="height:220px;"><canvas id="chartTrend"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">By Category</div>
+      <div class="hf-chart-sub">Ticket distribution across support categories</div>
+      <div class="hf-chart-wrap"><canvas id="chartCategory"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">By Status</div>
+      <div class="hf-chart-sub">Current ticket statuses</div>
+      <div class="hf-chart-wrap"><canvas id="chartStatus"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">By Priority</div>
+      <div class="hf-chart-sub">Ticket priority breakdown</div>
+      <div class="hf-chart-wrap"><canvas id="chartPriority"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">By Source</div>
+      <div class="hf-chart-sub">How tickets are submitted</div>
+      <div class="hf-chart-wrap"><canvas id="chartSource"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card wide">
+      <div class="hf-chart-title">Top 20 Properties by Ticket Volume</div>
+      <div class="hf-chart-sub">Most active properties</div>
+      <div class="hf-chart-wrap tall"><canvas id="chartProperty"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">Top Assignees</div>
+      <div class="hf-chart-sub">Staff members with most tickets</div>
+      <div class="hf-chart-wrap tall"><canvas id="chartAssignee"></canvas></div>
+    </div>
+
+    <div class="hf-chart-card">
+      <div class="hf-chart-title">Tickets by Day of Week</div>
+      <div class="hf-chart-sub">When tickets are created</div>
+      <div class="hf-chart-wrap"><canvas id="chartDow"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Property x Category Heatmap -->
+  {% if data.prop_cat_matrix %}
+  <div class="hf-chart-card wide" style="margin-bottom:28px;">
+    <div class="hf-chart-title">Property x Category Heatmap</div>
+    <div class="hf-chart-sub">Top 15 properties — ticket count by support category</div>
+    <div class="hf-heat-wrap">
+      <table class="hf-heat">
+        <thead>
+          <tr>
+            <th>Property</th>
+            {% for cat in data.cat_names %}<th>{{ cat }}</th>{% endfor %}
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in data.prop_cat_matrix %}
+          <tr>
+            <td>{{ row.property }}</td>
+            {% for cat in data.cat_names %}
+              {% with val=row|get_item:cat %}
+              <td>
+                {% if val > 0 %}
+                <span class="hf-heat-cell">{{ val }}</span>
+                {% else %}
+                <span style="color:#CBD5E1;">0</span>
+                {% endif %}
+              </td>
+              {% endwith %}
+            {% endfor %}
+            <td><strong>{{ row.total }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Recent Tickets Table -->
+  {% if data.recent_tickets %}
+  <div class="hf-table-card">
+    <div class="hf-chart-title" style="margin-bottom:14px;">Recent Tickets</div>
+    <table class="hf-table" id="recentTable">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Subject</th>
+          <th>Property</th>
+          <th>Category</th>
+          <th>Priority</th>
+          <th>Status</th>
+          <th>Assignee</th>
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in data.recent_tickets %}
+        <tr>
+          <td style="font-weight:600;white-space:nowrap;">{{ t.id }}</td>
+          <td class="subj" title="{{ t.subject }}">{{ t.subject }}</td>
+          <td style="white-space:nowrap;">{{ t.property }}</td>
+          <td>{{ t.category }}</td>
+          <td>{{ t.priority }}</td>
+          <td><span class="hf-badge {% if t.status_beh == 'completed' %}completed{% else %}pending{% endif %}">{{ t.status }}</span></td>
+          <td>{{ t.assignee }}</td>
+          <td style="white-space:nowrap;">{{ t.created_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  var D = JSON.parse('{{ data_json|escapejs }}');
+
+  var COLORS = ['#0E555A','#14B8A6','#2563EB','#D97706','#DC2626','#8B5CF6',
+                '#EC4899','#059669','#F59E0B','#6366F1','#10B981','#EF4444',
+                '#0891B2','#A855F7','#F43F5E','#84CC16','#06B6D4','#E11D48','#7C3AED','#FB923C'];
+
+  var doughnutOpts = {
+    responsive:true, maintainAspectRatio:false,
+    plugins:{legend:{position:'right',labels:{boxWidth:12,font:{size:11}}}}
+  };
+
+  // ── Trend (line) ──
+  new Chart(document.getElementById('chartTrend'), {
+    type:'line',
+    data:{
+      labels: D.by_month.map(function(m){return m[0];}),
+      datasets:[{
+        label:'Tickets',
+        data: D.by_month.map(function(m){return m[1];}),
+        borderColor:'#0E555A', backgroundColor:'rgba(14,85,90,0.08)',
+        fill:true, tension:0.3, pointRadius:4, pointBackgroundColor:'#0E555A',
+        borderWidth:2
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      scales:{y:{beginAtZero:true,grid:{color:'#F1F5F9'}},x:{grid:{display:false}}},
+      plugins:{legend:{display:false}}
+    }
+  });
+
+  // ── Category (doughnut) ──
+  new Chart(document.getElementById('chartCategory'), {
+    type:'doughnut',
+    data:{
+      labels: D.by_category.map(function(c){return c[0];}),
+      datasets:[{data: D.by_category.map(function(c){return c[1];}), backgroundColor:COLORS}]
+    },
+    options: doughnutOpts
+  });
+
+  // ── Status (doughnut) ──
+  var statusColors = D.by_status.map(function(_,i){return COLORS[i % COLORS.length];});
+  new Chart(document.getElementById('chartStatus'), {
+    type:'doughnut',
+    data:{
+      labels: D.by_status.map(function(s){return s[0];}),
+      datasets:[{data: D.by_status.map(function(s){return s[1];}), backgroundColor:statusColors}]
+    },
+    options: doughnutOpts
+  });
+
+  // ── Priority (doughnut) ──
+  var priColors = ['#059669','#2563EB','#D97706','#DC2626'];
+  new Chart(document.getElementById('chartPriority'), {
+    type:'doughnut',
+    data:{
+      labels: D.by_priority.map(function(p){return p[0];}),
+      datasets:[{data: D.by_priority.map(function(p){return p[1];}), backgroundColor:priColors}]
+    },
+    options: doughnutOpts
+  });
+
+  // ── Source (doughnut) ──
+  new Chart(document.getElementById('chartSource'), {
+    type:'doughnut',
+    data:{
+      labels: D.by_source.map(function(s){return s[0];}),
+      datasets:[{data: D.by_source.map(function(s){return s[1];}), backgroundColor:COLORS.slice(4)}]
+    },
+    options: doughnutOpts
+  });
+
+  // ── Top Properties (horizontal bar) ──
+  var propData = D.by_property.slice().reverse();
+  new Chart(document.getElementById('chartProperty'), {
+    type:'bar',
+    data:{
+      labels: propData.map(function(p){return p[0];}),
+      datasets:[{
+        label:'Tickets',
+        data: propData.map(function(p){return p[1];}),
+        backgroundColor:'#0E555A', borderRadius:4, barThickness:16
+      }]
+    },
+    options:{
+      indexAxis:'y', responsive:true, maintainAspectRatio:false,
+      scales:{x:{beginAtZero:true,grid:{color:'#F1F5F9'}},y:{grid:{display:false},ticks:{font:{size:10}}}},
+      plugins:{legend:{display:false}}
+    }
+  });
+
+  // ── Assignees (horizontal bar) ──
+  var assData = D.by_assignee.slice().reverse();
+  new Chart(document.getElementById('chartAssignee'), {
+    type:'bar',
+    data:{
+      labels: assData.map(function(a){return a[0];}),
+      datasets:[{
+        label:'Tickets',
+        data: assData.map(function(a){return a[1];}),
+        backgroundColor:'#6366F1', borderRadius:4, barThickness:16
+      }]
+    },
+    options:{
+      indexAxis:'y', responsive:true, maintainAspectRatio:false,
+      scales:{x:{beginAtZero:true,grid:{color:'#F1F5F9'}},y:{grid:{display:false},ticks:{font:{size:10}}}},
+      plugins:{legend:{display:false}}
+    }
+  });
+
+  // ── Day of Week (bar) ──
+  new Chart(document.getElementById('chartDow'), {
+    type:'bar',
+    data:{
+      labels: D.by_day_of_week.map(function(d){return d.day.slice(0,3);}),
+      datasets:[{
+        label:'Tickets',
+        data: D.by_day_of_week.map(function(d){return d.count;}),
+        backgroundColor: D.by_day_of_week.map(function(d,i){return COLORS[i];}),
+        borderRadius:6, barThickness:28
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      scales:{y:{beginAtZero:true,grid:{color:'#F1F5F9'}},x:{grid:{display:false}}},
+      plugins:{legend:{display:false}}
+    }
+  });
+
+  // ── Heatmap cell opacity (scale 0→max) ──
+  var heatCells = document.querySelectorAll('.hf-heat-cell');
+  var maxVal = 0;
+  heatCells.forEach(function(el){ var v = parseInt(el.textContent)||0; if(v>maxVal) maxVal=v; });
+  heatCells.forEach(function(el){
+    var v = parseInt(el.textContent)||0;
+    var opacity = maxVal > 0 ? Math.max(0.15, v/maxVal) : 0.15;
+    el.style.background = 'rgba(14,85,90,' + opacity.toFixed(2) + ')';
+    el.style.color = opacity > 0.5 ? '#fff' : '#0F172A';
+  });
+
+  // ── Simple table sort ──
+  var table = document.getElementById('recentTable');
+  if(table){
+    table.querySelectorAll('thead th').forEach(function(th, colIdx){
+      th.addEventListener('click', function(){
+        var tbody = table.querySelector('tbody');
+        var rows = Array.from(tbody.querySelectorAll('tr'));
+        var asc = th.dataset.sortDir !== 'asc';
+        th.dataset.sortDir = asc ? 'asc' : 'desc';
+        rows.sort(function(a,b){
+          var at = a.cells[colIdx].textContent.trim().toLowerCase();
+          var bt = b.cells[colIdx].textContent.trim().toLowerCase();
+          return asc ? at.localeCompare(bt) : bt.localeCompare(at);
+        });
+        rows.forEach(function(r){ tbody.appendChild(r); });
+      });
+    });
+  }
+});
+</script>
+{% endblock %}
