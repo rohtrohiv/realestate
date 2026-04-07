@@ -33420,6 +33420,7 @@ def acquisitions_dashboard(request):
 			_cur.execute("""
 				SELECT name, city, state, units, price, stage, target, type, note
 				FROM web_ai.acquisition_pipeline
+				WHERE COALESCE(stage, '') != 'closed'
 				ORDER BY price DESC
 			""")
 			_cols = [d[0] for d in _cur.description]
@@ -36121,6 +36122,7 @@ def _serialize_report(rpt, user=None):
         'id': rpt.id,
         'report_number': rpt.report_number,
         'title': rpt.title,
+        'purpose': rpt.purpose or '',
         'status': rpt.status,
         'submitted_by': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
         'submitted_by_id': rpt.submitted_by_id,
@@ -36530,6 +36532,7 @@ def report_list_api(request):
             report_number=_next_report_number(),
             submitted_by=request.user,
             title=data.get('title', ''),
+            purpose=data.get('purpose', ''),
         )
         # Attach any existing draft expenses
         expense_ids = data.get('expense_ids', [])
@@ -36578,6 +36581,8 @@ def report_detail_api(request, pk):
 
     if 'title' in data:
         rpt.title = data['title']
+    if 'purpose' in data:
+        rpt.purpose = data['purpose']
     rpt.save()
     return JsonResponse({'report': _serialize_report(rpt)})
 
