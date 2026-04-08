@@ -1726,6 +1726,45 @@ class ExpenseApprovalSettings(models.Model):
         return f"Approval Settings ({self.key})"
 
 
+class ExpenseActionToken(models.Model):
+    """One-time token for approving/rejecting from email."""
+    token = models.CharField(max_length=64, unique=True)
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE)
+    action = models.CharField(max_length=10)  # 'approve' or 'reject'
+    entity_type = models.CharField(max_length=10)  # 'expense' or 'report'
+    entity_pk = models.IntegerField()
+    used = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = '"web_ai"."expense_action_token"'
+
+    def __str__(self):
+        return f"{self.action} {self.entity_type}:{self.entity_pk} by {self.user}"
+
+
+class ExpenseDelegation(models.Model):
+    """Temporary delegation of approval authority (out of office)."""
+    delegator = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='expense_delegations_out'
+    )
+    delegate = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='expense_delegations_in'
+    )
+    start_date = models.DateField()
+    end_date = models.DateField()
+    reason = models.CharField(max_length=255, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_delegation"'
+
+    def __str__(self):
+        return f"{self.delegator} → {self.delegate} ({self.start_date} to {self.end_date})"
+
+
 class SiteVisit(models.Model):
     """Tracks site visits to properties, with optional Outlook calendar integration."""
     VISIT_TYPE_CHOICES = [

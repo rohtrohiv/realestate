@@ -153,6 +153,10 @@ urlpatterns = [
     path('api/expense-templates/', views.expense_templates_api, name='expense_templates_api'),
     path('api/expense-templates/<int:pk>/', views.expense_template_detail_api, name='expense_template_detail_api'),
     path('api/expense-send-reminders/', views.expense_send_reminders_api, name='expense_send_reminders_api'),
+    path('api/expense-policy/', views.expense_policy_api, name='expense_policy_api'),
+    path('api/expense-action/<str:token>/', views.expense_action_token_api, name='expense_action_token_api'),
+    path('api/expense-delegations/', views.expense_delegation_api, name='expense_delegation_api'),
+    path('api/expense-delegations/<int:pk>/', views.expense_delegation_detail_api, name='expense_delegation_detail_api'),
     path('api/sms-receipt/', sms_receipt.sms_receipt_webhook, name='sms_receipt'),
     # Expense Admin
     path('api/expense-gl-accounts/', views.expense_gl_accounts_api, name='expense_gl_accounts_api'),

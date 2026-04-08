@@ -13,8 +13,8 @@
 .expense-app{color:#1A1A2E;font-size:14px;line-height:1.5}
 .expense-sidebar{width:224px;background:#1C2C4A;display:flex;flex-direction:column;flex-shrink:0;position:fixed;top:var(--topbar-h,80px);left:0;bottom:0;overflow-y:auto;z-index:100}
 .sb-logo{padding:20px 18px 16px;border-bottom:1px solid rgba(255,255,255,0.07)}
-.sb-logo-main{font-size:14px;font-weight:600;color:#fff;letter-spacing:-0.01em}
-.sb-logo-sub{font-size:10px;color:#7B97BD;margin-top:2px;text-transform:uppercase;letter-spacing:0.08em}
+.sb-logo-main{font-size:20px;font-weight:700;color:#fff;letter-spacing:-0.02em}
+.sb-logo-sub{font-size:11px;color:#C9A96E;margin-top:4px;text-transform:uppercase;letter-spacing:0.12em;font-weight:500}
 .sb-nav{padding:12px 10px;flex:1}
 .sb-section-label{font-size:10px;font-weight:500;color:#4A6A8A;text-transform:uppercase;letter-spacing:0.08em;padding:8px 10px 4px;margin-top:4px}
 .nav-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;cursor:pointer;color:#8CA5C4;font-size:13px;font-weight:400;margin-bottom:1px;transition:all 0.12s;user-select:none}
@@ -131,7 +131,7 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 .li-col-type{font-size:12px;font-weight:600;color:#1C2C4A;min-width:80px;flex-shrink:0}
 .li-col-desc{font-size:12.5px;color:#5A5A6E;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .li-col-amt{font-size:13px;font-weight:600;color:#1A1A2E;font-variant-numeric:tabular-nums;flex-shrink:0;min-width:70px;text-align:right}
-.line-item-grid{display:grid;grid-template-columns:1fr 1fr 1fr 110px;gap:10px}
+.line-item-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px}
 .draft-banner{background:#FDF5E8;border:1px solid #E8C97A;border-radius:8px;padding:10px 16px;font-size:13px;color:#7A4500;display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;max-width:700px}
 .draft-banner-btns{display:flex;gap:8px}
 .split-toggle-row{display:flex;align-items:center;gap:9px;padding:9px 12px;background:#F8F7F3;border:1px solid #E5E3DA;border-radius:6px;cursor:pointer;user-select:none;transition:background 0.13s;margin-top:8px}
@@ -239,7 +239,8 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 .prop-modal-item.selected{background:#EBF6EF}
 .prop-modal-item .prop-code{color:#9A9AAE;font-family:monospace;font-size:12px;margin-right:8px;min-width:30px}
 .prop-modal-footer{display:flex;align-items:center;justify-content:space-between;padding:10px 20px;border-top:1px solid #F0EEE6}
-.toast{position:fixed;bottom:24px;right:24px;background:#1C2C4A;color:#fff;padding:12px 18px;border-radius:8px;font-size:13.5px;font-weight:500;z-index:9999;animation:slideUp 0.25s ease}
+.toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#1C2C4A;color:#fff;padding:16px 28px;border-radius:10px;font-size:14px;font-weight:500;z-index:9999;animation:toastPop 0.25s ease;box-shadow:0 8px 32px rgba(0,0,0,0.25);text-align:center;max-width:480px}
+@keyframes toastPop{from{opacity:0;transform:translate(-50%,-50%) scale(0.9)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
 @keyframes slideUp{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
 .empty{text-align:center;padding:44px 24px;color:#9A9AAE}
 .empty-msg{font-size:13.5px;font-weight:500;color:#6A6A7E}
@@ -247,6 +248,7 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 .section-divider{border:none;border-top:1px solid #E5E3DA;margin:0}
 .err-msg{font-size:12px;color:#A32020;margin-top:3px}
 .report-row-bg td{background:#FAFBFF!important}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 .green{color:#1E6B3E!important;font-weight:500}
 .red{color:#A32020!important;font-weight:500}
 .amber{color:#92600A!important;font-weight:500}
@@ -290,7 +292,7 @@ fetch('/api/expense-properties/').then(r=>r.json()).then(d=>{
   PROPERTIES=sorted.map(p=>p.code+' - '+p.name);
   PROPERTY_LOCATIONS=sorted.filter(p=>p.address).map(p=>({label:p.code+' - '+p.name,address:p.address}));
 }).catch(()=>{PROPERTIES=['HQ / Corporate'];});
-let CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Per Diem','Mileage','Other'];
+let CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Other'];
 fetch('/api/expense-categories/').then(r=>r.json()).then(d=>{
   if(d.categories&&d.categories.length>0)CATEGORIES=d.categories.filter(c=>c.is_active).sort((a,b)=>a.sort_order-b.sort_order).map(c=>c.name);
 }).catch(()=>{});
@@ -298,7 +300,11 @@ const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
 const CUR_YEAR=new Date().getFullYear();
 const IRS_RATE=IRS_RATES[CUR_YEAR]||IRS_RATES[Math.max(...Object.keys(IRS_RATES).map(Number))];
-const POLICY={meals:75,hotel:350,noReceiptMax:25};
+let POLICY={meals:75,hotel:350,noReceiptMax:25};
+// Sync with admin-configured approval settings on load
+fetch('/api/expense-policy/').then(r=>r.json()).then(d=>{
+  if(d.require_receipt_above!=null)POLICY.noReceiptMax=d.require_receipt_above;
+}).catch(()=>{});
 const US_STATES=[['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','DC/Washington'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']];
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
@@ -352,7 +358,7 @@ const adaptRpt=r=>({
   items:(r.expenses||[]).map(e=>({key:String(e.id),pk:e.id,id:e.expense_number,date:e.expense_date||'',category:e.category,
     property:e.property_name||(e.property_number?`Prop ${e.property_number}`:''),propertyNumber:e.property_number||'',
     amount:parseFloat(e.amount)||0,description:e.description,glCode:e.gl_code||'',vendor:e.vendor||'',
-    receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,allocations:null})),
+    receiptName:e.attachments&&e.attachments.length?e.attachments[0].filename:null,attachments:e.attachments||[],allocations:null})),
 });
 
 // Upload a file to an already-created expense
@@ -539,6 +545,86 @@ const PropertySplitInput=({splits,setSplits,total,errors})=>{
 const STATUS_COLORS={draft:'draft',pending:'pending',approved:'approved',rejected:'rejected',withdrawn:'draft',paid:'paid'};
 const StatusBadge=({s})=><span className={'badge badge-'+(STATUS_COLORS[s]||'draft')}><span className="badge-dot"/>{s[0].toUpperCase()+s.slice(1)}</span>;
 
+// -- Approval Timeline Stepper --
+const TIMELINE_STEPS=[
+  {key:'created',label:'Created',icon:'\u270F'},
+  {key:'submitted',label:'Submitted',icon:'\u2709'},
+  {key:'approved',label:'Approved',icon:'\u2713'},
+  {key:'paid',label:'Paid',icon:'\u0024'},
+];
+const TIMELINE_COLORS={completed:'#22915A',active:'#C9A96E',rejected:'#CC3D3D',upcoming:'#D0CEC6'};
+const ApprovalTimeline=({status,auditLog})=>{
+  const log=(auditLog||[]).slice().sort((a,b)=>new Date(a.at)-new Date(b.at));
+  const findEntry=(action)=>log.find(e=>e.action===action);
+  const isRejected=status==='rejected';
+  const isWithdrawn=status==='withdrawn';
+
+  // Build step states
+  const steps=TIMELINE_STEPS.map(step=>{
+    const entry=findEntry(step.key);
+    let state='upcoming';
+    if(entry)state='completed';
+    return {...step,entry,state};
+  });
+
+  // If rejected, override the approved step
+  if(isRejected){
+    const rejEntry=findEntry('rejected');
+    const approvedIdx=steps.findIndex(s=>s.key==='approved');
+    if(approvedIdx>=0){
+      steps[approvedIdx]={...steps[approvedIdx],label:'Rejected',icon:'\u2717',entry:rejEntry,state:'rejected'};
+    }
+  }
+  // If withdrawn, mark submitted step and beyond as upcoming
+  if(isWithdrawn){
+    const subIdx=steps.findIndex(s=>s.key==='submitted');
+    if(subIdx>=0){
+      steps[subIdx]={...steps[subIdx],label:'Withdrawn',icon:'\u21A9',entry:findEntry('withdrawn'),state:'completed'};
+      for(let i=subIdx+1;i<steps.length;i++)steps[i]={...steps[i],state:'upcoming',entry:null};
+    }
+  }
+
+  // Mark the current active step (first upcoming after last completed)
+  const lastCompleted=steps.map((s,i)=>s.state==='completed'?i:-1).filter(i=>i>=0).pop();
+  if(lastCompleted!=null&&lastCompleted<steps.length-1&&steps[lastCompleted+1].state==='upcoming'&&!isRejected&&!isWithdrawn){
+    steps[lastCompleted+1].state='active';
+  }
+  // If nothing completed yet, first step is active
+  if(steps.every(s=>s.state==='upcoming'))steps[0].state='active';
+
+  const fmtTs=(iso)=>{if(!iso)return '';const d=new Date(iso);return d.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});};
+
+  return(
+    <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',padding:'16px 24px 12px',borderBottom:'1px solid #ECEAE5',position:'relative'}}>
+      {steps.map((step,i)=>{
+        const color=step.state==='rejected'?TIMELINE_COLORS.rejected:step.state==='completed'?TIMELINE_COLORS.completed:step.state==='active'?TIMELINE_COLORS.active:TIMELINE_COLORS.upcoming;
+        const lineColor=(i<steps.length-1)?(steps[i+1].state==='completed'||steps[i+1].state==='rejected'?TIMELINE_COLORS.completed:TIMELINE_COLORS.upcoming):'transparent';
+        const isComplete=step.state==='completed'||step.state==='rejected';
+        return(
+          <React.Fragment key={step.key}>
+            <div style={{display:'flex',flexDirection:'column',alignItems:'center',flex:'0 0 auto',zIndex:1,minWidth:80}}>
+              <div style={{
+                width:36,height:36,borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',
+                background:isComplete?color:step.state==='active'?'#fff':'#F5F4F0',
+                border:'3px solid '+color,
+                color:isComplete?'#fff':color,
+                fontSize:16,fontWeight:700,
+                transition:'all 0.3s',
+                boxShadow:step.state==='active'?'0 0 0 4px '+color+'33':'none',
+              }}>{step.icon}</div>
+              <div style={{fontSize:11,fontWeight:600,color:isComplete||step.state==='active'?'#1A1A2E':'#A8A49D',marginTop:6,textAlign:'center'}}>{step.label}</div>
+              {step.entry&&<div style={{fontSize:10,color:'#7A7A8E',marginTop:2,textAlign:'center'}}>{fmtTs(step.entry.at)}</div>}
+              {step.entry?.by&&<div style={{fontSize:9,color:'#A8A49D',marginTop:1,textAlign:'center',maxWidth:90,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{step.entry.by}</div>}
+              {!step.entry&&step.state==='active'&&<div style={{fontSize:10,color:TIMELINE_COLORS.active,marginTop:2,fontStyle:'italic'}}>In progress</div>}
+            </div>
+            {i<steps.length-1&&<div style={{flex:1,height:3,background:lineColor,alignSelf:'center',marginTop:-28,borderRadius:2,transition:'background 0.3s'}}/>}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+};
+
 // -- Allocation editor --
 const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast})=>{
   const[tplName,setTplName]=useState('');
@@ -638,6 +724,9 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
         </div>
       </div>
 
+      {/* Approval Timeline */}
+      <ApprovalTimeline status={item.status} auditLog={item.auditLog}/>
+
       {/* Body */}
       <div style={{overflow:'auto',flex:1,padding:'16px 24px'}}>
         {/* Rejection note */}
@@ -662,10 +751,24 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
             <DetailRow label="Location" value={`${item.perdiemCity}, ${item.perdiemState}`}/>
             <DetailRow label="Duration" value={item.perdiemDays?`${item.perdiemDays} days @ $${item.perdiemRate}/day`:null}/>
           </>}
-          {/* Attachments */}
-          {item.attachments&&item.attachments.length>0&&<div style={{borderBottom:'1px solid #F3F2EE',padding:'8px 0'}}>
-            <div style={{width:140,fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Receipts</div>
-            {item.attachments.map((a,i)=><a key={i} href={a.url} target="_blank" rel="noopener" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:6,background:'#EEF3FB',border:'1px solid #C5D9F5',color:'#2D5A9E',fontSize:11,fontWeight:500,textDecoration:'none',marginRight:6}}><IcoClip/> {a.filename}</a>)}
+          {/* Receipt Viewer */}
+          {item.attachments&&item.attachments.length>0&&<div style={{borderBottom:'1px solid #F3F2EE',padding:'12px 0'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:10}}>Receipt{item.attachments.length>1?'s':''}</div>
+            {item.attachments.map((a,i)=>{
+              const isImage=a.filename&&/\.(jpg|jpeg|png|gif|webp)$/i.test(a.filename);
+              const isPdf=a.filename&&/\.pdf$/i.test(a.filename);
+              return(
+                <div key={i} style={{marginBottom:i<item.attachments.length-1?12:0}}>
+                  {isImage&&<div style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',marginBottom:6,background:'#F9F8F5'}}>
+                    <img src={a.url} alt={a.filename} style={{width:'100%',maxHeight:400,objectFit:'contain',display:'block',cursor:'pointer'}} onClick={()=>window.open(a.url,'_blank')}/>
+                  </div>}
+                  {isPdf&&<div style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',marginBottom:6}}>
+                    <iframe src={a.url+'#toolbar=0'} style={{width:'100%',height:350,border:'none'}} title={a.filename}/>
+                  </div>}
+                  <a href={a.url} target="_blank" rel="noopener" style={{display:'inline-flex',alignItems:'center',gap:4,padding:'4px 10px',borderRadius:6,background:'#EEF3FB',border:'1px solid #C5D9F5',color:'#2D5A9E',fontSize:11,fontWeight:500,textDecoration:'none'}}><IcoClip/> {a.filename}</a>
+                </div>
+              );
+            })}
           </div>}
           {!item.receiptName&&<DetailRow label="Receipt" value={<span style={{color:'#CC3D3D',fontSize:12}}>No receipt attached</span>}/>}
         </div>}
@@ -786,7 +889,7 @@ const AddressInput=({value,onChange,placeholder,className,onPropertyMatch})=>{
 };
 
 // -- Line item for report builder --
-const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,showToast})=>{
+const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,showToast,allExpenses})=>{
   const upd=(f,v)=>onUpdate(item.key,f,v);
   const setAlloc=fn=>{const next=typeof fn==='function'?fn(item.allocations):fn;onUpdate(item.key,'allocations',next)};
   const fileRef=useRef();
@@ -794,6 +897,30 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
   const[pdLoading,setPdLoading]=useState(false);
   const[pdError,setPdError]=useState('');
   const[mlCalcLoading,setMlCalcLoading]=useState(false);
+
+  // Smart Duplicate Detection
+  const dupMatch=React.useMemo(()=>{
+    if(!allExpenses||!allExpenses.length)return null;
+    const amt=parseFloat(item.amount)||0;
+    const vendor=(item.vendor||'').toLowerCase().trim();
+    const date=item.date||'';
+    if(!amt&&!vendor&&!date)return null;
+    return allExpenses.find(e=>{
+      // Exact amount match
+      const amtMatch=amt>0&&Math.abs(e.amount-amt)<0.01;
+      // Same date or within 1 day
+      let dateMatch=false;
+      if(date&&e.date){const d1=new Date(date+'T00:00:00'),d2=new Date(e.date+'T00:00:00');dateMatch=Math.abs(d1-d2)<=864e5;}
+      // Vendor similarity (contains or matches)
+      const eVendor=(e.vendor||'').toLowerCase().trim();
+      const vendorMatch=vendor.length>2&&eVendor.length>2&&(eVendor.includes(vendor)||vendor.includes(eVendor));
+      // Flag if amount+date match, or amount+vendor match, or all three
+      if(amtMatch&&dateMatch)return true;
+      if(amtMatch&&vendorMatch)return true;
+      return false;
+    })||null;
+  },[item.amount,item.vendor,item.date,allExpenses]);
+
   const scanLineReceipt=async(file)=>{
     if(!file)return;
     setScanning(true);
@@ -806,9 +933,11 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
       if(ex.amount)upd('amount',ex.amount);
       if(ex.date)upd('date',ex.date);
       if(ex.vendor)upd('vendor',ex.vendor);
+      if(ex.category)upd('category',ex.category);
       const parts=[];
       if(ex.vendor)parts.push(ex.vendor);
       if(ex.amount)parts.push('$'+parseFloat(ex.amount).toFixed(2));
+      if(ex.category)parts.push(ex.category);
       showToast('Receipt scanned'+(parts.length?': '+parts.join(', '):''),'success');
     }catch(err){showToast('Scan failed','error');}
     setScanning(false);
@@ -884,7 +1013,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
         <span style={{display:'flex',alignItems:'center',gap:10}}>Line item {idx+1}
           <span style={{display:'inline-flex',gap:2,marginLeft:4}}>
             {['standard','perdiem','mileage'].map(t=>(
-              <button key={t} className={'btn btn-xs'} style={{background:type===t?'#1C2C4A':'transparent',color:type===t?'#fff':'#5A5A6E',border:'1px solid '+(type===t?'#1C2C4A':'#DCDAD0'),padding:'2px 8px',fontSize:11}} onClick={()=>{upd('expenseType',t);upd('category',t==='perdiem'?'Per Diem':t==='mileage'?'Mileage':'');if(t!=='standard'){upd('amount','');upd('description','');}}}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
+              <button key={t} className={'btn btn-xs'} style={{background:type===t?'#1C2C4A':'transparent',color:type===t?'#fff':'#5A5A6E',border:'1px solid '+(type===t?'#1C2C4A':'#DCDAD0'),padding:'5px 14px',fontSize:13,borderRadius:6}} onClick={()=>{upd('expenseType',t);upd('category',t==='perdiem'?'Per Diem':t==='mileage'?'Mileage':'');if(t!=='standard'){upd('amount','');upd('description','');}}}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
             ))}
           </span>
         </span>
@@ -905,6 +1034,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
         </div>
         <div className="form-group" style={{marginTop:8}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
         <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName}/>
+        {dupMatch&&<div className="dup-warn" style={{marginTop:8}}><strong>&#9888; Possible duplicate</strong> — matches {dupMatch.id} ({dupMatch.vendor||dupMatch.category}, {fmt(dupMatch.amount)}, {fmtDate(dupMatch.date)}) already {dupMatch.status}.</div>}
       </>)}
 
       {/* === PER DIEM === */}
@@ -1006,6 +1136,7 @@ const App=()=>{
   const[rPurpose,setRPurpose]=useState('');
   const[rItems,setRItems]=useState([newLineItem()]);
   const[rErrors,setRErrors]=useState({});
+  const[policy,setPolicy]=useState({require_receipt_above:75,auto_approve_limit:0});
   const[dupWarn,setDupWarn]=useState(null);
   const[rDraftInfo,setRDraftInfo]=useState(null);
   const[paidModal,setPaidModal]=useState(null);
@@ -1028,9 +1159,11 @@ const App=()=>{
     Promise.all([
       fetch('/api/expenses/').then(r=>r.json()).catch(()=>({expenses:[]})),
       fetch('/api/expense-reports/').then(r=>r.json()).catch(()=>({reports:[]})),
-    ]).then(([ed,rd])=>{
+      fetch('/api/expense-policy/').then(r=>r.json()).catch(()=>({})),
+    ]).then(([ed,rd,pd])=>{
       setExpenses((ed.expenses||[]).map(adaptExp));
       setReports((rd.reports||[]).map(adaptRpt));
+      if(pd.require_receipt_above!=null)setPolicy(pd);
       setDataLoading(false);
     }).catch(()=>setDataLoading(false));
   },[]);
@@ -1049,6 +1182,7 @@ const App=()=>{
   const doSubmitReport=async(forceSubmit=false)=>{
     const errs={};
     if(!rTitle.trim())errs.title=1;
+    if(!rPurpose.trim())errs.purpose=1;
     console.log('Report items before validation:',JSON.stringify(rItems.map(i=>({glCode:i.glCode,category:i.category,amount:i.amount,desc:i.description,keys:Object.keys(i)}))));
     const validatedItems=rItems.map(item=>{
       const ie={};const type=item.expenseType||'standard';
@@ -1065,6 +1199,7 @@ const App=()=>{
       setRErrors(errs);setRItems(validatedItems);
       const missing=[];
       if(errs.title)missing.push('report title');
+      if(errs.purpose)missing.push('business purpose');
       validatedItems.forEach((item,idx)=>{if(item._err)missing.push(...Object.keys(item._err).map(f=>`line ${idx+1}: ${f}`));});
       showToast('Missing required fields: '+missing.join(', '),'error');
       return;
@@ -1211,6 +1346,7 @@ const App=()=>{
   const manageNavs=[
     {id:'my-expenses',label:role==='admin'?'All Expenses':'My Expenses',icon:<IcoList/>,badge:draftCount||0},
     ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
+    ...(['manager','admin'].includes(role)?[{id:'delegation',label:'Out of Office',icon:<IcoUsers/>}]:[]),
   ];
   const submitNavs=[
     {id:'submit-drafts',label:'Submit Report',icon:<IcoReport/>,badge:draftReportCount||0},
@@ -1270,9 +1406,10 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy}/>}
         {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports}/>}
-        {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
+        {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
+        {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
         {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast}/>}
@@ -1320,11 +1457,46 @@ const App=()=>{
 };
 
 // -- Submit View (Report-only) --
-const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses})=>{
+const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy})=>{
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
   const removeItem=key=>{setRItems(items=>{const next=items.filter(i=>i.key!==key);if(next.length>0)setActiveKey(next[next.length-1].key);return next;})};
   const reportTotal=rItems.reduce((s,i)=>s+(parseFloat(i.amount)||0),0);
   const[activeKey,setActiveKey]=useState(rItems[0]?.key||null);
+  const[dropHover,setDropHover]=useState(false);
+  const[bulkScanning,setBulkScanning]=useState(0);
+  const dropRef=useRef();
+
+  const handleReceiptDrop=async(files)=>{
+    if(!files||!files.length)return;
+    const validFiles=[...files].filter(f=>f.type.match(/^(image|application\/pdf)/));
+    if(!validFiles.length){showToast('Only images and PDFs are supported','error');return;}
+    setBulkScanning(validFiles.length);
+    let created=0;
+    for(const file of validFiles){
+      try{
+        const fd=new FormData();fd.append('file',file);
+        const r=await fetch('/api/expense-receipt-scan/',{method:'POST',headers:{'X-CSRFToken':CSRF},body:fd});
+        const d=await r.json();
+        const ex=r.ok?(d.extracted||{}):{};
+        const li=newLineItem();
+        if(ex.amount)li.amount=ex.amount;
+        if(ex.date)li.date=ex.date;
+        if(ex.vendor)li.vendor=ex.vendor;
+        if(ex.category)li.category=ex.category;
+        li.receiptName=file.name;
+        li.receiptFile=file;
+        // Remove the initial blank line item if it's empty
+        setRItems(prev=>{
+          const isFirstEmpty=prev.length===1&&!prev[0].amount&&!prev[0].description&&!prev[0].vendor&&!prev[0].category;
+          return isFirstEmpty?[li]:[...prev,li];
+        });
+        created++;
+      }catch(err){console.error('Bulk scan error:',err);}
+      setBulkScanning(p=>p-1);
+    }
+    setBulkScanning(0);
+    showToast(created+' receipt'+(created!==1?'s':'')+' scanned and added');
+  };
   // Auto-expand newly added items
   const prevLen=useRef(rItems.length);
   useEffect(()=>{if(rItems.length>prevLen.current)setActiveKey(rItems[rItems.length-1].key);prevLen.current=rItems.length;},[rItems.length]);
@@ -1347,27 +1519,68 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
   };
 
   return(
-    <>
+    <div style={{maxWidth:1100}}>
       {rejectedCount>0&&<div style={{background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:8,padding:'10px 16px',fontSize:13,color:'#A32020',display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16,maxWidth:700}}>
         <span><IcoWarn/> You have <strong>{rejectedCount}</strong> rejected item{rejectedCount!==1?'s':''} that need{rejectedCount===1?'s':''} attention.</span>
         <button className="btn btn-xs btn-reject" onClick={onGoToRejected}>View rejected</button>
       </div>}
       <div className="page-header">
-        <div><div className="page-title">New Expense Report</div><div className="page-subtitle">Add one or more expenses — saves as a draft in My Expenses</div></div>
+        <div>
+          <div className="page-title">New Expense Report</div>
+          <div className="page-subtitle">Add one or more expenses — saves as a draft in My Expenses</div>
+          <details style={{marginTop:8}}>
+            <summary style={{fontSize:12,fontWeight:500,color:'#7A7A8E',cursor:'pointer',userSelect:'none',display:'flex',alignItems:'center',gap:6}}>
+              <span style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:18,height:18,borderRadius:'50%',background:'#1C2C4A',color:'#fff',fontSize:10,fontWeight:700,flexShrink:0}}>i</span>
+              Expense Policy Quick Reference
+            </summary>
+            <div style={{marginTop:10,background:'#1C2C4A',borderRadius:8,padding:'14px 18px',display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:14,fontSize:11.5,lineHeight:1.7,color:'rgba(255,255,255,0.85)'}}>
+              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Receipts</div>&#8226; Required over <strong style={{color:'#fff'}}>${policy.require_receipt_above||75}</strong><br/>&#8226; Must show vendor, date & amount</div>
+              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Auto-Approve</div>{policy.auto_approve_limit>0?<>&#8226; Expenses under <strong style={{color:'#fff'}}>${policy.auto_approve_limit}</strong> are auto-approved</>:<>&#8226; All expenses require manager approval</>}</div>
+              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Travel</div>&#8226; Economy flights only<br/>&#8226; Hotels up to <strong style={{color:'#fff'}}>$250/night</strong></div>
+              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Mileage & Per Diem</div>&#8226; IRS rate: <strong style={{color:'#fff'}}>${IRS_RATE}/mile</strong><br/>&#8226; Per diem: GSA rates by city</div>
+            </div>
+          </details>
+        </div>
       </div>
       {rDraftInfo&&<div className="draft-banner"><span>Report draft saved {fmtTime(rDraftInfo)}</span><div className="draft-banner-btns"><button className="btn btn-warn btn-sm" onClick={onLoadReportDraft}>Restore</button><button className="btn btn-secondary btn-sm" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([newLineItem()]);}}>Discard</button></div></div>}
       <div className="report-meta-card">
         <div className="report-meta-label"><IcoReport/> Report details</div>
         <div className="form-grid">
           <div className="form-group full"><label className="form-label">Report title *</label><input className={'form-input'+(rErrors.title?' err':'')} type="text" placeholder='e.g. "March Site Visits - TX Portfolio"' value={rTitle} onChange={e=>setRTitle(e.target.value)}/></div>
-          <div className="form-group full"><label className="form-label">Business purpose <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label><input className="form-input" type="text" placeholder='e.g. "Q1 property inspection tour"' value={rPurpose} onChange={e=>setRPurpose(e.target.value)}/></div>
+          <div className="form-group full"><label className="form-label">Business purpose *</label><input className={'form-input'+(rErrors.purpose?' err':'')} type="text" placeholder='e.g. "Q1 property inspection tour"' value={rPurpose} onChange={e=>setRPurpose(e.target.value)}/></div>
         </div>
+      </div>
+      {/* Drag & Drop Receipt Zone */}
+      <div ref={dropRef}
+        onDragOver={e=>{e.preventDefault();e.stopPropagation();setDropHover(true);}}
+        onDragLeave={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);}}
+        onDrop={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);handleReceiptDrop(e.dataTransfer.files);}}
+        style={{
+          border:dropHover?'2px solid #C9A96E':'2px dashed #D0CEC6',
+          borderRadius:10,background:dropHover?'#FDF8EE':'#FAFAF8',
+          padding:bulkScanning?'20px':'16px 20px',
+          textAlign:'center',marginBottom:16,transition:'all 0.2s',cursor:'pointer',position:'relative',
+        }}
+        onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png';inp.onchange=e=>handleReceiptDrop(e.target.files);inp.click();}}
+      >
+        {bulkScanning>0?(
+          <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:10}}>
+            <div className="spinner" style={{width:20,height:20,border:'3px solid #E5E3DA',borderTop:'3px solid #C9A96E',borderRadius:'50%',animation:'spin 0.8s linear infinite'}}/>
+            <span style={{fontSize:13,color:'#7A4500',fontWeight:500}}>Scanning {bulkScanning} receipt{bulkScanning!==1?'s':''}...</span>
+          </div>
+        ):(
+          <div>
+            <div style={{fontSize:22,marginBottom:4,color:dropHover?'#C9A96E':'#A8A49D'}}><IcoClip/></div>
+            <div style={{fontSize:13,fontWeight:500,color:'#4A4A5E'}}>Drop receipts here to auto-create line items</div>
+            <div style={{fontSize:11,color:'#9A9AAE',marginTop:2}}>Drag & drop images or PDFs — each receipt becomes a line item with vendor, amount, and date auto-filled</div>
+          </div>
+        )}
       </div>
       <div className="report-items-card">
         <div className="report-items-header"><div className="report-items-title">Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
-            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={rItems.length>1} templates={templates} setTemplates={setTemplates} showToast={showToast}/>
+            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={rItems.length>1} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses}/>
             :<CollapsedRow key={item.key} item={item} idx={idx}/>
         )}
         <div style={{padding:'12px 18px',borderTop:'1px solid #F0EEE6'}}><button className="btn btn-ghost" onClick={()=>setRItems(p=>[...p,newLineItem()])}><IcoPlus/> Add line item</button></div>
@@ -1380,7 +1593,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <button className="btn btn-secondary" onClick={onClearReport}>Clear report</button>
         <button className="btn btn-primary" onClick={()=>onSubmitReport()}><IcoSave/> Save Report Draft</button>
       </div>
-    </>
+    </div>
   );
 };
 
@@ -1390,6 +1603,7 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
   const[editForm,setEditForm]=useState({});
   const[submitting,setSubmitting]=useState(false);
   const[selectedReports,setSelectedReports]=useState(new Set());
+  const[confirmSubmit,setConfirmSubmit]=useState(false);
 
   // Find the draft report
   const draftReports=reports.filter(r=>r.status==='draft'||r.status==='rejected');
@@ -1399,9 +1613,28 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
   const selectAll=()=>setSelectedReports(new Set(draftReports.map(r=>r.pk||r.id)));
   const clearAll=()=>setSelectedReports(new Set());
 
+  // Delete a draft report
+  const deleteReport=async(pk)=>{
+    if(!confirm('Delete this report? This cannot be undone.'))return;
+    try{
+      const r=await fetch(`/api/expense-reports/${pk}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      if(r.ok){
+        setReports(p=>p.filter(r=>(r.pk||r.id)!==pk&&r.pk!==pk));
+        setSelectedReports(s=>{const n=new Set(s);n.delete(pk);return n;});
+        showToast('Report deleted');
+      }else{const d=await r.json();showToast(d.error||'Delete failed','error');}
+    }catch{showToast('Delete failed','error');}
+  };
+
+  // Show confirmation before submitting
+  const promptSubmit=()=>{
+    if(selectedReports.size===0){showToast('Select reports to submit','error');return;}
+    setConfirmSubmit(true);
+  };
+
   // Submit multiple reports
   const submitSelected=async()=>{
-    if(selectedReports.size===0){showToast('Select reports to submit','error');return;}
+    setConfirmSubmit(false);
     setSubmitting(true);
     let success=0,fail=0;
     for(const pk of selectedReports){
@@ -1472,7 +1705,8 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
         {selectedReports.size>0&&<div style={{display:'flex',alignItems:'center',gap:12,padding:'10px 16px',background:'#EBF2FF',border:'1px solid #C2D5EA',borderRadius:8,marginBottom:12}}>
           <span style={{fontSize:13,fontWeight:600,color:'#1C2C4A'}}>{selectedReports.size} report{selectedReports.size>1?'s':''} selected</span>
           <div style={{flex:1}}/>
-          <button className="btn btn-primary" onClick={submitSelected} disabled={submitting}>{submitting?'Submitting...':'Submit Selected'}</button>
+          <button className="btn btn-primary" onClick={promptSubmit} disabled={submitting}>{submitting?'Submitting...':'Submit Selected'}</button>
+          <button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none'}} onClick={async()=>{if(!confirm(`Delete ${selectedReports.size} report${selectedReports.size>1?'s':''}? This cannot be undone.`))return;for(const pk of selectedReports)await deleteReport(pk);setSelectedReports(new Set());}}>Delete Selected</button>
           <button className="btn btn-secondary btn-sm" onClick={clearAll}>Clear</button>
         </div>}
 
@@ -1495,10 +1729,86 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
               </div>
               <div style={{fontWeight:600,fontSize:15}}>{fmt(total)}</div>
               <button className="btn btn-xs btn-secondary" onClick={()=>setDraftReportId(pk)}>Review</button>
+              <button className="btn btn-xs" style={{background:'transparent',color:'#CC3D3D',border:'1px solid #F4B8B8',padding:'3px 8px',fontSize:11}} onClick={e=>{e.stopPropagation();deleteReport(pk);}} title="Delete report">&#10005;</button>
             </div>;
           })}
         </div>
+
+        {/* Expense Policy Reference */}
+        <details style={{marginTop:16}}>
+          <summary style={{fontSize:12,fontWeight:600,color:'#7A7A8E',cursor:'pointer',padding:'8px 0',userSelect:'none'}}>&#9432; Expense Policy Quick Reference</summary>
+          <div className="card" style={{marginTop:6,fontSize:12.5,color:'#4A4A5E',lineHeight:1.8}}>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+              <div>
+                <div style={{fontWeight:600,color:'#1A1A2E',marginBottom:4}}>Receipts</div>
+                <div>&#8226; Required for all expenses over <strong>${POLICY.noReceiptMax}</strong></div>
+                <div>&#8226; Must show vendor, date, amount, and items purchased</div>
+                <div>&#8226; Credit card statements are not valid receipts</div>
+              </div>
+              <div>
+                <div style={{fontWeight:600,color:'#1A1A2E',marginBottom:4}}>Meals & Entertainment</div>
+                <div>&#8226; Individual meals: up to <strong>${POLICY.meals}</strong> per person</div>
+                <div>&#8226; Team/client meals: up to <strong>$150</strong> per person</div>
+                <div>&#8226; Must include business purpose and attendees in description</div>
+              </div>
+              <div>
+                <div style={{fontWeight:600,color:'#1A1A2E',marginBottom:4}}>Travel</div>
+                <div>&#8226; Flights: economy class unless pre-approved</div>
+                <div>&#8226; Hotels: up to <strong>$250/night</strong> (GSA rates preferred)</div>
+                <div>&#8226; Rental cars: mid-size or below</div>
+              </div>
+              <div>
+                <div style={{fontWeight:600,color:'#1A1A2E',marginBottom:4}}>Mileage & Per Diem</div>
+                <div>&#8226; IRS mileage rate: <strong>${IRS_RATE}/mile</strong> ({CUR_YEAR})</div>
+                <div>&#8226; Per diem follows GSA rates for destination city</div>
+                <div>&#8226; First and last travel days are at 75% of daily rate</div>
+              </div>
+            </div>
+            <div style={{marginTop:12,padding:'8px 12px',background:'#FDF8EE',borderRadius:6,fontSize:11.5,color:'#7A4500'}}>
+              &#9888; Expenses submitted without required receipts or exceeding policy limits may be rejected. When in doubt, include a note explaining the business need.
+            </div>
+          </div>
+        </details>
       </>}
+
+      {/* Submit Confirmation Modal */}
+      {confirmSubmit&&(()=>{
+        const selRpts=draftReports.filter(r=>selectedReports.has(r.pk||r.id));
+        const totalAmt=selRpts.reduce((s,r)=>s+(r.items||[]).reduce((a,i)=>a+i.amount,0),0);
+        const totalItems=selRpts.reduce((s,r)=>s+(r.items?.length||0),0);
+        return <div style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(0,0,0,0.45)'}} onClick={()=>setConfirmSubmit(false)}>
+          <div style={{background:'#fff',borderRadius:14,width:'95%',maxWidth:480,boxShadow:'0 20px 60px rgba(0,0,0,0.2)',overflow:'hidden'}} onClick={e=>e.stopPropagation()}>
+            <div style={{padding:'20px 24px 16px',borderBottom:'1px solid #ECEAE5'}}>
+              <div style={{fontSize:16,fontWeight:700,color:'#1A1A2E'}}>Confirm Submission</div>
+              <div style={{fontSize:13,color:'#7A7A8E',marginTop:4}}>Once submitted, reports will be sent to your manager for approval.</div>
+            </div>
+            <div style={{padding:'16px 24px'}}>
+              <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #F3F2EE'}}>
+                <span style={{fontSize:13,color:'#7A7A8E'}}>Reports</span>
+                <span style={{fontSize:13,fontWeight:600}}>{selRpts.length}</span>
+              </div>
+              <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #F3F2EE'}}>
+                <span style={{fontSize:13,color:'#7A7A8E'}}>Total line items</span>
+                <span style={{fontSize:13,fontWeight:600}}>{totalItems}</span>
+              </div>
+              <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #F3F2EE'}}>
+                <span style={{fontSize:13,color:'#7A7A8E'}}>Total amount</span>
+                <span style={{fontSize:16,fontWeight:700,color:'#273B56'}}>{fmt(totalAmt)}</span>
+              </div>
+              <div style={{maxHeight:160,overflowY:'auto',marginTop:10}}>
+                {selRpts.map(r=><div key={r.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'6px 0',fontSize:12,borderBottom:'1px solid #F9F8F5'}}>
+                  <div><span style={{fontWeight:500}}>{r.title}</span><span className="muted" style={{marginLeft:8}}>{r.id}</span></div>
+                  <span style={{fontWeight:600}}>{fmt((r.items||[]).reduce((s,i)=>s+i.amount,0))}</span>
+                </div>)}
+              </div>
+            </div>
+            <div style={{padding:'14px 24px',borderTop:'1px solid #ECEAE5',display:'flex',justifyContent:'flex-end',gap:8,background:'#FAFAF8'}}>
+              <button className="btn btn-secondary" onClick={()=>setConfirmSubmit(false)}>Cancel</button>
+              <button className="btn btn-primary" onClick={submitSelected}>Submit {selRpts.length} Report{selRpts.length>1?'s':''}</button>
+            </div>
+          </div>
+        </div>;
+      })()}
 
       {/* Active report review */}
       {activeReport&&(()=>{
@@ -1893,99 +2203,372 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
 };
 
 // -- Approvals View --
-const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport,rejectNoteErrs,onSendReminders,onOpenDetail})=>{
+const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onRejectExp,onApproveRpt,onRejectRpt,selected,setSelected,onBulkApprove,onBulkReject,user,onAddComment,onPrintReport,rejectNoteErrs,onSendReminders,onOpenDetail,allExpenses,allReports,role})=>{
   const allPending=[...pendingRpts.map(r=>({...r,_type:'report'})),...pendingExps.map(e=>({...e,_type:'exp'}))];
   const toggleSelect=id=>setSelected(s=>{const n=new Set(s);n.has(id)?n.delete(id):n.add(id);return n});
   const toggleAll=()=>setSelected(s=>s.size===allPending.length?new Set():new Set(allPending.map(i=>i.id)));
+
+  // -- Tab state --
+  const[tab,setTab]=useState('pending');
+
+  // -- Sort & Filter --
+  const[sortBy,setSortBy]=useState('date-oldest');
+  const[filterProp,setFilterProp]=useState('all');
+  const[filterSubmitter,setFilterSubmitter]=useState('all');
+
+  // Collect unique properties and submitters from pending items
+  const allProps=React.useMemo(()=>{
+    const props=new Set();
+    pendingExps.forEach(e=>{if(e.property)props.add(e.property);});
+    pendingRpts.forEach(r=>r.items?.forEach(i=>{if(i.property)props.add(i.property);}));
+    return [...props].sort();
+  },[pendingExps,pendingRpts]);
+  const allSubmitters=React.useMemo(()=>{
+    const subs=new Set();
+    pendingExps.forEach(e=>{if(e.submittedBy)subs.add(e.submittedBy);});
+    pendingRpts.forEach(r=>{if(r.submittedBy)subs.add(r.submittedBy);});
+    return [...subs].sort();
+  },[pendingExps,pendingRpts]);
+
+  // Filter pending items
+  const filteredPendingExps=React.useMemo(()=>{
+    let items=pendingExps;
+    if(filterProp!=='all')items=items.filter(e=>e.property===filterProp);
+    if(filterSubmitter!=='all')items=items.filter(e=>e.submittedBy===filterSubmitter);
+    return items;
+  },[pendingExps,filterProp,filterSubmitter]);
+  const filteredPendingRpts=React.useMemo(()=>{
+    let items=pendingRpts;
+    if(filterProp!=='all')items=items.filter(r=>r.items?.some(i=>i.property===filterProp));
+    if(filterSubmitter!=='all')items=items.filter(r=>r.submittedBy===filterSubmitter);
+    return items;
+  },[pendingRpts,filterProp,filterSubmitter]);
+
+  // Sort combined pending list
+  const sortedPending=React.useMemo(()=>{
+    const combined=[...filteredPendingRpts.map(r=>({...r,_type:'report',_amt:r.items.reduce((s,i)=>s+i.amount,0),_date:r.submittedAt||'',_by:r.submittedBy})),...filteredPendingExps.map(e=>({...e,_type:'exp',_amt:e.amount,_date:e.submittedAt||e.date||'',_by:e.submittedBy}))];
+    switch(sortBy){
+      case 'amount-high':return combined.sort((a,b)=>b._amt-a._amt);
+      case 'amount-low':return combined.sort((a,b)=>a._amt-b._amt);
+      case 'date-newest':return combined.sort((a,b)=>b._date.localeCompare(a._date));
+      case 'date-oldest':return combined.sort((a,b)=>a._date.localeCompare(b._date));
+      case 'submitter':return combined.sort((a,b)=>(a._by||'').localeCompare(b._by||''));
+      default:return combined;
+    }
+  },[filteredPendingExps,filteredPendingRpts,sortBy]);
+
+  // -- Quick Stats --
+  const totalPendingAmt=allPending.reduce((s,i)=>s+(i._type==='report'?(i.items||[]).reduce((a,x)=>a+x.amount,0):i.amount),0);
+  const oldestPending=allPending.length>0?allPending.reduce((oldest,i)=>{const d=i.submittedAt||i.date||'';return d<oldest?d:oldest;},allPending[0].submittedAt||allPending[0].date||''):'';
+  const daysPending=oldestPending?Math.max(0,Math.round((Date.now()-new Date(oldestPending+'T00:00:00'))/864e5)):0;
+
+  // -- Approval History (recently reviewed) --
+  const recentlyReviewed=React.useMemo(()=>{
+    const reviewed=[];
+    (allExpenses||[]).filter(e=>e.status==='approved'||e.status==='rejected').forEach(e=>{
+      reviewed.push({...e,_type:'exp',_amt:e.amount,_reviewDate:e.reviewedAt||''});
+    });
+    (allReports||[]).filter(r=>r.status==='approved'||r.status==='rejected').forEach(r=>{
+      reviewed.push({...r,_type:'report',_amt:(r.items||[]).reduce((s,i)=>s+i.amount,0),_reviewDate:r.reviewedAt||''});
+    });
+    return reviewed.sort((a,b)=>(b._reviewDate||'').localeCompare(a._reviewDate||'')).slice(0,20);
+  },[allExpenses,allReports]);
+
   return(
     <>
       <div className="page-header">
-        <div><div className="page-title">Pending Approvals</div><div className="page-subtitle">{allPending.length} item{allPending.length!==1?'s':''} awaiting review</div></div>
+        <div><div className="page-title">Approvals</div><div className="page-subtitle">Review and manage expense submissions</div></div>
         <div style={{display:'flex',gap:8,alignItems:'center'}}>
-          {allPending.length>1&&<button className="btn btn-secondary btn-sm" onClick={toggleAll}>{selected.size===allPending.length?'Deselect all':'Select all'}</button>}
-          {onSendReminders&&allPending.length>0&&<button className="btn btn-warn btn-sm" onClick={onSendReminders} title="Email managers about items pending > 3 days">Send reminders</button>}
+          {onSendReminders&&allPending.length>0&&<button className="btn btn-warn btn-sm" onClick={onSendReminders} title="Send approval digest email to all managers with pending items">Send Digest Email</button>}
         </div>
       </div>
-      {selected.size>0&&(
-        <div className="bulk-bar">
-          <span className="bulk-bar-count">{selected.size} selected</span>
-          <button className="btn btn-approve btn-sm" onClick={onBulkApprove}>Approve all selected</button>
-          <button className="btn btn-reject btn-sm" onClick={onBulkReject}>Reject all selected</button>
-          <button className="btn btn-xs" style={{background:'transparent',color:'rgba(255,255,255,0.6)',border:'1px solid rgba(255,255,255,0.2)',marginLeft:'auto'}} onClick={()=>setSelected(new Set())}>Clear</button>
+
+      {/* Tabs */}
+      <div style={{display:'flex',gap:6,marginBottom:14}}>
+        {[{key:'pending',label:'Pending',count:allPending.length},{key:'history',label:'Recently Reviewed',count:recentlyReviewed.length}].map(t=>
+          <button key={t.key} onClick={()=>setTab(t.key)} style={{
+            padding:'8px 20px',fontSize:13,fontWeight:600,fontFamily:'inherit',cursor:'pointer',borderRadius:8,border:'none',
+            background:tab===t.key?'#1C2C4A':'#fff',color:tab===t.key?'#fff':'#4A4A5E',
+            boxShadow:tab===t.key?'0 2px 8px rgba(28,44,74,0.25)':'0 1px 3px rgba(0,0,0,0.08)',
+            transition:'all 0.15s',
+          }}>
+            {t.label} <span style={{marginLeft:4,padding:'1px 7px',borderRadius:10,fontSize:11,fontWeight:700,background:tab===t.key?'#C9A96E':'#E5E3DA',color:tab===t.key?'#fff':'#4A4A5E'}}>{t.count}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Sort & Filter Bar */}
+      {tab==='pending'&&allPending.length>0&&<div style={{display:'flex',gap:12,alignItems:'center',padding:'10px 16px',background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,marginBottom:14,flexWrap:'wrap'}}>
+        <div style={{display:'flex',alignItems:'center',gap:5}}>
+          <label style={{fontSize:11,color:'#7A7A8E',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>Sort</label>
+          <select value={sortBy} onChange={e=>setSortBy(e.target.value)} style={{fontSize:12,padding:'6px 10px',borderRadius:6,border:'1px solid #DCDAD0',fontFamily:'inherit',background:'#FAFAF8',color:'#1A1A2E'}}>
+            <option value="date-oldest">Oldest first</option>
+            <option value="date-newest">Newest first</option>
+            <option value="amount-high">Amount (high → low)</option>
+            <option value="amount-low">Amount (low → high)</option>
+            <option value="submitter">Submitter A–Z</option>
+          </select>
         </div>
-      )}
-      {allPending.length===0&&<div className="card"><div className="empty"><div style={{fontSize:30,color:'#2D7A4F',marginBottom:8}}>&#10003;</div><div className="empty-msg">All caught up</div><div className="empty-sub">No pending items.</div></div></div>}
-      {pendingRpts.map(r=>{
-        const rTotal=r.items.reduce((s,i)=>s+i.amount,0);
-        const isSel=selected.has(r.id);
-        return(
-          <div key={r.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
-            <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
-              <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(r.id)} style={{marginTop:4}} onClick={e=>e.stopPropagation()}/>
-              <div style={{flex:1}}>
-                <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(r,true)}>
-                  <div>
-                    <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:3}}><span className="badge badge-report" style={{fontSize:10.5,padding:'2px 8px'}}>Expense report</span><span className="approval-name">{r.title}</span></div>
-                    <div className="approval-meta">{r.submittedBy} - submitted {fmtDate(r.submittedAt)}{r.purpose&&' - '+r.purpose}</div>
-                    <div className="approval-expid">{r.id}</div>
-                  </div>
-                  <div style={{textAlign:'right'}}><div className="approval-amount">{fmt(rTotal)}</div><div style={{fontSize:11.5,color:'#9A9AAE'}}>{r.items.length} line items</div></div>
-                </div>
-                <div className="report-lines-wrap">
-                  <table className="report-lines-table">
-                    <thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th>Receipt</th><th style={{textAlign:'right'}}>Amount</th></tr></thead>
-                    <tbody>{r.items.map((item,i)=><tr key={item.key}><td style={{color:'#9A9AAE',fontSize:11}}>{i+1}</td><td>{fmtDate(item.date)}</td><td>{item.category}</td><td>{item.allocations?item.allocations.map(a=>a.property+' ('+a.pct+'%)').join(', '):item.property}</td><td style={{maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.description}</td><td>{item.receiptName?<span style={{fontSize:10.5,color:'#2D5A9E',background:'#EEF3FB',padding:'1px 6px',borderRadius:4,border:'1px solid #C5D9F5'}}>{item.receiptName.split('.').pop().toUpperCase()}</span>:<span style={{color:'#BBBBBB',fontSize:11}}>-</span>}</td><td className="amt">{fmt(item.amount)}</td></tr>)}</tbody>
-                  </table>
-                  <div className="report-lines-footer"><span style={{color:'#7A7A8E'}}>{r.items.length} items</span><span>Total: <strong>{fmt(rTotal)}</strong></span></div>
-                </div>
-                <div className="approval-actions">
-                  <div style={{flex:1}}>
-                    <input className={'note-input'+(rejectNoteErrs?.[r.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[r.id]||''} onChange={ev=>{setNotes(p=>({...p,[r.id]:ev.target.value}))}}/>
-                    {rejectNoteErrs?.[r.id]&&<div className="note-err-msg">A rejection reason is required</div>}
-                  </div>
-                  <button className="btn btn-secondary btn-sm" onClick={()=>onPrintReport(r)}><IcoPrint/> PDF</button>
-                  <button className="btn btn-approve btn-sm" onClick={()=>onApproveRpt(r.id)}>Approve report</button>
-                  <button className="btn btn-reject btn-sm" onClick={()=>onRejectRpt(r.id)}>Reject</button>
-                </div>
-                <CommentThread comments={r.comments||[]} onAdd={c=>onAddComment(true,r.id,c)} userName={user.name} initials={user.initials}/>
-              </div>
-            </div>
+        <div style={{width:1,height:20,background:'#E5E3DA'}}/>
+        {allProps.length>1&&<div style={{display:'flex',alignItems:'center',gap:5}}>
+          <label style={{fontSize:11,color:'#7A7A8E',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>Property</label>
+          <select value={filterProp} onChange={e=>setFilterProp(e.target.value)} style={{fontSize:12,padding:'6px 10px',borderRadius:6,border:'1px solid #DCDAD0',fontFamily:'inherit',background:'#FAFAF8',color:'#1A1A2E',maxWidth:200}}>
+            <option value="all">All properties</option>
+            {allProps.map(p=><option key={p} value={p}>{p}</option>)}
+          </select>
+        </div>}
+        {allSubmitters.length>1&&<><div style={{width:1,height:20,background:'#E5E3DA'}}/><div style={{display:'flex',alignItems:'center',gap:5}}>
+          <label style={{fontSize:11,color:'#7A7A8E',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>Submitter</label>
+          <select value={filterSubmitter} onChange={e=>setFilterSubmitter(e.target.value)} style={{fontSize:12,padding:'6px 10px',borderRadius:6,border:'1px solid #DCDAD0',fontFamily:'inherit',background:'#FAFAF8',color:'#1A1A2E',maxWidth:200}}>
+            <option value="all">All submitters</option>
+            {allSubmitters.map(s=><option key={s} value={s}>{s}</option>)}
+          </select>
+        </div></>}
+        <div style={{flex:1}}/>
+        {(filterProp!=='all'||filterSubmitter!=='all')&&<button style={{fontSize:11,color:'#CC3D3D',background:'none',border:'none',cursor:'pointer',fontFamily:'inherit',fontWeight:500}} onClick={()=>{setFilterProp('all');setFilterSubmitter('all');}}>Clear filters</button>}
+        {allPending.length>1&&<button className="btn btn-secondary btn-sm" onClick={toggleAll}>{selected.size===allPending.length?'Deselect all':'Select all'}</button>}
+      </div>}
+
+      {/* ===== PENDING TAB ===== */}
+      {tab==='pending'&&<>
+        {selected.size>0&&(
+          <div className="bulk-bar">
+            <span className="bulk-bar-count">{selected.size} selected</span>
+            <button className="btn btn-approve btn-sm" onClick={onBulkApprove}>Approve all selected</button>
+            <button className="btn btn-reject btn-sm" onClick={onBulkReject}>Reject all selected</button>
+            <button className="btn btn-xs" style={{background:'transparent',color:'rgba(255,255,255,0.6)',border:'1px solid rgba(255,255,255,0.2)',marginLeft:'auto'}} onClick={()=>setSelected(new Set())}>Clear</button>
           </div>
-        );
-      })}
-      {pendingExps.map(e=>{
-        const isSel=selected.has(e.id);
-        const warns=policyWarnings(e.category,e.amount,e.receiptName);
-        return(
-          <div key={e.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
-            <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
-              <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(e.id)} style={{marginTop:4}}/>
-              <div style={{flex:1}}>
-                <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(e,false)}>
-                  <div>
-                    <div className="approval-name">{e.submittedBy}</div>
-                    <div className="approval-meta">{e.property} - {e.category} - {fmtDate(e.date)}{e.splitGroup&&<span className="badge badge-split" style={{marginLeft:6,fontSize:10,padding:'1px 6px',verticalAlign:'middle'}}>split {e.splitPct}%</span>}</div>
-                    <div className="approval-expid">{e.id}</div>
-                  </div>
-                  <div className="approval-amount">{fmt(e.amount)}</div>
-                </div>
-                {warns.map((w,i)=><div key={i} className="policy-warn" style={{marginBottom:8}}><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}
-                <div className="approval-desc">{e.description}</div>
-                {e.receiptName&&<div className="receipt-pill"><IcoClip/> {e.receiptName}</div>}
-                <div className="approval-actions">
+        )}
+        {sortedPending.length===0&&<div className="card"><div className="empty"><div style={{fontSize:30,color:'#2D7A4F',marginBottom:8}}>&#10003;</div><div className="empty-msg">All caught up</div><div className="empty-sub">{filterProp!=='all'||filterSubmitter!=='all'?'No items match your filters.':'No pending items.'}</div></div></div>}
+        {sortedPending.map(item=>{
+          if(item._type==='report'){
+            const r=item;
+            const rTotal=r.items.reduce((s,i)=>s+i.amount,0);
+            const isSel=selected.has(r.id);
+            return(
+              <div key={r.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
+                <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
+                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(r.id)} style={{marginTop:4}} onClick={e=>e.stopPropagation()}/>
                   <div style={{flex:1}}>
-                    <input className={'note-input'+(rejectNoteErrs?.[e.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[e.id]||''} onChange={ev=>{setNotes(p=>({...p,[e.id]:ev.target.value}))}}/>
-                    {rejectNoteErrs?.[e.id]&&<div className="note-err-msg">A rejection reason is required</div>}
+                    <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(r,true)}>
+                      <div>
+                        <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:3}}><span className="badge badge-report" style={{fontSize:10.5,padding:'2px 8px'}}>Expense report</span><span className="approval-name">{r.title}</span></div>
+                        <div className="approval-meta">{r.submittedBy} - submitted {fmtDate(r.submittedAt)}{r.purpose&&' - '+r.purpose}</div>
+                        <div className="approval-expid">{r.id}</div>
+                      </div>
+                      <div style={{textAlign:'right'}}><div className="approval-amount">{fmt(rTotal)}</div><div style={{fontSize:11.5,color:'#9A9AAE'}}>{r.items.length} line items</div></div>
+                    </div>
+                    <div className="report-lines-wrap">
+                      <table className="report-lines-table">
+                        <thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th>Receipt</th><th style={{textAlign:'right'}}>Amount</th></tr></thead>
+                        <tbody>{r.items.map((li,i)=><tr key={li.key}><td style={{color:'#9A9AAE',fontSize:11}}>{i+1}</td><td>{fmtDate(li.date)}</td><td>{li.category}</td><td>{li.allocations?li.allocations.map(a=>a.property+' ('+a.pct+'%)').join(', '):li.property}</td><td style={{maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{li.description}</td><td>{li.receiptName?<span style={{fontSize:10.5,color:'#2D5A9E',background:'#EEF3FB',padding:'1px 6px',borderRadius:4,border:'1px solid #C5D9F5'}}>{li.receiptName.split('.').pop().toUpperCase()}</span>:<span style={{color:'#BBBBBB',fontSize:11}}>-</span>}</td><td className="amt">{fmt(li.amount)}</td></tr>)}</tbody>
+                      </table>
+                      <div className="report-lines-footer"><span style={{color:'#7A7A8E'}}>{r.items.length} items</span><span>Total: <strong>{fmt(rTotal)}</strong></span></div>
+                    </div>
+                    {/* Inline receipt previews for report line items */}
+                    {r.items.some(li=>li.attachments&&li.attachments.length>0)&&<div style={{display:'flex',gap:10,flexWrap:'wrap',padding:'8px 0',marginBottom:6}}>
+                      {r.items.flatMap((li,idx)=>(li.attachments||[]).map((a,ai)=>{
+                        const isImg=/\.(jpg|jpeg|png|gif|webp)$/i.test(a.filename||'');
+                        return <div key={`${idx}-${ai}`} style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',background:'#F9F8F5',maxWidth:200}}>
+                          {isImg&&<img src={a.url} alt={a.filename} style={{width:'100%',maxHeight:140,objectFit:'contain',display:'block',cursor:'pointer'}} onClick={()=>window.open(a.url,'_blank')}/>}
+                          <div style={{padding:'4px 8px',fontSize:10,color:'#7A7A8E',borderTop:isImg?'1px solid #E5E3DA':'none',display:'flex',alignItems:'center',gap:4}}>
+                            <IcoClip/> <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{a.filename}</span>
+                          </div>
+                        </div>;
+                      }))}
+                    </div>}
+                    <div className="approval-actions">
+                      <div style={{flex:1}}>
+                        <input className={'note-input'+(rejectNoteErrs?.[r.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[r.id]||''} onChange={ev=>{setNotes(p=>({...p,[r.id]:ev.target.value}))}}/>
+                        {rejectNoteErrs?.[r.id]&&<div className="note-err-msg">A rejection reason is required</div>}
+                      </div>
+                      <button className="btn btn-secondary btn-sm" onClick={()=>onPrintReport(r)}><IcoPrint/> PDF</button>
+                      <button className="btn btn-approve btn-sm" onClick={()=>onApproveRpt(r.id)}>Approve report</button>
+                      <button className="btn btn-reject btn-sm" onClick={()=>onRejectRpt(r.id)}>Reject</button>
+                    </div>
+                    <CommentThread comments={r.comments||[]} onAdd={c=>onAddComment(true,r.id,c)} userName={user.name} initials={user.initials}/>
                   </div>
-                  <button className="btn btn-approve btn-sm" onClick={()=>onApproveExp(e.id)}>Approve</button>
-                  <button className="btn btn-reject btn-sm" onClick={()=>onRejectExp(e.id)}>Reject</button>
                 </div>
-                <CommentThread comments={e.comments||[]} onAdd={c=>onAddComment(false,e.id,c)} userName={user.name} initials={user.initials}/>
               </div>
-            </div>
+            );
+          } else {
+            const e=item;
+            const isSel=selected.has(e.id);
+            const warns=policyWarnings(e.category,e.amount,e.receiptName);
+            return(
+              <div key={e.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
+                <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
+                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(e.id)} style={{marginTop:4}}/>
+                  <div style={{flex:1}}>
+                    <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(e,false)}>
+                      <div>
+                        <div className="approval-name">{e.submittedBy}</div>
+                        <div className="approval-meta">{e.property} - {e.category} - {fmtDate(e.date)}{e.splitGroup&&<span className="badge badge-split" style={{marginLeft:6,fontSize:10,padding:'1px 6px',verticalAlign:'middle'}}>split {e.splitPct}%</span>}</div>
+                        <div className="approval-expid">{e.id}</div>
+                      </div>
+                      <div className="approval-amount">{fmt(e.amount)}</div>
+                    </div>
+                    {warns.map((w,i)=><div key={i} className="policy-warn" style={{marginBottom:8}}><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}
+                    <div className="approval-desc">{e.description}</div>
+                    {e.attachments&&e.attachments.length>0?e.attachments.map((a,ai)=>{
+                      const isImg=/\.(jpg|jpeg|png|gif|webp)$/i.test(a.filename||'');
+                      return(
+                        <div key={ai} style={{marginBottom:8}}>
+                          {isImg&&<div style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',marginBottom:6,maxWidth:320,background:'#F9F8F5'}}>
+                            <img src={a.url} alt={a.filename} style={{width:'100%',maxHeight:200,objectFit:'contain',display:'block',cursor:'pointer'}} onClick={()=>window.open(a.url,'_blank')}/>
+                          </div>}
+                          <div className="receipt-pill"><IcoClip/> {a.filename}</div>
+                        </div>
+                      );
+                    }):(e.receiptName?<div className="receipt-pill"><IcoClip/> {e.receiptName}</div>:null)}
+                    <div className="approval-actions">
+                      <div style={{flex:1}}>
+                        <input className={'note-input'+(rejectNoteErrs?.[e.id]?' note-err':'')} placeholder="Add a note (required to reject)..." value={notes[e.id]||''} onChange={ev=>{setNotes(p=>({...p,[e.id]:ev.target.value}))}}/>
+                        {rejectNoteErrs?.[e.id]&&<div className="note-err-msg">A rejection reason is required</div>}
+                      </div>
+                      <button className="btn btn-approve btn-sm" onClick={()=>onApproveExp(e.id)}>Approve</button>
+                      <button className="btn btn-reject btn-sm" onClick={()=>onRejectExp(e.id)}>Reject</button>
+                    </div>
+                    <CommentThread comments={e.comments||[]} onAdd={c=>onAddComment(false,e.id,c)} userName={user.name} initials={user.initials}/>
+                  </div>
+                </div>
+              </div>
+            );
+          }
+        })}
+      </>}
+
+      {/* ===== HISTORY TAB ===== */}
+      {tab==='history'&&<>
+        {recentlyReviewed.length===0?<div className="card"><div className="empty"><div className="empty-msg">No reviewed items yet</div></div></div>:
+        <div className="card" style={{padding:0}}>
+          <div className="table-wrap"><table className="exp-table">
+            <thead><tr><th>ID</th><th>Submitted by</th><th>Date</th><th>Description</th><th style={{textAlign:'right'}}>Amount</th><th>Decision</th><th>Reviewed by</th><th>Reviewed on</th></tr></thead>
+            <tbody>{recentlyReviewed.map(item=>{
+              const isRpt=item._type==='report';
+              return <tr key={item.id} style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(item,isRpt)}>
+                <td><span className="id-cell">{item.id}</span></td>
+                <td style={{fontWeight:500,fontSize:13}}>{item.submittedBy}</td>
+                <td className="muted">{fmtDate(item.submittedAt||item.date)}</td>
+                <td style={{fontSize:13,maxWidth:200,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{isRpt?item.title:item.description}</td>
+                <td className="amount-cell">{fmt(item._amt)}</td>
+                <td><StatusBadge s={item.status}/></td>
+                <td className="muted">{item.reviewedBy||'—'}</td>
+                <td className="muted">{item._reviewDate?fmtDate(item._reviewDate):'—'}</td>
+              </tr>;
+            })}</tbody>
+          </table></div>
+        </div>}
+      </>}
+    </>
+  );
+};
+
+// -- Delegation / Out of Office View --
+const DelegationView=({showToast,user})=>{
+  const[delegations,setDelegations]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[delegateEmail,setDelegateEmail]=useState('');
+  const[startDate,setStartDate]=useState('');
+  const[endDate,setEndDate]=useState('');
+  const[reason,setReason]=useState('');
+  const[saving,setSaving]=useState(false);
+
+  useEffect(()=>{
+    fetch('/api/expense-delegations/').then(r=>r.json()).then(d=>{setDelegations(d.delegations||[]);setLoading(false);}).catch(()=>setLoading(false));
+  },[]);
+
+  const createDelegation=async()=>{
+    if(!delegateEmail.trim()||!startDate||!endDate){showToast('Fill in all required fields','error');return;}
+    setSaving(true);
+    try{
+      const r=await fetch('/api/expense-delegations/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({delegate_email:delegateEmail.trim(),start_date:startDate,end_date:endDate,reason})});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Failed to create','error');setSaving(false);return;}
+      setDelegations(p=>[{id:d.id,delegate_name:d.delegate_name,delegate_email:delegateEmail.trim(),start_date:d.start_date,end_date:d.end_date,reason,is_active:true},...p]);
+      setDelegateEmail('');setStartDate('');setEndDate('');setReason('');
+      showToast('Delegation created — '+d.delegate_name+' can now approve on your behalf');
+    }catch{showToast('Error creating delegation','error');}
+    setSaving(false);
+  };
+
+  const removeDelegation=async(id)=>{
+    if(!confirm('Remove this delegation?'))return;
+    try{
+      const r=await fetch(`/api/expense-delegations/${id}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      if(r.ok){setDelegations(p=>p.filter(d=>d.id!==id));showToast('Delegation removed');}
+      else showToast('Failed to remove','error');
+    }catch{showToast('Error','error');}
+  };
+
+  const today=new Date().toISOString().slice(0,10);
+
+  return(
+    <>
+      <div className="page-header">
+        <div><div className="page-title">Out of Office</div><div className="page-subtitle">Delegate your approval authority while you're away</div></div>
+      </div>
+
+      {/* Create Delegation */}
+      <div className="card" style={{marginBottom:18}}>
+        <div style={{fontWeight:600,fontSize:14,marginBottom:12}}>Set Up Delegation</div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <div className="form-group full">
+            <label className="form-label">Delegate to (email) *</label>
+            <input className="form-input" type="email" placeholder="e.g. manager@olympusproperty.com" value={delegateEmail} onChange={e=>setDelegateEmail(e.target.value)}/>
+            <div style={{fontSize:11,color:'#9A9AAE',marginTop:3}}>Must be a manager or finance admin</div>
           </div>
-        );
-      })}
+          <div className="form-group">
+            <label className="form-label">Start date *</label>
+            <input className="form-input" type="date" value={startDate} onChange={e=>setStartDate(e.target.value)}/>
+          </div>
+          <div className="form-group">
+            <label className="form-label">End date *</label>
+            <input className="form-input" type="date" value={endDate} min={startDate||today} onChange={e=>setEndDate(e.target.value)}/>
+          </div>
+          <div className="form-group full">
+            <label className="form-label">Reason <span style={{color:'#9A9AAE',fontWeight:400}}>(optional)</span></label>
+            <input className="form-input" type="text" placeholder="e.g. Vacation, conference, medical leave" value={reason} onChange={e=>setReason(e.target.value)}/>
+          </div>
+        </div>
+        <div style={{display:'flex',justifyContent:'flex-end',marginTop:14}}>
+          <button className="btn btn-primary" onClick={createDelegation} disabled={saving}>{saving?'Creating...':'Create Delegation'}</button>
+        </div>
+      </div>
+
+      {/* Active & Past Delegations */}
+      <div className="card" style={{padding:0}}>
+        <div style={{padding:'14px 20px',borderBottom:'1px solid #E5E3DA'}}>
+          <div style={{fontWeight:600,fontSize:14}}>Your Delegations</div>
+        </div>
+        {loading?<div style={{padding:20,color:'#7A7A8E',fontSize:13}}>Loading...</div>:
+        delegations.length===0?<div style={{padding:'28px 20px',textAlign:'center',color:'#9A9AAE',fontSize:13}}>No delegations set up. Your approvals are not being delegated to anyone.</div>:
+        <div className="table-wrap"><table className="exp-table">
+          <thead><tr><th>Delegate</th><th>From</th><th>To</th><th>Reason</th><th>Status</th><th></th></tr></thead>
+          <tbody>{delegations.map(d=>{
+            const isActive=d.is_active&&d.start_date<=today&&d.end_date>=today;
+            const isPast=d.end_date<today;
+            const isFuture=d.start_date>today;
+            return <tr key={d.id}>
+              <td style={{fontWeight:500}}>{d.delegate_name}</td>
+              <td className="muted">{fmtDate(d.start_date)}</td>
+              <td className="muted">{fmtDate(d.end_date)}</td>
+              <td className="muted">{d.reason||'—'}</td>
+              <td>{isActive?<span style={{color:'#1E6B3E',fontWeight:600,fontSize:12}}>&#9679; Active</span>:isFuture?<span style={{color:'#92600A',fontWeight:500,fontSize:12}}>Upcoming</span>:<span style={{color:'#9A9AAE',fontSize:12}}>Expired</span>}</td>
+              <td>{!isPast&&<button className="btn btn-xs btn-reject" onClick={()=>removeDelegation(d.id)}>Remove</button>}</td>
+            </tr>;
+          })}</tbody>
+        </table></div>}
+      </div>
+
+      {/* Info */}
+      <div style={{marginTop:16,padding:'12px 16px',background:'#F5F4F0',borderRadius:8,fontSize:12,color:'#4A4A5E',lineHeight:1.7}}>
+        <strong>How delegation works:</strong><br/>
+        &#8226; Your delegate will receive your pending approval notifications during the active period<br/>
+        &#8226; Both you and your delegate can approve/reject during the delegation period<br/>
+        &#8226; All actions are logged in the audit trail with the actual reviewer's name<br/>
+        &#8226; Delegations expire automatically on the end date
+      </div>
     </>
   );
 };
@@ -2408,14 +2991,14 @@ const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})
   const toggleExp=(pk)=>setSelected(s=>{const n=new Set(s.exps);n.has(pk)?n.delete(pk):n.add(pk);return{...s,exps:n};});
   const toggleRpt=(pk)=>setSelected(s=>{const n=new Set(s.rpts);n.has(pk)?n.delete(pk):n.add(pk);return{...s,rpts:n};});
   const selectAll=()=>{
-    setSelected({exps:new Set(approvedExps.map(e=>e.pk)),rpts:new Set(approvedRpts.map(r=>r.id))});
+    setSelected({exps:new Set(approvedExps.map(e=>e.pk)),rpts:new Set(approvedRpts.map(r=>r.pk))});
   };
   const selectNone=()=>setSelected({exps:new Set(),rpts:new Set()});
   const selectEmployee=(emp)=>{
     setSelected(s=>{
       const ne=new Set(s.exps);const nr=new Set(s.rpts);
       emp.exps.forEach(e=>ne.add(e.pk));
-      emp.rpts.forEach(r=>nr.add(r.id));
+      emp.rpts.forEach(r=>nr.add(r.pk));
       return{exps:ne,rpts:nr};
     });
   };
@@ -2531,9 +3114,9 @@ const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})
                   {emp.rpts.map(r=>{
                     const rptTotal=r.items?r.items.reduce((s,i)=>s+i.amount,0):0;
                     return(
-                      <div key={r.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.rpts.has(r.id)?'#F5F8FF':'#fff'}}>
-                        <input type="checkbox" checked={selected.rpts.has(r.id)} onChange={()=>toggleRpt(r.id)}/>
-                        <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>RPT-{r.id}</span>
+                      <div key={r.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.rpts.has(r.pk)?'#F5F8FF':'#fff'}}>
+                        <input type="checkbox" checked={selected.rpts.has(r.pk)} onChange={()=>toggleRpt(r.pk)}/>
+                        <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>{r.id}</span>
                         <span style={{width:90,color:'#7A7A8E'}}>{fmtDate(r.submittedAt)}</span>
                         <span style={{flex:1}}>{r.title}</span>
                         <span style={{flex:1,color:'#7A7A8E',fontSize:12}}>{r.items?.length||0} items</span>

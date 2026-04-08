@@ -37000,6 +37000,25 @@ def _expense_role_name(user):
     return r.role if r else 'employee'
 
 
+def _get_delegator_scopes(user):
+    """Return additional property numbers this user can see via active delegations."""
+    from .models import ExpenseDelegation, ExpenseUserRole
+    today = timezone.now().date()
+    delegator_ids = ExpenseDelegation.objects.filter(
+        delegate=user, is_active=True, start_date__lte=today, end_date__gte=today
+    ).values_list('delegator_id', flat=True)
+    if not delegator_ids:
+        return []
+    # Get all property scopes from delegators' roles
+    delegator_roles = ExpenseUserRole.objects.filter(user_id__in=delegator_ids)
+    extra_props = []
+    for dr in delegator_roles:
+        if dr.role == 'finance_admin' or not dr.scoped_property_numbers:
+            return None  # None means "all properties" — a delegator has global access
+        extra_props.extend(dr.scoped_property_numbers or [])
+    return extra_props
+
+
 def _scoped_expense_qs(user, role_obj=None):
     """Return Expense queryset scoped to what this user can see."""
     from .models import Expense
@@ -37011,7 +37030,12 @@ def _scoped_expense_qs(user, role_obj=None):
     if role == 'manager':
         if role_obj.all_properties:
             return Expense.objects.all()
-        scoped = role_obj.scoped_property_numbers or []
+        scoped = list(role_obj.scoped_property_numbers or [])
+        # Include delegated scopes
+        delegated = _get_delegator_scopes(user)
+        if delegated is None:
+            return Expense.objects.all()
+        scoped.extend(delegated)
         return Expense.objects.filter(
             Q(submitted_by=user) | Q(property_number__in=scoped)
         )
@@ -37029,7 +37053,12 @@ def _scoped_report_qs(user, role_obj=None):
     if role == 'manager':
         if role_obj.all_properties:
             return ExpenseReport.objects.all()
-        scoped = role_obj.scoped_property_numbers or []
+        scoped = list(role_obj.scoped_property_numbers or [])
+        # Include delegated scopes
+        delegated = _get_delegator_scopes(user)
+        if delegated is None:
+            return ExpenseReport.objects.all()
+        scoped.extend(delegated)
         scoped_report_ids = Expense.objects.filter(
             property_number__in=scoped
         ).values_list('report_id', flat=True).distinct()
@@ -37067,6 +37096,7 @@ def _serialize_expense(exp, user=None):
             'id': a.id,
             'filename': a.original_filename,
             'url': a.file.url if a.file else None,
+            'content_type': a.content_type or '',
             'uploaded_at': a.uploaded_at.isoformat(),
         }
         for a in exp.attachments.all()
@@ -38236,6 +38266,65 @@ def expense_receipt_scan_api(request):
                 extracted['date'] = raw_date
             break
 
+    # Category: auto-detect from OCR text and vendor
+    text_lower = full_text.lower()
+    vendor_lower = extracted.get('vendor', '').lower()
+    category_keywords = {
+        'Travel & Transportation': [
+            'airline', 'airlines', 'southwest', 'american airlines', 'united airlines',
+            'delta', 'frontier', 'spirit', 'jetblue', 'flight', 'boarding pass',
+            'uber', 'lyft', 'taxi', 'cab fare', 'rental car', 'hertz', 'enterprise',
+            'avis', 'budget rent', 'parking', 'garage', 'toll', 'gas station',
+            'shell', 'chevron', 'exxon', 'bp ', 'fuel', 'gasoline', 'hotel',
+            'marriott', 'hilton', 'hyatt', 'hampton', 'holiday inn', 'airbnb',
+            'motel', 'lodging', 'boarding', 'amtrak', 'train', 'greyhound',
+        ],
+        'Meals & Entertainment': [
+            'restaurant', 'cafe', 'coffee', 'starbucks', 'mcdonald', 'chick-fil-a',
+            'chipotle', 'subway', 'wendy', 'burger', 'pizza', 'taco', 'diner',
+            'grill', 'bar ', 'pub ', 'brewery', 'catering', 'doordash', 'grubhub',
+            'uber eats', 'postmates', 'lunch', 'dinner', 'breakfast', 'bakery',
+            'food', 'kitchen', 'bistro', 'steakhouse', 'sushi', 'buffet',
+        ],
+        'Office Supplies': [
+            'staples', 'office depot', 'officemax', 'paper', 'toner', 'ink ',
+            'printer', 'pens', 'folders', 'binder', 'envelopes', 'stamps',
+            'usps', 'fedex', 'ups store', 'shipping', 'postage', 'office supply',
+        ],
+        'Marketing & Advertising': [
+            'facebook ads', 'google ads', 'meta ads', 'advertising', 'marketing',
+            'billboard', 'signage', 'promo', 'print shop', 'banner', 'flyer',
+            'brochure', 'social media', 'canva', 'mailchimp', 'ad campaign',
+        ],
+        'Maintenance & Repairs': [
+            'home depot', 'lowes', 'lowe\'s', 'ace hardware', 'menards',
+            'plumbing', 'electric', 'hvac', 'roofing', 'paint', 'lumber',
+            'repair', 'maintenance', 'contractor', 'handyman', 'appliance',
+            'parts', 'supply house', 'ferguson', 'grainger',
+        ],
+        'Professional Services': [
+            'attorney', 'law firm', 'legal', 'accounting', 'cpa ', 'consultant',
+            'advisory', 'appraisal', 'inspection', 'surveyor', 'audit',
+            'notary', 'title company', 'escrow', 'insurance',
+        ],
+        'Technology & Software': [
+            'microsoft', 'adobe', 'google workspace', 'zoom', 'slack',
+            'software', 'subscription', 'saas', 'cloud', 'aws ', 'azure',
+            'dropbox', 'license', 'app store', 'apple.com', 'domain',
+            'hosting', 'godaddy', 'computer', 'laptop', 'monitor',
+        ],
+    }
+    detected_category = ''
+    for category, keywords in category_keywords.items():
+        for kw in keywords:
+            if kw in text_lower or kw in vendor_lower:
+                detected_category = category
+                break
+        if detected_category:
+            break
+    if detected_category:
+        extracted['category'] = detected_category
+
     return JsonResponse({'extracted': extracted})
 
 
@@ -38313,9 +38402,9 @@ def expense_payroll_export_api(request):
 
     # Collect report line items
     if report_pks:
-        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('items')
+        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('expenses')
         for rpt in rpts:
-            for item in rpt.items.all():
+            for item in rpt.expenses.all():
                 rows.append({
                     'name': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
                     'email': rpt.submitted_by.email,
@@ -38472,40 +38561,104 @@ def expense_template_detail_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def expense_send_reminders_api(request):
-    from .models import Expense, ExpenseUserRole
+    """Send approval digest emails to all managers/finance admins with pending items."""
+    from collections import defaultdict
+    from .models import Expense, ExpenseReport, ExpenseUserRole
     from .expense_email import _send, SITE_URL
     if _expense_role_name(request.user) != 'finance_admin':
         return JsonResponse({'error': 'Forbidden'}, status=403)
-    cutoff = timezone.now() - timezone.timedelta(days=3)
-    old_pending = (
-        Expense.objects.filter(status='pending', submitted_at__lte=cutoff)
+
+    pending_exps = list(
+        Expense.objects.filter(status='pending')
         .select_related('submitted_by')
-        .order_by('submitted_by_id', '-submitted_at')
+        .order_by('-submitted_at')
     )
-    managers = ExpenseUserRole.objects.filter(
+    pending_rpts = list(
+        ExpenseReport.objects.filter(status='pending')
+        .select_related('submitted_by')
+        .order_by('-submitted_at')
+    )
+
+    if not pending_exps and not pending_rpts:
+        return JsonResponse({'emails_sent': 0, 'message': 'No pending items'})
+
+    approvers = ExpenseUserRole.objects.filter(
         role__in=['manager', 'finance_admin']
     ).select_related('user')
-    mgr_exps = {}
-    for exp in old_pending:
-        for mgr_role in managers:
-            if (mgr_role.all_properties or mgr_role.role == 'finance_admin' or
-                    (exp.property_number and exp.property_number in (mgr_role.scoped_property_numbers or []))):
-                mgr_exps.setdefault(mgr_role.user, []).append(exp)
+
+    digest = defaultdict(lambda: {'expenses': [], 'reports': []})
+
+    for approver in approvers:
+        email = approver.user.email
+        name = approver.user.get_full_name() or email
+        is_global = approver.role == 'finance_admin' or not approver.scoped_property_numbers
+
+        for exp in pending_exps:
+            if is_global or (exp.property_number in (approver.scoped_property_numbers or [])):
+                digest[(email, name)]['expenses'].append(exp)
+        for rpt in pending_rpts:
+            if is_global:
+                digest[(email, name)]['reports'].append(rpt)
+
     sent = 0
-    for mgr_user, exps in mgr_exps.items():
-        lines = '\n'.join(
-            f'  - {e.expense_number} | {e.submitted_by.get_full_name() or e.submitted_by.email}'
-            f' | ${float(e.amount):,.2f} | submitted {e.submitted_at.date() if e.submitted_at else "unknown"}'
-            for e in exps
+    for (email, name), items in digest.items():
+        exp_list = items['expenses']
+        rpt_list = items['reports']
+        item_count = len(exp_list) + len(rpt_list)
+        if item_count == 0:
+            continue
+
+        total_amount = (
+            sum(float(e.amount or 0) for e in exp_list) +
+            sum(float(r.total_amount or 0) for r in rpt_list)
         )
-        subject = f'[Olympus Expenses] {len(exps)} expense(s) awaiting your approval'
-        body = (
-            f'The following expenses have been pending for more than 3 days:\n\n'
-            f'{lines}\n\n'
-            f'Review at: {SITE_URL}/expenses/\n'
+
+        lines = [
+            f'Hi {name.split()[0] if name else "there"},',
+            '',
+            f'You have {item_count} expense item{"s" if item_count != 1 else ""} '
+            f'totaling ${total_amount:,.2f} awaiting your approval.',
+            '',
+        ]
+
+        if rpt_list:
+            lines.append(f'--- Reports ({len(rpt_list)}) ---')
+            for r in rpt_list:
+                submitter = r.submitted_by.get_full_name() or r.submitted_by.email
+                days = (timezone.now() - r.submitted_at).days if r.submitted_at else 0
+                age = f'{days}d ago' if days > 0 else 'today'
+                lines.append(
+                    f'  {r.report_number}  |  {submitter}  |  '
+                    f'${float(r.total_amount or 0):,.2f}  |  {age}'
+                )
+            lines.append('')
+
+        if exp_list:
+            lines.append(f'--- Expenses ({len(exp_list)}) ---')
+            for e in exp_list:
+                submitter = e.submitted_by.get_full_name() or e.submitted_by.email
+                prop = e.property_name or f'Prop {e.property_number}'
+                days = (timezone.now() - e.submitted_at).days if e.submitted_at else 0
+                age = f'{days}d ago' if days > 0 else 'today'
+                lines.append(
+                    f'  {e.expense_number}  |  {submitter}  |  '
+                    f'${float(e.amount or 0):,.2f}  |  {prop}  |  {age}'
+                )
+            lines.append('')
+
+        lines += [
+            f'Review and approve at: {SITE_URL}/expenses/',
+            '',
+            '\u2014 Olympus Expense System',
+        ]
+
+        subject = (
+            f'[Olympus Expenses] {item_count} item{"s" if item_count != 1 else ""} '
+            f'awaiting your approval (${total_amount:,.2f})'
         )
-        _send(subject, body, [mgr_user.email])
+        _send(subject, '\n'.join(lines), [email])
         sent += 1
+
     return JsonResponse({'emails_sent': sent})
 
 
@@ -38746,6 +38899,221 @@ def expense_export_mapping_detail_api(request, pk):
         m.property_number = d['property_number'] or None
     m.save()
     return JsonResponse({'id': m.id, 'gl_account_id': m.gl_account_id, 'property_number': m.property_number})
+
+
+# ── Expense Policy (read-only for all logged-in users) ────────────────
+@login_required
+@require_http_methods(['GET'])
+def expense_policy_api(request):
+    """Return policy thresholds for the employee-facing policy reference."""
+    from .models import ExpenseApprovalSettings
+    s, _ = ExpenseApprovalSettings.objects.get_or_create(key='default')
+    return JsonResponse({
+        'require_receipt_above': float(s.require_receipt_above),
+        'auto_approve_limit': float(s.auto_approve_limit),
+    })
+
+
+# ── One-Click Expense Action (from email) ──────────────────────────────
+@login_required
+def expense_action_token_api(request, token):
+    """Handle one-click approve/reject from email links."""
+    from .models import ExpenseActionToken, Expense, ExpenseReport, ExpenseAuditLog
+
+    try:
+        tok = ExpenseActionToken.objects.get(token=token)
+    except ExpenseActionToken.DoesNotExist:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Invalid or expired link</h2>'
+            '<p>This approval link is no longer valid. Please review in the <a href="/expenses/">Expense Portal</a>.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    if tok.used:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Already processed</h2>'
+            f'<p>This {tok.entity_type} has already been {tok.action}d.</p>'
+            '<p><a href="/expenses/">Go to Expense Portal</a></p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    if timezone.now() > tok.expires_at:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Link expired</h2>'
+            '<p>This link has expired. Please review in the <a href="/expenses/">Expense Portal</a>.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    # Verify the logged-in user matches the token user
+    if request.user != tok.user:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            f'<h2>Wrong account</h2>'
+            f'<p>This link was sent to {tok.user.email}. Please log in with that account.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    try:
+        if tok.entity_type == 'expense':
+            obj = Expense.objects.get(pk=tok.entity_pk)
+            ref = obj.expense_number
+        else:
+            obj = ExpenseReport.objects.select_related('submitted_by').get(pk=tok.entity_pk)
+            ref = obj.report_number
+
+        if obj.status != 'pending':
+            return HttpResponse(
+                f'<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+                f'<h2>Already {obj.status}</h2>'
+                f'<p>{ref} is no longer pending — it has been {obj.status}.</p>'
+                f'<p><a href="/expenses/">Go to Expense Portal</a></p>'
+                f'</body></html>',
+                content_type='text/html',
+            )
+
+        if tok.action == 'approve':
+            obj.status = 'approved'
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            obj.save()
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}),
+                actor=request.user,
+                action='approved',
+                note='Approved via email one-click',
+            )
+            # Send approval notification
+            from .expense_email import notify_approved
+            notify_approved(obj)
+        else:
+            obj.status = 'rejected'
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            obj.approver_note = 'Rejected via email (no note provided)'
+            obj.save()
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}),
+                actor=request.user,
+                action='rejected',
+                note='Rejected via email one-click',
+            )
+            from .expense_email import notify_rejected
+            notify_rejected(obj)
+
+        tok.used = True
+        tok.save()
+
+        action_label = 'Approved' if tok.action == 'approve' else 'Rejected'
+        color = '#1E6B3E' if tok.action == 'approve' else '#CC3D3D'
+
+        return HttpResponse(
+            f'<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            f'<div style="display:inline-block;padding:20px 40px;border-radius:12px;background:{color};color:#fff;font-size:24px;font-weight:bold;margin-bottom:20px">{action_label}</div>'
+            f'<h2>{ref}</h2>'
+            f'<p>{ref} has been {action_label.lower()} successfully.</p>'
+            f'<p style="margin-top:20px"><a href="/expenses/" style="color:#1C2C4A;font-weight:bold">Go to Expense Portal</a></p>'
+            f'</body></html>',
+            content_type='text/html',
+        )
+
+    except (Expense.DoesNotExist, ExpenseReport.DoesNotExist):
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Item not found</h2>'
+            '<p>The expense or report could not be found.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+
+# ── Expense Delegation (Out of Office) ─────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_delegation_api(request):
+    """List or create approval delegations."""
+    from .models import ExpenseDelegation, ExpenseUserRole
+    from django.contrib.auth.models import User
+
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Only managers can delegate'}, status=403)
+
+    if request.method == 'GET':
+        delegations = ExpenseDelegation.objects.filter(
+            delegator=request.user
+        ).select_related('delegate').order_by('-start_date')
+        return JsonResponse({'delegations': [
+            {
+                'id': d.id,
+                'delegate_name': d.delegate.get_full_name() or d.delegate.email,
+                'delegate_email': d.delegate.email,
+                'start_date': d.start_date.isoformat(),
+                'end_date': d.end_date.isoformat(),
+                'reason': d.reason,
+                'is_active': d.is_active,
+            }
+            for d in delegations
+        ]})
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    delegate_email = data.get('delegate_email', '').strip()
+    start_date = data.get('start_date', '')
+    end_date = data.get('end_date', '')
+    reason = data.get('reason', '')
+
+    if not delegate_email or not start_date or not end_date:
+        return JsonResponse({'error': 'delegate_email, start_date, and end_date are required'}, status=400)
+
+    try:
+        delegate_user = User.objects.get(email__iexact=delegate_email)
+    except User.DoesNotExist:
+        return JsonResponse({'error': f'User {delegate_email} not found'}, status=404)
+
+    if delegate_user == request.user:
+        return JsonResponse({'error': 'Cannot delegate to yourself'}, status=400)
+
+    # Verify delegate has manager or finance_admin role
+    delegate_role = _expense_role_name(delegate_user)
+    if delegate_role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': f'{delegate_email} is not a manager or finance admin'}, status=400)
+
+    d = ExpenseDelegation.objects.create(
+        delegator=request.user,
+        delegate=delegate_user,
+        start_date=start_date,
+        end_date=end_date,
+        reason=reason,
+    )
+    return JsonResponse({
+        'id': d.id,
+        'delegate_name': delegate_user.get_full_name() or delegate_user.email,
+        'start_date': d.start_date.isoformat(),
+        'end_date': d.end_date.isoformat(),
+    }, status=201)
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def expense_delegation_detail_api(request, pk):
+    """Cancel/delete a delegation."""
+    from .models import ExpenseDelegation
+    try:
+        d = ExpenseDelegation.objects.get(pk=pk, delegator=request.user)
+    except ExpenseDelegation.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    d.delete()
+    return JsonResponse({'status': 'deleted'})
 
 
 # ── Expense Admin: Approval Settings ──────────────────────────────────
