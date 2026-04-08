@@ -1252,18 +1252,109 @@ a.card.kpi:hover, div.card.kpi:hover {
 
         <!-- ══ Service Card Modal ══ -->
         <div id="serviceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
-          <div style="background:#fff;border-radius:14px;width:640px;max-width:94vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
-              <div>
-                <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Service Card</div>
-                <h3 id="scTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;"></h3>
+          <div style="background:#fff;border-radius:14px;width:700px;max-width:96vw;max-height:88vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+            <div style="background:#273B56;border-radius:14px 14px 0 0;padding:16px 24px 14px;">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+                <div>
+                  <div style="font-size:10px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.1em;margin-bottom:3px;">Service Card &nbsp;·&nbsp; <span id="scPeriod" style="color:rgba(255,255,255,.75);"></span></div>
+                  <h3 id="scTitle" style="margin:0;font-size:18px;color:#fff;font-weight:700;"></h3>
+                  <div id="scAsOf" style="font-size:11px;color:rgba(255,255,255,.6);margin-top:3px;"></div>
+                </div>
+                <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:rgba(255,255,255,.12);border:none;font-size:20px;cursor:pointer;color:#fff;line-height:1;border-radius:8px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px;">&times;</button>
               </div>
-              <button onclick="document.getElementById('serviceCardModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
             </div>
-            <div id="scBody" style="padding:20px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
+            <div id="scSnapshot" style="display:none;padding:16px 24px 0;"></div>
+            <div id="scBody" style="padding:16px 24px 24px;font-size:13px;line-height:1.7;color:#374151;"></div>
           </div>
         </div>
         <script>
+        // ── Service Card live data (current values + YoY) ──
+        var _SC_PERIOD = '{{ selected_period|default:""|escapejs }}';
+        var _SC_ASOFD  = '{{ snapshot_date_display|default:""|escapejs }}';
+        // Build _SC_LIVE dynamically from card DOM — reads current value, accent color, and subtitle
+        var _SC_LIVE = {};
+        var _SC_CARD_IDS = {
+          occupancy: 'occupancy-card',
+          exposure: 'exposure-card',
+          renewal_conversion: 'renewal-conversion-card',
+          trade_out: 'trade-out-card',
+          service_requests: 'service-requests-card',
+          avg_turn_time: 'avg-turn-time-card',
+          delinquency: 'delinquency-card',
+          executed_rent_yoy: 'executed-rent-yoy-card',
+          in_place_rent_per_sqft: 'in-place-rent-card',
+          yoy_change_operating_revenue: 'revenue-yoy-card',
+          yoy_change_expense: 'expense-yoy-card',
+          noi_percent_revenue: 'noi-percent-card'
+        };
+        function _scReadCardDOM(cardId) {
+          var card = document.getElementById(cardId);
+          if (!card) return null;
+          var valEl = card.querySelector('[style*="font-size:24px"]');
+          var subEl = card.querySelector('[style*="font-size:11px"][style*="color:#6D6A63"]');
+          var borderMatch = (card.getAttribute('style') || '').match(/border-top:\s*3px\s+solid\s+(#[A-Fa-f0-9]+)/);
+          return {
+            val: valEl ? valEl.textContent.trim() : '\u2014',
+            color: borderMatch ? borderMatch[1] : '#2E86C1',
+            sub: subEl ? subEl.textContent.trim() : ''
+          };
+        }
+        document.addEventListener('DOMContentLoaded', function() {
+          Object.keys(_SC_CARD_IDS).forEach(function(key) {
+            var d = _scReadCardDOM(_SC_CARD_IDS[key]);
+            if (d) _SC_LIVE[key] = d;
+          });
+          // Enrich YoY Expense with template data
+          {% if kpi.exp_yoy_dollar %}
+          if (_SC_LIVE.yoy_change_expense) _SC_LIVE.yoy_change_expense.yoy = { pct: '{{ kpi.yoy_expense|default:""|escapejs }}', up: {{ kpi.exp_yoy_up|yesno:"true,false" }}, curr: '{{ kpi.current_expense|default:""|escapejs }}', prior: '{{ kpi.prior_expense|default:""|escapejs }}', lowerBad: true, raw: true };
+          {% endif %}
+          // Enrich YoY Revenue with template data
+          {% if kpi.rev_yoy_pct %}
+          if (_SC_LIVE.yoy_change_operating_revenue) {
+            _SC_LIVE.yoy_change_operating_revenue.yoy = { pct: '{{ kpi.rev_yoy_pct }}%', up: {{ kpi.rev_yoy_up|yesno:"true,false" }}, curr: '{{ kpi.current_revenue|default:""|escapejs }}', prior: '{{ kpi.prior_revenue|default:""|escapejs }}', lowerBad: false };
+            _SC_LIVE.yoy_change_operating_revenue.sub = '{{ kpi.current_revenue|default:""|escapejs }} current{% if kpi.prior_revenue %} \u00B7 {{ kpi.prior_revenue|escapejs }} prior yr{% endif %}{% if kpi.rev_yoy_prop_count %} ({{ kpi.rev_yoy_prop_count }} properties){% endif %}';
+          }
+          {% endif %}
+        });
+
+        function _scRenderSnapshot(key) {
+          var live = _SC_LIVE[key];
+          if (!live) return '';
+          var val = typeof live.val === 'function' ? live.val() : live.val;
+          var color = typeof live.color === 'function' ? live.color() : live.color;
+          var sub = typeof live.sub === 'function' ? live.sub() : live.sub;
+          var yoy = live.yoy || null;
+
+          var h = '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">';
+
+          // Current value box
+          h += '<div style="flex:1;min-width:160px;background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;">';
+          h += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B7280;margin-bottom:6px;">Current Value &nbsp;·&nbsp; ' + _SC_PERIOD + '</div>';
+          h += '<div style="font-size:28px;font-weight:800;color:' + (color||'#1E3A5F') + ';line-height:1.1;">' + (val || '\u2014') + '</div>';
+          if (sub) h += '<div style="font-size:11px;color:#6B7280;margin-top:5px;">' + sub + '</div>';
+          h += '</div>';
+
+          // YoY box
+          if (yoy && (yoy.pct || yoy.curr)) {
+            var yoyPctVal = yoy.raw ? yoy.pct : yoy.pct;
+            var yoyGood = yoy.lowerBad ? !yoy.up : yoy.up;
+            var yoyColor = yoyGood ? '#22915A' : '#D44040';
+            var yoyArrow = yoy.up ? '\u25B2' : '\u25BC';
+            h += '<div style="flex:1;min-width:160px;background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;">';
+            h += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B7280;margin-bottom:6px;">Year-over-Year Change</div>';
+            if (yoyPctVal) {
+              h += '<div style="font-size:22px;font-weight:800;color:' + yoyColor + ';line-height:1.1;">' + yoyArrow + ' ' + yoyPctVal + '</div>';
+            }
+            if (yoy.curr && yoy.prior) {
+              h += '<div style="font-size:11px;color:#6B7280;margin-top:5px;">Current: <strong>' + yoy.curr + '</strong> &nbsp;·&nbsp; Prior yr: <strong>' + yoy.prior + '</strong></div>';
+            }
+            h += '</div>';
+          }
+
+          h += '</div>';
+          return h;
+        }
+
         var KPI_SERVICE_CARDS = {
           occupancy: {
             title: 'Occupancy',
@@ -1400,12 +1491,22 @@ a.card.kpi:hover, div.card.kpi:hover {
           },
           yoy_change_expense: {
             title: 'YoY Expense',
-            formula: 'AVG(yoy_operating_expense) from finance scorecard',
-            tables: ['web_ai.finance_scorecard'],
-            fields: ['yoy_operating_expense', 'month_end_date'],
-            filters: ['Excludes LivCor', 'Period filter: month_end_date matches selected month'],
-            yoy: 'Value IS the YoY comparison — scorecard pre-computes it',
-            notes: 'Year-over-year change in total operating expenses.<br><strong>Current month:</strong> Shows "—" if month not yet closed in finance scorecard.<br><strong>Prior month:</strong> Should have data if that month has been closed financially.'
+            formula: '(current_expense \u2212 prior_year_expense) / prior_year_expense \u00d7 100.<br>Primary: finance_kpi_scorecard.yoy_operating_expense.<br>Fallback: olympus_lease_kpis_trend_monthly.total_operating_expense (last complete month vs same month prior year).',
+            tables: function() { return ['web_ai.finance_kpi_scorecard (primary)', 'web_ai.olympus_lease_kpis_trend_monthly (fallback)', 'web_ai.income_statement_actual (GL drill-through)']; },
+            fields: ['total_operating_expense', 'yoy_operating_expense', 'property_name', 'enddateofmonth', 'account_name', 'category=Expense'],
+            filters: function() { return [
+              'Excludes LivCor (investor NOT ILIKE livcor)',
+              'Active property set from page\u2019s as-of month (snapshot data = source of truth)',
+              'Current month incomplete \u2192 falls back to last month with expense data',
+              'Prior year = same month \u2212 1 year',
+              'Properties with $0/$0 show as "New" in snapshot'
+            ]; },
+            yoy: 'Positive = expenses increased (bad, shown red). Negative = expenses decreased (good, shown green). Properties without prior year data show "New".',
+            notes: '<strong>Card:</strong> Shows YoY %, current $ / prior $ / dollar change.<br>' +
+                   '<strong>Property snapshot:</strong> Current Year $, Prior Year $, YoY % per property. All active properties shown (including $0).<br>' +
+                   '<strong>GL drill-through:</strong> Per-account breakdown from income_statement_actual (category=Expense) with YoY %, % of Total, Contribution.<br>' +
+                   '<strong>Fallback:</strong> When scorecard has no yoy_operating_expense (permission denied or current month), computes from KPI model total_operating_expense using the page\u2019s active property set.<br>' +
+                   '<strong>Totals:</strong> Snapshot footer ties exactly to KPI card values.'
           },
           noi_percent_revenue: {
             title: 'NOI as % of Revenue',
@@ -1429,15 +1530,31 @@ a.card.kpi:hover, div.card.kpi:hover {
         function openServiceCard(kpiKey) {
           var sc = KPI_SERVICE_CARDS[kpiKey];
           if (!sc) return;
+
+          // Header
           document.getElementById('scTitle').textContent = sc.title;
+          document.getElementById('scPeriod').textContent = _SC_PERIOD || '';
+          document.getElementById('scAsOf').textContent = _SC_ASOFD ? 'Data as of ' + _SC_ASOFD : '';
+
+          // Snapshot banner (current value + YoY)
+          var snap = _scRenderSnapshot(kpiKey);
+          var snapEl = document.getElementById('scSnapshot');
+          if (snap) { snapEl.innerHTML = snap; snapEl.style.display = 'block'; }
+          else { snapEl.innerHTML = ''; snapEl.style.display = 'none'; }
+
+          // Detail table
           var formula = typeof sc.formula === 'function' ? sc.formula() : sc.formula;
           var tables = typeof sc.tables === 'function' ? sc.tables() : sc.tables;
-          var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:120px;border-bottom:1px solid #F1F5F9;">Formula</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Tables</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Fields</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
           var filters = typeof sc.filters === 'function' ? sc.filters() : sc.filters;
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Filters</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
+          var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
+          var tdL = 'style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;width:110px;border-bottom:1px solid #F1F5F9;white-space:nowrap;"';
+          var tdR = 'style="padding:8px 12px;border-bottom:1px solid #F1F5F9;"';
+
+          var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+          html += '<tr><td ' + tdL + '>Formula</td><td ' + tdR + ' style="padding:8px 12px;border-bottom:1px solid #F1F5F9;font-family:monospace;font-size:12px;background:#FDFCFA;">' + formula + '</td></tr>';
+          html += '<tr><td ' + tdL + '>Tables</td><td ' + tdR + '>' + tables.map(function(t){ return '<code style="background:#E8F4FD;padding:2px 6px;border-radius:4px;font-size:12px;">' + t + '</code>'; }).join('<br>') + '</td></tr>';
+          html += '<tr><td ' + tdL + '>Fields</td><td ' + tdR + '>' + sc.fields.map(function(f){ return '<code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;">' + f + '</code>'; }).join(', ') + '</td></tr>';
+          html += '<tr><td ' + tdL + '>Filters</td><td ' + tdR + '><ul style="margin:0;padding-left:16px;">' + filters.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul></td></tr>';
           // Exclusions section
           var exHtml = '<div style="margin-bottom:8px;"><strong style="color:#D44040;">LivCor properties excluded:</strong> ' + (SC_EXCLUSIONS.livcor.length || 0) + ' properties</div>';
           if (SC_EXCLUSIONS.livcor.length > 0) {
@@ -1449,10 +1566,9 @@ a.card.kpi:hover, div.card.kpi:hover {
           if (sc.exclusion_notes) {
             sc.exclusion_notes.forEach(function(n){ exHtml += '<div style="margin-top:4px;">' + n + '</div>'; });
           }
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">Exclusions</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + exHtml + '</td></tr>';
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;border-bottom:1px solid #F1F5F9;">YoY Logic</td><td style="padding:8px 12px;border-bottom:1px solid #F1F5F9;">' + sc.yoy + '</td></tr>';
-          var notes = typeof sc.notes === 'function' ? sc.notes() : sc.notes;
-          html += '<tr><td style="padding:8px 12px;font-weight:600;color:#273B56;vertical-align:top;">Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
+          html += '<tr><td ' + tdL + '>Exclusions</td><td ' + tdR + '>' + exHtml + '</td></tr>';
+          html += '<tr><td ' + tdL + '>YoY Logic</td><td ' + tdR + '>' + (typeof sc.yoy === 'function' ? sc.yoy() : sc.yoy) + '</td></tr>';
+          html += '<tr><td ' + tdL.replace('border-bottom:1px solid #F1F5F9;','') + '>Notes</td><td style="padding:8px 12px;">' + notes + '</td></tr>';
           html += '</table>';
           document.getElementById('scBody').innerHTML = html;
           document.getElementById('serviceCardModal').style.display = 'flex';
@@ -4966,6 +5082,7 @@ function renderSnapshotTable(rows) {
     var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
     var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
     var hasYorRevenue = _snapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
+    var hasYoyExpense = _snapCurrentKey === 'yoy_expense' && sorted.length > 0 && sorted[0].expense !== undefined;
     var hasRentDetail = _snapCurrentKey === 'in_place_rent_per_sqft' && sorted.length > 0 && sorted[0].eff_rent !== undefined;
 
     // Update table header dynamically
@@ -4982,6 +5099,8 @@ function renderSnapshotTable(rows) {
     } else if (hasDelinquency) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasYorRevenue) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasYoyExpense) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasRentDetail) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
@@ -5008,7 +5127,17 @@ function renderSnapshotTable(rows) {
         var selectedCls = _snapSelected.has(r.name) ? ' selected' : '';
         html += '<tr data-prop="' + eNameAttr + '" class="snap-selectable' + selectedCls + '" onclick="toggleSnapRow(this,\'' + eName + '\');">';
         html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code != null && r.code !== '' ? r.code : (i+1)) + '</td>';
-        html += '<td>' + r.name + ' <span onclick="event.stopPropagation();_dbDrillProperty(\'' + eName + '\');" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
+        var _rowDrillFn = '_dbDrillProperty(\'' + eName + '\')';
+        if (_snapCurrentKey === 'yoy_expense') {
+            var _asOfP = new URLSearchParams(window.location.search); var _asOfV = _asOfP.get('as_of') || '';
+            if (!_asOfV) { var _pm = _asOfP.get('period_month') || ''; if (_pm) { var _ms = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'}; var _pmM = _pm.match(/([A-Za-z]{3})-(\d{4})/); if (_pmM) { var _yr=parseInt(_pmM[2]),_mn=parseInt(_ms[_pmM[1]]||'01'); var _ld=new Date(_yr,_mn,0).getDate(); _asOfV=_yr+'-'+String(_mn).padStart(2,'0')+'-'+String(_ld).padStart(2,'0');}} }
+            _rowDrillFn = '_dbDrillYoyExpense([\'' + eName + '\'],\'' + _asOfV + '\')';
+        } else if (_snapCurrentKey === 'yoy_operating_revenue') {
+            var _asOfP2 = new URLSearchParams(window.location.search); var _asOfV2 = _asOfP2.get('as_of') || '';
+            if (!_asOfV2) { var _pm2 = _asOfP2.get('period_month') || ''; if (_pm2) { var _ms2 = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'}; var _pmM2 = _pm2.match(/([A-Za-z]{3})-(\d{4})/); if (_pmM2) { var _yr2=parseInt(_pmM2[2]),_mn2=parseInt(_ms2[_pmM2[1]]||'01'); var _ld2=new Date(_yr2,_mn2,0).getDate(); _asOfV2=_yr2+'-'+String(_mn2).padStart(2,'0')+'-'+String(_ld2).padStart(2,'0');}} }
+            _rowDrillFn = '_dbDrillYorRevenue([\'' + eName + '\'],\'' + _asOfV2 + '\')';
+        }
+        html += '<td>' + r.name + ' <span onclick="event.stopPropagation();' + _rowDrillFn + ';" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
 
         if (hasExpirations) {
             var exp = r.expirations || 0;
@@ -5048,6 +5177,12 @@ function renderSnapshotTable(rows) {
             var _yrPrior = r.prior_revenue || 0;
             html += '<td style="text-align:right;">' + _yrCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
             html += '<td style="text-align:right;">' + _yrPrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+        }
+        if (hasYoyExpense) {
+            var _yeCurr = r.expense || 0;
+            var _yePrior = r.prior_expense || 0;
+            html += '<td style="text-align:right;">' + _yeCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+            html += '<td style="text-align:right;">' + _yePrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
         }
         if (hasRentDetail) {
             var _er = r.eff_rent, _gr = r.gross_rent, _es = r.eff_sqft, _gs = r.gross_sqft;
@@ -5108,6 +5243,14 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
+    } else if (hasYoyExpense) {
+        var _yeSumCurr = 0, _yeSumPrior = 0;
+        sorted.forEach(function(r) { _yeSumCurr += (r.expense || 0); _yeSumPrior += (r.prior_expense || 0); });
+        var _yeTotalPct = _yeSumPrior > 0 ? ((_yeSumCurr - _yeSumPrior) / _yeSumPrior * 100).toFixed(2) : '0.00';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
     } else if (hasRentDetail) {
         var _ftEff = 0, _ftGross = 0, _ftEffSq = 0, _ftGrossSq = 0, _cEff = 0, _cGross = 0, _cEffSq = 0, _cGrossSq = 0;
         sorted.forEach(function(r) {
@@ -5223,8 +5366,9 @@ function _getSelectedPropertyNames() {
 function drillSelectedProperties() {
     var names = _getSelectedPropertyNames();
     if (!names.length) return;
-    if (_snapCurrentKey === 'yoy_operating_revenue') {
-        // YoY Revenue: always use financial detail, single or multi
+    if (_snapCurrentKey === 'yoy_operating_revenue' || _snapCurrentKey === 'yoy_expense') {
+        // YoY Revenue/Expense: always use financial detail, single or multi
+        var isExpense = _snapCurrentKey === 'yoy_expense';
         var panel = document.getElementById('db-unit-detail-panel');
         var loading = document.getElementById('db-unit-detail-loading');
         var body = document.getElementById('db-unit-detail-body');
@@ -5232,7 +5376,7 @@ function drillSelectedProperties() {
         panel.style.display = 'block';
         loading.style.display = 'block';
         body.innerHTML = '';
-        titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Properties') + ' \u2014 YoY Revenue Breakdown';
+        titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Properties') + (isExpense ? ' \u2014 YoY Expense Breakdown' : ' \u2014 YoY Revenue Breakdown');
         document.getElementById('db-unit-detail-count').textContent = '';
         document.getElementById('dbDetailActions').style.display = 'none';
         panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
@@ -5250,7 +5394,11 @@ function drillSelectedProperties() {
                 }
             }
         }
-        _dbDrillYorRevenue(names, asOf);
+        if (isExpense) {
+            _dbDrillYoyExpense(names, asOf);
+        } else {
+            _dbDrillYorRevenue(names, asOf);
+        }
         return;
     }
     if (names.length === 1) {
@@ -5401,6 +5549,97 @@ function _dbDrillYorRevenue(names, asOf) {
                 html += '</tr></tbody></table>';
                 if (!sec.has_prior_detail && sec.prior_total > 0) {
                     html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source (matches module).</div>';
+                }
+            });
+
+            body.innerHTML = html;
+        })
+        .catch(function(err) {
+            loading.style.display = 'none';
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Failed to load data: ' + err.message + '</div>';
+        });
+}
+
+// ── YoY Expense GL drill-down ──
+function _dbDrillYoyExpense(names, asOf) {
+    var panel = document.getElementById('db-unit-detail-panel');
+    var loading = document.getElementById('db-unit-detail-loading');
+    var body = document.getElementById('db-unit-detail-body');
+    var countEl = document.getElementById('db-unit-detail-count');
+
+    var qs = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
+    if (asOf) qs += '&as_of=' + asOf;
+
+    fetch('/api/yoy-expense-breakdown/?' + qs)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            loading.style.display = 'none';
+            document.getElementById('dbDetailActions').style.display = 'inline';
+            _dbDetailData = data;
+            if (!data.sections || !data.sections.length) {
+                body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No expense data found for this period.</div>';
+                return;
+            }
+            countEl.textContent = data.count + ' line items \u00B7 Current: ' + data.month + ' \u00B7 Prior: ' + data.prior_month;
+
+            function _fmt(v) {
+                if (v === 0) return '$0';
+                var abs = Math.abs(v);
+                var sign = v < 0 ? '-' : '';
+                return sign + '$' + abs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
+            }
+
+            var html = '';
+            data.sections.forEach(function(sec, si) {
+                if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
+                html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+                html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
+                html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">GL Account</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
+                html += '</tr></thead><tbody>';
+
+                sec.lines.forEach(function(l) {
+                    var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
+                    var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct <= 0 ? '#22915A' : '#D44040');
+                    var pctStr = l.pct_of_total !== null && l.pct_of_total !== undefined ? l.pct_of_total.toFixed(1) + '%' : '\u2014';
+                    var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
+                    var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
+                    html += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                    html += '<td style="padding:5px 8px;">' + acctLabel + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
+                    html += '</tr>';
+                });
+
+                if (!sec.has_prior_detail && sec.prior_total > 0) {
+                    html += '<tr style="border-bottom:1px solid #E5E7EB;background:#FFFBEB;">';
+                    html += '<td style="padding:5px 8px;font-style:italic;color:#92400E;">Total Operating Expense (KPI)</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;">\u2014</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;font-weight:600;">' + _fmt(sec.prior_total) + '</td>';
+                    html += '<td colspan="3" style="text-align:right;padding:5px 8px;color:#6D6A63;">\u2014</td>';
+                    html += '</tr>';
+                }
+
+                var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
+                var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total <= 0 ? '#22915A' : '#D44040');
+                html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+                html += '<td style="padding:6px 8px;">Total Expense</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+                html += '</tr></tbody></table>';
+                if (!sec.has_prior_detail && sec.prior_total > 0) {
+                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source.</div>';
                 }
             });
 

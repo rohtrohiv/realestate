@@ -70,7 +70,7 @@
 .ps-weak   { color:var(--red);   font-weight:600; }
 
 /* ── KPI grid ── */
-.kpi-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; margin: 20px 0; }
+.kpi-grid { display: grid; grid-template-columns: repeat(5,1fr); gap: 12px; margin: 20px 0; }
 .kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent) !important; }
 .kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
 .kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; line-height: 1; margin-bottom: 8px; }
@@ -507,6 +507,36 @@
       <div class="kpi-change">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
         Rental income
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="card-dark kpi-card" style="--accent:#E67E73">
+      <div class="kpi-top">
+        <div class="kpi-label">Monthly Expense</div>
+      </div>
+      <div class="hc-action-row">
+          <div class="kpi-icon kpi-tip-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
+            <span class="kpi-tip">Total operating expense for the most recent complete month across all properties.</span>
+          </div>
+          <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('expense');" title="View by community">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
+          </button>
+          <button class="kpi-prop-btn" onclick="openKpiTrend('revenue',this);" title="12-month trend">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+          </button>
+      </div>
+      <div class="kpi-value" id="kpiExpense">${{ total_expense_m }}M</div>
+      {% if health_yoy.expense %}
+      <div class="yoy-tip-wrap-ov" style="margin-top:4px;">
+        <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.expense.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.expense.up %}▲{% else %}▼{% endif %} {{ health_yoy.expense.pct }}% YoY</div>
+        {% if health_yoy.expense.curr and health_yoy.expense.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.expense.curr }} · Prior: {{ health_yoy.expense.prior }} ({{ health_yoy.expense.curr_props }} properties)</div>{% endif %}
+      </div>
+      {% else %}
+      <div class="kpi-change">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        Operating expense
       </div>
       {% endif %}
     </div>
@@ -3000,6 +3030,7 @@ function renderOvSnapshotTable(rows) {
   var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
   var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
   var hasYorRevenue = _ovSnapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
+  var hasYoyExpense = _ovSnapCurrentKey === 'yoy_expense' && sorted.length > 0 && sorted[0].expense !== undefined;
 
   // Update table header
   var thead = document.querySelector('#ov-snapshot-table thead tr');
@@ -3016,6 +3047,8 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'yoy_operating_revenue') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Property <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (hasYoyExpense) {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Property <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
@@ -3030,22 +3063,30 @@ function renderOvSnapshotTable(rows) {
     var r = sorted[i];
     var rankCls = i < 3 ? 'ov-snap-rank top3' : 'ov-snap-rank';
     var _dp = hasDelinquency ? '$' : prefix;
-    var displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
+    var displayVal;
+    if (r.value === null || r.value === undefined) {
+      displayVal = '<span style="color:#2E86C1;font-weight:600;">New</span>';
+    } else {
+      displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
+    }
     sumVal += (parseFloat(r.value) || 0);
 
     var eName = r.name.replace(/'/g, "\\'");
     var eNameAttr = r.name.replace(/"/g,'&quot;');
     var isRevenue = _ovSnapCurrentKey === 'revenue';
+    var isExpense = _ovSnapCurrentKey === 'expense';
     var isExposure = _ovSnapCurrentKey === 'exposure';
     var isDelinquency = _ovSnapCurrentKey === 'delinquency';
     var isServiceReq = _ovSnapCurrentKey === 'service_requests';
     var isTurnTime = _ovSnapCurrentKey === 'avg_turn_time';
-    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue || isExposure || isDelinquency || isServiceReq || isTurnTime;
+    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue || isExpense || isExposure || isDelinquency || isServiceReq || isTurnTime;
     var drillFn = '';
     if (hasExpirations) drillFn = 'drillRenewalUnits(\'' + eName + '\',' + (r.expirations||0) + ')';
     else if (isTradeOut) drillFn = 'drillTradeOutLeases(\'' + eName + '\')';
     else if (isRevenue) drillFn = '_drillRevenueDetail([\'' + eName + '\'])';
+    else if (isExpense) drillFn = '_drillYoyExpenseDetail([\'' + eName + '\'])';
     else if (_ovSnapCurrentKey === 'yoy_operating_revenue') drillFn = '_drillYorRevenueDetail([\'' + eName + '\'])';
+    else if (_ovSnapCurrentKey === 'yoy_expense') drillFn = '_drillYoyExpenseDetail([\'' + eName + '\'])';
     else if (isExposure) drillFn = '_drillExposureDetail(\'' + eName + '\')';
     else if (isDelinquency) drillFn = '_drillDelinquencyDetail(\'' + eName + '\')';
     else if (isServiceReq) drillFn = '_drillServiceRequestDetail(\'' + eName + '\')';
@@ -3096,6 +3137,12 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + _yrCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
       html += '<td style="text-align:right;">' + _yrPrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
     }
+    if (hasYoyExpense) {
+      var _yeCurr = r.expense || 0;
+      var _yePrior = r.prior_expense || 0;
+      html += '<td style="text-align:right;">' + _yeCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+      html += '<td style="text-align:right;">' + _yePrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
+    }
     if (!hasServiceReq) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
   }
 
@@ -3140,6 +3187,14 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
+  } else if (hasYoyExpense) {
+    var _yeSumCurr = 0, _yeSumPrior = 0;
+    sorted.forEach(function(r) { _yeSumCurr += (r.expense || 0); _yeSumPrior += (r.prior_expense || 0); });
+    var _yeTotalPct = _yeSumPrior > 0 ? ((_yeSumCurr - _yeSumPrior) / _yeSumPrior * 100).toFixed(2) : '0.00';
+    html += '<td>Total (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
   } else if (hasDelinquency) {
     var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
     sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
@@ -3434,6 +3489,8 @@ function drillSelectedProperties() {
     _drillSelectedRenewalUnits(names);
   } else if (key === 'revenue') {
     _drillRevenueDetail(names);
+  } else if (key === 'expense' || key === 'yoy_expense') {
+    _drillYoyExpenseDetail(names);
   } else if (key === 'yoy_operating_revenue') {
     _drillYorRevenueDetail(names);
   } else if (key === 'exposure') {
@@ -4157,6 +4214,92 @@ function _drillYorRevenueDetail(names) {
         html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
         html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
         html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+        html += '</tr></tbody></table>';
+      });
+
+      body.innerHTML = html;
+    })
+    .catch(function(err) {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Failed to load data: ' + err.message + '</div>';
+    });
+}
+
+function _drillYoyExpenseDetail(names) {
+  if (!names.length) return;
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 YoY Expense Breakdown';
+  document.getElementById('ov-unit-detail-count').textContent = '';
+  _clearDetailModes();
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  var _oi = document.getElementById('ov-unit-detail-occ-inline'); if (_oi) _oi.style.display = 'none';
+  var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  var params = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
+  fetch('/api/yoy-expense-breakdown/?' + params + _asOfQS())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (!data.sections || !data.sections.length) {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No expense data found for this period.</div>';
+        return;
+      }
+      document.getElementById('ov-unit-detail-count').textContent = data.count + ' line items \u00B7 Current: ' + data.month + ' \u00B7 Prior: ' + data.prior_month;
+
+      function _fmt(v) {
+        if (v === 0) return '$0';
+        var abs = Math.abs(v);
+        var sign = v < 0 ? '-' : '';
+        return sign + '$' + abs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
+      }
+
+      var html = '';
+      data.sections.forEach(function(sec, si) {
+        if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
+        html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+        html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+        html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
+        html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">GL Account</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
+        html += '</tr></thead><tbody>';
+
+        sec.lines.forEach(function(l) {
+          var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
+          // For expenses: increase = bad (red), decrease = good (green)
+          var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct <= 0 ? '#22915A' : '#D44040');
+          var pctStr = l.pct_of_total !== null && l.pct_of_total !== undefined ? l.pct_of_total.toFixed(1) + '%' : '\u2014';
+          var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
+          var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
+          html += '<tr style="border-bottom:1px solid #F3F4F6;">';
+          html += '<td style="padding:5px 8px;">' + acctLabel + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
+          html += '</tr>';
+        });
+
+        // Total row
+        var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
+        var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total <= 0 ? '#22915A' : '#D44040');
+        html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+        html += '<td style="padding:6px 8px;">Total Expense</td>';
+        html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
+        html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
+        html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+        html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+        html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
         html += '</tr></tbody></table>';
       });
 
@@ -5533,6 +5676,12 @@ var _SC_LIVE = {
     color: '#22915A',
     sub: '{{ kpi_period_display }} — last complete month',
   },
+  monthly_expense: {
+    val: function() { return (document.getElementById('kpiExpense')||{}).textContent || '${{ total_expense_m }}M'; },
+    color: '#E67E73',
+    sub: '{{ kpi_period_display }} — total operating expense',
+    yoy: {% if health_yoy.expense %}{ pct: '{{ health_yoy.expense.pct }}', up: {% if health_yoy.expense.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.expense.curr }}', prior: '{{ health_yoy.expense.prior }}', lowerBad: true }{% else %}null{% endif %},
+  },
   renewal_conversion: {
     val: function() { return (document.getElementById('hcRenewal')||{}).textContent || _allKpis.avg_renewal_conversion; },
     color: '{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}',
@@ -5691,6 +5840,40 @@ var OV_SERVICE_CARDS = {
     },
     yoy: 'N/A — shows current total',
     notes: 'Total gross rental income for the most recent complete month.<br>Current month typically shows NULL until month-end close. Falls back to last month with data.'
+  },
+  monthly_expense: {
+    title: 'Monthly Expense',
+    formula: '(current_expense \u2212 prior_year_expense) / prior_year_expense \u00d7 100',
+    tables: ['web_ai.olympus_lease_kpis_trend_monthly (KPI totals)', 'web_ai.income_statement_actual (GL drill-through)', 'web_ai.income_statement_summary (prior year fallback)'],
+    fields: ['total_operating_expense', 'enddateofmonth', 'property_name', 'account_name', 'account_code', 'category', 'amount'],
+    filters: function() {
+      var rows = (_snapshotData && _snapshotData.expense && _snapshotData.expense.rows) || [];
+      var total = rows.reduce(function(s,r){ return s + (r.value||0); }, 0);
+      return [
+        'Excludes LivCor (investor NOT ILIKE livcor)',
+        'Active property set: ' + rows.length + ' communities from page\u2019s as-of month',
+        'Current month incomplete \u2192 falls back to last month with expense data',
+        'Prior year = same month \u2212 1 year (closest enddateofmonth)',
+        'Total expense: ${{ total_expense_m }}M'
+      ];
+    },
+    yoy: 'Positive = expenses increased (red). Negative = decreased (green). Properties without prior year data show "New".',
+    notes: function() {
+      var rows = (_snapshotData && _snapshotData.yoy_expense && _snapshotData.yoy_expense.rows) || [];
+      if (!rows.length) return 'No YoY expense data available.';
+      var withPrior = rows.filter(function(r){ return r.value !== null && r.value !== undefined; });
+      var newProps = rows.filter(function(r){ return r.value === null || r.value === undefined; });
+      var html = '<strong>Property snapshot:</strong> ' + rows.length + ' properties. ';
+      html += withPrior.length + ' with YoY comparison, ' + newProps.length + ' new (no prior year).<br><br>';
+      html += '<strong>GL drill-through:</strong> Per-account breakdown from income_statement_actual (category=Expense, is_summary_line=False). Shows GL Account Code + Name, Current vs Prior $, YoY %, % of Total Expense, Contribution to YoY change.<br><br>';
+      html += '<strong>Fallback chain:</strong><br>';
+      html += '1. finance_kpi_scorecard.yoy_operating_expense (primary, per-property %)<br>';
+      html += '2. olympus_lease_kpis_trend_monthly.total_operating_expense (KPI model, last complete month)<br>';
+      html += '3. income_statement_actual (GL-level drill-through)<br>';
+      html += '4. income_statement_summary annual/12 (prior year when monthly ISA not available)<br><br>';
+      html += '<strong>Totals rule:</strong> Snapshot footer, KPI card, and drill-through totals all tie to the same source (KPI model total_operating_expense).';
+      return html;
+    }
   },
   renewal_conversion: {
     title: 'Renewal Conversion',
@@ -6007,7 +6190,8 @@ document.addEventListener('DOMContentLoaded', function() {
     'total units': 'total_units',
     'communities': 'communities',
     'avg occupancy': 'avg_occupancy',
-    'monthly revenue': 'monthly_revenue'
+    'monthly revenue': 'monthly_revenue',
+    'monthly expense': 'monthly_expense'
   };
   var healthMap = {
     'renewal conv.': 'renewal_conversion',
@@ -6222,18 +6406,22 @@ var OV_PERF_CARDS = {
     notes: 'Year-over-year % change in total operating revenue per property. Higher is better.'
   },
   yoy_expense: {
-    title: 'YoY Expense Ranking',
-    formula: 'yoy_operating_expense \u2014 direct column value (as %)',
-    tables: ['web_ai.finance_kpi_scorecard'],
-    fields: ['yoy_operating_expense', 'community_name', 'property_code', 'month_end_date', 'equity_partner'],
+    title: 'YoY Expense',
+    formula: '(current_expense \u2212 prior_year_expense) / prior_year_expense \u00d7 100. Primary: finance_kpi_scorecard.yoy_operating_expense. Fallback: olympus_lease_kpis_trend_monthly.total_operating_expense (last complete month vs same month prior year).',
+    tables: ['web_ai.finance_kpi_scorecard (primary)', 'web_ai.olympus_lease_kpis_trend_monthly (fallback)', 'web_ai.income_statement_actual (GL drill-through)'],
+    fields: ['total_operating_expense', 'yoy_operating_expense', 'property_name', 'property_number', 'enddateofmonth', 'account_name', 'account_code', 'category=Expense'],
     filters: function() {
       return [
-        'Excludes LivCor',
-        'month_end_date \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('yoy_expense')
+        'Excludes LivCor (investor NOT ILIKE livcor)',
+        'Active property set from page\u2019s as-of month (snapshot data = source of truth)',
+        'Current month incomplete \u2192 falls back to last month with expense data',
+        'Prior year = same month \u2212 1 year (closest enddateofmonth)',
+        'Properties with $0 current + $0 prior show as "New"',
+        'As of: ' + _perfAsOfStr('yoy_expense')
       ];
     },
-    yoy: 'This metric IS the YoY change \u2014 no further calc applied. The value in yoy_operating_expense already represents % change vs prior year.',
-    notes: 'Year-over-year % change in operating expenses per property. Lower is better (expense growth should be minimised).'
+    yoy: 'This metric IS the YoY change. Positive = expenses increased (bad, shown red). Negative = expenses decreased (good, shown green). Properties without prior year data show "New".',
+    notes: 'Year-over-year % change in total operating expenses per property. Lower is better. Drill-through shows GL account breakdown from income_statement_actual (category=Expense, is_summary_line=False) with % of total and contribution to YoY change.'
   },
   noi_percent_revenue: {
     title: 'NOI as % of Revenue Ranking',

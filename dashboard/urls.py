@@ -41,6 +41,7 @@ urlpatterns = [
     path('api/rent-sqft-detail/', views.rent_sqft_detail_api, name='rent_sqft_detail_api'),
     path('api/revenue-breakdown/', views.revenue_breakdown_api, name='revenue_breakdown_api'),
     path('api/yoy-revenue-breakdown/', views.yoy_revenue_breakdown_api, name='yoy_revenue_breakdown_api'),
+    path('api/yoy-expense-breakdown/', views.yoy_expense_breakdown_api, name='yoy_expense_breakdown_api'),
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
     path('api/delinquency-detail/', views.delinquency_detail_api, name='delinquency_detail_api'),
     path('api/kpi-trends/', views.kpi_trends_api, name='kpi_trends_api'),
@@ -195,4 +196,6 @@ urlpatterns = [
     # Project lifecycle
     path('api/project/create/', views.project_create_api, name='project_create_api'),
     path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
+    # Legal
+    path('terms/', views.terms_page, name='terms_page'),
 ]
