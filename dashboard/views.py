@@ -19187,8 +19187,8 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 
-			er, ipr, yor, ye = [], [], [], []
-			_seen_er, _seen_ipr, _seen_yor, _seen_ye = set(), set(), set(), set()
+			ipr, yor, ye = [], [], []
+			_seen_ipr, _seen_yor, _seen_ye = set(), set(), set()
 			def _extract_comm_code(c):
 				"""Extract numeric code prefix from community_name like '119-Olympus Waterford'."""
 				m = _fin_re.match(r'^(\d+)-', c) if c else None
@@ -19199,9 +19199,6 @@ def property_snapshots_api(request, _as_of_date=None):
 				_fcode = str(int(_fcode_raw)) if _fcode_raw is not None else _extract_comm_code(fr['community_name'])
 				if not fname:
 					continue
-				if fr['executed_rent_yoy'] is not None and fname not in _seen_er:
-					_seen_er.add(fname)
-					er.append({'name': fname, 'code': _fcode, 'value': round(float(fr['executed_rent_yoy']), 2)})
 				if fr['in_place_rent_per_sqft'] is not None and fname not in _seen_ipr:
 					_seen_ipr.add(fname)
 					ipr.append({'name': fname, 'code': _fcode, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
@@ -19211,7 +19208,6 @@ def property_snapshots_api(request, _as_of_date=None):
 				if fr['yoy_operating_expense'] is not None and fname not in _seen_ye:
 					_seen_ye.add(fname)
 					ye.append({'name': fname, 'value': round(float(fr['yoy_operating_expense']), 2)})
-			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er}
 			snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr}
 			snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': yor}
 			snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': ye}
@@ -19244,113 +19240,70 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception:
 		pass
 
-	# ── Fallback: compute Executed Rent YoY from OlympusLeaseTrendAnalysis ──
-	# If the scorecard had no per-property executed_rent_yoy values, compute
-	# YoY change in effective_rent from the trend analysis table.
-	if not snap.get('executed_rent_yoy', {}).get('rows'):
-		try:
-			ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
-				ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
-			elif allowed_property_names is not None:
-				ert_qs = ert_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ert_qs.none()
-			if inv_list:
-				ert_qs = ert_qs.filter(investor__in=inv_list)
-			if mgr_list:
-				ert_qs = ert_qs.filter(regional_area_manager__in=mgr_list)
-			if comm_list:
-				ert_qs = ert_qs.filter(property_name__in=comm_list)
-
-			# Respect as_of
-			if _snap_as_of:
-				try:
-					_ert_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					curr_latest = ert_qs.filter(snapshotdate__lte=_ert_as_of).aggregate(latest=Max('snapshotdate'))['latest']
-				except (ValueError, TypeError):
-					curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			else:
-				curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
-			curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
-			if curr_latest:
-				prior_target = curr_latest.replace(year=curr_latest.year - 1)
-				# Find closest snapshot to the prior year date
-				prior_date = (
-					ert_qs.filter(snapshotdate__lte=prior_target)
-					.aggregate(latest=Max('snapshotdate'))['latest']
-				)
-				if prior_date:
-					curr_rows = {
-						r['property_name']: {'rent': float(r['effective_rent'] or 0), 'code': r.get('property_number', '')}
-						for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent', 'property_number')
-						if r['property_name'] and r['effective_rent']
-					}
-					prior_rows = {
-						r['property_name']: float(r['effective_rent'] or 0)
-						for r in ert_qs.filter(snapshotdate=prior_date).values('property_name', 'effective_rent')
-						if r['property_name'] and r['effective_rent']
-					}
-					er_yoy = []
-					for name, curr_data in curr_rows.items():
-						curr_val = curr_data['rent']
-						prior_val = prior_rows.get(name)
-						if prior_val and prior_val > 0 and curr_val > 0:
-							yoy_pct = ((curr_val - prior_val) / prior_val) * 100
-							er_yoy.append({'name': name, 'value': round(yoy_pct, 2), 'code': curr_data['code']})
-					if er_yoy:
-						snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_yoy}
-		except Exception as exc:
-			import traceback
-			print(f'Executed Rent YoY fallback failed: {exc}')
-			traceback.print_exc()
-
-	# ── Enrich executed_rent_yoy rows with curr_rent + dollar_change ──
+	# ── Executed Rent YoY: single source of truth from OlympusLeaseTrendAnalysis ──
+	# All values (current rent, prior rent, YoY$, YoY%) derived from the same table
+	# so they are internally consistent and verifiable.
 	try:
-		if snap.get('executed_rent_yoy', {}).get('rows'):
-			_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				_er_qs = _er_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
-				_er_qs = _er_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _er_qs.none()
-			elif allowed_property_names is not None:
-				_er_qs = _er_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _er_qs.none()
-			if _snap_as_of:
-				try:
-					_er_as_of2 = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					_er_latest = _er_qs.filter(snapshotdate__lte=_er_as_of2).aggregate(latest=Max('snapshotdate'))['latest']
-				except (ValueError, TypeError):
-					_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			else:
-				_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			_er_base = _er_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else _er_qs
-			_er_latest = _er_base.aggregate(latest=Max('snapshotdate'))['latest']
-			if _er_latest:
-				_er_prior_target = _er_latest.replace(year=_er_latest.year - 1)
-				_er_prior_date = _er_qs.filter(snapshotdate__lte=_er_prior_target).aggregate(latest=Max('snapshotdate'))['latest']
-				_er_curr = {
+		ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		if _sold_codes and not _viewing_current_month:
+			ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
+		if allowed_property_numbers is not None:
+			ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
+		elif allowed_property_names is not None:
+			ert_qs = ert_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ert_qs.none()
+		if inv_list:
+			ert_qs = ert_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			ert_qs = ert_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			ert_qs = ert_qs.filter(property_name__in=comm_list)
+
+		# Determine current snapshot date (respects as_of / period_month filters)
+		_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
+		curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
+
+		if curr_latest:
+			prior_target = curr_latest.replace(year=curr_latest.year - 1)
+			prior_date = ert_qs.filter(snapshotdate__lte=prior_target).aggregate(latest=Max('snapshotdate'))['latest']
+
+			# Current rent per community
+			curr_rows = {
+				r['property_name']: {'rent': round(float(r['effective_rent']), 2), 'code': str(r.get('property_number', ''))}
+				for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent', 'property_number')
+				if r['property_name'] and r['effective_rent'] and float(r['effective_rent']) > 0
+			}
+			# Prior rent per community
+			prior_rows = {}
+			if prior_date:
+				prior_rows = {
 					r['property_name']: round(float(r['effective_rent']), 2)
-					for r in _er_qs.filter(snapshotdate=_er_latest).values('property_name', 'effective_rent')
-					if r['property_name'] and r['effective_rent']
+					for r in ert_qs.filter(snapshotdate=prior_date).values('property_name', 'effective_rent')
+					if r['property_name'] and r['effective_rent'] and float(r['effective_rent']) > 0
 				}
-				_er_prior = {}
-				if _er_prior_date:
-					_er_prior = {
-						r['property_name']: round(float(r['effective_rent']), 2)
-						for r in _er_qs.filter(snapshotdate=_er_prior_date).values('property_name', 'effective_rent')
-						if r['property_name'] and r['effective_rent']
-					}
-				for row in snap['executed_rent_yoy']['rows']:
-					curr_r = _er_curr.get(row['name'])
-					prior_r = _er_prior.get(row['name'])
-					if curr_r is not None:
-						row['curr_rent'] = curr_r
-					if curr_r is not None and prior_r is not None:
-						row['dollar_change'] = round(curr_r - prior_r, 2)
-						row['prior_rent'] = prior_r
-	except Exception:
-		pass
+
+			er_rows = []
+			for name, curr_data in curr_rows.items():
+				curr_val = curr_data['rent']
+				prior_val = prior_rows.get(name)
+				row = {
+					'name': name,
+					'code': curr_data['code'],
+					'curr_rent': curr_val,
+				}
+				if prior_val is not None and prior_val > 0:
+					yoy_pct = round(((curr_val - prior_val) / prior_val) * 100, 2)
+					row['prior_rent'] = prior_val
+					row['dollar_change'] = round(curr_val - prior_val, 2)
+					row['value'] = yoy_pct
+				else:
+					row['value'] = None
+				er_rows.append(row)
+
+			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_rows}
+	except Exception as exc:
+		import traceback
+		print(f'Executed Rent YoY (trend analysis) failed: {exc}')
+		traceback.print_exc()
 
 	# ── Fallback: In-Place Rent/SqFt from OlympusLeaseTrendAnalysis ──
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
@@ -22182,65 +22135,76 @@ def executed_rent_yoy_detail_api(request):
 		as_of_filter = ' AND u."LeaseStartDate" <= %s'
 		as_of_params = [as_of]
 
+	def _money(val):
+		if val is None:
+			return None
+		s = str(val).replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+		try:
+			return round(float(s), 2)
+		except (ValueError, TypeError):
+			return None
+
 	placeholders = ','.join(['%s'] * len(prop_names))
 	sql = f"""
+		WITH target_units AS (
+		    SELECT DISTINCT site_id_property_unit_number
+		    FROM web_ai.total_unit_occupancy_drill_through
+		    WHERE community_name IN ({placeholders})
+		),
+		new_leases AS (
+		    SELECT DISTINCT ON (u.site_id_property_unit_number)
+		           u.site_id_property_unit_number,
+		           u."Previous Lease Effetive Rent" AS prior_rent
+		    FROM web_ai.unit_level_drill_through u
+		    JOIN target_units tu
+		        ON tu.site_id_property_unit_number = u.site_id_property_unit_number
+		    WHERE u."RateType" = 'New'
+		      {as_of_filter}
+		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
+		)
 		SELECT d.community_name,
 		       d.unit,
 		       d."Floor Plan",
-		       du.sqft,
-		       ul.lease_type,
-		       ul.prior_rent,
-		       d."Effective Rent"::numeric AS current_rent
+		       nl.prior_rent,
+		       d."Effective Rent" AS current_rent
 		FROM web_ai.total_unit_occupancy_drill_through d
-		LEFT JOIN analytics.dim_unit du
-		    ON du.site_id_property_unit_number = d.site_id_property_unit_number
-		LEFT JOIN (
-		    SELECT DISTINCT ON (u.site_id_property_unit_number)
-		           u.site_id_property_unit_number,
-		           u."RateType" AS lease_type,
-		           u."Previous Lease Effetive Rent"::numeric AS prior_rent
-		    FROM web_ai.unit_level_drill_through u
-		    WHERE u."RateType" = 'New'
-		      AND u.site_id_property_unit_number IN (
-		          SELECT d2.site_id_property_unit_number
-		          FROM web_ai.total_unit_occupancy_drill_through d2
-		          WHERE d2.community_name IN ({placeholders})
-		      )
-		      {as_of_filter}
-		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
-		) ul ON ul.site_id_property_unit_number = d.site_id_property_unit_number
+		JOIN new_leases nl
+		    ON nl.site_id_property_unit_number = d.site_id_property_unit_number
 		WHERE d.community_name IN ({placeholders})
-		  AND ul.site_id_property_unit_number IS NOT NULL
-		  AND d."Effective Rent"::numeric > 0
-		  AND (ul.prior_rent IS NULL OR ul.prior_rent > 0)
 		ORDER BY d.community_name, d.unit
 	"""
 
 	units = []
-	with connection.cursor() as cur:
-		cur.execute(sql, prop_names + as_of_params + prop_names)
-		for r in cur.fetchall():
-			prior = float(r[5]) if r[5] is not None else None
-			current = float(r[6]) if r[6] is not None else None
-			sqft = int(r[3]) if r[3] else None
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, prop_names + as_of_params + prop_names)
+			for r in cur.fetchall():
+				prior = _money(r[3])
+				current = _money(r[4])
 
-			yoy_dollar = None
-			yoy_pct = None
-			if prior is not None and current is not None and prior > 0:
-				yoy_dollar = current - prior
-				yoy_pct = round((yoy_dollar / prior) * 100, 2)
+				# Skip rows with invalid/zero rents
+				if current is None or current <= 0:
+					continue
+				if prior is not None and prior <= 0:
+					continue
 
-			units.append({
-				'community': r[0] or '',
-				'unit': r[1] or '',
-				'floor_plan': r[2] or '',
-				'sqft': sqft,
-				'lease_type': r[4] or '',
-				'prior_rent': prior,
-				'current_rent': current,
-				'yoy_dollar': round(yoy_dollar, 2) if yoy_dollar is not None else None,
-				'yoy_pct': yoy_pct,
-			})
+				yoy_dollar = None
+				yoy_pct = None
+				if prior is not None and current is not None and prior > 0:
+					yoy_dollar = current - prior
+					yoy_pct = round((yoy_dollar / prior) * 100, 2)
+
+				units.append({
+					'community': r[0] or '',
+					'unit': r[1] or '',
+					'floor_plan': r[2] or '',
+					'prior_rent': prior,
+					'current_rent': current,
+					'yoy_dollar': round(yoy_dollar, 2) if yoy_dollar is not None else None,
+					'yoy_pct': yoy_pct,
+				})
+	except Exception as exc:
+		return JsonResponse({'error': str(exc), 'units': [], 'count': 0}, status=200)
 
 	return JsonResponse({
 		'units': units,

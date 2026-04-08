@@ -5085,11 +5085,14 @@ function renderSnapshotTable(rows) {
     var hasYorRevenue = _snapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
     var hasYoyExpense = _snapCurrentKey === 'yoy_expense' && sorted.length > 0 && sorted[0].expense !== undefined;
     var hasRentDetail = _snapCurrentKey === 'in_place_rent_per_sqft' && sorted.length > 0 && sorted[0].eff_rent !== undefined;
+    var hasExecRentYoy = _snapCurrentKey === 'executed_rent_yoy';
 
     // Update table header dynamically
     var thead = document.querySelector('#snapshot-table thead tr');
     var codeHdr = '<th data-sort="code" onclick="sortSnapshot(\'code\');" style="width:50px;">Code <span class="sort-arrow">&#9660;</span></th>';
-    if (hasExpirations) {
+    if (hasExecRentYoy) {
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="prior_rent" onclick="sortSnapshot(\'prior_rent\');" style="text-align:right;">Prior Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="curr_rent" onclick="sortSnapshot(\'curr_rent\');" style="text-align:right;">Current Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="dollar_change" onclick="sortSnapshot(\'dollar_change\');" style="text-align:right;">YoY $ <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">YoY % <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasExpirations) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Conv % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasExposure) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="sort-arrow">&#9660;</span></th>';
@@ -5106,9 +5109,7 @@ function renderSnapshotTable(rows) {
     } else if (hasRentDetail) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
     } else {
-        var _colLabel = _snapCurrentKey === 'executed_rent_yoy' ? 'Community' : 'Property';
-        var _valLabel = _snapCurrentKey === 'executed_rent_yoy' ? 'YoY %' : 'Value';
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">' + _colLabel + ' <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">' + _valLabel + ' <span class="sort-arrow">&#9660;</span></th>';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
     }
 
     var html = '';
@@ -5175,6 +5176,14 @@ function renderSnapshotTable(rows) {
             html += '</tr>';
         }
 
+        if (hasExecRentYoy) {
+            var _erPrior = r.prior_rent, _erCurr = r.curr_rent, _erDollar = r.dollar_change;
+            var _erYoyColor = _erDollar != null ? (_erDollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+            html += '<td style="text-align:right;">' + (_erPrior != null ? '$' + _erPrior.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;">' + (_erCurr != null ? '$' + _erCurr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:' + _erYoyColor + ';font-weight:600;">' + (_erDollar != null ? (_erDollar >= 0 ? '+' : '') + '$' + Math.abs(_erDollar).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+            html += '<td style="text-align:right;color:' + _erYoyColor + ';font-weight:600;">' + displayVal + '</td></tr>';
+        }
         if (hasYorRevenue) {
             var _yrCurr = r.revenue || 0;
             var _yrPrior = r.prior_revenue || 0;
@@ -5195,7 +5204,7 @@ function renderSnapshotTable(rows) {
             html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">' + (_gs != null ? '$' + _gs.toFixed(2) : '\u2014') + '</td>';
             html += '</tr>';
         }
-        if (!hasServiceReq && !hasRentDetail) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+        if (!hasServiceReq && !hasRentDetail && !hasExecRentYoy) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
     }
 
     // Footer / total row
@@ -5254,6 +5263,22 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
+    } else if (hasExecRentYoy) {
+        var _erSumPrior = 0, _erSumCurr = 0, _erCntPrior = 0, _erCntCurr = 0;
+        sorted.forEach(function(r) {
+            if (r.prior_rent != null) { _erSumPrior += r.prior_rent; _erCntPrior++; }
+            if (r.curr_rent != null) { _erSumCurr += r.curr_rent; _erCntCurr++; }
+        });
+        var _erAvgPrior = _erCntPrior > 0 ? _erSumPrior / _erCntPrior : null;
+        var _erAvgCurr = _erCntCurr > 0 ? _erSumCurr / _erCntCurr : null;
+        var _erAvgDollar = (_erAvgPrior != null && _erAvgCurr != null) ? _erAvgCurr - _erAvgPrior : null;
+        var _erAvgPct = (_erAvgPrior != null && _erAvgPrior > 0 && _erAvgCurr != null) ? ((_erAvgCurr - _erAvgPrior) / _erAvgPrior * 100) : null;
+        var _erFtColor = _erAvgDollar != null ? (_erAvgDollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+        html += '<td>Total (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + (_erAvgPrior != null ? '$' + _erAvgPrior.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;">' + (_erAvgCurr != null ? '$' + _erAvgCurr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;color:' + _erFtColor + ';">' + (_erAvgDollar != null ? (_erAvgDollar >= 0 ? '+' : '') + '$' + Math.abs(_erAvgDollar).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;color:' + _erFtColor + ';">' + (_erAvgPct != null ? (_erAvgPct >= 0 ? '+' : '') + _erAvgPct.toFixed(2) + '%' : '\u2014') + '</td>';
     } else if (hasRentDetail) {
         var _ftEff = 0, _ftGross = 0, _ftEffSq = 0, _ftGrossSq = 0, _cEff = 0, _cGross = 0, _cEffSq = 0, _cGrossSq = 0;
         sorted.forEach(function(r) {
@@ -5442,8 +5467,8 @@ function _dbDrillMultipleProperties(names) {
         }
         if (!_asOf) { var _d = new Date(); _asOf = _d.getFullYear() + '-' + String(_d.getMonth()+1).padStart(2,'0') + '-' + String(_d.getDate()).padStart(2,'0'); }
         var bulkUrl = '/api/executed-rent-yoy-detail/?' + names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&') + '&as_of=' + _asOf;
-        fetch(bulkUrl)
-            .then(function(r) { return r.json(); })
+        fetch(bulkUrl, { headers: { 'Accept': 'application/json' } })
+            .then(function(r) { if (!r.ok) throw new Error('Server returned ' + r.status); return r.json(); })
             .then(function(data) {
                 loading.style.display = 'none';
                 document.getElementById('dbDetailActions').style.display = 'inline';
@@ -5454,7 +5479,7 @@ function _dbDrillMultipleProperties(names) {
             })
             .catch(function(err) {
                 loading.style.display = 'none';
-                body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error: ' + err.message + '</div>';
+                body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Failed to load data: ' + err.message + '</div>';
             });
         return;
     }
@@ -5985,8 +6010,6 @@ function _dbRenderDetail(key, data, propName) {
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Community</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
-        tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">SqFt</th>';
-        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease Type</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Prior Rent</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Current Rent</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">YoY $</th>';
@@ -5998,8 +6021,6 @@ function _dbRenderDetail(key, data, propName) {
             tbl += '<td style="padding:3px 8px;">' + (u.community || propName) + '</td>';
             tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
             tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
-            tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.sqft ? u.sqft.toLocaleString() : '\u2014') + '</td>';
-            tbl += '<td style="padding:3px 8px;">' + (u.lease_type||'\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;">' + (u.prior_rent != null ? '$' + u.prior_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (u.current_rent != null ? '$' + u.current_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + yoyColor + ';">' + (u.yoy_dollar != null ? (u.yoy_dollar >= 0 ? '+' : '') + '$' + Math.abs(u.yoy_dollar).toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
