@@ -11492,6 +11492,37 @@ def _build_service_request_drill_context(request):
 	except Exception as _pe:
 		print('SR property list failed:', _pe)
 
+	# --- Backfill sr_property_list with ALL active non-Livcor properties ---
+	# Properties with no requests still appear; sr_num_properties = total portfolio size
+	try:
+		_all_prop_sql = """
+			SELECT CAST(property_code AS TEXT) || '-' || community_name AS display_name
+			FROM web_ai.vw_property_source_of_truth
+			WHERE equity_partner NOT ILIKE '%%livcor%%'
+			  AND original_sold_date IS NULL
+			  AND community_name IS NOT NULL
+			  AND is_current_flag = 'Y'
+			ORDER BY community_name
+		"""
+		with connection.cursor() as _apc:
+			_apc.execute(_all_prop_sql)
+			_all_prop_rows = [r[0] for r in _apc.fetchall() if r[0]]
+		# Build a set of bare community names already in sr_property_list
+		_existing_names = set()
+		for _sp in sr_property_list:
+			_existing_names.add(_sp)
+			# Also store the bare name (strip code prefix if present)
+			import re as _re_bp
+			_existing_names.add(_re_bp.sub(r'^\d+-', '', _sp).strip())
+		for _ap in _all_prop_rows:
+			_bare = _re_bp.sub(r'^\d+-', '', _ap).strip()
+			if _ap not in _existing_names and _bare not in _existing_names:
+				sr_property_list.append(_ap)
+		sr_property_list.sort()
+		sr_num_properties = len(_all_prop_rows)
+	except Exception as _bpe:
+		print('SR property backfill failed:', _bpe)
+
 	# --- Unit count + per-property map from occupancy view (each row = 1 unit) ---
 	# Scope to communities present in the filtered SR property list.
 	try:
@@ -15782,9 +15813,9 @@ def dashboard(request):
 							# Full portfolio context for subtext
 							_er_curr_count = _er_qs.filter(snapshotdate=_er_latest, effective_rent__gt=0).count()
 							_er_prior_count = _er_qs.filter(snapshotdate=_er_prior_date, effective_rent__gt=0).count()
-							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} properties)'
+							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} communities)'
 							finance_kpi_display['executed_rent_full_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
-							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} properties)'
+							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} communities)'
 					except Exception as _ss_exc:
 						print(f'[EXEC_RENT_SS] Same-store calc failed: {_ss_exc}')
 					# Fallback: use full portfolio YoY if same-store didn't set it
@@ -18807,7 +18838,7 @@ def property_snapshots_api(request, _as_of_date=None):
 			# Query fields without the problematic noi_as_%_of_revenue column
 			# (the % in that db_column name breaks psycopg3 parameter parsing)
 			fin_rows = list(fin_qs.filter(month_end_date=fin_latest).values(
-				'community_name', 'executed_rent_yoy', 'in_place_rent_per_sqft',
+				'community_name', 'property_code', 'executed_rent_yoy', 'in_place_rent_per_sqft',
 				'yoy_operating_revenue', 'yoy_operating_expense',
 			))
 			# Community names have number prefixes (e.g. "119-Olympus Waterford");
@@ -18824,7 +18855,7 @@ def property_snapshots_api(request, _as_of_date=None):
 					continue
 				if fr['executed_rent_yoy'] is not None and fname not in _seen_er:
 					_seen_er.add(fname)
-					er.append({'name': fname, 'value': round(float(fr['executed_rent_yoy']), 2)})
+					er.append({'name': fname, 'value': round(float(fr['executed_rent_yoy']), 2), 'code': fr.get('property_code', '')})
 				if fr['in_place_rent_per_sqft'] is not None and fname not in _seen_ipr:
 					_seen_ipr.add(fname)
 					ipr.append({'name': fname, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
@@ -18906,8 +18937,8 @@ def property_snapshots_api(request, _as_of_date=None):
 				)
 				if prior_date:
 					curr_rows = {
-						r['property_name']: float(r['effective_rent'] or 0)
-						for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent')
+						r['property_name']: {'rent': float(r['effective_rent'] or 0), 'code': r.get('property_number', '')}
+						for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent', 'property_number')
 						if r['property_name'] and r['effective_rent']
 					}
 					prior_rows = {
@@ -18916,11 +18947,12 @@ def property_snapshots_api(request, _as_of_date=None):
 						if r['property_name'] and r['effective_rent']
 					}
 					er_yoy = []
-					for name, curr_val in curr_rows.items():
+					for name, curr_data in curr_rows.items():
+						curr_val = curr_data['rent']
 						prior_val = prior_rows.get(name)
 						if prior_val and prior_val > 0 and curr_val > 0:
 							yoy_pct = ((curr_val - prior_val) / prior_val) * 100
-							er_yoy.append({'name': name, 'value': round(yoy_pct, 2)})
+							er_yoy.append({'name': name, 'value': round(yoy_pct, 2), 'code': curr_data['code']})
 					if er_yoy:
 						snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_yoy}
 		except Exception as exc:
@@ -21383,6 +21415,90 @@ def rent_sqft_detail_api(request):
 		'avg_eff_rent': round(avg_eff, 2),
 		'avg_sqft': round(avg_sqft, 0),
 		'avg_rent_per_sqft': round(avg_rps, 2),
+	})
+
+
+@login_required
+def executed_rent_yoy_detail_api(request):
+	"""API: unit-level YoY rent detail for the Executed Rent YoY card."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	prop_names = request.GET.getlist('property_name')
+	prop_names = [p.strip() for p in prop_names if p.strip()]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	as_of = request.GET.get('as_of', '').strip()
+	as_of_filter = ''
+	as_of_params = []
+	if as_of:
+		as_of_filter = ' AND u."LeaseStartDate" <= %s'
+		as_of_params = [as_of]
+
+	placeholders = ','.join(['%s'] * len(prop_names))
+	sql = f"""
+		SELECT d.community_name,
+		       d.unit,
+		       d."Floor Plan",
+		       du.sqft,
+		       ul.lease_type,
+		       ul.prior_rent,
+		       d."Effective Rent"::numeric AS current_rent
+		FROM web_ai.total_unit_occupancy_drill_through d
+		LEFT JOIN analytics.dim_unit du
+		    ON du.site_id_property_unit_number = d.site_id_property_unit_number
+		LEFT JOIN (
+		    SELECT DISTINCT ON (u.site_id_property_unit_number)
+		           u.site_id_property_unit_number,
+		           u."RateType" AS lease_type,
+		           u."Previous Lease Effetive Rent"::numeric AS prior_rent
+		    FROM web_ai.unit_level_drill_through u
+		    WHERE u."RateType" = 'New'
+		      AND u.site_id_property_unit_number IN (
+		          SELECT d2.site_id_property_unit_number
+		          FROM web_ai.total_unit_occupancy_drill_through d2
+		          WHERE d2.community_name IN ({placeholders})
+		      )
+		      {as_of_filter}
+		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
+		) ul ON ul.site_id_property_unit_number = d.site_id_property_unit_number
+		WHERE d.community_name IN ({placeholders})
+		  AND ul.site_id_property_unit_number IS NOT NULL
+		  AND d."Effective Rent"::numeric > 0
+		  AND (ul.prior_rent IS NULL OR ul.prior_rent > 0)
+		ORDER BY d.community_name, d.unit
+	"""
+
+	units = []
+	with connection.cursor() as cur:
+		cur.execute(sql, prop_names + as_of_params + prop_names)
+		for r in cur.fetchall():
+			prior = float(r[5]) if r[5] is not None else None
+			current = float(r[6]) if r[6] is not None else None
+			sqft = int(r[3]) if r[3] else None
+
+			yoy_dollar = None
+			yoy_pct = None
+			if prior is not None and current is not None and prior > 0:
+				yoy_dollar = current - prior
+				yoy_pct = round((yoy_dollar / prior) * 100, 2)
+
+			units.append({
+				'community': r[0] or '',
+				'unit': r[1] or '',
+				'floor_plan': r[2] or '',
+				'sqft': sqft,
+				'lease_type': r[4] or '',
+				'prior_rent': prior,
+				'current_rent': current,
+				'yoy_dollar': round(yoy_dollar, 2) if yoy_dollar is not None else None,
+				'yoy_pct': yoy_pct,
+			})
+
+	return JsonResponse({
+		'units': units,
+		'count': len(units),
 	})
 
 
