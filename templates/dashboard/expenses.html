@@ -994,7 +994,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     try{
       const r=await fetch(`/api/maps/distance/?origin=${encodeURIComponent(item.mlOrigin)}&destination=${encodeURIComponent(item.mlDestination)}`);
       const d=await r.json();
-      if(d.miles){upd('mlMiles',String(d.miles));const tot=Math.round(d.miles*mlRate*100)/100;upd('amount',String(tot));showToast('Distance: '+d.text);}
+      if(d.miles){upd('mlMiles',String(d.miles));const tot=Math.round(d.miles*mlRate*100)/100;upd('amount',String(tot));
+        // Auto-update split allocations if both From/To are properties
+        if(item._mlFromProp&&item._mlToProp&&item._mlFromProp!==item._mlToProp){
+          const half=Math.round(tot/2*100)/100;
+          onUpdate(item.key,'allocations',[{key:uid(),property:item._mlFromProp,amount:String(half),pct:'50'},{key:uid(),property:item._mlToProp,amount:String(tot-half),pct:'50'}]);
+        }
+        showToast('Distance: '+d.text);}
       else showToast(d.error||'Could not calculate distance');
     }catch{showToast('Error calculating distance');}
     setMlCalcLoading(false);
@@ -1079,8 +1085,24 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
       {/* === MILEAGE === */}
       {type==='mileage'&&(<>
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:6}}>
-          <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>upd('mlOrigin',v)} onPropertyMatch={label=>{if(!item.property)upd('property',label);}}/></div>
-          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between'}}>To *{item.mlOrigin&&item.mlDestination&&<button type="button" className="btn btn-ghost" style={{padding:'1px 6px',fontSize:10}} onClick={calcMilesDist} disabled={mlCalcLoading}>{mlCalcLoading?'Calculating...':'Calculate miles'}</button>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>upd('mlDestination',v)} onPropertyMatch={label=>{if(!item.property)upd('property',label);}}/></div>
+          <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>upd('mlOrigin',v)} onPropertyMatch={label=>{
+            upd('_mlFromProp',label);
+            const toProp=item._mlToProp||'';
+            if(toProp&&toProp!==label){
+              upd('splitMode',true);
+              const amt=parseFloat(item.amount)||0;const half=Math.round(amt/2*100)/100;
+              onUpdate(item.key,'allocations',[{key:uid(),property:label,amount:String(half),pct:'50'},{key:uid(),property:toProp,amount:String(amt-half),pct:'50'}]);
+            }else if(!item.splitMode){upd('property',label);}
+          }}/></div>
+          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between'}}>To *{item.mlOrigin&&item.mlDestination&&<button type="button" className="btn btn-ghost" style={{padding:'1px 6px',fontSize:10}} onClick={calcMilesDist} disabled={mlCalcLoading}>{mlCalcLoading?'Calculating...':'Calculate miles'}</button>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>upd('mlDestination',v)} onPropertyMatch={label=>{
+            upd('_mlToProp',label);
+            const fromProp=item._mlFromProp||'';
+            if(fromProp&&fromProp!==label){
+              upd('splitMode',true);
+              const amt=parseFloat(item.amount)||0;const half=Math.round(amt/2*100)/100;
+              onUpdate(item.key,'allocations',[{key:uid(),property:fromProp,amount:String(half),pct:'50'},{key:uid(),property:label,amount:String(amt-half),pct:'50'}]);
+            }else if(!item.splitMode){upd('property',label);}
+          }}/></div>
         </div>
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginTop:10}}>
           <div className="form-group"><label className="form-label">Miles driven *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.1" placeholder="0.0" value={item.mlMiles||''} onChange={e=>{upd('mlMiles',e.target.value);const mi=parseFloat(e.target.value)||0;upd('amount',String(Math.round(mi*mlRate*100)/100));}}/></div>

@@ -105,7 +105,20 @@ const TD=({children,style:st,bold,gold})=>(<td style={{padding:"8px 10px",fontSi
 
 function CommunitiesModal({onClose}){
   const[q,setQ]=useState("");
+  const[sortCol,setSortCol]=useState(null);
+  const[sortAsc,setSortAsc]=useState(true);
+  const handleSort=(col)=>{if(sortCol===col){setSortAsc(!sortAsc);}else{setSortCol(col);setSortAsc(col==="units"?false:true);}};
+  const arrow=(col)=>sortCol===col?(sortAsc?" ▲":" ▼"):"";
   const filtered=D.props.filter(p=>(p.name||p.id||"").toLowerCase().includes(q.toLowerCase()));
+  const sorted=[...filtered].sort((a,b)=>{
+    if(!sortCol)return 0;
+    let av,bv;
+    if(sortCol==="code"){av=parseInt(a.code)||0;bv=parseInt(b.code)||0;}
+    else if(sortCol==="name"){av=(a.name||a.id||"").toLowerCase();bv=(b.name||b.id||"").toLowerCase();return sortAsc?av.localeCompare(bv):bv.localeCompare(av);}
+    else{av=a.units||0;bv=b.units||0;}
+    return sortAsc?av-bv:bv-av;
+  });
+  const thStyle={padding:"8px 14px",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700,cursor:"pointer",userSelect:"none"};
   return(
     <div onClick={e=>{if(e.target===e.currentTarget)onClose();}} style={{position:"fixed",inset:0,zIndex:9999,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center"}}>
       <div style={{background:"#fff",borderRadius:16,maxWidth:520,width:"90vw",padding:"32px 24px",boxShadow:"0 8px 32px rgba(0,0,0,.18)",position:"relative",maxHeight:"80vh",display:"flex",flexDirection:"column"}}>
@@ -116,14 +129,14 @@ function CommunitiesModal({onClose}){
           <table style={{width:"100%",borderCollapse:"collapse"}}>
             <thead>
               <tr style={{background:"#f1f5f4"}}>
-                <th style={{padding:"8px 14px",textAlign:"left",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Code</th>
-                <th style={{padding:"8px 14px",textAlign:"left",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Community</th>
-                <th style={{padding:"8px 14px",textAlign:"right",fontSize:11,color:"#273B56",textTransform:"uppercase",letterSpacing:"1px",fontWeight:700}}>Units</th>
+                <th onClick={()=>handleSort("code")} style={{...thStyle,textAlign:"left"}}>Code{arrow("code")}</th>
+                <th onClick={()=>handleSort("name")} style={{...thStyle,textAlign:"left"}}>Community{arrow("name")}</th>
+                <th onClick={()=>handleSort("units")} style={{...thStyle,textAlign:"right"}}>Units{arrow("units")}</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length===0&&<tr><td colSpan={3} style={{padding:16,textAlign:"center",color:"#999"}}>No communities found</td></tr>}
-              {filtered.map((p,i)=>(
+              {sorted.length===0&&<tr><td colSpan={3} style={{padding:16,textAlign:"center",color:"#999"}}>No communities found</td></tr>}
+              {sorted.map((p,i)=>(
                 <tr key={p.id||i} style={{borderBottom:"1px solid #f0f0f0"}}>
                   <td style={{padding:"8px 14px",fontSize:14,color:"#6D6A63",fontWeight:500}}>{p.code||"—"}</td>
                   <td style={{padding:"8px 14px",fontSize:14,color:"#1a1a1a"}}>{p.name||p.id}</td>

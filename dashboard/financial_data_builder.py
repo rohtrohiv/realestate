@@ -644,9 +644,11 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
             prop_data['bs'] = bs_data
 
         # Skip properties with negligible revenue (noise)
+        # Exception: properties in the Portfolio Excel are always included (pre-opening, etc.)
+        _ALWAYS_INCLUDE = {'470'}  # Olympus by the Sea
         actual_rev = abs(prop_data.get('kpis', {}).get('rev', 0))
         budget_rev = abs(prop_data.get('budget', {}).get('kpis', {}).get('rev', 0)) if prop_data.get('budget') else 0
-        if actual_rev < 50000 and budget_rev < 50000:
+        if actual_rev < 50000 and budget_rev < 50000 and code not in _ALWAYS_INCLUDE:
             continue
 
         props.append(prop_data)
