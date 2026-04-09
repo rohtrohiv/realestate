@@ -3295,7 +3295,8 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 	try:
 		field_map = [
 			('yoy_change_operating_revenue', 'yoy_operating_revenue'),
-			('yoy_change_expense', 'yoy_operating_expense'),
+			# NOTE: yoy_operating_expense excluded — column contains dollar amounts, not YoY %.
+			# The KPI fallback at line ~16030 calculates the real YoY % from OlympusLeaseKpisTrendMonthly.
 			('noi_percent_revenue', 'noi_percent_revenue'),
 			('executed_rent_yoy', 'executed_rent_yoy'),
 			('in_place_rent_per_sqft', 'in_place_rent_per_sqft'),
@@ -3321,7 +3322,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 
 	metric_specs = [
 		('yoy_change_operating_revenue', ['operating', 'revenue', 'yoy']),
-		('yoy_change_expense', ['expense', 'yoy']),
+		# yoy_change_expense excluded — column contains dollar amounts, not YoY %
 		('noi_percent_revenue', ['noi', 'revenue']),
 		('executed_rent_yoy', ['executed', 'rent', 'yoy']),
 		('in_place_rent_per_sqft', ['place', 'rent', 'sq'])
@@ -19657,21 +19658,15 @@ def property_snapshots_api(request, _as_of_date=None):
 			if comm_list:
 				fin_qs = fin_qs.filter(property_name__in=comm_list)
 
-			# Respect as_of
-			curr_month = None
-			if _snap_as_of:
-				try:
-					curr_month = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					if not fin_qs.filter(enddateofmonth=curr_month).exists():
-						curr_month = fin_qs.filter(enddateofmonth__lte=curr_month).aggregate(latest=Max('enddateofmonth'))['latest']
-				except (ValueError, TypeError):
-					pass
-			if not curr_month:
-				curr_month = fin_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			# Respect as_of — use _as_of_date to cap the month range
 			_fin_fb_base = fin_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else fin_qs
 			curr_month = _fin_fb_base.aggregate(latest=Max('enddateofmonth'))['latest']
 			if curr_month:
-				prior_month = curr_month.replace(year=curr_month.year - 1)
+				import calendar as _fb_cal
+				prior_month = date(
+					curr_month.year - 1, curr_month.month,
+					_fb_cal.monthrange(curr_month.year - 1, curr_month.month)[1]
+				)
 				# Find closest prior year month
 				prior_actual = (
 					fin_qs.filter(enddateofmonth__lte=prior_month)
