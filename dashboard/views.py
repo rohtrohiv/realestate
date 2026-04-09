@@ -85,11 +85,14 @@ def _get_insights_subheader(request=None):
 			.distinct().order_by('-enddateofmonth')[:24]
 		)
 
-		# Handle period_month from dashboard filter panel (takes priority over as_of)
+		# Handle period_month/quarter/year from dashboard filter panel (takes priority over as_of)
 		selected_as_of = None
 		_period_from_filter = ''
 		if request:
-			_pm_label = request.GET.get('period_month', '').strip()
+			_pm_labels = request.GET.getlist('period_month')
+			_pq_labels = request.GET.getlist('period_quarter')
+			_py_labels = request.GET.getlist('period_year')
+			_pm_label = _pm_labels[0].strip() if _pm_labels else ''
 			if _pm_label:
 				_pm_date = _month_label_to_date(_pm_label)
 				if _pm_date:
@@ -103,7 +106,27 @@ def _get_insights_subheader(request=None):
 							break
 					if not selected_as_of:
 						selected_as_of = _pm_end
-					_period_from_filter = _pm_label
+					# Show all selected months (e.g. "Jan 2025, Feb 2025")
+					_period_from_filter = ', '.join(m.strip().replace('-', ' ') for m in _pm_labels if m.strip())
+			elif _pq_labels:
+				# Quarter mode: display all selected quarters (e.g. "Q1 2025, Q2 2025")
+				import re as _pq_hdr_re
+				_pq_display = []
+				for _pq_l in _pq_labels:
+					_pq_hdr_match = _pq_hdr_re.match(r'(Q\d)[- ](\d{4})', _pq_l.strip())
+					if _pq_hdr_match:
+						_pq_display.append(f'{_pq_hdr_match.group(1)} {_pq_hdr_match.group(2)}')
+				_period_from_filter = ', '.join(_pq_display) if _pq_display else ''
+			elif _py_labels:
+				# Year mode: display all selected years (e.g. "2024, 2025")
+				_py_display = []
+				for _py_l in _py_labels:
+					_py_l = _py_l.strip()
+					if _py_l.lower() == 'all':
+						_py_display.append('All Years')
+					elif _py_l:
+						_py_display.append(_py_l)
+				_period_from_filter = ', '.join(_py_display) if _py_display else ''
 
 			if not selected_as_of:
 				_as_of_param = request.GET.get('as_of', '')
@@ -15488,6 +15511,8 @@ def dashboard(request):
 	else:
 		# Check period_month param (e.g. "Jan-2026") to determine if historical
 		_pm_param = request.GET.get('period_month', '').strip()
+		_pq_param = request.GET.get('period_quarter', '').strip()
+		_py_param = request.GET.get('period_year', '').strip()
 		if _pm_param:
 			import re as _pm_re, calendar as _pm_cal
 			_pm_match = _pm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm_param)
@@ -15497,6 +15522,21 @@ def dashboard(request):
 				_dashboard_is_current_month = (_pm_yr == _now.year and _pm_mon == _now.month)
 			else:
 				_dashboard_is_current_month = True
+		elif _pq_param:
+			# Quarter mode (e.g. "Q1-2026"): check if the current month falls within the selected quarter
+			import re as _pq_re
+			_pq_match = _pq_re.match(r'Q(\d)[- ](\d{4})', _pq_param)
+			if _pq_match:
+				_pq_num = int(_pq_match.group(1))
+				_pq_yr = int(_pq_match.group(2))
+				_pq_start = (_pq_num - 1) * 3 + 1
+				_pq_months = [_pq_start, _pq_start + 1, _pq_start + 2]
+				_dashboard_is_current_month = (_pq_yr == _now.year and _now.month in _pq_months)
+			else:
+				_dashboard_is_current_month = False
+		elif _py_param:
+			# Year mode (e.g. "2026" or "all"): never treat as current month since it aggregates multiple months
+			_dashboard_is_current_month = False
 		else:
 			_dashboard_is_current_month = True  # No param = current month
 
@@ -16403,7 +16443,7 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
-		from django.db.models import Case, When, Value, DecimalField as _DF
+		from django.db.models import Case, When, Value, DecimalField as _DF, Q
 		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
 		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
 		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
@@ -16889,6 +16929,7 @@ def dashboard(request):
 			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
 
 			# Build property filter
+			_rc_latest = None
 			rc_where = []
 			rc_params = []
 			if _prop_nums:
@@ -17163,41 +17204,95 @@ def dashboard(request):
 				_enr_wh, _enr_p = ' AND 1=0', []
 			else:
 				_enr_wh, _enr_p = '', []
-			# 1. Delinquency total dollars (latest fiscal period only)
+			# ── Build reusable period date ranges for enrichment queries ──
+			import calendar as _enr_cal
+			_period_date_ranges = []  # list of (start_date_str, end_date_str)
+			_period_fiscal_labels = []  # list of "Mon-YY" strings for delinquency
+			if sel_mode == 'month' and selected_months:
+				for _enr_pm in selected_months:
+					_enr_mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', _enr_pm)
+					if _enr_mm:
+						_enr_mon = list(_enr_cal.month_abbr).index(_enr_mm.group(1))
+						_enr_yr = int(_enr_mm.group(2))
+						_enr_ld = _enr_cal.monthrange(_enr_yr, _enr_mon)[1]
+						_period_date_ranges.append((f'{_enr_yr}-{_enr_mon:02d}-01', f'{_enr_yr}-{_enr_mon:02d}-{_enr_ld:02d}'))
+						_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_mon]}-{str(_enr_yr)[2:]}')
+			elif sel_mode == 'quarter' and selected_quarters:
+				for _enr_pq in selected_quarters:
+					_enr_qm = re.match(r'Q(\d)[- ](\d{4})', _enr_pq)
+					if _enr_qm:
+						_enr_qnum = int(_enr_qm.group(1))
+						_enr_qyr = int(_enr_qm.group(2))
+						_enr_q_start = (_enr_qnum - 1) * 3 + 1
+						_enr_q_end = _enr_q_start + 2
+						_enr_ld = _enr_cal.monthrange(_enr_qyr, _enr_q_end)[1]
+						_period_date_ranges.append((f'{_enr_qyr}-{_enr_q_start:02d}-01', f'{_enr_qyr}-{_enr_q_end:02d}-{_enr_ld:02d}'))
+						for _enr_m in range(_enr_q_start, _enr_q_end + 1):
+							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_qyr)[2:]}')
+			elif sel_mode == 'year' and selected_years:
+				for _enr_y in selected_years:
+					if _enr_y and _enr_y != 'all':
+						_period_date_ranges.append((f'{_enr_y}-01-01', f'{_enr_y}-12-31'))
+						for _enr_m in range(1, 13):
+							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_y)[2:]}')
+
+			def _build_period_date_filter(col_name):
+				"""Build a period-aware WHERE clause for a given date column."""
+				if not _period_date_ranges:
+					return '', []
+				_parts = []
+				_params = []
+				for _start, _end in _period_date_ranges:
+					_parts.append(f'({col_name} >= %s AND {col_name} <= %s)')
+					_params.extend([_start, _end])
+				return ' AND (' + ' OR '.join(_parts) + ')', _params
+
+			# 1. Delinquency total dollars (period-aware)
+			if _period_fiscal_labels:
+				_del_ph = ','.join(['%s'] * len(_period_fiscal_labels))
+				_del_date_wh = f' AND "Fiscal As Of month Year" IN ({_del_ph})'
+				_del_date_p = list(_period_fiscal_labels)
+			else:
+				_del_date_wh = ' AND "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)'
+				_del_date_p = []
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through'
-					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
-					_enr_p)
+					' WHERE 1=1' + _del_date_wh + _enr_wh,
+					_del_date_p + _enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
 				_amt = float(str(_dr[0]).replace('$', '').replace(',', ''))
 				kpi_overrides['delinquency_total_dollars'] = f'${_amt/1_000_000:.1f}M' if _amt >= 1_000_000 else f'${_amt/1_000:.1f}K'
 				kpi_overrides['delinquency_unit_count'] = int(_dr[1] or 0)
-			# 2. Service requests avg days open
+			# 2. Service requests avg days open (period-aware)
+			_sr_date_wh, _sr_date_p = _build_period_date_filter('created_date')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG(days_open), COUNT(*) FROM web_ai.service_request_drill_through'
-					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh,
-					_enr_p)
+					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh + _sr_date_wh,
+					_enr_p + _sr_date_p)
 				_sr = _c.fetchone() or (None, None)
 			if _sr[0] is not None:
 				kpi_overrides['service_avg_days'] = round(float(_sr[0]), 1)
-			# 3. Trade out metrics
+			# 3. Trade out metrics (period-aware)
+			_to_date_wh, _to_date_p = _build_period_date_filter('"Current Lease Start Date"')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG("Trade Out $"), COUNT(*), COUNT(*) FILTER (WHERE "Trade Out $" > 0)'
-					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh,
-					_enr_p)
+					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh + _to_date_wh,
+					_enr_p + _to_date_p)
 				_tor = _c.fetchone() or (None, None, None)
 			if _tor[0] is not None:
 				kpi_overrides['avg_trade_out'] = round(float(_tor[0]), 0)
 				kpi_overrides['trade_out_count'] = int(_tor[1] or 0)
 				kpi_overrides['trade_out_positive'] = int(_tor[2] or 0)
-			# 4. Avg turn time units in progress
+			# 4. Avg turn time units in progress (period-aware)
+			_tt_date_wh, _tt_date_p = _build_period_date_filter('"Previous Lease Move Out"')
 			with _enr_conn.cursor() as _c:
-				if _enr_wh:
-					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through WHERE' + _enr_wh[5:], _enr_p)
+				if _enr_wh or _tt_date_wh:
+					_tt_where = ' WHERE ' + ' AND '.join(filter(None, [_enr_wh.lstrip(' AND ') if _enr_wh else '', _tt_date_wh.lstrip(' AND ') if _tt_date_wh else '']))
+					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through' + _tt_where, _enr_p + _tt_date_p)
 				else:
 					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through', [])
 				_ttr = _c.fetchone() or (0,)
@@ -18052,7 +18147,9 @@ def dashboard(request):
 
 	# ── Current month: override service requests with live drill-through count ──
 	# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
-	if _dashboard_is_current_month:
+	# Only apply for single-month views (not quarter/year aggregates which have their own period-filtered values)
+	_sr_period_mode = request.GET.get('period_mode', '').strip()
+	if _dashboard_is_current_month and _sr_period_mode not in ('quarter', 'year'):
 		try:
 			kpi = context.get('kpi') or {}
 			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
@@ -18237,9 +18334,38 @@ def property_snapshots_api(request, _as_of_date=None):
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
 
-	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
+	# Parse period filter (month/quarter/year) so snapshot KPIs respect the selected period
 	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
+	_period_quarter_labels = [v for v in request.GET.getlist('period_quarter') if v]
+	_period_year_labels = [v for v in request.GET.getlist('period_year') if v]
 	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
+	_snap_period_mode = request.GET.get('period_mode', '').strip()
+
+	# Build list of (year, month) tuples for the selected period range
+	_snap_period_months = []  # list of (year, month) tuples
+	if _period_month_labels:
+		import calendar as _snap_cal
+		for _spm in _period_month_labels:
+			import re as _spm_re
+			_spm_m = _spm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _spm.strip())
+			if _spm_m:
+				_snap_period_months.append((int(_spm_m.group(2)), list(_snap_cal.month_abbr).index(_spm_m.group(1))))
+	elif _period_quarter_labels:
+		for _spq in _period_quarter_labels:
+			import re as _spq_re
+			_spq_m = _spq_re.match(r'Q(\d)[- ](\d{4})', _spq.strip())
+			if _spq_m:
+				_spq_num = int(_spq_m.group(1))
+				_spq_yr = int(_spq_m.group(2))
+				_spq_start = (_spq_num - 1) * 3 + 1
+				for _spq_mon in range(_spq_start, _spq_start + 3):
+					_snap_period_months.append((_spq_yr, _spq_mon))
+	elif _period_year_labels:
+		for _spy in _period_year_labels:
+			_spy = _spy.strip()
+			if _spy and _spy.lower() != 'all' and _spy.isdigit():
+				for _spy_mon in range(1, 13):
+					_snap_period_months.append((int(_spy), _spy_mon))
 
 	# If no as_of_date was provided but period_month is set, use it as the as_of_date
 	# so the popup data matches the Property Overview page's selected month
@@ -18352,7 +18478,20 @@ def property_snapshots_api(request, _as_of_date=None):
 			or (_as_of_date == _today_snap)  # Explicitly today
 			or (_as_of_date.year == _today_snap.year and _as_of_date.month == _today_snap.month)  # Any date in current month
 		)
-		if _is_current_snap:
+		# For quarter/year: aggregate across all months in the selected period
+		_snap_multi_month = (
+			_snap_period_mode in ('quarter', 'year')
+			and len(_snap_period_months) > 1
+		)
+		if _snap_multi_month:
+			# Build Q filter for all selected (year, month) pairs
+			from django.db.models import Q as _SnapQ
+			_snap_q = _SnapQ()
+			for _sym, _smm in _snap_period_months:
+				_snap_q |= _SnapQ(enddateofmonth__year=_sym, enddateofmonth__month=_smm)
+			_snap_filtered = kpi_qs.filter(_snap_q)
+			latest = _snap_filtered.aggregate(latest=Max('enddateofmonth'))['latest']
+		elif _is_current_snap:
 			# Current month: use latest enddateofmonth regardless of revenue
 			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
 			latest = _kpi_latest_any
@@ -18383,13 +18522,33 @@ def property_snapshots_api(request, _as_of_date=None):
 				if _as_of_date:
 					_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
 				latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
-		if latest:
+		rows = []
+		if _snap_multi_month and _snap_period_months:
+			# Aggregate per-property across all months in the selected period
+			from django.db.models import Avg as _SnapAvg, Sum as _SnapSum
+			rows = list(_snap_filtered.values(
+				'property_number', 'property_name',
+			).annotate(
+				exposure=_SnapAvg('exposure'),
+				delinquency=_SnapAvg('delinquency'),
+				renewel_conversion=_SnapAvg('renewel_conversion'),
+				expirations=_SnapSum('expirations'),
+				renewed=_SnapSum('renewed'),
+				service_request=_SnapSum('service_request'),
+				average_turn_time=_SnapAvg('average_turn_time'),
+				total_rental_income=_SnapSum('total_rental_income'),
+				total_operating_expense=_SnapSum('total_operating_expense'),
+			))
+			if not latest:
+				latest = date.today()  # fallback for downstream code that needs a date
+		elif latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
 				'renewel_conversion', 'expirations', 'renewed',
 				'service_request', 'average_turn_time', 'total_rental_income',
 				'total_operating_expense',
 			))
+		if rows:
 			exp, deli, rc, sr, att, rev, opex = [], [], [], [], [], [], []
 			# Build property name -> code map for enrichment
 			_name_to_code = {}
