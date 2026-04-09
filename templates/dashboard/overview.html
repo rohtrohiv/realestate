@@ -2143,13 +2143,28 @@ function renderPerformers(key) {
         if (_refKpi && _refKpi.rows) {
             _refKpi.rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
         }
+        // Fallback: use _propInfoMap keys (populated from _snapshotData._prop_info)
+        if (!_allNames.length && _propInfoMap && typeof _propInfoMap === 'object') {
+            Object.keys(_propInfoMap).forEach(function(n) { if (n) _allNames.push(n); });
+        }
+        // Fallback: use all snapshot KPI keys to find any that have rows
+        if (!_allNames.length && _snapshotData) {
+            var _snapKeys = Object.keys(_snapshotData).filter(function(k) { return k !== '_prop_info' && k !== '_as_of_date' && _snapshotData[k] && _snapshotData[k].rows; });
+            for (var _si = 0; _si < _snapKeys.length && !_allNames.length; _si++) {
+                _snapshotData[_snapKeys[_si]].rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
+            }
+        }
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
         var _missingCount = _expectedCount - _rankCount;
         var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' not owned in prior year';
         _countBadge.style.background = '#FEF3C7';
         _countBadge.style.color = '#92400E';
         _countBadge.textContent = _badgeText;
-        _countBadge.title = 'Missing: ' + _missingNames.join(', ');
+        if (_missingNames.length) {
+            _countBadge.title = _missingNames.join(', ');
+        } else {
+            _countBadge.title = _missingCount + ' communit' + (_missingCount !== 1 ? 'ies' : 'y') + ' not available for this metric (no prior-year data)';
+        }
         console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount, 'missing:', _missingNames);
     } else {
         _countBadge.style.background = '#DCFCE7';
