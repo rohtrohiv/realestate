@@ -5592,26 +5592,34 @@ function _dbDrillYorRevenue(names, asOf) {
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
+                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
                 html += '</tr></thead><tbody>';
 
                 sec.lines.forEach(function(l) {
                     var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
+                    // Green = positive change (good for revenue), Red = negative
                     var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct >= 0 ? '#22915A' : '#D44040');
+                    var pctStr = l.pct_of_total !== null && l.pct_of_total !== undefined ? l.pct_of_total.toFixed(1) + '%' : '\u2014';
+                    var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
+                    var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
                     html += '<tr style="border-bottom:1px solid #F3F4F6;">';
-                    html += '<td style="padding:5px 8px;">' + l.account + '</td>';
+                    html += '<td style="padding:5px 8px;">' + acctLabel + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
+                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
                     html += '</tr>';
                 });
 
-                // If no ISA prior detail, show KPI total as a single prior line
+                // If no prior detail, show KPI total as a single prior line
                 if (!sec.has_prior_detail && sec.prior_total > 0) {
                     html += '<tr style="border-bottom:1px solid #E5E7EB;background:#FFFBEB;">';
                     html += '<td style="padding:5px 8px;font-style:italic;color:#92400E;">Total Rental Income (KPI)</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">\u2014</td>';
                     html += '<td style="text-align:right;padding:5px 8px;font-weight:600;">' + _fmt(sec.prior_total) + '</td>';
-                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">\u2014</td>';
+                    html += '<td colspan="3" style="text-align:right;padding:5px 8px;color:#6D6A63;">\u2014</td>';
                     html += '</tr>';
                 }
 
@@ -5622,9 +5630,11 @@ function _dbDrillYorRevenue(names, asOf) {
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+                html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
                 html += '</tr></tbody></table>';
                 if (!sec.has_prior_detail && sec.prior_total > 0) {
-                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source (matches module).</div>';
+                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source.</div>';
                 }
             });
 
