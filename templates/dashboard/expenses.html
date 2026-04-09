@@ -1143,6 +1143,12 @@ const App=()=>{
   const[expenses,setExpenses]=useState([]);
   const[reports,setReports]=useState([]);
   const[dataLoading,setDataLoading]=useState(true);
+  const[expHasMore,setExpHasMore]=useState(false);
+  const[rptHasMore,setRptHasMore]=useState(false);
+  const[expPage,setExpPage]=useState(1);
+  const[rptPage,setRptPage]=useState(1);
+  const[loadingMore,setLoadingMore]=useState(false);
+  const PAGE_SIZE=50;
   const[templates,setTemplates]=useState([]);
   const[filterStatus,setFilterStatus]=useState('all');
   const[searchQ,setSearchQ]=useState('');
@@ -1179,16 +1185,44 @@ const App=()=>{
   // Load real data from API on mount
   useEffect(()=>{
     Promise.all([
-      fetch('/api/expenses/').then(r=>r.json()).catch(()=>({expenses:[]})),
-      fetch('/api/expense-reports/').then(r=>r.json()).catch(()=>({reports:[]})),
+      fetch(`/api/expenses/?page=1&page_size=${PAGE_SIZE}`).then(r=>r.json()).catch(()=>({expenses:[]})),
+      fetch(`/api/expense-reports/?page=1&page_size=${PAGE_SIZE}`).then(r=>r.json()).catch(()=>({reports:[]})),
       fetch('/api/expense-policy/').then(r=>r.json()).catch(()=>({})),
     ]).then(([ed,rd,pd])=>{
       setExpenses((ed.expenses||[]).map(adaptExp));
+      setExpHasMore(!!ed.has_more);setExpPage(1);
       setReports((rd.reports||[]).map(adaptRpt));
+      setRptHasMore(!!rd.has_more);setRptPage(1);
       if(pd.require_receipt_above!=null)setPolicy(pd);
       setDataLoading(false);
     }).catch(()=>setDataLoading(false));
   },[]);
+
+  // Load more expenses/reports
+  const loadMore=async()=>{
+    setLoadingMore(true);
+    try{
+      const fetches=[];
+      if(expHasMore)fetches.push(fetch(`/api/expenses/?page=${expPage+1}&page_size=${PAGE_SIZE}`).then(r=>r.json()));
+      else fetches.push(Promise.resolve(null));
+      if(rptHasMore)fetches.push(fetch(`/api/expense-reports/?page=${rptPage+1}&page_size=${PAGE_SIZE}`).then(r=>r.json()));
+      else fetches.push(Promise.resolve(null));
+      const[ed,rd]=await Promise.all(fetches);
+      if(ed){setExpenses(p=>[...p,...(ed.expenses||[]).map(adaptExp)]);setExpHasMore(!!ed.has_more);setExpPage(n=>n+1);}
+      if(rd){setReports(p=>[...p,...(rd.reports||[]).map(adaptRpt)]);setRptHasMore(!!rd.has_more);setRptPage(n=>n+1);}
+    }catch(err){console.error('Load more error:',err);}
+    setLoadingMore(false);
+  };
+
+  // Reload all data (after mutations) — fetches first page and resets pagination
+  const reloadAll=async()=>{
+    const[ed,rd]=await Promise.all([
+      fetch(`/api/expenses/?page=1&page_size=${PAGE_SIZE}`).then(r=>r.json()).catch(()=>({expenses:[]})),
+      fetch(`/api/expense-reports/?page=1&page_size=${PAGE_SIZE}`).then(r=>r.json()).catch(()=>({reports:[]})),
+    ]);
+    setExpenses((ed.expenses||[]).map(adaptExp));setExpHasMore(!!ed.has_more);setExpPage(1);
+    setReports((rd.reports||[]).map(adaptRpt));setRptHasMore(!!rd.has_more);setRptPage(1);
+  };
 
   const loadReportDraft=()=>{const d=loadDraft('report');if(!d)return;const{rTitle:t,rPurpose:p,rItems:i}=d.data;setRTitle(t);setRPurpose(p);setRItems(i);setRDraftInfo(null);showToast('Draft restored')};
 
@@ -1261,10 +1295,7 @@ const App=()=>{
       const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim(),purpose:rPurpose.trim(),expense_ids:expIds});
       const rd=await rr.json();
       // Reload data
-      const expR=await fetch('/api/expenses/');const expD=await expR.json();
-      setExpenses((expD.expenses||[]).map(adaptExp));
-      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
-      setReports((rptD.reports||[]).map(adaptRpt));
+      await reloadAll();
       clearReport();
       showToast(rd.report.report_number+' saved as draft — '+rItems.length+' line items');
       setDraftReportId(rd.report.id);
@@ -1333,8 +1364,7 @@ const App=()=>{
     try{
       const rr=await apiPost('/api/expense-reports/',{title:item.description||item.category||'Expense Report',expense_ids:[item.pk]});
       const rd=await rr.json();
-      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
-      setReports((rptD.reports||[]).map(adaptRpt));
+      await reloadAll();
       setDraftReportId(rd.report.id);
       setView('submit-drafts');
       showToast('Created report for resubmission');
@@ -1429,7 +1459,7 @@ const App=()=>{
           </div>
         )}
         {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy}/>}
-        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
@@ -1691,8 +1721,7 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
       if(!r.ok){showToast(d.error||'Save failed','error');setSubmitting(false);return;}
       setExpenses(p=>p.map(e=>e.pk===editItem.pk?adaptExp(d.expense):e));
       // Reload reports to get updated items
-      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
-      setReports((rptD.reports||[]).map(adaptRpt));
+      await reloadAll();
       showToast('Expense updated','success');setEditItem(null);
     }catch(err){showToast('Save failed','error');}
     setSubmitting(false);
@@ -1928,7 +1957,7 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
 };
 
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports,reloadAll,hasMore,loadingMore,onLoadMore})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
   const[selected,setSelected]=useState(new Set());
@@ -2004,10 +2033,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
       showToast('Report created — review and submit','success');
       setReportModal(false);setReportTitle('');setSelected(new Set());
       // Reload expenses and reports
-      const expR=await fetch('/api/expenses/');const expD=await expR.json();
-      setExpenses((expD.expenses||[]).map(adaptExp));
-      const rptR=await fetch('/api/expense-reports/');const rptD=await rptR.json();
-      setReports((rptD.reports||[]).map(adaptRpt));
+      await reloadAll();
       // Navigate to Submit > From Drafts
       if(onReportCreated&&rptData.report)onReportCreated(rptData.report.id);
     }catch(err){console.error('Create report error:',err);showToast('Failed to create report: '+err.message,'error');}
@@ -2154,6 +2180,10 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         </div>
       </div>
 
+      {hasMore&&<div style={{textAlign:'center',padding:'16px 0'}}>
+        <button className="btn btn-secondary" onClick={onLoadMore} disabled={loadingMore}>{loadingMore?'Loading...':'Load More'}</button>
+      </div>}
+
       {/* Edit Draft Modal */}
       {editItem&&<div className="paid-modal-overlay" onClick={()=>setEditItem(null)}>
         <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
@@ -2232,6 +2262,7 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
 
   // -- Tab state --
   const[tab,setTab]=useState('pending');
+  const[expandedId,setExpandedId]=useState(null);
 
   // -- Sort & Filter --
   const[sortBy,setSortBy]=useState('date-oldest');
@@ -2363,23 +2394,34 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
         )}
         {sortedPending.length===0&&<div className="card"><div className="empty"><div style={{fontSize:30,color:'#2D7A4F',marginBottom:8}}>&#10003;</div><div className="empty-msg">All caught up</div><div className="empty-sub">{filterProp!=='all'||filterSubmitter!=='all'?'No items match your filters.':'No pending items.'}</div></div></div>}
         {sortedPending.map(item=>{
+          const isOpen=expandedId===item.id;
+          const toggle=()=>setExpandedId(prev=>prev===item.id?null:item.id);
           if(item._type==='report'){
             const r=item;
             const rTotal=r.items.reduce((s,i)=>s+i.amount,0);
             const isSel=selected.has(r.id);
             return(
-              <div key={r.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
-                <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
-                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(r.id)} style={{marginTop:4}} onClick={e=>e.stopPropagation()}/>
-                  <div style={{flex:1}}>
-                    <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(r,true)}>
-                      <div>
-                        <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:3}}><span className="badge badge-report" style={{fontSize:10.5,padding:'2px 8px'}}>Expense report</span><span className="approval-name">{r.title}</span></div>
-                        <div className="approval-meta">{r.submittedBy} - submitted {fmtDate(r.submittedAt)}{r.purpose&&' - '+r.purpose}</div>
-                        <div className="approval-expid">{r.id}</div>
-                      </div>
-                      <div style={{textAlign:'right'}}><div className="approval-amount">{fmt(rTotal)}</div><div style={{fontSize:11.5,color:'#9A9AAE'}}>{r.items.length} line items</div></div>
-                    </div>
+              <div key={r.id} className="approval-card" style={{...isSel?{borderColor:'#C9A96E',borderWidth:2}:{},padding:0,overflow:'hidden'}}>
+                {/* Collapsed summary row */}
+                <div style={{display:'flex',gap:10,alignItems:'center',padding:'12px 16px',cursor:'pointer',background:isOpen?'#FAFAF8':'transparent',transition:'background 0.15s'}} onClick={toggle}>
+                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(r.id)} onClick={e=>e.stopPropagation()} style={{flexShrink:0}}/>
+                  <span style={{fontSize:12,color:'#7A7A8E',flexShrink:0,transition:'transform 0.2s',transform:isOpen?'rotate(90deg)':'rotate(0deg)'}}>&#9654;</span>
+                  <span className="badge badge-report" style={{fontSize:10,padding:'2px 7px',flexShrink:0}}>Report</span>
+                  <span style={{fontWeight:600,fontSize:13,color:'#1A1A2E',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.title}</span>
+                  <span style={{fontSize:12,color:'#7A7A8E',flexShrink:0}}>{r.submittedBy}</span>
+                  <span style={{fontSize:12,color:'#9A9AAE',flexShrink:0}}>{fmtDate(r.submittedAt)}</span>
+                  <span style={{fontSize:12,color:'#9A9AAE',flexShrink:0}}>{r.items.length} items</span>
+                  <span style={{fontWeight:700,fontSize:14,color:'#1A1A2E',minWidth:80,textAlign:'right',flexShrink:0}}>{fmt(rTotal)}</span>
+                  {!isOpen&&<>
+                    <button className="btn btn-approve btn-sm" style={{flexShrink:0,padding:'4px 12px',fontSize:11}} onClick={e=>{e.stopPropagation();onApproveRpt(r.id)}}>Approve</button>
+                    <button className="btn btn-reject btn-sm" style={{flexShrink:0,padding:'4px 12px',fontSize:11}} onClick={e=>{e.stopPropagation();onRejectRpt(r.id)}}>Reject</button>
+                  </>}
+                </div>
+                {/* Expanded details */}
+                {isOpen&&<div style={{padding:'0 16px 16px 42px',borderTop:'1px solid #EEEDEA'}}>
+                  <div style={{paddingTop:12}}>
+                    <div className="approval-meta" style={{marginBottom:8}}>{r.submittedBy} - submitted {fmtDate(r.submittedAt)}{r.purpose&&' - '+r.purpose}</div>
+                    <div className="approval-expid" style={{marginBottom:10}}>{r.id}</div>
                     <div className="report-lines-wrap">
                       <table className="report-lines-table">
                         <thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th>Receipt</th><th style={{textAlign:'right'}}>Amount</th></tr></thead>
@@ -2387,7 +2429,6 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
                       </table>
                       <div className="report-lines-footer"><span style={{color:'#7A7A8E'}}>{r.items.length} items</span><span>Total: <strong>{fmt(rTotal)}</strong></span></div>
                     </div>
-                    {/* Inline receipt previews for report line items */}
                     {r.items.some(li=>li.attachments&&li.attachments.length>0)&&<div style={{display:'flex',gap:10,flexWrap:'wrap',padding:'8px 0',marginBottom:6}}>
                       {r.items.flatMap((li,idx)=>(li.attachments||[]).map((a,ai)=>{
                         const isImg=/\.(jpg|jpeg|png|gif|webp)$/i.test(a.filename||'');
@@ -2410,7 +2451,7 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
                     </div>
                     <CommentThread comments={r.comments||[]} onAdd={c=>onAddComment(true,r.id,c)} userName={user.name} initials={user.initials}/>
                   </div>
-                </div>
+                </div>}
               </div>
             );
           } else {
@@ -2418,18 +2459,27 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
             const isSel=selected.has(e.id);
             const warns=policyWarnings(e.category,e.amount,e.receiptName);
             return(
-              <div key={e.id} className="approval-card" style={isSel?{borderColor:'#C9A96E',borderWidth:2}:{}}>
-                <div style={{display:'flex',gap:10,alignItems:'flex-start'}}>
-                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(e.id)} style={{marginTop:4}}/>
-                  <div style={{flex:1}}>
-                    <div className="approval-header" style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(e,false)}>
-                      <div>
-                        <div className="approval-name">{e.submittedBy}</div>
-                        <div className="approval-meta">{e.property} - {e.category} - {fmtDate(e.date)}{e.splitGroup&&<span className="badge badge-split" style={{marginLeft:6,fontSize:10,padding:'1px 6px',verticalAlign:'middle'}}>split {e.splitPct}%</span>}</div>
-                        <div className="approval-expid">{e.id}</div>
-                      </div>
-                      <div className="approval-amount">{fmt(e.amount)}</div>
-                    </div>
+              <div key={e.id} className="approval-card" style={{...isSel?{borderColor:'#C9A96E',borderWidth:2}:{},padding:0,overflow:'hidden'}}>
+                {/* Collapsed summary row */}
+                <div style={{display:'flex',gap:10,alignItems:'center',padding:'12px 16px',cursor:'pointer',background:isOpen?'#FAFAF8':'transparent',transition:'background 0.15s'}} onClick={toggle}>
+                  <input type="checkbox" checked={isSel} onChange={()=>toggleSelect(e.id)} onClick={e=>e.stopPropagation()} style={{flexShrink:0}}/>
+                  <span style={{fontSize:12,color:'#7A7A8E',flexShrink:0,transition:'transform 0.2s',transform:isOpen?'rotate(90deg)':'rotate(0deg)'}}>&#9654;</span>
+                  <span style={{fontWeight:600,fontSize:13,color:'#1A1A2E',minWidth:100,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{e.submittedBy}</span>
+                  <span style={{fontSize:12,color:'#7A7A8E',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{e.property} - {e.category}</span>
+                  <span style={{fontSize:12,color:'#9A9AAE',flexShrink:0}}>{fmtDate(e.date)}</span>
+                  {e.receiptName&&<span style={{flexShrink:0,color:'#2D5A9E'}}><IcoClip/></span>}
+                  {warns.length>0&&<span style={{flexShrink:0,color:'#E6A700'}}><IcoWarn/></span>}
+                  <span style={{fontWeight:700,fontSize:14,color:'#1A1A2E',minWidth:80,textAlign:'right',flexShrink:0}}>{fmt(e.amount)}</span>
+                  {!isOpen&&<>
+                    <button className="btn btn-approve btn-sm" style={{flexShrink:0,padding:'4px 12px',fontSize:11}} onClick={ev=>{ev.stopPropagation();onApproveExp(e.id)}}>Approve</button>
+                    <button className="btn btn-reject btn-sm" style={{flexShrink:0,padding:'4px 12px',fontSize:11}} onClick={ev=>{ev.stopPropagation();onRejectExp(e.id)}}>Reject</button>
+                  </>}
+                </div>
+                {/* Expanded details */}
+                {isOpen&&<div style={{padding:'0 16px 16px 42px',borderTop:'1px solid #EEEDEA'}}>
+                  <div style={{paddingTop:12}}>
+                    <div className="approval-meta" style={{marginBottom:4}}>{e.property} - {e.category} - {fmtDate(e.date)}{e.splitGroup&&<span className="badge badge-split" style={{marginLeft:6,fontSize:10,padding:'1px 6px',verticalAlign:'middle'}}>split {e.splitPct}%</span>}</div>
+                    <div className="approval-expid" style={{marginBottom:10}}>{e.id}</div>
                     {warns.map((w,i)=><div key={i} className="policy-warn" style={{marginBottom:8}}><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>)}
                     <div className="approval-desc">{e.description}</div>
                     {e.attachments&&e.attachments.length>0?e.attachments.map((a,ai)=>{
@@ -2453,7 +2503,7 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
                     </div>
                     <CommentThread comments={e.comments||[]} onAdd={c=>onAddComment(false,e.id,c)} userName={user.name} initials={user.initials}/>
                   </div>
-                </div>
+                </div>}
               </div>
             );
           }

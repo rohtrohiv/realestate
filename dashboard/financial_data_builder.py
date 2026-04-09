@@ -419,9 +419,20 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     # Filter out LivCor if requested
     if investor_exclude:
         exclude_codes = set()
+        # Also check SOT view as fallback for properties missing from latest trend snapshot
+        sot_investors = {}
+        try:
+            from django.db import connection as _conn
+            with _conn.cursor() as _cur:
+                _cur.execute("SELECT property_code, equity_partner FROM web_ai.vw_property_source_of_truth WHERE equity_partner IS NOT NULL")
+                for _row in _cur.fetchall():
+                    sot_investors[str(_row[0])] = _row[1]
+        except Exception:
+            pass
         for code in all_prop_codes:
             meta = prop_meta.get(code, {})
-            if meta.get('investor', '').lower() == investor_exclude.lower():
+            investor = meta.get('investor', '') or sot_investors.get(code, '')
+            if investor.lower() == investor_exclude.lower():
                 exclude_codes.add(code)
         all_prop_codes -= exclude_codes
 
