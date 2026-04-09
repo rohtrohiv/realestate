@@ -16025,9 +16025,9 @@ def dashboard(request):
 							finance_kpi_display['fin_rev_yoy_label'] = _yoy_label
 			except Exception as _kpi_yoy_exc:
 				print(f'[DASHBOARD] KPI YoY revenue failed: {_kpi_yoy_exc}')
-			# ── YoY Expense from KPI model (fallback when scorecard has no yoy_operating_expense) ──
+			# ── YoY Expense from KPI model (ALWAYS recompute — scorecard yoy_operating_expense contains dollar amounts, not %) ──
 			try:
-				if not finance_kpi_display.get('yoy_change_expense') or finance_kpi_display['yoy_change_expense'] == '--':
+				if True:
 					_kpi_exp_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 					if _fkpi_props is not None and _fkpi_props:
 						_kpi_exp_qs = _kpi_exp_qs.filter(property_name__in=_fkpi_props)
@@ -19224,10 +19224,19 @@ def property_snapshots_api(request, _as_of_date=None):
 			# and recompute YoY % (scorecard values are unreliable — contain dollar amounts, not %)
 			try:
 				_enrich_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
-				_enrich_kpi_date = _enrich_kpi_qs.filter(
-					total_rental_income__isnull=False, total_rental_income__gt=0,
+				# Use the page's selected KPI month (latest), not the global latest
+				# If that month has no revenue, fall back to the most recent month that does
+				_enrich_kpi_date = latest  # latest = page's selected KPI enddateofmonth
+				_has_rev = _enrich_kpi_qs.filter(
+					enddateofmonth=_enrich_kpi_date, total_rental_income__isnull=False, total_rental_income__gt=0,
 					property_name__in=_active_set,
-				).aggregate(latest=Max('enddateofmonth'))['latest']
+				).exists() if _enrich_kpi_date else False
+				if not _has_rev:
+					_enrich_kpi_date = _enrich_kpi_qs.filter(
+						total_rental_income__isnull=False, total_rental_income__gt=0,
+						property_name__in=_active_set,
+						enddateofmonth__lte=(_as_of_date or date.today()),
+					).aggregate(latest=Max('enddateofmonth'))['latest']
 				if _enrich_kpi_date:
 					import calendar as _enrich_cal
 					_enrich_py_date = date(
