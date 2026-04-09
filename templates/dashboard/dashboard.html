@@ -5025,7 +5025,8 @@ function _showSnapshot(kpiKey) {
         document.getElementById('property-snapshot-modal').style.display = 'flex';
         return;
     }
-    document.getElementById('snapshot-title').textContent = kpi.label + (kpiKey === 'executed_rent_yoy' ? ' by Community' : ' by Property');
+    document.getElementById('snapshot-title').textContent = kpi.label + (kpiKey === 'executed_rent_yoy' || kpiKey === 'yoy_expense' ? ' by Community' : ' by Property');
+    document.getElementById('snapshot-search').placeholder = (kpiKey === 'yoy_expense' ? 'Search communities...' : 'Search properties...');
     // Show "As of" date — use snapshot data date, URL param, or today
     var asOfEl = document.getElementById('snapshot-asof');
     if (asOfEl) {
@@ -5105,7 +5106,7 @@ function renderSnapshotTable(rows) {
     } else if (hasYorRevenue) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasYoyExpense) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasRentDetail) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
     } else {
@@ -5119,12 +5120,14 @@ function renderSnapshotTable(rows) {
         var r = sorted[i];
         var _dp = hasDelinquency ? '$' : prefix;
         var displayVal;
-        if (r.value === null || r.value === undefined) {
+        if (r.transition) {
+            displayVal = '<span style="color:#D97706;font-weight:600;" title="Prior year data is unreliable due to a property recode transition">N/A</span>';
+        } else if (r.value === null || r.value === undefined) {
             displayVal = '<span style="color:#2E86C1;font-weight:600;">New</span>';
         } else {
             displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
         }
-        if (r.value !== null && r.value !== undefined) sumVal += (parseFloat(r.value) || 0);
+        if (r.value !== null && r.value !== undefined && !r.transition) sumVal += (parseFloat(r.value) || 0);
 
         var eNameAttr = r.name.replace(/"/g,'&quot;');
         var eName = r.name.replace(/'/g, "\\'");
@@ -5256,8 +5259,11 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
     } else if (hasYoyExpense) {
-        var _yeSumCurr = 0, _yeSumPrior = 0;
-        sorted.forEach(function(r) { _yeSumCurr += (r.expense || 0); _yeSumPrior += (r.prior_expense || 0); });
+        var _yeSumCurr = 0, _yeSumPrior = 0, _yeTransitionCount = 0;
+        sorted.forEach(function(r) {
+            if (r.transition) { _yeTransitionCount++; return; }
+            _yeSumCurr += (r.expense || 0); _yeSumPrior += (r.prior_expense || 0);
+        });
         var _yeTotalPct = _yeSumPrior > 0 ? ((_yeSumCurr - _yeSumPrior) / _yeSumPrior * 100).toFixed(2) : '0.00';
         html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
@@ -5302,6 +5308,17 @@ function renderSnapshotTable(rows) {
         }
     }
     html += '</tr>';
+
+    // Disclaimer for transition properties (recoded communities with unreliable prior-year data)
+    var _transCount = sorted.filter(function(r){ return r.transition; }).length;
+    if (_transCount > 0 && _snapCurrentKey === 'yoy_expense') {
+        html += '<tr><td colspan="5" style="padding:10px 8px;font-size:11px;color:#92400E;background:#FFFBEB;border:none;font-style:italic;">'
+            + '\u26A0 ' + _transCount + ' communit' + (_transCount === 1 ? 'y was' : 'ies were')
+            + ' excluded from the YoY calculation due to a property recode transition during the prior year period. '
+            + 'Prior year data for ' + (_transCount === 1 ? 'this community is' : 'these communities is')
+            + ' unreliable and has been marked N/A to preserve accuracy.'
+            + '</td></tr>';
+    }
 
     document.getElementById('snapshot-tbody').innerHTML = html;
 }
@@ -5404,7 +5421,7 @@ function drillSelectedProperties() {
         panel.style.display = 'block';
         loading.style.display = 'block';
         body.innerHTML = '';
-        titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Properties') + (isExpense ? ' \u2014 YoY Expense Breakdown' : ' \u2014 YoY Revenue Breakdown');
+        titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Communities') + (isExpense ? ' \u2014 YoY Expense' : ' \u2014 YoY Revenue');
         document.getElementById('db-unit-detail-count').textContent = '';
         document.getElementById('dbDetailActions').style.display = 'none';
         panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
@@ -5625,6 +5642,15 @@ function _dbDrillYoyExpense(names, asOf) {
     var loading = document.getElementById('db-unit-detail-loading');
     var body = document.getElementById('db-unit-detail-body');
     var countEl = document.getElementById('db-unit-detail-count');
+    var titleEl = document.getElementById('db-unit-detail-title');
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    countEl.textContent = '';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Communities') + ' \u2014 YoY Expense';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 
     var qs = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
     if (asOf) qs += '&as_of=' + asOf;
@@ -5639,7 +5665,7 @@ function _dbDrillYoyExpense(names, asOf) {
                 body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No expense data found for this period.</div>';
                 return;
             }
-            countEl.textContent = data.count + ' line items \u00B7 Current: ' + data.month + ' \u00B7 Prior: ' + data.prior_month;
+            countEl.textContent = data.count + ' line items';
 
             function _fmt(v) {
                 if (v === 0) return '$0';
@@ -5649,56 +5675,49 @@ function _dbDrillYoyExpense(names, asOf) {
             }
 
             var html = '';
+            var _isSingle = data.sections.length === 1;
             data.sections.forEach(function(sec, si) {
                 if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
-                html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
-                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+                if (!_isSingle) html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + sec.property.replace(/"/g,'&quot;') + '">';
                 html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
+                html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Community</th>';
                 html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">GL Account</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
-                html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
                 html += '</tr></thead><tbody>';
 
                 sec.lines.forEach(function(l) {
                     var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
                     var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct <= 0 ? '#22915A' : '#D44040');
                     var pctStr = l.pct_of_total !== null && l.pct_of_total !== undefined ? l.pct_of_total.toFixed(1) + '%' : '\u2014';
-                    var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
                     var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
-                    html += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                    var isSub = l.is_subcategory;
+                    var trStyle = isSub ? 'border-bottom:1px solid #E5E7EB;background:#F8FAFC;font-weight:600;' : 'border-bottom:1px solid #F3F4F6;';
+                    html += '<tr style="' + trStyle + '">';
+                    html += '<td style="padding:5px 8px;">' + sec.property + '</td>';
                     html += '<td style="padding:5px 8px;">' + acctLabel + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
-                    html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
                     html += '</tr>';
                 });
-
-                if (!sec.has_prior_detail && sec.prior_total > 0) {
-                    html += '<tr style="border-bottom:1px solid #E5E7EB;background:#FFFBEB;">';
-                    html += '<td style="padding:5px 8px;font-style:italic;color:#92400E;">Total Operating Expense (KPI)</td>';
-                    html += '<td style="text-align:right;padding:5px 8px;">\u2014</td>';
-                    html += '<td style="text-align:right;padding:5px 8px;font-weight:600;">' + _fmt(sec.prior_total) + '</td>';
-                    html += '<td colspan="3" style="text-align:right;padding:5px 8px;color:#6D6A63;">\u2014</td>';
-                    html += '</tr>';
-                }
 
                 var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
                 var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total <= 0 ? '#22915A' : '#D44040');
                 html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+                html += '<td style="padding:6px 8px;">' + sec.property + '</td>';
                 html += '<td style="padding:6px 8px;">Total Expense</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
-                html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
                 html += '</tr></tbody></table>';
-                if (!sec.has_prior_detail && sec.prior_total > 0) {
-                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 total from KPI source.</div>';
+                if (!sec.has_prior_detail) {
+                    html += '<div style="font-size:10px;color:#92400E;margin-top:4px;font-style:italic;">Prior year GL detail not available \u2014 prior amounts estimated from annual summary.</div>';
                 }
             });
 
@@ -6128,7 +6147,7 @@ function _dbExportDetailExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var wb = XLSX.utils.book_new();
-    if (_snapCurrentKey === 'executed_rent_yoy' && tables.length > 1) {
+    if ((_snapCurrentKey === 'executed_rent_yoy' || _snapCurrentKey === 'yoy_expense') && tables.length > 1) {
         // Merge all tables into a single sheet with one header row
         var allRows = [];
         tables.forEach(function(tbl) {
@@ -6138,10 +6157,19 @@ function _dbExportDetailExcel() {
         });
         var ws = XLSX.utils.json_to_sheet(allRows);
         XLSX.utils.book_append_sheet(wb, ws, title.substring(0, 31));
+    } else if (tables.length > 1) {
+        var _usedNames = {};
+        tables.forEach(function(tbl) {
+            var ws = XLSX.utils.table_to_sheet(tbl);
+            var tabName = (tbl.getAttribute('data-property') || title).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
+            if (_usedNames[tabName]) { tabName = tabName.substring(0, 28) + '_' + _usedNames[tabName]; }
+            _usedNames[tabName] = (_usedNames[tabName] || 0) + 1;
+            XLSX.utils.book_append_sheet(wb, ws, tabName);
+        });
     } else {
         tables.forEach(function(tbl) {
             var ws = XLSX.utils.table_to_sheet(tbl);
-            var tabName = (tbl.getAttribute('data-property') || title).substring(0, 31);
+            var tabName = (tbl.getAttribute('data-property') || title).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
             XLSX.utils.book_append_sheet(wb, ws, tabName);
         });
     }
@@ -6255,7 +6283,7 @@ function exportSnapshotExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var data = [
-        [label + ' by Property'],
+        [label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property')],
         ['As of: ' + asOfDate],
         [],
         hdr
@@ -6325,10 +6353,10 @@ function emailSnapshot() {
     var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
     var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
     h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
-    h += '<h2 style="margin:0;font-size:18px;">' + label + ' by Property' + selLabel + '</h2>';
+    h += '<h2 style="margin:0;font-size:18px;">' + label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property') + selLabel + '</h2>';
     h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOfDate + '</p></div>';
     h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
-    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Property</th>';
+    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">' + (_snapCurrentKey === 'yoy_expense' ? 'Community' : 'Property') + '</th>';
     if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
     if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
     if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
@@ -6368,12 +6396,12 @@ function emailSnapshot() {
         var r0 = emailRows[0];
         emlFilename = (r0.code || '') + '_' + (r0.name || '').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '_' + asOfDate + '.eml';
     } else if (selected.length > 1) {
-        emlFilename = 'Selected_' + labelClean + '_By_Property_' + asOfDate + '.eml';
+        emlFilename = 'Selected_' + labelClean + (_snapCurrentKey === 'yoy_expense' ? '_By_Community_' : '_By_Property_') + asOfDate + '.eml';
     } else {
-        emlFilename = labelClean + '_By_Property_' + asOfDate + '.eml';
+        emlFilename = labelClean + (_snapCurrentKey === 'yoy_expense' ? '_By_Community_' : '_By_Property_') + asOfDate + '.eml';
     }
 
-    var subject = label + ' by Property' + selLabel + ' - ' + asOfDate;
+    var subject = label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property') + selLabel + ' - ' + asOfDate;
     var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
     var eml = 'Subject: ' + subject + '\r\n';
     eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';

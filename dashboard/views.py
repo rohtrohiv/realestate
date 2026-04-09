@@ -19205,9 +19205,9 @@ def property_snapshots_api(request, _as_of_date=None):
 				if fr['yoy_operating_revenue'] is not None and fname not in _seen_yor:
 					_seen_yor.add(fname)
 					yor.append({'name': fname, 'value': round(float(fr['yoy_operating_revenue']), 2)})
-				if fr['yoy_operating_expense'] is not None and fname not in _seen_ye:
-					_seen_ye.add(fname)
-					ye.append({'name': fname, 'value': round(float(fr['yoy_operating_expense']), 2)})
+				# NOTE: yoy_operating_expense from finance_kpi_scorecard contains dollar
+				# amounts, not YoY percentages.  Skip it here so the fallback path
+				# (OlympusLeaseKpisTrendMonthly) calculates the real YoY % correctly.
 			snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr}
 			snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': yor}
 			snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': ye}
@@ -19298,6 +19298,35 @@ def property_snapshots_api(request, _as_of_date=None):
 				else:
 					row['value'] = None
 				er_rows.append(row)
+
+			# Include active properties from KPI monthly table that have no trend analysis data
+			# (e.g. newly acquired properties not yet in OlympusLeaseTrendAnalysis)
+			_er_names = {r['name'] for r in er_rows}
+			try:
+				_kpi_active_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+				if _sold_codes and not _viewing_current_month:
+					_kpi_active_qs = _kpi_active_qs.exclude(property_number__in=_sold_codes)
+				if allowed_property_numbers is not None:
+					_kpi_active_qs = _kpi_active_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _kpi_active_qs.none()
+				elif allowed_property_names is not None:
+					_kpi_active_qs = _kpi_active_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _kpi_active_qs.none()
+				if inv_list:
+					_kpi_active_qs = _kpi_active_qs.filter(investor__in=inv_list)
+				if mgr_list:
+					_kpi_active_qs = _kpi_active_qs.filter(regional_area_manager__in=mgr_list)
+				if comm_list:
+					_kpi_active_qs = _kpi_active_qs.filter(property_name__in=comm_list)
+				_kpi_base = _kpi_active_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else _kpi_active_qs
+				_kpi_latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+				if _kpi_latest:
+					for _kp in _kpi_active_qs.filter(enddateofmonth=_kpi_latest).values('property_name', 'property_number'):
+						_kp_name = _kp['property_name']
+						if _kp_name and _kp_name not in _er_names:
+							_kp_code = str(int(_kp['property_number'])) if _kp.get('property_number') else ''
+							er_rows.append({'name': _kp_name, 'code': _kp_code, 'value': None})
+							_er_names.add(_kp_name)
+			except Exception:
+				pass
 
 			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_rows}
 	except Exception as exc:
@@ -19530,6 +19559,24 @@ def property_snapshots_api(request, _as_of_date=None):
 		print(f'[SNAPSHOT] In-Place Rent/SqFt enrichment failed: {_enr_exc}')
 		import traceback; traceback.print_exc()
 
+	# ── Identify recoded properties (sold then re-acquired on same date = just a code change) ──
+	# Their prior-year data may be unreliable during the transition window.
+	_recoded_codes = set()
+	try:
+		with connection.cursor() as _rc_cur:
+			_rc_cur.execute("""
+				SELECT old.property_code
+				FROM web_ai.vw_property_source_of_truth old
+				JOIN web_ai.vw_property_source_of_truth new
+				  ON old.property_code = new.property_code
+				  AND old.original_sold_date = new.acquisition_date
+				  AND old.is_current_flag = 'N'
+				  AND new.is_current_flag = 'Y'
+			""")
+			_recoded_codes = {int(r[0]) for r in _rc_cur.fetchall()}
+	except Exception:
+		pass
+
 	# ── Fallback: YoY Revenue, YoY Expense, NOI% from OlympusLeaseKpisTrendMonthly ──
 	_need_rev = not snap.get('yoy_operating_revenue', {}).get('rows')
 	_need_exp = not snap.get('yoy_expense', {}).get('rows')
@@ -19571,7 +19618,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				curr_data = {
 					r['property_name']: r
 					for r in fin_qs.filter(enddateofmonth=curr_month).values(
-						'property_name', 'total_rental_income', 'total_operating_expense',
+						'property_name', 'property_number', 'total_rental_income', 'total_operating_expense',
 					)
 					if r['property_name']
 				}
@@ -19591,6 +19638,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				_yor_prior_total = len(prior_data)
 				for name, curr in curr_data.items():
 					prior = prior_data.get(name, {})
+					_fb_code = str(int(curr['property_number'])) if curr.get('property_number') else ''
 					c_rev = float(curr.get('total_rental_income') or 0)
 					c_exp = float(curr.get('total_operating_expense') or 0)
 					p_rev = float(prior.get('total_rental_income') or 0)
@@ -19600,8 +19648,15 @@ def property_snapshots_api(request, _as_of_date=None):
 						_yoy_val = round(((c_rev - p_rev) / p_rev) * 100, 2) if p_rev > 0 else None
 						rev_rows.append({'name': name, 'value': _yoy_val, 'revenue': c_rev, 'prior_revenue': p_rev})
 					if _need_exp and c_exp > 0:
-						_exp_yoy_val = round(((c_exp - p_exp) / p_exp) * 100, 2) if p_exp > 0 else None
-						exp_rows.append({'name': name, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
+						_is_transition = (
+							int(curr.get('property_number') or 0) in _recoded_codes
+							and p_exp > 0 and p_exp < c_exp * 0.2
+						)
+						if _is_transition:
+							exp_rows.append({'name': name, 'code': _fb_code, 'value': 'N/A', 'expense': c_exp, 'prior_expense': p_exp, 'transition': True})
+						else:
+							_exp_yoy_val = round(((c_exp - p_exp) / p_exp) * 100, 2) if p_exp > 0 else None
+							exp_rows.append({'name': name, 'code': _fb_code, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
 						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
@@ -19672,14 +19727,16 @@ def property_snapshots_api(request, _as_of_date=None):
 								.aggregate(latest=Max('enddateofmonth'))
 							)['latest']
 							# Look up expense for the PAGE's active properties in the last complete month
-							_ee_curr = {
-								r['property_name']: float(r['total_operating_expense'] or 0)
+							_ee_curr_raw = {
+								r['property_name']: r
 								for r in fin_qs.filter(
 									enddateofmonth=_exp_rank_month,
 									property_name__in=_active_names,
-								).values('property_name', 'total_operating_expense')
+								).values('property_name', 'property_number', 'total_operating_expense')
 								if r['property_name']
 							}
+							_ee_curr = {k: float(v['total_operating_expense'] or 0) for k, v in _ee_curr_raw.items()}
+							_ee_code = {k: str(int(v['property_number'])) if v.get('property_number') else '' for k, v in _ee_curr_raw.items()}
 							_ee_prior = {}
 							if _exp_rank_py_actual:
 								_ee_prior = {
@@ -19690,12 +19747,23 @@ def property_snapshots_api(request, _as_of_date=None):
 									).values('property_name', 'total_operating_expense')
 									if r['property_name']
 								}
+							# Build code map from curr_data as fallback
+							_code_map = {n: str(int(d['property_number'])) if d.get('property_number') else '' for n, d in curr_data.items()}
 							# Iterate over ALL active properties — include those with $0 expense
 							for _en in _active_names:
 								_ec = _ee_curr.get(_en, 0)
 								_ep = _ee_prior.get(_en, 0)
-								_yoy_val = round((_ec - _ep) / _ep * 100, 2) if (_ec > 0 and _ep > 0) else None
-								exp_rows.append({'name': _en, 'value': _yoy_val, 'expense': _ec, 'prior_expense': _ep})
+								_en_code_str = _ee_code.get(_en) or _code_map.get(_en, '')
+								_en_code_int = int(_en_code_str) if _en_code_str else 0
+								_is_transition = (
+									_en_code_int in _recoded_codes
+									and _ep > 0 and _ec > 0 and _ep < _ec * 0.2
+								)
+								if _is_transition:
+									exp_rows.append({'name': _en, 'code': _en_code_str, 'value': 'N/A', 'expense': _ec, 'prior_expense': _ep, 'transition': True})
+								else:
+									_yoy_val = round((_ec - _ep) / _ep * 100, 2) if (_ec > 0 and _ep > 0) else None
+									exp_rows.append({'name': _en, 'code': _en_code_str, 'value': _yoy_val, 'expense': _ec, 'prior_expense': _ep})
 					except Exception as _er_exc:
 						print(f'[DASHBOARD] YoY Expense ranking fallback failed: {_er_exc}')
 
@@ -22639,6 +22707,9 @@ def yoy_expense_breakdown_api(request):
 	_props_with_prior_isa = set(r['property_name'] for r in prior_lines)
 
 	# Fallback: IncomeStatementSummary annual / 12 for missing prior year
+	# Summary data is at subcategory level (e.g. "Payroll & Benefits") — not GL account level.
+	# Store in a separate map keyed by (prop, subcategory) so we can match against current ISA subcategories.
+	_prior_subcat_map = {}  # (prop, subcategory) → monthly estimated amount
 	_props_missing_prior = [p for p in prop_names if p not in _props_with_prior_isa]
 	if _props_missing_prior:
 		from .models import IncomeStatementSummary
@@ -22653,20 +22724,26 @@ def yoy_expense_breakdown_api(request):
 		for r in _summary_lines:
 			key = (r['property_name'], r['account_name'])
 			monthly_est = round(float(r['amount'] or 0) / 12, 2)
-			prior_map[key] = prior_map.get(key, 0) + monthly_est
+			_prior_subcat_map[key] = _prior_subcat_map.get(key, 0) + monthly_est
 
 	from collections import OrderedDict
 	sections = OrderedDict()
+
+	# Group current lines by property + subcategory for summary-fallback matching
+	# For properties with ISA prior detail, match by account_name as before.
+	# For properties using summary fallback, match by subcategory.
 	for r in curr_lines:
 		prop = r['property_name']
 		if prop not in sections:
 			sections[prop] = []
 		curr_amt = float(r['amount'] or 0)
-		prior_amt = prior_map.pop((prop, r['account_name']), 0)
+		if prop in _props_with_prior_isa:
+			prior_amt = prior_map.pop((prop, r['account_name']), 0)
+		else:
+			prior_amt = 0  # assigned at subcategory level below
 		yoy_pct = round((curr_amt - prior_amt) / prior_amt * 100, 2) if prior_amt else None
-		# % of total expense for this property
 		prop_total = _kpi_curr.get(prop, 0)
-		pct_of_total = round(curr_amt / prop_total * 100, 2) if prop_total else None
+		pct_of_total = round(curr_amt / prop_total * 100, 1) if prop_total else None
 		sections[prop].append({
 			'account_code': r.get('account_code') or '',
 			'account': r['account_name'],
@@ -22677,9 +22754,56 @@ def yoy_expense_breakdown_api(request):
 			'pct_of_total': pct_of_total,
 		})
 
-	# Prior-only lines
+	# For properties using summary fallback, insert prior amounts as subcategory summary rows
+	# between the GL detail lines, rather than trying to match individual GL accounts.
+	for prop in _props_missing_prior:
+		lines = sections.get(prop, [])
+		if not lines:
+			continue
+		# Group current lines by subcategory to compute current subtotals
+		_subcat_totals = {}
+		for l in lines:
+			sc = l['subcategory']
+			_subcat_totals[sc] = _subcat_totals.get(sc, 0) + l['current']
+		# Build new lines list: GL detail grouped by subcategory with a summary row per subcategory
+		_seen_subcats = set()
+		new_lines = []
+		for l in lines:
+			sc = l['subcategory']
+			if sc not in _seen_subcats:
+				_seen_subcats.add(sc)
+				# Insert subcategory summary row with prior year data
+				sc_curr = _subcat_totals.get(sc, 0)
+				sc_prior = _prior_subcat_map.pop((prop, sc), 0)
+				sc_yoy = round((sc_curr - sc_prior) / sc_prior * 100, 2) if sc_prior else None
+				prop_total = _kpi_curr.get(prop, 0)
+				sc_pct = round(sc_curr / prop_total * 100, 1) if prop_total else None
+				new_lines.append({
+					'account_code': '',
+					'account': sc,
+					'subcategory': sc,
+					'current': round(sc_curr, 2),
+					'prior': round(sc_prior, 2),
+					'yoy_pct': sc_yoy,
+					'pct_of_total': sc_pct,
+					'is_subcategory': True,
+				})
+		sections[prop] = new_lines
+		# Any remaining prior subcategories not in current data
+		for (p, sc), amt in list(_prior_subcat_map.items()):
+			if p == prop:
+				sections[prop].append({
+					'account_code': '',
+					'account': sc, 'subcategory': sc,
+					'current': 0, 'prior': round(amt, 2),
+					'yoy_pct': -100.0, 'pct_of_total': 0,
+					'is_subcategory': True,
+				})
+				del _prior_subcat_map[(p, sc)]
+
+	# Prior-only lines (from ISA prior detail, not summary fallback)
 	for (prop, acct), amt in prior_map.items():
-		if prop in sections or prop in prop_names:
+		if prop in _props_with_prior_isa and (prop in sections or prop in prop_names):
 			if prop not in sections:
 				sections[prop] = []
 			sections[prop].append({
@@ -22694,15 +22818,14 @@ def yoy_expense_breakdown_api(request):
 		kpi_prior_exp = _kpi_prior.get(prop, 0)
 		isa_curr_total = sum(l['current'] for l in lines)
 		isa_prior_total = sum(l['prior'] for l in lines)
-		curr_total = kpi_curr_exp if kpi_curr_exp else isa_curr_total
-		prior_total = kpi_prior_exp if kpi_prior_exp else isa_prior_total
+		# Use the sum of displayed lines so the total row matches what the user sees
+		curr_total = isa_curr_total
+		prior_total = isa_prior_total
 		yoy_total = round((curr_total - prior_total) / prior_total * 100, 2) if prior_total else None
 		has_prior_detail = prop in _props_with_prior_isa
-		# Contribution to total change for each line
-		total_change = curr_total - prior_total if prior_total else 0
+		# pct_of_total uses ISA current total as denominator so percentages add to 100%
 		for l in lines:
-			line_change = l['current'] - l['prior']
-			l['contribution'] = round(line_change / total_change * 100, 2) if total_change else 0
+			l['pct_of_total'] = round(l['current'] / isa_curr_total * 100, 1) if isa_curr_total else None
 		result.append({
 			'property': prop,
 			'lines': lines,
