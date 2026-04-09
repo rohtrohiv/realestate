@@ -3236,7 +3236,7 @@ def _build_total_unit_drill_context(request):
 
 
 
-def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	"""Try fetching finance KPIs via the Django ORM."""
 	# Django's ORM struggles with identifiers that contain percent signs (e.g., "noi_as_%_of_revenue").
 	# When such columns exist, skip the ORM path altogether to avoid noisy errors and rely on SQL fallback.
@@ -3249,7 +3249,12 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 		print('Finance KPI ORM base query failed:', exc)
 		return {}
 
-	if allowed_property_numbers is not None:
+	# Active-property codes from shared utility take precedence
+	if active_property_codes is not None:
+		if not active_property_codes:
+			return {}
+		qs = qs.filter(property_code__in=active_property_codes)
+	elif allowed_property_numbers is not None:
 		if not allowed_property_numbers and not (allowed_property_names or []):
 			return {}
 		prop_filter = Q()
@@ -3313,7 +3318,7 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 		return {}
 
 
-def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	"""Fetch aggregated finance KPI metrics from the scorecard view via raw SQL."""
 	columns = _get_finance_scorecard_columns()
 	if not columns:
@@ -3410,6 +3415,16 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 	sql_params = list(filter_params)
 
 	def _append_property_filters():
+		# Active-property codes from shared utility take precedence
+		if active_property_codes is not None:
+			if not active_property_codes:
+				return 'abort'
+			if property_id_col:
+				placeholders = ','.join(['%s'] * len(active_property_codes))
+				where_clauses.append(f"{_quote_ident(property_id_col)} IN ({placeholders})")
+				sql_params.extend(active_property_codes)
+				return None
+			return 'abort'
 		if allowed_property_numbers is not None:
 			if not allowed_property_numbers and not (allowed_property_names or []):
 				return 'abort'
@@ -3514,7 +3529,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 	return metrics
 
 
-def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	if allowed_property_numbers is not None and not allowed_property_numbers and not (allowed_property_names or []):
 		return {}
 	metrics = _fetch_finance_scorecard_metrics_orm(
@@ -3523,6 +3538,7 @@ def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_n
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=active_property_codes,
 	)
 	if metrics and any(value is not None for value in metrics.values()):
 		return metrics
@@ -3532,6 +3548,7 @@ def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_n
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=active_property_codes,
 	)
 
 
@@ -15572,10 +15589,26 @@ def dashboard(request):
 		# pass through user-supplied GET parameters
 		params = request.GET
 
+	# ── Canonical active-property set (shared utility) ──
+	from .property_utils import get_active_properties_for_period, get_active_properties_for_periods, parse_period_dates
+	_db_period_dates, _db_period_mode_resolved = parse_period_dates(params)
+	if _db_period_dates:
+		_db_active_props = get_active_properties_for_periods(
+			_db_period_dates,
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+			exclude_livcor=True,
+		)
+		_db_active_codes = list(_db_active_props.codes) if _db_active_props else None
+	else:
+		_db_active_codes = None
+		_db_active_props = None
+
 	svc = DashboardPageService(
 		params,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=_db_active_codes,
 	)
 	svc_ctx = svc.get_context()
 
@@ -15585,6 +15618,7 @@ def dashboard(request):
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=_db_active_codes,
 	)
 	finance_kpi_display = (
 		format_finance_kpi_values(finance_kpi_raw, request=request, params=params, svc_ctx=svc_ctx)
@@ -18262,17 +18296,29 @@ def property_snapshots_api(request, _as_of_date=None):
 		except Exception:
 			pass
 
+	# ── Resolve canonical active-property set for snapshot API ──
+	from .property_utils import get_active_properties_for_period, month_end as _snap_month_end
+	_snap_ref_date = _as_of_date or date.today()
+	_snap_active = get_active_properties_for_period(
+		_snap_ref_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter or None,
+	)
+	_snap_active_codes = list(_snap_active.codes) if _snap_active else None
+
 	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
 	try:
 		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
-		# Historical: exclude sold properties. Current month: KPI data is the source of truth.
-		if _sold_codes and not _viewing_current_month:
-			kpi_qs = kpi_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_active_codes:
+			kpi_qs = kpi_qs.filter(property_number__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
 		elif allowed_property_names is not None:
 			kpi_qs = kpi_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else kpi_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			kpi_qs = kpi_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else kpi_qs.none()
 		if inv_list:
 			kpi_qs = kpi_qs.filter(investor__in=inv_list)
@@ -19023,13 +19069,14 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
 	try:
 		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			occ_qs = occ_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_active_codes:
+			occ_qs = occ_qs.filter(property_number__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
 		elif allowed_property_names is not None:
 			occ_qs = occ_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else occ_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			occ_qs = occ_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else occ_qs.none()
 		if inv_list:
 			occ_qs = occ_qs.filter(investor__in=inv_list)
@@ -19138,13 +19185,14 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
 		fin_qs = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			fin_qs = fin_qs.exclude(property_code__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_active_codes:
+			fin_qs = fin_qs.filter(property_code__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			fin_qs = fin_qs.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
 		elif allowed_property_names is not None:
 			fin_qs = fin_qs.filter(community_name__in=allowed_property_names) if allowed_property_names else fin_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			fin_qs = fin_qs.filter(property_code__in=_state_prop_nums) if _state_prop_nums else fin_qs.none()
 		if inv_list:
 			fin_qs = fin_qs.filter(equity_partner__in=inv_list)
@@ -19316,9 +19364,10 @@ def property_snapshots_api(request, _as_of_date=None):
 	# so they are internally consistent and verifiable.
 	try:
 		ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_active_codes:
+			ert_qs = ert_qs.filter(property_number__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
 		elif allowed_property_names is not None:
 			ert_qs = ert_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ert_qs.none()
@@ -19375,9 +19424,9 @@ def property_snapshots_api(request, _as_of_date=None):
 			_er_names = {r['name'] for r in er_rows}
 			try:
 				_kpi_active_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
-				if _sold_codes and not _viewing_current_month:
-					_kpi_active_qs = _kpi_active_qs.exclude(property_number__in=_sold_codes)
-				if allowed_property_numbers is not None:
+				if _snap_active_codes:
+					_kpi_active_qs = _kpi_active_qs.filter(property_number__in=_snap_active_codes)
+				elif allowed_property_numbers is not None:
 					_kpi_active_qs = _kpi_active_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _kpi_active_qs.none()
 				elif allowed_property_names is not None:
 					_kpi_active_qs = _kpi_active_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _kpi_active_qs.none()
@@ -19409,9 +19458,9 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
 		try:
 			ipr_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				ipr_qs = ipr_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
+			if _snap_active_codes:
+				ipr_qs = ipr_qs.filter(property_number__in=_snap_active_codes)
+			elif allowed_property_numbers is not None:
 				ipr_qs = ipr_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ipr_qs.none()
 			elif allowed_property_names is not None:
 				ipr_qs = ipr_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ipr_qs.none()
@@ -19454,13 +19503,13 @@ def property_snapshots_api(request, _as_of_date=None):
 			_ipr_existing = {r['name'] for r in snap['in_place_rent_per_sqft']['rows']}
 		# Get all active property names from the occupancy snapshot (same source as the 77-property list)
 		_ipr_active_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _sold_codes:
-			_ipr_active_qs = _ipr_active_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		if _snap_active_codes:
+			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _ipr_active_qs.none()
 		elif allowed_property_names is not None:
 			_ipr_active_qs = _ipr_active_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _ipr_active_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else _ipr_active_qs.none()
 		if inv_list:
 			_ipr_active_qs = _ipr_active_qs.filter(investor__in=inv_list)
@@ -20082,9 +20131,9 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if 'occupancy' in snap and snap['occupancy'].get('rows'):
 			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				_oq = _oq.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
+			if _snap_active_codes:
+				_oq = _oq.filter(property_number__in=_snap_active_codes)
+			elif allowed_property_numbers is not None:
 				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
 			elif allowed_property_names is not None:
 				_oq = _oq.filter(property_name__in=allowed_property_names) if allowed_property_names else _oq.none()
@@ -20129,9 +20178,9 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 		_fq = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			_fq = _fq.exclude(property_code__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		if _snap_active_codes:
+			_fq = _fq.filter(property_code__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			_fq = _fq.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else _fq.none()
 		elif allowed_property_names is not None:
 			_fq = _fq.filter(community_name__in=allowed_property_names) if allowed_property_names else _fq.none()
@@ -26637,28 +26686,11 @@ def overview_page(request):
 		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
 
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+	from .property_utils import get_active_properties_for_period
 
 	# ── Build base querysets – exclude Livcor (no data) ──
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-
-	# ── Recap mapping: old property_number → new property_number ──
-	# e.g. 711 → 139 (Coronado on Briarwood was recapped)
-	_recap_map = {}  # old_mapped_id → new_property_id
-	_recap_names = {}  # new_property_id → property_name
-	try:
-		with connection.cursor() as _cur:
-			_cur.execute(
-				"SELECT property_id, property_mapped_id, property_name "
-				"FROM web_ai.map_recap_finincials_property "
-				"WHERE property_id != property_mapped_id"
-			)
-			for _pid, _mapped, _pname in _cur.fetchall():
-				if _pid and _mapped and int(_pid) != int(_mapped):
-					_recap_map[int(_mapped)] = int(_pid)
-					_recap_names[int(_pid)] = _pname
-	except Exception as _rc_exc:
-		print(f'[OVERVIEW] recap mapping failed: {_rc_exc}')
 
 	if allowed_property_numbers is not None:
 		if allowed_property_numbers:
@@ -26675,7 +26707,7 @@ def overview_page(request):
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
 
-	# ── State filter: restrict to properties in the selected state ──
+	# ── State filter ──
 	_state_filter = request.GET.get('state', '').strip().upper()
 	_state_property_numbers = None
 	if _state_filter:
@@ -26767,8 +26799,23 @@ def overview_page(request):
 		_display_snap_date = latest_snap_date  # Latest daily snapshot
 	else:
 		_display_snap_date = latest_kpi_date or latest_snap_date
-	# This ensures occupancy aligns with the period shown in the header ("As of MM/DD/YYYY")
-	# Find the closest snapshot to the month-end date (may not have exact date)
+	# ── Canonical active-property set (shared utility) ──
+	# This is the single source of truth for which properties are active as of
+	# the selected period.  It gates snap_qs/kpi_qs so sold properties, newly
+	# acquired properties, and recap-mapped properties are handled consistently.
+	_active_props = get_active_properties_for_period(
+		_selected_as_of,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter or None,
+	)
+	_recap_map = _active_props.recap_map
+	_recap_names = {code: name for code, name in _active_props.names.items()}
+	if _active_props:
+		snap_qs = snap_qs.filter(property_number__in=_active_props.codes)
+		kpi_qs  = kpi_qs.filter(property_number__in=_active_props.codes)
+	# Re-derive display snap date after narrowing to active properties
 	if _display_snap_date:
 		_closest = snap_qs.filter(snapshotdate__lte=_display_snap_date).aggregate(latest=Max('snapshotdate'))['latest']
 		_display_snap_date = _closest or latest_snap_date
@@ -39433,43 +39480,44 @@ def expense_approval_settings_api(request):
 def overview_trends_api(request):
 	"""Return revenue + occupancy trend data for a requested number of trailing months."""
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+	from .property_utils import get_active_properties_for_period, month_end
 	months = max(1, min(60, int(request.GET.get('months', 12))))
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-	if allowed_property_numbers is not None:
-		if allowed_property_numbers:
-			snap_qs = snap_qs.filter(property_number__in=allowed_property_numbers)
-			kpi_qs  = kpi_qs.filter(property_number__in=allowed_property_numbers)
-		else:
-			snap_qs = snap_qs.none()
-			kpi_qs  = kpi_qs.none()
-	elif allowed_property_names is not None:
-		if allowed_property_names:
-			snap_qs = snap_qs.filter(property_name__in=allowed_property_names)
-			kpi_qs  = kpi_qs.filter(property_name__in=allowed_property_names)
-		else:
-			snap_qs = snap_qs.none()
-			kpi_qs  = kpi_qs.none()
 
 	# State filter
 	_st = request.GET.get('state', '').strip().upper()
-	if _st:
+
+	# Resolve as_of for active-property filtering
+	_as_of = request.GET.get('as_of', '').strip()
+	_as_of_date_for_props = None
+	if _as_of:
 		try:
-			with connection.cursor() as _sc:
-				_sc.execute("SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE UPPER(state)=%s AND property_code IS NOT NULL", [_st])
-				_sp = [int(r[0]) for r in _sc.fetchall()]
-			if _sp:
-				snap_qs = snap_qs.filter(property_number__in=_sp)
-				kpi_qs = kpi_qs.filter(property_number__in=_sp)
-			else:
-				snap_qs = snap_qs.none(); kpi_qs = kpi_qs.none()
-		except Exception:
+			_as_of_date_for_props = datetime.strptime(_as_of, '%Y-%m-%d').date()
+		except (ValueError, TypeError):
 			pass
+	if not _as_of_date_for_props:
+		_today_t = date.today()
+		_as_of_date_for_props = month_end(_today_t.year, _today_t.month)
+
+	# Use shared utility for canonical active-property set
+	_active_trends = get_active_properties_for_period(
+		_as_of_date_for_props,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_st or None,
+	)
+	if _active_trends:
+		snap_qs = snap_qs.filter(property_number__in=_active_trends.codes)
+		kpi_qs  = kpi_qs.filter(property_number__in=_active_trends.codes)
+	elif allowed_property_numbers is not None or allowed_property_names is not None:
+		snap_qs = snap_qs.none()
+		kpi_qs  = kpi_qs.none()
 
 	# Respect as_of param so trends align with the selected overview date
-	_as_of = request.GET.get('as_of', '').strip()
 	if _as_of:
 		try:
 			_as_of_date = datetime.strptime(_as_of, '%Y-%m-%d').date()
