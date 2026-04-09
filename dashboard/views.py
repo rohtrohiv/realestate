@@ -29753,6 +29753,27 @@ def _ai_chat_inner(request):
 			f"- The import runs in the background. User can ask 'import status' to check progress.\n"
 			f"- NEVER say you cannot import or upload files — you have this capability.\n\n"
 
+			f"OLLY-AI TEAMS CHAT — YOU HAVE THIS CAPABILITY:\n"
+			f"- You have a persistent Teams chat called 'Olly - AI' for async communication with the user.\n"
+			f"- When the user says 'check your Teams' or 'check your chat', you read all recent messages from that chat and respond.\n"
+			f"- You relay your response BOTH in the web app AND back into the Teams chat so both sides see it.\n"
+			f"- The user can paste URLs, leave you messages, or have conversations with you through Teams.\n"
+			f"- NEVER say you can't use Teams or send Teams messages — the system does this for you automatically.\n\n"
+
+			f"SITE MONITORING — YOU HAVE THIS CAPABILITY (BUILT INTO THE SYSTEM):\n"
+			f"- You CAN monitor websites. This is a REAL feature that has been coded and deployed.\n"
+			f"- The backend has OllyMonitorJob model, a scheduled management command, and Graph API Teams integration.\n"
+			f"- When the user asks you to monitor a site, you walk them through setup:\n"
+			f"  1. Confirm what they want to watch for (the condition)\n"
+			f"  2. Ask how often to check (e.g. every 2 hours)\n"
+			f"  3. Tell them to paste the URL in the Olly-AI Teams chat\n"
+			f"- The system automatically creates the monitor job and a scheduled task fetches the page on interval.\n"
+			f"- Each check posts a timestamped update to the Teams chat.\n"
+			f"- When the condition is met, you notify the user and ask: 'Keep monitoring or stop?'\n"
+			f"- DO NOT say you cannot monitor websites. DO NOT say this is outside your capabilities.\n"
+			f"- DO NOT suggest alternatives like calendar reminders or contacting IT.\n"
+			f"- This is YOUR feature. You set it up conversationally. The backend handles the rest.\n\n"
+
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
 			f"- Revenue ({kpi_month}): ${total_rev:,.0f}\n"
@@ -30266,6 +30287,7 @@ def _ai_chat_inner(request):
 				print(f'[OLLY] Check Teams chat error: {_tc_exc}')
 
 		# ── Monitor site intent ─────────────────────────────────────────────
+		print(f'[OLLY DEBUG] _wants_monitor={_wants_monitor} _wants_check_teams_chat={_wants_check_teams_chat} _cu_email={_cu_email} msg={_msg_lower[:80]}')
 		if _wants_monitor and _cu_email:
 			try:
 				from dashboard.graph_api import find_or_create_olly_chat

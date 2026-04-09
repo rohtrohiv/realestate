@@ -1977,6 +1977,27 @@ class OllyAccessTier(models.Model):
         return f"[{self.job_title_pattern or self.property_name_pattern}] -> {self.tier}"
 
 
+class OllyBotConversation(models.Model):
+    """Stores Bot Framework conversation references for proactive messaging.
+
+    When a user installs or messages the Olly bot in Teams, we save
+    the conversation reference so we can message them later without
+    them initiating first.
+    """
+    user_aad_id = models.CharField(max_length=255, unique=True, help_text='Azure AD object ID of the user')
+    user_name = models.CharField(max_length=255, blank=True, default='')
+    conversation_id = models.CharField(max_length=500, blank=True, default='')
+    conversation_ref = models.TextField(help_text='JSON-serialized ConversationReference from Bot Framework')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."olly_bot_conversation"'
+
+    def __str__(self):
+        return f"BotConv: {self.user_name} ({self.user_aad_id[:8]}...)"
+
+
 class OllyMonitorJob(models.Model):
     """A web page monitoring job managed by Olly via Teams.
 

@@ -1108,7 +1108,7 @@ def find_or_create_olly_chat(user_email: str) -> str:
     #    Add the user + a second known user (service/admin account) so
     #    the topic can be set. The app sends messages as itself.
     #    If only one user resolves, try creating anyway (Graph may allow it).
-    _service_email = 'admin@olympusproperty.com'
+    _service_email = 'nehal.patel@olympusproperty.com'
     _members = [user_email]
     if user_email.lower() != _service_email.lower():
         _members.append(_service_email)
