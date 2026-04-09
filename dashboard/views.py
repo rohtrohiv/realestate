@@ -37458,8 +37458,21 @@ def expense_list_api(request):
     if request.method == 'GET':
         qs = _scoped_expense_qs(request.user, role_obj).select_related(
             'submitted_by', 'reviewed_by'
-        ).prefetch_related('attachments', 'db_comments__author').order_by('-created_at')
-        return JsonResponse({'expenses': [_serialize_expense(e) for e in qs]})
+        ).prefetch_related('attachments', 'db_comments__author', 'audit_entries__actor').order_by('-created_at')
+
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        page_size = int(request.GET.get('page_size', 50))
+        total = qs.count()
+        start = (page - 1) * page_size
+        expenses = list(qs[start:start + page_size])
+        return JsonResponse({
+            'expenses': [_serialize_expense(e) for e in expenses],
+            'page': page,
+            'page_size': page_size,
+            'total': total,
+            'has_more': start + page_size < total,
+        })
 
     # POST — create new expense
     try:
@@ -37511,7 +37524,7 @@ def expense_detail_api(request, pk):
     qs = _scoped_expense_qs(request.user, role_obj)
     try:
         exp = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
-            'attachments', 'db_comments__author'
+            'attachments', 'db_comments__author', 'audit_entries__actor'
         ).get(pk=pk)
     except Expense.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
@@ -37815,8 +37828,25 @@ def report_list_api(request):
     if request.method == 'GET':
         qs = _scoped_report_qs(request.user, role_obj).select_related(
             'submitted_by', 'reviewed_by'
-        ).prefetch_related('expenses__attachments', 'expenses__db_comments__author', 'db_comments__author').order_by('-created_at')
-        return JsonResponse({'reports': [_serialize_report(r) for r in qs]})
+        ).prefetch_related(
+            'expenses__attachments', 'expenses__db_comments__author',
+            'expenses__audit_entries__actor', 'expenses__submitted_by', 'expenses__reviewed_by',
+            'db_comments__author', 'audit_entries__actor',
+        ).order_by('-created_at')
+
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        page_size = int(request.GET.get('page_size', 50))
+        total = qs.count()
+        start = (page - 1) * page_size
+        reports = list(qs[start:start + page_size])
+        return JsonResponse({
+            'reports': [_serialize_report(r) for r in reports],
+            'page': page,
+            'page_size': page_size,
+            'total': total,
+            'has_more': start + page_size < total,
+        })
 
     try:
         data = json.loads(request.body)
@@ -37851,7 +37881,9 @@ def report_detail_api(request, pk):
     qs = _scoped_report_qs(request.user, role_obj)
     try:
         rpt = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
-            'expenses__attachments', 'expenses__db_comments__author', 'db_comments__author'
+            'expenses__attachments', 'expenses__db_comments__author',
+            'expenses__audit_entries__actor', 'expenses__submitted_by', 'expenses__reviewed_by',
+            'db_comments__author', 'audit_entries__actor',
         ).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
@@ -38339,6 +38371,8 @@ def expense_mark_paid_api(request, pk):
     paid_date = data.get('paid_date')
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     exp.status = 'paid'
     exp.paid_date = paid_date
     exp.paid_reference = data.get('paid_reference', '')
@@ -38369,6 +38403,8 @@ def report_mark_paid_api(request, pk):
     paid_date = data.get('paid_date')
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     rpt.status = 'paid'
     rpt.paid_date = paid_date
     rpt.paid_reference = data.get('paid_reference', '')
@@ -38713,6 +38749,8 @@ def expense_batch_mark_paid_api(request):
 
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     if not expense_pks and not report_pks:
         return JsonResponse({'error': 'No items selected'}, status=400)
 
