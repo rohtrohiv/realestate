@@ -1977,6 +1977,41 @@ class OllyAccessTier(models.Model):
         return f"[{self.job_title_pattern or self.property_name_pattern}] -> {self.tier}"
 
 
+class OllyMonitorJob(models.Model):
+    """A web page monitoring job managed by Olly via Teams.
+
+    Olly periodically fetches the target URL and checks whether the
+    user-specified condition is met (e.g. 'registration is complete').
+    Status updates are posted to the user's Olly-AI Teams chat.
+    """
+    STATUS_CHOICES = [
+        ('pending_url', 'Waiting for URL'),
+        ('active', 'Actively Monitoring'),
+        ('paused', 'Paused'),
+        ('condition_met', 'Condition Met'),
+        ('stopped', 'Stopped'),
+    ]
+
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='olly_monitors')
+    url = models.URLField(max_length=2000, blank=True, default='')
+    condition = models.TextField(help_text='What to look for, e.g. "registration is complete"')
+    interval_minutes = models.PositiveIntegerField(default=120, help_text='How often to check (minutes)')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_url')
+    teams_chat_id = models.CharField(max_length=500, blank=True, default='')
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_result = models.TextField(blank=True, default='', help_text='Summary of what was found on last check')
+    check_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."olly_monitor_job"'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Monitor #{self.pk}: {self.condition[:50]} ({self.status})"
+
+
 class EliseAIMetrics(models.Model):
     """EliseAI leasing metrics by property — imported from CSV export.
     Used to supplement Knock data for LivCor/Yardi properties in the Monday report.

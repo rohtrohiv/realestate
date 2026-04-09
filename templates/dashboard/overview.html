@@ -596,7 +596,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openTradeOutSnapshot();" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
-          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('renewal_conversion',this);" title="12-month trend">
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('trade_out',this);" title="12-month trend">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
@@ -2588,6 +2588,7 @@ var _kpiTrendCfg = {
   delinquency:        {label:'Delinquency',        unit:'%',color:'#D44040',decimals:2},
   service_requests:   {label:'Service Requests',   unit:'',color:'#2E86C1',decimals:0},
   avg_turn_time:      {label:'Avg Turn Time',      unit:' days',color:'#6D28D9',decimals:1},
+  trade_out:          {label:'Trade Out',          unit:'',color:'#E8B74A',decimals:0,prefix:'$'},
 };
 
 var _kpiTrendCacheAsOf = null;
@@ -2616,7 +2617,7 @@ function openKpiTrend(key, btnEl) {
   document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
   // Build tabs
   var tabsHtml = '';
-  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  var tabKeys = ['occupancy','revenue','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
   for (var i = 0; i < tabKeys.length; i++) {
     var tk = tabKeys[i];
     var tc = _kpiTrendCfg[tk];
@@ -2654,7 +2655,7 @@ function switchKpiTrend(key) {
   document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
   // Update tab active state
   var tabs = document.querySelectorAll('#kpiTrendTabs .ktp-tab');
-  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  var tabKeys = ['occupancy','revenue','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
   tabs.forEach(function(t, i) {
     t.classList.toggle('active', tabKeys[i] === key);
   });

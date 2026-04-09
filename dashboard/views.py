@@ -21784,6 +21784,7 @@ def kpi_trends_api(request):
 		'service_requests': [],
 		'avg_turn_time': [],
 		'revenue': [],
+		'trade_out': [],
 	}
 
 	# Get occupancy trend: last snapshot per month from OlympusLeaseTrendAnalysis
@@ -21809,6 +21810,59 @@ def kpi_trends_api(request):
 	except Exception:
 		pass
 
+	# Trade out trend: avg Trade Out $ per month from fact_lease_trade_out
+	to_by_month = {}
+	try:
+		_to_clauses = [
+			'"Trade_Out_$" IS NOT NULL',
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date <= %s',
+		]
+		_to_params = [start, ref]
+		# Restrict to KPI portfolio (exclude LivCor)
+		_to_clauses.append(
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
+			'(SELECT DISTINCT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
+			' WHERE equity_partner NOT ILIKE \'Livcor\')'
+		)
+		# RLS: property access filters
+		if allowed_property_numbers is not None:
+			if allowed_property_numbers:
+				_to_clauses.append(
+					'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+					+ ','.join(['%s'] * len(allowed_property_numbers)) + ')'
+				)
+				_to_params.extend(allowed_property_numbers)
+			else:
+				_to_clauses.append('1=0')
+		# State filter (reuse _sp from above if set)
+		if _st:
+			try:
+				if _sp:
+					_to_clauses.append(
+						'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+						+ ','.join(['%s'] * len(_sp)) + ')'
+					)
+					_to_params.extend(_sp)
+				else:
+					_to_clauses.append('1=0')
+			except NameError:
+				_to_clauses.append('1=0')
+		_to_where = ' WHERE ' + ' AND '.join(_to_clauses)
+		_to_sql = (
+			f'SELECT DATE_TRUNC(\'month\', "Current_lease_Lease_Start"::date) AS mo,'
+			f' AVG("Trade_Out_$"::numeric) AS avg_to'
+			f' FROM web_ai.fact_lease_trade_out{_to_where}'
+			f' GROUP BY 1 ORDER BY 1'
+		)
+		with connection.cursor() as _tc:
+			_tc.execute(_to_sql, _to_params)
+			for _r in _tc.fetchall():
+				if _r[0] and _r[1] is not None:
+					to_by_month[(_r[0].year, _r[0].month)] = round(float(_r[1]), 0)
+	except Exception:
+		pass
+
 	for r in rows:
 		dt = r['enddateofmonth']
 		labels.append(dt.strftime('%b %y'))
@@ -21820,6 +21874,7 @@ def kpi_trends_api(request):
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
 		rev = rev_by_month.get(dt)
 		series['revenue'].append(round(float(rev) / 1_000_000, 1) if rev is not None else None)
+		series['trade_out'].append(to_by_month.get((dt.year, dt.month), None))
 
 	# Determine actual "as of" date for display:
 	# For the current month, use the latest available snapshot date (data may be through today only).
@@ -22730,157 +22785,11 @@ def yoy_expense_breakdown_api(request):
 		_kpi_curr, _kpi_prior, code_to_name,
 	)
 
-	# Prior year ISA lines
-	prior_lines = list(
-		IncomeStatementActual.objects.filter(
-			property_name__in=prop_names, year=py_year, month=month,
-			category='Expense', is_summary_line=False,
-		).exclude(amount__isnull=True)
-		.order_by('property_name', 'subcategory', 'account_name')
-		.values('property_name', 'account_code', 'account_name', 'subcategory', 'amount')
-	)
-
-	prior_map = {}
-	for r in prior_lines:
-		key = (r['property_name'], r['account_name'])
-		prior_map[key] = prior_map.get(key, 0) + float(r['amount'] or 0)
-
-	_props_with_prior_isa = set(r['property_name'] for r in prior_lines)
-
-	# Fallback: IncomeStatementSummary annual / 12 for missing prior year
-	# Summary data is at subcategory level (e.g. "Payroll & Benefits") — not GL account level.
-	# Store in a separate map keyed by (prop, subcategory) so we can match against current ISA subcategories.
-	_prior_subcat_map = {}  # (prop, subcategory) → monthly estimated amount
-	_props_missing_prior = [p for p in prop_names if p not in _props_with_prior_isa]
-	if _props_missing_prior:
-		from .models import IncomeStatementSummary
-		_summary_lines = list(
-			IncomeStatementSummary.objects.filter(
-				property_name__in=_props_missing_prior,
-				year=py_year, period_type='annual', category='Expense',
-			).exclude(amount__isnull=True).exclude(amount=0)
-			.exclude(account_name__startswith='Total ')
-			.values('property_name', 'account_name', 'amount')
-		)
-		for r in _summary_lines:
-			key = (r['property_name'], r['account_name'])
-			monthly_est = round(float(r['amount'] or 0) / 12, 2)
-			_prior_subcat_map[key] = _prior_subcat_map.get(key, 0) + monthly_est
-
-	from collections import OrderedDict
-	sections = OrderedDict()
-
-	# Group current lines by property + subcategory for summary-fallback matching
-	# For properties with ISA prior detail, match by account_name as before.
-	# For properties using summary fallback, match by subcategory.
-	for r in curr_lines:
-		prop = r['property_name']
-		if prop not in sections:
-			sections[prop] = []
-		curr_amt = float(r['amount'] or 0)
-		if prop in _props_with_prior_isa:
-			prior_amt = prior_map.pop((prop, r['account_name']), 0)
-		else:
-			prior_amt = 0  # assigned at subcategory level below
-		yoy_pct = round((curr_amt - prior_amt) / prior_amt * 100, 2) if prior_amt else None
-		prop_total = _kpi_curr.get(prop, 0)
-		pct_of_total = round(curr_amt / prop_total * 100, 1) if prop_total else None
-		sections[prop].append({
-			'account_code': r.get('account_code') or '',
-			'account': r['account_name'],
-			'subcategory': r['subcategory'] or '',
-			'current': round(curr_amt, 2),
-			'prior': round(prior_amt, 2),
-			'yoy_pct': yoy_pct,
-			'pct_of_total': pct_of_total,
-		})
-
-	# For properties using summary fallback, insert prior amounts as subcategory summary rows
-	# between the GL detail lines, rather than trying to match individual GL accounts.
-	for prop in _props_missing_prior:
-		lines = sections.get(prop, [])
-		if not lines:
-			continue
-		# Group current lines by subcategory to compute current subtotals
-		_subcat_totals = {}
-		for l in lines:
-			sc = l['subcategory']
-			_subcat_totals[sc] = _subcat_totals.get(sc, 0) + l['current']
-		# Build new lines list: GL detail grouped by subcategory with a summary row per subcategory
-		_seen_subcats = set()
-		new_lines = []
-		for l in lines:
-			sc = l['subcategory']
-			if sc not in _seen_subcats:
-				_seen_subcats.add(sc)
-				# Insert subcategory summary row with prior year data
-				sc_curr = _subcat_totals.get(sc, 0)
-				sc_prior = _prior_subcat_map.pop((prop, sc), 0)
-				sc_yoy = round((sc_curr - sc_prior) / sc_prior * 100, 2) if sc_prior else None
-				prop_total = _kpi_curr.get(prop, 0)
-				sc_pct = round(sc_curr / prop_total * 100, 1) if prop_total else None
-				new_lines.append({
-					'account_code': '',
-					'account': sc,
-					'subcategory': sc,
-					'current': round(sc_curr, 2),
-					'prior': round(sc_prior, 2),
-					'yoy_pct': sc_yoy,
-					'pct_of_total': sc_pct,
-					'is_subcategory': True,
-				})
-		sections[prop] = new_lines
-		# Any remaining prior subcategories not in current data
-		for (p, sc), amt in list(_prior_subcat_map.items()):
-			if p == prop:
-				sections[prop].append({
-					'account_code': '',
-					'account': sc, 'subcategory': sc,
-					'current': 0, 'prior': round(amt, 2),
-					'yoy_pct': -100.0, 'pct_of_total': 0,
-					'is_subcategory': True,
-				})
-				del _prior_subcat_map[(p, sc)]
-
-	# Prior-only lines (from ISA prior detail, not summary fallback)
-	for (prop, acct), amt in prior_map.items():
-		if prop in _props_with_prior_isa and (prop in sections or prop in prop_names):
-			if prop not in sections:
-				sections[prop] = []
-			sections[prop].append({
-				'account_code': '',
-				'account': acct, 'subcategory': '', 'current': 0, 'prior': round(amt, 2), 'yoy_pct': -100.0, 'pct_of_total': 0,
-			})
-
-	result = []
-	for prop in prop_names:
-		lines = sections.get(prop, [])
-		kpi_curr_exp = _kpi_curr.get(prop, 0)
-		kpi_prior_exp = _kpi_prior.get(prop, 0)
-		isa_curr_total = sum(l['current'] for l in lines)
-		isa_prior_total = sum(l['prior'] for l in lines)
-		# Use the sum of displayed lines so the total row matches what the user sees
-		curr_total = isa_curr_total
-		prior_total = isa_prior_total
-		yoy_total = round((curr_total - prior_total) / prior_total * 100, 2) if prior_total else None
-		has_prior_detail = prop in _props_with_prior_isa
-		# pct_of_total uses ISA current total as denominator so percentages add to 100%
-		for l in lines:
-			l['pct_of_total'] = round(l['current'] / isa_curr_total * 100, 1) if isa_curr_total else None
-		result.append({
-			'property': prop,
-			'lines': lines,
-			'curr_total': round(curr_total, 2),
-			'prior_total': round(prior_total, 2),
-			'yoy_total': yoy_total,
-			'has_prior_detail': has_prior_detail,
-		})
-
 	return JsonResponse({
-		'sections': result,
+		'sections': sections,
 		'month': f'{month:02d}/{year}',
 		'prior_month': f'{month:02d}/{py_year}',
-		'count': sum(len(s['lines']) for s in result),
+		'count': sum(len(s['lines']) for s in sections),
 	})
 
 
@@ -29721,6 +29630,20 @@ def _ai_chat_inner(request):
 			'deploy status', 'deployment status', 'is the deploy done',
 			'did the deploy finish', 'deploy done', 'is it deployed',
 		])
+		_wants_check_teams_chat = any(w in _msg_lower for w in [
+			'check your teams', 'check teams chat', 'check your chat', 'go check teams',
+			'read your teams', 'read your chat', 'look at your teams', 'look at teams',
+			'any messages for you', 'anything in your chat', 'check your messages',
+			'teams inbox', 'your teams chat', 'olly chat', 'olly teams',
+		])
+		_wants_monitor = any(w in _msg_lower for w in [
+			'monitor this', 'monitor that', 'watch this', 'watch that', 'keep an eye',
+			'track this', 'track that', 'monitor a site', 'monitor the site',
+			'watch a site', 'watch the site', 'monitor a page', 'watch a page',
+			'let me know when', 'alert me when', 'notify me when', 'tell me when',
+			'check if', 'check when', 'look for when', 'watch for when',
+			'monitor for', 'watch for', 'keep checking', 'keep watching',
+		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
 			'search for', 'google', 'find online', 'what is the latest',
@@ -30313,6 +30236,99 @@ def _ai_chat_inner(request):
 			except Exception:
 				pass
 
+		# ── Olly Teams chat: "check your teams" ────────────────────────────
+		if _wants_check_teams_chat and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat, get_chat_messages, get_olly_chat_unread
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id:
+					_recent_msgs = get_chat_messages(_olly_chat_id, count=20)
+					_unread_msgs = get_olly_chat_unread(_cu_email, since_minutes=480)
+					_chat_lines = ['OLLY-AI TEAMS CHAT — recent messages:']
+					for _m in _recent_msgs[-15:]:
+						_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					if _unread_msgs:
+						_chat_lines.append(f'\n{len(_unread_msgs)} message(s) from the user in the last 8 hours that may need a response:')
+						for _m in _unread_msgs:
+							_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					portfolio_context += '\n'.join(_chat_lines) + '\n'
+					portfolio_context += (
+						'INSTRUCTIONS: You just checked your "Olly - AI" Teams chat. '
+						'Summarize what the user has said to you there and respond to any questions or requests. '
+						'If there are URLs pasted that look like monitor requests, acknowledge them. '
+						'If there are no new messages from the user, let them know the chat is quiet. '
+						f'The chat ID is: {_olly_chat_id}\n'
+						'IMPORTANT: After summarizing, reply to any pending messages by telling the user '
+						'what you found. You can also send a reply directly to the Teams chat — just say '
+						'"I\'ll reply in our Teams chat" and the system will handle it.\n'
+					)
+				else:
+					portfolio_context += (
+						'OLLY-AI TEAMS CHAT: Could not find or create the chat. '
+						'Tell the user there was an issue setting up the Olly-AI Teams chat.\n'
+					)
+			except Exception as _tc_exc:
+				print(f'[OLLY] Check Teams chat error: {_tc_exc}')
+
+		# ── Monitor site intent ─────────────────────────────────────────────
+		if _wants_monitor and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat
+				from dashboard.models import OllyMonitorJob
+				# Check for active monitors
+				_active_monitors = list(OllyMonitorJob.objects.filter(
+					user=request.user, status__in=['active', 'pending_url']
+				).values('id', 'url', 'condition', 'interval_minutes', 'status', 'check_count', 'last_checked_at'))
+				_monitor_ctx = 'SITE MONITORING CAPABILITY:\n'
+				if _active_monitors:
+					_monitor_ctx += f'Active monitors ({len(_active_monitors)}):\n'
+					for _mon in _active_monitors:
+						_monitor_ctx += f'  - #{_mon["id"]}: {_mon["condition"][:60]} | URL: {_mon["url"] or "(waiting)"} | checked {_mon["check_count"]}x | every {_mon["interval_minutes"]}min | status: {_mon["status"]}\n'
+				_monitor_ctx += (
+					'\nINSTRUCTIONS: The user wants you to monitor a website. '
+					'Walk them through setup conversationally:\n'
+					'1. Confirm what they want you to watch for (the condition).\n'
+					'2. Ask: "How often should I check? (e.g. every 2 hours, every 30 minutes)"\n'
+					'3. Say: "Great! Paste the URL in our Teams chat and I\'ll start monitoring."\n'
+					'   — The system will create/find the "Olly - AI" Teams chat automatically.\n'
+					'4. Once they confirm, tell them you\'ll check at the interval they chose and '
+					'   post an update in the Teams chat each time: what you found and the time.\n'
+					'5. When the condition is met, you\'ll message them immediately and ask if they '
+					'   want to keep monitoring or stop.\n'
+					'\nDo NOT ask for login credentials — you will fetch the page directly.\n'
+					'Be conversational and friendly. Use short responses.\n'
+				)
+				portfolio_context += _monitor_ctx
+
+				# If user provided enough info, create the job
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id and not _active_monitors:
+					# Extract interval if mentioned
+					import re as _re_mon
+					_interval_match = _re_mon.search(r'every\s+(\d+)\s*(hour|hr|minute|min)', _msg_lower)
+					_interval = 120  # default 2 hours
+					if _interval_match:
+						_val = int(_interval_match.group(1))
+						_unit = _interval_match.group(2)
+						_interval = _val * 60 if 'hour' in _unit or 'hr' in _unit else _val
+
+					_job = OllyMonitorJob.objects.create(
+						user=request.user,
+						condition=user_message,
+						interval_minutes=_interval,
+						status='pending_url',
+						teams_chat_id=_olly_chat_id,
+					)
+					from dashboard.graph_api import send_chat_message
+					send_chat_message(_olly_chat_id, (
+						f'📋 <b>New Monitor Job #{_job.pk}</b><br><br>'
+						f'<b>Watching for:</b> {_job.condition}<br>'
+						f'<b>Check interval:</b> every {_job.interval_minutes} minutes<br><br>'
+						f'Paste the URL here and I\'ll start monitoring!'
+					))
+			except Exception as _mon_exc:
+				print(f'[OLLY] Monitor intent error: {_mon_exc}')
+
 		# Project Tracker — OlyDev SharePoint list
 		if _wants_projects:
 			try:
@@ -30901,7 +30917,7 @@ def _ai_chat_inner(request):
 			'action plan', 'root cause', 'investigate',
 			'full breakdown', 'executive summary',
 		])
-		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or any(w in _msg_lower for w in [
+		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or _wants_check_teams_chat or _wants_monitor or any(w in _msg_lower for w in [
 			'email', 'draft', 'report', 'write a',
 			'compare all', 'across all', 'every property', 'all properties',
 			'income statement', 'full budget',
@@ -30932,6 +30948,20 @@ def _ai_chat_inner(request):
 	except Exception as e:
 		reply = f'Error communicating with AI: {e}'
 		_output_tokens = 0
+
+	# ── Post-response: relay Olly's reply to Teams chat if she checked it ──
+	if _wants_check_teams_chat and _cu_email and reply and not reply.startswith('Error'):
+		try:
+			from dashboard.graph_api import find_or_create_olly_chat, send_chat_message
+			import re as _re_html
+			_olly_chat_id = find_or_create_olly_chat(_cu_email)
+			if _olly_chat_id:
+				# Convert markdown-ish reply to simple HTML for Teams
+				_teams_reply = reply.replace('\n', '<br>')
+				_teams_reply = _re_html.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', _teams_reply)
+				send_chat_message(_olly_chat_id, f'💬 <b>Olly checked in:</b><br><br>{_teams_reply}')
+		except Exception as _relay_exc:
+			print(f'[OLLY] Teams relay error: {_relay_exc}')
 
 	# ── Save conversation to Olly's memory ──
 	try:
