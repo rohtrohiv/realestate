@@ -18325,6 +18325,18 @@ def property_snapshots_api(request, _as_of_date=None):
 				pass
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Cache check: snapshot API is expensive (30-50 queries); cache for 30 min ──
+	from django.core.cache import cache as _snap_cache
+	import hashlib as _snap_hl
+	_snap_rls = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_snap_qs_raw = request.GET.urlencode()
+	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_qs_raw.encode()).hexdigest()}'
+	if request.GET.get('rebuild') != '1':
+		_snap_cached = _snap_cache.get(_snap_cache_key)
+		if _snap_cached is not None:
+			return JsonResponse(_snap_cached)
+
 	snap = {}
 	latest = None  # Will be set by the KPI query below; used by trade out snapshot
 
@@ -18651,9 +18663,12 @@ def property_snapshots_api(request, _as_of_date=None):
 								_fler_by_code[int(_fc)] = (int(_fe), int(_fr))
 					except Exception:
 						pass
+					# Batch-fetch all KPI expirations/renewed in one query (avoids N+1 loop)
+					_kpi_batch = {}
+					for _kb in kpi_qs.filter(enddateofmonth=latest, property_number__in=list(_prop_code_map.keys())).values('property_number', 'expirations', 'renewed'):
+						_kpi_batch[int(_kb['property_number'])] = _kb
 					for _pc, (_pname, _rc_val) in _prop_code_map.items():
-						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').order_by('enddateofmonth')[:1]
-						_kpi_r = _kpi_r[0] if _kpi_r else None
+						_kpi_r = _kpi_batch.get(_pc)
 						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
 						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
 						# FLER confirmation: if KPI shows 0 renewed but FLER has data, use FLER
@@ -18665,26 +18680,34 @@ def property_snapshots_api(request, _as_of_date=None):
 							elif _fler[0] > _exp:
 								# FLER has more expirations (more complete) — use FLER
 								_exp, _ren = _fler
-						# vw_fact_lease fallback: if still 0 renewed, check renewal_start_date
-						# (catches renewals that FLER has no record of yet)
-						if _ren == 0 and _exp > 0:
-							try:
-								with connection.cursor() as _vfl_cur:
-									_vfl_cur.execute("""
-										SELECT COUNT(*) FROM web_ai.vw_fact_lease
-										WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = %s
-										AND lease_end_date >= %s AND lease_end_date <= %s
-										AND renewal_start_date IS NOT NULL
-										AND occupancy_status IN ('Current resident', 'Former resident')
-										AND (moved_out_date IS NULL OR moved_out_date >= %s)
-									""", [_pc, latest.replace(day=1), latest, latest.replace(day=1)])
-									_vfl_ren = _vfl_cur.fetchone()[0]
-									if _vfl_ren > 0:
-										_ren = _vfl_ren
-							except Exception:
-								pass
+						# vw_fact_lease fallback is batched below after loop
 						_conv = round(_ren / _exp * 100, 2) if _exp > 0 else 0.0
 						rc.append({'name': _pname, 'code': _pc, 'value': _conv, 'expirations': _exp, 'renewed': _ren})
+					# Batch vw_fact_lease fallback for properties with 0 renewed but >0 expirations
+					_vfl_zero = [r for r in rc if r['renewed'] == 0 and r['expirations'] > 0]
+					if _vfl_zero:
+						try:
+							_vfl_codes = [int(r['code']) for r in _vfl_zero]
+							_vfl_ph = ','.join(['%s'] * len(_vfl_codes))
+							with connection.cursor() as _vfl_cur:
+								_vfl_cur.execute(f"""
+									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+									       COUNT(*) AS ren_count
+									FROM web_ai.vw_fact_lease
+									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
+									AND lease_end_date >= %s AND lease_end_date <= %s
+									AND renewal_start_date IS NOT NULL
+									AND occupancy_status IN ('Current resident', 'Former resident')
+									AND (moved_out_date IS NULL OR moved_out_date >= %s)
+									GROUP BY prop_code
+								""", _vfl_codes + [latest.replace(day=1), latest, latest.replace(day=1)])
+								_vfl_map = {int(r[0]): int(r[1]) for r in _vfl_cur.fetchall()}
+							for r in rc:
+								if r['renewed'] == 0 and r['expirations'] > 0 and int(r['code']) in _vfl_map:
+									r['renewed'] = _vfl_map[int(r['code'])]
+									r['value'] = round(r['renewed'] / r['expirations'] * 100, 2)
+						except Exception:
+							pass
 				elif _prop_code_map:
 					from django.db import connection as _rc_conn
 					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
@@ -20579,6 +20602,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception:
 		snap['_excluded_livcor'] = []
 
+	# Cache the result for 30 minutes (rankings data doesn't change frequently)
+	try:
+		_snap_cache.set(_snap_cache_key, snap, 1800)
+	except Exception:
+		pass  # Don't fail the request if caching fails
 	return JsonResponse(snap)
 
 
@@ -28391,9 +28419,16 @@ def overview_page(request):
 		context['user_signature_html'] = _user_sig or ''
 	except Exception:
 		context['user_signature_html'] = ''
-	# Snapshot data loads async via AJAX — page renders immediately, rankings fill in after.
-	context['snapshot_data_json'] = '{}'
-	context['snapshot_as_of'] = (_today if _is_current_month_selected else latest_kpi_date).strftime('%Y-%m-%d') if (_today if _is_current_month_selected else latest_kpi_date) else ''
+	# Precompute snapshot data server-side to avoid slow AJAX roundtrip.
+	# The overview page is cached for 30 min so this only runs once.
+	_snap_as_of_date = _today if _is_current_month_selected else latest_kpi_date
+	context['snapshot_as_of'] = _snap_as_of_date.strftime('%Y-%m-%d') if _snap_as_of_date else ''
+	try:
+		_snap_response = property_snapshots_api(request, _as_of_date=_snap_as_of_date)
+		context['snapshot_data_json'] = _snap_response.content.decode('utf-8') if hasattr(_snap_response, 'content') else '{}'
+	except Exception as _snap_exc:
+		print(f'[OVERVIEW] Inline snapshot precompute failed: {_snap_exc}')
+		context['snapshot_data_json'] = '{}'
 	# Cache the context for 30 minutes (overview data doesn't change frequently)
 	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)

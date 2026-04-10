@@ -206,7 +206,7 @@ class DashboardService:
             self.allowed_property_names = None
         # Canonical active-property codes from the shared utility.
         # When set, these are used to further restrict querysets.
-        self.active_property_codes = sorted(active_property_codes) if active_property_codes else None
+        self.active_property_codes = sorted(active_property_codes) if active_property_codes is not None else None
 
     @staticmethod
     def infer_period_from_legacy(legacy_period):
@@ -1455,7 +1455,7 @@ class DashboardPageService:
         # Canonical active-property codes from the shared utility.
         # When set, these override the property_code filter in WHERE clauses
         # to ensure sold/acquired/recap properties are handled consistently.
-        self.active_property_codes = sorted(active_property_codes) if active_property_codes else None
+        self.active_property_codes = sorted(active_property_codes) if active_property_codes is not None else None
 
     def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
         if self.allowed_property_numbers is not None:
