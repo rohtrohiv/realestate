@@ -16976,7 +16976,6 @@ def dashboard(request):
 				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
 			)""")
 			_rc_use_kpi_table = False
-			_rc_latest = None
 			# Check if the selected period is the current month — use KPI table if so
 			# (fact_lease_report has survivorship bias for incomplete months)
 			_rc_is_current_month = False
