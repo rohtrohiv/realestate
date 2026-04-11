@@ -80,6 +80,7 @@ urlpatterns = [
     path('acquisitions/market-research/', views.market_research_page, name='market_research'),
     path('api/market-research/', views.market_research_api, name='market_research_api'),
     path('api/property-snapshots/', views.property_snapshots_api, name='property_snapshots_api'),
+    path('api/service-card/<str:key>/', views.service_card_api, name='service_card_api'),
     path('api/activity-feed/', views.activity_feed_api, name='activity_feed_api'),
     path('api/budget-builder/load/', views.budget_builder_load, name='budget_builder_load'),
     path('api/budget-builder/save/', views.budget_builder_save, name='budget_builder_save'),

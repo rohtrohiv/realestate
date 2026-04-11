@@ -18204,6 +18204,28 @@ def dashboard(request):
 
 
 @login_required
+def service_card_api(request, key):
+	"""Return live service-card metadata for a given KPI key.
+
+	Tables/fields are introspected from Django models; raw SQL tables are
+	verified against the live database.  Called via AJAX when the gear icon
+	is clicked — replaces the hardcoded JS definitions.
+	"""
+	from django.http import JsonResponse
+	from dashboard.service_cards import get_card
+
+	card_type = request.GET.get('type', 'kpi')  # 'kpi' or 'perf'
+	context = {
+		'is_current_month': request.GET.get('is_current_month', '').lower() in ('true', '1'),
+		'turn_is_mtd': request.GET.get('turn_is_mtd', '').lower() in ('true', '1'),
+	}
+	card = get_card(key, card_type=card_type, context=context)
+	if card is None:
+		return JsonResponse({'error': 'Unknown service card: ' + key}, status=404)
+	return JsonResponse(card)
+
+
+@login_required
 def property_snapshots_api(request, _as_of_date=None):
 	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded).
 
@@ -19067,121 +19089,267 @@ def property_snapshots_api(request, _as_of_date=None):
 		print(f'[SNAPSHOT] Exposure query failed: {_exp_exc}')
 		traceback.print_exc()
 
-	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
+	# ── Occupancy: current month from drill-through, historical from PIT ──
+	# Same data sources as Total Units — occupancy is computed from unit statuses.
+	_occ_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+	# Expand codes with old recap codes for PIT queries — historical data may be
+	# under the old code (e.g., Coronado on Briarwood: new=139, old=711)
+	_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+	_pit_expanded_codes = list(_occ_active_codes)
+	for _new_c in _occ_active_codes:
+		_old_c = _recap_rev.get(_new_c)
+		if _old_c and _old_c not in _pit_expanded_codes:
+			_pit_expanded_codes.append(_old_c)
 	try:
-		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		# Use canonical active-property set for consistent filtering
-		if _snap_active_codes:
-			occ_qs = occ_qs.filter(property_number__in=_snap_active_codes)
-		elif allowed_property_numbers is not None:
-			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
-		elif allowed_property_names is not None:
-			occ_qs = occ_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else occ_qs.none()
-		if _state_prop_nums is not None and not _snap_active_codes:
-			occ_qs = occ_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else occ_qs.none()
-		if inv_list:
-			occ_qs = occ_qs.filter(investor__in=inv_list)
-		if mgr_list:
-			occ_qs = occ_qs.filter(regional_area_manager__in=mgr_list)
-		if comm_list:
-			occ_qs = occ_qs.filter(property_name__in=comm_list)
-		# Use the physical month close date (matching KPI period) for consistency
-		# Respect ?as_of= param so occupancy snapshot matches the overview date
-		_occ_kpi_date = None
-		if _snap_as_of:
-			try:
-				_occ_kpi_date = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-			except (ValueError, TypeError):
-				pass
-		if not _occ_kpi_date:
-			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
-				investor__icontains='livcor'
-			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
-		# Use the physical month close date (matching KPI period) for consistency.
-		# If _as_of_date is provided use it directly; otherwise look it up.
-		# Current month: use today's date so we get the latest snapshot (not last month with revenue)
+		occ_rows = []
 		if _viewing_current_month:
-			_occ_kpi_date = date.today()
-		elif _as_of_date:
-			_occ_kpi_date = _as_of_date
+			# ── Current month: compute from drill-through unit statuses ──
+			_occ_sql = (
+				"SELECT d.community_name, MIN(d.property_code) AS code,"
+				"  COUNT(*) AS total,"
+				"  COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'"
+				"    AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')"
+				"  ) AS occupied"
+				" FROM web_ai.total_unit_occupancy_drill_through d"
+				" LEFT JOIN web_ai.vw_property_source_of_truth sot"
+				"   ON sot.community_name = d.community_name"
+				" WHERE d.community_name IS NOT NULL"
+				"   AND TRIM(d.community_name::text) <> ''"
+				"   AND d.equity_partner NOT ILIKE '%%Livcor%%'"
+				"   AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
+				"   AND (sot.original_sold_date IS NULL)"
+			)
+			_occ_params = []
+			if comm_list:
+				_occ_comm_ph = ','.join(['%s'] * len(comm_list))
+				_occ_sql += f" AND d.community_name IN ({_occ_comm_ph})"
+				_occ_params.extend(comm_list)
+			if _state_prop_nums is not None:
+				if _state_prop_nums:
+					_occ_st_ph = ','.join(['%s'] * len(_state_prop_nums))
+					_occ_sql += f" AND d.property_code IN ({_occ_st_ph})"
+					_occ_params.extend(_state_prop_nums)
+				else:
+					_occ_sql += " AND 1=0"
+			_occ_sql += " GROUP BY d.community_name"
+			with connection.cursor() as _occ_cur:
+				_occ_cur.execute(_occ_sql, _occ_params)
+				for _on, _oc, _ot, _oo in _occ_cur.fetchall():
+					if _ot and _ot > 0:
+						occ_rows.append({
+							'name': _on,
+							'code': int(_oc) if _oc else 0,
+							'value': round(_oo / _ot * 100, 2),
+							'occupied': int(_oo),
+							'total': int(_ot),
+							'vacant': int(_ot - _oo),
+						})
 		else:
-			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
-				investor__icontains='livcor'
-			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
-		if _occ_kpi_date:
-			occ_latest = occ_qs.filter(snapshotdate__lte=_occ_kpi_date).aggregate(latest=Max('snapshotdate'))['latest']
-		else:
-			occ_latest = occ_qs.aggregate(latest=Max('snapshotdate'))['latest']
-		if occ_latest:
-			occ_rows_raw = list(occ_qs.filter(snapshotdate=occ_latest).values(
-				'property_number', 'property_name', 'total_units', 'occupied_units',
-			))
-			occ_rows = []
-			_occ_zero_alerts = []  # Properties with 0 occupied — data issue
-			for r in occ_rows_raw:
-				name = r['property_name']
-				pcode = r['property_number']
-				total = r['total_units'] or 0
-				occupied = r['occupied_units'] or 0
-				if name and total > 0:
-					# Current month: if 0 occupied, fall back to last known occupied count
-					if _viewing_current_month and occupied == 0:
-						try:
-							_prev_snap = occ_qs.filter(
-								property_number=pcode,
-								snapshotdate__lt=occ_latest,
-								occupied_units__gt=0,
-							).order_by('-snapshotdate').values('occupied_units', 'total_units', 'snapshotdate')[:1]
-							if _prev_snap:
-								_prev = _prev_snap[0]
-								occupied = int(_prev['occupied_units'])
-								total = int(_prev['total_units'] or total)
-								_occ_zero_alerts.append({
-									'name': name, 'code': pcode,
-									'fallback_date': _prev['snapshotdate'].strftime('%m/%d/%Y'),
-									'occupied': occupied, 'total': total,
-								})
-						except Exception:
-							pass
+			# ── Historical: SOT is the authority for the property list (same as Total Units).
+			# PIT aggregation provides occupancy data. Properties without PIT data
+			# still appear with SOT unit_count and 0 occupancy.
+			_pit_date = _as_of_date or date.today()
+
+			# Step 1: Get SOT active properties with unit_count
+			_sot_occ_map = {}  # name -> {code, units}
+			if _occ_active_codes:
+				_sot_ph = ','.join(['%s'] * len(_occ_active_codes))
+				with connection.cursor() as _sot_cur:
+					_sot_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_sot_ph})
+						  AND is_current_flag = 'Y'
+					""", _occ_active_codes)
+					for _sn, _sc, _su in _sot_cur.fetchall():
+						_sn = (_sn or '').strip()
+						if _sn and _sn not in _sot_occ_map:
+							_sot_occ_map[_sn] = {'code': int(_sc) if _sc else 0, 'units': int(_su or 0)}
+
+			# Step 2: Get PIT occupancy data
+			_pit_occ_map = {}  # name -> {total, occupied}
+			_occ_pit_sql = """
+				SELECT d.property_name, MIN(d.property_number) AS code,
+					COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE
+						fl.move_in_date IS NOT NULL
+						AND fl.move_in_date <= %s
+						AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+					) AS occupied
+				FROM web_ai.unit_level_details d
+				LEFT JOIN LATERAL (
+					SELECT fl2.move_in_date, fl2.moved_out_date
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+					  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+					  AND fl2.move_in_date IS NOT NULL
+					  AND fl2.move_in_date <= %s
+					  AND fl2.lease_start_date <= %s
+					ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
+					LIMIT 1
+				) fl ON true
+				WHERE d.property_name IS NOT NULL
+				  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+				  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
+			"""
+			_pit_params = [_pit_date, _pit_date, _pit_date, _pit_date]
+			if _pit_expanded_codes:
+				_pit_ph = ','.join(['%s'] * len(_pit_expanded_codes))
+				_occ_pit_sql += f" AND d.property_number IN ({_pit_ph})"
+				_pit_params.extend(_pit_expanded_codes)
+			if comm_list:
+				_pit_comm_ph = ','.join(['%s'] * len(comm_list))
+				_occ_pit_sql += f" AND d.property_name IN ({_pit_comm_ph})"
+				_pit_params.extend(comm_list)
+			_occ_pit_sql += " GROUP BY d.property_name"
+			_pit_occ_by_code = {}  # code -> PIT data
+			with connection.cursor() as _pit_cur:
+				_pit_cur.execute(_occ_pit_sql, _pit_params)
+				for _pn, _pc, _pt, _po in _pit_cur.fetchall():
+					_pn = (_pn or '').strip()
+					_pc_int = int(_pc) if _pc else 0
+					if _pn:
+						_pit_occ_map[_pn] = {'code': _pc_int, 'total': int(_pt), 'occupied': int(_po)}
+					if _pc_int:
+						_pit_occ_by_code[_pc_int] = {'code': _pc_int, 'total': int(_pt), 'occupied': int(_po)}
+
+			# Step 3: Build rows — SOT list is authoritative, PIT data merged on top.
+			# Match by: 1) exact name, 2) SOT code, 3) old recap code.
+			# Handles name mismatches (e.g. "The Everett" vs "The Everett at Ally Village")
+			# and recap code switches (e.g. code 711 → 139 for Coronado on Briarwood).
+			_occ_seen = set()
+			for _name, _sot in _sot_occ_map.items():
+				if comm_list and _name not in comm_list:
+					continue
+				if _name in _occ_seen:
+					continue
+				_occ_seen.add(_name)
+				# Try exact name match first
+				_pit = _pit_occ_map.get(_name)
+				# Fallback: match by SOT code
+				if not _pit:
+					_pit = _pit_occ_by_code.get(_sot['code'])
+				# Fallback: match by old recap code
+				if not _pit and _sot['code'] in _recap_rev:
+					_pit = _pit_occ_by_code.get(_recap_rev[_sot['code']])
+				if _pit and _pit['total'] > 0:
 					occ_rows.append({
-						'name': name,
-						'code': pcode,
-						'value': round(occupied / total * 100, 2),
-						'occupied': int(occupied),
-						'total': int(total),
-						'vacant': int(total - occupied),
+						'name': _name,
+						'code': _pit['code'] or _sot['code'],
+						'value': round(_pit['occupied'] / _pit['total'] * 100, 2),
+						'occupied': _pit['occupied'],
+						'total': _pit['total'],
+						'vacant': _pit['total'] - _pit['occupied'],
 					})
-			snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
-			# Send email alert for 0-occupied properties (current month only)
-			if _viewing_current_month and _occ_zero_alerts:
-				try:
-					from .graph_api import create_draft
-					_alert_lines = []
-					for _a in _occ_zero_alerts:
-						_alert_lines.append(
-							f"<tr><td style='padding:4px 8px;'>{_a['code']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['name']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['occupied']} / {_a['total']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['fallback_date']}</td></tr>"
-						)
-					_alert_body = (
-						"<p>The following properties reported <b>0 occupied units</b> in today's snapshot. "
-						"The last known occupancy was used as a fallback. Please investigate the data source.</p>"
-						"<table border='1' cellpadding='0' cellspacing='0' style='border-collapse:collapse;font-size:13px;'>"
-						"<tr style='background:#f5f5f5;font-weight:600;'>"
-						"<td style='padding:4px 8px;'>Code</td><td style='padding:4px 8px;'>Community</td>"
-						"<td style='padding:4px 8px;'>Fallback Occ</td><td style='padding:4px 8px;'>As Of</td></tr>"
-						+ ''.join(_alert_lines) + "</table>"
-					)
-					create_draft(
-						'theresa.morgan@olympusproperty.com',
-						f'Data Alert: {len(_occ_zero_alerts)} properties with 0% occupancy — fallback used',
-						_alert_body,
-					)
-				except Exception as _email_exc:
-					print(f'[SNAPSHOT] Occupancy alert email failed: {_email_exc}')
-	except Exception:
-		pass
+				elif _sot['units'] > 0:
+					# No PIT data — show SOT unit count with 0 occupancy
+					occ_rows.append({
+						'name': _name,
+						'code': _sot['code'],
+						'value': 0,
+						'occupied': 0,
+						'total': _sot['units'],
+						'vacant': _sot['units'],
+					})
+		snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
+	except Exception as _occ_exc:
+		print(f'[SNAPSHOT] Occupancy failed: {_occ_exc}')
+		import traceback
+		traceback.print_exc()
+
+	# ── Total Units: current month from drill-through, historical from SOT ──
+	# Both paths use vw_property_source_of_truth (via get_active_properties_for_period)
+	# as the authority for which properties are active and their unit counts.
+	# Current month: drill-through for live unit counts.
+	# Historical months: SOT unit_count field.
+	if _viewing_current_month:
+		try:
+			_tu_sql = (
+				"SELECT d.community_name, MIN(d.property_code) AS property_code, COUNT(*) AS unit_count"
+				" FROM web_ai.total_unit_occupancy_drill_through d"
+				" LEFT JOIN web_ai.vw_property_source_of_truth sot"
+				"   ON sot.community_name = d.community_name"
+				" WHERE d.community_name IS NOT NULL"
+				"   AND TRIM(d.community_name::text) <> ''"
+				"   AND d.equity_partner NOT ILIKE '%%Livcor%%'"
+				"   AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
+				"   AND (sot.original_sold_date IS NULL)"
+			)
+			_tu_params = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_tu_rls_ph = ','.join(['%s'] * len(allowed_property_names))
+					_tu_sql += f" AND d.community_name IN ({_tu_rls_ph})"
+					_tu_params.extend(allowed_property_names)
+				else:
+					_tu_sql += " AND 1=0"
+			if comm_list:
+				_tu_comm_ph = ','.join(['%s'] * len(comm_list))
+				_tu_sql += f" AND d.community_name IN ({_tu_comm_ph})"
+				_tu_params.extend(comm_list)
+			if _state_prop_nums is not None:
+				if _state_prop_nums:
+					_tu_st_ph = ','.join(['%s'] * len(_state_prop_nums))
+					_tu_sql += f" AND d.property_code IN ({_tu_st_ph})"
+					_tu_params.extend(_state_prop_nums)
+				else:
+					_tu_sql += " AND 1=0"
+			_tu_sql += " GROUP BY d.community_name ORDER BY d.community_name"
+			with connection.cursor() as _tu_cur:
+				_tu_cur.execute(_tu_sql, _tu_params)
+				_tu_rows = []
+				for _tu_name, _tu_code, _tu_count in _tu_cur.fetchall():
+					_tu_rows.append({
+						'name': _tu_name,
+						'code': int(_tu_code) if _tu_code else 0,
+						'value': int(_tu_count),
+					})
+				_tu_rows.sort(key=lambda r: r['value'], reverse=True)
+				snap['total_units'] = {
+					'label': 'Total Units',
+					'unit': '',
+					'prefix': '',
+					'rows': _tu_rows,
+				}
+		except Exception as _tu_exc:
+			print(f'[SNAPSHOT] Total units drill-through failed: {_tu_exc}')
+	else:
+		# ── Historical: use SOT unit_count via get_active_properties_for_period ──
+		try:
+			_hist_ref = _as_of_date or date.today()
+			_hist_active = _snap_active  # already computed above
+			if _hist_active and _hist_active.codes:
+				_hist_codes = list(_hist_active.codes)
+				_hist_ph = ','.join(['%s'] * len(_hist_codes))
+				with connection.cursor() as _hist_cur:
+					_hist_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_hist_ph})
+						  AND is_current_flag = 'Y'
+						ORDER BY community_name
+					""", _hist_codes)
+					_hist_rows = []
+					_hist_seen = set()
+					for _hn, _hc, _hu in _hist_cur.fetchall():
+						_hn = (_hn or '').strip()
+						if not _hn or _hn in _hist_seen:
+							continue
+						_hist_seen.add(_hn)
+						_hist_rows.append({
+							'name': _hn,
+							'code': int(_hc) if _hc else 0,
+							'value': int(_hu or 0),
+						})
+					_hist_rows.sort(key=lambda r: r['value'], reverse=True)
+					snap['total_units'] = {
+						'label': 'Total Units',
+						'unit': '',
+						'prefix': '',
+						'rows': _hist_rows,
+					}
+		except Exception as _hist_exc:
+			print(f'[SNAPSHOT] Total units SOT (historical) failed: {_hist_exc}')
 
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
@@ -22961,7 +23129,6 @@ def unit_detail_api(request):
 		try:
 			_as_of_date = datetime.strptime(_as_of_str, '%Y-%m-%d').date()
 			# Use PIT if the as-of date is before the current month
-			from datetime import timedelta
 			_today = date.today()
 			_this_month_start = _today.replace(day=1)
 			if _as_of_date < _this_month_start:
@@ -22969,26 +23136,51 @@ def unit_detail_api(request):
 		except (ValueError, TypeError):
 			pass
 
+	# ── Validate against SOT active property set for the selected period ──
+	# Only return data for properties that are active as of the selected date.
+	from .property_utils import get_active_properties_for_period
+	allowed_property_numbers, allowed_property_names_rls = _get_user_property_access(request)
+	_ref_date = _as_of_date or date.today()
+	_active = get_active_properties_for_period(
+		_ref_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names_rls,
+		exclude_livcor=True,
+	)
+	_active_names = _active.name_set() if _active else set()
+	if not all_props and prop_names:
+		# Filter requested names to only those that are active
+		prop_names = [p for p in prop_names if p in _active_names]
+		if not prop_names:
+			return JsonResponse({'count': 0, 'units': [], 'status_counts': {}, 'message': 'No active properties found for the selected period.'})
+
 	if _use_pit and _as_of_date:
 		return _unit_detail_pit(request, prop_names, all_props, _as_of_date)
 
 	# ── Live mode: use the drill-through view ──
-	clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"]
+	# Join to SOT to exclude sold properties (same rule as Total Units popup)
+	clauses = [
+		"d.equity_partner NOT ILIKE '%%Livcor%%'",
+		"d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'",
+		"(sot.original_sold_date IS NULL)",
+	]
 	params = []
 	if not all_props and prop_names:
 		ph = ','.join(['%s'] * len(prop_names))
-		clauses.append(f'community_name IN ({ph})')
+		clauses.append(f'd.community_name IN ({ph})')
 		params.extend(prop_names)
 
 	where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
 	sql = f"""
-		SELECT community_name, property_code, unit, "Floor Plan", type,
-			"Lease Start", "Lease End", "Move In", move_out_date,
-			"Effective Rent", "Market Rent", "Leased/Not Leased",
-			"Resident Name", "Lease Term"
-		FROM web_ai.total_unit_occupancy_drill_through
+		SELECT d.community_name, d.property_code, d.unit, d."Floor Plan", d.type,
+			d."Lease Start", d."Lease End", d."Move In", d.move_out_date,
+			d."Effective Rent", d."Market Rent", d."Leased/Not Leased",
+			d."Resident Name", d."Lease Term"
+		FROM web_ai.total_unit_occupancy_drill_through d
+		LEFT JOIN web_ai.vw_property_source_of_truth sot
+			ON sot.community_name = d.community_name
 		{where}
-		ORDER BY community_name, unit
+		ORDER BY d.community_name, d.unit
 	"""
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
@@ -23045,12 +23237,42 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 	from django.http import JsonResponse
 	from django.db import connection
 
+	# Build property filter — try name match first, with code fallback for
+	# properties whose name differs between SOT and unit_level_details
+	# (e.g. "The Everett" in SOT vs "The Everett at Ally Village" in unit_level_details).
+	from .property_utils import get_active_properties_for_period
+	_pit_active = get_active_properties_for_period(as_of_date, exclude_livcor=True)
+	_pit_recap_rev = _pit_active.recap_reverse if _pit_active else {}
+
+	# Build a set of codes for the requested property names (SOT code + old recap code)
+	_pit_name_codes = {}  # name -> [codes to try]
+	for _pn in (prop_names if not all_props else []):
+		_codes_for_name = []
+		for _c, _n in _pit_active.names.items():
+			if _n == _pn:
+				_codes_for_name.append(_c)
+				_old = _pit_recap_rev.get(_c)
+				if _old:
+					_codes_for_name.append(_old)
+		_pit_name_codes[_pn] = _codes_for_name
+
 	prop_clause = ''
-	params = [as_of_date, as_of_date]
+	params = [as_of_date, as_of_date, as_of_date]
 	if not all_props and prop_names:
-		ph = ','.join(['%s'] * len(prop_names))
-		prop_clause = f'AND d.property_name IN ({ph})'
-		params.extend(prop_names)
+		# Include both name match and code match for robustness
+		_all_codes = []
+		for _codes in _pit_name_codes.values():
+			_all_codes.extend(_codes)
+		if _all_codes:
+			_name_ph = ','.join(['%s'] * len(prop_names))
+			_code_ph = ','.join(['%s'] * len(_all_codes))
+			prop_clause = f'AND (d.property_name IN ({_name_ph}) OR d.property_number IN ({_code_ph}))'
+			params.extend(prop_names)
+			params.extend(_all_codes)
+		else:
+			ph = ','.join(['%s'] * len(prop_names))
+			prop_clause = f'AND d.property_name IN ({ph})'
+			params.extend(prop_names)
 
 	sql = f"""
 		SELECT
@@ -23081,10 +23303,13 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 			  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
 			  AND fl2.move_in_date IS NOT NULL
 			  AND fl2.move_in_date <= %s
-			ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC
+			  AND fl2.lease_start_date <= %s
+			ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
 			LIMIT 1
 		) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
 		WHERE 1=1 {prop_clause}
+		  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+		  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
 		ORDER BY d.property_name, d.unit_number
 	"""
 
@@ -23097,11 +23322,25 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 		except (ValueError, TypeError):
 			return None
 
+	# Build code -> SOT name mapping for name remapping
+	_pit_code_to_sot_name = {}
+	if _pit_active:
+		for _c, _n in _pit_active.names.items():
+			_pit_code_to_sot_name[_c] = _n
+			# Also map old recap codes to the SOT name
+			_old = _pit_recap_rev.get(_c)
+			if _old:
+				_pit_code_to_sot_name[_old] = _n
+
 	units = []
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
 		for r in cur.fetchall():
 			prop_name = r[0] or ''
+			# Remap to SOT name if unit_level_details uses a different name
+			_pit_code_val = int(r[1]) if r[1] else 0
+			if _pit_code_val and _pit_code_val in _pit_code_to_sot_name:
+				prop_name = _pit_code_to_sot_name[_pit_code_val]
 			unit_num = r[2] or ''
 			floor_plan = r[3] or ''
 			resident = r[4] or ''
@@ -27665,31 +27904,17 @@ def overview_page(request):
 	activity_feed = _build_activity_feed()
 
 	# ── Property list & unit count ──
-	# When a historical as-of date is selected, build from the snapshot so
-	# Communities/Units counts match the selected period.
-	# For the current month, use the live drill-through view.
+	# Both current and historical months use vw_property_source_of_truth
+	# (via get_active_properties_for_period) as the single source of truth
+	# for which properties are active and their unit counts.
+	# Current month: unit counts from drill-through (live).
+	# Historical months: unit counts from SOT unit_count field.
 	property_list = []
 	property_list_with_units = []  # [{name, units, code}, ...]
 	portfolio_unit_count = 0
-	_use_snapshot_for_props = bool(_selected_as_of and _selected_as_of < date.today().replace(day=1))
 	try:
-		if _use_snapshot_for_props and _display_snap_date:
-			# ── Historical: build from snapshot ──
-			_snap_rows = list(
-				current_snap.filter(property_name__isnull=False)
-				.exclude(property_name='')
-				.values('property_name', 'property_number', 'total_units')
-				.order_by('property_name')
-			)
-			for _sr in _snap_rows:
-				_pn = _sr['property_name']
-				_pc = _sr['property_number']
-				_tu = int(_sr['total_units'] or 0)
-				property_list.append(_pn)
-				property_list_with_units.append({'name': _pn, 'units': _tu, 'code': _pc or ''})
-				portfolio_unit_count += _tu
-		else:
-			# ── Current: build from live drill-through view, excluding Livcor and sold properties ──
+		if _is_current_month_selected:
+			# ── Current month: SOT for the property list, drill-through for unit counts ──
 			_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 			_plist_sql = (
 				"SELECT d.community_name, COUNT(*) as unit_count FROM " + _occ_view + " d"
@@ -27711,12 +27936,16 @@ def overview_page(request):
 			elif _state_filter:
 				_plist_sql += ' AND 1=0'
 			_plist_sql += ' GROUP BY d.community_name ORDER BY d.community_name'
-			# Build name->code map for enrichment
 			_comm_name_code = {}
 			try:
-				_comm_code_sql = "SELECT d.community_name, MIN(d.property_code) FROM web_ai.total_unit_occupancy_drill_through d LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL) GROUP BY d.community_name"
 				with connection.cursor() as _cc:
-					_cc.execute(_comm_code_sql)
+					_cc.execute(
+						"SELECT d.community_name, MIN(d.property_code)"
+						" FROM web_ai.total_unit_occupancy_drill_through d"
+						" LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name"
+						" WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL)"
+						" GROUP BY d.community_name"
+					)
 					for _cn, _pc in _cc.fetchall():
 						if _cn and _pc:
 							_comm_name_code[_cn.strip()] = _pc
@@ -27728,28 +27957,29 @@ def overview_page(request):
 					property_list.append(r[0])
 					property_list_with_units.append({'name': r[0], 'units': int(r[1]), 'code': _comm_name_code.get(r[0].strip(), '')})
 					portfolio_unit_count += int(r[1])
-		# Add recapped properties from snapshot
-		_plist_name_set = set(property_list)
-		for _old_num, _new_num in _recap_map.items():
-			_recap_name = _recap_names.get(_new_num)
-			if not _recap_name or _recap_name in _plist_name_set:
-				continue
-			if _old_num not in _snap_prop_numbers:
-				continue
-			try:
-				with connection.cursor() as _rc:
-					_rc.execute(
-						"SELECT total_units FROM web_ai.olympus_lease_trend_analysis "
-						"WHERE property_code = %s AND snapshot_date = %s LIMIT 1",
-						[_old_num, _display_snap_date]
-					)
-					_rc_row = _rc.fetchone()
-					if _rc_row and _rc_row[0]:
-						property_list.append(_recap_name)
-						property_list_with_units.append({'name': _recap_name, 'units': int(_rc_row[0]), 'code': _new_num})
-						portfolio_unit_count += int(_rc_row[0])
-			except Exception:
-				pass
+		else:
+			# ── Historical: use SOT (get_active_properties_for_period) for property list + unit_count ──
+			_sot_codes = _active_props.code_list() if _active_props else []
+			if _sot_codes:
+				_sot_ph = ','.join(['%s'] * len(_sot_codes))
+				with connection.cursor() as _sot_cur:
+					_sot_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_sot_ph})
+						  AND is_current_flag = 'Y'
+						ORDER BY community_name
+					""", _sot_codes)
+					_seen_names = set()
+					for _sn, _sc, _su in _sot_cur.fetchall():
+						_sn = (_sn or '').strip()
+						if not _sn or _sn in _seen_names:
+							continue
+						_seen_names.add(_sn)
+						_su = int(_su or 0)
+						property_list.append(_sn)
+						property_list_with_units.append({'name': _sn, 'units': _su, 'code': _sc or ''})
+						portfolio_unit_count += _su
 		property_list_with_units.sort(key=lambda x: x['name'].lower())
 		property_list.sort(key=str.lower)
 	except Exception as _ov_exc:
@@ -27757,6 +27987,79 @@ def overview_page(request):
 		property_list = []
 		property_list_with_units = []
 		portfolio_unit_count = 0
+
+	# ── Override total_units/total_properties from the property list ──
+	# The property list is built from the SOT (get_active_properties_for_period)
+	# which is the single source of truth. The snapshot table may not have all
+	# active properties. Use portfolio_unit_count for both current and historical.
+	if portfolio_unit_count > 0:
+		total_units = portfolio_unit_count
+		total_properties = len(property_list)
+
+	# ── Override avg_occ from the same source as the occupancy popup ──
+	# Current month: drill-through unit statuses. Historical: PIT reconstruction.
+	try:
+		if _is_current_month_selected:
+			with connection.cursor() as _oa_cur:
+				_oa_cur.execute("""
+					SELECT
+						COUNT(*) AS total,
+						COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'
+							AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')
+						) AS occupied
+					FROM web_ai.total_unit_occupancy_drill_through d
+					LEFT JOIN web_ai.vw_property_source_of_truth sot
+						ON sot.community_name = d.community_name
+					WHERE d.community_name IS NOT NULL
+						AND d.equity_partner NOT ILIKE '%%Livcor%%'
+						AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'
+						AND (sot.original_sold_date IS NULL)
+				""")
+				_oa_row = _oa_cur.fetchone()
+				if _oa_row and _oa_row[0] > 0:
+					avg_occ = round(_oa_row[1] / _oa_row[0] * 100, 1)
+		else:
+			_oa_date = _selected_as_of or date.today()
+			_oa_codes = list(_active_props.codes) if _active_props else []
+			# Expand with old recap codes (same as occupancy popup)
+			_oa_recap_rev = _active_props.recap_reverse if _active_props else {}
+			_oa_expanded = list(_oa_codes)
+			for _oa_nc in _oa_codes:
+				_oa_oc = _oa_recap_rev.get(_oa_nc)
+				if _oa_oc and _oa_oc not in _oa_expanded:
+					_oa_expanded.append(_oa_oc)
+			if _oa_expanded:
+				_oa_ph = ','.join(['%s'] * len(_oa_expanded))
+				with connection.cursor() as _oa_cur:
+					_oa_cur.execute(f"""
+						SELECT
+							COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE
+								fl.move_in_date IS NOT NULL
+								AND fl.move_in_date <= %s
+								AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+							) AS occupied
+						FROM web_ai.unit_level_details d
+						LEFT JOIN LATERAL (
+							SELECT fl2.move_in_date, fl2.moved_out_date
+							FROM web_ai.vw_fact_lease fl2
+							WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+							  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+							  AND fl2.move_in_date IS NOT NULL
+							  AND fl2.move_in_date <= %s
+							  AND fl2.lease_start_date <= %s
+							ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
+							LIMIT 1
+						) fl ON true
+						WHERE d.property_number IN ({_oa_ph})
+						  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+						  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
+					""", [_oa_date, _oa_date, _oa_date, _oa_date] + _oa_expanded)
+					_oa_row = _oa_cur.fetchone()
+					if _oa_row and _oa_row[0] > 0:
+						avg_occ = round(_oa_row[1] / _oa_row[0] * 100, 1)
+	except Exception as _oa_exc:
+		print(f'[OVERVIEW] Occupancy override failed: {_oa_exc}')
 
 	# ── LOCKED: Exposure card = same source as popup module ──
 	# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.

@@ -106,6 +106,7 @@ def _load_recap_map() -> Tuple[Dict[int, int], Dict[int, int], Dict[int, str]]:
 
 _LIVCOR_EXCLUSION_SQL = (
     "LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+    " AND LOWER(COALESCE(equity_partner,'')) NOT IN ('bx')"
 )
 
 
@@ -151,8 +152,10 @@ def get_active_properties_for_period(
     params: list = []
 
     # ── Acquisition gate ──
+    # Properties without an acquisition_date are developments (not yet completed)
+    # and should not be included in the active portfolio.
     where_clauses.append(
-        "(acquisition_date IS NULL OR acquisition_date <= %s)"
+        "acquisition_date IS NOT NULL AND acquisition_date <= %s"
     )
     params.append(period_date)
 
@@ -227,15 +230,9 @@ def get_active_properties_for_period(
     # ── Recap mapping ──
     recap_map, recap_reverse, recap_names = _load_recap_map()
 
-    # Include recapped properties: if the *old* code maps to a *new* code that
-    # is in our active set, include the old code as well (so snapshot data
-    # keyed by the old code is not lost).
-    recap_additions: dict = {}
-    for old_code, new_code in recap_map.items():
-        if new_code in codes and old_code not in codes:
-            recap_additions[old_code] = names.get(new_code, recap_names.get(new_code, ''))
-    codes = codes | set(recap_additions.keys())
-    names.update(recap_additions)
+    # Recap is used only for mapping report data to the new property_code.
+    # The old code should NOT appear as a separate active community —
+    # if it has a disposition date it is considered sold.
 
     return ActivePropertySet(
         codes=frozenset(codes),
