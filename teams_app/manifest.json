@@ -1,0 +1,61 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.16/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.16",
+  "version": "1.0.0",
+  "id": "6110a902-3c50-41e9-afee-5eff5d29d11c",
+  "developer": {
+    "name": "Olympus Property Management",
+    "websiteUrl": "https://olympusproperty.com",
+    "privacyUrl": "https://olympusproperty.com/privacy",
+    "termsOfUseUrl": "https://olympusproperty.com/terms"
+  },
+  "name": {
+    "short": "Olly",
+    "full": "Olly - AI Assistant"
+  },
+  "description": {
+    "short": "Your AI assistant for property management",
+    "full": "Olly is Olympus Property's AI assistant. She can monitor websites, answer questions about your portfolio, send updates, and communicate with you directly through Teams."
+  },
+  "icons": {
+    "color": "icon-color.png",
+    "outline": "icon-outline.png"
+  },
+  "accentColor": "#1a1a2e",
+  "bots": [
+    {
+      "botId": "6110a902-3c50-41e9-afee-5eff5d29d11c",
+      "scopes": [
+        "personal",
+        "team",
+        "groupChat"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["personal"],
+          "commands": [
+            {
+              "title": "status",
+              "description": "Check active monitor jobs and their status"
+            },
+            {
+              "title": "stop",
+              "description": "Stop monitoring the current job"
+            },
+            {
+              "title": "help",
+              "description": "See what Olly can do"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": []
+}

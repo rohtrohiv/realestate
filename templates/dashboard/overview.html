@@ -596,7 +596,7 @@
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openTradeOutSnapshot();" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
-          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('renewal_conversion',this);" title="12-month trend">
+          <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openKpiTrend('trade_out',this);" title="12-month trend">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
@@ -2155,14 +2155,53 @@ function renderPerformers(key) {
                 _snapshotData[_snapKeys[_si]].rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
             }
         }
+        // Build name-to-code map from all snapshot rows + _propInfoMap
+        var _nameCodeMap = {};
+        if (_snapshotData) {
+            Object.keys(_snapshotData).forEach(function(sk) {
+                if (_snapshotData[sk] && _snapshotData[sk].rows) {
+                    _snapshotData[sk].rows.forEach(function(r) {
+                        if (r.name && r.code && !_nameCodeMap[r.name]) _nameCodeMap[r.name] = String(r.code);
+                    });
+                }
+            });
+        }
+        if (_propInfoMap) {
+            Object.keys(_propInfoMap).forEach(function(n) {
+                if (n && _propInfoMap[n] && _propInfoMap[n].code && !_nameCodeMap[n]) _nameCodeMap[n] = String(_propInfoMap[n].code);
+            });
+        }
+        // Also pull from the server-rendered property list in the DOM
+        document.querySelectorAll('.ov-pu-row').forEach(function(row) {
+            var nm = (row.getAttribute('data-prop-name') || '').trim();
+            var cd = (row.getAttribute('data-code') || '').trim();
+            if (nm && cd && !_nameCodeMap[nm]) _nameCodeMap[nm] = cd;
+        });
+
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
+        // If snapshot data doesn't cover the missing ones, find them from the DOM property list
+        if (_missingNames.length < (_expectedCount - _rankCount)) {
+            var _allKnown = {};
+            _allNames.forEach(function(n) { _allKnown[n] = true; });
+            document.querySelectorAll('.ov-pu-row').forEach(function(row) {
+                var nm = (row.getAttribute('data-prop-name') || '').trim();
+                if (nm && !_allKnown[nm] && !_rankedNames[nm]) {
+                    _missingNames.push(nm);
+                    _allKnown[nm] = true;
+                }
+            });
+        }
         var _missingCount = _expectedCount - _rankCount;
         var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' not owned in prior year';
         _countBadge.style.background = '#FEF3C7';
         _countBadge.style.color = '#92400E';
         _countBadge.textContent = _badgeText;
         if (_missingNames.length) {
-            _countBadge.title = _missingNames.join(', ');
+            var _tooltipLines = _missingNames.map(function(n) {
+                var code = _nameCodeMap[n] || '';
+                return code ? code + ' - ' + n : n;
+            });
+            _countBadge.title = _tooltipLines.join('\n');
         } else {
             _countBadge.title = _missingCount + ' communit' + (_missingCount !== 1 ? 'ies' : 'y') + ' not available for this metric (no prior-year data)';
         }
@@ -2606,6 +2645,7 @@ var _kpiTrendCfg = {
   delinquency:        {label:'Delinquency',        unit:'%',color:'#D44040',decimals:2},
   service_requests:   {label:'Service Requests',   unit:'',color:'#2E86C1',decimals:0},
   avg_turn_time:      {label:'Avg Turn Time',      unit:' days',color:'#6D28D9',decimals:1},
+  trade_out:          {label:'Trade Out',          unit:'',color:'#E8B74A',decimals:0,prefix:'$'},
 };
 
 var _kpiTrendCacheAsOf = null;
@@ -2634,7 +2674,7 @@ function openKpiTrend(key, btnEl) {
   document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
   // Build tabs
   var tabsHtml = '';
-  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  var tabKeys = ['occupancy','revenue','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
   for (var i = 0; i < tabKeys.length; i++) {
     var tk = tabKeys[i];
     var tc = _kpiTrendCfg[tk];
@@ -2672,7 +2712,7 @@ function switchKpiTrend(key) {
   document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
   // Update tab active state
   var tabs = document.querySelectorAll('#kpiTrendTabs .ktp-tab');
-  var tabKeys = ['occupancy','revenue','renewal_conversion','exposure','delinquency','service_requests','avg_turn_time'];
+  var tabKeys = ['occupancy','revenue','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
   tabs.forEach(function(t, i) {
     t.classList.toggle('active', tabKeys[i] === key);
   });

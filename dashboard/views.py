@@ -85,11 +85,14 @@ def _get_insights_subheader(request=None):
 			.distinct().order_by('-enddateofmonth')[:24]
 		)
 
-		# Handle period_month from dashboard filter panel (takes priority over as_of)
+		# Handle period_month/quarter/year from dashboard filter panel (takes priority over as_of)
 		selected_as_of = None
 		_period_from_filter = ''
 		if request:
-			_pm_label = request.GET.get('period_month', '').strip()
+			_pm_labels = request.GET.getlist('period_month')
+			_pq_labels = request.GET.getlist('period_quarter')
+			_py_labels = request.GET.getlist('period_year')
+			_pm_label = _pm_labels[0].strip() if _pm_labels else ''
 			if _pm_label:
 				_pm_date = _month_label_to_date(_pm_label)
 				if _pm_date:
@@ -103,7 +106,27 @@ def _get_insights_subheader(request=None):
 							break
 					if not selected_as_of:
 						selected_as_of = _pm_end
-					_period_from_filter = _pm_label
+					# Show all selected months (e.g. "Jan 2025, Feb 2025")
+					_period_from_filter = ', '.join(m.strip().replace('-', ' ') for m in _pm_labels if m.strip())
+			elif _pq_labels:
+				# Quarter mode: display all selected quarters (e.g. "Q1 2025, Q2 2025")
+				import re as _pq_hdr_re
+				_pq_display = []
+				for _pq_l in _pq_labels:
+					_pq_hdr_match = _pq_hdr_re.match(r'(Q\d)[- ](\d{4})', _pq_l.strip())
+					if _pq_hdr_match:
+						_pq_display.append(f'{_pq_hdr_match.group(1)} {_pq_hdr_match.group(2)}')
+				_period_from_filter = ', '.join(_pq_display) if _pq_display else ''
+			elif _py_labels:
+				# Year mode: display all selected years (e.g. "2024, 2025")
+				_py_display = []
+				for _py_l in _py_labels:
+					_py_l = _py_l.strip()
+					if _py_l.lower() == 'all':
+						_py_display.append('All Years')
+					elif _py_l:
+						_py_display.append(_py_l)
+				_period_from_filter = ', '.join(_py_display) if _py_display else ''
 
 			if not selected_as_of:
 				_as_of_param = request.GET.get('as_of', '')
@@ -3300,7 +3323,8 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 	try:
 		field_map = [
 			('yoy_change_operating_revenue', 'yoy_operating_revenue'),
-			('yoy_change_expense', 'yoy_operating_expense'),
+			# NOTE: yoy_operating_expense excluded — column contains dollar amounts, not YoY %.
+			# The KPI fallback at line ~16030 calculates the real YoY % from OlympusLeaseKpisTrendMonthly.
 			('noi_percent_revenue', 'noi_percent_revenue'),
 			('executed_rent_yoy', 'executed_rent_yoy'),
 			('in_place_rent_per_sqft', 'in_place_rent_per_sqft'),
@@ -3326,7 +3350,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 
 	metric_specs = [
 		('yoy_change_operating_revenue', ['operating', 'revenue', 'yoy']),
-		('yoy_change_expense', ['expense', 'yoy']),
+		# yoy_change_expense excluded — column contains dollar amounts, not YoY %
 		('noi_percent_revenue', ['noi', 'revenue']),
 		('executed_rent_yoy', ['executed', 'rent', 'yoy']),
 		('in_place_rent_per_sqft', ['place', 'rent', 'sq'])
@@ -15487,6 +15511,8 @@ def dashboard(request):
 	else:
 		# Check period_month param (e.g. "Jan-2026") to determine if historical
 		_pm_param = request.GET.get('period_month', '').strip()
+		_pq_param = request.GET.get('period_quarter', '').strip()
+		_py_param = request.GET.get('period_year', '').strip()
 		if _pm_param:
 			import re as _pm_re, calendar as _pm_cal
 			_pm_match = _pm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm_param)
@@ -15496,6 +15522,21 @@ def dashboard(request):
 				_dashboard_is_current_month = (_pm_yr == _now.year and _pm_mon == _now.month)
 			else:
 				_dashboard_is_current_month = True
+		elif _pq_param:
+			# Quarter mode (e.g. "Q1-2026"): check if the current month falls within the selected quarter
+			import re as _pq_re
+			_pq_match = _pq_re.match(r'Q(\d)[- ](\d{4})', _pq_param)
+			if _pq_match:
+				_pq_num = int(_pq_match.group(1))
+				_pq_yr = int(_pq_match.group(2))
+				_pq_start = (_pq_num - 1) * 3 + 1
+				_pq_months = [_pq_start, _pq_start + 1, _pq_start + 2]
+				_dashboard_is_current_month = (_pq_yr == _now.year and _now.month in _pq_months)
+			else:
+				_dashboard_is_current_month = False
+		elif _py_param:
+			# Year mode (e.g. "2026" or "all"): never treat as current month since it aggregates multiple months
+			_dashboard_is_current_month = False
 		else:
 			_dashboard_is_current_month = True  # No param = current month
 
@@ -16402,7 +16443,7 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
-		from django.db.models import Case, When, Value, DecimalField as _DF
+		from django.db.models import Case, When, Value, DecimalField as _DF, Q
 		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
 		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
 		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
@@ -16888,6 +16929,7 @@ def dashboard(request):
 			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
 
 			# Build property filter
+			_rc_latest = None
 			rc_where = []
 			rc_params = []
 			if _prop_nums:
@@ -17162,41 +17204,95 @@ def dashboard(request):
 				_enr_wh, _enr_p = ' AND 1=0', []
 			else:
 				_enr_wh, _enr_p = '', []
-			# 1. Delinquency total dollars (latest fiscal period only)
+			# ── Build reusable period date ranges for enrichment queries ──
+			import calendar as _enr_cal
+			_period_date_ranges = []  # list of (start_date_str, end_date_str)
+			_period_fiscal_labels = []  # list of "Mon-YY" strings for delinquency
+			if sel_mode == 'month' and selected_months:
+				for _enr_pm in selected_months:
+					_enr_mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', _enr_pm)
+					if _enr_mm:
+						_enr_mon = list(_enr_cal.month_abbr).index(_enr_mm.group(1))
+						_enr_yr = int(_enr_mm.group(2))
+						_enr_ld = _enr_cal.monthrange(_enr_yr, _enr_mon)[1]
+						_period_date_ranges.append((f'{_enr_yr}-{_enr_mon:02d}-01', f'{_enr_yr}-{_enr_mon:02d}-{_enr_ld:02d}'))
+						_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_mon]}-{str(_enr_yr)[2:]}')
+			elif sel_mode == 'quarter' and selected_quarters:
+				for _enr_pq in selected_quarters:
+					_enr_qm = re.match(r'Q(\d)[- ](\d{4})', _enr_pq)
+					if _enr_qm:
+						_enr_qnum = int(_enr_qm.group(1))
+						_enr_qyr = int(_enr_qm.group(2))
+						_enr_q_start = (_enr_qnum - 1) * 3 + 1
+						_enr_q_end = _enr_q_start + 2
+						_enr_ld = _enr_cal.monthrange(_enr_qyr, _enr_q_end)[1]
+						_period_date_ranges.append((f'{_enr_qyr}-{_enr_q_start:02d}-01', f'{_enr_qyr}-{_enr_q_end:02d}-{_enr_ld:02d}'))
+						for _enr_m in range(_enr_q_start, _enr_q_end + 1):
+							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_qyr)[2:]}')
+			elif sel_mode == 'year' and selected_years:
+				for _enr_y in selected_years:
+					if _enr_y and _enr_y != 'all':
+						_period_date_ranges.append((f'{_enr_y}-01-01', f'{_enr_y}-12-31'))
+						for _enr_m in range(1, 13):
+							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_y)[2:]}')
+
+			def _build_period_date_filter(col_name):
+				"""Build a period-aware WHERE clause for a given date column."""
+				if not _period_date_ranges:
+					return '', []
+				_parts = []
+				_params = []
+				for _start, _end in _period_date_ranges:
+					_parts.append(f'({col_name} >= %s AND {col_name} <= %s)')
+					_params.extend([_start, _end])
+				return ' AND (' + ' OR '.join(_parts) + ')', _params
+
+			# 1. Delinquency total dollars (period-aware)
+			if _period_fiscal_labels:
+				_del_ph = ','.join(['%s'] * len(_period_fiscal_labels))
+				_del_date_wh = f' AND "Fiscal As Of month Year" IN ({_del_ph})'
+				_del_date_p = list(_period_fiscal_labels)
+			else:
+				_del_date_wh = ' AND "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)'
+				_del_date_p = []
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through'
-					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
-					_enr_p)
+					' WHERE 1=1' + _del_date_wh + _enr_wh,
+					_del_date_p + _enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
 				_amt = float(str(_dr[0]).replace('$', '').replace(',', ''))
 				kpi_overrides['delinquency_total_dollars'] = f'${_amt/1_000_000:.1f}M' if _amt >= 1_000_000 else f'${_amt/1_000:.1f}K'
 				kpi_overrides['delinquency_unit_count'] = int(_dr[1] or 0)
-			# 2. Service requests avg days open
+			# 2. Service requests avg days open (period-aware)
+			_sr_date_wh, _sr_date_p = _build_period_date_filter('created_date')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG(days_open), COUNT(*) FROM web_ai.service_request_drill_through'
-					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh,
-					_enr_p)
+					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh + _sr_date_wh,
+					_enr_p + _sr_date_p)
 				_sr = _c.fetchone() or (None, None)
 			if _sr[0] is not None:
 				kpi_overrides['service_avg_days'] = round(float(_sr[0]), 1)
-			# 3. Trade out metrics
+			# 3. Trade out metrics (period-aware)
+			_to_date_wh, _to_date_p = _build_period_date_filter('"Current Lease Start Date"')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG("Trade Out $"), COUNT(*), COUNT(*) FILTER (WHERE "Trade Out $" > 0)'
-					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh,
-					_enr_p)
+					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh + _to_date_wh,
+					_enr_p + _to_date_p)
 				_tor = _c.fetchone() or (None, None, None)
 			if _tor[0] is not None:
 				kpi_overrides['avg_trade_out'] = round(float(_tor[0]), 0)
 				kpi_overrides['trade_out_count'] = int(_tor[1] or 0)
 				kpi_overrides['trade_out_positive'] = int(_tor[2] or 0)
-			# 4. Avg turn time units in progress
+			# 4. Avg turn time units in progress (period-aware)
+			_tt_date_wh, _tt_date_p = _build_period_date_filter('"Previous Lease Move Out"')
 			with _enr_conn.cursor() as _c:
-				if _enr_wh:
-					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through WHERE' + _enr_wh[5:], _enr_p)
+				if _enr_wh or _tt_date_wh:
+					_tt_where = ' WHERE ' + ' AND '.join(filter(None, [_enr_wh.lstrip(' AND ') if _enr_wh else '', _tt_date_wh.lstrip(' AND ') if _tt_date_wh else '']))
+					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through' + _tt_where, _enr_p + _tt_date_p)
 				else:
 					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through', [])
 				_ttr = _c.fetchone() or (0,)
@@ -18051,7 +18147,9 @@ def dashboard(request):
 
 	# ── Current month: override service requests with live drill-through count ──
 	# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
-	if _dashboard_is_current_month:
+	# Only apply for single-month views (not quarter/year aggregates which have their own period-filtered values)
+	_sr_period_mode = request.GET.get('period_mode', '').strip()
+	if _dashboard_is_current_month and _sr_period_mode not in ('quarter', 'year'):
 		try:
 			kpi = context.get('kpi') or {}
 			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
@@ -18250,6 +18348,18 @@ def property_snapshots_api(request, _as_of_date=None):
 				pass
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Cache check: snapshot API is expensive (30-50 queries); cache for 30 min ──
+	from django.core.cache import cache as _snap_cache
+	import hashlib as _snap_hl
+	_snap_rls = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_snap_qs_raw = request.GET.urlencode()
+	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_qs_raw.encode()).hexdigest()}'
+	if request.GET.get('rebuild') != '1':
+		_snap_cached = _snap_cache.get(_snap_cache_key)
+		if _snap_cached is not None:
+			return JsonResponse(_snap_cached)
+
 	snap = {}
 	latest = None  # Will be set by the KPI query below; used by trade out snapshot
 
@@ -18258,9 +18368,38 @@ def property_snapshots_api(request, _as_of_date=None):
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
 
-	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
+	# Parse period filter (month/quarter/year) so snapshot KPIs respect the selected period
 	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
+	_period_quarter_labels = [v for v in request.GET.getlist('period_quarter') if v]
+	_period_year_labels = [v for v in request.GET.getlist('period_year') if v]
 	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
+	_snap_period_mode = request.GET.get('period_mode', '').strip()
+
+	# Build list of (year, month) tuples for the selected period range
+	_snap_period_months = []  # list of (year, month) tuples
+	if _period_month_labels:
+		import calendar as _snap_cal
+		for _spm in _period_month_labels:
+			import re as _spm_re
+			_spm_m = _spm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _spm.strip())
+			if _spm_m:
+				_snap_period_months.append((int(_spm_m.group(2)), list(_snap_cal.month_abbr).index(_spm_m.group(1))))
+	elif _period_quarter_labels:
+		for _spq in _period_quarter_labels:
+			import re as _spq_re
+			_spq_m = _spq_re.match(r'Q(\d)[- ](\d{4})', _spq.strip())
+			if _spq_m:
+				_spq_num = int(_spq_m.group(1))
+				_spq_yr = int(_spq_m.group(2))
+				_spq_start = (_spq_num - 1) * 3 + 1
+				for _spq_mon in range(_spq_start, _spq_start + 3):
+					_snap_period_months.append((_spq_yr, _spq_mon))
+	elif _period_year_labels:
+		for _spy in _period_year_labels:
+			_spy = _spy.strip()
+			if _spy and _spy.lower() != 'all' and _spy.isdigit():
+				for _spy_mon in range(1, 13):
+					_snap_period_months.append((int(_spy), _spy_mon))
 
 	# If no as_of_date was provided but period_month is set, use it as the as_of_date
 	# so the popup data matches the Property Overview page's selected month
@@ -18373,7 +18512,20 @@ def property_snapshots_api(request, _as_of_date=None):
 			or (_as_of_date == _today_snap)  # Explicitly today
 			or (_as_of_date.year == _today_snap.year and _as_of_date.month == _today_snap.month)  # Any date in current month
 		)
-		if _is_current_snap:
+		# For quarter/year: aggregate across all months in the selected period
+		_snap_multi_month = (
+			_snap_period_mode in ('quarter', 'year')
+			and len(_snap_period_months) > 1
+		)
+		if _snap_multi_month:
+			# Build Q filter for all selected (year, month) pairs
+			from django.db.models import Q as _SnapQ
+			_snap_q = _SnapQ()
+			for _sym, _smm in _snap_period_months:
+				_snap_q |= _SnapQ(enddateofmonth__year=_sym, enddateofmonth__month=_smm)
+			_snap_filtered = kpi_qs.filter(_snap_q)
+			latest = _snap_filtered.aggregate(latest=Max('enddateofmonth'))['latest']
+		elif _is_current_snap:
 			# Current month: use latest enddateofmonth regardless of revenue
 			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
 			latest = _kpi_latest_any
@@ -18404,13 +18556,33 @@ def property_snapshots_api(request, _as_of_date=None):
 				if _as_of_date:
 					_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
 				latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
-		if latest:
+		rows = []
+		if _snap_multi_month and _snap_period_months:
+			# Aggregate per-property across all months in the selected period
+			from django.db.models import Avg as _SnapAvg, Sum as _SnapSum
+			rows = list(_snap_filtered.values(
+				'property_number', 'property_name',
+			).annotate(
+				exposure=_SnapAvg('exposure'),
+				delinquency=_SnapAvg('delinquency'),
+				renewel_conversion=_SnapAvg('renewel_conversion'),
+				expirations=_SnapSum('expirations'),
+				renewed=_SnapSum('renewed'),
+				service_request=_SnapSum('service_request'),
+				average_turn_time=_SnapAvg('average_turn_time'),
+				total_rental_income=_SnapSum('total_rental_income'),
+				total_operating_expense=_SnapSum('total_operating_expense'),
+			))
+			if not latest:
+				latest = date.today()  # fallback for downstream code that needs a date
+		elif latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
 				'renewel_conversion', 'expirations', 'renewed',
 				'service_request', 'average_turn_time', 'total_rental_income',
 				'total_operating_expense',
 			))
+		if rows:
 			exp, deli, rc, sr, att, rev, opex = [], [], [], [], [], [], []
 			# Build property name -> code map for enrichment
 			_name_to_code = {}
@@ -18514,9 +18686,12 @@ def property_snapshots_api(request, _as_of_date=None):
 								_fler_by_code[int(_fc)] = (int(_fe), int(_fr))
 					except Exception:
 						pass
+					# Batch-fetch all KPI expirations/renewed in one query (avoids N+1 loop)
+					_kpi_batch = {}
+					for _kb in kpi_qs.filter(enddateofmonth=latest, property_number__in=list(_prop_code_map.keys())).values('property_number', 'expirations', 'renewed'):
+						_kpi_batch[int(_kb['property_number'])] = _kb
 					for _pc, (_pname, _rc_val) in _prop_code_map.items():
-						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').order_by('enddateofmonth')[:1]
-						_kpi_r = _kpi_r[0] if _kpi_r else None
+						_kpi_r = _kpi_batch.get(_pc)
 						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
 						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
 						# FLER confirmation: if KPI shows 0 renewed but FLER has data, use FLER
@@ -18528,26 +18703,34 @@ def property_snapshots_api(request, _as_of_date=None):
 							elif _fler[0] > _exp:
 								# FLER has more expirations (more complete) — use FLER
 								_exp, _ren = _fler
-						# vw_fact_lease fallback: if still 0 renewed, check renewal_start_date
-						# (catches renewals that FLER has no record of yet)
-						if _ren == 0 and _exp > 0:
-							try:
-								with connection.cursor() as _vfl_cur:
-									_vfl_cur.execute("""
-										SELECT COUNT(*) FROM web_ai.vw_fact_lease
-										WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = %s
-										AND lease_end_date >= %s AND lease_end_date <= %s
-										AND renewal_start_date IS NOT NULL
-										AND occupancy_status IN ('Current resident', 'Former resident')
-										AND (moved_out_date IS NULL OR moved_out_date >= %s)
-									""", [_pc, latest.replace(day=1), latest, latest.replace(day=1)])
-									_vfl_ren = _vfl_cur.fetchone()[0]
-									if _vfl_ren > 0:
-										_ren = _vfl_ren
-							except Exception:
-								pass
+						# vw_fact_lease fallback is batched below after loop
 						_conv = round(_ren / _exp * 100, 2) if _exp > 0 else 0.0
 						rc.append({'name': _pname, 'code': _pc, 'value': _conv, 'expirations': _exp, 'renewed': _ren})
+					# Batch vw_fact_lease fallback for properties with 0 renewed but >0 expirations
+					_vfl_zero = [r for r in rc if r['renewed'] == 0 and r['expirations'] > 0]
+					if _vfl_zero:
+						try:
+							_vfl_codes = [int(r['code']) for r in _vfl_zero]
+							_vfl_ph = ','.join(['%s'] * len(_vfl_codes))
+							with connection.cursor() as _vfl_cur:
+								_vfl_cur.execute(f"""
+									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+									       COUNT(*) AS ren_count
+									FROM web_ai.vw_fact_lease
+									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
+									AND lease_end_date >= %s AND lease_end_date <= %s
+									AND renewal_start_date IS NOT NULL
+									AND occupancy_status IN ('Current resident', 'Former resident')
+									AND (moved_out_date IS NULL OR moved_out_date >= %s)
+									GROUP BY prop_code
+								""", _vfl_codes + [latest.replace(day=1), latest, latest.replace(day=1)])
+								_vfl_map = {int(r[0]): int(r[1]) for r in _vfl_cur.fetchall()}
+							for r in rc:
+								if r['renewed'] == 0 and r['expirations'] > 0 and int(r['code']) in _vfl_map:
+									r['renewed'] = _vfl_map[int(r['code'])]
+									r['value'] = round(r['renewed'] / r['expirations'] * 100, 2)
+						except Exception:
+							pass
 				elif _prop_code_map:
 					from django.db import connection as _rc_conn
 					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
@@ -19884,21 +20067,15 @@ def property_snapshots_api(request, _as_of_date=None):
 			if comm_list:
 				fin_qs = fin_qs.filter(property_name__in=comm_list)
 
-			# Respect as_of
-			curr_month = None
-			if _snap_as_of:
-				try:
-					curr_month = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					if not fin_qs.filter(enddateofmonth=curr_month).exists():
-						curr_month = fin_qs.filter(enddateofmonth__lte=curr_month).aggregate(latest=Max('enddateofmonth'))['latest']
-				except (ValueError, TypeError):
-					pass
-			if not curr_month:
-				curr_month = fin_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			# Respect as_of — use _as_of_date to cap the month range
 			_fin_fb_base = fin_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else fin_qs
 			curr_month = _fin_fb_base.aggregate(latest=Max('enddateofmonth'))['latest']
 			if curr_month:
-				prior_month = curr_month.replace(year=curr_month.year - 1)
+				import calendar as _fb_cal
+				prior_month = date(
+					curr_month.year - 1, curr_month.month,
+					_fb_cal.monthrange(curr_month.year - 1, curr_month.month)[1]
+				)
 				# Find closest prior year month
 				prior_actual = (
 					fin_qs.filter(enddateofmonth__lte=prior_month)
@@ -20594,6 +20771,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception:
 		snap['_excluded_livcor'] = []
 
+	# Cache the result for 30 minutes (rankings data doesn't change frequently)
+	try:
+		_snap_cache.set(_snap_cache_key, snap, 1800)
+	except Exception:
+		pass  # Don't fail the request if caching fails
 	return JsonResponse(snap)
 
 
@@ -22002,6 +22184,7 @@ def kpi_trends_api(request):
 		'service_requests': [],
 		'avg_turn_time': [],
 		'revenue': [],
+		'trade_out': [],
 	}
 
 	# Get occupancy trend: last snapshot per month from OlympusLeaseTrendAnalysis
@@ -22027,6 +22210,59 @@ def kpi_trends_api(request):
 	except Exception:
 		pass
 
+	# Trade out trend: avg Trade Out $ per month from fact_lease_trade_out
+	to_by_month = {}
+	try:
+		_to_clauses = [
+			'"Trade_Out_$" IS NOT NULL',
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date <= %s',
+		]
+		_to_params = [start, ref]
+		# Restrict to KPI portfolio (exclude LivCor)
+		_to_clauses.append(
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
+			'(SELECT DISTINCT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
+			' WHERE equity_partner NOT ILIKE \'Livcor\')'
+		)
+		# RLS: property access filters
+		if allowed_property_numbers is not None:
+			if allowed_property_numbers:
+				_to_clauses.append(
+					'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+					+ ','.join(['%s'] * len(allowed_property_numbers)) + ')'
+				)
+				_to_params.extend(allowed_property_numbers)
+			else:
+				_to_clauses.append('1=0')
+		# State filter (reuse _sp from above if set)
+		if _st:
+			try:
+				if _sp:
+					_to_clauses.append(
+						'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+						+ ','.join(['%s'] * len(_sp)) + ')'
+					)
+					_to_params.extend(_sp)
+				else:
+					_to_clauses.append('1=0')
+			except NameError:
+				_to_clauses.append('1=0')
+		_to_where = ' WHERE ' + ' AND '.join(_to_clauses)
+		_to_sql = (
+			f'SELECT DATE_TRUNC(\'month\', "Current_lease_Lease_Start"::date) AS mo,'
+			f' AVG("Trade_Out_$"::numeric) AS avg_to'
+			f' FROM web_ai.fact_lease_trade_out{_to_where}'
+			f' GROUP BY 1 ORDER BY 1'
+		)
+		with connection.cursor() as _tc:
+			_tc.execute(_to_sql, _to_params)
+			for _r in _tc.fetchall():
+				if _r[0] and _r[1] is not None:
+					to_by_month[(_r[0].year, _r[0].month)] = round(float(_r[1]), 0)
+	except Exception:
+		pass
+
 	for r in rows:
 		dt = r['enddateofmonth']
 		labels.append(dt.strftime('%b %y'))
@@ -22038,6 +22274,7 @@ def kpi_trends_api(request):
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
 		rev = rev_by_month.get(dt)
 		series['revenue'].append(round(float(rev) / 1_000_000, 1) if rev is not None else None)
+		series['trade_out'].append(to_by_month.get((dt.year, dt.month), None))
 
 	# Determine actual "as of" date for display:
 	# For the current month, use the latest available snapshot date (data may be through today only).
@@ -22942,163 +23179,17 @@ def yoy_expense_breakdown_api(request):
 	code_to_name = {v: k for k, v in _name_to_code.items()}
 
 	# GL accounts 5xxx-6xxx = Operating Expense
-	sections = _yoy_gl_breakdown(
+	result = _yoy_gl_breakdown(
 		prop_numbers, _kpi_month_end, _kpi_py_end,
 		"category_name ~ '^[5-6]'",
 		_kpi_curr, _kpi_prior, code_to_name,
 	)
 
-	# Prior year ISA lines
-	prior_lines = list(
-		IncomeStatementActual.objects.filter(
-			property_name__in=prop_names, year=py_year, month=month,
-			category='Expense', is_summary_line=False,
-		).exclude(amount__isnull=True)
-		.order_by('property_name', 'subcategory', 'account_name')
-		.values('property_name', 'account_code', 'account_name', 'subcategory', 'amount')
-	)
-
-	prior_map = {}
-	for r in prior_lines:
-		key = (r['property_name'], r['account_name'])
-		prior_map[key] = prior_map.get(key, 0) + float(r['amount'] or 0)
-
-	_props_with_prior_isa = set(r['property_name'] for r in prior_lines)
-
-	# Fallback: IncomeStatementSummary annual / 12 for missing prior year
-	# Summary data is at subcategory level (e.g. "Payroll & Benefits") — not GL account level.
-	# Store in a separate map keyed by (prop, subcategory) so we can match against current ISA subcategories.
-	_prior_subcat_map = {}  # (prop, subcategory) → monthly estimated amount
-	_props_missing_prior = [p for p in prop_names if p not in _props_with_prior_isa]
-	if _props_missing_prior:
-		from .models import IncomeStatementSummary
-		_summary_lines = list(
-			IncomeStatementSummary.objects.filter(
-				property_name__in=_props_missing_prior,
-				year=py_year, period_type='annual', category='Expense',
-			).exclude(amount__isnull=True).exclude(amount=0)
-			.exclude(account_name__startswith='Total ')
-			.values('property_name', 'account_name', 'amount')
-		)
-		for r in _summary_lines:
-			key = (r['property_name'], r['account_name'])
-			monthly_est = round(float(r['amount'] or 0) / 12, 2)
-			_prior_subcat_map[key] = _prior_subcat_map.get(key, 0) + monthly_est
-
-	from collections import OrderedDict
-	sections = OrderedDict()
-
-	# Group current lines by property + subcategory for summary-fallback matching
-	# For properties with ISA prior detail, match by account_name as before.
-	# For properties using summary fallback, match by subcategory.
-	for r in curr_lines:
-		prop = r['property_name']
-		if prop not in sections:
-			sections[prop] = []
-		curr_amt = float(r['amount'] or 0)
-		if prop in _props_with_prior_isa:
-			prior_amt = prior_map.pop((prop, r['account_name']), 0)
-		else:
-			prior_amt = 0  # assigned at subcategory level below
-		yoy_pct = round((curr_amt - prior_amt) / prior_amt * 100, 2) if prior_amt else None
-		prop_total = _kpi_curr.get(prop, 0)
-		pct_of_total = round(curr_amt / prop_total * 100, 1) if prop_total else None
-		sections[prop].append({
-			'account_code': r.get('account_code') or '',
-			'account': r['account_name'],
-			'subcategory': r['subcategory'] or '',
-			'current': round(curr_amt, 2),
-			'prior': round(prior_amt, 2),
-			'yoy_pct': yoy_pct,
-			'pct_of_total': pct_of_total,
-		})
-
-	# For properties using summary fallback, insert prior amounts as subcategory summary rows
-	# between the GL detail lines, rather than trying to match individual GL accounts.
-	for prop in _props_missing_prior:
-		lines = sections.get(prop, [])
-		if not lines:
-			continue
-		# Group current lines by subcategory to compute current subtotals
-		_subcat_totals = {}
-		for l in lines:
-			sc = l['subcategory']
-			_subcat_totals[sc] = _subcat_totals.get(sc, 0) + l['current']
-		# Build new lines list: GL detail grouped by subcategory with a summary row per subcategory
-		_seen_subcats = set()
-		new_lines = []
-		for l in lines:
-			sc = l['subcategory']
-			if sc not in _seen_subcats:
-				_seen_subcats.add(sc)
-				# Insert subcategory summary row with prior year data
-				sc_curr = _subcat_totals.get(sc, 0)
-				sc_prior = _prior_subcat_map.pop((prop, sc), 0)
-				sc_yoy = round((sc_curr - sc_prior) / sc_prior * 100, 2) if sc_prior else None
-				prop_total = _kpi_curr.get(prop, 0)
-				sc_pct = round(sc_curr / prop_total * 100, 1) if prop_total else None
-				new_lines.append({
-					'account_code': '',
-					'account': sc,
-					'subcategory': sc,
-					'current': round(sc_curr, 2),
-					'prior': round(sc_prior, 2),
-					'yoy_pct': sc_yoy,
-					'pct_of_total': sc_pct,
-					'is_subcategory': True,
-				})
-		sections[prop] = new_lines
-		# Any remaining prior subcategories not in current data
-		for (p, sc), amt in list(_prior_subcat_map.items()):
-			if p == prop:
-				sections[prop].append({
-					'account_code': '',
-					'account': sc, 'subcategory': sc,
-					'current': 0, 'prior': round(amt, 2),
-					'yoy_pct': -100.0, 'pct_of_total': 0,
-					'is_subcategory': True,
-				})
-				del _prior_subcat_map[(p, sc)]
-
-	# Prior-only lines (from ISA prior detail, not summary fallback)
-	for (prop, acct), amt in prior_map.items():
-		if prop in _props_with_prior_isa and (prop in sections or prop in prop_names):
-			if prop not in sections:
-				sections[prop] = []
-			sections[prop].append({
-				'account_code': '',
-				'account': acct, 'subcategory': '', 'current': 0, 'prior': round(amt, 2), 'yoy_pct': -100.0, 'pct_of_total': 0,
-			})
-
-	result = []
-	for prop in prop_names:
-		lines = sections.get(prop, [])
-		kpi_curr_exp = _kpi_curr.get(prop, 0)
-		kpi_prior_exp = _kpi_prior.get(prop, 0)
-		isa_curr_total = sum(l['current'] for l in lines)
-		isa_prior_total = sum(l['prior'] for l in lines)
-		# Use the sum of displayed lines so the total row matches what the user sees
-		curr_total = isa_curr_total
-		prior_total = isa_prior_total
-		yoy_total = round((curr_total - prior_total) / prior_total * 100, 2) if prior_total else None
-		has_prior_detail = prop in _props_with_prior_isa
-		# pct_of_total uses ISA current total as denominator so percentages add to 100%
-		for l in lines:
-			l['pct_of_total'] = round(l['current'] / isa_curr_total * 100, 1) if isa_curr_total else None
-		result.append({
-			'property': prop,
-			'lines': lines,
-			'curr_total': round(curr_total, 2),
-			'prior_total': round(prior_total, 2),
-			'yoy_total': yoy_total,
-			'has_prior_detail': has_prior_detail,
-		})
-
 	return JsonResponse({
-		'sections': result,
+		'sections': sections,
 		'month': f'{month:02d}/{year}',
 		'prior_month': f'{month:02d}/{py_year}',
-		'count': sum(len(s['lines']) for s in result),
+		'count': sum(len(s['lines']) for s in sections),
 	})
 
 
@@ -28632,9 +28723,16 @@ def overview_page(request):
 		context['user_signature_html'] = _user_sig or ''
 	except Exception:
 		context['user_signature_html'] = ''
-	# Snapshot data loads async via AJAX — page renders immediately, rankings fill in after.
-	context['snapshot_data_json'] = '{}'
-	context['snapshot_as_of'] = (_today if _is_current_month_selected else latest_kpi_date).strftime('%Y-%m-%d') if (_today if _is_current_month_selected else latest_kpi_date) else ''
+	# Precompute snapshot data server-side to avoid slow AJAX roundtrip.
+	# The overview page is cached for 30 min so this only runs once.
+	_snap_as_of_date = _today if _is_current_month_selected else latest_kpi_date
+	context['snapshot_as_of'] = _snap_as_of_date.strftime('%Y-%m-%d') if _snap_as_of_date else ''
+	try:
+		_snap_response = property_snapshots_api(request, _as_of_date=_snap_as_of_date)
+		context['snapshot_data_json'] = _snap_response.content.decode('utf-8') if hasattr(_snap_response, 'content') else '{}'
+	except Exception as _snap_exc:
+		print(f'[OVERVIEW] Inline snapshot precompute failed: {_snap_exc}')
+		context['snapshot_data_json'] = '{}'
 	# Cache the context for 30 minutes (overview data doesn't change frequently)
 	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
@@ -30072,6 +30170,20 @@ def _ai_chat_inner(request):
 			'deploy status', 'deployment status', 'is the deploy done',
 			'did the deploy finish', 'deploy done', 'is it deployed',
 		])
+		_wants_check_teams_chat = any(w in _msg_lower for w in [
+			'check your teams', 'check teams chat', 'check your chat', 'go check teams',
+			'read your teams', 'read your chat', 'look at your teams', 'look at teams',
+			'any messages for you', 'anything in your chat', 'check your messages',
+			'teams inbox', 'your teams chat', 'olly chat', 'olly teams',
+		])
+		_wants_monitor = any(w in _msg_lower for w in [
+			'monitor this', 'monitor that', 'watch this', 'watch that', 'keep an eye',
+			'track this', 'track that', 'monitor a site', 'monitor the site',
+			'watch a site', 'watch the site', 'monitor a page', 'watch a page',
+			'let me know when', 'alert me when', 'notify me when', 'tell me when',
+			'check if', 'check when', 'look for when', 'watch for when',
+			'monitor for', 'watch for', 'keep checking', 'keep watching',
+		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
 			'search for', 'google', 'find online', 'what is the latest',
@@ -30185,6 +30297,27 @@ def _ai_chat_inner(request):
 			f"- Supported imports: balance sheet, income statement, budget.\n"
 			f"- The import runs in the background. User can ask 'import status' to check progress.\n"
 			f"- NEVER say you cannot import or upload files — you have this capability.\n\n"
+
+			f"OLLY-AI TEAMS CHAT — YOU HAVE THIS CAPABILITY:\n"
+			f"- You have a persistent Teams chat called 'Olly - AI' for async communication with the user.\n"
+			f"- When the user says 'check your Teams' or 'check your chat', you read all recent messages from that chat and respond.\n"
+			f"- You relay your response BOTH in the web app AND back into the Teams chat so both sides see it.\n"
+			f"- The user can paste URLs, leave you messages, or have conversations with you through Teams.\n"
+			f"- NEVER say you can't use Teams or send Teams messages — the system does this for you automatically.\n\n"
+
+			f"SITE MONITORING — YOU HAVE THIS CAPABILITY (BUILT INTO THE SYSTEM):\n"
+			f"- You CAN monitor websites. This is a REAL feature that has been coded and deployed.\n"
+			f"- The backend has OllyMonitorJob model, a scheduled management command, and Graph API Teams integration.\n"
+			f"- When the user asks you to monitor a site, you walk them through setup:\n"
+			f"  1. Confirm what they want to watch for (the condition)\n"
+			f"  2. Ask how often to check (e.g. every 2 hours)\n"
+			f"  3. Tell them to paste the URL in the Olly-AI Teams chat\n"
+			f"- The system automatically creates the monitor job and a scheduled task fetches the page on interval.\n"
+			f"- Each check posts a timestamped update to the Teams chat.\n"
+			f"- When the condition is met, you notify the user and ask: 'Keep monitoring or stop?'\n"
+			f"- DO NOT say you cannot monitor websites. DO NOT say this is outside your capabilities.\n"
+			f"- DO NOT suggest alternatives like calendar reminders or contacting IT.\n"
+			f"- This is YOUR feature. You set it up conversationally. The backend handles the rest.\n\n"
 
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
@@ -30663,6 +30796,100 @@ def _ai_chat_inner(request):
 				portfolio_context += _teams_ctx
 			except Exception:
 				pass
+
+		# ── Olly Teams chat: "check your teams" ────────────────────────────
+		if _wants_check_teams_chat and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat, get_chat_messages, get_olly_chat_unread
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id:
+					_recent_msgs = get_chat_messages(_olly_chat_id, count=20)
+					_unread_msgs = get_olly_chat_unread(_cu_email, since_minutes=480)
+					_chat_lines = ['OLLY-AI TEAMS CHAT — recent messages:']
+					for _m in _recent_msgs[-15:]:
+						_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					if _unread_msgs:
+						_chat_lines.append(f'\n{len(_unread_msgs)} message(s) from the user in the last 8 hours that may need a response:')
+						for _m in _unread_msgs:
+							_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					portfolio_context += '\n'.join(_chat_lines) + '\n'
+					portfolio_context += (
+						'INSTRUCTIONS: You just checked your "Olly - AI" Teams chat. '
+						'Summarize what the user has said to you there and respond to any questions or requests. '
+						'If there are URLs pasted that look like monitor requests, acknowledge them. '
+						'If there are no new messages from the user, let them know the chat is quiet. '
+						f'The chat ID is: {_olly_chat_id}\n'
+						'IMPORTANT: After summarizing, reply to any pending messages by telling the user '
+						'what you found. You can also send a reply directly to the Teams chat — just say '
+						'"I\'ll reply in our Teams chat" and the system will handle it.\n'
+					)
+				else:
+					portfolio_context += (
+						'OLLY-AI TEAMS CHAT: Could not find or create the chat. '
+						'Tell the user there was an issue setting up the Olly-AI Teams chat.\n'
+					)
+			except Exception as _tc_exc:
+				print(f'[OLLY] Check Teams chat error: {_tc_exc}')
+
+		# ── Monitor site intent ─────────────────────────────────────────────
+		print(f'[OLLY DEBUG] _wants_monitor={_wants_monitor} _wants_check_teams_chat={_wants_check_teams_chat} _cu_email={_cu_email} msg={_msg_lower[:80]}')
+		if _wants_monitor and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat
+				from dashboard.models import OllyMonitorJob
+				# Check for active monitors
+				_active_monitors = list(OllyMonitorJob.objects.filter(
+					user=request.user, status__in=['active', 'pending_url']
+				).values('id', 'url', 'condition', 'interval_minutes', 'status', 'check_count', 'last_checked_at'))
+				_monitor_ctx = 'SITE MONITORING CAPABILITY:\n'
+				if _active_monitors:
+					_monitor_ctx += f'Active monitors ({len(_active_monitors)}):\n'
+					for _mon in _active_monitors:
+						_monitor_ctx += f'  - #{_mon["id"]}: {_mon["condition"][:60]} | URL: {_mon["url"] or "(waiting)"} | checked {_mon["check_count"]}x | every {_mon["interval_minutes"]}min | status: {_mon["status"]}\n'
+				_monitor_ctx += (
+					'\nINSTRUCTIONS: The user wants you to monitor a website. '
+					'Walk them through setup conversationally:\n'
+					'1. Confirm what they want you to watch for (the condition).\n'
+					'2. Ask: "How often should I check? (e.g. every 2 hours, every 30 minutes)"\n'
+					'3. Say: "Great! Paste the URL in our Teams chat and I\'ll start monitoring."\n'
+					'   — The system will create/find the "Olly - AI" Teams chat automatically.\n'
+					'4. Once they confirm, tell them you\'ll check at the interval they chose and '
+					'   post an update in the Teams chat each time: what you found and the time.\n'
+					'5. When the condition is met, you\'ll message them immediately and ask if they '
+					'   want to keep monitoring or stop.\n'
+					'\nDo NOT ask for login credentials — you will fetch the page directly.\n'
+					'Be conversational and friendly. Use short responses.\n'
+				)
+				portfolio_context += _monitor_ctx
+
+				# If user provided enough info, create the job
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id and not _active_monitors:
+					# Extract interval if mentioned
+					import re as _re_mon
+					_interval_match = _re_mon.search(r'every\s+(\d+)\s*(hour|hr|minute|min)', _msg_lower)
+					_interval = 120  # default 2 hours
+					if _interval_match:
+						_val = int(_interval_match.group(1))
+						_unit = _interval_match.group(2)
+						_interval = _val * 60 if 'hour' in _unit or 'hr' in _unit else _val
+
+					_job = OllyMonitorJob.objects.create(
+						user=request.user,
+						condition=user_message,
+						interval_minutes=_interval,
+						status='pending_url',
+						teams_chat_id=_olly_chat_id,
+					)
+					from dashboard.graph_api import send_chat_message
+					send_chat_message(_olly_chat_id, (
+						f'📋 <b>New Monitor Job #{_job.pk}</b><br><br>'
+						f'<b>Watching for:</b> {_job.condition}<br>'
+						f'<b>Check interval:</b> every {_job.interval_minutes} minutes<br><br>'
+						f'Paste the URL here and I\'ll start monitoring!'
+					))
+			except Exception as _mon_exc:
+				print(f'[OLLY] Monitor intent error: {_mon_exc}')
 
 		# Project Tracker — OlyDev SharePoint list
 		if _wants_projects:
@@ -31252,7 +31479,7 @@ def _ai_chat_inner(request):
 			'action plan', 'root cause', 'investigate',
 			'full breakdown', 'executive summary',
 		])
-		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or any(w in _msg_lower for w in [
+		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or _wants_check_teams_chat or _wants_monitor or any(w in _msg_lower for w in [
 			'email', 'draft', 'report', 'write a',
 			'compare all', 'across all', 'every property', 'all properties',
 			'income statement', 'full budget',
@@ -31283,6 +31510,20 @@ def _ai_chat_inner(request):
 	except Exception as e:
 		reply = f'Error communicating with AI: {e}'
 		_output_tokens = 0
+
+	# ── Post-response: relay Olly's reply to Teams chat if she checked it ──
+	if _wants_check_teams_chat and _cu_email and reply and not reply.startswith('Error'):
+		try:
+			from dashboard.graph_api import find_or_create_olly_chat, send_chat_message
+			import re as _re_html
+			_olly_chat_id = find_or_create_olly_chat(_cu_email)
+			if _olly_chat_id:
+				# Convert markdown-ish reply to simple HTML for Teams
+				_teams_reply = reply.replace('\n', '<br>')
+				_teams_reply = _re_html.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', _teams_reply)
+				send_chat_message(_olly_chat_id, f'💬 <b>Olly checked in:</b><br><br>{_teams_reply}')
+		except Exception as _relay_exc:
+			print(f'[OLLY] Teams relay error: {_relay_exc}')
 
 	# ── Save conversation to Olly's memory ──
 	try:
