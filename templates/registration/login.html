@@ -1,209 +1,549 @@
 {% extends "base.html" %}
 {% block content %}
 {% load settings_tags %}
+{% load static %}
 {% get_env as DJANGO_ENV %}
 
 <style>
-  /* ── Login page overrides ── */
-  body { background: #FDFCFA !important; }
-  .container { display: flex; justify-content: center; align-items: center; min-height: calc(100vh - var(--topbar-h, 80px) - 40px); padding-top: 0 !important; }
+  /* ── Reset page chrome ── */
+  body { background: #0B1628 !important; overflow-x: hidden; }
+  .topbar { display: none !important; }
+  .container {
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; padding: 0 !important;
+    background: #0B1628;
+  }
 
-  .login-card {
-    width: 100%; max-width: 420px;
-    background: #fff;
-    border-radius: 16px;
-    box-shadow: 0 8px 32px rgba(28,44,74,0.10), 0 2px 8px rgba(0,0,0,0.04);
-    overflow: hidden;
+  /* ── Split layout ── */
+  .login-split {
+    display: flex; width: 100%; max-width: 960px; min-height: 580px;
+    border-radius: 24px; overflow: hidden;
+    box-shadow:
+      0 40px 100px rgba(0,0,0,0.45),
+      0 16px 40px rgba(0,0,0,0.2),
+      0 0 0 1px rgba(255,255,255,0.04);
+    animation: splitIn 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    margin: 24px;
+  }
+  @keyframes splitIn {
+    from { opacity: 0; transform: translateY(24px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* ── Left brand panel ── */
+  .login-brand-panel {
+    flex: 0 0 420px; position: relative;
+    background: linear-gradient(160deg, #0D2137 0%, #1A3A5C 40%, #1C2C4A 100%);
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    padding: 48px 40px; overflow: hidden; text-align: center;
+  }
+
+  /* Parallax orbs (real elements for JS control) */
+  .parallax-orb {
+    position: absolute; border-radius: 50%;
+    filter: blur(80px); pointer-events: none;
+    transition: transform 0.3s ease-out;
+    will-change: transform;
+  }
+  .parallax-orb--1 {
+    width: 300px; height: 300px;
+    background: rgba(89,230,246,0.14);
+    top: -80px; right: -60px;
+  }
+  .parallax-orb--2 {
+    width: 250px; height: 250px;
+    background: rgba(59,125,216,0.12);
+    bottom: -60px; left: -40px;
+  }
+  .parallax-orb--3 {
+    width: 180px; height: 180px;
+    background: rgba(89,230,246,0.06);
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  /* Decorative grid lines */
+  .brand-grid {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0.04;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* Brand content */
+  .brand-content { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; }
+
+  /* ── Staggered entrance animations ── */
+  .stagger { opacity: 0; transform: translateY(16px); animation: staggerIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .stagger-1 { animation-delay: 0.15s; }
+  .stagger-2 { animation-delay: 0.3s; }
+  .stagger-3 { animation-delay: 0.45s; }
+  .stagger-4 { animation-delay: 0.6s; }
+  .stagger-5 { animation-delay: 0.75s; }
+  .stagger-6 { animation-delay: 0.9s; }
+  .stagger-7 { animation-delay: 1.05s; }
+  .stagger-8 { animation-delay: 1.2s; }
+  @keyframes staggerIn {
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Logo wrapper with animated glow ring */
+  .brand-logo-wrap {
+    position: relative; width: 96px; height: 96px;
+    margin-bottom: 28px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand-logo-wrap::before {
+    content: ''; position: absolute; inset: -4px;
+    border-radius: 24px;
+    background: conic-gradient(
+      from 0deg,
+      rgba(89,230,246,0.5),
+      rgba(59,125,216,0.3),
+      rgba(89,230,246,0.05),
+      rgba(59,125,216,0.3),
+      rgba(89,230,246,0.5)
+    );
+    animation: logoSpin 4s linear infinite;
+    filter: blur(1px);
+  }
+  .brand-logo-wrap::after {
+    content: ''; position: absolute; inset: -12px;
+    border-radius: 30px;
+    background: radial-gradient(circle, rgba(89,230,246,0.15) 0%, transparent 70%);
+    animation: logoPulse 3s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes logoSpin {
+    to { transform: rotate(360deg); }
+  }
+  @keyframes logoPulse {
+    0%, 100% { opacity: 0.5; transform: scale(1); }
+    50%      { opacity: 1; transform: scale(1.08); }
+  }
+  .brand-logo {
+    width: 88px; height: 88px; border-radius: 22px;
+    object-fit: cover;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    border: 2px solid rgba(255,255,255,0.1);
+    position: relative; z-index: 1;
+    animation: logoFloat 6s ease-in-out infinite;
+  }
+  @keyframes logoFloat {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-6px); }
+  }
+  .brand-title {
     font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 28px; font-weight: 800; color: #fff;
+    letter-spacing: -0.01em; margin: 0 0 40px;
+    line-height: 1.2;
   }
 
-  /* ── Header ── */
-  .login-header {
-    background: #1C2C4A;
-    padding: 28px 32px 24px;
-    text-align: center;
+  /* Feature pills */
+  .brand-features { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+  .brand-feature {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 18px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 12px;
+    backdrop-filter: blur(8px);
+    transition: background 0.3s;
   }
-  .login-header img { height: 48px; margin-bottom: 10px; }
-  .login-brand {
-    font-size: 20px; font-weight: 700; color: #F7FAFC;
-    letter-spacing: 0.02em; margin: 0;
+  .brand-feature:hover { background: rgba(255,255,255,0.07); }
+  .brand-feature-icon {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: rgba(89,230,246,0.1);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
   }
-  .login-subtitle {
-    font-size: 13px; font-weight: 500; color: #59E6F6;
-    letter-spacing: 0.04em; margin: 4px 0 0;
+  .brand-feature-icon svg { width: 18px; height: 18px; color: #59E6F6; }
+  .brand-feature-text {
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.8);
+    letter-spacing: 0.01em;
+  }
+  .brand-feature-sub {
+    font-size: 11.5px; font-weight: 400; color: rgba(255,255,255,0.35);
+    margin-top: 2px;
   }
 
-  /* ── Body ── */
-  .login-body { padding: 32px; }
+  /* ── Right form panel ── */
+  .login-form-panel {
+    flex: 1; background: #fff;
+    display: flex; flex-direction: column; justify-content: center;
+    align-items: center; text-align: center;
+    padding: 48px 44px;
+    position: relative;
+  }
 
-  /* ── SSO Button ── */
+  .form-welcome {
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 24px; font-weight: 700; color: #1D1B18;
+    margin: 0 0 4px; letter-spacing: -0.01em;
+  }
+  .form-welcome-sub {
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 14px; color: #8A877F; margin: 0 0 32px;
+    font-weight: 400;
+  }
+
+  /* ── SSO Button with hover glow ── */
   .btn-sso {
-    display: flex; align-items: center; justify-content: center; gap: 10px;
-    width: 100%; padding: 14px 0;
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    width: 100%; max-width: 340px; padding: 14px 24px;
     background: #1C2C4A; color: #F7FAFC;
-    border: none; border-radius: 8px;
+    border: none; border-radius: 12px;
     font-family: 'DM Sans', system-ui, sans-serif;
-    font-size: 14px; font-weight: 700;
-    letter-spacing: 0.06em; text-transform: uppercase;
+    font-size: 14px; font-weight: 600;
+    letter-spacing: 0.01em;
     text-decoration: none; cursor: pointer;
-    transition: background 0.2s, box-shadow 0.2s;
+    transition: all 0.3s ease;
     box-shadow: 0 2px 8px rgba(28,44,74,0.18);
+    position: relative;
   }
-  .btn-sso:hover { background: #273B56; box-shadow: 0 4px 16px rgba(28,44,74,0.25); }
-  .btn-sso svg { flex-shrink: 0; }
+  .btn-sso:hover {
+    background: #253D5E;
+    box-shadow:
+      0 6px 20px rgba(28,44,74,0.3),
+      0 0 20px rgba(89,230,246,0.15),
+      0 0 40px rgba(89,230,246,0.08);
+    transform: translateY(-2px);
+  }
+  .btn-sso:active { transform: translateY(0) scale(0.995); }
+  .btn-sso svg.ms-logo { flex-shrink: 0; }
+
+  /* SSO loading state */
+  .btn-sso.loading { pointer-events: none; opacity: 0.85; }
+  .btn-sso .sso-spinner {
+    display: none;
+    width: 20px; height: 20px;
+    border: 2.5px solid rgba(255,255,255,0.25);
+    border-top-color: #59E6F6;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    flex-shrink: 0;
+  }
+  .btn-sso.loading .ms-logo { display: none; }
+  .btn-sso.loading .sso-spinner { display: block; }
+  .btn-sso.loading .sso-label { content: ''; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Dev login slide-in ── */
+  .dev-login-section {
+    width: 100%; max-width: 340px; text-align: left;
+    max-height: 0; overflow: hidden; opacity: 0;
+    transition: max-height 0.5s cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 0.4s ease,
+                margin 0.4s ease;
+    margin-top: 0;
+  }
+  .dev-login-section.open {
+    max-height: 400px; opacity: 1; margin-top: 0;
+  }
 
   /* ── Divider ── */
   .login-divider {
-    display: flex; align-items: center; gap: 12px;
-    margin: 24px 0; color: #A8A49D; font-size: 12px;
-    font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+    display: flex; align-items: center; gap: 16px;
+    margin: 24px 0; color: #C8C5BE; font-size: 12px;
+    font-weight: 500; letter-spacing: 0.02em;
   }
   .login-divider::before, .login-divider::after {
     content: ''; flex: 1; height: 1px; background: #ECEAE5;
   }
 
-  /* ── Form Inputs ── */
-  .login-form label {
-    display: block; margin-bottom: 4px;
-    font-size: 12px; font-weight: 600; color: #6D6A63;
-    letter-spacing: 0.04em; text-transform: uppercase;
+  /* ── Form fields with icons ── */
+  .login-form { }
+  .field-group { margin-bottom: 20px; }
+  .field-label {
+    display: block; margin-bottom: 6px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 13px; font-weight: 600; color: #4A4843;
   }
-  .login-form input[type="text"],
-  .login-form input[type="password"] {
-    width: 100%; padding: 12px 14px;
-    border: 1.5px solid #ECEAE5; border-radius: 8px;
+  .field-input-wrap {
+    position: relative; display: flex; align-items: center;
+  }
+  .field-icon {
+    position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+    width: 18px; height: 18px; color: #B8B5AE;
+    pointer-events: none;
+    transition: color 0.2s;
+  }
+  .field-input-wrap input {
+    width: 100%; padding: 13px 16px 13px 44px;
+    border: 1.5px solid #E0DDD7; border-radius: 12px;
     font-family: 'DM Sans', system-ui, sans-serif;
     font-size: 14px; color: #1D1B18;
-    background: #FDFCFA;
-    transition: border-color 0.2s, box-shadow 0.2s;
-    box-sizing: border-box;
-    outline: none;
+    background: #FAFAF8;
+    transition: all 0.2s ease;
+    box-sizing: border-box; outline: none;
   }
-  .login-form input[type="text"]:focus,
-  .login-form input[type="password"]:focus {
-    border-color: #59E6F6;
-    box-shadow: 0 0 0 3px rgba(89,230,246,0.18);
+  .field-input-wrap input:hover { border-color: #C8C5BE; }
+  .field-input-wrap input:focus {
+    border-color: #1C2C4A;
+    box-shadow: 0 0 0 3px rgba(28,44,74,0.08);
+    background: #fff;
   }
-  .login-form p { margin: 0 0 16px; }
+  .field-input-wrap input:focus ~ .field-icon { color: #1C2C4A; }
 
-  /* Hide Django's default labels since we style our own */
-  .login-form p > label { margin-bottom: 6px; }
+  /* Password toggle */
+  .pw-toggle {
+    position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
+    background: none; border: none; cursor: pointer; padding: 4px;
+    color: #B8B5AE; transition: color 0.2s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pw-toggle:hover { color: #6D6A63; }
+  .pw-toggle svg { width: 18px; height: 18px; }
 
-  /* ── Login Button ── */
+  /* Hide Django's auto-rendered form, we render manually */
+  .django-form-hidden { display: none; }
+
+  /* ── Sign In Button ── */
   .btn-login {
-    width: 100%; padding: 13px 0;
-    background: #59E6F6; color: #0B3A3F;
-    border: none; border-radius: 8px;
+    width: 100%; padding: 14px 0;
+    background: #1C2C4A;
+    color: #F7FAFC;
+    border: none; border-radius: 12px;
     font-family: 'DM Sans', system-ui, sans-serif;
     font-size: 14px; font-weight: 700;
-    letter-spacing: 0.06em; text-transform: uppercase;
+    letter-spacing: 0.03em;
     cursor: pointer;
-    transition: background 0.2s, box-shadow 0.2s;
-    box-shadow: 0 2px 8px rgba(89,230,246,0.20);
+    transition: all 0.25s ease;
+    position: relative; overflow: hidden;
+    margin-top: 4px;
   }
-  .btn-login:hover { background: #3FE0F0; box-shadow: 0 4px 12px rgba(89,230,246,0.30); }
+  .btn-login::before {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(
+      105deg,
+      transparent 30%,
+      rgba(255,255,255,0.08) 45%,
+      rgba(255,255,255,0.12) 50%,
+      rgba(255,255,255,0.08) 55%,
+      transparent 70%
+    );
+    transform: translateX(-100%);
+    transition: transform 0.6s ease;
+  }
+  .btn-login:hover { background: #253D5E; box-shadow: 0 4px 16px rgba(28,44,74,0.25); }
+  .btn-login:hover::before { transform: translateX(100%); }
+  .btn-login:active { transform: scale(0.99); }
 
   /* ── Dev badge ── */
   .dev-badge {
     display: inline-block; padding: 3px 8px;
-    background: rgba(89,230,246,0.15); border: 1px solid rgba(89,230,246,0.4);
+    background: rgba(28,44,74,0.06); border: 1px solid rgba(28,44,74,0.12);
     border-radius: 4px; font-size: 10px; font-weight: 700;
-    color: #59E6F6; letter-spacing: 0.06em; text-transform: uppercase;
+    color: #1C2C4A; letter-spacing: 0.06em; text-transform: uppercase;
     vertical-align: middle; margin-left: 6px;
   }
 
   /* ── Footer ── */
   .login-footer {
-    text-align: center; padding: 0 32px 20px;
-    font-size: 11px; color: #A8A49D; letter-spacing: 0.02em;
+    text-align: center; margin-top: 32px;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-size: 11px; color: #C8C5BE; letter-spacing: 0.02em;
   }
 
   /* ── Error messages ── */
   .login-errors {
-    background: rgba(212,64,64,0.08); border: 1px solid rgba(212,64,64,0.2);
-    border-radius: 8px; padding: 12px 14px; margin-bottom: 20px;
-    color: #D44040; font-size: 13px; font-weight: 500;
+    display: flex; align-items: flex-start; gap: 10px;
+    background: #FEF2F2; border: 1px solid #FECACA;
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 24px;
+    color: #B91C1C; font-size: 13px; font-weight: 500;
   }
-  .login-errors ul { margin: 0; padding-left: 18px; }
+  .login-errors svg { flex-shrink: 0; margin-top: 1px; }
+  .login-errors ul { margin: 0; padding-left: 0; list-style: none; }
 
   /* ── Keyboard hint ── */
   .kbd-hint {
     text-align: center; margin-top: 20px;
     font-size: 11px; color: #D5D3CD;
-    transition: opacity 0.3s;
   }
   .kbd-hint kbd {
-    background: #F0EFEA; border: 1px solid #D5D3CD;
-    border-radius: 3px; padding: 1px 5px;
+    background: #F5F4F0; border: 1px solid #E0DDD7;
+    border-radius: 4px; padding: 2px 6px;
     font-family: 'DM Sans', monospace; font-size: 10px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  /* ── Responsive ── */
+  @media (max-width: 768px) {
+    .login-split { flex-direction: column; max-width: 440px; min-height: auto; }
+    .login-brand-panel { flex: 0 0 auto; padding: 36px 32px; }
+    .brand-features { display: none; }
+    .brand-logo-wrap { width: 64px; height: 64px; margin-bottom: 16px; }
+    .brand-logo { width: 58px; height: 58px; border-radius: 14px; }
+    .brand-title { font-size: 22px; }
+    .login-form-panel { padding: 32px; }
   }
 </style>
 
-<div class="login-card">
-  <!-- ── Header ── -->
-  <div class="login-header">
-    {% load static %}
-    <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" onerror="this.style.display='none'">
-    <p class="login-brand">Olympus Property</p>
-    <p class="login-subtitle">Property Management Dashboard</p>
+<div class="login-split">
+  <!-- ── LEFT: Brand panel ── -->
+  <div class="login-brand-panel" id="brand-panel">
+    <div class="brand-grid"></div>
+    <div class="parallax-orb parallax-orb--1" data-speed="0.03"></div>
+    <div class="parallax-orb parallax-orb--2" data-speed="0.05"></div>
+    <div class="parallax-orb parallax-orb--3" data-speed="0.04"></div>
+
+    <div class="brand-content">
+      <div class="brand-logo-wrap stagger stagger-1">
+        <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" class="brand-logo" onerror="this.parentElement.style.display='none'">
+      </div>
+      <h1 class="brand-title stagger stagger-2">Olympus Property</h1>
+
+      <div class="brand-features">
+        <div class="brand-feature stagger stagger-3">
+          <div class="brand-feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </div>
+          <div>
+            <div class="brand-feature-text">Portfolio Analytics</div>
+            <div class="brand-feature-sub">Real-time insights across all properties</div>
+          </div>
+        </div>
+        <div class="brand-feature stagger stagger-4">
+          <div class="brand-feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          </div>
+          <div>
+            <div class="brand-feature-text">Financial Reporting</div>
+            <div class="brand-feature-sub">Budgets, actuals, and variance tracking</div>
+          </div>
+        </div>
+        <div class="brand-feature stagger stagger-5">
+          <div class="brand-feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <div>
+            <div class="brand-feature-text">Secure Access</div>
+            <div class="brand-feature-sub">Microsoft SSO &amp; role-based permissions</div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <div class="login-body">
+  <!-- ── RIGHT: Form panel ── -->
+  <div class="login-form-panel">
+    <h2 class="form-welcome stagger stagger-3">Welcome back</h2>
+    <p class="form-welcome-sub stagger stagger-4">Sign in to your account to continue</p>
+
     <!-- ── Error messages ── -->
     {% if form.errors %}
-      <div class="login-errors">
-        {% for field, errors in form.errors.items %}
-          {% for error in errors %}
-            <p style="margin:0;">{{ error }}</p>
+      <div class="login-errors" style="max-width:340px;text-align:left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+        <div>
+          {% for field, errors in form.errors.items %}
+            {% for error in errors %}
+              <p style="margin:0;">{{ error }}</p>
+            {% endfor %}
           {% endfor %}
-        {% endfor %}
+        </div>
       </div>
     {% endif %}
 
-    <!-- ── SSO Button (always visible) ── -->
-    <a href="{% url 'django_auth_adfs:login' %}" class="btn-sso">
-      <svg width="18" height="18" viewBox="0 0 21 21" fill="none"><path d="M10 0H0v10h10V0z" fill="#f25022"/><path d="M21 0H11v10h10V0z" fill="#7fba00"/><path d="M10 11H0v10h10V11z" fill="#00a4ef"/><path d="M21 11H11v10h10V11z" fill="#ffb900"/></svg>
-      Sign in with Microsoft SSO
+    <!-- ── SSO Button (centered, primary action) ── -->
+    <a href="{% url 'django_auth_adfs:login' %}" class="btn-sso stagger stagger-5" id="sso-btn">
+      <svg class="ms-logo" width="20" height="20" viewBox="0 0 21 21" fill="none"><path d="M10 0H0v10h10V0z" fill="#f25022"/><path d="M21 0H11v10h10V0z" fill="#7fba00"/><path d="M10 11H0v10h10V11z" fill="#00a4ef"/><path d="M21 11H11v10h10V11z" fill="#ffb900"/></svg>
+      <div class="sso-spinner"></div>
+      <span class="sso-label">Sign in with Single Sign-On (SSO)</span>
     </a>
 
-    {% if DJANGO_ENV != "production" %}
-      <!-- ── TEST / LOCAL: always show password form ── -->
-      <div class="login-divider">or sign in with credentials</div>
-      <form method="post" class="login-form">
+    <!-- ── Developer credentials (hidden, Ctrl+Alt+D) ── -->
+    <div class="dev-login-section" id="dev-login">
+      <div class="login-divider">developer login <span class="dev-badge">dev</span></div>
+      <form method="post" class="login-form" id="login-form">
         {% csrf_token %}
-        {{ form.as_p }}
-        <button type="submit" class="btn-login">Login</button>
+        <div class="django-form-hidden">{{ form.as_p }}</div>
+
+        <div class="field-group">
+          <label class="field-label" for="id_username_display">Username</label>
+          <div class="field-input-wrap">
+            <input type="text" id="id_username_display" name="username" placeholder="Enter your username"
+                   value="{{ form.username.value|default_if_none:'' }}" autocomplete="username">
+            <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="id_password_display">Password</label>
+          <div class="field-input-wrap">
+            <input type="password" id="id_password_display" name="password" placeholder="Enter your password"
+                   autocomplete="current-password">
+            <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <button type="button" class="pw-toggle" onclick="togglePw(this)" aria-label="Show password">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-login">Sign In</button>
       </form>
-    {% else %}
-      <!-- ── PRODUCTION: hidden dev form, Ctrl+Shift+D ── -->
-      <div id="dev-login" style="display:none;">
-        <div class="login-divider">developer login <span class="dev-badge">dev</span></div>
-        <form method="post" class="login-form">
-          {% csrf_token %}
-          {{ form.as_p }}
-          <button type="submit" class="btn-login">Login</button>
-        </form>
-      </div>
+    </div>
 
-      <div class="kbd-hint" id="kbd-hint">
-        <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> for developer access
-      </div>
-
-      <script>
-        document.addEventListener('keydown', function(e) {
-          if (e.ctrlKey && e.shiftKey && e.key === 'D') {
-            e.preventDefault();
-            var el = document.getElementById('dev-login');
-            var hint = document.getElementById('kbd-hint');
-            var show = el.style.display === 'none';
-            el.style.display = show ? 'block' : 'none';
-            if (hint) hint.style.display = show ? 'none' : 'block';
-          }
-        });
-      </script>
-    {% endif %}
+    <div class="kbd-hint stagger stagger-6"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> for developer access</div>
+    <div class="login-footer stagger stagger-7">&copy; 2026 Olympus Property</div>
   </div>
-
-  <div class="login-footer">&copy; 2026 Olympus Property Group</div>
 </div>
+
+<script>
+  /* ── 1. Mouse parallax on orbs ── */
+  (function() {
+    var panel = document.getElementById('brand-panel');
+    if (!panel) return;
+    var orbs = panel.querySelectorAll('.parallax-orb');
+    panel.addEventListener('mousemove', function(e) {
+      var rect = panel.getBoundingClientRect();
+      var x = (e.clientX - rect.left) / rect.width - 0.5;   /* -0.5 to 0.5 */
+      var y = (e.clientY - rect.top) / rect.height - 0.5;
+      orbs.forEach(function(orb) {
+        var speed = parseFloat(orb.dataset.speed) || 0.03;
+        var moveX = x * rect.width * speed;
+        var moveY = y * rect.height * speed;
+        orb.style.transform = 'translate(' + moveX + 'px, ' + moveY + 'px)';
+      });
+    });
+    panel.addEventListener('mouseleave', function() {
+      orbs.forEach(function(orb) { orb.style.transform = 'translate(0, 0)'; });
+    });
+  })();
+
+  /* ── 2. Password visibility toggle ── */
+  function togglePw(btn) {
+    var wrap = btn.closest('.field-input-wrap');
+    var inp = wrap.querySelector('input');
+    var show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.innerHTML = show
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  }
+
+  /* ── 3. Ctrl+Alt+D to toggle dev form with smooth slide ── */
+  document.addEventListener('keydown', function(e) {
+    if (e.ctrlKey && e.altKey && (e.key === 'd' || e.key === 'D')) {
+      e.preventDefault();
+      var el = document.getElementById('dev-login');
+      if (!el) return;
+      el.classList.toggle('open');
+      /* Focus username field when opening */
+      if (el.classList.contains('open')) {
+        var inp = el.querySelector('input[name="username"]');
+        if (inp) setTimeout(function() { inp.focus(); }, 400);
+      }
+    }
+  });
+
+  /* ── 4. SSO loading state on click ── */
+  document.getElementById('sso-btn').addEventListener('click', function(e) {
+    var btn = this;
+    btn.classList.add('loading');
+    btn.querySelector('.sso-label').textContent = 'Connecting...';
+  });
+</script>
 {% endblock %}
