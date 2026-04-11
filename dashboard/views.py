@@ -106,8 +106,12 @@ def _get_insights_subheader(request=None):
 							break
 					if not selected_as_of:
 						selected_as_of = _pm_end
-					# Show all selected months (e.g. "Jan 2025, Feb 2025")
-					_period_from_filter = ', '.join(m.strip().replace('-', ' ') for m in _pm_labels if m.strip())
+					# If the selected month is the current month, show today's full date
+					_today = date.today()
+					if _pm_date.year == _today.year and _pm_date.month == _today.month:
+						_period_from_filter = _today.strftime('%b %d, %Y')
+					else:
+						_period_from_filter = ', '.join(m.strip().replace('-', ' ') for m in _pm_labels if m.strip())
 			elif _pq_labels:
 				# Quarter mode: display all selected quarters (e.g. "Q1 2025, Q2 2025")
 				import re as _pq_hdr_re
@@ -2321,6 +2325,25 @@ def parse_period(period):
 		m, y = period.split('-')
 		return y, [m]
 	return None, None
+
+
+_MONTH_ORDER = {'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
+
+def _build_month_options_desc(period_options):
+	"""Build a flat list of 'Mon-YYYY' strings sorted most recent first."""
+	months = []
+	if not period_options:
+		return months
+	for year_str, data in period_options.items():
+		try:
+			yr = int(year_str)
+		except (ValueError, TypeError):
+			continue
+		for quarter, month_names in (data.get('quarters') or {}).items():
+			for mon in month_names:
+				months.append((yr, _MONTH_ORDER.get(mon, 0), f'{mon}-{year_str}'))
+	months.sort(key=lambda t: (t[0], t[1]), reverse=True)
+	return [m[2] for m in months]
 
 
 def _extract_filter_list(request, params, key):
@@ -17743,6 +17766,7 @@ def dashboard(request):
 		'sso_groups': sso_groups,
 		'sso_group_names': request.sso_group_names,
 		'period_options': svc_ctx.get('periods'),
+		'month_options_desc': _build_month_options_desc(svc_ctx.get('periods')),
 	# Ensure templates see a concrete selected_period so client UI (filter pane)
 	# can initialize correctly. Prefer svc_ctx.selected_period, otherwise
 	# fall back to the explicit period_month/period_quarter/period_year values
@@ -19525,6 +19549,8 @@ def property_snapshots_api(request, _as_of_date=None):
 				_noi_params = []
 				_noi_where.append("month_end_date = %s")
 				_noi_params.append(fin_latest)
+				# Quality filter: exclude extreme outliers (same as card query)
+				_noi_where.append('"noi_as_%%_of_revenue" BETWEEN -100 AND 100')
 				if comm_list:
 					_noi_where.append("community_name IN %s")
 					_noi_params.append(tuple(comm_list))
@@ -19960,7 +19986,9 @@ def property_snapshots_api(request, _as_of_date=None):
 							exp_rows.append({'name': name, 'code': _fb_code, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
-						noi_rows.append({'name': name, 'code': _fb_code, 'value': round(noi_pct, 2)})
+						# Quality filter: skip extreme outliers (same as scorecard)
+						if -100 <= noi_pct <= 100:
+							noi_rows.append({'name': name, 'code': _fb_code, 'value': round(noi_pct, 2)})
 
 				# ── YoY Revenue ranking: if current month has no revenue, use last complete month ──
 				if _need_rev and not rev_rows:
@@ -26753,6 +26781,32 @@ def _build_activity_feed():
 
 
 @login_required
+@login_required
+def active_communities_api(request):
+	"""Return community names active for the given as-of month (period_month param)."""
+	from .property_utils import get_active_properties_for_period, month_end as _ac_month_end
+	period_month = request.GET.get('period_month', '').strip()
+	if not period_month:
+		return JsonResponse({'communities': []})
+	try:
+		import re as _ac_re
+		m = _ac_re.match(r'([A-Za-z]{3})-(\d{4})', period_month)
+		if not m:
+			return JsonResponse({'communities': []})
+		_months = {'jan':1,'feb':2,'mar':3,'apr':4,'may':5,'jun':6,'jul':7,'aug':8,'sep':9,'oct':10,'nov':11,'dec':12}
+		mon = _months.get(m.group(1).lower())
+		yr = int(m.group(2))
+		if not mon:
+			return JsonResponse({'communities': []})
+		period_date = _ac_month_end(date(yr, mon, 1))
+		active = get_active_properties_for_period(period_date)
+		communities = sorted(set(n for n in active.names.values() if n))
+		return JsonResponse({'communities': communities})
+	except Exception as exc:
+		print(f'[active_communities_api] failed: {exc}')
+		return JsonResponse({'communities': []})
+
+
 def activity_feed_api(request):
 	"""JSON endpoint for auto-refreshing the Recent Activity feed."""
 	import random

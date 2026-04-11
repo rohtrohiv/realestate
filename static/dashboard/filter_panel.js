@@ -245,6 +245,9 @@
                 // Close dropdown after selection
                 menu.classList.remove('open');
                 toggle.classList.remove('open');
+
+                // Refresh community dropdown for selected month
+                _refreshCommunitiesForMonth(this.value);
             });
 
             const label = radio.nextElementSibling;
@@ -401,6 +404,73 @@
     if (monthDropdown) {
         const monthSelect = document.getElementById('filterPeriodMonth');
         if (monthSelect) renderChips(monthSelect, 'monthChips');
+    }
+
+    // Refresh community dropdown based on active properties for the selected month
+    function _refreshCommunitiesForMonth(monthVal) {
+        if (!monthVal) return;
+        const commSelect = document.getElementById('filterCommunity');
+        const commMenu = document.getElementById('communityDropdownMenu');
+        const commToggle = document.getElementById('communityDropdownToggle');
+        if (!commSelect || !commMenu) return;
+
+        fetch('/api/active-communities/?period_month=' + encodeURIComponent(monthVal))
+            .then(r => r.json())
+            .then(data => {
+                const communities = data.communities || [];
+                const prevSelected = new Set(Array.from(commSelect.selectedOptions).map(o => o.value));
+
+                // Rebuild hidden select
+                commSelect.innerHTML = '';
+                communities.forEach(name => {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.textContent = name;
+                    if (prevSelected.has(name)) opt.selected = true;
+                    commSelect.appendChild(opt);
+                });
+
+                // Rebuild checkbox items in dropdown menu
+                const itemsContainer = commMenu.querySelector('#communityDropdownItems') || commMenu;
+                // Remove old items
+                itemsContainer.querySelectorAll('.dropdown-menu-item').forEach(el => el.remove());
+
+                const fragment = document.createDocumentFragment();
+                communities.forEach((name, idx) => {
+                    const item = document.createElement('div');
+                    item.className = 'dropdown-menu-item';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.id = 'community-' + (idx + 1);
+                    cb.name = 'community';
+                    cb.value = name;
+                    if (prevSelected.has(name)) cb.checked = true;
+                    const label = document.createElement('label');
+                    label.htmlFor = cb.id;
+                    label.textContent = name;
+                    item.appendChild(cb);
+                    item.appendChild(label);
+                    fragment.appendChild(item);
+
+                    cb.addEventListener('change', function() {
+                        const option = commSelect.querySelector(`option[value="${this.value}"]`);
+                        if (option) option.selected = this.checked;
+                        if (communityDropdown) communityDropdown.updateToggleText();
+                        renderChips(commSelect, 'communityChips');
+                    });
+                    label.addEventListener('click', function(e) {
+                        e.preventDefault();
+                        cb.checked = !cb.checked;
+                        cb.dispatchEvent(new Event('change'));
+                    });
+                });
+                itemsContainer.appendChild(fragment);
+
+                // Update toggle text and chips
+                if (communityDropdown) communityDropdown.updateToggleText();
+                renderChips(commSelect, 'communityChips');
+            })
+            .catch(err => console.warn('Community refresh failed:', err));
     }
 
     // Shared function for Apply filter logic

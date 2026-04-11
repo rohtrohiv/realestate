@@ -938,31 +938,19 @@ a.card.kpi:hover, div.card.kpi:hover {
                                 <input type="text" placeholder="Search months..." id="monthSearchInput">
                             </div>
                             <div id="monthDropdownItems">
-                                {% for year, data in period_options.items %}
-                                    {% for quarter, months in data.quarters.items %}
-                                        {% for month in months %}
-                                        <div class="dropdown-menu-item">
-                                            {% with option_value=month|add:'-'|add:year %}
-                                            <input type="radio" name="period_month_radio" id="month-{{ month }}-{{ year }}" value="{{ option_value }}"
-                                                {% if selected_months and option_value in selected_months %}checked{% endif %}>
-                                                <label for="month-{{ month }}-{{ year }}">{{ month }} {{ year }}</label>
-                                            {% endwith %}
-                                        </div>
-                                        {% endfor %}
-                                    {% endfor %}
+                                {% for mo in month_options_desc %}
+                                <div class="dropdown-menu-item">
+                                    <input type="radio" name="period_month_radio" id="month-{{ mo }}" value="{{ mo }}"
+                                        {% if selected_months and mo in selected_months %}checked{% endif %}>
+                                    <label for="month-{{ mo }}">{{ mo }}</label>
+                                </div>
                                 {% endfor %}
                             </div>
                         </div>
                         <select name="period_month" id="filterPeriodMonth" style="display:none;">
-                            {% for year, data in period_options.items %}
-                                {% for quarter, months in data.quarters.items %}
-                                    {% for month in months %}
-                                        {% with option_value=month|add:'-'|add:year %}
-                                        <option value="{{ option_value }}"
-                                            {% if selected_months and option_value in selected_months %}selected{% endif %}>{{ month }} {{ year }}</option>
-                                        {% endwith %}
-                                    {% endfor %}
-                                {% endfor %}
+                            {% for mo in month_options_desc %}
+                            <option value="{{ mo }}"
+                                {% if selected_months and mo in selected_months %}selected{% endif %}>{{ mo }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -1960,6 +1948,70 @@ a.card.kpi:hover, div.card.kpi:hover {
         return { toggle, menu, select, updateToggleText, rebuildDropdownMenu };
     }
 
+    // Refresh community dropdown based on active properties for the selected month
+    function _refreshCommunitiesForMonth(monthVal) {
+        if (!monthVal) return;
+        const commSelect = document.getElementById('filterCommunity');
+        const commMenu = document.getElementById('communityDropdownMenu');
+        if (!commSelect || !commMenu) return;
+
+        fetch('/api/active-communities/?period_month=' + encodeURIComponent(monthVal))
+            .then(r => r.json())
+            .then(data => {
+                const communities = data.communities || [];
+                const prevSelected = new Set(Array.from(commSelect.selectedOptions).map(o => o.value));
+
+                // Rebuild hidden select
+                commSelect.innerHTML = '';
+                communities.forEach(name => {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.textContent = name;
+                    if (prevSelected.has(name)) opt.selected = true;
+                    commSelect.appendChild(opt);
+                });
+
+                // Rebuild checkbox items
+                const itemsContainer = commMenu.querySelector('#communityDropdownItems') || commMenu;
+                itemsContainer.querySelectorAll('.dropdown-menu-item').forEach(el => el.remove());
+
+                const fragment = document.createDocumentFragment();
+                communities.forEach((name, idx) => {
+                    const item = document.createElement('div');
+                    item.className = 'dropdown-menu-item';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.id = 'community-' + (idx + 1);
+                    cb.name = 'community';
+                    cb.value = name;
+                    if (prevSelected.has(name)) cb.checked = true;
+                    const label = document.createElement('label');
+                    label.htmlFor = cb.id;
+                    label.textContent = name;
+                    item.appendChild(cb);
+                    item.appendChild(label);
+                    fragment.appendChild(item);
+
+                    cb.addEventListener('change', function() {
+                        const option = commSelect.querySelector(`option[value="${this.value}"]`);
+                        if (option) option.selected = this.checked;
+                        if (communityDropdown) communityDropdown.updateToggleText();
+                        renderChips(commSelect, 'communityChips');
+                    });
+                    label.addEventListener('click', function(e) {
+                        e.preventDefault();
+                        cb.checked = !cb.checked;
+                        cb.dispatchEvent(new Event('change'));
+                    });
+                });
+                itemsContainer.appendChild(fragment);
+
+                if (communityDropdown) communityDropdown.updateToggleText();
+                renderChips(commSelect, 'communityChips');
+            })
+            .catch(err => console.warn('Community refresh failed:', err));
+    }
+
     // Initialize single-select month dropdown
     function initMonthSingleSelect() {
         const toggle = document.getElementById('monthDropdownToggle');
@@ -1989,6 +2041,8 @@ a.card.kpi:hover, div.card.kpi:hover {
                 renderChips(select, 'monthChips');
                 menu.classList.remove('open');
                 toggle.classList.remove('open');
+                // Refresh community dropdown for selected month
+                _refreshCommunitiesForMonth(this.value);
             });
             const label = radio.nextElementSibling;
             if (label) {
@@ -4665,7 +4719,7 @@ document.addEventListener('click', function(e) {
 </script>
 
 <!-- ── Property Snapshot Modal ── -->
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+{% load static %}<script src="{% static 'dashboard/xlsx.full.min.js' %}"></script>
 <style>
 #property-snapshot-modal { position:fixed;z-index:1100;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center; }
 #property-snapshot-modal .snap-content { background:#fff;border-radius:14px;width:680px;max-width:94vw;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;padding:0;box-shadow:0 20px 60px rgba(0,0,0,0.25);resize:both;min-width:400px;min-height:300px; }
@@ -4968,7 +5022,8 @@ function renderSnapshotTable(rows) {
     } else if (hasRentDetail) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
     } else {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+        var _valHdr = _snapCurrentKey === 'noi_percent_revenue' ? '% of Rev' : 'Value';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">' + _valHdr + ' <span class="sort-arrow">&#9660;</span></th>';
     }
 
     var html = '';
@@ -6015,7 +6070,7 @@ function _dbExportDetailExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var wb = XLSX.utils.book_new();
-    if ((_snapCurrentKey === 'executed_rent_yoy' || _snapCurrentKey === 'yoy_expense') && tables.length > 1) {
+    if (tables.length > 1) {
         // Merge all tables into a single sheet with one header row
         var allRows = [];
         tables.forEach(function(tbl) {
@@ -6025,15 +6080,6 @@ function _dbExportDetailExcel() {
         });
         var ws = XLSX.utils.json_to_sheet(allRows);
         XLSX.utils.book_append_sheet(wb, ws, title.substring(0, 31));
-    } else if (tables.length > 1) {
-        var _usedNames = {};
-        tables.forEach(function(tbl) {
-            var ws = XLSX.utils.table_to_sheet(tbl);
-            var tabName = (tbl.getAttribute('data-property') || title).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
-            if (_usedNames[tabName]) { tabName = tabName.substring(0, 28) + '_' + _usedNames[tabName]; }
-            _usedNames[tabName] = (_usedNames[tabName] || 0) + 1;
-            XLSX.utils.book_append_sheet(wb, ws, tabName);
-        });
     } else {
         tables.forEach(function(tbl) {
             var ws = XLSX.utils.table_to_sheet(tbl);
