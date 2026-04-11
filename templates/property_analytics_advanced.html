@@ -1134,68 +1134,38 @@ class AdvancedAnalytics {
       }
       
       // Add filter panel selections if they exist
-      const periodYearSel = document.getElementById('filterPeriodYear');
-      if (periodYearSel) {
-        Array.from(periodYearSel.selectedOptions).forEach(opt => {
-          if (opt.value && opt.value !== 'all') params.append('period_year', opt.value);
-        });
-      }
-      
-      const periodQuarterSel = document.getElementById('filterPeriodQuarter');
-      if (periodQuarterSel) {
-        Array.from(periodQuarterSel.selectedOptions).forEach(opt => {
-          if (opt.value && opt.value !== 'all') params.append('period_quarter', opt.value);
-        });
-      }
-      
       const periodMonthSel = document.getElementById('filterPeriodMonth');
-      if (periodMonthSel) {
-        Array.from(periodMonthSel.selectedOptions).forEach(opt => {
-          if (opt.value && opt.value !== 'all') params.append('period_month', opt.value);
-        });
+      if (periodMonthSel && periodMonthSel.selectedOptions.length > 0) {
+        const val = periodMonthSel.selectedOptions[0].value;
+        if (val && val !== 'all') params.set('period_month', val);
       }
-      
+
       const investorSel = document.getElementById('filterInvestor');
       if (investorSel) {
         Array.from(investorSel.selectedOptions).forEach(opt => {
           if (opt.value && opt.value !== 'all') params.append('investor', opt.value);
         });
       }
-      
+
       const regionalSel = document.getElementById('filterRegional');
       if (regionalSel) {
         Array.from(regionalSel.selectedOptions).forEach(opt => {
           if (opt.value && opt.value !== 'all') params.append('regional_manager', opt.value);
         });
       }
-      
+
       const communitySel = document.getElementById('filterCommunity');
       if (communitySel) {
         Array.from(communitySel.selectedOptions).forEach(opt => {
           if (opt.value && opt.value !== 'all') params.append('community', opt.value);
         });
       }
-      
-      // Determine period mode from filter panel
-      // Check which period dropdown is visible to determine mode
-      const yearDropdown = document.getElementById('yearDropdownContainer');
-      const quarterDropdown = document.getElementById('quarterDropdownContainer');
-      const monthDropdown = document.getElementById('monthDropdownContainer');
-      
-      if (yearDropdown && yearDropdown.style.display !== 'none') {
-        params.set('period_mode', 'year');
-      } else if (quarterDropdown && quarterDropdown.style.display !== 'none') {
-        params.set('period_mode', 'quarter');
-      } else if (monthDropdown && monthDropdown.style.display !== 'none') {
-        params.set('period_mode', 'month');
-      }
-      
-      // Debug: Log filter panel selections
+
+      params.set('period_mode', 'month');
+
       console.log('Filter Panel Selections:');
       console.log('  Period Mode:', params.get('period_mode'));
-      console.log('  Period Years:', params.getAll('period_year'));
-      console.log('  Period Quarters:', params.getAll('period_quarter'));
-      console.log('  Period Months:', params.getAll('period_month'));
+      console.log('  Period Month:', params.get('period_month'));
       console.log('  Investors:', params.getAll('investor'));
       console.log('  Regional Managers:', params.getAll('regional_manager'));
       console.log('  Communities:', params.getAll('community'));

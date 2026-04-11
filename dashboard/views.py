@@ -3323,8 +3323,7 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 	try:
 		field_map = [
 			('yoy_change_operating_revenue', 'yoy_operating_revenue'),
-			# NOTE: yoy_operating_expense excluded — column contains dollar amounts, not YoY %.
-			# The KPI fallback at line ~16030 calculates the real YoY % from OlympusLeaseKpisTrendMonthly.
+			('yoy_change_expense', 'yoy_operating_expense'),
 			('noi_percent_revenue', 'noi_percent_revenue'),
 			('executed_rent_yoy', 'executed_rent_yoy'),
 			('in_place_rent_per_sqft', 'in_place_rent_per_sqft'),
@@ -3350,7 +3349,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 
 	metric_specs = [
 		('yoy_change_operating_revenue', ['operating', 'revenue', 'yoy']),
-		# yoy_change_expense excluded — column contains dollar amounts, not YoY %
+		('yoy_change_expense', ['expense', 'yoy']),
 		('noi_percent_revenue', ['noi', 'revenue']),
 		('executed_rent_yoy', ['executed', 'rent', 'yoy']),
 		('in_place_rent_per_sqft', ['place', 'rent', 'sq'])
@@ -3591,6 +3590,10 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 		try:
 			val = float(val)
 		except Exception:
+			return '--'
+		# Guard: if the value is absurdly large it's likely a dollar amount
+		# leaking from a mis-typed scorecard column, not a real percentage.
+		if abs(val) > 500:
 			return '--'
 		# Values are already stored as percentages, so no multiplication needed
 		return f"{val:.2f}%"
@@ -16100,9 +16103,9 @@ def dashboard(request):
 							finance_kpi_display['fin_rev_yoy_label'] = _yoy_label
 			except Exception as _kpi_yoy_exc:
 				print(f'[DASHBOARD] KPI YoY revenue failed: {_kpi_yoy_exc}')
-			# ── YoY Expense from KPI model (ALWAYS recompute — scorecard yoy_operating_expense contains dollar amounts, not %) ──
+			# ── YoY Expense from KPI model (fallback when scorecard has no yoy_operating_expense) ──
 			try:
-				if True:
+				if not finance_kpi_display.get('yoy_change_expense') or finance_kpi_display['yoy_change_expense'] == '--':
 					_kpi_exp_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 					if _fkpi_props is not None and _fkpi_props:
 						_kpi_exp_qs = _kpi_exp_qs.filter(property_name__in=_fkpi_props)
@@ -19527,15 +19530,16 @@ def property_snapshots_api(request, _as_of_date=None):
 					_noi_params.append(tuple(comm_list))
 				with connection.cursor() as cur:
 					cur.execute(
-						'SELECT community_name, "noi_as_%%_of_revenue" FROM web_ai.finance_kpi_scorecard WHERE '
+						'SELECT community_name, "noi_as_%%_of_revenue", property_code FROM web_ai.finance_kpi_scorecard WHERE '
 						+ ' AND '.join(_noi_where),
 						_noi_params,
 					)
 					for row in cur.fetchall():
 						fname = _strip_comm_prefix(row[0])
+						_noi_code = str(int(row[2])) if row[2] is not None else _extract_comm_code(row[0])
 						if fname and row[1] is not None and fname not in _seen_noi:
 							_seen_noi.add(fname)
-							noi.append({'name': fname, 'value': round(float(row[1]), 2)})
+							noi.append({'name': fname, 'code': _noi_code, 'value': round(float(row[1]), 2)})
 			except Exception:
 				pass
 			snap['noi_percent_revenue'] = {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': noi}
@@ -19956,7 +19960,7 @@ def property_snapshots_api(request, _as_of_date=None):
 							exp_rows.append({'name': name, 'code': _fb_code, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
-						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
+						noi_rows.append({'name': name, 'code': _fb_code, 'value': round(noi_pct, 2)})
 
 				# ── YoY Revenue ranking: if current month has no revenue, use last complete month ──
 				if _need_rev and not rev_rows:
@@ -23017,10 +23021,10 @@ def yoy_expense_breakdown_api(request):
 	)
 
 	return JsonResponse({
-		'sections': sections,
+		'sections': result,
 		'month': f'{month:02d}/{year}',
 		'prior_month': f'{month:02d}/{py_year}',
-		'count': sum(len(s['lines']) for s in sections),
+		'count': sum(len(s['lines']) for s in result),
 	})
 
 
