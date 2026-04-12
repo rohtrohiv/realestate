@@ -18588,21 +18588,26 @@ def property_snapshots_api(request, _as_of_date=None):
 			_name_to_code = {}
 			# Build property_number -> property_name map for renewal lookup
 			_prop_map = {}
-			# Get total_units from snapshot for exposure totals
+			# Get total_units + occupancy from snapshot for exposure totals & expense enrichment
 			_prop_total_units = {}
+			_prop_occupied_units = {}
+			_prop_occupancy_pct = {}
 			try:
 				_snap_date_for_units = latest
 				with connection.cursor() as _tu_cur:
 					_tu_cur.execute("""
-						SELECT community_name, total_units FROM web_ai.olympus_lease_trend_analysis
+						SELECT community_name, total_units, occupied_units, percentage_occupacy
+						FROM web_ai.olympus_lease_trend_analysis
 						WHERE snapshot_date = (
 							SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
 							WHERE snapshot_date <= %s)
 						AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
 					""", [_snap_date_for_units])
-					for _tn, _tu in _tu_cur.fetchall():
+					for _tn, _tu, _ou, _occ in _tu_cur.fetchall():
 						if _tn:
 							_prop_total_units[_tn] = int(_tu or 0)
+							_prop_occupied_units[_tn] = int(_ou or 0)
+							_prop_occupancy_pct[_tn] = round(float(_occ or 0), 1)
 			except Exception:
 				pass
 			for r in rows:
@@ -18624,10 +18629,27 @@ def property_snapshots_api(request, _as_of_date=None):
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
 				if r['total_operating_expense'] is not None:
-					opex.append({'name': name, 'code': pcode, 'value': round(float(r['total_operating_expense']), 0)})
+					_opex_val = round(float(r['total_operating_expense']), 0)
+					_opex_units = _prop_total_units.get(name, 0)
+					_opex_occ = _prop_occupancy_pct.get(name, 0)
+					_opex_per_unit = round(_opex_val / _opex_units) if _opex_units else None
+					opex.append({'name': name, 'code': pcode, 'value': _opex_val,
+								'total_units': _opex_units, 'expense_per_unit': _opex_per_unit,
+								'occupancy': _opex_occ})
 
 			# No fill block — if a property isn't in the KPI data for a given month,
 			# it shouldn't appear with fabricated zero values. Only real data shows.
+
+			# Set expense + revenue snapshots early — before renewal conversion section
+			# which has its own error handling and can fail without affecting these.
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
+			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
+			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
+			if rev:
+				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
+			if opex:
+				snap['expense'] = {'label': 'Monthly Expense', 'unit': '', 'prefix': '$', 'rows': opex}
 
 			# ── Renewal conversion: use KPI table for current month, fact_lease_report for historical ──
 			try:
@@ -18797,15 +18819,7 @@ def property_snapshots_api(request, _as_of_date=None):
 							_rc_row['renewed'] = int(r['renewed'])
 						rc.append(_rc_row)
 
-			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
-			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
-			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
-			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
-			if rev:
-				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
-			if opex:
-				snap['expense'] = {'label': 'Monthly Expense', 'unit': '', 'prefix': '$', 'rows': opex}
 	except Exception:
 		pass
 
@@ -19599,6 +19613,117 @@ def property_snapshots_api(request, _as_of_date=None):
 		print(f'[SNAPSHOT] Revenue (SOT-based) failed: {_rev_exc}')
 		import traceback
 		traceback.print_exc()
+
+	# ── Expense: SOT property list + KPI/ISA expense data (same pattern as revenue) ──
+	# Always run to ensure ALL active properties appear (not just those with KPI data).
+	if True:
+		_exp_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+		_exp_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+		_exp_expanded = list(_exp_active_codes)
+		for _enc in _exp_active_codes:
+			_eoc = _exp_recap_rev.get(_enc)
+			if _eoc and _eoc not in _exp_expanded:
+				_exp_expanded.append(_eoc)
+		try:
+			_exp_sot_map = {}
+			if _exp_active_codes:
+				_exp_sot_ph = ','.join(['%s'] * len(_exp_active_codes))
+				with connection.cursor() as _esot_cur:
+					_esot_cur.execute(f"""
+						SELECT community_name, property_code
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_exp_sot_ph})
+					""", _exp_active_codes)
+					for _esn, _esc in _esot_cur.fetchall():
+						_esn = (_esn or '').strip()
+						if _esn and _esn not in _exp_sot_map:
+							_exp_sot_map[_esn] = {'code': int(_esc) if _esc else 0}
+
+			_exp_data_map = {}
+			_exp_data_by_code = {}
+			if _viewing_current_month:
+				_etd = date.today()
+				with connection.cursor() as _exp_cur:
+					_exp_cur.execute("""
+						SELECT s.community_name, s.property_code, SUM(i.amount) as expense
+						FROM web_ai.income_statement_actual i
+						JOIN web_ai.vw_property_source_of_truth s
+							ON s.property_code::text = i.property_code
+							AND s.is_current_flag = 'Y'
+						WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+						AND i.account_name = 'Total Operating Expense'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+						GROUP BY s.community_name, s.property_code
+						HAVING SUM(i.amount) > 0
+					""", [_etd.year, _etd.month])
+					for _en, _ec, _ea in _exp_cur.fetchall():
+						_en = (_en or '').strip()
+						_ec_int = int(_ec) if _ec else 0
+						_ea_val = max(0, round(float(_ea or 0)))
+						if _en:
+							_exp_data_map[_en] = _ea_val
+						if _ec_int:
+							_exp_data_by_code[_ec_int] = {'name': _en, 'expense': _ea_val}
+			else:
+				_exp_kpi_date = _as_of_date or latest
+				if _exp_kpi_date and _exp_expanded:
+					_exp_exp_ph = ','.join(['%s'] * len(_exp_expanded))
+					with connection.cursor() as _exp_cur:
+						_exp_cur.execute(f"""
+							SELECT community_name, property_code, total_operating_expense
+							FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth = %s
+							AND property_code IN ({_exp_exp_ph})
+							AND total_operating_expense IS NOT NULL
+						""", [_exp_kpi_date] + _exp_expanded)
+						for _en, _ec, _ea in _exp_cur.fetchall():
+							_en = (_en or '').strip()
+							_ec_int = int(_ec) if _ec else 0
+							if _en:
+								_exp_data_map[_en] = round(float(_ea or 0))
+							if _ec_int:
+								_exp_data_by_code[_ec_int] = {'name': _en, 'expense': round(float(_ea or 0))}
+
+			_exp_rows = []
+			for _ename, _esot in _exp_sot_map.items():
+				if comm_list and _ename not in comm_list:
+					continue
+				_e_val = _exp_data_map.get(_ename)
+				if _e_val is None:
+					_e_by_code = _exp_data_by_code.get(_esot['code'])
+					if _e_by_code:
+						_e_val = _e_by_code['expense']
+				if _e_val is None and _esot['code'] in _exp_recap_rev:
+					_e_by_old = _exp_data_by_code.get(_exp_recap_rev[_esot['code']])
+					if _e_by_old:
+						_e_val = _e_by_old['expense']
+				# Include ALL active properties — $0 for those without expense data
+				_e_val = _e_val if _e_val is not None else 0
+				try:
+					_e_units = _prop_total_units.get(_ename, 0)
+				except NameError:
+					_e_units = 0
+				try:
+					_e_occ = _prop_occupancy_pct.get(_ename, 0)
+				except NameError:
+					_e_occ = 0
+				_e_per_unit = round(_e_val / _e_units) if _e_units and _e_val else None
+				_exp_rows.append({
+					'name': _ename,
+					'code': _esot['code'],
+					'value': _e_val,
+					'total_units': _e_units,
+					'expense_per_unit': _e_per_unit,
+					'occupancy': _e_occ,
+				})
+			_exp_rows.sort(key=lambda r: r['value'], reverse=True)
+			if _exp_rows:
+				_exp_label = 'Monthly Expense (MTD)' if _viewing_current_month else 'Monthly Expense'
+				snap['expense'] = {'label': _exp_label, 'unit': '', 'prefix': '$', 'rows': _exp_rows}
+				print(f'[SNAPSHOT] Expense (SOT-based) OK: {len(_exp_rows)} properties, ${sum(r["value"] for r in _exp_rows):,.0f}')
+		except Exception as _exp_exc:
+			print(f'[SNAPSHOT] Expense (SOT-based) failed: {_exp_exc}')
 
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
@@ -22241,6 +22366,15 @@ def kpi_trends_api(request):
 	):
 		rev_by_month[rr['enddateofmonth']] = rr['total_revenue']
 
+	# Expense separately — only months with complete data.
+	exp_by_month = {}
+	for er in (
+		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref, total_operating_expense__isnull=False)
+		.values('enddateofmonth')
+		.annotate(total_expense=Sum('total_operating_expense'))
+	):
+		exp_by_month[er['enddateofmonth']] = er['total_expense']
+
 	labels = []
 	series = {
 		'occupancy': [],
@@ -22250,6 +22384,7 @@ def kpi_trends_api(request):
 		'service_requests': [],
 		'avg_turn_time': [],
 		'revenue': [],
+		'expense': [],
 		'trade_out': [],
 	}
 
@@ -22340,6 +22475,8 @@ def kpi_trends_api(request):
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
 		rev = rev_by_month.get(dt)
 		series['revenue'].append(round(float(rev) / 1_000_000, 1) if rev is not None else None)
+		exp = exp_by_month.get(dt)
+		series['expense'].append(round(float(exp) / 1_000_000, 1) if exp is not None else None)
 		series['trade_out'].append(to_by_month.get((dt.year, dt.month), None))
 
 	# Determine actual "as of" date for display:
@@ -23013,6 +23150,7 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 	# Use property_number to map back to KPI name (view names may differ, e.g. "Angelene" vs "Angelene Apartments")
 	curr_map = {}  # {(kpi_prop_name, category_name): amount}
 	prior_map = {}
+	budget_map = {}  # {(kpi_prop_name, category_name): budget_amount}
 	_excluded_sections = (
 		'Operating Expense','Operating Revenue','Income',
 		'Rental Income','Other Income','Capital Expenditures',
@@ -23023,11 +23161,12 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 	)
 	_section_ph = ','.join(['%s'] * len(_excluded_sections))
 	_gl_sql = f"""
-		SELECT property_number, category_name, income_values
+		SELECT property_number, category_name, income_values, budget_values
 		FROM analytics.vw_bi_fact_income_budget_statements
 		WHERE property_number = ANY(%s) AND month_end_date = %s
 		AND {gl_range}
-		AND income_values IS NOT NULL AND income_values != '$0.00'
+		AND (income_values IS NOT NULL AND income_values != '$0.00'
+			 OR budget_values IS NOT NULL AND budget_values != '$0.00')
 		AND category_name !~ '^Total ' AND category_name !~ '^Net '
 		AND category_name NOT IN ({_section_ph})
 		ORDER BY property_number, category_name
@@ -23035,27 +23174,35 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 	try:
 		with connection.cursor() as cur:
 			cur.execute(_gl_sql, [prop_numbers, month_end] + list(_excluded_sections))
-			for prop_num, cat_name, income_val in cur.fetchall():
+			for prop_num, cat_name, income_val, budget_val in cur.fetchall():
 				kpi_name = prop_code_to_name.get(prop_num)
 				if kpi_name:
-					curr_map[(kpi_name, cat_name)] = _parse_dollar(income_val)
+					_actual = _parse_dollar(income_val)
+					if _actual:
+						curr_map[(kpi_name, cat_name)] = _actual
+					_bgt = _parse_dollar(budget_val)
+					if _bgt:
+						budget_map[(kpi_name, cat_name)] = _bgt
 
 			cur.execute(_gl_sql, [prop_numbers, py_month_end] + list(_excluded_sections))
-			for prop_num, cat_name, income_val in cur.fetchall():
+			for prop_num, cat_name, income_val, budget_val in cur.fetchall():
 				kpi_name = prop_code_to_name.get(prop_num)
 				if kpi_name:
-					prior_map[(kpi_name, cat_name)] = _parse_dollar(income_val)
+					_actual = _parse_dollar(income_val)
+					if _actual:
+						prior_map[(kpi_name, cat_name)] = _actual
 	except Exception as exc:
 		print(f'[YOY GL] Query failed: {exc}')
 
 	# Build sections per property
 	sections = OrderedDict()
-	all_keys = set(curr_map.keys()) | set(prior_map.keys())
+	all_keys = set(curr_map.keys()) | set(prior_map.keys()) | set(budget_map.keys())
 	for prop_name, cat_name in sorted(all_keys):
 		if prop_name not in sections:
 			sections[prop_name] = []
 		c = curr_map.get((prop_name, cat_name), 0)
 		p = prior_map.get((prop_name, cat_name), 0)
+		b = budget_map.get((prop_name, cat_name), 0)
 
 		# ── YoY % ──
 		# Formula: (Current − Prior) / ABS(Prior)
@@ -23073,12 +23220,21 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 		account_code = code_match.group(1) if code_match else ''
 		account_name = code_match.group(2).strip() if code_match else cat_name
 
+		# Budget variance: (Actual − Budget) / ABS(Budget)
+		if abs(b) >= 500:
+			_bv_pct = round((c - b) / abs(b) * 100, 2)
+			budget_var_pct = _bv_pct if abs(_bv_pct) <= 1000 else None
+		else:
+			budget_var_pct = None
+
 		sections[prop_name].append({
 			'account_code': account_code,
 			'account': account_name,
 			'subcategory': '',
 			'current': round(c, 2),
 			'prior': round(p, 2),
+			'budget': round(b, 2),
+			'budget_var_pct': budget_var_pct,
 			'yoy_pct': yoy_pct,
 		})
 
@@ -23102,11 +23258,15 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 			l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
 
 		has_prior = any(l['prior'] != 0 for l in lines)
+		budget_total = sum(l['budget'] for l in lines)
+		budget_var_total = round((curr_total - budget_total) / abs(budget_total) * 100, 2) if budget_total else None
 		result.append({
 			'property': prop_name,
 			'lines': lines,
 			'curr_total': round(curr_total, 2),
 			'prior_total': round(prior_total, 2),
+			'budget_total': round(budget_total, 2),
+			'budget_var_total': budget_var_total,
 			'yoy_total': yoy_total,
 			'has_prior_detail': has_prior,
 		})
@@ -23245,7 +23405,7 @@ def yoy_expense_breakdown_api(request):
 	code_to_name = {v: k for k, v in _name_to_code.items()}
 
 	# GL accounts 5xxx-6xxx = Operating Expense
-	result = _yoy_gl_breakdown(
+	sections = _yoy_gl_breakdown(
 		prop_numbers, _kpi_month_end, _kpi_py_end,
 		"category_name ~ '^[5-6]'",
 		_kpi_curr, _kpi_prior, code_to_name,
@@ -27626,22 +27786,44 @@ def overview_page(request):
 	# ── YoY Expense: same property set, total_operating_expense ──
 	_exp_yoy = None
 	try:
-		exp_agg = current_kpi.aggregate(total=Sum('total_operating_expense'))
+		# Expand active codes to include old recap codes so expense under old codes is captured
+		_exp_card_codes = set(_active_props.codes) if _active_props else set()
+		if _active_props:
+			for _ecc in list(_exp_card_codes):
+				_ecc_old = _active_props.recap_reverse.get(_ecc)
+				if _ecc_old:
+					_exp_card_codes.add(_ecc_old)
+		_exp_card_qs = kpi_qs.filter(enddateofmonth=latest_kpi_date, property_number__in=_exp_card_codes) if _exp_card_codes else current_kpi
+		exp_agg = _exp_card_qs.aggregate(total=Sum('total_operating_expense'))
 		total_expense = float(exp_agg.get('total') or 0)
 		# Current month fallback: pull from ISA if KPI has no expense yet
 		if not total_expense and _is_current_month_selected:
 			try:
+				_exp_isa_params = [_today.year, _today.month]
+				_exp_isa_where = """
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Expense'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+				"""
+				if _active_props and _active_props.codes:
+					_exp_isa_codes = list(_active_props.codes)
+					_exp_isa_ph = ','.join(['%s'] * len(_exp_isa_codes))
+					_exp_isa_where += f" AND s.property_code::int IN ({_exp_isa_ph})"
+					_exp_isa_params.extend(_exp_isa_codes)
 				with connection.cursor() as _exp_card_cur:
-					_exp_card_cur.execute("""
-						SELECT COALESCE(SUM(i.amount), 0)
-						FROM web_ai.income_statement_actual i
-						JOIN web_ai.vw_property_source_of_truth s
-							ON s.property_code::text = i.property_code
-							AND s.is_current_flag = 'Y'
-						WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-						AND i.account_name = 'Total Operating Expense'
-						AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
-					""", [_today.year, _today.month])
+					_exp_card_cur.execute(f"""
+						SELECT COALESCE(SUM(prop_expense), 0) FROM (
+							SELECT SUM(i.amount) as prop_expense
+							FROM web_ai.income_statement_actual i
+							JOIN web_ai.vw_property_source_of_truth s
+								ON s.property_code::text = i.property_code
+								AND s.is_current_flag = 'Y'
+							{_exp_isa_where}
+							GROUP BY s.property_code
+							HAVING SUM(i.amount) > 0
+						) _pos_exp
+					""", _exp_isa_params)
 					_exp_mtd = _exp_card_cur.fetchone()
 					if _exp_mtd and _exp_mtd[0]:
 						total_expense = float(_exp_mtd[0])
