@@ -81,6 +81,7 @@ urlpatterns = [
     path('acquisitions/market-research/', views.market_research_page, name='market_research'),
     path('api/market-research/', views.market_research_api, name='market_research_api'),
     path('api/property-snapshots/', views.property_snapshots_api, name='property_snapshots_api'),
+    path('api/service-card/<str:key>/', views.service_card_api, name='service_card_api'),
     path('api/activity-feed/', views.activity_feed_api, name='activity_feed_api'),
     path('api/budget-builder/load/', views.budget_builder_load, name='budget_builder_load'),
     path('api/budget-builder/save/', views.budget_builder_save, name='budget_builder_save'),
@@ -197,6 +198,10 @@ urlpatterns = [
     path('api/meeting/start/', views.meeting_start, name='meeting_start'),
     path('api/meeting/chunk/', views.meeting_chunk, name='meeting_chunk'),
     path('api/meeting/stop/', views.meeting_stop, name='meeting_stop'),
+    # Automation recorder
+    path('api/automation/record/', views.automation_record_start, name='automation_record_start'),
+    path('api/automation/record/stop/', views.automation_record_stop, name='automation_record_stop'),
+    path('api/automation/record/status/', views.automation_record_status, name='automation_record_status'),
     # Automation verifier
     path('api/automation/verify/', views.automation_verify, name='automation_verify'),
     path('api/automation/verify/status/', views.automation_verify_status, name='automation_verify_status'),

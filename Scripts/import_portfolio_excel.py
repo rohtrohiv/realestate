@@ -1,8 +1,10 @@
 """
-Import Portfolio Excel into real_estate_owned_managed_property_stage.
+Import Portfolio Excel into both property stage tables.
 
 Source: Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx
-Target: web_ai.real_estate_owned_managed_property_stage
+Targets:
+    web_ai.real_estate_owned_managed_property_stage
+    analytics.dim_real_estate_owned_managed_property_stage
 
 Usage:
     python Scripts/import_portfolio_excel.py              # Show diff only (no changes)
@@ -27,6 +29,9 @@ import openpyxl
 from django.db import connection
 
 SOURCE_FILE = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+
+WEB_AI_TABLE = 'web_ai.real_estate_owned_managed_property_stage'
+ANALYTICS_TABLE = 'analytics.dim_real_estate_owned_managed_property_stage'
 
 # Excel column index -> DB column name
 COLUMN_MAP = {
@@ -228,30 +233,36 @@ def read_excel():
     return rows
 
 
+def dedup_table(table_name):
+    """Remove duplicate property_id rows from a table, keeping the most recent."""
+    with connection.cursor() as cur:
+        cur.execute(f"""
+            DELETE FROM {table_name}
+            WHERE ctid NOT IN (
+                SELECT DISTINCT ON (property_id) ctid
+                FROM {table_name}
+                WHERE property_id IS NOT NULL
+                ORDER BY property_id, insert_at DESC NULLS LAST
+            )
+            AND property_id IS NOT NULL
+        """)
+        if cur.rowcount > 0:
+            print(f'  Cleaned up {cur.rowcount} duplicate rows in {table_name}')
+
+
 def read_db(auto_dedup=True):
     """Read all rows from the stage table. Returns dict of property_id -> row dict.
 
-    If auto_dedup is True, removes duplicate property_id rows from the DB first.
+    If auto_dedup is True, removes duplicate property_id rows from both tables first.
     """
     if auto_dedup:
-        with connection.cursor() as cur:
-            cur.execute("""
-                DELETE FROM web_ai.real_estate_owned_managed_property_stage
-                WHERE ctid NOT IN (
-                    SELECT DISTINCT ON (property_id) ctid
-                    FROM web_ai.real_estate_owned_managed_property_stage
-                    WHERE property_id IS NOT NULL
-                    ORDER BY property_id, insert_at DESC NULLS LAST
-                )
-                AND property_id IS NOT NULL
-            """)
-            if cur.rowcount > 0:
-                print(f'  Cleaned up {cur.rowcount} duplicate DB rows')
+        dedup_table(WEB_AI_TABLE)
+        dedup_table(ANALYTICS_TABLE)
 
     cols = DB_COLS + ['insert_at']
     col_str = ', '.join(cols)
     with connection.cursor() as cur:
-        cur.execute(f'SELECT {col_str} FROM web_ai.real_estate_owned_managed_property_stage WHERE property_id IS NOT NULL')
+        cur.execute(f'SELECT {col_str} FROM {WEB_AI_TABLE} WHERE property_id IS NOT NULL')
         result = {}
         for row in cur.fetchall():
             d = dict(zip(cols, row))
@@ -329,37 +340,41 @@ def main():
         print('\nRun with --apply to write these changes to the database.')
         return
 
-    # ── Apply changes ──
+    # ── Apply changes to both tables ──
     print('\nApplying...')
+    tables = [WEB_AI_TABLE, ANALYTICS_TABLE]
     with connection.cursor() as cur:
-        # Insert new rows
-        for pid in new_ids:
-            record = excel_by_id[pid]
-            cols = DB_COLS + ['insert_at']
-            vals = [record.get(c) for c in DB_COLS] + [datetime.now()]
-            placeholders = ', '.join(['%s'] * len(cols))
-            cur.execute(
-                f'INSERT INTO web_ai.real_estate_owned_managed_property_stage ({", ".join(cols)}) VALUES ({placeholders})',
-                vals
-            )
+        for table in tables:
+            # Insert new rows
+            for pid in new_ids:
+                record = excel_by_id[pid]
+                cols = DB_COLS + ['insert_at']
+                vals = [record.get(c) for c in DB_COLS] + [datetime.now()]
+                placeholders = ', '.join(['%s'] * len(cols))
+                cur.execute(
+                    f'INSERT INTO {table} ({", ".join(cols)}) VALUES ({placeholders})',
+                    vals
+                )
 
-        # Update changed rows
-        for pid, name, diffs in changed:
-            record = excel_by_id[pid]
-            set_parts = []
-            params = []
-            for col, old, new in diffs:
-                set_parts.append(f'{col} = %s')
-                params.append(record.get(col))
-            set_parts.append('insert_at = %s')
-            params.append(datetime.now())
-            params.append(pid)
-            cur.execute(
-                f'UPDATE web_ai.real_estate_owned_managed_property_stage SET {", ".join(set_parts)} WHERE property_id = %s',
-                params
-            )
+            # Update changed rows
+            for pid, name, diffs in changed:
+                record = excel_by_id[pid]
+                set_parts = []
+                params = []
+                for col, old, new in diffs:
+                    set_parts.append(f'{col} = %s')
+                    params.append(record.get(col))
+                set_parts.append('insert_at = %s')
+                params.append(datetime.now())
+                params.append(pid)
+                cur.execute(
+                    f'UPDATE {table} SET {", ".join(set_parts)} WHERE property_id = %s',
+                    params
+                )
 
-    print(f'Done. {len(new_ids)} inserted, {len(changed)} updated.')
+            print(f'  {table}: {len(new_ids)} inserted, {len(changed)} updated')
+
+    print('Done.')
 
 
 if __name__ == '__main__':

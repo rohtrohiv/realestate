@@ -721,3 +721,58 @@ def start_recording(site_key='generic', output_file=None):
             print(f'  {w}')
 
     return script
+
+
+# ── Background recording (for API/web use) ───────────────────────────────────
+
+record_sessions = {}
+
+
+def start_record_async(session_id, site_key='generic', url=None):
+    """Start a recording session in the background. Returns immediately.
+
+    The browser opens visible on the desktop. The user interacts with it.
+    Call stop_record(session_id) to stop and get the generated script.
+    """
+    config = _SITE_CONFIGS.get(site_key, {})
+    recorder = OllyRecorder(site_key=site_key, headless=False)
+
+    record_sessions[session_id] = {
+        'status': 'recording',
+        'site_key': site_key,
+        'recorder': recorder,
+        'script': None,
+        'warnings': [],
+    }
+
+    def _run():
+        try:
+            recorder.start(
+                login_url=url or config.get('url'),
+                login_fn=config.get('login_fn'),
+            )
+            # Keep alive until stop_record is called
+            while record_sessions.get(session_id, {}).get('status') == 'recording':
+                time.sleep(0.5)
+        except Exception as e:
+            record_sessions[session_id]['status'] = 'error'
+            record_sessions[session_id]['error'] = str(e)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return record_sessions[session_id]
+
+
+def stop_record(session_id):
+    """Stop an active recording and return the generated script."""
+    session = record_sessions.get(session_id)
+    if not session:
+        return None
+    if session['status'] != 'recording':
+        return session.get('script')
+
+    recorder = session['recorder']
+    script = recorder.stop()
+    session['status'] = 'stopped'
+    session['script'] = script
+    session['warnings'] = recorder.warnings or []
+    return script
