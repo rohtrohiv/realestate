@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 460" fill="none">
+  <defs>
+    <!-- Main cyan color used throughout -->
+    <linearGradient id="fill-main" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8AE0F0"/>
+      <stop offset="100%" stop-color="#5CC8DC"/>
+    </linearGradient>
+    <!-- Globe ocean fill (slightly darker) -->
+    <radialGradient id="globe-fill" cx="42%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#7AD8EA"/>
+      <stop offset="100%" stop-color="#52BCDA"/>
+    </radialGradient>
+    <!-- Continent fill (lighter) -->
+    <radialGradient id="land-fill" cx="45%" cy="40%" r="50%">
+      <stop offset="0%" stop-color="#A8ECF7"/>
+      <stop offset="100%" stop-color="#6AD4E8"/>
+    </radialGradient>
+    <clipPath id="globe-clip">
+      <circle cx="200" cy="230" r="92"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer partial arc (upper-left sweep) -->
+  <path d="M60 120 A168 168 0 0 1 340 120" stroke="#7AD8EA" stroke-width="10" fill="none" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- === RING 1 — tilted left (back half behind globe) === -->
+  <!-- Back half of ring 1 -->
+  <path d="M42 310 Q30 260, 72 200 Q110 145, 180 138"
+        stroke="#6AD4E8" stroke-width="28" fill="none" stroke-linecap="round" opacity="0.5"/>
+
+  <!-- === RING 2 — tilted right (back half) === -->
+  <path d="M358 310 Q370 260, 328 200 Q290 145, 220 138"
+        stroke="#6AD4E8" stroke-width="26" fill="none" stroke-linecap="round" opacity="0.5"/>
+
+  <!-- === RING 3 — horizontal-ish (back half) === -->
+  <path d="M52 180 Q100 260, 160 290"
+        stroke="#6AD4E8" stroke-width="24" fill="none" stroke-linecap="round" opacity="0.45"/>
+
+  <!-- Globe circle (ocean) -->
+  <circle cx="200" cy="230" r="92" fill="url(#globe-fill)"/>
+
+  <!-- Continents clipped to globe -->
+  <g clip-path="url(#globe-clip)">
+    <!-- North America -->
+    <path d="M168 168 C164 160, 170 153, 180 148 C188 144, 195 142, 202 138
+             C210 134, 220 136, 224 142 C230 150, 236 155, 234 164
+             C232 172, 226 178, 220 186 C214 194, 208 200, 200 206
+             C192 212, 186 218, 178 222 C170 226, 162 222, 160 214
+             C158 206, 156 196, 158 186 C160 178, 166 172, 168 168Z"
+          fill="url(#land-fill)"/>
+    <!-- Central America -->
+    <path d="M178 222 C182 230, 184 238, 182 246 C180 252, 182 258, 186 264"
+          stroke="url(#land-fill)" stroke-width="8" fill="none" stroke-linecap="round"/>
+    <!-- South America -->
+    <path d="M186 264 C192 270, 200 276, 206 286 C212 298, 216 312, 214 326
+             C212 338, 206 348, 198 354 C190 358, 184 354, 182 344
+             C180 334, 178 320, 180 308 C182 296, 180 282, 186 264Z"
+          fill="url(#land-fill)"/>
+    <!-- Greenland -->
+    <path d="M196 134 C202 128, 212 128, 216 134 C220 140, 214 146, 206 146 C198 146, 194 140, 196 134Z"
+          fill="url(#land-fill)"/>
+
+    <!-- Globe grid lines -->
+    <ellipse cx="200" cy="190" rx="86" ry="12" stroke="#52BCDA" stroke-width="0.7" fill="none" opacity="0.4"/>
+    <ellipse cx="200" cy="230" rx="92" ry="6" stroke="#52BCDA" stroke-width="0.7" fill="none" opacity="0.4"/>
+    <ellipse cx="200" cy="270" rx="86" ry="12" stroke="#52BCDA" stroke-width="0.7" fill="none" opacity="0.4"/>
+    <ellipse cx="200" cy="230" rx="36" ry="92" stroke="#52BCDA" stroke-width="0.7" fill="none" opacity="0.35"/>
+    <ellipse cx="200" cy="230" rx="66" ry="92" stroke="#52BCDA" stroke-width="0.7" fill="none" opacity="0.3"/>
+  </g>
+
+  <!-- Globe outline -->
+  <circle cx="200" cy="230" r="92" stroke="#5CC8DC" stroke-width="2.5" fill="none"/>
+
+  <!-- === RING 1 — tilted left (FRONT half, over globe) === -->
+  <path d="M180 138 Q240 132, 300 168 Q358 208, 358 280 Q358 330, 310 360 Q280 378, 240 370 Q200 362, 170 340"
+        stroke="#72D6EA" stroke-width="28" fill="none" stroke-linecap="round"/>
+
+  <!-- === RING 2 — tilted right (FRONT half, over globe) === -->
+  <path d="M220 138 Q160 132, 100 168 Q42 208, 42 280 Q42 330, 90 360 Q120 378, 160 370 Q200 362, 230 340"
+        stroke="#72D6EA" stroke-width="26" fill="none" stroke-linecap="round"/>
+
+  <!-- === RING 3 — horizontal-ish (front, across bottom) === -->
+  <path d="M160 290 Q200 310, 260 300 Q320 288, 356 240 Q370 218, 348 196"
+        stroke="#6ED2E6" stroke-width="24" fill="none" stroke-linecap="round"/>
+</svg>

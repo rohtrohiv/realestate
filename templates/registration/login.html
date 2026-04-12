@@ -129,6 +129,10 @@
     border: 2px solid rgba(255,255,255,0.1);
     position: relative; z-index: 1;
     animation: logoFloat 6s ease-in-out infinite;
+    image-rendering: -webkit-optimize-contrast;
+    image-rendering: crisp-edges;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
   }
   @keyframes logoFloat {
     0%, 100% { transform: translateY(0); }
@@ -392,7 +396,7 @@
 
     <div class="brand-content">
       <div class="brand-logo-wrap stagger stagger-1">
-        <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" class="brand-logo" onerror="this.parentElement.style.display='none'">
+        <img src="{% static 'OlyLogo.jpg' %}" alt="Olympus" class="brand-logo">
       </div>
       <h1 class="brand-title stagger stagger-2">Olympus Property</h1>
 
@@ -430,8 +434,9 @@
 
   <!-- ── RIGHT: Form panel ── -->
   <div class="login-form-panel">
-    <h2 class="form-welcome stagger stagger-3">Welcome back</h2>
+    <h2 class="form-welcome stagger stagger-3" id="welcomeHeading">Welcome back</h2>
     <p class="form-welcome-sub stagger stagger-4">Sign in to your account to continue</p>
+    <script>try{var n=localStorage.getItem('oly_first_name');if(n)document.getElementById('welcomeHeading').textContent='Welcome back, '+n}catch(e){}</script>
 
     <!-- ── Error messages ── -->
     {% if form.errors %}
