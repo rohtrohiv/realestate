@@ -111,7 +111,7 @@
 /* ── Charts row ── */
 .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; align-items: stretch; }
 .chart-card { padding: 24px; display: flex; flex-direction: column; }
-.chart-card .chart-wrap { flex: 1; }
+.chart-card .chart-wrap { flex: none; }
 .chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
 .chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
 .chart-wrap { position: relative; height: 180px; margin-top: 20px; }
@@ -178,31 +178,7 @@
 .bar-chart-wrap { height: 130px; margin-bottom: 20px; position: relative; }
 
 
-/* ── Recent Activity ── */
-.activity-section {
-  background: linear-gradient(160deg, #1F3639 0%, #162d30 100%);
-  border-radius: 14px; padding: 28px 32px; margin-top: 16px;
-}
-.activity-section-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
-.activity-title { font-size:22px; font-weight:700; color:#F7FAFC; font-family:'DM Sans',system-ui,sans-serif; margin:0; }
-.activity-sub { font-size:11px; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-top:3px; }
-.activity-grid {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
-}
-.activity-item {
-  display: flex; align-items: flex-start; gap: 12px;
-  padding: 14px 16px;
-  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
-  border-radius: 14px; transition: background .2s;
-}
-.activity-item:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.12); }
-.activity-icon {
-  width: 36px; height: 36px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-}
-.activity-body { flex: 1; min-width: 0; }
-.activity-text { font-size: 12.5px; color: #E2E8F0; font-weight: 500; line-height: 1.45; }
-.activity-time { font-size: 11px; color: #6D6A63; margin-top: 5px; }
+/* Recent Activity styles removed — kept in git history if needed */
 
 /* ── Rankings ── */
 .performers-section { margin-bottom: 24px; }
@@ -339,7 +315,7 @@
 .ov-export-btn:hover { border-color: #273B56; color: #273B56; }
 /* ── Print styles ── */
 @media print {
-  .ov-header .ov-nav, .ov-header .ss-toggle-wrap, .ov-export-btn, .activity-section, .bottom-row, #performersSection, .trend-lookback-bar { display: none !important; }
+  .ov-header .ov-nav, .ov-header .ss-toggle-wrap, .ov-export-btn, .bottom-row, #performersSection, .trend-lookback-bar { display: none !important; }
   .kpi-grid { break-inside: avoid; }
   body, .ov-root { background: #fff !important; }
 }
@@ -908,7 +884,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div class="chart-title serif">Rental Income & Occupancy Trend</div>
-          <div class="chart-sub" id="combinedChartSub">Monthly gross rental income ($M) & portfolio-wide average (%) – trailing 12 months</div>
+          <div class="chart-sub" id="combinedChartSub">Trailing 12 months + 6-month forecast</div>
         </div>
         <div style="display:flex;gap:20px;align-items:center;">
           <div style="text-align:center;">
@@ -922,7 +898,7 @@
           </div>
         </div>
       </div>
-      <div class="chart-wrap" style="height:140px;margin-top:8px">
+      <div class="chart-wrap" style="height:250px;margin-top:8px">
         <canvas id="chartCombined"></canvas>
       </div>
     </div>
@@ -949,7 +925,7 @@
           </span>
         </div>
       </div>
-      <div class="chart-wrap" style="height:140px;margin-top:8px">
+      <div class="chart-wrap" style="height:250px;margin-top:8px">
         <canvas id="chartRentAnalysis"></canvas>
       </div>
     </div>
@@ -1031,84 +1007,7 @@
 
   </div>
 
-  <!-- ── Recent Activity ── -->
-  <div class="activity-section">
-    <div class="activity-section-hdr">
-      <div>
-        <div class="activity-title">Recent Activity</div>
-        <div class="activity-sub">Latest updates across portfolio</div>
-      </div>
-    </div>
-
-    <div class="activity-grid" id="activityGrid">
-
-      {% for item in activity_feed %}
-      <div class="activity-item">
-        <div class="activity-icon" style="background:{{ item.icon_bg }};">
-          {% if item.type == 'move_in' %}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
-          {% elif item.type == 'service' %}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
-          {% elif item.type == 'move_out' %}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ item.icon_color }}" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-          {% endif %}
-        </div>
-        <div class="activity-body">
-          <div class="activity-text">{{ item.text }}</div>
-          <div class="activity-time">{{ item.time }}</div>
-        </div>
-      </div>
-      {% empty %}
-      <div class="activity-item" style="grid-column:1/-1;justify-content:center;">
-        <div class="activity-body" style="text-align:center;">
-          <div class="activity-text" style="color:#6D6A63;">No recent activity data available.</div>
-        </div>
-      </div>
-      {% endfor %}
-
-    </div>
-  </div>
-
-  <script>
-  (function(){
-    var ICONS = {
-      move_in:     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>',
-      service:     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>',
-      move_out:    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
-      renewal:     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>',
-      delinquency: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
-    };
-    var grid = document.getElementById('activityGrid');
-    if(!grid) return;
-    function render(items){
-      grid.style.transition = 'opacity .4s ease';
-      grid.style.opacity = '0';
-      setTimeout(function(){
-        grid.innerHTML = '';
-        if(!items.length){
-          grid.innerHTML = '<div class="activity-item" style="grid-column:1/-1;justify-content:center;"><div class="activity-body" style="text-align:center;"><div class="activity-text" style="color:#6D6A63;">No recent activity data available.</div></div></div>';
-        } else {
-          items.forEach(function(it){
-            var d = document.createElement('div');
-            d.className = 'activity-item';
-            d.innerHTML =
-              '<div class="activity-icon" style="background:'+it.icon_bg+';color:'+it.icon_color+'">'+(ICONS[it.type]||'')+'</div>'+
-              '<div class="activity-body"><div class="activity-text">'+it.text+'</div><div class="activity-time">'+it.time+'</div></div>';
-            grid.appendChild(d);
-          });
-        }
-        grid.style.opacity = '1';
-      }, 400);
-    }
-    function refresh(){
-      fetch('/api/activity-feed/')
-        .then(function(r){ return r.json(); })
-        .then(function(data){ if(data.items) render(data.items); })
-        .catch(function(){});
-    }
-    setInterval(refresh, 60000);
-  })();
-  </script>
+  <!-- Recent Activity removed — backend (_build_activity_feed + activity_feed_api) still available if re-added -->
 
 </div><!-- .ov-root -->
 
@@ -1211,6 +1110,7 @@ document.addEventListener('DOMContentLoaded', function(){
 // ── Data from Django ──
 const revTrend  = JSON.parse('{{ revenue_trend_json|escapejs }}');
 const occTrend  = JSON.parse('{{ occupancy_trend_json|escapejs }}');
+const forecast  = JSON.parse('{{ forecast_json|escapejs }}');
 const rentAnalysis = JSON.parse('{{ rent_analysis_json|escapejs }}');
 const regData   = JSON.parse('{{ regional_json|escapejs }}');
 const avgOcc    = {{ avg_occupancy|default:"0" }};
@@ -1463,14 +1363,34 @@ function setSsMode(mode) {
 Chart.defaults.color = '#6D6A63';
 Chart.defaults.font.family = "'DM Sans', sans-serif";
 
-// ── Combined Revenue & Occupancy chart (dual Y-axis) ──
+// ── Combined Revenue & Occupancy chart (dual Y-axis) with forecast ──
+// Build merged labels: actual + forecast (no overlap)
+var _combinedLabels = revTrend.labels.slice();
+var _revActual = revTrend.data.slice();
+var _occActual = occTrend.data.slice();
+var _revForecast = new Array(revTrend.labels.length).fill(null);
+var _occForecast = new Array(occTrend.labels.length).fill(null);
+
+if (forecast && forecast.labels && forecast.labels.length) {
+  // Bridge: last actual point repeated as first forecast point for seamless connection
+  _revForecast[_revForecast.length - 1] = _revActual[_revActual.length - 1];
+  _occForecast[_occForecast.length - 1] = _occActual[_occActual.length - 1];
+  forecast.labels.forEach(function(lbl, i) {
+    _combinedLabels.push(lbl);
+    _revActual.push(null);
+    _occActual.push(null);
+    _revForecast.push(forecast.revenue[i]);
+    _occForecast.push(forecast.occupancy[i]);
+  });
+}
+
 _chartCombined = new Chart(document.getElementById('chartCombined'), {
   type: 'line',
   data: {
-    labels: revTrend.labels,
+    labels: _combinedLabels,
     datasets: [{
-      label: 'Revenue ($M)',
-      data: revTrend.data,
+      label: 'Income ($M)',
+      data: _revActual,
       borderColor: '#2E86C1',
       backgroundColor: 'rgba(46,134,193,.10)',
       borderWidth: 2,
@@ -1481,7 +1401,7 @@ _chartCombined = new Chart(document.getElementById('chartCombined'), {
       yAxisID: 'yRev',
     }, {
       label: 'Occupancy %',
-      data: occTrend.data,
+      data: _occActual,
       borderColor: '#48C9B0',
       backgroundColor: 'rgba(72,201,176,.08)',
       borderWidth: 2,
@@ -1490,17 +1410,67 @@ _chartCombined = new Chart(document.getElementById('chartCombined'), {
       tension: .35,
       fill: true,
       yAxisID: 'yOcc',
+    }, {
+      label: 'Income Forecast',
+      data: _revForecast,
+      borderColor: '#2E86C1',
+      backgroundColor: 'rgba(46,134,193,.05)',
+      borderWidth: 2,
+      borderDash: [6, 4],
+      pointRadius: 3,
+      pointStyle: 'circle',
+      pointBackgroundColor: '#fff',
+      pointBorderColor: '#2E86C1',
+      pointBorderWidth: 2,
+      tension: .35,
+      fill: true,
+      yAxisID: 'yRev',
+    }, {
+      label: 'Occupancy Forecast',
+      data: _occForecast,
+      borderColor: '#48C9B0',
+      backgroundColor: 'rgba(72,201,176,.04)',
+      borderWidth: 2,
+      borderDash: [6, 4],
+      pointRadius: 3,
+      pointStyle: 'circle',
+      pointBackgroundColor: '#fff',
+      pointBorderColor: '#48C9B0',
+      pointBorderWidth: 2,
+      tension: .35,
+      fill: true,
+      yAxisID: 'yOcc',
     }]
   },
   options: {
     responsive: true, maintainAspectRatio: false,
     plugins: {
-      legend: { display: true, position: 'top', align: 'end', labels: { boxWidth: 12, padding: 16, font: { size: 11 } } },
+      legend: {
+        display: true, position: 'top', align: 'end',
+        labels: {
+          boxWidth: 12, padding: 16, font: { size: 11 },
+          generateLabels: function(chart) {
+            var hasForecast = forecast && forecast.labels && forecast.labels.length;
+            var labels = [
+              { text: 'Income ($M)', fillStyle: 'rgba(46,134,193,.10)', strokeStyle: '#2E86C1', lineWidth: 2, lineDash: [], datasetIndex: 0, hidden: false },
+              { text: 'Occupancy %', fillStyle: 'rgba(72,201,176,.08)', strokeStyle: '#48C9B0', lineWidth: 2, lineDash: [], datasetIndex: 1, hidden: false }
+            ];
+            if (hasForecast) {
+              labels.push({ text: 'Income Forecast', fillStyle: 'rgba(46,134,193,.05)', strokeStyle: '#2E86C1', lineWidth: 2, lineDash: [6,4], datasetIndex: 2, hidden: false });
+              labels.push({ text: 'Occ. Forecast', fillStyle: 'rgba(72,201,176,.04)', strokeStyle: '#48C9B0', lineWidth: 2, lineDash: [6,4], datasetIndex: 3, hidden: false });
+            }
+            return labels;
+          }
+        }
+      },
       tooltip: {
         callbacks: {
           label: function(ctx) {
-            if (ctx.datasetIndex === 0) return ' $' + parseFloat(ctx.parsed.y).toFixed(1) + 'M';
-            return ' ' + ctx.parsed.y.toFixed(1) + '%';
+            if (ctx.parsed.y === null) return null;
+            var isForecast = ctx.datasetIndex >= 2;
+            var prefix = isForecast ? ' Forecast: ' : ' ';
+            if (ctx.datasetIndex === 0 || ctx.datasetIndex === 2) return prefix + '$' + parseFloat(ctx.parsed.y).toFixed(1) + 'M';
+            return prefix + ctx.parsed.y.toFixed(1) + '%';
           }
         }
       }

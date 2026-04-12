@@ -26919,8 +26919,15 @@ def _load_property_excel_data():
 
 
 def _build_activity_feed():
-	"""Build the Recent Activity feed from fact_lease_report + service requests."""
+	"""Build the Recent Activity feed from fact_lease_report + service requests.
+
+	Each item includes a severity (1=highest) so consumers can sort by urgency,
+	and a link to the relevant drillthrough page filtered by property.
+	"""
 	from .models import ServiceRequestDrillThrough
+	from urllib.parse import quote
+
+	# Severity order: delinquency (1) > pending service (2) > move-outs (3) > renewals (4) > move-ins (5)
 	feed = []
 	try:
 		act_today  = date.today()
@@ -26946,22 +26953,22 @@ def _build_activity_feed():
 			_ac.execute(_mi_sql, [act_back7, act_today])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}", 'time': 'Last 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+				feed.append({'type': 'move_in', 'severity': 5, 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}", 'time': 'Last 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)', 'link': f'/drillthrough/occupancy/?property={quote(pn)}'})
 		# 1b) Move-ins next 7 days
 		with connection.cursor() as _ac:
 			_ac.execute(_mi_sql, [_tomorrow, act_fwd7])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} will move in at {pn}", 'time': 'Next 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+				feed.append({'type': 'move_in', 'severity': 5, 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} will move in at {pn}", 'time': 'Next 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)', 'link': f'/drillthrough/occupancy/?property={quote(pn)}'})
 
 		# 2a) Service requests completed last 7 days
 		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=act_back7, created_date__lte=act_today, status='Complete').exclude(equity_partner__iexact='Livcor').values('community_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
 			pn, cnt = row['community_name'] or 'Unknown Property', row['cnt']
-			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}", 'time': 'Last 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+			feed.append({'type': 'service', 'severity': 3, 'text': f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}", 'time': 'Last 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)', 'link': f'/drillthrough/service-request/?property={quote(pn)}'})
 		# 2b) Service requests pending next 7 days
 		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=_tomorrow, created_date__lte=act_fwd7).exclude(status='Complete').exclude(equity_partner__iexact='Livcor').values('community_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
 			pn, cnt = row['community_name'] or 'Unknown Property', row['cnt']
-			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+			feed.append({'type': 'service', 'severity': 2, 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)', 'link': f'/drillthrough/service-request/?property={quote(pn)}'})
 
 		_mo_sql = '''
 			SELECT dip.community_name AS property_name,
@@ -26981,13 +26988,13 @@ def _build_activity_feed():
 			_ac.execute(_mo_sql, [act_back7, act_today])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}", 'time': 'Last 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+				feed.append({'type': 'move_out', 'severity': 3, 'text': f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}", 'time': 'Last 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)', 'link': f'/insights/move-out-analysis/?property={quote(pn)}'})
 		# 3b) Move-outs next 7 days
 		with connection.cursor() as _ac:
 			_ac.execute(_mo_sql, [_tomorrow, act_fwd7])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+				feed.append({'type': 'move_out', 'severity': 3, 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)', 'link': f'/insights/move-out-analysis/?property={quote(pn)}'})
 	except Exception:
 		pass
 
@@ -27015,10 +27022,12 @@ def _build_activity_feed():
 				if cnt > 0:
 					feed.append({
 						'type': 'renewal',
+						'severity': 4,
 						'text': f"{cnt} lease{'s' if cnt != 1 else ''} renewed at {pn}",
 						'time': _latest_kpi.strftime('%b %Y'),
 						'icon_color': '#10B981',
 						'icon_bg': 'rgba(16,185,129,.15)',
+						'link': f'/drillthrough/renewal-tracking/?property_name={quote(pn)}',
 					})
 	except Exception:
 		pass
@@ -27043,24 +27052,320 @@ def _build_activity_feed():
 				amt_str = f'${amt/1_000:.1f}K' if amt < 1_000_000 else f'${amt/1_000_000:.1f}M'
 				feed.append({
 					'type': 'delinquency',
+					'severity': 1,
 					'text': f"{amt_str} past due at {pn}",
 					'time': 'Current',
 					'icon_color': '#F59E0B',
 					'icon_bg': 'rgba(245,158,11,.15)',
+					'link': f'/drillthrough/delinquency/?property={quote(pn)}',
 				})
 	except Exception:
 		pass
 
+	# Sort by severity (1=most urgent first), then alphabetically within tier
+	feed.sort(key=lambda x: (x['severity'], x['text']))
 	return feed
 
 
 @login_required
 def activity_feed_api(request):
 	"""JSON endpoint for auto-refreshing the Recent Activity feed."""
-	import random
 	feed = _build_activity_feed()
-	random.shuffle(feed)
-	return JsonResponse({'items': feed})
+	return JsonResponse({'items': feed[:10]})
+
+
+def _build_revenue_occupancy_forecast():
+	"""Build a 6-month forward forecast for revenue and occupancy.
+
+	Hybrid model — uses real unit-level decisions where available, falls back
+	to historical rates only for undecided leases:
+
+	  For each future month:
+	  1. Confirmed renewed + MTM → stay at their new_rent (or avg renewal rent).
+	  2. Confirmed vacating/moved out/transferring → leave.
+	  3. Undecided → apply same-calendar-month historical renewal rate to split
+	     into projected-stay vs projected-leave.
+	  4. Total projected move-outs are capped at the historical seasonal average
+	     to prevent the noisy expiration data from over-projecting turnover.
+	  5. Move-ins use the same-calendar-month historical average.
+	  6. Revenue = three buckets:
+	     - Renewals → actual signed new_rent by calendar month
+	     - New move-ins → actual signed EffRent by calendar month
+	     - Non-expiring units → most recent month's actual rev/unit
+
+	Returns dict with 'labels', 'occupancy', 'revenue', 'units_occupied', 'units_total'
+	or empty dict on failure.
+	"""
+	from datetime import datetime
+	try:
+		# ── Current baseline ──
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT SUM(total_units), SUM(occupied_units),
+				       AVG(effective_rent), AVG(market_rent)
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (
+					SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+				) AND equity_partner NOT ILIKE 'Livcor'
+			''')
+			row = c.fetchone()
+			if not row or not row[0]:
+				return {}
+			total_units = int(row[0])
+			occupied_now = int(row[1])
+			avg_eff_rent = float(row[2])
+			avg_mkt_rent = float(row[3])
+
+		today = date.today()
+		first_of_next = date(today.year, today.month + 1, 1) if today.month < 12 else date(today.year + 1, 1, 1)
+		_end_m = first_of_next.month + 6
+		_end_y = first_of_next.year
+		if _end_m > 12:
+			_end_y += 1
+			_end_m -= 12
+		end_date = date(_end_y, _end_m, 1)
+
+		# ── Lease expirations by month with unit-level decisions ──
+		monthly_exp = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT
+					DATE_TRUNC('month', e.lease_end_date)::date AS exp_month,
+					COUNT(*) AS total,
+					SUM(CASE WHEN e.decision = 'Renewed' THEN 1 ELSE 0 END) AS renewed,
+					SUM(CASE WHEN e.decision IN ('Vacating','Moved out','Transferring') THEN 1 ELSE 0 END) AS leaving,
+					SUM(CASE WHEN e.decision = 'MTM' THEN 1 ELSE 0 END) AS mtm,
+					SUM(CASE WHEN e.decision = 'Unknown' OR e.decision IS NULL THEN 1 ELSE 0 END) AS undecided,
+					AVG(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0) AS avg_current_rent,
+					AVG(e.new_rent::numeric) FILTER (
+						WHERE e.decision = 'Renewed' AND e.new_rent::numeric > 0
+					) AS avg_new_rent
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.import_type = 'Current'
+				  AND e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+				ORDER BY 1
+			''', [first_of_next, end_date])
+			for row in c.fetchall():
+				monthly_exp[row[0]] = {
+					'total': row[1], 'renewed': row[2], 'leaving': row[3],
+					'mtm': row[4], 'undecided': row[5],
+					'avg_current_rent': float(row[6]) if row[6] else avg_eff_rent,
+					'avg_new_rent': float(row[7]) if row[7] else None,
+				}
+
+		# ── Historical renewal rates by calendar month (decided units only) ──
+		hist_renewal = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM e.lease_end_date)::int AS mo,
+				       COUNT(*) FILTER (WHERE e.decision IN (
+				           'Renewed','Vacating','Moved out','Transferring','MTM'
+				       )) AS decided,
+				       COUNT(*) FILTER (WHERE e.decision IN ('Renewed','MTM')) AS stayed
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, decided, stayed in c.fetchall():
+				hist_renewal[int(mo)] = (stayed / decided) if decided > 0 else 0.50
+
+		# ── Historical move-out volumes by calendar month (reality cap) ──
+		hist_move_outs = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT cal_mo, AVG(cnt)::int FROM (
+					SELECT EXTRACT(MONTH FROM flr."ActualMoveOutDate")::int AS cal_mo,
+					       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+					FROM web_ai.vw_bi_fact_lease_report flr
+					JOIN web_ai.vw_property_source_of_truth sot
+					  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+					WHERE flr."ActualMoveOutDate" >= %s AND flr."ActualMoveOutDate" < %s
+					  AND sot.is_current_flag = 'Y'
+					  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+					GROUP BY DATE_TRUNC('month', flr."ActualMoveOutDate"), 1
+				) sub GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_outs[int(mo)] = avg
+
+		# ── Historical move-in volumes by calendar month ──
+		hist_move_ins = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT cal_mo, AVG(cnt)::int FROM (
+					SELECT EXTRACT(MONTH FROM flr."ActualMoveInDate")::int AS cal_mo,
+					       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+					FROM web_ai.vw_bi_fact_lease_report flr
+					JOIN web_ai.vw_property_source_of_truth sot
+					  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+					WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" < %s
+					  AND sot.is_current_flag = 'Y'
+					  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+					GROUP BY DATE_TRUNC('month', flr."ActualMoveInDate"), 1
+				) sub GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_ins[int(mo)] = avg
+
+		# ── Actual signed renewal rents by calendar month ──
+		hist_renewal_rent = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM e.lease_end_date)::int AS mo,
+				       AVG(e.new_rent::numeric) FILTER (WHERE e.new_rent::numeric > 0)
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.decision = 'Renewed'
+				  AND e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_renewal_rent[int(mo)] = float(avg)
+		_fallback_renewal_rent = (sum(hist_renewal_rent.values()) / len(hist_renewal_rent)) if hist_renewal_rent else avg_eff_rent
+
+		# ── Actual signed move-in EffRent by calendar month ──
+		hist_move_in_rent = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM flr."ActualMoveInDate")::int AS mo,
+				       AVG(flr."EffRent"::numeric)
+				FROM web_ai.vw_bi_fact_lease_report flr
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+				WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" < %s
+				  AND flr."EffRent"::numeric > 0
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_in_rent[int(mo)] = float(avg)
+		_fallback_move_in_rent = (sum(hist_move_in_rent.values()) / len(hist_move_in_rent)) if hist_move_in_rent else avg_eff_rent
+
+		# ── Base rent for non-expiring units: most recent month actual rev/unit ──
+		_base_month_start = date(today.year, today.month, 1) if today.day > 15 else \
+		                    (date(today.year, today.month - 1, 1) if today.month > 1 else date(today.year - 1, 12, 1))
+		_base_month_end = date(_base_month_start.year, _base_month_start.month + 1, 1) if _base_month_start.month < 12 \
+		                  else date(_base_month_start.year + 1, 1, 1)
+		base_rev_per_unit = avg_eff_rent  # fallback
+		try:
+			with connection.cursor() as c:
+				c.execute('''
+					SELECT SUM(k.total_rental_income)
+					FROM web_ai.olympus_lease_kpis_trend_monthly k
+					WHERE k.enddateofmonth >= %s AND k.enddateofmonth < %s
+					  AND k.total_rental_income IS NOT NULL
+					  AND k.equity_partner NOT ILIKE 'Livcor'
+				''', [_base_month_start, _base_month_end])
+				_base_rev = c.fetchone()[0]
+			with connection.cursor() as c:
+				c.execute('''
+					SELECT AVG(occ) FROM (
+						SELECT SUM(occupied_units) AS occ
+						FROM web_ai.olympus_lease_trend_analysis
+						WHERE snapshot_date >= %s AND snapshot_date < %s
+						  AND equity_partner NOT ILIKE 'Livcor'
+						GROUP BY snapshot_date
+					) a
+				''', [_base_month_start, _base_month_end])
+				_base_occ = c.fetchone()[0]
+			if _base_rev and _base_occ and float(_base_occ) > 0:
+				base_rev_per_unit = float(_base_rev) / float(_base_occ)
+		except Exception:
+			pass
+
+		# ── Build month-by-month forecast ──
+		labels = []
+		occ_forecast = []
+		rev_forecast = []
+		units_occupied_forecast = []
+
+		current_occupied = occupied_now
+		_fallback_outs = 620
+		_fallback_ins = 660
+
+		cur = first_of_next
+		for i in range(6):
+			mo_label = datetime(cur.year, cur.month, 1).strftime('%b-%y')
+			labels.append(mo_label)
+			cal_month = cur.month
+			mo_key = cur
+
+			exp = monthly_exp.get(mo_key, {
+				'total': 0, 'renewed': 0, 'leaving': 0, 'mtm': 0, 'undecided': 0,
+				'avg_current_rent': avg_eff_rent, 'avg_new_rent': None,
+			})
+
+			# ── Decisions: use real data + historical rate for undecided ──
+			stay_rate = hist_renewal.get(cal_month, 0.50)
+			confirmed_stay = exp['renewed'] + exp['mtm']
+			confirmed_leave = exp['leaving']
+			projected_stay = round(exp['undecided'] * stay_rate)
+			projected_leave = exp['undecided'] - projected_stay
+
+			raw_total_leave = confirmed_leave + projected_leave
+
+			# Cap total move-outs at historical seasonal average so the noisy
+			# expiration data doesn't over-project turnover
+			hist_cap = hist_move_outs.get(cal_month, _fallback_outs)
+			total_leave = min(raw_total_leave, hist_cap)
+			total_stay = confirmed_stay + projected_stay
+
+			# Move-ins from historical seasonal average
+			move_ins = hist_move_ins.get(cal_month, _fallback_ins)
+
+			net_change = move_ins - total_leave
+			current_occupied = max(0, min(total_units, current_occupied + net_change))
+			occ_pct = round(current_occupied / total_units * 100, 1) if total_units else 0
+
+			# ── Revenue: three buckets with actual signed rents ──
+			# 1. Renewals (confirmed + projected) → actual signed renewal rent
+			# 2. New move-ins → actual signed move-in EffRent
+			# 3. Non-expiring units → current effective rent (most recent rev/unit)
+			mo_renewal_rent = exp['avg_new_rent'] if exp['avg_new_rent'] else hist_renewal_rent.get(cal_month, _fallback_renewal_rent)
+			mo_move_in_rent = hist_move_in_rent.get(cal_month, _fallback_move_in_rent)
+			non_expiring = max(0, current_occupied - total_stay - move_ins)
+
+			rev_m = round(
+				(exp['renewed'] * mo_renewal_rent +
+				 (exp['mtm'] + projected_stay) * hist_renewal_rent.get(cal_month, _fallback_renewal_rent) +
+				 move_ins * mo_move_in_rent +
+				 non_expiring * base_rev_per_unit) / 1_000_000, 2
+			)
+
+			occ_forecast.append(occ_pct)
+			rev_forecast.append(rev_m)
+			units_occupied_forecast.append(current_occupied)
+
+			# Advance to next month
+			if cur.month == 12:
+				cur = date(cur.year + 1, 1, 1)
+			else:
+				cur = date(cur.year, cur.month + 1, 1)
+
+		return {
+			'labels': labels,
+			'occupancy': occ_forecast,
+			'revenue': rev_forecast,
+			'units_occupied': units_occupied_forecast,
+			'units_total': total_units,
+		}
+	except Exception as exc:
+		print(f'[FORECAST] failed: {exc}')
+		import traceback; traceback.print_exc()
+		return {}
 
 
 @login_required
@@ -27896,17 +28201,33 @@ def overview_page(request):
 	except Exception as _rev_exc:
 		print(f'[OVERVIEW] revenue trend failed: {_rev_exc}')
 
-	# ── Current month: replace/append with live revenue from ISA ──
-	# The KPI table has NULL revenue for the current month. Use the total_revenue
-	# we already computed from ISA (via the override above).
-	if _is_current_month_selected and total_revenue > 0:
-		_cur_rev_label = _current_month_end.strftime('%b-%y')
-		_cur_rev_m = round(total_revenue / 1_000_000, 2)
-		if rev_labels and rev_labels[-1] == _cur_rev_label:
-			rev_data[-1] = _cur_rev_m
-		else:
-			rev_labels.append(_cur_rev_label)
-			rev_data.append(_cur_rev_m)
+	# ── Current month: pull rental income from ISA (same metric, not Total Operating Revenue) ──
+	# The KPI table has NULL rental income for the current month until month-end close.
+	# ISA "Total Rental Income" matches KPI closely (within $0-0.7M).
+	if _is_current_month_selected:
+		try:
+			with connection.cursor() as _rev_isa_cur:
+				_rev_isa_cur.execute("""
+					SELECT COALESCE(SUM(i.amount), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Rental Income'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+				""", [_today.year, _today.month])
+				_isa_rental = _rev_isa_cur.fetchone()
+				if _isa_rental and _isa_rental[0] and float(_isa_rental[0]) > 0:
+					_cur_rev_label = _current_month_end.strftime('%b-%y')
+					_cur_rev_m = round(float(_isa_rental[0]) / 1_000_000, 2)
+					if rev_labels and rev_labels[-1] == _cur_rev_label:
+						rev_data[-1] = _cur_rev_m
+					else:
+						rev_labels.append(_cur_rev_label)
+						rev_data.append(_cur_rev_m)
+		except Exception as _rev_isa_exc:
+			print(f'[OVERVIEW] Current month rental income from ISA failed: {_rev_isa_exc}')
 
 	# ── Occupancy trend: recap-aware raw SQL ──
 	occ_labels, occ_data = [], []
@@ -28196,8 +28517,10 @@ def overview_page(request):
 	except Exception as _map_exc:
 		print(f'[OVERVIEW] heat map data failed: {_map_exc}')
 
-	# ── Recent Activity feed ──
-	activity_feed = _build_activity_feed()
+	# ── Recent Activity feed ── (removed from template; API endpoint still available)
+
+	# ── 6-month revenue & occupancy forecast ──
+	forecast_data = _build_revenue_occupancy_forecast()
 
 	# ── Property list & unit count ──
 	# Both current and historical months use vw_property_source_of_truth
@@ -28986,6 +29309,7 @@ def overview_page(request):
 		'turn_unit_count':           turn_unit_count,
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
+		'forecast_json':        json.dumps(forecast_data),
 		'rent_analysis_json':   json.dumps({'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
@@ -28996,7 +29320,6 @@ def overview_page(request):
 		'is_current_month': _is_current_month_selected,
 		'turn_is_mtd': _ov_turn_is_mtd,
 		'turn_unit_count_mtd': _ov_turn_unit_count,
-		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
@@ -34795,7 +35118,9 @@ def _load_acquisitions_db():
 			try:
 				rv = float(rate_str)
 				if rv < 1:
-					rate_str = f"{rv * 100:.3f}".rstrip('0').rstrip('.') + '%'
+					rate_str = f"{rv * 100:.2f}%"
+				else:
+					rate_str = f"{rv:.2f}%"
 			except ValueError:
 				pass
 		TL.append([
