@@ -32,6 +32,7 @@ urlpatterns = [
     path('drillthrough/move-out-reasons/export/', views.move_out_reasons_drillthrough_export, name='move_out_reasons_drillthrough_export'),
     path('overview/', views.overview_page, name='overview_page'),
     path('api/overview-trends/', views.overview_trends_api, name='overview_trends_api'),
+    path('api/rent-analysis-drill/', views.rent_analysis_drill_api, name='rent_analysis_drill_api'),
     path('sample/', views.sample_page, name='sample_page'),
     path('demographics/', views.demographics_analytics, name='demographics_analytics'),
     path('demographics/export/', views.demographics_export_csv, name='demographics_export_csv'),

@@ -109,8 +109,9 @@
 .yoy-tip-wrap-ov:hover .yoy-tip-ov { opacity:1; }
 
 /* ── Charts row ── */
-.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-.chart-card { padding: 24px; }
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; align-items: stretch; }
+.chart-card { padding: 24px; display: flex; flex-direction: column; }
+.chart-card .chart-wrap { flex: 1; }
 .chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
 .chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
 .chart-wrap { position: relative; height: 180px; margin-top: 20px; }
@@ -902,81 +903,54 @@
   </div>
   <div class="charts-row">
 
-    <!-- Revenue trend -->
+    <!-- Combined Revenue & Occupancy trend -->
     <div class="card-dark chart-card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
-          <div class="chart-title serif">Revenue Trend</div>
-          <div class="chart-sub" id="revChartSub">Monthly gross rental income ($M) – trailing 12 months</div>
+          <div class="chart-title serif">Rental Income & Occupancy Trend</div>
+          <div class="chart-sub" id="combinedChartSub">Monthly gross rental income ($M) & portfolio-wide average (%) – trailing 12 months</div>
         </div>
-        <!-- SVG gauge -->
-        <div class="gauge-wrap" id="revGaugeWrap" style="position:relative;">
-          <button title="Data source info" onclick="openServiceCard('trend_revenue')" class="kpi-prop-btn chart-gear-btn" style="position:absolute;top:-4px;left:-34px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;z-index:2;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-          </button>
-          <svg width="110" height="90" viewBox="0 0 110 90" id="revGaugeSvg">
-            <defs>
-              <linearGradient id="revGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#2E86C1"/>
-                <stop offset="100%" stop-color="#1B4F72"/>
-              </linearGradient>
-            </defs>
-            <circle cx="55" cy="55" r="46" fill="none" stroke="#ECEAE5" stroke-width="7"
-              stroke-dasharray="216.77 289.03" stroke-linecap="round"
-              transform="rotate(135 55 55)"/>
-            <circle cx="55" cy="55" r="46" fill="none" stroke="url(#revGaugeGrad)" stroke-width="7"
-              id="revGaugeFill"
-              stroke-dasharray="0 289.03" stroke-linecap="round"
-              transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
-          </svg>
-          <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
-            <div style="font-size:18px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;" id="revGaugeVal">--</div>
-            <div style="font-size:8px;color:#6D6A63;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Revenue</div>
+        <div style="display:flex;gap:20px;align-items:center;">
+          <div style="text-align:center;">
+            <div style="font-size:20px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;" id="revGaugeVal">--</div>
+            <div style="font-size:8px;color:#6D6A63;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Income</div>
           </div>
-        </div>
-      </div>
-      <div class="chart-wrap" style="height:140px;margin-top:8px">
-        <canvas id="chartRevenue"></canvas>
-      </div>
-    </div>
-
-    <!-- Occupancy trend + gauge -->
-    <div class="card-dark chart-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start">
-        <div>
-          <div class="chart-title serif">Occupancy Trend</div>
-          <div class="chart-sub" id="occChartSub">Portfolio-wide average (%) – trailing 12 months</div>
-        </div>
-        <!-- SVG gauge -->
-        <div class="gauge-wrap" id="gaugeWrap" style="position:relative;">
-          <button title="Data source info" onclick="openServiceCard('trend_occupancy')" class="kpi-prop-btn chart-gear-btn" style="position:absolute;top:-4px;left:-34px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:#6D6A63;z-index:2;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-          </button>
-          <svg width="110" height="90" viewBox="0 0 110 90" id="gaugeSvg">
-            <defs>
-              <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#2E86C1"/>
-                <stop offset="100%" stop-color="#48C9B0"/>
-              </linearGradient>
-            </defs>
-            <!-- track -->
-            <circle cx="55" cy="55" r="46" fill="none" stroke="#ECEAE5" stroke-width="7"
-              stroke-dasharray="216.77 289.03" stroke-linecap="round"
-              transform="rotate(135 55 55)"/>
-            <!-- fill -->
-            <circle cx="55" cy="55" r="46" fill="none" stroke="url(#gaugeGrad)" stroke-width="7"
-              id="gaugeFill"
-              stroke-dasharray="0 289.03" stroke-linecap="round"
-              transform="rotate(135 55 55)" style="transition:stroke-dasharray 1.4s ease"/>
-          </svg>
-          <div style="position:absolute;top:0;left:0;width:110px;height:90px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:8px;">
+          <div style="width:1px;height:28px;background:#ECEAE5;"></div>
+          <div style="text-align:center;">
             <div style="font-size:20px;font-weight:700;color:#1D1B18;font-family:'DM Sans',system-ui,sans-serif;line-height:1;" id="gaugeVal">{{ avg_occupancy }}%</div>
             <div style="font-size:8px;color:#6D6A63;text-transform:uppercase;letter-spacing:.15em;margin-top:3px;">Occupancy</div>
           </div>
         </div>
       </div>
       <div class="chart-wrap" style="height:140px;margin-top:8px">
-        <canvas id="chartOccupancy"></canvas>
+        <canvas id="chartCombined"></canvas>
+      </div>
+    </div>
+
+    <!-- Rent & Loss Analysis -->
+    <div class="card-dark chart-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <div class="chart-title serif">Rent & Loss Analysis</div>
+          <div class="chart-sub" id="rentChartSub">Avg rent per unit & portfolio losses ($M) – trailing 12 months</div>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;padding-top:4px;">
+          <span style="display:flex;align-items:center;gap:4px;font-size:11px;color:#2E86C1;font-family:'DM Sans',sans-serif;">
+            <span style="width:10px;height:3px;background:#2E86C1;border-radius:2px;display:inline-block;"></span> Effective
+          </span>
+          <span style="display:flex;align-items:center;gap:4px;font-size:11px;color:#8E44AD;font-family:'DM Sans',sans-serif;">
+            <span style="width:10px;height:3px;background:#8E44AD;border-radius:2px;display:inline-block;border-top:2px dashed #8E44AD;height:0;"></span> Gross
+          </span>
+          <span style="display:flex;align-items:center;gap:4px;font-size:11px;color:#D44040;font-family:'DM Sans',sans-serif;">
+            <span style="width:10px;height:8px;background:rgba(212,64,64,.25);border-radius:1px;display:inline-block;"></span> Vacancy
+          </span>
+          <span style="display:flex;align-items:center;gap:4px;font-size:11px;color:#E67E22;font-family:'DM Sans',sans-serif;">
+            <span style="width:10px;height:8px;background:rgba(230,126,34,.25);border-radius:1px;display:inline-block;"></span> Concessions
+          </span>
+        </div>
+      </div>
+      <div class="chart-wrap" style="height:140px;margin-top:8px">
+        <canvas id="chartRentAnalysis"></canvas>
       </div>
     </div>
 
@@ -1237,6 +1211,7 @@ document.addEventListener('DOMContentLoaded', function(){
 // ── Data from Django ──
 const revTrend  = JSON.parse('{{ revenue_trend_json|escapejs }}');
 const occTrend  = JSON.parse('{{ occupancy_trend_json|escapejs }}');
+const rentAnalysis = JSON.parse('{{ rent_analysis_json|escapejs }}');
 const regData   = JSON.parse('{{ regional_json|escapejs }}');
 const avgOcc    = {{ avg_occupancy|default:"0" }};
 const _ssData   = JSON.parse('{{ same_store_json|escapejs }}');
@@ -1262,8 +1237,8 @@ var _isDeveloper = {{ is_developer|yesno:"true,false" }};
 
 // ── Same/All toggle logic ──
 var _ssMode = 'all';
-var _chartRev = null;
-var _chartOcc = null;
+var _chartCombined = null;
+var _chartRentAnalysis = null;
 
 function _numFmt(n) { return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
@@ -1421,15 +1396,11 @@ function setSsMode(mode) {
     el = document.getElementById('hcTradeOutYoy');
     if (el) el.style.display = 'none';
     // Charts
-    if (_chartRev && ss.revenue_trend) {
-      _chartRev.data.labels = ss.revenue_trend.labels;
-      _chartRev.data.datasets[0].data = ss.revenue_trend.data;
-      _chartRev.update();
-    }
-    if (_chartOcc && ss.occupancy_trend) {
-      _chartOcc.data.labels = ss.occupancy_trend.labels;
-      _chartOcc.data.datasets[0].data = ss.occupancy_trend.data;
-      _chartOcc.update();
+    if (_chartCombined && ss.revenue_trend) {
+      _chartCombined.data.labels = ss.revenue_trend.labels;
+      _chartCombined.data.datasets[0].data = ss.revenue_trend.data;
+      if (ss.occupancy_trend) _chartCombined.data.datasets[1].data = ss.occupancy_trend.data;
+      _chartCombined.update();
     }
     // Excluded list in tooltip
     var infoEl = document.getElementById('ssExcludedInfo');
@@ -1471,15 +1442,19 @@ function setSsMode(mode) {
     _filterPropModal([]);
     _hideSsBanner();
     // Restore charts
-    if (_chartRev) {
-      _chartRev.data.labels = revTrend.labels;
-      _chartRev.data.datasets[0].data = revTrend.data;
-      _chartRev.update();
+    if (_chartCombined) {
+      _chartCombined.data.labels = revTrend.labels;
+      _chartCombined.data.datasets[0].data = revTrend.data;
+      _chartCombined.data.datasets[1].data = occTrend.data;
+      _chartCombined.update();
     }
-    if (_chartOcc) {
-      _chartOcc.data.labels = occTrend.labels;
-      _chartOcc.data.datasets[0].data = occTrend.data;
-      _chartOcc.update();
+    if (_chartRentAnalysis) {
+      _chartRentAnalysis.data.labels = rentAnalysis.labels;
+      _chartRentAnalysis.data.datasets[0].data = rentAnalysis.effective_rent;
+      _chartRentAnalysis.data.datasets[1].data = rentAnalysis.gross_rent;
+      _chartRentAnalysis.data.datasets[2].data = rentAnalysis.vacancy_cost;
+      _chartRentAnalysis.data.datasets[3].data = rentAnalysis.concessions;
+      _chartRentAnalysis.update();
     }
   }
 }
@@ -1488,8 +1463,8 @@ function setSsMode(mode) {
 Chart.defaults.color = '#6D6A63';
 Chart.defaults.font.family = "'DM Sans', sans-serif";
 
-// ── Revenue chart ──
-_chartRev = new Chart(document.getElementById('chartRevenue'), {
+// ── Combined Revenue & Occupancy chart (dual Y-axis) ──
+_chartCombined = new Chart(document.getElementById('chartCombined'), {
   type: 'line',
   data: {
     labels: revTrend.labels,
@@ -1497,88 +1472,239 @@ _chartRev = new Chart(document.getElementById('chartRevenue'), {
       label: 'Revenue ($M)',
       data: revTrend.data,
       borderColor: '#2E86C1',
-      backgroundColor: 'rgba(46,134,193,.15)',
+      backgroundColor: 'rgba(46,134,193,.10)',
       borderWidth: 2,
       pointRadius: 4,
       pointBackgroundColor: '#2E86C1',
       tension: .35,
       fill: true,
-    }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: false,
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        callbacks: {
-          label: ctx => ' $' + parseFloat(ctx.parsed.y).toFixed(1) + 'M'
-        }
-      }
-    },
-    scales: {
-      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
-      y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: function(v){ return '$' + parseFloat(v).toFixed(1) + 'M'; }, font: { size: 11 } } }
-    }
-  }
-});
-
-// ── Occupancy trend chart ──
-_chartOcc = new Chart(document.getElementById('chartOccupancy'), {
-  type: 'line',
-  data: {
-    labels: occTrend.labels,
-    datasets: [{
+      yAxisID: 'yRev',
+    }, {
       label: 'Occupancy %',
       data: occTrend.data,
       borderColor: '#48C9B0',
-      backgroundColor: 'rgba(72,201,176,.12)',
+      backgroundColor: 'rgba(72,201,176,.08)',
       borderWidth: 2,
       pointRadius: 3,
       pointBackgroundColor: '#48C9B0',
       tension: .35,
       fill: true,
+      yAxisID: 'yOcc',
     }]
   },
   options: {
     responsive: true, maintainAspectRatio: false,
     plugins: {
-      legend: { display: false },
-      tooltip: { callbacks: { label: ctx => ` ${ctx.parsed.y}%` } }
+      legend: { display: true, position: 'top', align: 'end', labels: { boxWidth: 12, padding: 16, font: { size: 11 } } },
+      tooltip: {
+        callbacks: {
+          label: function(ctx) {
+            if (ctx.datasetIndex === 0) return ' $' + parseFloat(ctx.parsed.y).toFixed(1) + 'M';
+            return ' ' + ctx.parsed.y.toFixed(1) + '%';
+          }
+        }
+      }
     },
     scales: {
       x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
-      y: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { callback: v => v + '%', font: { size: 11 } } }
+      yRev: {
+        type: 'linear', position: 'left',
+        grid: { color: 'rgba(0,0,0,.06)' },
+        beginAtZero: false,
+        ticks: { callback: function(v){ return '$' + parseFloat(v).toFixed(1) + 'M'; }, font: { size: 11 }, color: '#2E86C1' }
+      },
+      yOcc: {
+        type: 'linear', position: 'right',
+        grid: { drawOnChartArea: false },
+        ticks: { callback: function(v){ return v + '%'; }, font: { size: 11 }, color: '#48C9B0' }
+      }
     }
   }
 });
 
-// ── Revenue SVG gauge animation ──
+// ── Revenue & occupancy value display ──
 {
   const revData = revTrend.data;
-  const latestRev = revData[revData.length - 1];
-  document.getElementById('revGaugeVal').textContent = '$' + latestRev.toFixed(1) + 'M';
-  const revFill = document.getElementById('revGaugeFill');
-  // Dynamic gauge max: 25% headroom above peak revenue in the trend data
-  const revMax = Math.max(35, Math.max(...revData) * 1.25);
-  const revPct = Math.min(latestRev / revMax, 1);
-  const revCirc = 2 * Math.PI * 46 * (270/360);
-  const revFilled = revPct * revCirc;
-  setTimeout(() => {
-    revFill.setAttribute('stroke-dasharray', revFilled + ' ' + (2 * Math.PI * 46));
-  }, 300);
+  if (revData.length) {
+    const latestRev = revData[revData.length - 1];
+    document.getElementById('revGaugeVal').textContent = '$' + latestRev.toFixed(1) + 'M';
+  }
 }
 
-// ── SVG gauge animation ──
-(function(){
-  const r = 46, circ = 2 * Math.PI * r, arc = circ * 0.75;
-  const fill = document.getElementById('gaugeFill');
-  if(fill){
-    setTimeout(() => {
-      const filled = (avgOcc / 100) * arc;
-      fill.setAttribute('stroke-dasharray', `${filled} ${circ}`);
-    }, 400);
+// ── Rent & Loss Analysis chart (dual Y-axis) ──
+_chartRentAnalysis = new Chart(document.getElementById('chartRentAnalysis'), {
+  type: 'line',
+  data: {
+    labels: rentAnalysis.labels,
+    datasets: [{
+      label: 'Effective Rent',
+      type: 'line',
+      data: rentAnalysis.effective_rent,
+      borderColor: '#2E86C1',
+      backgroundColor: 'transparent',
+      borderWidth: 2,
+      pointRadius: 3,
+      pointBackgroundColor: '#2E86C1',
+      tension: .35,
+      fill: false,
+      yAxisID: 'yRent',
+    }, {
+      label: 'Gross Rent',
+      type: 'line',
+      data: rentAnalysis.gross_rent,
+      borderColor: '#8E44AD',
+      backgroundColor: 'transparent',
+      borderWidth: 3,
+      borderDash: [6, 3],
+      pointRadius: 4,
+      pointBackgroundColor: '#8E44AD',
+      tension: .35,
+      fill: false,
+      yAxisID: 'yRent',
+    }, {
+      label: 'Vacancy Cost',
+      data: rentAnalysis.vacancy_cost,
+      type: 'bar',
+      backgroundColor: 'rgba(212,64,64,.25)',
+      borderColor: '#D44040',
+      borderWidth: 1,
+      yAxisID: 'yLoss',
+      order: 2,
+    }, {
+      label: 'Concessions',
+      data: rentAnalysis.concessions,
+      type: 'bar',
+      backgroundColor: 'rgba(230,126,34,.25)',
+      borderColor: '#E67E22',
+      borderWidth: 1,
+      yAxisID: 'yLoss',
+      order: 2,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    onClick: function(e, elements) {
+      if (!elements || !elements.length) return;
+      var el = elements[0];
+      var dsIdx = el.datasetIndex;
+      var idx = el.index;
+      var monthLabel = _chartRentAnalysis.data.labels[idx];
+      if (dsIdx === 2) _drillRentAnalysis('vacancy', monthLabel);
+      else if (dsIdx === 3) _drillRentAnalysis('concessions', monthLabel);
+    },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: function(ctx) {
+            if (ctx.datasetIndex <= 1) return ' $' + Math.round(ctx.parsed.y).toLocaleString();
+            return ' $' + parseFloat(ctx.parsed.y).toFixed(2) + 'M';
+          }
+        }
+      }
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
+      yRent: {
+        type: 'linear', position: 'left',
+        grid: { color: 'rgba(0,0,0,.06)' },
+        ticks: { callback: function(v){ return '$' + v.toLocaleString(); }, font: { size: 11 }, color: '#2E86C1' }
+      },
+      yLoss: {
+        type: 'linear', position: 'right',
+        grid: { drawOnChartArea: false },
+        beginAtZero: true,
+        ticks: { callback: function(v){ return '$' + v.toFixed(1) + 'M'; }, font: { size: 11 }, color: '#D44040' }
+      }
+    }
   }
-})();
+});
+
+// ── Rent Analysis drill-through (vacancy cost / concessions) ──
+function _drillRentAnalysis(metric, monthLabel) {
+  var panel = document.getElementById('ov-unit-detail-panel');
+  var loading = document.getElementById('ov-unit-detail-loading');
+  var body = document.getElementById('ov-unit-detail-body');
+  var title = metric === 'vacancy' ? 'Vacancy Cost' : 'Concessions';
+  document.getElementById('ov-unit-detail-title').textContent = title + ' — ' + monthLabel;
+  document.getElementById('ov-unit-detail-count').textContent = 'Loading...';
+  if (typeof _clearDetailModes === 'function') _clearDetailModes();
+  panel.style.display = 'block';
+  loading.style.display = 'block';
+  body.innerHTML = '';
+  panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
+  fetch('/api/rent-analysis-drill/?metric=' + metric + '&month=' + encodeURIComponent(monthLabel))
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      loading.style.display = 'none';
+      if (data.error) { body.innerHTML = '<div style="color:#D44040;padding:12px;">' + data.error + '</div>'; return; }
+      if (metric === 'vacancy') _renderVacancyDrill(data, body);
+      else _renderConcessionsDrill(data, body);
+    })
+    .catch(function(err) {
+      loading.style.display = 'none';
+      body.innerHTML = '<div style="color:#D44040;padding:12px;">Failed to load data</div>';
+    });
+}
+
+function _renderVacancyDrill(data, body) {
+  document.getElementById('ov-unit-detail-count').textContent =
+    data.total_vacant_units + ' vacant units · $' + Math.round(data.total_vacancy_cost).toLocaleString() + ' total vacancy cost · ' + data.property_count + ' properties';
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+  html += '<thead><tr style="background:#F9FAFB;">';
+  html += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Property</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Units</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Occupied</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Vacant</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Occ %</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Market Rent</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Eff Rent</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Vacancy Cost</th>';
+  html += '</tr></thead><tbody>';
+  data.properties.forEach(function(p) {
+    var occPct = p.total_units > 0 ? ((p.occupied / p.total_units) * 100).toFixed(1) : '—';
+    var occColor = occPct >= 95 ? '#22915A' : occPct >= 90 ? '#D47820' : '#D44040';
+    html += '<tr style="border-bottom:1px solid #F3F4F6;cursor:pointer;" onmouseover="this.style.background=\'#F0F9FF\'" onmouseout="this.style.background=\'\'" onclick="drillUnitDetail(\'' + p.property.replace(/'/g, "\\'") + '\')">';
+    html += '<td style="padding:5px 8px;font-weight:600;color:#1E3A5F;">' + p.property + ' <span style="color:#6D28D9;font-size:10px;">&#9654;</span></td>';
+    html += '<td style="padding:5px 8px;text-align:right;">' + (p.total_units || '—') + '</td>';
+    html += '<td style="padding:5px 8px;text-align:right;">' + (p.occupied || '—') + '</td>';
+    html += '<td style="padding:5px 8px;text-align:right;font-weight:700;color:#D44040;">' + (p.vacant || 0) + '</td>';
+    html += '<td style="padding:5px 8px;text-align:right;color:' + occColor + ';font-weight:600;">' + occPct + '%</td>';
+    html += '<td style="padding:5px 8px;text-align:right;">$' + (p.market_rent || 0).toLocaleString() + '</td>';
+    html += '<td style="padding:5px 8px;text-align:right;">$' + (p.effective_rent || 0).toLocaleString() + '</td>';
+    html += '<td style="padding:5px 8px;text-align:right;font-weight:700;color:#D44040;">$' + Math.round(p.vacancy_cost).toLocaleString() + '</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Vacancy Cost = Vacant Units × Market Rent · Click a property to see unit details</div>';
+  body.innerHTML = html;
+}
+
+function _renderConcessionsDrill(data, body) {
+  document.getElementById('ov-unit-detail-count').textContent =
+    '$' + Math.round(data.total_concessions).toLocaleString() + ' total concessions · ' + data.property_count + ' properties';
+  var html = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+  html += '<thead><tr style="background:#F9FAFB;">';
+  html += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Property</th>';
+  html += '<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Total Concessions</th>';
+  html += '<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Breakdown</th>';
+  html += '</tr></thead><tbody>';
+  data.properties.forEach(function(p) {
+    var accts = data.account_detail[p.code] || [];
+    var breakdown = accts.map(function(a) {
+      return '<span style="white-space:nowrap;">' + a.account_name.replace('Rent Concession - ', '') + ': <strong>$' + Math.round(a.amount).toLocaleString() + '</strong></span>';
+    }).join('<span style="color:#D5D3CD;"> · </span>');
+    html += '<tr style="border-bottom:1px solid #F3F4F6;cursor:pointer;" onmouseover="this.style.background=\'#FFF7ED\'" onmouseout="this.style.background=\'\'" onclick="drillUnitDetail(\'' + p.property.replace(/'/g, "\\'") + '\')">';
+    html += '<td style="padding:5px 8px;font-weight:600;color:#1E3A5F;">' + p.property + ' <span style="color:#6D28D9;font-size:10px;">&#9654;</span></td>';
+    html += '<td style="padding:5px 8px;text-align:right;font-weight:700;color:#E67E22;">$' + Math.round(p.total_concessions).toLocaleString() + '</td>';
+    html += '<td style="padding:5px 8px;font-size:11px;color:#6D6A63;">' + (breakdown || '—') + '</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: GL accounts 4330–4335 · Click a property to see unit details</div>';
+  body.innerHTML = html;
+}
 
 // ── Regional bar chart (metric-switchable) ──
 const regionalMetricCfg = {
@@ -1937,36 +2063,38 @@ function fetchTrendData(months) {
   fetch('/api/overview-trends/?months=' + months + _asOfQS())
     .then(function(r) { return r.json(); })
     .then(function(data) {
-      if (_chartRev && data.revenue_trend) {
-        _chartRev.data.labels = data.revenue_trend.labels;
-        _chartRev.data.datasets[0].data = data.revenue_trend.data;
-        _chartRev.update();
-        document.getElementById('revChartSub').textContent = 'Monthly gross rental income ($M) – trailing ' + months + ' months';
-        // Update gauge with latest value
-        var rd = data.revenue_trend.data;
-        if (rd.length) {
-          var latest = rd[rd.length - 1];
-          document.getElementById('revGaugeVal').textContent = '$' + latest.toFixed(1) + 'M';
-          var newMax = Math.max(35, Math.max(...rd) * 1.25);
-          var circ = 2 * Math.PI * 46;
-          var filled = Math.min(latest / newMax, 1) * circ * 0.75;
-          document.getElementById('revGaugeFill').setAttribute('stroke-dasharray', filled + ' ' + circ);
+      if (_chartCombined) {
+        if (data.revenue_trend) {
+          _chartCombined.data.labels = data.revenue_trend.labels;
+          _chartCombined.data.datasets[0].data = data.revenue_trend.data;
+          // Update revenue value
+          var rd = data.revenue_trend.data;
+          if (rd.length) {
+            document.getElementById('revGaugeVal').textContent = '$' + rd[rd.length - 1].toFixed(1) + 'M';
+          }
         }
+        if (data.occupancy_trend) {
+          _chartCombined.data.datasets[1].data = data.occupancy_trend.data;
+          // Update occupancy value
+          var od = data.occupancy_trend.data;
+          if (od.length) {
+            var avgO = od.reduce(function(s,v){return s+v;},0) / od.length;
+            document.getElementById('gaugeVal').textContent = avgO.toFixed(1) + '%';
+          }
+        }
+        _chartCombined.update();
+        document.getElementById('combinedChartSub').textContent = 'Monthly gross rental income ($M) & portfolio-wide average (%) – trailing ' + months + ' months';
       }
-      if (_chartOcc && data.occupancy_trend) {
-        _chartOcc.data.labels = data.occupancy_trend.labels;
-        _chartOcc.data.datasets[0].data = data.occupancy_trend.data;
-        _chartOcc.update();
-        document.getElementById('occChartSub').textContent = 'Portfolio-wide average (%) – trailing ' + months + ' months';
-        // Update occupancy gauge with average of the period
-        var od = data.occupancy_trend.data;
-        if (od.length) {
-          var avgO = od.reduce(function(s,v){return s+v;},0) / od.length;
-          document.getElementById('gaugeVal').textContent = avgO.toFixed(1) + '%';
-          var circ2 = 2 * Math.PI * 46;
-          var filled2 = (avgO / 100) * circ2 * 0.75;
-          document.getElementById('gaugeFill').setAttribute('stroke-dasharray', filled2 + ' ' + circ2);
-        }
+      // Update rent analysis chart
+      if (_chartRentAnalysis && data.rent_analysis) {
+        var ra = data.rent_analysis;
+        _chartRentAnalysis.data.labels = ra.labels;
+        _chartRentAnalysis.data.datasets[0].data = ra.effective_rent;
+        _chartRentAnalysis.data.datasets[1].data = ra.gross_rent;
+        _chartRentAnalysis.data.datasets[2].data = ra.vacancy_cost;
+        _chartRentAnalysis.data.datasets[3].data = ra.concessions;
+        _chartRentAnalysis.update();
+        document.getElementById('rentChartSub').textContent = 'Avg rent per unit & portfolio losses ($M) – trailing ' + months + ' months';
       }
     })
     .catch(function() {});

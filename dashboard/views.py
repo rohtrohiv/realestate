@@ -27948,6 +27948,120 @@ def overview_page(request):
 			occ_labels.append(_cur_label)
 			occ_data.append(avg_occ)
 
+	# ── Rent analysis trend: effective rent, gross rent, vacancy cost, concessions ──
+	rent_labels, eff_rent_data, gross_rent_data, vac_cost_data, conc_data = [], [], [], [], []
+	try:
+		with connection.cursor() as _cur:
+			# Effective rent + vacancy cost from lease trend (last snapshot per month)
+			_cur.execute(f"""
+				WITH last_snap AS (
+					SELECT EXTRACT(YEAR FROM a.snapshot_date)::int  AS yr,
+					       EXTRACT(MONTH FROM a.snapshot_date)::int AS mo,
+					       MAX(a.snapshot_date) AS snap
+					FROM web_ai.olympus_lease_trend_analysis a
+					LEFT JOIN web_ai.map_recap_finincials_property b
+					    ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
+					WHERE a.snapshot_date >= %s AND a.snapshot_date <= %s
+					  AND a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_occ_rls_filter}
+					GROUP BY 1, 2
+				)
+				SELECT ls.yr, ls.mo,
+				       AVG(a.effective_rent)                AS avg_eff,
+				       SUM(a.vacant_units_without_down_admin) * AVG(a.market_rent) AS vac_cost
+				FROM last_snap ls
+				JOIN web_ai.olympus_lease_trend_analysis a ON a.snapshot_date = ls.snap
+				LEFT JOIN web_ai.map_recap_finincials_property b
+				    ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
+				WHERE a.percentage_occupacy > 0
+				  AND a.equity_partner NOT ILIKE 'Livcor'
+				  {_occ_rls_filter}
+				GROUP BY ls.yr, ls.mo
+				ORDER BY ls.yr, ls.mo
+			""", _trend_rls_params_occ + _trend_rls_params_occ[2:])
+			for _yr, _mo, _eff, _vc in _cur.fetchall():
+				try:
+					rent_labels.append(datetime(int(_yr), int(_mo), 1).strftime('%b-%y'))
+				except Exception:
+					rent_labels.append(f"{_mo}-{_yr}")
+				eff_rent_data.append(round(_eff or 0, 0))
+				vac_cost_data.append(round((_vc or 0) / 1_000_000, 2))
+
+			# Gross rent from fact_lease (avg lease_rent of active leases each month)
+			_gross_rls = ''
+			_gross_params = [twelve_ago, _ref_aligned]
+			if allowed_property_numbers:
+				_g_ph = ','.join(['%s'] * len(allowed_property_numbers))
+				_gross_rls = f'AND du.property_number IN ({_g_ph})'
+				_gross_params.extend(allowed_property_numbers)
+			_cur.execute(f"""
+				WITH months AS (
+					SELECT generate_series(
+						DATE_TRUNC('month', %s::date),
+						DATE_TRUNC('month', %s::date),
+						INTERVAL '1 month'
+					)::date AS month_start
+				)
+				SELECT EXTRACT(YEAR FROM m.month_start)::int AS yr,
+				       EXTRACT(MONTH FROM m.month_start)::int AS mo,
+				       AVG(f.lease_rent::numeric) AS avg_gross
+				FROM months m
+				JOIN analytics.fact_lease f
+				    ON f.lease_start_date <= (m.month_start + INTERVAL '1 month' - INTERVAL '1 day')
+				   AND (f.lease_end_date >= m.month_start OR f.lease_end_date IS NULL)
+				   AND f.occupancy_status = 'Current resident'
+				   AND f.lease_rent IS NOT NULL
+				   AND f.lease_rent::numeric > 0 AND f.lease_rent::numeric < 10000
+				LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = f.site_id_property_unit_number
+				WHERE du.property_number NOT IN (SELECT DISTINCT property_code FROM web_ai.olympus_lease_trend_analysis WHERE equity_partner ILIKE 'Livcor')
+				  {_gross_rls}
+				GROUP BY 1, 2
+				ORDER BY 1, 2
+			""", _gross_params)
+			_gross_lookup = {(int(r[0]), int(r[1])): r[2] for r in _cur.fetchall()}
+			# Align gross rent to the same months as rent_labels
+			for lbl in rent_labels:
+				try:
+					_dt = datetime.strptime(lbl, '%b-%y')
+					_gv = _gross_lookup.get((_dt.year, _dt.month))
+					gross_rent_data.append(round(float(_gv or 0), 0))
+				except Exception:
+					gross_rent_data.append(0)
+	except Exception as _rent_exc:
+		print(f'[OVERVIEW] rent analysis trend failed: {_rent_exc}')
+
+	# Concessions from IncomeStatementActual (account codes 4330*)
+	_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+	try:
+		_conc_qs = (
+			IncomeStatementActual.objects
+			.filter(account_code__in=_conc_codes, is_summary_line=False)
+			.filter(year__gte=twelve_ago.year)
+		)
+		if allowed_property_numbers:
+			_conc_qs = _conc_qs.filter(property_code__in=allowed_property_numbers)
+		_conc_rows = (
+			_conc_qs
+			.values('year', 'month')
+			.annotate(total=Sum('amount'))
+			.order_by('year', 'month')
+		)
+		# Build a lookup: (yr, mo) → abs concessions in $M
+		_conc_lookup = {}
+		for r in _conc_rows:
+			_conc_lookup[(r['year'], r['month'])] = round(abs(float(r['total'] or 0)) / 1_000_000, 2)
+		# Align concession data to rent_labels months
+		for lbl in rent_labels:
+			try:
+				_dt = datetime.strptime(lbl, '%b-%y')
+				conc_data.append(_conc_lookup.get((_dt.year, _dt.month), 0))
+			except Exception:
+				conc_data.append(0)
+	except Exception as _conc_exc:
+		print(f'[OVERVIEW] concessions trend failed: {_conc_exc}')
+		conc_data = [0] * len(rent_labels)
+
 	# ── State breakdown via vw_property_source_of_truth + recap-aware join ──
 	# Follows the same history-vs-current rules as the KPI cards:
 	#   Current month  → latest snapshot for units/occ, ISA for revenue
@@ -28872,6 +28986,7 @@ def overview_page(request):
 		'turn_unit_count':           turn_unit_count,
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
+		'rent_analysis_json':   json.dumps({'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
 		'period_display':       _current_month_end.strftime('%b-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else ''),
@@ -40197,6 +40312,134 @@ def expense_approval_settings_api(request):
 
 
 @login_required
+def rent_analysis_drill_api(request):
+	"""Property-level drill-through for vacancy cost or concessions for a given month."""
+	from django.db import connection
+	from .models import IncomeStatementActual
+	metric = request.GET.get('metric', '')  # 'vacancy' or 'concessions'
+	month_str = request.GET.get('month', '')  # 'Oct-25' format
+	if not metric or not month_str:
+		return JsonResponse({'error': 'metric and month are required'}, status=400)
+	try:
+		dt = datetime.strptime(month_str, '%b-%y')
+		yr, mo = dt.year, dt.month
+	except (ValueError, TypeError):
+		return JsonResponse({'error': 'Invalid month format, expected Mon-YY'}, status=400)
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	if metric == 'vacancy':
+		# Per-property vacancy from the last snapshot of the requested month
+		with connection.cursor() as cur:
+			_rls = ''
+			_params = [yr, mo]
+			if allowed_property_numbers:
+				_ph = ','.join(['%s'] * len(allowed_property_numbers))
+				_rls = f'AND a.property_code IN ({_ph})'
+				_params.extend(allowed_property_numbers)
+			cur.execute(f"""
+				WITH last_snap AS (
+					SELECT MAX(a.snapshot_date) AS snap
+					FROM web_ai.olympus_lease_trend_analysis a
+					WHERE EXTRACT(YEAR FROM a.snapshot_date) = %s
+					  AND EXTRACT(MONTH FROM a.snapshot_date) = %s
+					  AND a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_rls}
+				)
+				SELECT a.community_name,
+				       a.property_code,
+				       a.total_units,
+				       a.occupied_units,
+				       a.vacant_units_without_down_admin AS vacant_units,
+				       a.market_rent,
+				       a.effective_rent,
+				       COALESCE(a.vacant_units_without_down_admin, 0) * COALESCE(a.market_rent, 0) AS vacancy_cost
+				FROM web_ai.olympus_lease_trend_analysis a, last_snap ls
+				WHERE a.snapshot_date = ls.snap
+				  AND a.percentage_occupacy > 0
+				  AND a.equity_partner NOT ILIKE 'Livcor'
+				  AND a.vacant_units_without_down_admin > 0
+				  {_rls}
+				ORDER BY vacancy_cost DESC
+			""", _params + (_params[2:] if len(_params) > 2 else []))
+			rows = []
+			total_vac_cost = 0
+			total_vacant = 0
+			for r in cur.fetchall():
+				vc = float(r[7] or 0)
+				total_vac_cost += vc
+				total_vacant += (r[4] or 0)
+				rows.append({
+					'property': r[0], 'code': r[1], 'total_units': r[2],
+					'occupied': r[3], 'vacant': r[4], 'market_rent': round(float(r[5] or 0), 0),
+					'effective_rent': round(float(r[6] or 0), 0),
+					'vacancy_cost': round(vc, 0),
+				})
+		return JsonResponse({
+			'metric': 'vacancy', 'month': month_str,
+			'total_vacancy_cost': round(total_vac_cost, 0),
+			'total_vacant_units': total_vacant,
+			'property_count': len(rows),
+			'properties': rows,
+		})
+
+	elif metric == 'concessions':
+		# Per-property concession amounts from IncomeStatementActual
+		_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+		_qs = IncomeStatementActual.objects.filter(
+			account_code__in=_conc_codes, is_summary_line=False,
+			year=yr, month=mo,
+		)
+		if allowed_property_numbers:
+			_qs = _qs.filter(property_code__in=allowed_property_numbers)
+
+		# Property-level totals
+		from django.db.models import Sum
+		prop_totals = (
+			_qs.values('property_code', 'property_name')
+			.annotate(total=Sum('amount'))
+			.order_by('total')  # most negative first (biggest concessions)
+		)
+		rows = []
+		grand_total = 0
+		for r in prop_totals:
+			amt = abs(float(r['total'] or 0))
+			grand_total += amt
+			rows.append({
+				'property': r['property_name'], 'code': r['property_code'],
+				'total_concessions': round(amt, 0),
+			})
+
+		# Account-level breakdown (for detail)
+		acct_totals = (
+			_qs.values('property_code', 'property_name', 'account_code', 'account_name')
+			.annotate(total=Sum('amount'))
+			.order_by('property_code', 'total')
+		)
+		acct_detail = {}
+		for r in acct_totals:
+			code = r['property_code']
+			if code not in acct_detail:
+				acct_detail[code] = []
+			acct_detail[code].append({
+				'account_code': r['account_code'],
+				'account_name': r['account_name'],
+				'amount': round(abs(float(r['total'] or 0)), 0),
+			})
+
+		return JsonResponse({
+			'metric': 'concessions', 'month': month_str,
+			'total_concessions': round(grand_total, 0),
+			'property_count': len(rows),
+			'properties': rows,
+			'account_detail': acct_detail,
+		})
+
+	return JsonResponse({'error': 'metric must be vacancy or concessions'}, status=400)
+
+
+@login_required
 def overview_trends_api(request):
 	"""Return revenue + occupancy trend data for a requested number of trailing months."""
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
@@ -40297,9 +40540,116 @@ def overview_trends_api(request):
 				occ_labels.append(f"{r['mo']}-{r['yr']}")
 			occ_data.append(round(r['avg_occ_val'] or 0, 1))
 
+	# ── Rent analysis trend (effective rent, gross rent, vacancy cost, concessions) ──
+	from .models import IncomeStatementActual as _RentISA
+	rent_labels, eff_rent_data, gross_rent_data, vac_cost_data, conc_data = [], [], [], [], []
+	if aligned_end and latest_snap_date:
+		try:
+			from django.db import connection as _conn
+			_prop_filter = ''
+			_rent_params = [start_date2, ref2]
+			if _active_trends:
+				_pph = ','.join(['%s'] * len(_active_trends.codes))
+				_prop_filter = f'AND a.property_code IN ({_pph})'
+				_rent_params.extend(_active_trends.codes)
+			with _conn.cursor() as _cur:
+				_cur.execute(f"""
+					WITH last_snap AS (
+						SELECT EXTRACT(YEAR FROM a.snapshot_date)::int  AS yr,
+						       EXTRACT(MONTH FROM a.snapshot_date)::int AS mo,
+						       MAX(a.snapshot_date) AS snap
+						FROM web_ai.olympus_lease_trend_analysis a
+						WHERE a.snapshot_date >= %s AND a.snapshot_date <= %s
+						  AND a.percentage_occupacy > 0
+						  AND a.equity_partner NOT ILIKE 'Livcor'
+						  {_prop_filter}
+						GROUP BY 1, 2
+					)
+					SELECT ls.yr, ls.mo,
+					       AVG(a.effective_rent) AS avg_eff,
+					       SUM(a.vacant_units_without_down_admin) * AVG(a.market_rent) AS vac_cost
+					FROM last_snap ls
+					JOIN web_ai.olympus_lease_trend_analysis a ON a.snapshot_date = ls.snap
+					WHERE a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_prop_filter}
+					GROUP BY ls.yr, ls.mo
+					ORDER BY ls.yr, ls.mo
+				""", _rent_params + (_rent_params[2:] if len(_rent_params) > 2 else []))
+				for _yr, _mo, _eff, _vc in _cur.fetchall():
+					try:
+						rent_labels.append(datetime(int(_yr), int(_mo), 1).strftime('%b-%y'))
+					except Exception:
+						rent_labels.append(f"{_mo}-{_yr}")
+					eff_rent_data.append(round(_eff or 0, 0))
+					vac_cost_data.append(round((_vc or 0) / 1_000_000, 2))
+
+				# Gross rent from fact_lease
+				_gross_rls = ''
+				_gross_params = [start_date2, ref2]
+				if _active_trends:
+					_gross_rls = f'AND du.property_number IN ({_pph})'
+					_gross_params.extend(_active_trends.codes)
+				_cur.execute(f"""
+					WITH months AS (
+						SELECT generate_series(
+							DATE_TRUNC('month', %s::date),
+							DATE_TRUNC('month', %s::date),
+							INTERVAL '1 month'
+						)::date AS month_start
+					)
+					SELECT EXTRACT(YEAR FROM m.month_start)::int AS yr,
+					       EXTRACT(MONTH FROM m.month_start)::int AS mo,
+					       AVG(f.lease_rent::numeric) AS avg_gross
+					FROM months m
+					JOIN analytics.fact_lease f
+					    ON f.lease_start_date <= (m.month_start + INTERVAL '1 month' - INTERVAL '1 day')
+					   AND (f.lease_end_date >= m.month_start OR f.lease_end_date IS NULL)
+					   AND f.occupancy_status = 'Current resident'
+					   AND f.lease_rent IS NOT NULL
+					   AND f.lease_rent::numeric > 0 AND f.lease_rent::numeric < 10000
+					LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = f.site_id_property_unit_number
+					WHERE du.property_number NOT IN (SELECT DISTINCT property_code FROM web_ai.olympus_lease_trend_analysis WHERE equity_partner ILIKE 'Livcor')
+					  {_gross_rls}
+					GROUP BY 1, 2
+					ORDER BY 1, 2
+				""", _gross_params)
+				_gross_lookup = {(int(r[0]), int(r[1])): r[2] for r in _cur.fetchall()}
+				for lbl in rent_labels:
+					try:
+						_dt = datetime.strptime(lbl, '%b-%y')
+						_gv = _gross_lookup.get((_dt.year, _dt.month))
+						gross_rent_data.append(round(float(_gv or 0), 0))
+					except Exception:
+						gross_rent_data.append(0)
+		except Exception as _rent_exc:
+			print(f'[OVERVIEW API] rent analysis trend failed: {_rent_exc}')
+
+		# Concessions
+		_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+		try:
+			_conc_qs = _RentISA.objects.filter(
+				account_code__in=_conc_codes, is_summary_line=False,
+				year__gte=start_date2.year,
+			)
+			if _active_trends:
+				_conc_qs = _conc_qs.filter(property_code__in=_active_trends.codes)
+			_conc_lookup = {}
+			for r in _conc_qs.values('year', 'month').annotate(total=Sum('amount')).order_by('year', 'month'):
+				_conc_lookup[(r['year'], r['month'])] = round(abs(float(r['total'] or 0)) / 1_000_000, 2)
+			for lbl in rent_labels:
+				try:
+					_dt = datetime.strptime(lbl, '%b-%y')
+					conc_data.append(_conc_lookup.get((_dt.year, _dt.month), 0))
+				except Exception:
+					conc_data.append(0)
+		except Exception:
+			conc_data = [0] * len(rent_labels)
+
 	return JsonResponse({
 		'revenue_trend':   {'labels': rev_labels,  'data': rev_data},
 		'occupancy_trend': {'labels': occ_labels,  'data': occ_data},
+		'rent_analysis':   {'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data},
 		'months': months,
 	})
 
