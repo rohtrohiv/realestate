@@ -147,19 +147,25 @@ def get_active_properties_for_period(
 
     where_clauses = [
         "property_code IS NOT NULL",
-        "is_current_flag = 'Y'",
     ]
     params: list = []
 
     # ── Acquisition gate ──
-    # Properties without an acquisition_date are developments (not yet completed)
-    # and should not be included in the active portfolio.
+    # A property is active if it has been acquired or is being managed by the
+    # period date.  When acquisition_date is NULL but management_date exists,
+    # the management_date follows the same rules as the acquisition_date.
+    # Properties with neither date are developments and excluded.
     where_clauses.append(
-        "acquisition_date IS NOT NULL AND acquisition_date <= %s"
+        "((acquisition_date IS NOT NULL AND acquisition_date <= %s)"
+        " OR (acquisition_date IS NULL AND management_date IS NOT NULL AND management_date <= %s))"
     )
-    params.append(period_date)
+    params.extend([period_date, period_date])
 
     # ── Sold gate ──
+    # A property is active if it was NOT sold before the period date.
+    # This naturally handles recap'd properties: the old code row has a sold_date
+    # (the recap date) and the new code row has an acquisition_date (also the
+    # recap date). For dates before the recap, the old row passes; after, the new.
     if include_sold_after:
         where_clauses.append(
             "(original_sold_date IS NULL OR original_sold_date > %s)"

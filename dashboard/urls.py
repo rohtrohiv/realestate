@@ -198,6 +198,10 @@ urlpatterns = [
     path('api/meeting/start/', views.meeting_start, name='meeting_start'),
     path('api/meeting/chunk/', views.meeting_chunk, name='meeting_chunk'),
     path('api/meeting/stop/', views.meeting_stop, name='meeting_stop'),
+    # Automation recorder
+    path('api/automation/record/', views.automation_record_start, name='automation_record_start'),
+    path('api/automation/record/stop/', views.automation_record_stop, name='automation_record_stop'),
+    path('api/automation/record/status/', views.automation_record_status, name='automation_record_status'),
     # Automation verifier
     path('api/automation/verify/', views.automation_verify, name='automation_verify'),
     path('api/automation/verify/status/', views.automation_verify_status, name='automation_verify_status'),

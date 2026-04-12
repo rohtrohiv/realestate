@@ -1291,7 +1291,7 @@ function Portfolio({onSelect}){
       </div>
       <div style={{overflowX:"auto",overflowY:"auto",maxHeight:"70vh",padding:"0 0 8px"}}>
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:1100}}>
-          <thead style={{position:"sticky",top:0,zIndex:2}}><tr>
+          <thead style={{position:"sticky",top:0,zIndex:2,background:C.card}}><tr>
             {tblCols.map(col=>(<th key={col.id} onClick={()=>doTblSort(col.id)} style={{padding:"9px 10px",textAlign:col.id==="name"?"left":col.id==="units"?"center":"right",color:tblCol===col.id?C.navy:C.txL,fontWeight:tblCol===col.id?700:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",whiteSpace:"nowrap",borderBottom:`2px solid ${tblCol===col.id?C.gold:C.border}`,background:tblCol===col.id?C.goldBg:C.alt,cursor:"pointer",userSelect:"none",transition:"all .15s"}}>{col.label}{tblCol===col.id?(tblDir==="desc"?" ↓":" ↑"):""}</th>))}
           </tr></thead>
           <tbody>

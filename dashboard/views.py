@@ -18806,40 +18806,6 @@ def property_snapshots_api(request, _as_of_date=None):
 				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
 			if opex:
 				snap['expense'] = {'label': 'Monthly Expense', 'unit': '', 'prefix': '$', 'rows': opex}
-
-			# Current month: KPI has no revenue yet — pull from income_statement_actual (MTD)
-			# Bridge through vw_property_source_of_truth to handle code/name mismatches
-			if _viewing_current_month and not rev and _name_to_code:
-				try:
-					_today = date.today()
-					with connection.cursor() as _rev_cur:
-						_rev_cur.execute("""
-							SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
-							FROM web_ai.income_statement_actual i
-							JOIN web_ai.vw_property_source_of_truth s
-								ON s.property_code::text = i.property_code
-								AND s.is_current_flag = 'Y'
-							WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-							AND i.account_name = 'Total Operating Revenue'
-							AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
-							GROUP BY s.community_name, s.property_code
-						""", [_today.year, _today.month])
-						_rev_rows = []
-						_rev_seen = set()
-						for _rn, _rc, _ra in _rev_cur.fetchall():
-							if _rn and _rn in _name_to_code:
-								_rev_seen.add(_rn)
-								_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra or 0))})
-						# Backfill current month properties with no ISA data yet ($0)
-						for _rn, _rc in _name_to_code.items():
-							if _rn not in _rev_seen:
-								_rev_rows.append({'name': _rn, 'code': _rc, 'value': 0})
-						if _rev_rows:
-							snap['revenue'] = {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
-				except Exception as _rev_exc:
-					print(f'Current month revenue from ISA failed: {_rev_exc}')
-
-			# (Current month backfill is applied at the end of the function, after all overrides)
 	except Exception:
 		pass
 
@@ -19342,7 +19308,6 @@ def property_snapshots_api(request, _as_of_date=None):
 						SELECT community_name, property_code, unit_count
 						FROM web_ai.vw_property_source_of_truth
 						WHERE property_code IN ({_sot_ph})
-						  AND is_current_flag = 'Y'
 					""", _occ_active_codes)
 					for _sn, _sc, _su in _sot_cur.fetchall():
 						_sn = (_sn or '').strip()
@@ -19509,7 +19474,6 @@ def property_snapshots_api(request, _as_of_date=None):
 						SELECT community_name, property_code, unit_count
 						FROM web_ai.vw_property_source_of_truth
 						WHERE property_code IN ({_hist_ph})
-						  AND is_current_flag = 'Y'
 						ORDER BY community_name
 					""", _hist_codes)
 					_hist_rows = []
@@ -19533,6 +19497,108 @@ def property_snapshots_api(request, _as_of_date=None):
 					}
 		except Exception as _hist_exc:
 			print(f'[SNAPSHOT] Total units SOT (historical) failed: {_hist_exc}')
+
+	# ── Revenue: SOT property list + KPI/ISA revenue data ──
+	# Same pattern as Total Units and Occupancy — SOT determines active properties,
+	# revenue data is layered on top. Properties without revenue show $0.
+	_rev_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+	_rev_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+	_rev_expanded = list(_rev_active_codes)
+	for _rnc in _rev_active_codes:
+		_roc = _rev_recap_rev.get(_rnc)
+		if _roc and _roc not in _rev_expanded:
+			_rev_expanded.append(_roc)
+	try:
+		# Step 1: Get SOT active properties
+		_rev_sot_map = {}  # name -> {code}
+		if _rev_active_codes:
+			_rev_sot_ph = ','.join(['%s'] * len(_rev_active_codes))
+			with connection.cursor() as _rsot_cur:
+				_rsot_cur.execute(f"""
+					SELECT community_name, property_code
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IN ({_rev_sot_ph})
+				""", _rev_active_codes)
+				for _rsn, _rsc in _rsot_cur.fetchall():
+					_rsn = (_rsn or '').strip()
+					if _rsn and _rsn not in _rev_sot_map:
+						_rev_sot_map[_rsn] = {'code': int(_rsc) if _rsc else 0}
+
+		# Step 2: Get revenue data
+		_rev_data_map = {}  # name -> revenue
+		_rev_data_by_code = {}  # code -> {name, revenue}
+		if _viewing_current_month:
+			# Current month: ISA (Total Operating Revenue)
+			_rtd = date.today()
+			with connection.cursor() as _rev_cur:
+				_rev_cur.execute("""
+					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+					GROUP BY s.community_name, s.property_code
+				""", [_rtd.year, _rtd.month])
+				for _rn, _rc, _ra in _rev_cur.fetchall():
+					_rn = (_rn or '').strip()
+					_rc_int = int(_rc) if _rc else 0
+					if _rn:
+						_rev_data_map[_rn] = round(float(_ra or 0))
+					if _rc_int:
+						_rev_data_by_code[_rc_int] = {'name': _rn, 'revenue': round(float(_ra or 0))}
+		else:
+			# Historical: KPI table total_rental_income with expanded recap codes
+			_rev_kpi_date = _as_of_date or latest
+			if _rev_kpi_date and _rev_expanded:
+				_rev_exp_ph = ','.join(['%s'] * len(_rev_expanded))
+				with connection.cursor() as _rev_cur:
+					_rev_cur.execute(f"""
+						SELECT community_name, property_code, total_rental_income
+						FROM web_ai.olympus_lease_kpis_trend_monthly
+						WHERE enddateofmonth = %s
+						AND property_code IN ({_rev_exp_ph})
+						AND total_rental_income IS NOT NULL
+					""", [_rev_kpi_date] + _rev_expanded)
+					for _rn, _rc, _ra in _rev_cur.fetchall():
+						_rn = (_rn or '').strip()
+						_rc_int = int(_rc) if _rc else 0
+						if _rn:
+							_rev_data_map[_rn] = round(float(_ra or 0))
+						if _rc_int:
+							_rev_data_by_code[_rc_int] = {'name': _rn, 'revenue': round(float(_ra or 0))}
+
+		# Step 3: Build revenue rows — SOT is authoritative, revenue merged on top
+		_rev_rows = []
+		for _rname, _rsot in _rev_sot_map.items():
+			if comm_list and _rname not in comm_list:
+				continue
+			# Match by name, then SOT code, then old recap code
+			_r_val = _rev_data_map.get(_rname)
+			if _r_val is None:
+				_r_by_code = _rev_data_by_code.get(_rsot['code'])
+				if _r_by_code:
+					_r_val = _r_by_code['revenue']
+			if _r_val is None and _rsot['code'] in _rev_recap_rev:
+				_r_by_old = _rev_data_by_code.get(_rev_recap_rev[_rsot['code']])
+				if _r_by_old:
+					_r_val = _r_by_old['revenue']
+			_rev_rows.append({
+				'name': _rname,
+				'code': _rsot['code'],
+				'value': _r_val if _r_val is not None else 0,
+			})
+		_rev_rows.sort(key=lambda r: r['value'], reverse=True)
+		_rev_label = 'Monthly Revenue (MTD)' if _viewing_current_month else 'Monthly Revenue'
+		snap['revenue'] = {'label': _rev_label, 'unit': '', 'prefix': '$', 'rows': _rev_rows}
+		print(f'[SNAPSHOT] Revenue (SOT-based) OK: {len(_rev_rows)} properties, ${sum(r["value"] for r in _rev_rows):,.0f}')
+	except Exception as _rev_exc:
+		print(f'[SNAPSHOT] Revenue (SOT-based) failed: {_rev_exc}')
+		import traceback
+		traceback.print_exc()
 
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
@@ -27830,6 +27896,18 @@ def overview_page(request):
 	except Exception as _rev_exc:
 		print(f'[OVERVIEW] revenue trend failed: {_rev_exc}')
 
+	# ── Current month: replace/append with live revenue from ISA ──
+	# The KPI table has NULL revenue for the current month. Use the total_revenue
+	# we already computed from ISA (via the override above).
+	if _is_current_month_selected and total_revenue > 0:
+		_cur_rev_label = _current_month_end.strftime('%b-%y')
+		_cur_rev_m = round(total_revenue / 1_000_000, 2)
+		if rev_labels and rev_labels[-1] == _cur_rev_label:
+			rev_data[-1] = _cur_rev_m
+		else:
+			rev_labels.append(_cur_rev_label)
+			rev_data.append(_cur_rev_m)
+
 	# ── Occupancy trend: recap-aware raw SQL ──
 	occ_labels, occ_data = [], []
 	try:
@@ -27856,6 +27934,19 @@ def overview_page(request):
 				occ_data.append(round(_avg or 0, 1))
 	except Exception as _occ_exc:
 		print(f'[OVERVIEW] occupancy trend failed: {_occ_exc}')
+
+	# ── Current month: replace/append with live occupancy from drill-through ──
+	# The snapshot table may not have current month data or it may be stale.
+	# Use the avg_occ we already computed from the drill-through.
+	if _is_current_month_selected and avg_occ > 0:
+		_cur_label = _current_month_end.strftime('%b-%y')
+		if occ_labels and occ_labels[-1] == _cur_label:
+			# Replace the last point with live data
+			occ_data[-1] = avg_occ
+		else:
+			# Append current month as a new point
+			occ_labels.append(_cur_label)
+			occ_data.append(avg_occ)
 
 	# ── State breakdown via vw_property_source_of_truth + recap-aware join ──
 	# Follows the same history-vs-current rules as the KPI cards:
@@ -28058,7 +28149,6 @@ def overview_page(request):
 						SELECT community_name, property_code, unit_count
 						FROM web_ai.vw_property_source_of_truth
 						WHERE property_code IN ({_sot_ph})
-						  AND is_current_flag = 'Y'
 						ORDER BY community_name
 					""", _sot_codes)
 					_seen_names = set()
@@ -28151,6 +28241,55 @@ def overview_page(request):
 						avg_occ = round(_oa_row[1] / _oa_row[0] * 100, 1)
 	except Exception as _oa_exc:
 		print(f'[OVERVIEW] Occupancy override failed: {_oa_exc}')
+
+	# ── Override total_revenue from SOT-based active property set ──
+	# Same approach as Total Units and Occupancy — use SOT to determine which
+	# properties are active, then sum revenue from KPI (historical) or ISA (current).
+	try:
+		_rv_codes = list(_active_props.codes) if _active_props else []
+		_rv_recap_rev = _active_props.recap_reverse if _active_props else {}
+		_rv_expanded = list(_rv_codes)
+		for _rvnc in _rv_codes:
+			_rvoc = _rv_recap_rev.get(_rvnc)
+			if _rvoc and _rvoc not in _rv_expanded:
+				_rv_expanded.append(_rvoc)
+		if _is_current_month_selected:
+			# Current month: ISA
+			with connection.cursor() as _rv_cur:
+				_rv_cur.execute("""
+					SELECT COALESCE(SUM(i.amount), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+				""", [_today.year, _today.month])
+				_rv_row = _rv_cur.fetchone()
+				if _rv_row and _rv_row[0]:
+					total_revenue = float(_rv_row[0])
+					total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
+		elif _rv_expanded:
+			# Historical: KPI table with expanded recap codes
+			_rv_date = _selected_as_of or latest_kpi_date
+			if _rv_date:
+				_rv_ph = ','.join(['%s'] * len(_rv_expanded))
+				with connection.cursor() as _rv_cur:
+					_rv_cur.execute(f"""
+						SELECT COALESCE(SUM(total_rental_income), 0)
+						FROM web_ai.olympus_lease_kpis_trend_monthly
+						WHERE enddateofmonth = %s
+						AND property_code IN ({_rv_ph})
+						AND total_rental_income IS NOT NULL
+					""", [_rv_date] + _rv_expanded)
+					_rv_row = _rv_cur.fetchone()
+					if _rv_row and _rv_row[0]:
+						total_revenue = float(_rv_row[0])
+						total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
+	except Exception as _rv_exc:
+		print(f'[OVERVIEW] Revenue override failed: {_rv_exc}')
 
 	# ── LOCKED: Exposure card = same source as popup module ──
 	# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
@@ -28614,54 +28753,93 @@ def overview_page(request):
 		print(f'[OVERVIEW] same-store KPI computation failed: {_ss_kpi_exc}')
 		ss_data = {}
 
-	def _build_revenue_by_property(kpi_qs):
-		"""Build revenue-by-property data for the house icon modal."""
+	def _build_revenue_by_property_sot():
+		"""Build revenue-by-property using SOT as the authority for active properties.
+		Current month: ISA (Total Operating Revenue).
+		Historical: KPI table with expanded recap codes.
+		All SOT-active properties appear; those without revenue show $0.
+		"""
 		try:
-			rows = list(kpi_qs.filter(total_rental_income__isnull=False).values(
-				'property_number', 'property_name', 'total_rental_income'
-			).order_by('-total_rental_income'))
-			return {
-				'label': 'Monthly Revenue',
-				'unit': '',
-				'prefix': '$',
-				'rows': [{'name': r['property_name'], 'code': r['property_number'], 'value': round(float(r['total_rental_income']))} for r in rows if r['property_name'] and r['total_rental_income']],
-			}
-		except Exception:
-			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
+			_rb_codes = list(_active_props.codes) if _active_props else []
+			_rb_recap_rev = _active_props.recap_reverse if _active_props else {}
+			_rb_expanded = list(_rb_codes)
+			for _rbnc in _rb_codes:
+				_rboc = _rb_recap_rev.get(_rbnc)
+				if _rboc and _rboc not in _rb_expanded:
+					_rb_expanded.append(_rboc)
 
-	def _build_current_month_revenue_by_property():
-		"""Current month revenue from income_statement_actual (MTD) when KPI has no revenue."""
-		try:
-			_rev_rows = []
-			_rev_seen = set()
-			with connection.cursor() as _rev_cur:
-				_rev_cur.execute("""
-					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
-					FROM web_ai.income_statement_actual i
-					JOIN web_ai.vw_property_source_of_truth s
-						ON s.property_code::text = i.property_code
-						AND s.is_current_flag = 'Y'
-					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-					AND i.account_name = 'Total Operating Revenue'
-					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
-					GROUP BY s.community_name, s.property_code
-					ORDER BY SUM(i.amount) DESC
-				""", [_today.year, _today.month])
-				for _rn, _rc, _ra in _rev_cur.fetchall():
-					if _rn and _ra is not None:
-						_rev_seen.add(_rn)
-						_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra))})
-			# Filter to only current KPI properties (remove extras from ISA/SOT)
-			_kpi_names = set(current_kpi.values_list('property_name', flat=True).distinct())
-			_rev_rows = [r for r in _rev_rows if r['name'] in _kpi_names]
-			_rev_seen = {r['name'] for r in _rev_rows}
-			# Backfill active KPI properties with $0 if missing from ISA
-			for _kr in current_kpi.values('property_name', 'property_number').distinct():
-				if _kr['property_name'] and _kr['property_name'] not in _rev_seen:
-					_rev_rows.append({'name': _kr['property_name'], 'code': _kr['property_number'], 'value': 0})
-			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
-		except Exception:
-			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': []}
+			# SOT property list
+			_rb_sot = {}  # name -> code
+			if _rb_codes:
+				_rb_ph = ','.join(['%s'] * len(_rb_codes))
+				with connection.cursor() as _rbc:
+					_rbc.execute(f"""
+						SELECT community_name, property_code
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_rb_ph})
+					""", _rb_codes)
+					for _rbn, _rbc_code in _rbc.fetchall():
+						_rbn = (_rbn or '').strip()
+						if _rbn and _rbn not in _rb_sot:
+							_rb_sot[_rbn] = int(_rbc_code) if _rbc_code else 0
+
+			# Revenue data
+			_rb_rev_by_name = {}
+			_rb_rev_by_code = {}
+			if _is_current_month_selected:
+				with connection.cursor() as _rbc:
+					_rbc.execute("""
+						SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+						FROM web_ai.income_statement_actual i
+						JOIN web_ai.vw_property_source_of_truth s
+							ON s.property_code::text = i.property_code AND s.is_current_flag = 'Y'
+						WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+						AND i.account_name = 'Total Operating Revenue'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+						GROUP BY s.community_name, s.property_code
+					""", [_today.year, _today.month])
+					for _rn, _rc, _ra in _rbc.fetchall():
+						_rn = (_rn or '').strip()
+						_rc_int = int(_rc) if _rc else 0
+						if _rn:
+							_rb_rev_by_name[_rn] = round(float(_ra or 0))
+						if _rc_int:
+							_rb_rev_by_code[_rc_int] = round(float(_ra or 0))
+			else:
+				_rb_date = _selected_as_of or latest_kpi_date
+				if _rb_date and _rb_expanded:
+					_rb_exp_ph = ','.join(['%s'] * len(_rb_expanded))
+					with connection.cursor() as _rbc:
+						_rbc.execute(f"""
+							SELECT community_name, property_code, total_rental_income
+							FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth = %s AND property_code IN ({_rb_exp_ph})
+							AND total_rental_income IS NOT NULL
+						""", [_rb_date] + _rb_expanded)
+						for _rn, _rc, _ra in _rbc.fetchall():
+							_rn = (_rn or '').strip()
+							_rc_int = int(_rc) if _rc else 0
+							if _rn:
+								_rb_rev_by_name[_rn] = round(float(_ra or 0))
+							if _rc_int:
+								_rb_rev_by_code[_rc_int] = round(float(_ra or 0))
+
+			# Merge: SOT is authoritative
+			_rb_rows = []
+			for _rname, _rcode in _rb_sot.items():
+				_rv = _rb_rev_by_name.get(_rname)
+				if _rv is None:
+					_rv = _rb_rev_by_code.get(_rcode)
+				if _rv is None and _rcode in _rb_recap_rev:
+					_rv = _rb_rev_by_code.get(_rb_recap_rev[_rcode])
+				_rb_rows.append({'name': _rname, 'code': _rcode, 'value': _rv if _rv is not None else 0})
+			_rb_rows.sort(key=lambda r: r['value'], reverse=True)
+			_rb_label = 'Monthly Revenue (MTD)' if _is_current_month_selected else 'Monthly Revenue'
+			return {'label': _rb_label, 'unit': '', 'prefix': '$', 'rows': _rb_rows}
+		except Exception as _rb_exc:
+			print(f'[OVERVIEW] Revenue by property (SOT) failed: {_rb_exc}')
+			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
 
 	context = {
 		'total_units':       total_units,
@@ -28708,10 +28886,7 @@ def overview_page(request):
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
-		'revenue_by_property_json': json.dumps(
-			(lambda _r: _r if _r.get('rows') or not _is_current_month_selected else _build_current_month_revenue_by_property())
-			(_build_revenue_by_property(current_kpi))
-		),
+		'revenue_by_property_json': json.dumps(_build_revenue_by_property_sot()),
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
@@ -44358,6 +44533,86 @@ def meeting_stop(request):
 	except Exception:
 		pass
 	return JsonResponse({'status': 'stopped'})
+
+
+# ---------------------------------------------------------------------------
+# Automation Recorder — Olly opens a browser and captures user actions
+# ---------------------------------------------------------------------------
+
+@csrf_exempt
+def automation_record_start(request):
+	"""Start a recording session. Opens a visible browser for the user to interact with."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+	site_key = body.get('site_key', 'generic')
+	url = body.get('url', '')
+
+	import uuid as _ur
+	session_id = str(_ur.uuid4())
+
+	from django.core.cache import cache as _rc
+	_rc.set(f'olly_record_session_{request.user.id}', session_id, timeout=7200)
+	_rc.set(f'olly_last_script_site_{request.user.id}', site_key, timeout=7200)
+
+	from dashboard.selenium_recorder import start_record_async
+	start_record_async(session_id, site_key, url or None)
+
+	return JsonResponse({'session_id': session_id, 'status': 'recording', 'site_key': site_key})
+
+
+@csrf_exempt
+def automation_record_stop(request):
+	"""Stop an active recording and return the generated script."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+
+	from django.core.cache import cache as _rc2
+	session_id = (body.get('session_id')
+		or _rc2.get(f'olly_record_session_{request.user.id}'))
+	if not session_id:
+		return JsonResponse({'error': 'No active recording session'}, status=400)
+
+	from dashboard.selenium_recorder import stop_record
+	script = stop_record(session_id)
+	if script is None:
+		return JsonResponse({'error': 'Session not found'}, status=404)
+
+	# Cache the script for verify flow
+	_rc2.set(f'olly_last_script_{request.user.id}', script, timeout=3600)
+
+	return JsonResponse({'session_id': session_id, 'status': 'stopped', 'script': script})
+
+
+@csrf_exempt
+def automation_record_status(request):
+	"""Check if a recording session is active."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	from django.core.cache import cache as _rc3
+	session_id = (request.GET.get('session_id')
+		or _rc3.get(f'olly_record_session_{request.user.id}'))
+	if not session_id:
+		return JsonResponse({'status': 'no_session'})
+	from dashboard.selenium_recorder import record_sessions
+	session = record_sessions.get(session_id, {})
+	return JsonResponse({
+		'session_id': session_id,
+		'status': session.get('status', 'unknown'),
+		'site_key': session.get('site_key', ''),
+		'has_script': session.get('script') is not None,
+	})
 
 
 # ---------------------------------------------------------------------------
