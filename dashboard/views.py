@@ -18942,6 +18942,15 @@ def property_snapshots_api(request, _as_of_date=None):
 							_rc_row['renewed'] = int(r['renewed'])
 						rc.append(_rc_row)
 
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
+			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			# Fill in active properties missing from renewal conversion (0% / no expirations)
+			_rc_names_seen = set(r['name'] for r in rc)
+			_rc_fill = _snap_active.names if _snap_active else _name_to_code
+			if _rc_fill:
+				for _fc, _fn in (_rc_fill.items() if _snap_active else [(v, k) for k, v in _rc_fill.items()]):
+					if _fn and _fn not in _rc_names_seen:
+						rc.append({'name': _fn, 'code': str(_fc), 'value': 0.0, 'expirations': 0, 'renewed': 0})
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
 	except Exception:
 		pass
@@ -19239,6 +19248,16 @@ def property_snapshots_api(request, _as_of_date=None):
 							'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
 							'total': int(_tot),
 						})
+			# Fill in active properties missing from PIT (0% exposure)
+			_pit_names_seen = set(r['name'] for r in exp_rows)
+			_pit_fill = _snap_active.names if _snap_active else _name_to_code
+			if _pit_fill:
+				for _fill_code, _fill_name in (_pit_fill.items() if _snap_active else [(v, k) for k, v in _pit_fill.items()]):
+					if _fill_name and _fill_name not in _pit_names_seen:
+						exp_rows.append({
+							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
+							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': 0,
+						})
 			# Only use PIT if it returns at least as many properties as the KPI data
 			# Otherwise the KPI-based exposure (already in snap) is more complete
 			if len(exp_rows) >= len(exp):
@@ -19369,6 +19388,16 @@ def property_snapshots_api(request, _as_of_date=None):
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
 						'vacant': int(vacant or 0), 'ntv': int(ntv or 0), 'total': int(total),
 					})
+			# Fill in active properties that had no rows in the drill-through (0% exposure)
+			_exp_names_seen = set(r['name'] for r in exp_rows)
+			_fill_source = _snap_active.names if _snap_active else _name_to_code
+			if _fill_source:
+				for _fill_code, _fill_name in (_fill_source.items() if _snap_active else [(v, k) for k, v in _fill_source.items()]):
+					if _fill_name and _fill_name not in _exp_names_seen:
+						exp_rows.append({
+							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
+							'vacant': 0, 'ntv': 0, 'total': 0,
+						})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception as _exp_exc:
 		import traceback
@@ -20558,11 +20587,11 @@ def property_snapshots_api(request, _as_of_date=None):
 			print(f'Financial KPI fallback from monthly table failed: {exc}')
 			traceback.print_exc()
 
-	# ── Trade Out per property from web_ai.fact_lease_trade_out ──
+	# ── Trade Out per property from web_ai.trade_out_drill_through ──
+	# Same source as the card to ensure values match.
 	# Filtered to the as-of month (latest snapshot date)
 	try:
 		from django.db import connection as _to_conn
-		# Use the same as-of date as the page (latest KPI month with revenue)
 		_snap_ref = _as_of_date or latest or date.today()
 		_snap_month_start = _snap_ref.replace(day=1)
 		if _snap_ref.month == 12:
@@ -20570,126 +20599,57 @@ def property_snapshots_api(request, _as_of_date=None):
 		else:
 			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
 
-		# Use property code (from site_id_property_unit_number) instead of Property_Name
-		# to avoid name mismatches (e.g. "Cedar Park and Canyon Falls Townhomes" vs "Cedar Park")
 		_to_rls = [
-			't."Trade_Out_$" IS NOT NULL',
-			't."Current_lease_Lease_Start"::date >= %s',
-			't."Current_lease_Lease_Start"::date < %s',
+			'"Trade Out $" IS NOT NULL',
+			'"Current Lease Start Date" >= %s',
+			'"Current Lease Start Date" < %s',
 		]
 		_to_params = [_snap_month_start, _snap_month_end]
+		# Livcor exclusion
+		_to_rls.append("equity_partner NOT ILIKE '%%livcor%%'")
 		if allowed_property_numbers:
 			ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_to_rls.append(f'prop_code IN ({ph})')
+			_to_rls.append(f'property_code::int IN ({ph})')
 			_to_params.extend(allowed_property_numbers)
 		if _state_prop_nums is not None and _state_prop_nums:
 			ph = ','.join(['%s'] * len(_state_prop_nums))
-			_to_rls.append(f'prop_code IN ({ph})')
+			_to_rls.append(f'property_code::int IN ({ph})')
 			_to_params.extend(_state_prop_nums)
 		elif _state_prop_nums is not None:
 			_to_rls.append('1=0')
-		# comm_list and inv_list: convert to property codes via _name_to_code
 		if comm_list:
-			_to_comm_codes = [_name_to_code[c] for c in comm_list if c in _name_to_code]
-			if _to_comm_codes:
-				ph = ','.join(['%s'] * len(_to_comm_codes))
-				_to_rls.append(f'prop_code IN ({ph})')
-				_to_params.extend(_to_comm_codes)
+			ph = ','.join(['%s'] * len(comm_list))
+			_to_rls.append(f'community_name IN ({ph})')
+			_to_params.extend(comm_list)
 		if inv_list:
-			_to_inv_codes = [v for k, v in _name_to_code.items() if any(
-				OlympusLeaseKpisTrendMonthly.objects.filter(property_number=v, investor__in=inv_list).exists()
-				for _ in [None]
-			)] if inv_list else []
-			# Simpler: filter via source of truth
-			if inv_list:
-				try:
-					with _to_conn.cursor() as _inv_cur:
-						_inv_ph = ','.join(['%s'] * len(inv_list))
-						_inv_cur.execute(f"SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE equity_partner IN ({_inv_ph}) AND property_code IS NOT NULL", inv_list)
-						_to_inv_codes = [int(r[0]) for r in _inv_cur.fetchall()]
-					if _to_inv_codes:
-						ph = ','.join(['%s'] * len(_to_inv_codes))
-						_to_rls.append(f'prop_code IN ({ph})')
-						_to_params.extend(_to_inv_codes)
-				except Exception:
-					pass
+			ph = ','.join(['%s'] * len(inv_list))
+			_to_rls.append(f'equity_partner IN ({ph})')
+			_to_params.extend(inv_list)
 		_to_where = ' AND '.join(_to_rls)
-		# Build code-to-name map from source of truth
-		_to_code_name = {}
-		try:
-			with _to_conn.cursor() as _cn_cur:
-				# Include all flags — some recap codes have is_current_flag='N' but still receive data
-				_cn_cur.execute("SELECT property_code, community_name, is_current_flag FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL ORDER BY is_current_flag DESC")
-				for _cc in _cn_cur.fetchall():
-					_c = int(_cc[0])
-					if _c not in _to_code_name:  # 'Y' rows come first due to ORDER BY DESC, so they take priority
-						_to_code_name[_c] = _cc[1]
-		except Exception:
-			pass
-		# Fallback: use _name_to_code reverse mapping for any still missing
-		_to_code_name_rev = {v: k for k, v in _name_to_code.items()}
-		for _rc, _rn in _to_code_name_rev.items():
-			if _rc not in _to_code_name:
-				_to_code_name[_rc] = _rn
-		# Build recap mapping: old_code → new_code (for trade-out data that flows under old codes)
-		_to_recap_map = {}  # old_code → new_code
-		try:
-			with _to_conn.cursor() as _rc_cur:
-				_rc_cur.execute("""
-					SELECT old_r.property_id AS old_code, new_r.property_id AS new_code
-					FROM analytics.dim_map_recap_finincials_property old_r
-					JOIN analytics.dim_map_recap_finincials_property new_r
-					    ON new_r.property_mapped_id = old_r.property_mapped_id
-					    AND new_r.sold_date IS NULL
-					    AND new_r.property_id != old_r.property_id
-					WHERE old_r.sold_date IS NOT NULL
-				""")
-				for _old, _new in _rc_cur.fetchall():
-					_to_recap_map[int(_old)] = int(_new)
-		except Exception:
-			pass
 		_to_sql = f"""
-			SELECT prop_code, AVG(trade_out_val) AS avg_trade_out,
-				AVG(trade_pct) AS avg_trade_pct,
+			SELECT property_code::int AS prop_code, community_name,
+				AVG("Trade Out $"::numeric) AS avg_trade_out,
+				AVG("Trade Out %%"::numeric) AS avg_trade_pct,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN trade_out_val > 0 THEN 1 ELSE 0 END) AS positive_count
-			FROM (
-				SELECT SPLIT_PART(t.site_id_property_unit_number, '-', 2)::int AS prop_code,
-					t."Trade_Out_$"::numeric AS trade_out_val,
-					t."Trade_Out_%%"::numeric AS trade_pct
-				FROM web_ai.fact_lease_trade_out t
-				WHERE {_to_where}
-			) sub
-			GROUP BY prop_code
+				SUM(CASE WHEN "Trade Out $"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
+			FROM web_ai.trade_out_drill_through
+			WHERE {_to_where}
+			GROUP BY property_code::int, community_name
 			HAVING COUNT(*) >= 1
-			ORDER BY prop_code
+			ORDER BY property_code::int
 		"""
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
-			# Collect raw rows, then merge recap codes into their active code
-			_to_raw = {}  # active_code → {avg_sum, pct_sum, count, positive, weight}
-			for _code, _avg, _pct, _cnt, _pos in _cur.fetchall():
-				_active_code = _to_recap_map.get(int(_code), int(_code))  # remap old→new
-				if _active_code not in _to_raw:
-					_to_raw[_active_code] = {'avg_sum': 0.0, 'pct_sum': 0.0, 'count': 0, 'positive': 0, 'pct_count': 0}
-				_to_raw[_active_code]['avg_sum'] += float(_avg) * int(_cnt)
-				_to_raw[_active_code]['count'] += int(_cnt)
-				_to_raw[_active_code]['positive'] += int(_pos or 0)
-				if _pct is not None:
-					_to_raw[_active_code]['pct_sum'] += float(_pct) * int(_cnt)
-					_to_raw[_active_code]['pct_count'] += int(_cnt)
 			_to_rows = []
-			for _ac, _d in _to_raw.items():
-				_prop_name = _to_code_name.get(_ac, '')
-				if _prop_name and _d['count'] > 0:
-					_to_rows.append({
-						'name': _prop_name,
-						'code': str(_ac),
-						'value': round(_d['avg_sum'] / _d['count'], 2),
-						'pct': round(_d['pct_sum'] / _d['pct_count'], 2) if _d['pct_count'] > 0 else None,
-						'count': _d['count'],
-						'positive': _d['positive'],
-					})
+			for _code, _cname, _avg, _pct, _cnt, _pos in _cur.fetchall():
+				_to_rows.append({
+					'name': _cname or '',
+					'code': str(int(_code)) if _code else '',
+					'value': round(float(_avg), 2),
+					'pct': round(float(_pct), 2) if _pct is not None else None,
+					'count': int(_cnt),
+					'positive': int(_pos or 0),
+				})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
 	except Exception as _to_exc:
@@ -20944,6 +20904,37 @@ def property_snapshots_api(request, _as_of_date=None):
 	]
 	for k, lbl, u in defaults:
 		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
+
+	# ── Ensure every active property appears in every snapshot card ──
+	# Properties missing from a card get a row with appropriate default fields.
+	_fill_names = _snap_active.names if _snap_active else {}  # code -> name
+	_fill_null_keys = {'trade_out', 'executed_rent_yoy', 'in_place_rent_per_sqft',
+		'yoy_operating_revenue', 'yoy_expense', 'noi_percent_revenue',
+		'avg_turn_time', 'service_requests'}
+	if _fill_names:
+		for snap_key in defaults:
+			k = snap_key[0]
+			if k not in snap or not isinstance(snap[k], dict):
+				continue
+			rows = snap[k].get('rows', [])
+			_seen = set(r.get('name', '') for r in rows)
+			_fill_val = None if k in _fill_null_keys else 0
+			for _fc, _fn in _fill_names.items():
+				if _fn and _fn not in _seen:
+					_row = {'name': _fn, 'code': str(_fc), 'value': _fill_val}
+					if k == 'service_requests':
+						_row.update({'opened': 0, 'closed': 0, 'avg_days': None})
+					elif k == 'delinquency':
+						_row.update({'d0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0})
+					elif k in ('occupancy',):
+						_row.update({'occupied': 0, 'total': 0})
+					elif k == 'exposure':
+						_row.update({'vacant': 0, 'ntv': 0, 'total': 0})
+					elif k == 'renewal_conversion':
+						_row.update({'expirations': 0, 'renewed': 0})
+					elif k == 'trade_out':
+						_row.update({'count': 0, 'positive': 0})
+					rows.append(_row)
 
 	# ── Data reference dates for gear icon "Data As Of" display ──
 	# Each metric has its own try/except so one failure cannot suppress others.
