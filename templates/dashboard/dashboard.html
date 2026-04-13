@@ -127,16 +127,13 @@ div[style*="width:100%"].drawer-open {
 }
 .filter-pane{
     position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;
-    /* Slightly cooler, subtly tinted background to separate from page bg */
-    background: linear-gradient(180deg, #ffffff 0%, #eefafc 100%);
-    /* branded divider and aqua-tinted shadow for subtle emphasis */
-    border-right: 1px solid rgba(11,58,63,0.06);
-    /* use a faint aqua glow blended with a soft dark shadow to match brand */
-    box-shadow: 6px 0 40px rgba(89,230,246,0.06), 2px 0 18px rgba(9,45,47,0.06);
+    background: linear-gradient(180deg, #1C2C4A 0%, #162540 100%);
+    border-right: 1px solid rgba(255,255,255,.1);
+    box-shadow: 4px 0 32px rgba(0,0,0,.4);
     transform:translateX(-100%);transition:transform .28s ease-in-out;z-index:80;padding:0;overflow:auto;
 }
 .filter-pane.open{transform:translateX(0)}
-.filter-pane h3{margin:0 0 8px;color:#0B3A3F;font-size:14px}
+.filter-pane h3{margin:0 0 8px;color:#FFFFFF;font-size:14px}
 .filter-section{background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;font-size:12px}
 .filter-actions{display:flex;gap:8px;align-items:center}
 
@@ -315,82 +312,72 @@ select[multiple] option:checked {
 .filter-close{margin-left:auto;background:none;border:none;padding:8px;border-radius:8px;cursor:pointer;color:#94A3B8}
 .filter-close:hover{background:rgba(255,255,255,.06);color:#F7FAFC}
 
-/* ── Dark filter pane (AI pull-out style) ── */
+/* ── Dark filter pane (matches nav-bg #1C2C4A) ── */
 .filter-pane{
-    background: linear-gradient(180deg, #1F3639 0%, #162d30 100%) !important;
-    border-right: 1px solid rgba(255,255,255,.08) !important;
+    background: linear-gradient(180deg, #1C2C4A 0%, #162540 100%) !important;
+    border-right: 1px solid rgba(255,255,255,.1) !important;
     box-shadow: 4px 0 32px rgba(0,0,0,.4) !important;
 }
 .filter-panel-header{
-    padding:18px 16px 16px;border-bottom:1px solid rgba(255,255,255,.07);
+    padding:18px 16px 16px;border-bottom:1px solid rgba(255,255,255,.1);
     display:flex;justify-content:space-between;align-items:center;margin-bottom:0;
 }
-.filter-panel-title{font-size:15px;font-weight:600;color:#F7FAFC;font-family:'DM Sans',system-ui,sans-serif;}
-.filter-panel-sub{font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.08em;margin-top:2px;}
-.filter-pane h3{color:#F7FAFC !important;}
+.filter-panel-title{font-size:15px;font-weight:600;color:#FFFFFF;font-family:'DM Sans',system-ui,sans-serif;}
+.filter-panel-sub{font-size:10px;color:#94A3B8;text-transform:uppercase;letter-spacing:.08em;margin-top:2px;}
+.filter-pane h3{color:#FFFFFF !important;}
 .filter-section{
-    background:rgba(255,255,255,.04) !important;
-    border:1px solid rgba(255,255,255,.07) !important;
+    background:rgba(255,255,255,.06) !important;
+    border:1px solid rgba(255,255,255,.1) !important;
     border-radius:10px !important;
 }
 .filter-section-label{
-    font-size:10px !important;font-weight:600 !important;color:#6D6A63 !important;
+    font-size:10px !important;font-weight:600 !important;color:#94A3B8 !important;
     text-transform:uppercase !important;letter-spacing:.08em !important;margin-bottom:8px;display:block;
 }
 .filter-pane .dropdown-toggle{
-    background:rgba(255,255,255,.04) !important;
-    border:1px solid rgba(255,255,255,.09) !important;
-    color:#CBD5E1 !important;
+    background:rgba(255,255,255,.07) !important;
+    border:1px solid rgba(255,255,255,.12) !important;
+    color:#E2E8F0 !important;
 }
-.filter-pane .dropdown-toggle .placeholder{color:#475569 !important;}
-.filter-pane .dropdown-toggle::after{color:#475569 !important;}
-.filter-pane .dropdown-toggle:hover{border-color:rgba(89,230,246,.3) !important;}
+.filter-pane .dropdown-toggle .placeholder{color:#94A3B8 !important;}
+.filter-pane .dropdown-toggle::after{color:#94A3B8 !important;}
+.filter-pane .dropdown-toggle:hover{border-color:rgba(89,230,246,.4) !important;}
 .filter-pane .dropdown-menu{
-    background:#1a3236 !important;
-    border:1px solid rgba(255,255,255,.1) !important;
+    background:#1C2C4A !important;
+    border:1px solid rgba(255,255,255,.12) !important;
     box-shadow:0 8px 32px rgba(0,0,0,.55) !important;
 }
-.filter-pane .dropdown-menu-item{border-bottom:1px solid rgba(255,255,255,.05) !important;}
-.filter-pane .dropdown-menu-item:hover{background:rgba(255,255,255,.06) !important;}
-.filter-pane .dropdown-menu-item label{color:#CBD5E1 !important;}
-.filter-pane .dropdown-search{background:#1a3236 !important;border-bottom:1px solid rgba(255,255,255,.07) !important;}
+.filter-pane .dropdown-menu-item{border-bottom:1px solid rgba(255,255,255,.07) !important;}
+.filter-pane .dropdown-menu-item:hover{background:rgba(255,255,255,.08) !important;}
+.filter-pane .dropdown-menu-item label{color:#E2E8F0 !important;}
+.filter-pane .dropdown-search{background:#1C2C4A !important;border-bottom:1px solid rgba(255,255,255,.1) !important;}
 .filter-pane .dropdown-search input{
-    background:rgba(255,255,255,.05) !important;
-    border:1px solid rgba(255,255,255,.09) !important;
-    color:#ECEAE5 !important;
+    background:rgba(255,255,255,.08) !important;
+    border:1px solid rgba(255,255,255,.12) !important;
+    color:#F1F5F9 !important;
 }
-.filter-pane .dropdown-search input::placeholder{color:#475569 !important;}
-.filter-pane .dropdown-actions{background:#162d30 !important;border-top:1px solid rgba(255,255,255,.07) !important;}
+.filter-pane .dropdown-search input::placeholder{color:#94A3B8 !important;}
+.filter-pane .dropdown-actions{background:#162540 !important;border-top:1px solid rgba(255,255,255,.1) !important;}
 .filter-pane .dropdown-actions button{
-    background:rgba(255,255,255,.04) !important;border:1px solid rgba(255,255,255,.09) !important;
+    background:rgba(255,255,255,.06) !important;border:1px solid rgba(255,255,255,.12) !important;
     color:#59E6F6 !important;
 }
-.filter-pane .dropdown-actions button:hover{background:rgba(89,230,246,.1) !important;border-color:rgba(89,230,246,.3) !important;}
-.filter-chip{background:rgba(89,230,246,.1) !important;border:1px solid rgba(89,230,246,.25) !important;color:#CBD5E1 !important;}
+.filter-pane .dropdown-actions button:hover{background:rgba(89,230,246,.12) !important;border-color:rgba(89,230,246,.3) !important;}
+.filter-chip{background:rgba(89,230,246,.15) !important;border:1px solid rgba(89,230,246,.3) !important;color:#E2E8F0 !important;}
 .filter-chip-remove{color:#59E6F6 !important;}
 .filter-chip-remove:hover{color:#dc2626 !important;}
-.filter-pane .period-mode-btn{
-    background:rgba(255,255,255,.04) !important;
-    border:1px solid rgba(255,255,255,.09) !important;
-    color:#94A3B8 !important;
-}
-.filter-pane .period-mode-btn[aria-pressed="true"],.filter-pane .period-mode-btn.active-mode{
-    background:rgba(89,230,246,.12) !important;
-    color:#59E6F6 !important;
-    border-color:rgba(89,230,246,.35) !important;
-}
 .filter-apply-btn{
     flex:1;padding:9px 14px;border-radius:8px;border:none;cursor:pointer;
-    background:#273B56;color:#fff;
+    background:#59E6F6;color:#0F172A;
     font-weight:700;font-size:12px;letter-spacing:.04em;transition:all .2s;
 }
-.filter-apply-btn:hover{background:#1C2E47;}
+.filter-apply-btn:hover{background:#7EEDFA;}
 .filter-clear-btn{
     flex:1;padding:9px 14px;border-radius:8px;cursor:pointer;
-    background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);
-    color:#94A3B8;font-weight:600;font-size:12px;transition:all .2s;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);
+    color:#CBD5E1;font-weight:600;font-size:12px;transition:all .2s;
 }
-.filter-clear-btn:hover{background:rgba(255,255,255,.08);color:#CBD5E1;}
+.filter-clear-btn:hover{background:rgba(255,255,255,.1);color:#F1F5F9;}
 
 /* When filter pane is open, use padding and width to keep content within viewport */
 .filter-open .main{padding-left:260px;width:100%;box-sizing:border-box;transition:padding-left .28s}
@@ -938,153 +925,36 @@ a.card.kpi:hover, div.card.kpi:hover {
             <div style="padding:0 12px 12px;">
 
             <div class="filter-section">
-                <span class="filter-section-label">Period</span>
-                <!-- Period mode toggle -->
-                <div style="display:flex;gap:6px;margin-bottom:10px;">
-                    <button type="button" class="period-mode-btn" data-mode="year" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Year</button>
-                    <button type="button" class="period-mode-btn" data-mode="quarter" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Quarter</button>
-                    <button type="button" class="period-mode-btn" data-mode="month" style="flex:1;padding:7px;border-radius:7px;font-weight:600;font-size:12px;">Month</button>
-                </div>
+                <span class="filter-section-label">As-of Month</span>
 
                 <form method="get" action="/dashboard" id="filter-period-form">
-                    <!-- Year custom dropdown -->
-                    <div id="yearDropdownContainer" class="custom-dropdown" style="display:block;">
-                        <button type="button" class="dropdown-toggle" id="yearDropdownToggle">
-                            <span class="placeholder">Select years...</span>
-                        </button>
-                        <div class="dropdown-menu" id="yearDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search years..." id="yearSearchInput">
-                            </div>
-                            <div id="yearDropdownItems">
-                                <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="year-all" value="all"
-                                        {% if selected_years %}
-                                            {% if 'all' in selected_years %}checked{% endif %}
-                                        {% elif selected_year == 'all' %}
-                                            checked
-                                        {% endif %}>
-                                    <label for="year-all">All Years</label>
-                                </div>
-                                {% for year, data in period_options.items %}
-                                <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="year-{{ year }}" value="{{ year }}"
-                                        {% if selected_years %}
-                                            {% if year|stringformat:"s" in selected_years %}checked{% endif %}
-                                        {% elif year|stringformat:"s" == selected_year|stringformat:"s" %}
-                                            checked
-                                        {% endif %}>
-                                    <label for="year-{{ year }}">{{ year }}</label>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="year">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="year">Clear All</button>
-                            </div>
-                        </div>
-                        <select name="period_year" id="filterPeriodYear" multiple style="display:none;">
-                            <option value="all"
-                                {% if selected_years %}
-                                    {% if 'all' in selected_years %}selected{% endif %}
-                                {% elif selected_year == 'all' %}
-                                    selected
-                                {% endif %}>All Years</option>
-                            {% for year, data in period_options.items %}
-                                <option value="{{ year }}"
-                                    {% if selected_years %}
-                                        {% if year|stringformat:"s" in selected_years %}selected{% endif %}
-                                    {% elif year|stringformat:"s" == selected_year|stringformat:"s" %}
-                                        selected
-                                    {% endif %}>{{ year }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="yearChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
-
-                    <!-- Quarter custom dropdown -->
-                    <div id="quarterDropdownContainer" class="custom-dropdown" style="display:none;margin-top:8px;">
-                        <button type="button" class="dropdown-toggle" id="quarterDropdownToggle">
-                            <span class="placeholder">Select quarters...</span>
-                        </button>
-                        <div class="dropdown-menu" id="quarterDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search quarters..." id="quarterSearchInput">
-                            </div>
-                            <div id="quarterDropdownItems">
-                                {% for year, data in period_options.items %}
-                                    {% for quarter, months in data.quarters.items %}
-                                    <div class="dropdown-menu-item">
-                                        {% with option_value=quarter|add:'-'|add:year %}
-                                        <input type="checkbox" id="quarter-{{ quarter }}-{{ year }}" value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
-                                            {% if selected_quarters and option_value in selected_quarters %}checked{% endif %}>
-                                        <label for="quarter-{{ quarter }}-{{ year }}">{{ quarter }} {{ year }}</label>
-                                        {% endwith %}
-                                    </div>
-                                    {% endfor %}
-                                {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="quarter">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="quarter">Clear All</button>
-                            </div>
-                        </div>
-                        <select name="period_quarter" id="filterPeriodQuarter" multiple style="display:none;">
-                            {% for year, data in period_options.items %}
-                                {% for quarter, months in data.quarters.items %}
-                                    {% with option_value=quarter|add:'-'|add:year %}
-                                    <option value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
-                                        {% if selected_quarters and option_value in selected_quarters %}selected{% endif %}>{{ quarter }} {{ year }}</option>
-                                    {% endwith %}
-                                {% endfor %}
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="quarterChips" class="filter-chips" style="margin-top:8px;display:none;flex-wrap:wrap;gap:6px;"></div>
-
-                    <!-- Month custom dropdown -->
-                    <div id="monthDropdownContainer" class="custom-dropdown" style="display:none;margin-top:8px;">
+                    <!-- Month custom dropdown (single select) -->
+                    <div id="monthDropdownContainer" class="custom-dropdown" style="display:block;">
                         <button type="button" class="dropdown-toggle" id="monthDropdownToggle">
-                            <span class="placeholder">Select months...</span>
+                            <span class="placeholder">Select a month...</span>
                         </button>
                         <div class="dropdown-menu" id="monthDropdownMenu">
                             <div class="dropdown-search">
                                 <input type="text" placeholder="Search months..." id="monthSearchInput">
                             </div>
                             <div id="monthDropdownItems">
-                                {% for year, data in period_options.items %}
-                                    {% for quarter, months in data.quarters.items %}
-                                        {% for month in months %}
-                                        <div class="dropdown-menu-item">
-                                            {% with option_value=month|add:'-'|add:year %}
-                                            <input type="checkbox" id="month-{{ month }}-{{ year }}" value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
-                                                {% if selected_months and option_value in selected_months %}checked{% endif %}>
-                                                <label for="month-{{ month }}-{{ year }}">{{ month }} {{ year }}</label>
-                                            {% endwith %}
-                                        </div>
-                                        {% endfor %}
-                                    {% endfor %}
+                                {% for mo in month_options_desc %}
+                                <div class="dropdown-menu-item">
+                                    <input type="radio" name="period_month_radio" id="month-{{ mo }}" value="{{ mo }}"
+                                        {% if selected_months and mo in selected_months %}checked{% endif %}>
+                                    <label for="month-{{ mo }}">{{ mo }}</label>
+                                </div>
                                 {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="month">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="month">Clear All</button>
                             </div>
                         </div>
-                        <select name="period_month" id="filterPeriodMonth" multiple style="display:none;">
-                            {% for year, data in period_options.items %}
-                                {% for quarter, months in data.quarters.items %}
-                                    {% for month in months %}
-                                        {% with option_value=month|add:'-'|add:year %}
-                                        <option value="{{ option_value }}" data-year="{{ year }}" data-quarter="{{ quarter }}"
-                                            {% if selected_months and option_value in selected_months %}selected{% endif %}>{{ month }} {{ year }}</option>
-                                        {% endwith %}
-                                    {% endfor %}
-                                {% endfor %}
+                        <select name="period_month" id="filterPeriodMonth" style="display:none;">
+                            {% for mo in month_options_desc %}
+                            <option value="{{ mo }}"
+                                {% if selected_months and mo in selected_months %}selected{% endif %}>{{ mo }}</option>
                             {% endfor %}
                         </select>
                     </div>
-                    <div id="monthChips" class="filter-chips" style="margin-top:8px;display:none;flex-wrap:wrap;gap:6px;"></div>
+                    <div id="monthChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
                 </form>
             </div>
             <div class="filter-section">

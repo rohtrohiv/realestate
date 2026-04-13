@@ -2323,6 +2323,25 @@ def parse_period(period):
 	return None, None
 
 
+_MONTH_ORDER = {'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
+
+def _build_month_options_desc(period_options):
+	"""Build a flat list of 'Mon-YYYY' strings sorted most recent first."""
+	months = []
+	if not period_options:
+		return months
+	for year_str, data in period_options.items():
+		try:
+			yr = int(year_str)
+		except (ValueError, TypeError):
+			continue
+		for quarter, month_names in (data.get('quarters') or {}).items():
+			for mon in month_names:
+				months.append((yr, _MONTH_ORDER.get(mon, 0), f'{mon}-{year_str}'))
+	months.sort(key=lambda t: (t[0], t[1]), reverse=True)
+	return [m[2] for m in months]
+
+
 def _extract_filter_list(request, params, key):
 	"""Return list of values for a multi-select filter key from request/params."""
 	values = []
@@ -17836,6 +17855,7 @@ def dashboard(request):
 		'sso_groups': sso_groups,
 		'sso_group_names': request.sso_group_names,
 		'period_options': svc_ctx.get('periods'),
+		'month_options_desc': _build_month_options_desc(svc_ctx.get('periods')),
 	# Ensure templates see a concrete selected_period so client UI (filter pane)
 	# can initialize correctly. Prefer svc_ctx.selected_period, otherwise
 	# fall back to the explicit period_month/period_quarter/period_year values
