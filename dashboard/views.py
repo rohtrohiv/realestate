@@ -178,14 +178,43 @@ def _get_insights_subheader(request=None):
 			.distinct()
 		)
 
+		# Override count with SOT (authoritative source for active properties)
+		_sot_count = None
+		_sot_units = None
+		_sot_community_list = None
+		try:
+			from .property_utils import get_active_properties_for_period
+			_rls_nums, _rls_names = _get_user_property_access(request) if request else (None, None)
+			_sot_date = display_date or (selected_as_of or (available_dates[0] if available_dates else None))
+			if _sot_date:
+				_sot_active = get_active_properties_for_period(
+					_sot_date,
+					allowed_property_numbers=_rls_nums,
+					allowed_property_names=_rls_names,
+					exclude_livcor=True,
+				)
+				if _sot_active:
+					_sot_names = set(_sot_active.names.values())
+					# Apply dashboard filters
+					if request:
+						_comm_filter_sot = [c for c in request.GET.getlist('community') if c] if hasattr(request.GET, 'getlist') else []
+						if _comm_filter_sot:
+							_sot_names = _sot_names & set(_comm_filter_sot)
+					# Filter snap community_list to SOT active set
+					_sot_community_list = [c for c in community_list if c.get('property_name') in _sot_names]
+					_sot_count = len(_sot_names)
+					_sot_units = sum(c.get('total_units') or 0 for c in _sot_community_list)
+		except Exception as _sot_exc:
+			print(f'[SUBHEADER] SOT override failed: {_sot_exc}')
+
 		return {
-			'insights_communities': agg.get('props') or 0,
-			'insights_units': agg.get('units') or 0,
+			'insights_communities': _sot_count if _sot_count is not None else (agg.get('props') or 0),
+			'insights_units': _sot_units if _sot_units is not None else (agg.get('units') or 0),
 			'insights_as_of': display_date.strftime('%b %Y') if display_date else '',
 			'insights_as_of_full': display_date.strftime('%m-%d-%Y') if display_date else '',
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
-			'insights_community_list': community_list,
+			'insights_community_list': _sot_community_list if _sot_community_list is not None else community_list,
 			'insights_period_from_filter': _period_from_filter,
 		}
 	except Exception as e:
@@ -3610,6 +3639,10 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 		try:
 			val = float(val)
 		except Exception:
+			return '--'
+		# Guard: if the value is absurdly large it's likely a dollar amount
+		# leaking from a mis-typed scorecard column, not a real percentage.
+		if abs(val) > 500:
 			return '--'
 		# Values are already stored as percentages, so no multiplication needed
 		return f"{val:.2f}%"
@@ -16178,7 +16211,11 @@ def dashboard(request):
 				_er_qs = _er_qs.filter(property_name__in=_fkpi_props)
 			else:
 				_er_qs = _er_qs.none()
-		_er_latest = _er_qs.aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
+		# Respect the selected as-of date so the card matches the detail table
+		_er_as_of_qs = _er_qs
+		if _fkpi_kpi_date:
+			_er_as_of_qs = _er_qs.filter(snapshotdate__lte=_fkpi_kpi_date)
+		_er_latest = _er_as_of_qs.aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
 		if _er_latest:
 			_er_curr_avg = _er_qs.filter(snapshotdate=_er_latest).aggregate(avg=_FKPI_Avg('effective_rent'))['avg']
 			if _er_curr_avg:
@@ -16200,25 +16237,29 @@ def dashboard(request):
 							_er_rls_filter = ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
 							_er_rls_params.extend(_fkpi_props)
 							_er_rls_params.extend(_fkpi_props)
+						_er_ss_params = [_er_latest, _er_prior_date]
+						if _fkpi_props is not None and _fkpi_props:
+							_er_ss_params.extend(_fkpi_props)
+							_er_ss_params.extend(_fkpi_props)
 						with connection.cursor() as _er_cur:
 							_er_cur.execute(f'''
 								WITH curr AS (
 									SELECT DISTINCT ON (property_code) property_code, effective_rent
 									FROM web_ai.olympus_lease_trend_analysis
 									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter.split(' AND community_name')[0] if _er_rls_filter else ''}
+									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
 									ORDER BY property_code, snapshot_date DESC
 								),
 								prior AS (
 									SELECT DISTINCT ON (property_code) property_code, effective_rent
 									FROM web_ai.olympus_lease_trend_analysis
 									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'
+									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
 									ORDER BY property_code, snapshot_date DESC
 								)
 								SELECT AVG(c.effective_rent), AVG(p.effective_rent), COUNT(*)
 								FROM curr c INNER JOIN prior p ON c.property_code = p.property_code
-							''', _er_rls_params[:2])
+							''', _er_ss_params)
 							_ss = _er_cur.fetchone()
 						if _ss and _ss[0] and _ss[1] and _ss[2] > 0:
 							_ss_curr = float(_ss[0])
@@ -20105,20 +20146,23 @@ def property_snapshots_api(request, _as_of_date=None):
 				_noi_params = []
 				_noi_where.append("month_end_date = %s")
 				_noi_params.append(fin_latest)
+				# Quality filter: exclude extreme outliers (same as card query)
+				_noi_where.append('"noi_as_%%_of_revenue" BETWEEN -100 AND 100')
 				if comm_list:
 					_noi_where.append("community_name IN %s")
 					_noi_params.append(tuple(comm_list))
 				with connection.cursor() as cur:
 					cur.execute(
-						'SELECT community_name, "noi_as_%%_of_revenue" FROM web_ai.finance_kpi_scorecard WHERE '
+						'SELECT community_name, "noi_as_%%_of_revenue", property_code FROM web_ai.finance_kpi_scorecard WHERE '
 						+ ' AND '.join(_noi_where),
 						_noi_params,
 					)
 					for row in cur.fetchall():
 						fname = _strip_comm_prefix(row[0])
+						_noi_code = str(int(row[2])) if row[2] is not None else _extract_comm_code(row[0])
 						if fname and row[1] is not None and fname not in _seen_noi:
 							_seen_noi.add(fname)
-							noi.append({'name': fname, 'value': round(float(row[1]), 2)})
+							noi.append({'name': fname, 'code': _noi_code, 'value': round(float(row[1]), 2)})
 			except Exception:
 				pass
 			snap['noi_percent_revenue'] = {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': noi}
@@ -20131,8 +20175,15 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
 		# Use canonical active-property set for consistent filtering
-		if _snap_active_codes:
-			ert_qs = ert_qs.filter(property_number__in=_snap_active_codes)
+		# Include recap reverse codes so recapped properties' historical data is captured
+		_ert_codes = set(_snap_active_codes) if _snap_active_codes else set()
+		if _snap_active and _ert_codes:
+			for _new_code in list(_ert_codes):
+				_old = _snap_active.recap_reverse.get(_new_code)
+				if _old:
+					_ert_codes.add(_old)
+		if _ert_codes:
+			ert_qs = ert_qs.filter(property_number__in=list(_ert_codes))
 		elif allowed_property_numbers is not None:
 			ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
 		elif allowed_property_names is not None:
@@ -20224,8 +20275,15 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
 		try:
 			ipr_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _snap_active_codes:
-				ipr_qs = ipr_qs.filter(property_number__in=_snap_active_codes)
+			# Include recap reverse codes for recapped properties
+			_ipr_codes = set(_snap_active_codes) if _snap_active_codes else set()
+			if _snap_active and _ipr_codes:
+				for _new_code in list(_ipr_codes):
+					_old = _snap_active.recap_reverse.get(_new_code)
+					if _old:
+						_ipr_codes.add(_old)
+			if _ipr_codes:
+				ipr_qs = ipr_qs.filter(property_number__in=list(_ipr_codes))
 			elif allowed_property_numbers is not None:
 				ipr_qs = ipr_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ipr_qs.none()
 			elif allowed_property_names is not None:
