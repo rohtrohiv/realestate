@@ -5025,8 +5025,9 @@ function _showSnapshot(kpiKey) {
         document.getElementById('property-snapshot-modal').style.display = 'flex';
         return;
     }
-    document.getElementById('snapshot-title').textContent = kpi.label + (kpiKey === 'executed_rent_yoy' || kpiKey === 'yoy_expense' ? ' by Community' : ' by Property');
-    document.getElementById('snapshot-search').placeholder = (kpiKey === 'yoy_expense' ? 'Search communities...' : 'Search properties...');
+    var _useCommunity = (kpiKey === 'executed_rent_yoy' || kpiKey === 'yoy_expense' || kpiKey === 'occupancy' || kpiKey === 'total_units');
+    document.getElementById('snapshot-title').textContent = kpi.label + (_useCommunity ? ' by Community' : ' by Property');
+    document.getElementById('snapshot-search').placeholder = (_useCommunity ? 'Search communities...' : 'Search properties...');
     // Show "As of" date — use snapshot data date, URL param, or today
     var asOfEl = document.getElementById('snapshot-asof');
     if (asOfEl) {
@@ -5098,7 +5099,7 @@ function renderSnapshotTable(rows) {
     } else if (hasExposure) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasOccupied) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasServiceReq) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
     } else if (hasDelinquency) {
@@ -5544,7 +5545,7 @@ function _dbDrillMultipleProperties(names) {
         });
         var totalUnits = 0;
         results.forEach(function(r) { totalUnits += (r.data.units || []).length; });
-        titleEl.textContent = names.length + ' Properties \u2014 Detail';
+        titleEl.textContent = names.length + ((key === 'occupancy' || key === 'total_units') ? ' Communities' : ' Properties') + ' \u2014 Detail';
         countEl.textContent = totalUnits + ' total units';
         body.innerHTML = combinedHtml;
     }).catch(function(err) {
@@ -5861,6 +5862,7 @@ function _dbRenderDetail(key, data, propName) {
         }
         var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
         tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Community</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Status</th>';
@@ -5873,6 +5875,7 @@ function _dbRenderDetail(key, data, propName) {
         var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040'};
         units.forEach(function(u) {
             tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;">' + propName + '</td>';
             tbl += '<td style="padding:3px 8px;font-weight:500;">' + (u.unit||'') + '</td>';
             tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
             tbl += '<td style="padding:3px 8px;color:' + (sc[u.status]||'#374151') + ';font-weight:600;">' + (u.status||'') + '</td>';
@@ -6157,7 +6160,7 @@ function _dbExportDetailExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOf = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var wb = XLSX.utils.book_new();
-    if ((_snapCurrentKey === 'executed_rent_yoy' || _snapCurrentKey === 'yoy_expense') && tables.length > 1) {
+    if (tables.length > 1) {
         // Merge all tables into a single sheet with one header row
         var allRows = [];
         tables.forEach(function(tbl) {
@@ -6167,15 +6170,6 @@ function _dbExportDetailExcel() {
         });
         var ws = XLSX.utils.json_to_sheet(allRows);
         XLSX.utils.book_append_sheet(wb, ws, title.substring(0, 31));
-    } else if (tables.length > 1) {
-        var _usedNames = {};
-        tables.forEach(function(tbl) {
-            var ws = XLSX.utils.table_to_sheet(tbl);
-            var tabName = (tbl.getAttribute('data-property') || title).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
-            if (_usedNames[tabName]) { tabName = tabName.substring(0, 28) + '_' + _usedNames[tabName]; }
-            _usedNames[tabName] = (_usedNames[tabName] || 0) + 1;
-            XLSX.utils.book_append_sheet(wb, ws, tabName);
-        });
     } else {
         tables.forEach(function(tbl) {
             var ws = XLSX.utils.table_to_sheet(tbl);
@@ -6293,7 +6287,7 @@ function exportSnapshotExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var data = [
-        [label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property')],
+        [label + ((_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units') ? ' by Community' : ' by Property')],
         ['As of: ' + asOfDate],
         [],
         hdr
@@ -6363,10 +6357,11 @@ function emailSnapshot() {
     var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
     var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
     h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
-    h += '<h2 style="margin:0;font-size:18px;">' + label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property') + selLabel + '</h2>';
+    var _emailUseCommunity = (_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units');
+    h += '<h2 style="margin:0;font-size:18px;">' + label + (_emailUseCommunity ? ' by Community' : ' by Property') + selLabel + '</h2>';
     h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOfDate + '</p></div>';
     h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
-    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">' + (_snapCurrentKey === 'yoy_expense' ? 'Community' : 'Property') + '</th>';
+    h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">' + (_emailUseCommunity ? 'Community' : 'Property') + '</th>';
     if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
     if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
     if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
@@ -6408,10 +6403,10 @@ function emailSnapshot() {
     } else if (selected.length > 1) {
         emlFilename = 'Selected_' + labelClean + (_snapCurrentKey === 'yoy_expense' ? '_By_Community_' : '_By_Property_') + asOfDate + '.eml';
     } else {
-        emlFilename = labelClean + (_snapCurrentKey === 'yoy_expense' ? '_By_Community_' : '_By_Property_') + asOfDate + '.eml';
+        emlFilename = labelClean + (_emailUseCommunity ? '_By_Community_' : '_By_Property_') + asOfDate + '.eml';
     }
 
-    var subject = label + (_snapCurrentKey === 'yoy_expense' ? ' by Community' : ' by Property') + selLabel + ' - ' + asOfDate;
+    var subject = label + (_emailUseCommunity ? ' by Community' : ' by Property') + selLabel + ' - ' + asOfDate;
     var boundary = '----=_Part_' + Math.random().toString(36).substr(2,12);
     var eml = 'Subject: ' + subject + '\r\n';
     eml += 'X-Unsent: 1\r\nMIME-Version: 1.0\r\n';
