@@ -16705,8 +16705,10 @@ def dashboard(request):
 				_db_exp_date = date.today()
 			if _dashboard_is_current_month:
 				# ── Current month: live drill-through (matches popup) ──
+				# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
 				from datetime import timedelta as _exp_td
 				_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+				_exp_today = date.today().strftime('%Y-%m-%d')
 				_db_kpi_latest = (
 					monthly_qs.exclude(investor__iexact='Livcor')
 					.filter(total_rental_income__isnull=False)
@@ -16723,26 +16725,37 @@ def dashboard(request):
 						       COUNT(*) AS total_units,
 						       COUNT(*) FILTER (
 						           WHERE type IN (%s, %s)
-						           AND move_out_date::date <= %s
-						       ) AS vacant_not_leased,
+						       ) AS vacant,
 						       COUNT(*) FILTER (
 						           WHERE type = %s
-						           AND move_out_date::date <= %s
-						       ) AS ntv_not_leased
-						FROM web_ai.total_unit_occupancy_drill_through
+						       ) AS ntv,
+						       COUNT(*) FILTER (
+						           WHERE type IS NULL
+						           AND "Lease End"::date > %s
+						           AND "Lease End"::date <= %s
+						           AND NOT EXISTS (
+						               SELECT 1 FROM web_ai.vw_fact_lease _fl
+						               WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+						                 AND _fl.lease_end_date > dt."Lease End"::date
+						                 AND _fl.lease_start_date BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+						                                             AND dt."Lease End"::date + INTERVAL '30 days'
+						           )
+						       ) AS expiring
+						FROM web_ai.total_unit_occupancy_drill_through dt
 						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 						GROUP BY community_name
-					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
-					      'NTV Not Leased', _exp_cutoff])
+					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
+					      'NTV Not Leased',
+					      _exp_today, _exp_cutoff])
 					_exp_total = 0
 					_exp_exposed = 0
-					for _name, _units, _vac, _ntv in _db_exp_cur.fetchall():
+					for _name, _units, _vac, _ntv, _expiring in _db_exp_cur.fetchall():
 						if not _name or not _units:
 							continue
 						if _db_kpi_names and _name not in _db_kpi_names:
 							continue
 						_exp_total += _units
-						_exp_exposed += (_vac or 0) + (_ntv or 0)
+						_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
 					if _exp_total > 0:
 						# Use lease-trend total_units as denominator (excludes retail/non-standard)
 						# to match Portfolio Overview methodology
@@ -16753,12 +16766,14 @@ def dashboard(request):
 						kpi_overrides['exposure_total_units'] = _exp_denom
 			else:
 				# ── Historical month: PIT reconstruction (matches popup) ──
+				# Same exclusions: Vacant not leased, NTV not leased, Expiring not renewed.
 				from datetime import timedelta as _exp_td
 				_db_exp_end = _db_exp_date + _exp_td(days=56)
 				with connection.cursor() as _db_exp_cur:
 					_db_exp_cur.execute("""
 						WITH unit_status AS (
-							SELECT d.property_name,
+							SELECT d.site_id_property_unit_number AS sid,
+								fl.lease_end_date AS current_lease_end,
 								CASE
 									WHEN fl.move_in_date IS NOT NULL
 										 AND fl.move_in_date <= %s
@@ -16785,10 +16800,19 @@ def dashboard(request):
 							)
 						)
 						SELECT COUNT(*) AS total,
-							COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+							COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+							) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+							) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+									AND _fl.lease_end_date > current_lease_end
+									AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
+							) AS exposed
 						FROM unit_status
 					""", [_db_exp_date, _db_exp_date, _db_exp_date, _db_exp_date, _db_exp_end,
-					      _db_exp_date, _db_exp_date, _db_exp_date])
+					      _db_exp_date, _db_exp_date, _db_exp_date,
+					      _db_exp_date, _db_exp_date])
 					_db_exp_r = _db_exp_cur.fetchone()
 					if _db_exp_r and _db_exp_r[0] and _db_exp_r[0] > 0:
 						kpi_overrides['exposure'] = round(float(_db_exp_r[1]) / float(_db_exp_r[0]) * 100, 2)
@@ -19184,6 +19208,8 @@ def property_snapshots_api(request, _as_of_date=None):
 			_pit_exp_sql = """
 				WITH unit_status AS (
 					SELECT d.property_name, d.property_number,
+						d.site_id_property_unit_number AS sid,
+						fl.lease_end_date AS current_lease_end,
 						CASE
 							WHEN fl.move_in_date IS NOT NULL
 								 AND fl.move_in_date <= %s
@@ -19211,18 +19237,41 @@ def property_snapshots_api(request, _as_of_date=None):
 				)
 				SELECT property_name, property_number,
 					COUNT(*) AS total,
-					COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed,
-					COUNT(*) FILTER (WHERE pit_status = 'Vacant') AS vacant,
-					COUNT(*) FILTER (WHERE pit_status = 'NTV') AS ntv,
-					COUNT(*) FILTER (WHERE pit_status = 'Expiring') AS expiring
+					0 AS _placeholder,
+					COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.move_in_date > %s
+						)
+					) AS vacant,
+					COUNT(*) FILTER (WHERE pit_status = 'NTV'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.move_in_date > %s
+						)
+					) AS ntv,
+					COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.lease_end_date > current_lease_end
+							  AND _fl.lease_start_date BETWEEN lease_end_date - INTERVAL '30 days'
+							                              AND lease_end_date + INTERVAL '30 days'
+						)
+					) AS expiring
 				FROM unit_status
 				GROUP BY property_name, property_number
 			"""
-			_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end, _exp_as_of, _exp_as_of, _exp_as_of]
+			_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end,
+			               _exp_as_of, _exp_as_of, _exp_as_of,
+			               _exp_as_of, _exp_as_of]
 			with connection.cursor() as _pit_cur:
 				_pit_cur.execute(_pit_exp_sql, _pit_params)
 				exp_rows = []
 				for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
+					_exp = _vac + _ntv_c + _expiring  # compute from filtered counts
 					if _pn and _tot and _tot > 0:
 						# Only include properties active in the portfolio (and state-filtered)
 						if _pn not in _name_to_code:
@@ -19278,6 +19327,10 @@ def property_snapshots_api(request, _as_of_date=None):
 			_find_column_by_keywords(drill_cols, ['move', 'out', 'date']),
 			_find_column_by_keywords(drill_cols, ['move', 'out']),
 		] if c), None)
+		lease_end_col = next((c for c in [
+			_find_exact_column(drill_cols, 'Lease End'),
+			_find_column_by_keywords(drill_cols, ['lease', 'end']),
+		] if c), None)
 
 		inv_col_exp = _find_exact_column(drill_cols, 'equity_partner') or _find_column_by_keywords(drill_cols, ['equity', 'partner']) or _find_column_by_keywords(drill_cols, ['investor'])
 		if prop_col_exp and unit_type_col and move_out_col:
@@ -19330,27 +19383,46 @@ def property_snapshots_api(request, _as_of_date=None):
 				rls_clauses_exp.append(f"TRIM({pident_exp}::text) IN ({ph})")
 				rls_params_exp.extend(comm_list)
 			where_exp = (' WHERE ' + ' AND '.join(rls_clauses_exp)) if rls_clauses_exp else ''
+			# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
+			# Expiring uses NOT EXISTS against vw_fact_lease to exclude units
+			# where a renewal or replacement lease has been signed.
+			_le_ident = _quote_ident(lease_end_col) if lease_end_col else None
+			_expiring_clause = ''
+			_expiring_params = []
+			if _le_ident:
+				_expiring_clause = f""",
+					COUNT(*) FILTER (
+						WHERE {tident} IS NULL
+						  AND {_le_ident}::date > %s
+						  AND {_le_ident}::date <= %s
+						  AND NOT EXISTS (
+						      SELECT 1 FROM web_ai.vw_fact_lease _fl
+						      WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+						        AND _fl.lease_end_date > dt.{_le_ident}::date
+						        AND _fl.lease_start_date BETWEEN dt.{_le_ident}::date - INTERVAL '30 days'
+						                                    AND dt.{_le_ident}::date + INTERVAL '30 days'
+						  )
+					) AS expiring"""
+				_expiring_params = [_exp_base.strftime('%Y-%m-%d'), cutoff]
 			exp_sql = f"""
 				SELECT
 					{pident_exp} AS property_name,
 					COUNT(*) AS total_units,
 					COUNT(*) FILTER (
 						WHERE {tident} IN (%s, %s)
-						  AND {mident}::date <= %s
-					) AS vacant_not_leased,
+					) AS vacant,
 					COUNT(*) FILTER (
 						WHERE {tident} = %s
-						  AND {mident}::date <= %s
-					) AS ntv_not_leased
-				FROM {TOTAL_UNIT_DRILL_VIEW}
+					) AS ntv{_expiring_clause}
+				FROM {TOTAL_UNIT_DRILL_VIEW} dt
 				{where_exp}
 				GROUP BY {pident_exp}
 				ORDER BY {pident_exp}
 			"""
 			exp_params = [
-				VACANT_NOT_LEASED_STATUSES[0], VACANT_NOT_LEASED_STATUSES[1], cutoff,
-				NTV_NOT_LEASED_STATUS, cutoff,
-			] + rls_params_exp
+				VACANT_NOT_LEASED_STATUSES[0], VACANT_NOT_LEASED_STATUSES[1],
+				NTV_NOT_LEASED_STATUS,
+			] + _expiring_params + rls_params_exp
 			with connection.cursor() as cur:
 				cur.execute(exp_sql, exp_params)
 				# Build name->code map from KPI rows for exposure enrichment
@@ -19366,7 +19438,9 @@ def property_snapshots_api(request, _as_of_date=None):
 				# Build set of valid property names from KPI data for the selected period
 				_kpi_names = set(_name_to_code.keys()) if _name_to_code else None
 				exp_rows = []
-				for name, total, vacant, ntv in cur.fetchall():
+				for _row in cur.fetchall():
+					name, total, vacant, ntv = _row[0], _row[1], _row[2], _row[3]
+					expiring = _row[4] if len(_row) > 4 else 0
 					if not name or not total:
 						continue
 					if not _viewing_current_month and name in _sold_names:
@@ -19374,10 +19448,11 @@ def property_snapshots_api(request, _as_of_date=None):
 					# Only include properties that are in the KPI data for the selected period
 					if _kpi_names and name not in _kpi_names:
 						continue
-					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
+					exp_pct = round((((vacant or 0) + (ntv or 0) + (expiring or 0)) / total) * 100, 2)
 					exp_rows.append({
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
-						'vacant': int(vacant or 0), 'ntv': int(ntv or 0), 'total': int(total),
+						'vacant': int(vacant or 0), 'ntv': int(ntv or 0),
+						'expiring': int(expiring or 0), 'total': int(total),
 					})
 			# Fill in active properties that had no rows in the drill-through (0% exposure)
 			# Only fill properties that have real unit counts (from snapshot); skip those
@@ -19392,7 +19467,7 @@ def property_snapshots_api(request, _as_of_date=None):
 							continue
 						exp_rows.append({
 							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
-							'vacant': 0, 'ntv': 0, 'total': _fill_total,
+							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _fill_total,
 						})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception as _exp_exc:
@@ -20586,6 +20661,8 @@ def property_snapshots_api(request, _as_of_date=None):
 	# ── Trade Out per property from web_ai.trade_out_drill_through ──
 	# Same source as the card to ensure values match.
 	# Filtered to the as-of month (latest snapshot date)
+	_snap_to_card_avg = None
+	_snap_to_card_pct = None
 	try:
 		from django.db import connection as _to_conn
 		_snap_ref = _as_of_date or latest or date.today()
@@ -20594,7 +20671,6 @@ def property_snapshots_api(request, _as_of_date=None):
 			_snap_month_end = date(_snap_ref.year + 1, 1, 1)
 		else:
 			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
-
 		_to_rls = [
 			'"Trade Out $" IS NOT NULL',
 			'"Current Lease Start Date" >= %s',
@@ -20627,7 +20703,9 @@ def property_snapshots_api(request, _as_of_date=None):
 				AVG("Trade Out $"::numeric) AS avg_trade_out,
 				AVG("Trade Out %%"::numeric) AS avg_trade_pct,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN "Trade Out $"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
+				SUM(CASE WHEN "Trade Out $"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count,
+				AVG("Previous Lease Effective Rent"::numeric) AS avg_prev,
+				AVG("Current Lease Effective Rent"::numeric) AS avg_curr
 			FROM web_ai.trade_out_drill_through
 			WHERE {_to_where}
 			GROUP BY property_code::int, community_name
@@ -20637,7 +20715,7 @@ def property_snapshots_api(request, _as_of_date=None):
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
 			_to_rows = []
-			for _code, _cname, _avg, _pct, _cnt, _pos in _cur.fetchall():
+			for _code, _cname, _avg, _pct, _cnt, _pos, _prev, _curr in _cur.fetchall():
 				_to_rows.append({
 					'name': _cname or '',
 					'code': str(int(_code)) if _code else '',
@@ -20645,9 +20723,18 @@ def property_snapshots_api(request, _as_of_date=None):
 					'pct': round(float(_pct), 2) if _pct is not None else None,
 					'count': int(_cnt),
 					'positive': int(_pos or 0),
+					'avg_prev_rent': round(float(_prev), 2) if _prev is not None else None,
+					'avg_curr_rent': round(float(_curr), 2) if _curr is not None else None,
 				})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
+			# Save snapshot-derived card values so they can override the card calculation
+			_to_val_rows = [r for r in _to_rows if r.get('value') is not None]
+			if _to_val_rows:
+				_snap_to_card_avg = round(sum(r['value'] for r in _to_val_rows) / len(_to_val_rows), 2)
+				_snap_pr = sum(r.get('avg_prev_rent') or 0 for r in _to_val_rows if r.get('avg_prev_rent') and r.get('avg_prev_rent') > 0 and r.get('avg_curr_rent') is not None)
+				_snap_cr = sum(r.get('avg_curr_rent') or 0 for r in _to_val_rows if r.get('avg_prev_rent') and r.get('avg_prev_rent') > 0 and r.get('avg_curr_rent') is not None)
+				_snap_to_card_pct = round((_snap_cr - _snap_pr) / _snap_pr * 100, 2) if _snap_pr > 0 else None
 	except Exception as _to_exc:
 		print(f'Trade Out snapshot failed: {_to_exc}')
 
@@ -22181,15 +22268,131 @@ def exposure_pit_api(request):
 	exp_end = as_of_date + timedelta(days=56)
 	prop_name = request.GET.get('property_name', '').strip()
 
+	# ── Current month: PIT detail filtered by drill-through exposed units ──
+	# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
+	# The drill-through determines WHICH units are exposed; PIT provides the
+	# rich detail (notice dates, scheduled move-out, lease rent, etc.).
+	if as_of_date >= date.today().replace(day=1):
+		_exp_today = as_of_date.strftime('%Y-%m-%d')
+		_exp_cutoff = exp_end.strftime('%Y-%m-%d')
+		prop_filter = ''
+		# Params: exposed CTE(2) → PIT CASE(5) → LATERAL(1) → ON(1) → optional prop(1)
+		params = [_exp_today, _exp_cutoff,
+		          as_of_date, as_of_date, as_of_date, as_of_date, exp_end,
+		          as_of_date, as_of_date]
+		if prop_name:
+			prop_filter = 'AND d.property_name = %s'
+			params.append(prop_name)
+		sql = f"""
+			WITH exposed AS (
+				SELECT site_id_property_unit_number AS sid
+				FROM web_ai.total_unit_occupancy_drill_through dt_exp
+				WHERE (dt_exp.type IN ('Vacant Not Leased Not Ready','Vacant Not Leased Ready','NTV Not Leased')
+				       OR (dt_exp.type IS NULL AND dt_exp."Lease End"::date > %s AND dt_exp."Lease End"::date <= %s
+				           AND NOT EXISTS (
+				               SELECT 1 FROM web_ai.vw_fact_lease _fl
+				               WHERE _fl.site_id_property_unit_number = dt_exp.site_id_property_unit_number
+				                 AND _fl.lease_end_date > dt_exp."Lease End"::date
+				                 AND _fl.lease_start_date BETWEEN dt_exp."Lease End"::date - INTERVAL '30 days'
+				                                             AND dt_exp."Lease End"::date + INTERVAL '30 days'
+				           )))
+				  AND LOWER(COALESCE(dt_exp.equity_partner,'')) NOT LIKE '%%livcor%%'
+			),
+			unit_status AS (
+				SELECT
+					d.property_name, d.property_number, d.unit_number, d.floor_plan,
+					fl.household_name, fl.lease_start_date, fl.lease_end_date,
+					fl.move_in_date, fl.moved_out_date, fl.notice_given_date,
+					fl.scheduled_move_out, fl.lease_rent,
+					CASE
+						WHEN fl.move_in_date IS NOT NULL
+							 AND fl.move_in_date <= %s
+							 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+						THEN CASE
+							WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+							WHEN fl.lease_end_date IS NOT NULL
+								 AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+							ELSE 'Occupied'
+						END
+						ELSE 'Vacant'
+					END AS pit_status
+				FROM web_ai.unit_level_details d
+				INNER JOIN exposed e ON e.sid = d.site_id_property_unit_number
+				LEFT JOIN LATERAL (
+					SELECT fl2.*
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+					  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+					  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+					ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+				) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+				WHERE 1=1 {prop_filter}
+			)
+			SELECT property_name, property_number, unit_number, floor_plan,
+				   household_name, lease_start_date, lease_end_date,
+				   move_in_date, moved_out_date, notice_given_date,
+				   scheduled_move_out, lease_rent, pit_status
+			FROM unit_status
+			WHERE pit_status IN ('Vacant', 'NTV', 'Expiring')
+			ORDER BY property_name, pit_status, unit_number
+		"""
+		with connection.cursor() as cur:
+			cur.execute(sql, params)
+			units = []
+			for r in cur.fetchall():
+				rent_val = None
+				if r[11]:
+					try:
+						rent_val = round(float(str(r[11]).replace('$','').replace(',','')), 2)
+					except (ValueError, TypeError):
+						pass
+				days_until = None
+				if r[6] and r[12] in ('NTV', 'Expiring'):
+					delta = (r[6] - as_of_date).days
+					if delta > 0:
+						days_until = delta
+				units.append({
+					'property': r[0] or '', 'code': str(r[1] or ''),
+					'unit': r[2] or '', 'floor_plan': r[3] or '',
+					'resident': r[4] or '',
+					'lease_start': r[5].strftime('%m-%d-%Y') if r[5] else '',
+					'lease_end': r[6].strftime('%m-%d-%Y') if r[6] else '',
+					'move_in': r[7].strftime('%m-%d-%Y') if r[7] else '',
+					'move_out': r[8].strftime('%m-%d-%Y') if r[8] else '',
+					'notice_date': r[9].strftime('%m-%d-%Y') if r[9] else '',
+					'scheduled_move_out': r[10].strftime('%m-%d-%Y') if r[10] else '',
+					'rent': rent_val,
+					'status': r[12],
+					'days_until': days_until,
+				})
+		# Total unit counts from drill-through (all units, not just exposed)
+		totals = {}
+		_tot_params = []
+		_tot_where = "LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+		if prop_name:
+			_tot_where += ' AND community_name = %s'
+			_tot_params.append(prop_name)
+		with connection.cursor() as cur:
+			cur.execute(f"SELECT community_name, COUNT(*) FROM web_ai.total_unit_occupancy_drill_through WHERE {_tot_where} GROUP BY community_name", _tot_params)
+			for r in cur.fetchall():
+				totals[r[0]] = int(r[1])
+		return JsonResponse({
+			'units': units, 'totals': totals,
+			'as_of': as_of_date.strftime('%m-%d-%Y'),
+			'exp_end': exp_end.strftime('%m-%d-%Y'),
+			'count': len(units),
+		})
+
+	# ── Historical dates: PIT reconstruction from dim_unit + vw_fact_lease ──
+	# Same exclusions as current month: Vacant not leased, NTV not leased,
+	# Expiring not renewed.  Uses NOT EXISTS against vw_fact_lease history.
 	prop_filter = ''
-	# Params map to SQL %s placeholders in order:
-	# 1: move_in <= as_of, 2: moved_out > as_of, 3: notice <= as_of,
-	# 4: lease_end > as_of, 5: lease_end <= exp_end,
-	# 6: LATERAL move_in <= as_of, 7: ON moved_out > as_of
+	# Params: CTE(7) → optional prop(1) → WHERE NOT EXISTS(2)
 	params = [as_of_date, as_of_date, as_of_date, as_of_date, exp_end, as_of_date, as_of_date]
 	if prop_name:
 		prop_filter = 'AND d.property_name = %s'
 		params.append(prop_name)
+	params.extend([as_of_date, as_of_date])  # for Vacant/NTV NOT EXISTS
 
 	sql = f"""
 		WITH unit_status AS (
@@ -22198,9 +22401,10 @@ def exposure_pit_api(request):
 				d.property_number,
 				d.unit_number,
 				d.floor_plan,
+				d.site_id_property_unit_number AS sid,
 				fl.household_name,
 				fl.lease_start_date,
-				fl.lease_end_date,
+				fl.lease_end_date AS current_lease_end,
 				fl.move_in_date,
 				fl.moved_out_date,
 				fl.notice_given_date,
@@ -22236,11 +22440,18 @@ def exposure_pit_api(request):
 			WHERE 1=1 {prop_filter}
 		)
 		SELECT property_name, property_number, unit_number, floor_plan,
-			   household_name, lease_start_date, lease_end_date,
+			   household_name, lease_start_date, current_lease_end AS lease_end_date,
 			   move_in_date, moved_out_date, notice_given_date,
 			   scheduled_move_out, lease_rent, pit_status
 		FROM unit_status
-		WHERE pit_status IN ('Vacant', 'NTV', 'Expiring')
+		WHERE (pit_status = 'Vacant' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s))
+		   OR (pit_status = 'NTV' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s))
+		   OR (pit_status = 'Expiring' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+					AND _fl.lease_end_date > current_lease_end
+					AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days'))
 		ORDER BY property_name, pit_status, unit_number
 	"""
 
@@ -24085,13 +24296,26 @@ def trade_out_card_data(request):
 		)
 		row = cur.fetchone()
 		if row and row[0] is not None and row[1] is not None:
-			result['avg'] = round(float(row[1]) - float(row[0]), 2)
+			_sp = float(row[0])
+			_sc = float(row[1])
+			# Count communities from subquery (add COUNT(*) to get num groups)
+			# Re-query for community count
+			cur.execute(
+				f'SELECT COUNT(*) FROM ('
+				f'  SELECT 1 FROM {_TO}{where} GROUP BY "Property_Name"'
+				f') sub',
+				filter_params + date_params
+			)
+			_num_comm = cur.fetchone()[0] or 1
+			result['avg'] = round((_sc - _sp) / _num_comm, 2)
 			result['count'] = int(row[2] or 0)
 			result['positive'] = int(row[3] or 0)
+			result['wtd_pct'] = round((_sc - _sp) / _sp * 100, 2) if _sp > 0 else None
 		else:
 			result['avg'] = None
 			result['count'] = 0
 			result['positive'] = 0
+			result['wtd_pct'] = None
 
 		# New vs Renewal breakdown (same sum-of-community-avgs)
 		nv_where = where + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
@@ -24121,7 +24345,7 @@ def trade_out_card_data(request):
 				result['new_avg'] = diff
 				result['new_count'] = int(cnt or 0)
 
-		# YoY: same calculation, prior year
+		# YoY: weighted % for prior year, diff = current % − prior %
 		try:
 			py_start = date(month_start.year - 1, month_start.month, 1)
 			py_end = date(month_end.year - 1, month_end.month, 1)
@@ -24131,18 +24355,7 @@ def trade_out_card_data(request):
 			py_end = month_end - _tdd(days=365)
 		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', portfolio_clause2])
 		cur.execute(
-			f'SELECT SUM(avg_curr) - SUM(avg_prev) FROM ('
-			f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
-			f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
-			f'  FROM {_TO}{where}'
-			f'  GROUP BY "Property_Name"'
-			f') sub',
-			filter_params + date_params
-		)
-		r = cur.fetchone()
-		curr_avg = float(r[0]) if r and r[0] is not None else None
-		cur.execute(
-			f'SELECT SUM(avg_curr) - SUM(avg_prev) FROM ('
+			f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
 			f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
 			f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
 			f'  FROM {_TO}{py_where}'
@@ -24151,10 +24364,14 @@ def trade_out_card_data(request):
 			filter_params + [py_start, py_end] + _active_codes
 		)
 		r = cur.fetchone()
-		py_avg = float(r[0]) if r and r[0] is not None else None
-		if curr_avg is not None and py_avg is not None:
-			result['yoy_diff'] = round(curr_avg - py_avg, 2)
-			result['py_avg'] = round(py_avg, 2)
+		_api_py_pct = None
+		if r and r[0] is not None and r[1] is not None:
+			_api_py_prev = float(r[0])
+			_api_py_curr = float(r[1])
+			_api_py_pct = round((_api_py_curr - _api_py_prev) / _api_py_prev * 100, 2) if _api_py_prev > 0 else None
+		if result.get('wtd_pct') is not None and _api_py_pct is not None:
+			result['yoy_diff'] = round(result['wtd_pct'] - _api_py_pct, 2)
+			result['py_avg'] = _api_py_pct
 		else:
 			result['yoy_diff'] = None
 			result['py_avg'] = None
@@ -28431,6 +28648,7 @@ def overview_page(request):
 	trade_out_py_avg     = None
 	trade_out_yoy_diff   = None
 	trade_out_pct_positive = None
+	trade_out_wtd_pct      = None
 	try:
 		# Determine the as-of month for filtering (match the page "As of" date)
 		_to_ref = latest_kpi_date or latest_snap_date or date.today()
@@ -28464,11 +28682,11 @@ def overview_page(request):
 			_to_clauses.append('1=0')
 		_to_w = ' WHERE ' + ' AND '.join(_to_clauses)
 
-		# Main card = SUM(community avg curr rent) − SUM(community avg prev rent)
-		# Matches the modal footer: sum the per-community averages, card shows the difference.
+		# Main card = AVG of per-community avg trade out $
+		# Weighted % = Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos) FROM ('
+				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos), COUNT(*) FROM ('
 				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
 				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
 				f'         COUNT(*) AS cnt,'
@@ -28480,11 +28698,16 @@ def overview_page(request):
 			)
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None and _row[1] is not None:
-				avg_trade_out      = round(float(_row[1]) - float(_row[0]), 2)
+				_sum_prev = float(_row[0])
+				_sum_curr = float(_row[1])
+				_num_communities = int(_row[4] or 1)
+				avg_trade_out      = round((_sum_curr - _sum_prev) / _num_communities, 2)
 				trade_out_count    = int(_row[2] or 0)
 				trade_out_positive = int(_row[3] or 0)
 				if trade_out_count:
 					trade_out_pct_positive = round(trade_out_positive / trade_out_count * 100, 1)
+				# Weighted Trade Out % = Σ(New - Old) / Σ(Old) × 100
+				trade_out_wtd_pct = round((_sum_curr - _sum_prev) / _sum_prev * 100, 2) if _sum_prev > 0 else None
 		print(f'[TRADE_OUT] ref={_to_ref}, range={_to_month_start} to {_to_month_end}, SOT={len(_active_props.codes) if _active_props else 0}, expanded={len(_to_active_codes)}, trade_out={avg_trade_out}, count={trade_out_count}')
 
 		# New vs Renewal breakdown (same sum-of-community-avgs approach)
@@ -28512,7 +28735,7 @@ def overview_page(request):
 					trade_out_new_avg   = _diff
 					trade_out_new_count = int(_cnt or 0)
 
-		# YoY: same calculation, prior year
+		# YoY: weighted % for prior year, diff = current % − prior %
 		try:
 			_py_month_start = _to_month_start.replace(year=_to_month_start.year - 1)
 			_py_month_end = _to_month_end.replace(year=_to_month_end.year - 1)
@@ -28529,24 +28752,12 @@ def overview_page(request):
 		else:
 			_yoy_clauses.append('1=0')
 		_yoy_date_clause = '"Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s'
-		_yoy_w_curr = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
 		_yoy_w_py   = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
 		_yoy_code_params = list(_to_active_codes)
+		# Prior year weighted %
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT SUM(avg_curr) - SUM(avg_prev) FROM ('
-				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
-				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
-				f'  FROM {_TO_TABLE}{_yoy_w_curr}'
-				f'  GROUP BY "Property_Name"'
-				f') sub',
-				_yoy_code_params + [_to_month_start, _to_month_end]
-			)
-			_r = _cur.fetchone()
-			_curr_to = float(_r[0]) if _r and _r[0] is not None else None
-		with connection.cursor() as _cur:
-			_cur.execute(
-				f'SELECT SUM(avg_curr) - SUM(avg_prev) FROM ('
+				f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
 				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
 				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
 				f'  FROM {_TO_TABLE}{_yoy_w_py}'
@@ -28555,10 +28766,15 @@ def overview_page(request):
 				_yoy_code_params + [_py_month_start, _py_month_end]
 			)
 			_r = _cur.fetchone()
-			_py_to = float(_r[0]) if _r and _r[0] is not None else None
-		if _curr_to is not None and _py_to is not None:
-			trade_out_py_avg   = round(_py_to, 2)
-			trade_out_yoy_diff = round(_curr_to - _py_to, 2)
+			if _r and _r[0] is not None and _r[1] is not None:
+				_py_prev = float(_r[0])
+				_py_curr = float(_r[1])
+				_py_wtd_pct = round((_py_curr - _py_prev) / _py_prev * 100, 2) if _py_prev > 0 else None
+			else:
+				_py_wtd_pct = None
+		if trade_out_wtd_pct is not None and _py_wtd_pct is not None:
+			trade_out_py_avg   = _py_wtd_pct
+			trade_out_yoy_diff = round(trade_out_wtd_pct - _py_wtd_pct, 2)
 	except Exception:
 		pass
 
@@ -29171,8 +29387,11 @@ def overview_page(request):
 	try:
 		if _is_current_month_selected:
 			# ── Current month: live drill-through (matches popup) ──
+			# Include all Vacant types, all NTV types, and Expiring
+			# (occupied units whose lease ends within 8-week window).
 			from datetime import timedelta as _exp_td
 			_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+			_exp_today = date.today().strftime('%Y-%m-%d')
 			_kpi_prop_names = set(
 				current_kpi.values_list('property_name', flat=True).distinct()
 			)
@@ -29182,39 +29401,53 @@ def overview_page(request):
 					       COUNT(*) AS total_units,
 					       COUNT(*) FILTER (
 					           WHERE type IN (%s, %s)
-					           AND move_out_date::date <= %s
-					       ) AS vacant_not_leased,
+					       ) AS vacant,
 					       COUNT(*) FILTER (
 					           WHERE type = %s
-					           AND move_out_date::date <= %s
-					       ) AS ntv_not_leased
-					FROM web_ai.total_unit_occupancy_drill_through
+					       ) AS ntv,
+					       COUNT(*) FILTER (
+					           WHERE type IS NULL
+					           AND "Lease End"::date > %s
+					           AND "Lease End"::date <= %s
+					           AND NOT EXISTS (
+					               SELECT 1 FROM web_ai.vw_fact_lease _fl
+					               WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+					                 AND _fl.lease_end_date > dt."Lease End"::date
+					                 AND _fl.lease_start_date BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+					                                             AND dt."Lease End"::date + INTERVAL '30 days'
+					           )
+					       ) AS expiring
+					FROM web_ai.total_unit_occupancy_drill_through dt
 					WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 					GROUP BY community_name
-				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
-				      'NTV Not Leased', _exp_cutoff])
+				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
+				      'NTV Not Leased',
+				      _exp_today, _exp_cutoff])
 				_exp_total = 0
 				_exp_exposed = 0
-				for _name, _units, _vac, _ntv in _ov_exp_cur.fetchall():
+				for _name, _units, _vac, _ntv, _expiring in _ov_exp_cur.fetchall():
 					if not _name or not _units:
 						continue
 					if _kpi_prop_names and _name not in _kpi_prop_names:
 						continue
 					_exp_total += _units
-					_exp_exposed += (_vac or 0) + (_ntv or 0)
+					_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
 				if _exp_total > 0:
 					live_exposure = round(_exp_exposed / _exp_total * 100, 2)
 					exposure_unit_count = _exp_exposed
 					exposure_total_units = _exp_total
 		else:
 			# ── Historical month: PIT reconstruction (matches popup) ──
+			# Same exclusions as current month: Vacant not leased, NTV not leased,
+			# Expiring not renewed.  Uses NOT EXISTS against vw_fact_lease.
 			from datetime import timedelta as _exp_td
 			_ov_exp_date = _selected_as_of or latest_kpi_date or _today
 			_ov_exp_end = _ov_exp_date + _exp_td(days=56)
 			with connection.cursor() as _ov_exp_cur:
 				_ov_exp_cur.execute("""
 					WITH unit_status AS (
-						SELECT d.property_name,
+						SELECT d.site_id_property_unit_number AS sid,
+							fl.lease_end_date AS current_lease_end,
 							CASE
 								WHEN fl.move_in_date IS NOT NULL
 									 AND fl.move_in_date <= %s
@@ -29241,10 +29474,19 @@ def overview_page(request):
 						)
 					)
 					SELECT COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+						COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+						) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+						) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+								AND _fl.lease_end_date > current_lease_end
+								AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
+						) AS exposed
 					FROM unit_status
 				""", [_ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_end,
-				      _ov_exp_date, _ov_exp_date, _ov_exp_date])
+				      _ov_exp_date, _ov_exp_date, _ov_exp_date,
+				      _ov_exp_date, _ov_exp_date])
 				_ov_exp_r = _ov_exp_cur.fetchone()
 				if _ov_exp_r and _ov_exp_r[0] and _ov_exp_r[0] > 0:
 					live_exposure = round(float(_ov_exp_r[1]) / float(_ov_exp_r[0]) * 100, 2)
@@ -29728,10 +29970,11 @@ def overview_page(request):
 		'avg_renewal_conversion': avg_renewal_conversion,
 		'rc_expirations':         rc_expirations,
 		'rc_renewed':             rc_renewed,
-		'avg_trade_out':            avg_trade_out,
+		'avg_trade_out':            locals().get('_snap_to_card_avg') or avg_trade_out,
 		'trade_out_count':          trade_out_count,
 		'trade_out_positive':       trade_out_positive,
 		'trade_out_pct_positive':   trade_out_pct_positive,
+		'trade_out_wtd_pct':        locals().get('_snap_to_card_pct') or trade_out_wtd_pct,
 		'trade_out_new_avg':        trade_out_new_avg,
 		'trade_out_renewal_avg':    trade_out_renewal_avg,
 		'trade_out_new_count':      trade_out_new_count,

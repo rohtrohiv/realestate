@@ -578,17 +578,23 @@
           </button>
         </div>
         {% if avg_trade_out is not None %}
-        <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:{% if avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if avg_trade_out >= 0 %}+{% endif %}${{ avg_trade_out|floatformat:0 }}</div>
+        <div style="display:flex;align-items:baseline;gap:6px;">
+          <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:{% if avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if avg_trade_out >= 0 %}+{% endif %}${{ avg_trade_out|floatformat:0 }}</div>
+          {% if trade_out_wtd_pct is not None %}<div id="hcTradeOutWtdPct" style="font-size:14px;font-weight:600;color:{% if trade_out_wtd_pct >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;">{% if trade_out_wtd_pct >= 0 %}+{% endif %}{{ trade_out_wtd_pct|floatformat:2 }}%</div>{% endif %}
+        </div>
         {% else %}
-        <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">--</div>
+        <div style="display:flex;align-items:baseline;gap:6px;">
+          <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">--</div>
+          <div id="hcTradeOutWtdPct" style="font-size:14px;font-weight:600;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;">--</div>
+        </div>
         {% endif %}
         {% if trade_out_yoy_diff is not None %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div id="hcTradeOutYoyInner" style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if trade_out_yoy_diff >= 0 %}#22915A{% else %}#D44040{% endif %};">
             {% if trade_out_yoy_diff >= 0 %}&#9650;{% else %}&#9660;{% endif %}
-            {% if trade_out_yoy_diff >= 0 %}+{% endif %}${{ trade_out_yoy_diff|floatformat:0 }} YoY
+            {% if trade_out_yoy_diff >= 0 %}+{% endif %}{{ trade_out_yoy_diff|floatformat:2 }}% YoY
           </div>
-          {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Prior yr avg: {% if trade_out_py_avg >= 0 %}+{% endif %}${{ trade_out_py_avg|floatformat:0 }}</div>{% endif %}
+          {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Prior yr: {% if trade_out_py_avg >= 0 %}+{% endif %}{{ trade_out_py_avg|floatformat:2 }}%</div>{% endif %}
         </div>
         {% else %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;display:none;">
@@ -2280,7 +2286,8 @@ function renderPerformers(key) {
         } else {
             // Some missing beyond combined communities — list them in tooltip
             var _rankedNames = {};
-            sorted.forEach(function(r) { _rankedNames[r.name] = true; });
+            var _rankedNamesLower = {};
+            sorted.forEach(function(r) { _rankedNames[r.name] = true; _rankedNamesLower[r.name.toLowerCase()] = true; });
             var _refKpi = _snapshotData.occupancy || _snapshotData.total_units;
             var _allNames = [];
             if (_refKpi && _refKpi.rows) _refKpi.rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
@@ -2289,7 +2296,14 @@ function renderPerformers(key) {
             // Exclude individual halves of combined communities from missing list
             var _combinedIndividuals = {};
             _toCombined.forEach(function(c) { (c.kpi_names || []).forEach(function(n) { _combinedIndividuals[n] = c.trade_out_name; }); });
-            var _unexplained = _allNames.filter(function(n) { return !_rankedNames[n] && !_combinedIndividuals[n]; });
+            // Case-insensitive + prefix match (handles "Alleia Luxury" vs "Alleia Luxury Apartments")
+            var _unexplained = _allNames.filter(function(n) {
+              if (_rankedNames[n] || _combinedIndividuals[n]) return false;
+              var nl = n.toLowerCase();
+              if (_rankedNamesLower[nl]) return false;
+              for (var rn in _rankedNamesLower) { if (rn.indexOf(nl) === 0 || nl.indexOf(rn) === 0) return false; }
+              return true;
+            });
             var _parts = [];
             if (_toCombinedCount > 0) _parts.push(_toCombinedCount + ' combined');
             if (_unexplained.length > 0) _parts.push(_unexplained.length + ' not in ranking');
@@ -3272,6 +3286,11 @@ function renderOvSnapshotTable(rows) {
       vb = (b.vacant || 0) + (b.ntv || 0) + (b.expiring || 0);
       return _ovSnapSortAsc ? va - vb : vb - va;
     }
+    if (_ovSnapSortKey === 'trade_out_pct') {
+      va = (a.avg_prev_rent > 0 && a.avg_curr_rent != null) ? (a.avg_curr_rent - a.avg_prev_rent) / a.avg_prev_rent * 100 : -9999;
+      vb = (b.avg_prev_rent > 0 && b.avg_curr_rent != null) ? (b.avg_curr_rent - b.avg_prev_rent) / b.avg_prev_rent * 100 : -9999;
+      return _ovSnapSortAsc ? va - vb : vb - va;
+    }
     va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
     return _ovSnapSortAsc ? va - vb : vb - va;
   });
@@ -3310,7 +3329,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasYoyExpense) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Property <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_prev_rent" onclick="sortOvSnapshot(\'avg_prev_rent\');" style="text-align:right;">Avg Prev Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_curr_rent" onclick="sortOvSnapshot(\'avg_curr_rent\');" style="text-align:right;">Avg Curr Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Trade Out $ <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_prev_rent" onclick="sortOvSnapshot(\'avg_prev_rent\');" style="text-align:right;">Avg Prev Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_curr_rent" onclick="sortOvSnapshot(\'avg_curr_rent\');" style="text-align:right;">Avg Curr Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Trade Out $ <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="trade_out_pct" onclick="sortOvSnapshot(\'trade_out_pct\');" style="text-align:right;">Trade Out % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'total_units') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Units <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
@@ -3422,7 +3441,13 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;color:#6D6A63;">' + (_pr != null ? '$' + _pr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
       html += '<td style="text-align:right;color:#6D6A63;">' + (_cr != null ? '$' + _cr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
     }
-    if (!hasServiceReq && !isExpenseSnap) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+    if (!hasServiceReq && !isExpenseSnap) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td>';
+    if (isTradeOut) {
+      var _toPctVal = (_pr != null && _pr > 0 && _cr != null) ? ((_cr - _pr) / _pr * 100).toFixed(1) : null;
+      var _toPctColor = _toPctVal != null ? (_toPctVal >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
+      html += '<td style="text-align:right;font-weight:600;color:' + _toPctColor + ';">' + (_toPctVal != null ? (parseFloat(_toPctVal) >= 0 ? '+' : '') + _toPctVal + '%' : '\u2014') + '</td>';
+    }
+    html += '</tr>';
   }
 
   // Footer row
@@ -3494,18 +3519,28 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
   } else if (isTradeOut) {
-    // Footer = SUM of each column; trade out = sum(curr) − sum(prev)
-    var _toPrSum = 0, _toCrSum = 0;
+    // Footer: Avg Trade Out $ = average of per-community averages
+    // Trade Out % = weighted: Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
+    var _toPrSum = 0, _toCrSum = 0, _toValSum = 0, _toValCount = 0;
     sorted.forEach(function(r) {
-      if (r.avg_prev_rent != null) _toPrSum += r.avg_prev_rent;
-      if (r.avg_curr_rent != null) _toCrSum += r.avg_curr_rent;
+      if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null) {
+        _toPrSum += r.avg_prev_rent;
+        _toCrSum += r.avg_curr_rent;
+      }
+      if (r.value != null) { _toValSum += r.value; _toValCount++; }
     });
-    var _toDiff = _toCrSum - _toPrSum;
-    var _toSign = _toDiff >= 0 ? '+' : '-';
+    var _toAvg = _toValCount > 0 ? _toValSum / _toValCount : 0;
+    var _toAvgSign = _toAvg >= 0 ? '+' : '-';
+    var _toPrAvg = _toValCount > 0 ? _toPrSum / _toValCount : 0;
+    var _toCrAvg = _toValCount > 0 ? _toCrSum / _toValCount : 0;
+    var _toWtdPct = _toPrSum > 0 ? ((_toCrSum - _toPrSum) / _toPrSum * 100).toFixed(2) : '0.00';
+    var _toWtdSign = parseFloat(_toWtdPct) >= 0 ? '+' : '';
+    var _toWtdColor = parseFloat(_toWtdPct) >= 0 ? '#22915A' : '#D44040';
     html += '<td>Total (' + sorted.length + ')</td>';
-    html += '<td style="text-align:right;">$' + _toPrSum.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
-    html += '<td style="text-align:right;">$' + _toCrSum.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
-    html += '<td style="text-align:right;font-weight:700;color:' + (_toDiff >= 0 ? '#22915A' : '#D44040') + ';">' + _toSign + '$' + Math.abs(_toDiff).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;">$' + _toPrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;">$' + _toCrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;font-weight:700;color:' + (_toAvg >= 0 ? '#22915A' : '#D44040') + ';">' + _toAvgSign + '$' + Math.abs(_toAvg).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;font-weight:700;color:' + _toWtdColor + ';">' + _toWtdSign + _toWtdPct + '%</td>';
   } else {
     html += '<td>Total (' + sorted.length + ')</td>';
     if (isPercent) {
@@ -3613,19 +3648,25 @@ function refreshTradeOutCard() {
         el.textContent = '--';
         el.style.color = '#94A3B8';
       }
+      // Weighted Trade Out %
+      var pctEl = document.getElementById('hcTradeOutWtdPct');
+      if (pctEl) {
+        if (d.wtd_pct !== null && d.wtd_pct !== undefined) {
+          pctEl.textContent = (d.wtd_pct >= 0 ? '+' : '') + d.wtd_pct.toFixed(2) + '%';
+          pctEl.style.color = d.wtd_pct >= 0 ? '#22915A' : '#D44040';
+        } else { pctEl.textContent = '--'; pctEl.style.color = '#94A3B8'; }
+      }
       // YoY
       var yoyWrap = document.getElementById('hcTradeOutYoy');
       var yoyInner = document.getElementById('hcTradeOutYoyInner');
       if (d.yoy_diff !== null && d.yoy_diff !== undefined) {
-        var ySign = d.yoy_diff >= 0 ? '+' : '-';
         var arrow = d.yoy_diff >= 0 ? '\u25B2' : '\u25BC';
-        yoyInner.innerHTML = arrow + ' ' + ySign + '$' + Math.round(Math.abs(d.yoy_diff)).toLocaleString() + ' YoY';
+        yoyInner.innerHTML = arrow + ' ' + (d.yoy_diff >= 0 ? '+' : '') + d.yoy_diff.toFixed(2) + '% YoY';
         yoyInner.style.color = d.yoy_diff >= 0 ? '#22915A' : '#D44040';
         yoyWrap.style.display = '';
         var tip = yoyWrap.querySelector('.yoy-tip-ov');
         if (tip && d.py_avg !== null) {
-          var pySign = d.py_avg >= 0 ? '+' : '-';
-          tip.textContent = 'Prior yr avg: ' + pySign + '$' + Math.round(Math.abs(d.py_avg)).toLocaleString();
+          tip.textContent = 'Prior yr: ' + (d.py_avg >= 0 ? '+' : '') + d.py_avg.toFixed(2) + '%';
         }
       } else {
         yoyWrap.style.display = 'none';
@@ -5047,10 +5088,12 @@ function exportSnapshotExcel() {
   var hasExp = exportRows[0] && exportRows[0].expirations !== undefined;
   var hasExpenseSnap = _ovSnapCurrentKey === 'expense' && exportRows[0] && exportRows[0].total_units !== undefined;
   var hasExposure = _ovSnapCurrentKey === 'exposure' && exportRows[0] && exportRows[0].vacant !== undefined;
+  var hasTradeOut = _ovSnapCurrentKey === 'trade_out' && exportRows[0] && exportRows[0].avg_prev_rent !== undefined;
 
   // Build header
   var hdr = ['Code', 'Community'];
-  if (hasExpenseSnap) { hdr.push('Expense', '$/Unit', 'Units', 'Occ %'); }
+  if (hasTradeOut) { hdr.push('Avg Prev Rent', 'Avg Curr Rent', 'Avg Trade Out $', 'Trade Out %'); }
+  else if (hasExpenseSnap) { hdr.push('Expense', '$/Unit', 'Units', 'Occ %'); }
   else if (hasExposure) { hdr.push('Total Units', 'Exposed', 'Exposure %'); }
   else if (hasOcc) { hdr.push('Total', 'Occupied', 'Vacant', 'Occ %'); }
   else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
@@ -5065,7 +5108,11 @@ function exportSnapshotExcel() {
   ];
   exportRows.forEach(function(r) {
     var row = [r.code || '', r.name || ''];
-    if (hasExpenseSnap) { row.push(r.value || 0, r.expense_per_unit || '', r.total_units || 0, r.occupancy || 0); }
+    if (hasTradeOut) {
+      row.push(r.avg_prev_rent || '', r.avg_curr_rent || '', r.value || 0,
+               r.avg_prev_rent && r.avg_prev_rent > 0 && r.avg_curr_rent != null ? ((r.avg_curr_rent - r.avg_prev_rent) / r.avg_prev_rent * 100).toFixed(2) + '%' : '');
+    }
+    else if (hasExpenseSnap) { row.push(r.value || 0, r.expense_per_unit || '', r.total_units || 0, r.occupancy || 0); }
     else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0), r.value); }
     else if (hasOcc) { row.push(r.total || 0, r.occupied || 0, r.vacant || 0, r.value); }
     else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
@@ -6463,12 +6510,12 @@ var OV_SERVICE_CARDS = {
   },
   exposure: {
     title: 'Exposure (8 Weeks)',
-    formula: 'AVG(exposure) × 100',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly'],
-    fields: ['exposure', 'enddateofmonth'],
-    filters: ['Excludes LivCor', 'Uses latest KPI month with data'],
-    yoy: 'Compares current month vs same month prior year',
-    notes: 'Percentage of units projected vacant and unleased within 8 weeks. Lower is better. Stored as decimal (0.089 = 8.9%).'
+    formula: '(Vacant Not Leased + NTV Not Leased + Expiring Not Renewed) / Total Units × 100',
+    tables: ['web_ai.total_unit_occupancy_drill_through', 'web_ai.vw_fact_lease (renewal check)'],
+    fields: ['type', '"Lease End"', 'site_id_property_unit_number', 'lease_start_date', 'lease_end_date'],
+    filters: function() { return ['Excludes LivCor', 'Vacant: type IN (Vacant Not Leased Ready, Vacant Not Leased Not Ready)', 'NTV: type = NTV Not Leased', 'Expiring: type IS NULL, Lease End within 8 weeks, AND no renewal/replacement lease in vw_fact_lease (±30 days of lease end)', 'Excludes Vacant Leased, NTV Leased, and renewed Expiring units']; },
+    yoy: 'Compares current month vs same month prior year (PIT reconstruction)',
+    notes: 'True exposure: only units at risk with no signed replacement. Vacant Leased & NTV Leased excluded (replacement tenant signed). Expiring units excluded if a renewal lease exists within ±30 days of current lease end. Lower is better.'
   },
   delinquency: {
     title: 'Delinquency',
