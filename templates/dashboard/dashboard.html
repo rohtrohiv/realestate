@@ -1681,8 +1681,6 @@ a.card.kpi:hover, div.card.kpi:hover {
                 // Update the dropdown toggle text by finding the appropriate dropdown
                 // Get the dropdown ID from the chips container ID
                 const dropdownMap = {
-                    'yearChips': 'yearDropdownToggle',
-                    'quarterChips': 'quarterDropdownToggle',
                     'monthChips': 'monthDropdownToggle',
                     'investorChips': 'investorDropdownToggle',
                     'regionalChips': 'regionalDropdownToggle',
@@ -1953,11 +1951,84 @@ a.card.kpi:hover, div.card.kpi:hover {
         return { toggle, menu, select, updateToggleText, rebuildDropdownMenu };
     }
 
-    // Initialize custom dropdowns for period filters
-    const yearDropdown = initCustomDropdown('yearDropdownToggle', 'yearDropdownMenu', 'filterPeriodYear', 'yearChips', 'yearSearchInput');
-    const quarterDropdown = initCustomDropdown('quarterDropdownToggle', 'quarterDropdownMenu', 'filterPeriodQuarter', 'quarterChips', 'quarterSearchInput');
-    const monthDropdown = initCustomDropdown('monthDropdownToggle', 'monthDropdownMenu', 'filterPeriodMonth', 'monthChips', 'monthSearchInput');
-    
+    // Initialize single-select month dropdown (radio buttons)
+    function initMonthSingleSelect() {
+        const toggle = document.getElementById('monthDropdownToggle');
+        const menu = document.getElementById('monthDropdownMenu');
+        const select = document.getElementById('filterPeriodMonth');
+        const searchInput = document.getElementById('monthSearchInput');
+        if (!toggle || !menu || !select) return;
+
+        toggle.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const isOpen = menu.classList.contains('open');
+            document.querySelectorAll('.dropdown-menu.open').forEach(m => {
+                if (m !== menu) { m.classList.remove('open'); m.previousElementSibling.classList.remove('open'); }
+            });
+            menu.classList.toggle('open');
+            toggle.classList.toggle('open');
+            if (!isOpen && searchInput) setTimeout(() => searchInput.focus(), 100);
+        });
+
+        const radios = menu.querySelectorAll('input[type="radio"]');
+        radios.forEach(radio => {
+            radio.addEventListener('change', function() {
+                Array.from(select.options).forEach(opt => opt.selected = false);
+                const option = select.querySelector(`option[value="${this.value}"]`);
+                if (option) option.selected = true;
+                updateToggleText();
+                renderChips(select, 'monthChips');
+                menu.classList.remove('open');
+                toggle.classList.remove('open');
+            });
+            const label = radio.nextElementSibling;
+            if (label) {
+                label.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    radio.checked = true;
+                    radio.dispatchEvent(new Event('change'));
+                });
+            }
+        });
+
+        if (searchInput) {
+            searchInput.addEventListener('input', function() {
+                const searchTerm = this.value.toLowerCase();
+                menu.querySelectorAll('.dropdown-menu-item').forEach(item => {
+                    const label = item.querySelector('label');
+                    if (label) item.style.display = label.textContent.toLowerCase().includes(searchTerm) ? 'flex' : 'none';
+                });
+            });
+            searchInput.addEventListener('click', function(e) { e.stopPropagation(); });
+        }
+
+        function updateToggleText() {
+            const selectedOptions = Array.from(select.selectedOptions);
+            if (selectedOptions.length === 0) {
+                toggle.innerHTML = '<span class="placeholder">Select a month...</span><span></span>';
+            } else {
+                toggle.innerHTML = `<span class="selected-count">${selectedOptions[0].textContent}</span><span></span>`;
+            }
+        }
+
+        toggle.dataset.placeholder = 'Select a month...';
+        updateToggleText();
+
+        Array.from(select.selectedOptions).forEach(option => {
+            const radio = menu.querySelector(`input[type="radio"][value="${option.value}"]`);
+            if (radio) radio.checked = true;
+        });
+
+        select.addEventListener('change', function() {
+            updateToggleText();
+            renderChips(select, 'monthChips');
+        });
+
+        return { toggle, menu, select, updateToggleText };
+    }
+
+    const monthDropdown = initMonthSingleSelect();
+
     // Initialize custom dropdowns for other filters
     const investorDropdown = initCustomDropdown('investorDropdownToggle', 'investorDropdownMenu', 'filterInvestor', 'investorChips', 'investorSearchInput');
     const regionalDropdown = initCustomDropdown('regionalDropdownToggle', 'regionalDropdownMenu', 'filterRegional', 'regionalChips', 'regionalSearchInput');
@@ -1972,9 +2043,7 @@ a.card.kpi:hover, div.card.kpi:hover {
             
             // Handle different select element naming conventions
             let select;
-            if (dropdown === 'year' || dropdown === 'quarter' || dropdown === 'month') {
-                select = document.getElementById(`filterPeriod${dropdown.charAt(0).toUpperCase() + dropdown.slice(1)}`);
-            } else if (dropdown === 'investor') {
+            if (dropdown === 'investor') {
                 select = document.getElementById('filterInvestor');
             } else if (dropdown === 'regional') {
                 select = document.getElementById('filterRegional');
@@ -1992,10 +2061,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                 });
                 
                 // Update UI
-                const dropdowns = { 
-                    year: yearDropdown, 
-                    quarter: quarterDropdown, 
-                    month: monthDropdown,
+                const dropdowns = {
                     investor: investorDropdown,
                     regional: regionalDropdown,
                     community: communityDropdown
@@ -2011,12 +2077,9 @@ a.card.kpi:hover, div.card.kpi:hover {
             e.stopPropagation();
             const dropdown = this.dataset.dropdown;
             const menu = document.getElementById(`${dropdown}DropdownMenu`);
-            
-            // Handle different select element naming conventions
+
             let select;
-            if (dropdown === 'year' || dropdown === 'quarter' || dropdown === 'month') {
-                select = document.getElementById(`filterPeriod${dropdown.charAt(0).toUpperCase() + dropdown.slice(1)}`);
-            } else if (dropdown === 'investor') {
+            if (dropdown === 'investor') {
                 select = document.getElementById('filterInvestor');
             } else if (dropdown === 'regional') {
                 select = document.getElementById('filterRegional');
@@ -2034,10 +2097,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                 });
                 
                 // Update UI
-                const dropdowns = { 
-                    year: yearDropdown, 
-                    quarter: quarterDropdown, 
-                    month: monthDropdown,
+                const dropdowns = {
                     investor: investorDropdown,
                     regional: regionalDropdown,
                     community: communityDropdown
@@ -2059,118 +2119,29 @@ a.card.kpi:hover, div.card.kpi:hover {
         }
     });
 
-    // Period mode toggle logic (Year / Quarter / Month)
-    const periodModeBtns = document.querySelectorAll('.period-mode-btn');
-    const selYear = document.getElementById('filterPeriodYear');
-    const selQuarter = document.getElementById('filterPeriodQuarter');
+    // Period is always month mode
     const selMonth = document.getElementById('filterPeriodMonth');
-    const yearDropdownContainer = document.getElementById('yearDropdownContainer');
-    const quarterDropdownContainer = document.getElementById('quarterDropdownContainer');
-    const monthDropdownContainer = document.getElementById('monthDropdownContainer');
-    const yearChips = document.getElementById('yearChips');
-    const quarterChips = document.getElementById('quarterChips');
-    const monthChips = document.getElementById('monthChips');
-    let activeMode = 'year';
+    let activeMode = 'month';
 
-    function setMode(mode){
-        activeMode = mode;
-        periodModeBtns.forEach(b=>{ b.style.background = ''; b.classList.toggle('active-mode', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });
-        
-        // Close all dropdowns when switching modes
-        document.querySelectorAll('.dropdown-menu.open').forEach(menu => {
-            menu.classList.remove('open');
-            const toggle = menu.previousElementSibling;
-            if (toggle) toggle.classList.remove('open');
-        });
-        
-        // Show/hide appropriate dropdowns and their chips
-        if(yearDropdownContainer) yearDropdownContainer.style.display = (mode === 'year') ? 'block' : 'none';
-        if(yearChips) yearChips.style.display = (mode === 'year') ? 'flex' : 'none';
-        
-        if(quarterDropdownContainer) quarterDropdownContainer.style.display = (mode === 'quarter') ? 'block' : 'none';
-        if(quarterChips) quarterChips.style.display = (mode === 'quarter') ? 'flex' : 'none';
-        
-        if(monthDropdownContainer) monthDropdownContainer.style.display = (mode === 'month') ? 'block' : 'none';
-        if(monthChips) monthChips.style.display = (mode === 'month') ? 'flex' : 'none';
-    }
-    periodModeBtns.forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
-    
-    // Initialize mode (if server provided a selection, auto-detect Year/Quarter/Month)
-    const initialSelectedPeriod = "{{ selected_period|default:'' }}";
-    const initialSelectedYear = "{{ selected_year|default:'' }}";
-    // Read server-supplied selected months (rendered into a JSON script block)
+    // Initialize: select the month from URL params if present
     const initialSelectedMonths = JSON.parse(document.getElementById('initialSelectedMonthsData').textContent || '[]');
 
     function detectAndInit(){
-        if(!initialSelectedPeriod && !initialSelectedYear){ 
-            setMode('year'); 
-            // Render chips for any pre-selected years
-            renderChips(selYear, 'yearChips');
-            if(yearDropdown) yearDropdown.updateToggleText();
-            return; 
-        }
-        if(initialSelectedPeriod.match(/Q[1-4]/)){
-            setMode('quarter');
-            Array.from(selQuarter.options).forEach(opt=>{ 
-                if(opt.value===initialSelectedPeriod) {
-                    opt.selected=true;
-                    // Also check the checkbox
-                    const checkbox = document.querySelector(`#quarterDropdownMenu input[value="${opt.value}"]`);
-                    if(checkbox) checkbox.checked = true;
-                }
-            });
-            // Re-render chips after selecting options
-            renderChips(selQuarter, 'quarterChips');
-            if(quarterDropdown) quarterDropdown.updateToggleText();
-        } else if(initialSelectedPeriod.match(/Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/) || (initialSelectedMonths && initialSelectedMonths.length > 0)){
-            setMode('month');
-            // Support multi-month: mark all selected months
-            if(initialSelectedMonths && initialSelectedMonths.length > 0){
-                Array.from(selMonth.options).forEach(opt=>{ 
-                    if(initialSelectedMonths.indexOf(opt.value) !== -1) {
-                        opt.selected=true;
-                        // Also check the checkbox
-                        const checkbox = document.querySelector(`#monthDropdownMenu input[value="${opt.value}"]`);
-                        if(checkbox) checkbox.checked = true;
-                    }
-                });
-            } else {
-                Array.from(selMonth.options).forEach(opt=>{ 
-                    if(opt.value===initialSelectedPeriod) {
-                        opt.selected=true;
-                        // Also check the checkbox
-                        const checkbox = document.querySelector(`#monthDropdownMenu input[value="${opt.value}"]`);
-                        if(checkbox) checkbox.checked = true;
-                    }
-                });
+        if(initialSelectedMonths && initialSelectedMonths.length > 0){
+            const monthVal = initialSelectedMonths[0];
+            Array.from(selMonth.options).forEach(opt => opt.selected = false);
+            const targetOpt = Array.from(selMonth.options).find(opt => opt.value === monthVal);
+            if(targetOpt) {
+                targetOpt.selected = true;
+                const radio = document.querySelector(`#monthDropdownMenu input[type="radio"][value="${targetOpt.value}"]`);
+                if(radio) radio.checked = true;
             }
-            // re-render chips after selecting options
-            renderChips(selMonth, 'monthChips');
-            if(monthDropdown) monthDropdown.updateToggleText();
-        } else if(initialSelectedYear){
-            setMode('year');
-            Array.from(selYear.options).forEach(opt=>{ 
-                if(opt.value===initialSelectedYear) {
-                    opt.selected=true;
-                    // Also check the checkbox
-                    const checkbox = document.querySelector(`#yearDropdownMenu input[value="${opt.value}"]`);
-                    if(checkbox) checkbox.checked = true;
-                }
-            });
-            // Re-render chips after selecting options
-            renderChips(selYear, 'yearChips');
-            if(yearDropdown) yearDropdown.updateToggleText();
-        } else {
-            setMode('year');
-            renderChips(selYear, 'yearChips');
-            if(yearDropdown) yearDropdown.updateToggleText();
         }
+        renderChips(selMonth, 'monthChips');
+        if(monthDropdown) monthDropdown.updateToggleText();
     }
 
     detectAndInit();
-
-    // NOTE: Quarter and Month dropdowns are now INDEPENDENT - they show all available options
-    // The filtering logic has been removed to allow independent selection
 
     // --- Dependent dropdowns (multi-select aware) ---
     try{
@@ -2352,8 +2323,6 @@ a.card.kpi:hover, div.card.kpi:hover {
                 renderChips(selInv, 'investorChips');
                 renderChips(selRegional, 'regionalChips');
                 renderChips(selCommunity, 'communityChips');
-                renderChips(selYear, 'yearChips');
-                renderChips(selQuarter, 'quarterChips');
                 renderChips(selMonth, 'monthChips');
                 isInitializing = false;
             }, 50);
@@ -2365,50 +2334,26 @@ a.card.kpi:hover, div.card.kpi:hover {
         const loadingOverlay = document.getElementById('loadingOverlay');
         if(loadingOverlay) loadingOverlay.style.display = 'flex';
         const params = new URLSearchParams(window.location.search);
-        // Preserve existing params
-        const periodYearSel = document.getElementById('filterPeriodYear');
-        const periodYears = Array.from(periodYearSel.selectedOptions).map(opt => opt.value);
-        
-        const periodQuarterSel = document.getElementById('filterPeriodQuarter');
-        const periodQuarters = Array.from(periodQuarterSel.selectedOptions).map(opt => opt.value);
-        
-        // Multi-month: get all selected months
+
         const periodMonthSel = document.getElementById('filterPeriodMonth');
-        const periodMonths = Array.from(periodMonthSel.selectedOptions).map(opt => opt.value);
-        
-        // Multi-select: get all selected values
+        const periodMonth = periodMonthSel && periodMonthSel.selectedOptions.length > 0 ? periodMonthSel.selectedOptions[0].value : '';
+
         const investorSel = document.getElementById('filterInvestor');
         const investors = Array.from(investorSel.selectedOptions).map(opt => opt.value);
         const regionalSel = document.getElementById('filterRegional');
         const regionals = Array.from(regionalSel.selectedOptions).map(opt => opt.value);
         const communitySel = document.getElementById('filterCommunity');
         const communities = Array.from(communitySel.selectedOptions).map(opt => opt.value);
-        
-        // Determine which period is active and set explicit mode/year/month params
-        let mode = activeMode;
+
         // Clear old filters
         params.delete('period'); params.delete('period_mode'); params.delete('period_year'); params.delete('period_quarter'); params.delete('period_month'); params.delete('investor'); params.delete('regional_manager'); params.delete('community');
-        // Set new filters
-        if(mode) params.set('period_mode', mode);
-        if(mode === 'year') {
-            // Multi-year: append each selected year
-            periodYears.forEach(py => { if(py) params.append('period_year', py); });
-            // legacy 'period' param: use first selected year for compatibility
-            if(periodYears.length > 0) params.set('period', periodYears[0]);
+
+        params.set('period_mode', 'month');
+        if(periodMonth) {
+            params.set('period_month', periodMonth);
+            params.set('period', periodMonth);
         }
-        if(mode === 'quarter') {
-            // Multi-quarter: append each selected quarter
-            periodQuarters.forEach(pq => { if(pq) params.append('period_quarter', pq); });
-            // legacy 'period' param: use first selected quarter for compatibility
-            if(periodQuarters.length > 0) params.set('period', periodQuarters[0]);
-        }
-        if(mode === 'month') {
-            // Multi-month: append each selected month
-            periodMonths.forEach(pm => { if(pm) params.append('period_month', pm); });
-            // legacy 'period' param: use first selected month for compatibility
-            if(periodMonths.length > 0) params.set('period', periodMonths[0]);
-        }
-        // Multi-select: append each selected value
+
         investors.forEach(inv => { if(inv) params.append('investor', inv); });
         regionals.forEach(rm => { if(rm) params.append('regional_manager', rm); });
         communities.forEach(comm => { if(comm) params.append('community', comm); });
@@ -3184,18 +3129,10 @@ a.card.kpi:hover, div.card.kpi:hover {
         }
 
         function updateInvestorList(){
-            var mode = document.querySelector('#filterPeriodMode') ? document.querySelector('#filterPeriodMode').value : (document.querySelector('#filterPeriodMonth') && document.querySelector('#filterPeriodMonth').style.display!=='none' ? 'month' : 'year');
+            var mode = 'month';
             var monthEl = document.getElementById('filterPeriodMonth');
-            var quarterEl = document.getElementById('filterPeriodQuarter');
-            var yearEl = document.getElementById('filterPeriodYear');
             var selectedPeriod = '';
-            if(mode === 'month' && monthEl && monthEl.style.display !== 'none'){
-                selectedPeriod = monthEl.value;
-            } else if(mode === 'quarter' && quarterEl && quarterEl.style.display !== 'none'){
-                selectedPeriod = quarterEl.value;
-            } else if(yearEl && yearEl.style.display !== 'none'){
-                selectedPeriod = yearEl.value;
-            } else if(monthEl && monthEl.value){
+            if(monthEl && monthEl.value){
                 selectedPeriod = monthEl.value;
             }
 
@@ -3229,16 +3166,10 @@ a.card.kpi:hover, div.card.kpi:hover {
         // Wire up listeners: when user changes the period selects
         document.addEventListener('DOMContentLoaded', function(){
             var monthEl = document.getElementById('filterPeriodMonth');
-            var quarterEl = document.getElementById('filterPeriodQuarter');
-            var yearEl = document.getElementById('filterPeriodYear');
-            var modeBtns = document.querySelectorAll('.period-mode-btn');
             var invSelect = document.getElementById('filterInvestor');
 
             if(monthEl) monthEl.addEventListener('change', updateInvestorList);
-            if(quarterEl) quarterEl.addEventListener('change', updateInvestorList);
-            if(yearEl) yearEl.addEventListener('change', updateInvestorList);
             if(invSelect) invSelect.addEventListener('change', updateInvestorList);
-            modeBtns.forEach(function(b){ b.addEventListener('click', function(){ setTimeout(updateInvestorList, 40); }); });
 
             // initial update
             updateInvestorList();
