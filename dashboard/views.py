@@ -16927,6 +16927,25 @@ def dashboard(request):
 			if regional_list and regional_list[0]:
 				_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
 			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+			# Expand with old recap codes so data under old codes is included
+			from .property_utils import get_active_properties_for_period as _rc_get_active
+			_rc_active = _rc_get_active(
+				date.today(),
+				allowed_property_numbers=allowed_property_numbers,
+				allowed_property_names=allowed_property_names,
+				exclude_livcor=True,
+			)
+			_rc_recap_rev_card = _rc_active.recap_reverse if _rc_active else {}
+			_rc_prop_expanded = list(set(_prop_nums))
+			for _nc in list(_rc_active.codes) if _rc_active else []:
+				_oc = _rc_recap_rev_card.get(_nc)
+				if _oc and _oc not in _rc_prop_expanded:
+					_rc_prop_expanded.append(_oc)
+			# Also ensure all SOT active codes are in the list
+			for _nc in (_rc_active.codes if _rc_active else []):
+				if _nc not in _rc_prop_expanded:
+					_rc_prop_expanded.append(_nc)
+			_prop_nums = _rc_prop_expanded
 
 			# Build property filter
 			_rc_latest = None
@@ -16996,23 +17015,99 @@ def dashboard(request):
 			if _rc_date_clauses and not _rc_is_current_month:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			elif not _rc_date_clauses or _rc_is_current_month:
-				# Default (no period selected = current month): use KPI table directly
-				# fact_lease_report has survivorship bias for incomplete months
+				# Default (no period selected = current month): per-property KPI + FLER
+				# confirmation — same methodology as the popup drill-through so the
+				# card header and popup totals always agree.
 				from django.db.models import Max as _RcMax
 				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
 					investor__iexact='BLACKSTONE/LIVCOR'
 				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
-				_rc_kpi_qs = _filter_qs
 				if _rc_latest:
-					_rc_kpi_qs = _rc_kpi_qs.filter(enddateofmonth=_rc_latest)
-				_rc_kpi_agg = _rc_kpi_qs.aggregate(_exp=Sum('expirations'), _ren=Sum('renewed'))
-				_rc_kpi_exp = int(_rc_kpi_agg.get('_exp') or 0)
-				_rc_kpi_ren = int(_rc_kpi_agg.get('_ren') or 0)
+					# KPI per-property expirations/renewed (expanded codes)
+					_rc_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+						investor__iexact='BLACKSTONE/LIVCOR'
+					).exclude(investor__iexact='Livcor').filter(
+						enddateofmonth=_rc_latest,
+						property_number__in=_prop_nums,
+					)
+					_rc_kpi_by_prop = {}
+					for _kb in _rc_kpi_qs.values('property_number', 'expirations', 'renewed'):
+						_pn = int(_kb['property_number'])
+						# Map old recap code to new
+						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
+						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
+					# FLER per-property (more complete for current month)
+					_rc_fler_by_prop = {}
+					try:
+						_rc_fler_ph = ','.join(['%s'] * len(_prop_nums))
+						with _conn.cursor() as _fler_c:
+							_fler_c.execute(f"""
+								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+									COUNT(*) AS total_exp,
+									COUNT(*) FILTER (WHERE decision = 'Renewed') AS renewed
+								FROM web_ai.fact_lease_expiration_renewal
+								WHERE lease_end_date >= %s AND lease_end_date <= %s
+								AND import_type = 'Current'
+								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
+								GROUP BY prop_code
+							""", [_rc_latest.replace(day=1), _rc_latest] + _prop_nums)
+							for _fc, _fe, _fr in _fler_c.fetchall():
+								_fc = _rc_active.recap_map.get(int(_fc), int(_fc)) if _rc_active else int(_fc)
+								_rc_fler_by_prop[_fc] = (int(_fe), int(_fr))
+					except Exception:
+						pass
+					# Sum per-property with FLER confirmation (same logic as popup)
+					_rc_per_prop = {}  # code -> (exp, ren)
+					_rc_all_codes = set(_rc_kpi_by_prop.keys()) | set(_rc_fler_by_prop.keys())
+					if _rc_active:
+						_rc_all_codes |= _rc_active.codes
+					for _pc in _rc_all_codes:
+						_kexp, _kren = _rc_kpi_by_prop.get(_pc, (0, 0))
+						_fler = _rc_fler_by_prop.get(_pc)
+						if _fler and _fler[0] > 0:
+							if _kren == 0 and _fler[1] > 0:
+								_kexp, _kren = _fler
+							elif _fler[0] > _kexp:
+								_kexp, _kren = _fler
+						_rc_per_prop[_pc] = (_kexp, _kren)
+					# vw_fact_lease fallback: catch renewals missed by KPI/FLER
+					_vfl_zero_codes = [pc for pc, (e, r) in _rc_per_prop.items() if r == 0 and e > 0]
+					if _vfl_zero_codes:
+						try:
+							_vfl_exp = list(_vfl_zero_codes)
+							for _vc in list(_vfl_zero_codes):
+								_old_vc = _rc_recap_rev_card.get(_vc)
+								if _old_vc and _old_vc not in _vfl_exp:
+									_vfl_exp.append(_old_vc)
+							_vfl_ph = ','.join(['%s'] * len(_vfl_exp))
+							with _conn.cursor() as _vfl_c:
+								_vfl_c.execute(f"""
+									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+										COUNT(*) AS ren_count
+									FROM web_ai.vw_fact_lease
+									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
+									AND lease_end_date >= %s AND lease_end_date <= %s
+									AND renewal_start_date IS NOT NULL
+									AND occupancy_status IN ('Current resident', 'Former resident')
+									AND (moved_out_date IS NULL OR moved_out_date >= %s)
+									GROUP BY prop_code
+								""", _vfl_exp + [_rc_latest.replace(day=1), _rc_latest, _rc_latest.replace(day=1)])
+								for _vr in _vfl_c.fetchall():
+									_vc = _rc_active.recap_map.get(int(_vr[0]), int(_vr[0])) if _rc_active else int(_vr[0])
+									if _vc in _rc_per_prop and _rc_per_prop[_vc][1] == 0:
+										_rc_per_prop[_vc] = (_rc_per_prop[_vc][0], int(_vr[1]))
+						except Exception:
+							pass
+					_rc_kpi_exp = sum(e for e, r in _rc_per_prop.values())
+					_rc_kpi_ren = sum(r for e, r in _rc_per_prop.values())
+				else:
+					_rc_kpi_exp = 0
+					_rc_kpi_ren = 0
 				if _rc_kpi_exp > 0:
 					kpi_overrides['renewal_conversion'] = round(_rc_kpi_ren / _rc_kpi_exp * 100, 1)
 					kpi_overrides['renewal_renewed_count'] = _rc_kpi_ren
 					kpi_overrides['renewal_expirations_count'] = _rc_kpi_exp
-					print(f'[RENEWAL_CONV] KPI table (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
+					print(f'[RENEWAL_CONV] KPI+FLER (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
@@ -18656,43 +18751,30 @@ def property_snapshots_api(request, _as_of_date=None):
 				_kpi_month = latest.month
 				_kpi_year = latest.year
 				_snap_is_current_month = (_kpi_year == date.today().year and _kpi_month == date.today().month)
-				# Exclude properties acquired or sold DURING the KPI month (current month only)
-				# Historical months: if a property has KPI data, it should show regardless
-				_snap_excl = set()
-				if _snap_is_current_month:
-					try:
-						from django.db import connection as _excl_conn
-						_month_start = latest.replace(day=1)
-						with _excl_conn.cursor() as _excl_cur:
-							_excl_cur.execute(
-								"SELECT property_code, acquisition_date, original_sold_date "
-								"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
-							)
-							for _pc, _acq, _sold in _excl_cur.fetchall():
-								_pc = int(_pc)
-								# Exclude if acquired during this month
-								if _acq and _month_start <= _acq <= latest:
-									_snap_excl.add(_pc)
-								# Exclude if sold during this month
-								if _sold and _month_start <= _sold <= latest:
-									_snap_excl.add(_pc)
-					except Exception:
-						pass
-				# Get property codes for the current KPI rows
-				_prop_rows = list(kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number', 'renewel_conversion'))
-				_prop_code_map = {}  # property_number -> (property_name, renewel_conversion)
-				for _pr in _prop_rows:
-					if _pr['property_name'] and _pr['property_number']:
-						_pn = int(_pr['property_number'])
-						if _pn in _snap_excl:
-							continue  # exclude properties acquired/sold during KPI month
-						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion'] or 0))
-				if _prop_code_map and _snap_is_current_month:
+				# ── Build master property list from SOT (authoritative) ──
+				# Same rules as occupancy / total units: all active properties
+				# appear even if they have 0 expirations for the period.
+				_rc_master = {}  # property_code -> community_name
+				if _snap_active:
+					for _d in _snap_active.details:
+						_rc_master[_d['code']] = _d['name']
+				# Expand codes with old recap codes for data queries —
+				# report data may be under the old property code.
+				_rc_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+				_rc_expanded = list(_rc_master.keys())
+				_rc_old_to_new = {}  # old_code -> new_code
+				for _new_c in list(_rc_master.keys()):
+					_old_c = _rc_recap_rev.get(_new_c)
+					if _old_c and _old_c not in _rc_master:
+						_rc_expanded.append(_old_c)
+						_rc_old_to_new[_old_c] = _new_c
+				print(f'[RENEWAL_CONV_SNAP] SOT={len(_rc_master)}, expanded={len(_rc_expanded)}, recap_mappings={_rc_old_to_new}')
+				if _rc_master and _snap_is_current_month:
 					# Current month: use KPI table, then confirm/override with FLER decisions
 					# Build FLER lookup first (has real-time resident decisions)
 					_fler_by_code = {}
 					try:
-						_fler_ph = ','.join(['%s'] * len(_prop_code_map))
+						_fler_ph = ','.join(['%s'] * len(_rc_expanded))
 						with connection.cursor() as _fler_cur:
 							_fler_cur.execute(f"""
 								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
@@ -18703,16 +18785,21 @@ def property_snapshots_api(request, _as_of_date=None):
 								AND import_type = 'Current'
 								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_fler_ph})
 								GROUP BY prop_code
-							""", [latest.replace(day=1), latest] + list(_prop_code_map.keys()))
+							""", [latest.replace(day=1), latest] + _rc_expanded)
 							for _fc, _fe, _fr in _fler_cur.fetchall():
-								_fler_by_code[int(_fc)] = (int(_fe), int(_fr))
+								_fc = _rc_old_to_new.get(int(_fc), int(_fc))
+								_fler_by_code[_fc] = (int(_fe), int(_fr))
 					except Exception:
 						pass
 					# Batch-fetch all KPI expirations/renewed in one query (avoids N+1 loop)
+					# Use unfiltered queryset — kpi_qs is pre-filtered to new SOT codes
+					# and won't find data under old recap codes.
 					_kpi_batch = {}
-					for _kb in kpi_qs.filter(enddateofmonth=latest, property_number__in=list(_prop_code_map.keys())).values('property_number', 'expirations', 'renewed'):
-						_kpi_batch[int(_kb['property_number'])] = _kb
-					for _pc, (_pname, _rc_val) in _prop_code_map.items():
+					_rc_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+					for _kb in _rc_kpi_qs.filter(enddateofmonth=latest, property_number__in=_rc_expanded).values('property_number', 'expirations', 'renewed'):
+						_kb_code = _rc_old_to_new.get(int(_kb['property_number']), int(_kb['property_number']))
+						_kpi_batch[_kb_code] = _kb
+					for _pc, _pname in _rc_master.items():
 						_kpi_r = _kpi_batch.get(_pc)
 						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
 						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
@@ -18733,7 +18820,13 @@ def property_snapshots_api(request, _as_of_date=None):
 					if _vfl_zero:
 						try:
 							_vfl_codes = [int(r['code']) for r in _vfl_zero]
-							_vfl_ph = ','.join(['%s'] * len(_vfl_codes))
+							# Expand with old recap codes
+							_vfl_expanded = list(_vfl_codes)
+							for _vc in _vfl_codes:
+								_old_vc = _rc_recap_rev.get(_vc)
+								if _old_vc and _old_vc not in _vfl_expanded:
+									_vfl_expanded.append(_old_vc)
+							_vfl_ph = ','.join(['%s'] * len(_vfl_expanded))
 							with connection.cursor() as _vfl_cur:
 								_vfl_cur.execute(f"""
 									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
@@ -18745,17 +18838,20 @@ def property_snapshots_api(request, _as_of_date=None):
 									AND occupancy_status IN ('Current resident', 'Former resident')
 									AND (moved_out_date IS NULL OR moved_out_date >= %s)
 									GROUP BY prop_code
-								""", _vfl_codes + [latest.replace(day=1), latest, latest.replace(day=1)])
-								_vfl_map = {int(r[0]): int(r[1]) for r in _vfl_cur.fetchall()}
+								""", _vfl_expanded + [latest.replace(day=1), latest, latest.replace(day=1)])
+								_vfl_map = {}
+								for _vr in _vfl_cur.fetchall():
+									_vc = _rc_old_to_new.get(int(_vr[0]), int(_vr[0]))
+									_vfl_map[_vc] = _vfl_map.get(_vc, 0) + int(_vr[1])
 							for r in rc:
 								if r['renewed'] == 0 and r['expirations'] > 0 and int(r['code']) in _vfl_map:
 									r['renewed'] = _vfl_map[int(r['code'])]
 									r['value'] = round(r['renewed'] / r['expirations'] * 100, 2)
 						except Exception:
 							pass
-				elif _prop_code_map:
+				elif _rc_master:
 					from django.db import connection as _rc_conn
-					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
+					_rc_ph = ','.join(['%s'] * len(_rc_expanded))
 					_rc_sql = f"""
 						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
 							   COUNT(*) AS total_exp,
@@ -18788,14 +18884,41 @@ def property_snapshots_api(request, _as_of_date=None):
 							)
 						GROUP BY prop_code
 					"""
-					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
+					_rc_params = _rc_expanded + [_kpi_month, _kpi_year]
 					with _rc_conn.cursor() as _rc_cur:
 						_rc_cur.execute(_rc_sql, _rc_params)
-						_rc_by_prop = {r[0]: (r[1], r[2]) for r in _rc_cur.fetchall()}
-					for _pc, (_pname, _rc_val) in _prop_code_map.items():
+						_rc_by_prop = {}
+						for _r in _rc_cur.fetchall():
+							_rcode = _rc_old_to_new.get(_r[0], _r[0])
+							_rc_by_prop[_rcode] = (_r[1], _r[2])
+					# KPI confirmation: FLR misses renewals when FLER records
+					# don't exist. Cross-check with KPI table and use its values
+					# when FLR shows 0 renewed but KPI has data.
+					_hist_kpi = {}
+					try:
+						_hist_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+							investor__icontains='livcor'
+						).filter(
+							enddateofmonth__year=_kpi_year,
+							enddateofmonth__month=_kpi_month,
+							property_number__in=_rc_expanded,
+						)
+						for _hk in _hist_kpi_qs.values('property_number', 'expirations', 'renewed'):
+							_hk_code = _rc_old_to_new.get(int(_hk['property_number']), int(_hk['property_number']))
+							_hist_kpi[_hk_code] = (int(_hk['expirations'] or 0), int(_hk['renewed'] or 0))
+					except Exception:
+						pass
+					for _pc, _pname in _rc_master.items():
 						_sched = _rc_by_prop.get(_pc, (0, 0))
 						_sched_exp, _sched_ren = _sched
-						# Compute conv % from scheduled data (not KPI table)
+						# KPI confirmation: if FLR shows 0 renewed but KPI has data
+						_hkpi = _hist_kpi.get(_pc)
+						if _hkpi and _hkpi[1] > 0 and _sched_ren == 0:
+							_sched_ren = _hkpi[1]
+							if _hkpi[0] > _sched_exp:
+								_sched_exp = _hkpi[0]
+						elif _hkpi and _sched_exp == 0 and _hkpi[0] > 0:
+							_sched_exp, _sched_ren = _hkpi
 						_conv_pct = round(_sched_ren / _sched_exp * 100, 2) if _sched_exp > 0 else 0.0
 						_rc_row = {
 							'name': _pname,
@@ -29229,19 +29352,27 @@ def overview_page(request):
 			avg_turn_time=Avg('average_turn_time'),
 		)
 		ss_del = ss_kpi.filter(delinquency__gte=0, delinquency__lte=1).aggregate(avg_del=Avg('delinquency'))
-		ss_rc = ss_kpi.aggregate(
-			avg_rc=Avg('renewel_conversion'),
-			total_exp=Sum('expirations'),
-			total_ren=Sum('renewed'),
-		)
+		# Renewal conversion: derive from the popup drill-through rows
+		# (snap['renewal_conversion']) so card and popup always agree.
+		_rc_snap_rows = snap.get('renewal_conversion', {}).get('rows', [])
+		if _rc_snap_rows:
+			ss_rc_exp = sum(int(r.get('expirations', 0) or 0) for r in _rc_snap_rows)
+			ss_rc_ren = sum(int(r.get('renewed', 0) or 0) for r in _rc_snap_rows)
+			ss_avg_rc = round(ss_rc_ren / ss_rc_exp * 100, 1) if ss_rc_exp > 0 else 0
+		else:
+			ss_rc = ss_kpi.aggregate(
+				avg_rc=Avg('renewel_conversion'),
+				total_exp=Sum('expirations'),
+				total_ren=Sum('renewed'),
+			)
+			ss_avg_rc = round((ss_rc.get('avg_rc') or 0) * 100, 1)
+			ss_rc_exp = int(ss_rc.get('total_exp') or 0)
+			ss_rc_ren = int(ss_rc.get('total_ren') or 0)
 
 		ss_avg_exposure = round((ss_health.get('avg_exposure') or 0) * 100, 2)
 		ss_avg_delinquency = round((ss_del.get('avg_del') or 0) * 100, 2)
 		ss_total_service = int(ss_health.get('total_service_req') or 0)
 		ss_avg_turn = round(ss_health.get('avg_turn_time') or 0, 1)
-		ss_avg_rc = round((ss_rc.get('avg_rc') or 0) * 100, 1)
-		ss_rc_exp = int(ss_rc.get('total_exp') or 0)
-		ss_rc_ren = int(ss_rc.get('total_ren') or 0)
 
 		# Same-store trade out (overall + new vs renewal breakdown)
 		ss_avg_trade_out = None
@@ -29524,7 +29655,26 @@ def overview_page(request):
 	context['snapshot_as_of'] = _snap_as_of_date.strftime('%Y-%m-%d') if _snap_as_of_date else ''
 	try:
 		_snap_response = property_snapshots_api(request, _as_of_date=_snap_as_of_date)
-		context['snapshot_data_json'] = _snap_response.content.decode('utf-8') if hasattr(_snap_response, 'content') else '{}'
+		_snap_json_str = _snap_response.content.decode('utf-8') if hasattr(_snap_response, 'content') else '{}'
+		context['snapshot_data_json'] = _snap_json_str
+		# Override renewal conversion card values from snapshot popup totals
+		# so card and popup always agree (single source of truth).
+		try:
+			import json as _snap_json
+			_snap_parsed = _snap_json.loads(_snap_json_str)
+			_snap_rc_rows = (_snap_parsed.get('renewal_conversion') or {}).get('rows', [])
+			if _snap_rc_rows:
+				_snap_rc_exp = sum(int(r.get('expirations', 0) or 0) for r in _snap_rc_rows)
+				_snap_rc_ren = sum(int(r.get('renewed', 0) or 0) for r in _snap_rc_rows)
+				if _snap_rc_exp > 0:
+					avg_renewal_conversion = round(_snap_rc_ren / _snap_rc_exp * 100, 1)
+					rc_expirations = _snap_rc_exp
+					rc_renewed = _snap_rc_ren
+					context['avg_renewal_conversion'] = avg_renewal_conversion
+					context['rc_expirations'] = rc_expirations
+					context['rc_renewed'] = rc_renewed
+		except Exception:
+			pass
 	except Exception as _snap_exc:
 		print(f'[OVERVIEW] Inline snapshot precompute failed: {_snap_exc}')
 		context['snapshot_data_json'] = '{}'

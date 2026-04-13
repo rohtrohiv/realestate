@@ -533,7 +533,7 @@
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
-            <span class="kpi-tip">The percentage of expiring leases renewed in the evaluated month. Only counts renewals where ActualLeaseEnd is in the same month as ScheduledLeaseEnd. MTM leases are included in the denominator. Higher is better.</span>
+            <span class="kpi-tip">Renewed / Total Expirations per active property (SOT), confirmed by FLER. All active properties included (0% if no expirations). Higher is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -1258,6 +1258,15 @@ function setSsMode(mode) {
     // As-of date is controlled by the dropdown — do not overwrite
     // Health cards
     el = document.getElementById('hcRenewal');     if (el) el.textContent = ss.avg_renewal_conversion + '%';
+    // Update "X of Y leases renewed" sub-text from snapshot totals
+    if (ss.rc_expirations && ss.rc_renewed !== undefined) {
+      var rcSubEl = document.querySelector('#hcRenewal + div + div + .hc-sub-truncate, #hcRenewal ~ .hc-sub-truncate');
+      if (!rcSubEl) {
+        var rcCard = document.getElementById('hcRenewal');
+        if (rcCard) rcSubEl = rcCard.parentElement.querySelector('.hc-sub-truncate');
+      }
+      if (rcSubEl) rcSubEl.textContent = Number(ss.rc_renewed).toLocaleString() + ' of ' + Number(ss.rc_expirations).toLocaleString() + ' leases renewed';
+    }
     el = document.getElementById('hcExposure');    if (el) el.textContent = ss.avg_exposure.toFixed(2) + '%';
     el = document.getElementById('hcDelinquency'); if (el) el.textContent = ss.avg_delinquency + '%';
     el = document.getElementById('hcService');     if (el) el.textContent = _numFmt(ss.total_service);
@@ -3194,7 +3203,7 @@ function renderOvSnapshotTable(rows) {
   var thead = document.querySelector('#ov-snapshot-table thead tr');
   var codeHdr = '<th data-sort="code" onclick="sortOvSnapshot(\'code\');" style="width:50px;">Code <span class="ov-sort-arrow">&#9660;</span></th>';
   if (hasExpirations) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="expirations" onclick="sortOvSnapshot(\'expirations\');" style="text-align:right;">Expirations <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="renewed" onclick="sortOvSnapshot(\'renewed\');" style="text-align:right;">Renewed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasExposure) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
@@ -6897,19 +6906,26 @@ var OV_PERF_CARDS = {
   },
   renewal_conversion: {
     title: 'Renewal Conversion Ranking',
-    formula: 'COUNT(renewed) / COUNT(scheduled expirations) \u00d7 100',
-    tables: ['web_ai.olympus_lease_kpis_trend_monthly', 'analytics.fact_lease_report', 'web_ai.vw_fact_lease'],
-    fields: ['renewel_conversion', 'expirations', 'renewed', 'enddateofmonth', 'property_name', 'property_number'],
+    formula: 'SUM(renewed) / SUM(expirations) \u00d7 100  (per-property, then totalled)',
+    tables: ['web_ai.vw_property_source_of_truth', 'web_ai.olympus_lease_kpis_trend_monthly', 'web_ai.fact_lease_expiration_renewal', 'web_ai.vw_fact_lease'],
+    fields: ['expirations', 'renewed', 'decision', 'renewal_start_date', 'lease_end_date', 'enddateofmonth'],
     filters: function() {
+      var rcSnap = (_snapshotData && _snapshotData.renewal_conversion) ? _snapshotData.renewal_conversion.rows || [] : [];
+      var rcExp = 0, rcRen = 0, rcProps = rcSnap.length;
+      rcSnap.forEach(function(r){ rcExp += (r.expirations||0); rcRen += (r.renewed||0); });
       return [
-        'Excludes LivCor',
-        'enddateofmonth \u2264 As of date \u2192 latest month on or before ' + _perfAsOfStr('renewal_conversion'),
-        'Excludes properties acquired or sold during that month',
-        'ActualLeaseEnd IS NOT NULL and \u2265 start of ScheduledLeaseEnd month'
+        'Active properties from vw_property_source_of_truth (acquisition_date \u2264 as-of, not sold)',
+        'Recap code expansion via map_recap_finincials_property (old \u2194 new codes)',
+        'Excludes LivCor / Blackstone-LivCor',
+        'Current month: KPI table per-property, confirmed by fact_lease_expiration_renewal (FLER)',
+        'If FLER has more expirations than KPI \u2192 uses FLER counts',
+        'vw_fact_lease fallback for renewals missed by both KPI and FLER',
+        'Properties with 0 expirations show as 0%',
+        rcProps + ' properties \u00b7 ' + rcExp.toLocaleString() + ' expirations \u00b7 ' + rcRen.toLocaleString() + ' renewed'
       ];
     },
-    yoy: 'Compares current month renewal % vs prior year closest month (source: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion).',
-    notes: 'Percentage of eligible expiring leases that were renewed in the KPI month. Primary source: analytics.fact_lease_report + web_ai.vw_fact_lease. Fallback: web_ai.olympus_lease_kpis_trend_monthly.renewel_conversion. Card shows renewed count and total expirations.'
+    yoy: 'Compares current month renewal % vs same month prior year (from KPI table).',
+    notes: 'Property list: vw_property_source_of_truth. Per-property renewal data: KPI table confirmed by FLER, with vw_fact_lease fallback. Card and popup use the same per-property totals.'
   },
   trade_out: {
     title: 'Trade Out Ranking',

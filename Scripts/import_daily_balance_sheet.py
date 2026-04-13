@@ -103,6 +103,35 @@ def find_and_save_attachment(dry_run=False):
     return str(saved_path)
 
 
+def import_into_db(file_path, dry_run=False):
+    """Run manage.py import_balance_sheet to load the CSV into the database."""
+    import subprocess
+
+    app_dir = Path(r"C:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app")
+    python = app_dir / ".venv" / "Scripts" / "python.exe"
+
+    cmd = [str(python), "manage.py", "import_balance_sheet", file_path]
+    if dry_run:
+        cmd.append("--dry-run")
+
+    log(f"Running DB import: {' '.join(cmd)}")
+    result = subprocess.run(cmd, cwd=str(app_dir), capture_output=True, text=True, timeout=120)
+
+    if result.stdout:
+        for line in result.stdout.strip().splitlines():
+            log(f"  {line}")
+    if result.stderr:
+        for line in result.stderr.strip().splitlines():
+            log(f"  [stderr] {line}")
+
+    if result.returncode != 0:
+        log(f"ERROR: DB import failed (exit code {result.returncode})")
+        return False
+
+    log("DB import complete")
+    return True
+
+
 def main():
     dry_run = "--dry-run" in sys.argv
 
@@ -120,14 +149,22 @@ def main():
 
     file_path = find_and_save_attachment(dry_run)
 
+    # Import into database
+    db_ok = False
+    if not dry_run:
+        db_ok = import_into_db(file_path)
+    else:
+        log("DRY RUN — skipping DB import")
+
     # Write to log file
     with open(log_file, "a", encoding="utf-8") as f:
         f.write(f"\n{'=' * 60}\n")
         f.write(f"Run: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         f.write(f"File: {file_path}\n")
         f.write(f"Dry run: {dry_run}\n")
+        f.write(f"DB import: {'OK' if db_ok else 'skipped' if dry_run else 'FAILED'}\n")
 
-    log("SUCCESS: Balance sheet saved")
+    log("SUCCESS: Balance sheet saved and imported")
 
 
 if __name__ == "__main__":
