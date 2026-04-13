@@ -599,11 +599,11 @@
         <div id="hcTradeOutSub" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:4px;">{% if trade_out_count %}{{ trade_out_positive|intcomma }} of {{ trade_out_count|intcomma }} leases positive{% endif %}</div>
         <div id="hcTradeOutBreakdown" style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10px;">
           {% if trade_out_new_avg is not None %}
-          <span style="color:#6D6A63;">New: <strong style="color:{% if trade_out_new_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_new_avg >= 0 %}+{% endif %}${{ trade_out_new_avg|floatformat:0 }}</strong></span>
+          <span style="color:#6D6A63;">New: <strong style="color:{% if trade_out_new_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_new_avg >= 0 %}+{% endif %}${{ trade_out_new_avg|floatformat:0 }}</strong>{% if trade_out_new_count %} <span style="color:#94A3B8;">({{ trade_out_new_count|intcomma }})</span>{% endif %}</span>
           {% endif %}
           {% if trade_out_new_avg is not None and trade_out_renewal_avg is not None %}<span style="color:#ECEAE5;">&middot;</span>{% endif %}
           {% if trade_out_renewal_avg is not None %}
-          <span style="color:#6D6A63;">Renewal: <strong style="color:{% if trade_out_renewal_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_renewal_avg >= 0 %}+{% endif %}${{ trade_out_renewal_avg|floatformat:0 }}</strong></span>
+          <span style="color:#6D6A63;">Renewal: <strong style="color:{% if trade_out_renewal_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if trade_out_renewal_avg >= 0 %}+{% endif %}${{ trade_out_renewal_avg|floatformat:0 }}</strong>{% if trade_out_renewal_count %} <span style="color:#94A3B8;">({{ trade_out_renewal_count|intcomma }})</span>{% endif %}</span>
           {% endif %}
         </div>
       </div>
@@ -691,7 +691,7 @@
           {% if health_yoy.service_requests.curr and health_yoy.service_requests.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.service_requests.curr }} · Prior: {{ health_yoy.service_requests.prior }}</div>{% endif %}
         </div>
         {% endif %}
-        {% if service_avg_days is not None %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">avg {{ service_avg_days }} days open</div>{% endif %}
+        <div id="hcServiceAvgDays" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{% if service_avg_days is not None %}avg {{ service_avg_days }}d to close{% endif %}</div>
         <span class="at-risk-badge" id="arService" style="display:none;"></span>
       </div>
 
@@ -2227,6 +2227,16 @@ function renderPerformers(key) {
     }
 
     var sorted = kpiData.rows.slice().filter(function(r){ return r.value !== null && r.value !== undefined; });
+    // Trade Out: exclude backfilled $0 rows (individual halves of combined communities)
+    if (key === 'trade_out') {
+      sorted = sorted.filter(function(r){ return r.count === undefined || r.count > 0; });
+    }
+    // Renewal Conversion: separate out properties with 0 expirations
+    var _rcNoExp = [];
+    if (key === 'renewal_conversion') {
+      _rcNoExp = sorted.filter(function(r){ return !r.expirations || r.expirations === 0; });
+      sorted = sorted.filter(function(r){ return r.expirations && r.expirations > 0; });
+    }
     var highBetter = cfg.better === 'high';
     sorted.sort(function(a, b){ return highBetter ? b.value - a.value : a.value - b.value; });
 
@@ -2241,28 +2251,75 @@ function renderPerformers(key) {
         var _hdr = document.getElementById('perfTopHdr');
         if (_hdr) _hdr.parentNode.insertBefore(_countBadge, _hdr);
     }
-    if (_expectedCount > 0 && _rankCount !== _expectedCount) {
-        // Find which properties are missing and why
+    // Renewal Conversion: custom badge when properties have 0 expirations
+    if (key === 'renewal_conversion' && _rcNoExp.length > 0) {
+        var _rcTotal = _rankCount + _rcNoExp.length;
+        _countBadge.style.background = '#F0F4FF';
+        _countBadge.style.color = '#1E40AF';
+        _countBadge.textContent = _rankCount + ' of ' + _rcTotal + ' — ' + _rcNoExp.length + ' propert' + (_rcNoExp.length !== 1 ? 'ies' : 'y') + ' do not have expirations';
+        _countBadge.title = _rcNoExp.map(function(r) {
+            return (r.code || '') + ' - ' + (r.name || '');
+        }).join('\n');
+        _countBadge.style.display = '';
+    } else if (key === 'trade_out' && _expectedCount > 0 && _rankCount !== _expectedCount) {
+        // Trade Out: combined communities explain the difference
+        var _toRecon = (_snapshotData.trade_out && _snapshotData.trade_out.recon) || {};
+        var _toCombined = _toRecon.combined || [];
+        var _toCombinedCount = _toCombined.reduce(function(s, c) { return s + (c.kpi_names ? c.kpi_names.length - 1 : 0); }, 0);
+        var _toMissing = _expectedCount - _rankCount;
+        var _toExtra = _toMissing - _toCombinedCount;  // any unexplained missing
+
+        if (_toCombinedCount > 0 && _toExtra <= 0) {
+            // All missing are explained by combined communities
+            _countBadge.style.background = '#F0F4FF';
+            _countBadge.style.color = '#1E40AF';
+            _countBadge.textContent = _rankCount + ' of ' + _expectedCount + ' properties \u2014 ' + _toCombinedCount + ' combined';
+            _countBadge.title = _toCombined.map(function(c) {
+                return c.trade_out_name + ' = ' + (c.kpi_names || []).join(' + ');
+            }).join('\n');
+        } else {
+            // Some missing beyond combined communities — list them in tooltip
+            var _rankedNames = {};
+            sorted.forEach(function(r) { _rankedNames[r.name] = true; });
+            var _refKpi = _snapshotData.occupancy || _snapshotData.total_units;
+            var _allNames = [];
+            if (_refKpi && _refKpi.rows) _refKpi.rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
+            var _nameCodeMap = {};
+            if (_snapshotData) Object.keys(_snapshotData).forEach(function(sk) { if (_snapshotData[sk] && _snapshotData[sk].rows) _snapshotData[sk].rows.forEach(function(r) { if (r.name && r.code) _nameCodeMap[r.name] = String(r.code); }); });
+            // Exclude individual halves of combined communities from missing list
+            var _combinedIndividuals = {};
+            _toCombined.forEach(function(c) { (c.kpi_names || []).forEach(function(n) { _combinedIndividuals[n] = c.trade_out_name; }); });
+            var _unexplained = _allNames.filter(function(n) { return !_rankedNames[n] && !_combinedIndividuals[n]; });
+            var _parts = [];
+            if (_toCombinedCount > 0) _parts.push(_toCombinedCount + ' combined');
+            if (_unexplained.length > 0) _parts.push(_unexplained.length + ' not in ranking');
+            _countBadge.style.background = '#FEF3C7';
+            _countBadge.style.color = '#92400E';
+            _countBadge.textContent = _rankCount + ' of ' + _expectedCount + ' properties \u2014 ' + _parts.join(', ');
+            var _tipLines = [];
+            if (_toCombined.length) _tipLines.push('Combined:\n' + _toCombined.map(function(c) { return '  ' + c.trade_out_name + ' = ' + (c.kpi_names || []).join(' + '); }).join('\n'));
+            if (_unexplained.length) _tipLines.push('Missing:\n' + _unexplained.map(function(n) { var c = _nameCodeMap[n] || ''; return '  ' + (c ? c + ' - ' : '') + n; }).join('\n'));
+            _countBadge.title = _tipLines.join('\n\n');
+        }
+        _countBadge.style.display = '';
+    } else if (_expectedCount > 0 && _rankCount !== _expectedCount) {
+        // Non-trade-out metrics: original logic
         var _rankedNames = {};
         sorted.forEach(function(r) { _rankedNames[r.name] = true; });
         var _allNames = [];
-        // Build full property list from occupancy or any KPI that has all properties
         var _refKpi = _snapshotData.occupancy || _snapshotData.total_units || _snapshotData.exposure;
         if (_refKpi && _refKpi.rows) {
             _refKpi.rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
         }
-        // Fallback: use _propInfoMap keys (populated from _snapshotData._prop_info)
         if (!_allNames.length && _propInfoMap && typeof _propInfoMap === 'object') {
             Object.keys(_propInfoMap).forEach(function(n) { if (n) _allNames.push(n); });
         }
-        // Fallback: use all snapshot KPI keys to find any that have rows
         if (!_allNames.length && _snapshotData) {
             var _snapKeys = Object.keys(_snapshotData).filter(function(k) { return k !== '_prop_info' && k !== '_as_of_date' && _snapshotData[k] && _snapshotData[k].rows; });
             for (var _si = 0; _si < _snapKeys.length && !_allNames.length; _si++) {
                 _snapshotData[_snapKeys[_si]].rows.forEach(function(r) { if (r.name) _allNames.push(r.name); });
             }
         }
-        // Build name-to-code map from all snapshot rows + _propInfoMap
         var _nameCodeMap = {};
         if (_snapshotData) {
             Object.keys(_snapshotData).forEach(function(sk) {
@@ -2278,7 +2335,6 @@ function renderPerformers(key) {
                 if (n && _propInfoMap[n] && _propInfoMap[n].code && !_nameCodeMap[n]) _nameCodeMap[n] = String(_propInfoMap[n].code);
             });
         }
-        // Also pull from the server-rendered property list in the DOM
         document.querySelectorAll('.ov-pu-row').forEach(function(row) {
             var nm = (row.getAttribute('data-prop-name') || '').trim();
             var cd = (row.getAttribute('data-code') || '').trim();
@@ -2286,7 +2342,6 @@ function renderPerformers(key) {
         });
 
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
-        // If snapshot data doesn't cover the missing ones, find them from the DOM property list
         if (_missingNames.length < (_expectedCount - _rankCount)) {
             var _allKnown = {};
             _allNames.forEach(function(n) { _allKnown[n] = true; });
@@ -2299,7 +2354,8 @@ function renderPerformers(key) {
             });
         }
         var _missingCount = _expectedCount - _rankCount;
-        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties — ' + _missingCount + ' not owned in prior year';
+        var _isYoY = (key && key.indexOf('yoy') !== -1) || key === 'executed_rent_yoy';
+        var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties' + (_isYoY ? ' — ' + _missingCount + ' not owned in prior year' : '');
         _countBadge.style.background = '#FEF3C7';
         _countBadge.style.color = '#92400E';
         _countBadge.textContent = _badgeText;
@@ -2310,7 +2366,9 @@ function renderPerformers(key) {
             });
             _countBadge.title = _tooltipLines.join('\n');
         } else {
-            _countBadge.title = _missingCount + ' communit' + (_missingCount !== 1 ? 'ies' : 'y') + ' not available for this metric (no prior-year data)';
+            _countBadge.title = _isYoY
+                ? _missingCount + ' communit' + (_missingCount !== 1 ? 'ies' : 'y') + ' not available for this metric (no prior-year data)'
+                : _missingCount + ' communit' + (_missingCount !== 1 ? 'ies' : 'y') + ' not available for this metric';
         }
         console.warn('Rankings count mismatch:', key, 'has', _rankCount, 'but page shows', _expectedCount, 'missing:', _missingNames);
     } else {
@@ -2570,8 +2628,35 @@ function _refreshRankingsForDate(dateStr) {
             _perfRendered = false;
             renderPerformers(_perfCurrentKey || 'occupancy');
             if (typeof computeAtRisk === 'function') computeAtRisk();
+            _syncServiceRequestCard();
         })
         .catch(function() { _snapFetching = false; });
+}
+
+// Sync the Service Requests KPI card from snapshot data so it always
+// matches the property summary modal footer exactly (same data source).
+function _syncServiceRequestCard() {
+    var sr = _snapshotData && _snapshotData.service_requests;
+    if (!sr || !sr.rows || !sr.rows.length) return;
+    var totalOpened = 0, totalClosed = 0, daysSum = 0, daysCount = 0;
+    sr.rows.forEach(function(r) {
+        totalOpened += (r.opened || r.value || 0);
+        totalClosed += (r.closed || 0);
+        if (r.avg_days !== null && r.avg_days !== undefined && r.closed > 0) {
+            daysSum += r.avg_days * r.closed;
+            daysCount += r.closed;
+        }
+    });
+    var el = document.getElementById('hcService');
+    if (el) el.textContent = totalOpened.toLocaleString();
+    var avgEl = document.getElementById('hcServiceAvgDays');
+    if (avgEl) {
+        if (daysCount > 0) {
+            avgEl.textContent = 'avg ' + (daysSum / daysCount).toFixed(1) + 'd to close';
+        } else {
+            avgEl.textContent = '';
+        }
+    }
 }
 
 var _rankToTrendKey = {occupancy:'occupancy',revenue:'revenue',renewal_conversion:'renewal_conversion',exposure:'exposure',delinquency:'delinquency',service_requests:'service_requests',avg_turn_time:'avg_turn_time',trade_out:'renewal_conversion',executed_rent_yoy:'revenue',in_place_rent_per_sqft:'revenue',yoy_operating_revenue:'revenue',yoy_expense:'revenue',noi_percent_revenue:'revenue'};
@@ -2596,6 +2681,7 @@ document.addEventListener('DOMContentLoaded', function() {
     } else if (_snapshotData && !_perfRendered) {
         _perfRendered = true;
         renderPerformers(_perfCurrentKey || 'occupancy');
+        _syncServiceRequestCard();
     }
 
     // Watch the "As of MM/DD/YYYY" element at the top of the page.
@@ -3181,6 +3267,11 @@ function renderOvSnapshotTable(rows) {
       va = parseInt(va) || 0; vb = parseInt(vb) || 0;
       return _ovSnapSortAsc ? va - vb : vb - va;
     }
+    if (_ovSnapSortKey === 'exposed') {
+      va = (a.vacant || 0) + (a.ntv || 0) + (a.expiring || 0);
+      vb = (b.vacant || 0) + (b.ntv || 0) + (b.expiring || 0);
+      return _ovSnapSortAsc ? va - vb : vb - va;
+    }
     va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
     return _ovSnapSortAsc ? va - vb : vb - va;
   });
@@ -3205,7 +3296,7 @@ function renderOvSnapshotTable(rows) {
   if (hasExpirations) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="expirations" onclick="sortOvSnapshot(\'expirations\');" style="text-align:right;">Expirations <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="renewed" onclick="sortOvSnapshot(\'renewed\');" style="text-align:right;">Renewed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Conv % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasExposure) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortOvSnapshot(\'total\');" style="text-align:right;">Total Units <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="exposed" onclick="sortOvSnapshot(\'exposed\');" style="text-align:right;">Exposed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Total</th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasServiceReq) {
@@ -3219,7 +3310,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasYoyExpense) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Property <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'trade_out') {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_prev_rent" onclick="sortOvSnapshot(\'avg_prev_rent\');" style="text-align:right;">Avg Prev Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_curr_rent" onclick="sortOvSnapshot(\'avg_curr_rent\');" style="text-align:right;">Avg Curr Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Trade Out $ <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'total_units') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Units <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
@@ -3326,6 +3417,11 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + _yeCurr.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
       html += '<td style="text-align:right;">' + _yePrior.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}) + '</td>';
     }
+    if (isTradeOut) {
+      var _pr = r.avg_prev_rent, _cr = r.avg_curr_rent;
+      html += '<td style="text-align:right;color:#6D6A63;">' + (_pr != null ? '$' + _pr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+      html += '<td style="text-align:right;color:#6D6A63;">' + (_cr != null ? '$' + _cr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+    }
     if (!hasServiceReq && !isExpenseSnap) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
   }
 
@@ -3397,6 +3493,19 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+  } else if (isTradeOut) {
+    // Footer = SUM of each column; trade out = sum(curr) − sum(prev)
+    var _toPrSum = 0, _toCrSum = 0;
+    sorted.forEach(function(r) {
+      if (r.avg_prev_rent != null) _toPrSum += r.avg_prev_rent;
+      if (r.avg_curr_rent != null) _toCrSum += r.avg_curr_rent;
+    });
+    var _toDiff = _toCrSum - _toPrSum;
+    var _toSign = _toDiff >= 0 ? '+' : '-';
+    html += '<td>Total (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;">$' + _toPrSum.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;">$' + _toCrSum.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
+    html += '<td style="text-align:right;font-weight:700;color:' + (_toDiff >= 0 ? '#22915A' : '#D44040') + ';">' + _toSign + '$' + Math.abs(_toDiff).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
   } else {
     html += '<td>Total (' + sorted.length + ')</td>';
     if (isPercent) {
@@ -3533,11 +3642,13 @@ function refreshTradeOutCard() {
       var parts = [];
       if (d.new_avg !== null && d.new_avg !== undefined) {
         var nc = d.new_avg >= 0 ? '#22915A' : '#D44040';
-        parts.push('<span style="color:#6D6A63;">New: <strong style="color:' + nc + ';">' + (d.new_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.new_avg)).toLocaleString() + '</strong></span>');
+        var newCnt = d.new_count ? ' <span style="color:#94A3B8;">(' + d.new_count.toLocaleString() + ')</span>' : '';
+        parts.push('<span style="color:#6D6A63;">New: <strong style="color:' + nc + ';">' + (d.new_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.new_avg)).toLocaleString() + '</strong>' + newCnt + '</span>');
       }
       if (d.renewal_avg !== null && d.renewal_avg !== undefined) {
         var rc = d.renewal_avg >= 0 ? '#22915A' : '#D44040';
-        parts.push('<span style="color:#6D6A63;">Renewal: <strong style="color:' + rc + ';">' + (d.renewal_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.renewal_avg)).toLocaleString() + '</strong></span>');
+        var renCnt = d.renewal_count ? ' <span style="color:#94A3B8;">(' + d.renewal_count.toLocaleString() + ')</span>' : '';
+        parts.push('<span style="color:#6D6A63;">Renewal: <strong style="color:' + rc + ';">' + (d.renewal_avg >= 0 ? '+' : '') + '$' + Math.round(Math.abs(d.renewal_avg)).toLocaleString() + '</strong>' + renCnt + '</span>');
       }
       bd.innerHTML = parts.join('<span style="color:#ECEAE5;">&middot;</span> ');
     });
@@ -3563,7 +3674,7 @@ function openTradeOutSnapshot() {
       if (!data.rows || !data.rows.length) {
         document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available.</td></tr>';
       } else {
-        _snapshotData.trade_out = {label: 'Trade Out Analysis', unit: '', prefix: '$', rows: data.rows};
+        _snapshotData.trade_out = {label: 'Trade Out Analysis', unit: '', prefix: '$', rows: data.rows, recon: data.reconciliation || null};
         renderOvSnapshotTable(data.rows);
       }
       // Show reconciliation note if community counts differ
@@ -4935,10 +5046,12 @@ function exportSnapshotExcel() {
   var hasOcc = exportRows[0] && exportRows[0].occupied !== undefined;
   var hasExp = exportRows[0] && exportRows[0].expirations !== undefined;
   var hasExpenseSnap = _ovSnapCurrentKey === 'expense' && exportRows[0] && exportRows[0].total_units !== undefined;
+  var hasExposure = _ovSnapCurrentKey === 'exposure' && exportRows[0] && exportRows[0].vacant !== undefined;
 
   // Build header
   var hdr = ['Code', 'Community'];
   if (hasExpenseSnap) { hdr.push('Expense', '$/Unit', 'Units', 'Occ %'); }
+  else if (hasExposure) { hdr.push('Total Units', 'Exposed', 'Exposure %'); }
   else if (hasOcc) { hdr.push('Total', 'Occupied', 'Vacant', 'Occ %'); }
   else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
   else { hdr.push('Value'); }
@@ -4953,6 +5066,7 @@ function exportSnapshotExcel() {
   exportRows.forEach(function(r) {
     var row = [r.code || '', r.name || ''];
     if (hasExpenseSnap) { row.push(r.value || 0, r.expense_per_unit || '', r.total_units || 0, r.occupancy || 0); }
+    else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0), r.value); }
     else if (hasOcc) { row.push(r.total || 0, r.occupied || 0, r.vacant || 0, r.value); }
     else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
     else { row.push(r.value); }
@@ -5007,6 +5121,7 @@ function emailSnapshot() {
   var hasDel = emailRows[0] && emailRows[0].d0_30 !== undefined;
   var hasSR = emailRows[0] && emailRows[0].opened !== undefined && emailRows[0].closed !== undefined;
   var hasExpenseEmail = _ovSnapCurrentKey === 'expense' && emailRows[0] && emailRows[0].total_units !== undefined;
+  var hasExposureEmail = _ovSnapCurrentKey === 'exposure' && emailRows[0] && emailRows[0].vacant !== undefined;
   var _dp = hasDel ? '$' : prefix;
 
   var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
@@ -5017,11 +5132,12 @@ function emailSnapshot() {
   h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
   h += '<tr style="background:#F1F5F9;"><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Code</th><th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">Community</th>';
   if (hasExpenseEmail) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expense</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">$/Unit</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Units</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occ %</th>';
+  else if (hasExposureEmail) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total Units</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Exposed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Exposure %</th>';
   else if (hasOcc) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Total</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Occupied</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Vacant</th>';
   if (hasExp) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Expirations</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Renewed</th>';
   if (hasDel) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">0-30</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">31-60</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">61-90</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">90+</th>';
   if (hasSR) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Opened</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Closed</th><th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">Avg Days</th>';
-  if (!hasSR && !hasExpenseEmail) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
+  if (!hasSR && !hasExpenseEmail && !hasExposureEmail) h += '<th style="padding:5px 8px;text-align:right;border-bottom:2px solid #E5E7EB;">' + (hasDel ? 'Total' : 'Value') + '</th>';
   h += '</tr>';
 
   var sorted = emailRows.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
@@ -5035,6 +5151,12 @@ function emailSnapshot() {
       h += '<td style="padding:4px 8px;text-align:right;">' + (r.total_units||0).toLocaleString() + '</td>';
       h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupancy > 0 ? r.occupancy.toFixed(1) + '%' : '\u2014') + '</td>';
     }
+    else if (hasExposureEmail) {
+      var _emailExposed = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+      h += '<td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td>';
+      h += '<td style="padding:4px 8px;text-align:right;">' + _emailExposed + '</td>';
+      h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + (typeof r.value === 'number' ? r.value.toFixed(2) : r.value) + '%</td>';
+    }
     else if (hasOcc) h += '<td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.occupied||0).toLocaleString() + '</td><td style="padding:4px 8px;text-align:right;">' + (r.vacant||0).toLocaleString() + '</td>';
     if (hasExp) h += '<td style="padding:4px 8px;text-align:right;">' + (r.expirations||0) + '</td><td style="padding:4px 8px;text-align:right;">' + (r.renewed||0) + '</td>';
     if (hasDel) h += '<td style="padding:4px 8px;text-align:right;">' + (r.d0_30 > 0 ? '$' + r.d0_30.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d31_60 > 0 ? '$' + r.d31_60.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d61_90 > 0 ? '$' + r.d61_90.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td><td style="padding:4px 8px;text-align:right;">' + (r.d90_plus > 0 ? '$' + r.d90_plus.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
@@ -5043,7 +5165,7 @@ function emailSnapshot() {
       h += '<td style="padding:4px 8px;text-align:right;color:#22915A;">' + r.closed + '</td>';
       h += '<td style="padding:4px 8px;text-align:right;color:#6D6A63;">' + (r.avg_days !== null ? r.avg_days + 'd' : '\u2014') + '</td>';
     }
-    if (!hasSR && !hasExpenseEmail) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
+    if (!hasSR && !hasExpenseEmail && !hasExposureEmail) h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined,{maximumFractionDigits: hasDel ? 0 : 2}) : r.value) + unit + '</td>';
     h += '</tr>';
   }
   h += '</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>';
