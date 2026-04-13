@@ -3523,11 +3523,11 @@ function renderOvSnapshotTable(rows) {
     // Trade Out % = weighted: Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
     var _toPrSum = 0, _toCrSum = 0, _toValSum = 0, _toValCount = 0;
     sorted.forEach(function(r) {
-      if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null) {
+      if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null && r.count > 0) {
         _toPrSum += r.avg_prev_rent;
         _toCrSum += r.avg_curr_rent;
       }
-      if (r.value != null) { _toValSum += r.value; _toValCount++; }
+      if (r.value != null && r.count > 0) { _toValSum += r.value; _toValCount++; }
     });
     var _toAvg = _toValCount > 0 ? _toValSum / _toValCount : 0;
     var _toAvgSign = _toAvg >= 0 ? '+' : '-';
