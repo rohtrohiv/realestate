@@ -5025,7 +5025,7 @@ function _showSnapshot(kpiKey) {
         document.getElementById('property-snapshot-modal').style.display = 'flex';
         return;
     }
-    var _useCommunity = (kpiKey === 'executed_rent_yoy' || kpiKey === 'yoy_expense' || kpiKey === 'occupancy' || kpiKey === 'total_units');
+    var _useCommunity = (kpiKey === 'executed_rent_yoy' || kpiKey === 'yoy_expense' || kpiKey === 'occupancy' || kpiKey === 'total_units' || kpiKey === 'exposure');
     document.getElementById('snapshot-title').textContent = kpi.label + (_useCommunity ? ' by Community' : ' by Property');
     document.getElementById('snapshot-search').placeholder = (_useCommunity ? 'Search communities...' : 'Search properties...');
     // Show "As of" date — use snapshot data date, URL param, or today
@@ -5097,7 +5097,7 @@ function renderSnapshotTable(rows) {
     } else if (hasExpirations) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Expirations</th><th style="text-align:right;">Renewed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Conv % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasExposure) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Property <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="sort-arrow">&#9660;</span></th>';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Total Units</th><th style="text-align:right;">Exposed</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasOccupied) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Total</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Value <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasServiceReq) {
@@ -5545,7 +5545,7 @@ function _dbDrillMultipleProperties(names) {
         });
         var totalUnits = 0;
         results.forEach(function(r) { totalUnits += (r.data.units || []).length; });
-        titleEl.textContent = names.length + ((key === 'occupancy' || key === 'total_units') ? ' Communities' : ' Properties') + ' \u2014 Detail';
+        titleEl.textContent = names.length + ((key === 'occupancy' || key === 'total_units' || key === 'exposure') ? ' Communities' : ' Properties') + ' \u2014 Detail';
         countEl.textContent = totalUnits + ' total units';
         body.innerHTML = combinedHtml;
     }).catch(function(err) {
@@ -6007,6 +6007,7 @@ function _dbRenderDetail(key, data, propName) {
         tbl += '<div style="font-weight:700;font-size:13px;margin-bottom:6px;">' + propName + '</div>';
         tbl += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
         tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Community</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Unit</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Floor Plan</th>';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Type</th>';
@@ -6020,6 +6021,7 @@ function _dbRenderDetail(key, data, propName) {
         var sc = {'Vacant':'#D44040','NTV':'#D47820','Expiring':'#2E86C1'};
         units.forEach(function(u) {
             tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            tbl += '<td style="padding:3px 8px;">' + propName + '</td>';
             tbl += '<td style="padding:3px 8px;">' + (u.unit||'') + '</td>';
             tbl += '<td style="padding:3px 8px;">' + (u.floor_plan||'') + '</td>';
             tbl += '<td style="padding:3px 8px;font-weight:600;color:' + (sc[u.status]||'#374151') + ';">' + (u.status||'') + '</td>';
@@ -6287,7 +6289,7 @@ function exportSnapshotExcel() {
     var params = new URLSearchParams(window.location.search);
     var asOfDate = (params.get('period_month') || params.get('period') || 'Current').replace(/\//g, '-');
     var data = [
-        [label + ((_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units') ? ' by Community' : ' by Property')],
+        [label + ((_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units' || _snapCurrentKey === 'exposure') ? ' by Community' : ' by Property')],
         ['As of: ' + asOfDate],
         [],
         hdr
@@ -6357,7 +6359,7 @@ function emailSnapshot() {
     var selLabel = selected.length > 0 ? ' (Selected ' + selected.length + ')' : '';
     var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
     h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
-    var _emailUseCommunity = (_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units');
+    var _emailUseCommunity = (_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'occupancy' || _snapCurrentKey === 'total_units' || _snapCurrentKey === 'exposure');
     h += '<h2 style="margin:0;font-size:18px;">' + label + (_emailUseCommunity ? ' by Community' : ' by Property') + selLabel + '</h2>';
     h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOfDate + '</p></div>';
     h += '<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
