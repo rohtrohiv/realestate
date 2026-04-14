@@ -108,9 +108,36 @@
 }
 .yoy-tip-wrap-ov:hover .yoy-tip-ov { opacity:1; }
 
+/* ── Card expand modal ── */
+#cardModalBackdrop {
+  display:none; position:fixed; inset:0; z-index:1050;
+  background:rgba(0,0,0,0.45); transition:opacity .2s;
+}
+.card-dark.card-expanded {
+  position:fixed !important; z-index:1060;
+  top:15vh !important; left:20vw !important; width:60vw !important; height:70vh !important;
+  transform:none !important; border-radius:16px;
+  box-shadow:0 24px 64px rgba(0,0,0,0.3) !important;
+  overflow:auto;
+}
+.card-dark.card-expanded .chart-wrap { height:calc(70vh - 140px) !important; }
+.card-dark.card-expanded .bar-chart-wrap { height:30vh !important; }
+.card-dark.card-expanded #usMap { min-height:calc(70vh - 200px) !important; }
+.card-expand-btn {
+  opacity:0; position:absolute; top:12px; right:12px; z-index:10;
+  background:#fff; border:1px solid #D1D5DB; border-radius:6px;
+  width:28px; height:28px; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; color:#6D6A63; transition:all .2s;
+}
+.card-expand-btn:hover { color:#273B56; border-color:#273B56; background:#f0fdfa; }
+.card-dark:hover .card-expand-btn { opacity:1; }
+.card-dark.card-expanded:hover { transform:none; box-shadow:0 24px 64px rgba(0,0,0,0.3); }
+.card-expanded .card-expand-btn { opacity:1 !important; }
+.card-expanded .card-expand-btn svg { transform:rotate(45deg); }
+
 /* ── Charts row ── */
 .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; align-items: stretch; }
-.chart-card { padding: 24px; display: flex; flex-direction: column; }
+.chart-card { padding: 24px; display: flex; flex-direction: column; position: relative; }
 .chart-card .chart-wrap { flex: none; }
 .chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; }
 .chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
@@ -119,7 +146,7 @@
 
 /* ── Bottom row ── */
 .bottom-row { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 440px; gap: 16px; margin-bottom: 16px; }
-.section-card { padding: 24px; }
+.section-card { padding: 24px; position: relative; }
 
 /* ── Table ── */
 .ov-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -883,10 +910,12 @@
       <option value="24">24 months</option>
     </select>
   </div>
+  <div id="cardModalBackdrop" onclick="closeCardModal()"></div>
   <div class="charts-row">
 
     <!-- Combined Revenue & Occupancy trend -->
-    <div class="card-dark chart-card">
+    <div class="card-dark chart-card" id="cardCombined">
+      <button class="card-expand-btn" onclick="toggleCardModal('cardCombined')" title="Expand"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div class="chart-title serif">Rental Income & Occupancy Trend</div>
@@ -907,10 +936,31 @@
       <div class="chart-wrap" style="height:250px;margin-top:8px">
         <canvas id="chartCombined"></canvas>
       </div>
+      {% if forecast_accuracy %}
+      <div style="margin-top:12px;padding:10px 14px;background:#FAFAF8;border-radius:8px;border:1px solid #ECEAE5;">
+        <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:#6D6A63;margin-bottom:6px;">Forecast Accuracy (as-of 3 months ago)</div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;">
+          {% for a in forecast_accuracy %}
+          <div style="font-size:11px;color:#1D1B18;font-family:'DM Sans',sans-serif;">
+            <span style="font-weight:600;">{{ a.month }}</span>
+            <span style="color:#48C9B0;margin-left:6px;">Occ: {{ a.fc_occ }}% vs {{ a.act_occ }}%
+              <span style="color:{% if a.occ_err >= -0.5 and a.occ_err <= 0.5 %}#27AE60{% elif a.occ_err >= -1.5 and a.occ_err <= 1.5 %}#E67E22{% else %}#D44040{% endif %};font-weight:600;">({{ a.occ_err|floatformat:1 }}pp)</span>
+            </span>
+            {% if a.act_rev %}
+            <span style="color:#2E86C1;margin-left:6px;">Rev: ${{ a.fc_rev }}M vs ${{ a.act_rev }}M
+              <span style="color:{% if a.rev_err >= -0.5 and a.rev_err <= 0.5 %}#27AE60{% elif a.rev_err >= -1.5 and a.rev_err <= 1.5 %}#E67E22{% else %}#D44040{% endif %};font-weight:600;">(${{ a.rev_err|floatformat:2 }}M)</span>
+            </span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </div>
 
     <!-- Rent & Loss Analysis -->
-    <div class="card-dark chart-card">
+    <div class="card-dark chart-card" id="cardRentAnalysis">
+      <button class="card-expand-btn" onclick="toggleCardModal('cardRentAnalysis')" title="Expand"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div class="chart-title serif">Rent & Loss Analysis</div>
@@ -943,6 +993,7 @@
 
     <!-- US Heatmap -->
     <div class="card-dark section-card" id="heatMapCard" style="display:flex;flex-direction:column;">
+      <button class="card-expand-btn" onclick="toggleCardModal('heatMapCard')" title="Expand"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
         <div>
           <div class="chart-title serif" style="margin-bottom:2px;">Portfolio Heat Map</div>
@@ -971,7 +1022,8 @@
     </div>
 
     <!-- State breakdown -->
-    <div class="card-dark section-card" style="display:flex;flex-direction:column;">
+    <div class="card-dark section-card" id="cardRegional" style="display:flex;flex-direction:column;">
+      <button class="card-expand-btn" onclick="toggleCardModal('cardRegional')" title="Expand"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
         <div>
           <div class="chart-title serif" style="margin-bottom:2px;" id="regionalChartTitle">Units by State</div>
@@ -1501,7 +1553,7 @@ _chartCombined = new Chart(document.getElementById('chartCombined'), {
       yOcc: {
         type: 'linear', position: 'right',
         grid: { drawOnChartArea: false },
-        ticks: { callback: function(v){ return v + '%'; }, font: { size: 11 }, color: '#48C9B0' }
+        ticks: { stepSize: 1, callback: function(v){ return v + '%'; }, font: { size: 11 }, color: '#48C9B0' }
       }
     }
   }
@@ -1965,6 +2017,9 @@ document.getElementById('regionalMetric').addEventListener('change', e => drawRe
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => drawMap(document.getElementById('mapMetric').value), 200);
   });
+
+  // Expose for card modal expand/collapse
+  window._drawHeatMap = drawMap;
 })();
 
 function openHeatMapServiceCard() {
@@ -3036,6 +3091,57 @@ function _renderKpiTrend(key, cfg) {
 function closeKpiTrend() {
   document.getElementById('kpiTrendModal').style.display = 'none';
 }
+
+/* ── Card expand/collapse modal ── */
+var _expandedCardId = null;
+function toggleCardModal(cardId) {
+  if (_expandedCardId === cardId) { closeCardModal(); return; }
+  closeCardModal();
+  var card = document.getElementById(cardId);
+  var backdrop = document.getElementById('cardModalBackdrop');
+  if (!card || !backdrop) return;
+  card.classList.add('card-expanded');
+  backdrop.style.display = 'block';
+  _expandedCardId = cardId;
+  /* Let Chart.js & SVG maps resize to the new container */
+  setTimeout(function() {
+    if (window._chartCombined) _chartCombined.resize();
+    if (window._chartRentAnalysis) _chartRentAnalysis.resize();
+    if (window._chartRegional) _chartRegional.resize();
+    /* D3 heatmap — redraw at new container size */
+    if (cardId === 'heatMapCard' && window._drawHeatMap) {
+      var sel = document.getElementById('mapMetric');
+      window._drawHeatMap(sel ? sel.value : 'occupancy');
+    }
+    window.dispatchEvent(new Event('resize'));
+  }, 50);
+}
+function closeCardModal() {
+  if (!_expandedCardId) return;
+  var wasMap = (_expandedCardId === 'heatMapCard');
+  var card = document.getElementById(_expandedCardId);
+  var backdrop = document.getElementById('cardModalBackdrop');
+  if (card) card.classList.remove('card-expanded');
+  if (backdrop) backdrop.style.display = 'none';
+  _expandedCardId = null;
+  /* Reset canvas dimensions so Chart.js recalculates from the
+     now-collapsed container instead of keeping the expanded size */
+  requestAnimationFrame(function() {
+    var canvases = document.querySelectorAll('#cardCombined canvas, #cardRentAnalysis canvas, #cardRegional canvas');
+    canvases.forEach(function(c) { c.style.width = ''; c.style.height = ''; c.removeAttribute('width'); c.removeAttribute('height'); });
+    if (window._chartCombined) _chartCombined.resize();
+    if (window._chartRentAnalysis) _chartRentAnalysis.resize();
+    if (window._chartRegional) _chartRegional.resize();
+    if (wasMap && window._drawHeatMap) {
+      var sel = document.getElementById('mapMetric');
+      window._drawHeatMap(sel ? sel.value : 'occupancy');
+    }
+    window.dispatchEvent(new Event('resize'));
+  });
+}
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && _expandedCardId) closeCardModal();
+});
 
 function emailKpiTrend() {
   if (!_kpiTrendCache || !_kpiTrendActiveKey) return;

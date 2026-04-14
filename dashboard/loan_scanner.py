@@ -86,9 +86,10 @@ def scan_and_update_loans():
                 results['errors'].append(f"{filename}: no loan data found")
                 continue
             file_updated = 0
+            cleared_props = set()  # Track which properties had loans cleared this file
             for parsed in parsed_rows:
                 if parsed.get('property_name'):
-                    updated = _update_db(parsed)
+                    updated = _update_db(parsed, cleared_props=cleared_props)
                     if updated:
                         file_updated += 1
                         all_portfolio_updates.append({
@@ -98,6 +99,7 @@ def scan_and_update_loans():
                             'rate': parsed.get('interest_rate'),
                             'maturity': parsed.get('maturity_date'),
                             'lender': parsed.get('lender'),
+                            'loan_type': parsed.get('loan_type'),
                         })
             results['details'].append({
                 'file': filename,
@@ -148,11 +150,16 @@ def _extract_text(filepath, max_pages=3):
     return text
 
 
-def _ocr_with_vision(filepath, max_pages=3):
-    """OCR a PDF using Google Cloud Vision files:annotate endpoint."""
+def _ocr_with_vision(filepath, max_pages=None):
+    """OCR a PDF using Google Cloud Vision files:annotate endpoint.
+
+    Vision API limits inline PDFs to 5 pages per request, so we batch
+    in 5-page chunks to read the entire document.
+    """
     import base64
     import requests as http_requests
     from django.conf import settings as dj_settings
+    from pypdf import PdfReader
 
     api_key = getattr(dj_settings, 'GOOGLE_VISION_API_KEY', '')
     if not api_key:
@@ -162,35 +169,49 @@ def _ocr_with_vision(filepath, max_pages=3):
     with open(filepath, 'rb') as f:
         b64_pdf = base64.b64encode(f.read()).decode('utf-8')
 
-    url = f'https://vision.googleapis.com/v1/files:annotate?key={api_key}'
-    payload = {
-        'requests': [{
-            'inputConfig': {
-                'content': b64_pdf,
-                'mimeType': 'application/pdf',
-            },
-            'features': [{'type': 'DOCUMENT_TEXT_DETECTION'}],
-            'pages': list(range(1, max_pages + 1)),
-        }]
-    }
-
+    # Determine total page count
     try:
-        resp = http_requests.post(url, json=payload, timeout=30)
-        resp.raise_for_status()
-        result = resp.json()
-    except Exception as e:
-        logger.warning("Vision API call failed for %s: %s", filepath, e)
-        return ''
+        total_pages = len(PdfReader(filepath).pages)
+    except Exception:
+        total_pages = 5  # fallback
+    if max_pages:
+        total_pages = min(total_pages, max_pages)
 
+    url = f'https://vision.googleapis.com/v1/files:annotate?key={api_key}'
     text = ''
-    pages = result.get('responses', [{}])[0].get('responses', [])
-    for page in pages:
-        page_text = page.get('fullTextAnnotation', {}).get('text', '')
-        if page_text:
-            text += page_text + '\n'
+    CHUNK = 5  # Vision API inline limit
+
+    for start in range(0, total_pages, CHUNK):
+        page_list = list(range(start + 1, min(start + CHUNK, total_pages) + 1))
+        payload = {
+            'requests': [{
+                'inputConfig': {
+                    'content': b64_pdf,
+                    'mimeType': 'application/pdf',
+                },
+                'features': [{'type': 'DOCUMENT_TEXT_DETECTION'}],
+                'pages': page_list,
+            }]
+        }
+
+        try:
+            resp = http_requests.post(url, json=payload, timeout=120)
+            resp.raise_for_status()
+            result = resp.json()
+        except Exception as e:
+            logger.warning("Vision API call failed for %s (pages %s): %s",
+                           filepath, page_list, e)
+            continue
+
+        pages = result.get('responses', [{}])[0].get('responses', [])
+        for page in pages:
+            page_text = page.get('fullTextAnnotation', {}).get('text', '')
+            if page_text:
+                text += page_text + '\n'
 
     if text.strip():
-        logger.info("Vision OCR extracted %d chars from %s", len(text), os.path.basename(filepath))
+        logger.info("Vision OCR extracted %d chars (%d pages) from %s",
+                     len(text), total_pages, os.path.basename(filepath))
     return text
 
 
@@ -265,23 +286,25 @@ def _clean_rate(text):
 
 
 def _extract_loan_terms_from_schedule(filepath):
-    """Scan full PDF for Summary of Loan Terms schedule (Loan Agreements).
+    """Scan full PDF for Summary of Loan Terms schedule (Loan Agreements / Notes).
 
-    Returns dict with rate, maturity, loan_amount if found.
+    Returns dict with rate, maturity, loan_amount, term_months, io_months,
+    prepayment_calc if found.
     """
     from pypdf import PdfReader
+    from datetime import datetime as _dt
     terms = {}
     try:
         reader = PdfReader(filepath)
     except Exception:
         return terms
 
+    all_text = ''
     for i in range(len(reader.pages)):
         t = reader.pages[i].extract_text() or ''
-        # Look for the Summary of Loan Terms schedule pages
-        if not any(kw in t for kw in ('Summary of Loan', 'Initial Adjustable Rate',
-                                       'Fixed Interest Rate', 'Maturity Date')):
+        if not t.strip():
             continue
+        all_text += t + '\n'
 
         # Rate: "Initial Adjustable Rate 5.517% per annum" or "Fixed Interest Rate 5.11%"
         m = re.search(r'(?:Initial Adjustable Rate|Fixed Interest Rate)\s*([\d.]+)\s*%', t, re.IGNORECASE)
@@ -294,17 +317,13 @@ def _extract_loan_terms_from_schedule(filepath):
         m = re.search(r'(?:Scheduled\s+)?Maturity\s+Date[\s\n]*([A-Z][a-z]+ \d{1,2},?\s*\d{4})', t, re.IGNORECASE)
         if m and not terms.get('maturity'):
             raw = m.group(1).strip()
-            try:
-                from datetime import datetime
-                for fmt in ('%B %d, %Y', '%B %d %Y'):
-                    try:
-                        dt = datetime.strptime(raw, fmt)
-                        terms['maturity'] = dt.strftime('%m/%d/%Y')
-                        break
-                    except ValueError:
-                        continue
-            except Exception:
-                pass
+            for fmt in ('%B %d, %Y', '%B %d %Y'):
+                try:
+                    dt = _dt.strptime(raw, fmt)
+                    terms['maturity'] = dt.strftime('%m/%d/%Y')
+                    break
+                except ValueError:
+                    continue
 
         # Loan Amount: "Loan Amount $24,559,000.00"
         m = re.search(r'Loan\s+Amount\s*\$?\s*([\d,]+(?:\.\d+)?)', t, re.IGNORECASE)
@@ -313,9 +332,52 @@ def _extract_loan_terms_from_schedule(filepath):
             if val and val > 100000:
                 terms['loan_amount'] = val
 
-        if terms.get('rate') and terms.get('maturity'):
-            break  # Got what we need
+        # Amortization Period: "0 months" → full-term I/O
+        m = re.search(r'Amortization\s+Period.*?(\d+)\s*months', t, re.IGNORECASE)
+        if m and 'amort_months' not in terms:
+            terms['amort_months'] = int(m.group(1))
 
+        # Prepayment: yield maintenance, defeasance
+        if not terms.get('prepayment_calc'):
+            for pp in [
+                r'(Yield\s+Maintenance)',
+                r'(Defeasance)',
+            ]:
+                pm = re.search(pp, t, re.IGNORECASE)
+                if pm:
+                    terms['prepayment_calc'] = pm.group(1).strip().title()
+                    break
+
+    # Calculate term from Effective Date → Scheduled Maturity Date across all text
+    eff_m = re.search(r'Effective\s+Date.*?(?:As\s+of\s+)?(\w+ \d{1,2},?\s*\d{4})', all_text, re.IGNORECASE)
+    mat_m = re.search(r'Scheduled\s+Maturity\s+Date[\s\n]*([A-Z][a-z]+ \d{1,2},?\s*\d{4})', all_text, re.IGNORECASE)
+    if eff_m and mat_m:
+        eff_dt = mat_dt = None
+        for fmt in ('%B %d, %Y', '%B %d %Y'):
+            try:
+                eff_dt = _dt.strptime(eff_m.group(1).strip(), fmt)
+                break
+            except ValueError:
+                continue
+        for fmt in ('%B %d, %Y', '%B %d %Y'):
+            try:
+                mat_dt = _dt.strptime(mat_m.group(1).strip(), fmt)
+                break
+            except ValueError:
+                continue
+        if eff_dt and mat_dt:
+            term = (mat_dt.year - eff_dt.year) * 12 + (mat_dt.month - eff_dt.month)
+            if mat_dt.day < eff_dt.day:
+                term -= 1
+            if term > 0:
+                terms['term_months'] = term
+                amort = terms.get('amort_months', -1)
+                if amort == 0:
+                    terms['io_months'] = term  # Full-term I/O
+                elif amort > 0 and amort < term:
+                    terms['io_months'] = term - amort
+
+    terms.pop('amort_months', None)
     if terms:
         logger.info("Extracted loan terms from schedule: %s", terms)
     return terms
@@ -367,6 +429,9 @@ def _parse_loan_pdf(filepath, filename):
         'loan_number': None,
         'monthly_payment': None,
         'escrow_balance': None,
+        'term_months': None,
+        'io_months': None,
+        'prepayment_calc': None,
     }
 
     # Flatten for multi-line matching
@@ -483,6 +548,61 @@ def _parse_loan_pdf(filepath, filename):
                 result['monthly_payment'] = val
                 break
 
+    # ── Term & I/O (from Note / Loan Agreement key terms) ──
+    # Amortization Period: 0 months → full-term I/O
+    amort_m = re.search(r'Amortization\s+Period.*?(\d+)\s*months', text, re.IGNORECASE)
+    # Calculate term from Effective Date → Scheduled Maturity Date
+    # In Freddie Mac notes, Effective Date and "As of <date>" appear on separate lines
+    eff_m = re.search(r'As\s+of\s+([A-Z][a-z]+ \d{1,2},?\s*\d{4})', text, re.IGNORECASE)
+    mat_m = re.search(r'Scheduled\s+Maturity\s+Date["\s]*([A-Z][a-z]+ \d{1,2},?\s*\d{4})', text, re.IGNORECASE)
+    if eff_m and mat_m:
+        try:
+            from datetime import datetime as _dt
+            for fmt in ('%B %d, %Y', '%B %d %Y'):
+                try:
+                    eff_dt = _dt.strptime(eff_m.group(1).strip(), fmt)
+                    break
+                except ValueError:
+                    eff_dt = None
+            for fmt in ('%B %d, %Y', '%B %d %Y'):
+                try:
+                    mat_dt = _dt.strptime(mat_m.group(1).strip(), fmt)
+                    break
+                except ValueError:
+                    mat_dt = None
+            if eff_dt and mat_dt:
+                term = (mat_dt.year - eff_dt.year) * 12 + (mat_dt.month - eff_dt.month)
+                # Don't count partial month (e.g. Mar 31 → Apr 1 = 0, not 1)
+                if mat_dt.day < eff_dt.day:
+                    term -= 1
+                if term > 0:
+                    result['term_months'] = term
+                    # If Amortization Period = 0, I/O for the full term
+                    if amort_m and int(amort_m.group(1)) == 0:
+                        result['io_months'] = term
+        except Exception:
+            pass
+    # Partial I/O: look for explicit I/O month count
+    if not result['io_months'] and amort_m and result['term_months']:
+        amort = int(amort_m.group(1))
+        if amort > 0 and amort < result['term_months']:
+            result['io_months'] = result['term_months'] - amort
+
+    # ── Prepayment (yield maintenance, defeasance, lockout) ──
+    # Freddie Mac/Fannie Mae docs use ☑ before the selected option
+    pm = re.search(r'☑\s*(Defeasance|Yield\s+Maintenance)', flat, re.IGNORECASE)
+    if pm:
+        result['prepayment_calc'] = pm.group(1).strip().title()
+    if not result['prepayment_calc']:
+        for pattern in [
+            r'(?:Prepayment|Lockout).*?(Yield\s+Maintenance)',
+            r'(?:Prepayment|Lockout).*?(Defeasance)',
+        ]:
+            pm = re.search(pattern, flat, re.IGNORECASE)
+            if pm:
+                result['prepayment_calc'] = pm.group(1).strip().title()
+                break
+
     # ── Property name from PDF text (if not from filename) ──
     if not result['property_name']:
         m = re.search(r'Property\s+Name[:\s]*(.+?)(?:\n|$)', text, re.IGNORECASE)
@@ -496,7 +616,9 @@ def _parse_loan_pdf(filepath, filename):
             result['property_name'] = name
 
     # ── Deep scan: search full PDF for Summary of Loan Terms schedule ──
-    if not result['interest_rate'] or not result['maturity_date']:
+    needs_deep = (not result['interest_rate'] or not result['maturity_date']
+                  or not result['term_months'] or not result['prepayment_calc'])
+    if needs_deep:
         terms = _extract_loan_terms_from_schedule(filepath)
         if terms.get('rate') and not result['interest_rate']:
             result['interest_rate'] = terms['rate']
@@ -504,6 +626,12 @@ def _parse_loan_pdf(filepath, filename):
             result['maturity_date'] = terms['maturity']
         if terms.get('loan_amount') and not result['principal_balance']:
             result['principal_balance'] = terms['loan_amount']
+        if terms.get('term_months') and not result['term_months']:
+            result['term_months'] = terms['term_months']
+        if terms.get('io_months') and not result['io_months']:
+            result['io_months'] = terms['io_months']
+        if terms.get('prepayment_calc') and not result['prepayment_calc']:
+            result['prepayment_calc'] = terms['prepayment_calc']
 
     return result
 
@@ -539,8 +667,16 @@ def _fuzzy_match_property(name, db_properties):
     return best_match
 
 
-def _update_db(parsed):
-    """Update the database with parsed loan information."""
+def _update_db(parsed, cleared_props=None):
+    """Update the database with parsed loan information.
+
+    Args:
+        parsed: dict with loan fields (property_name, principal_balance, etc.)
+        cleared_props: optional set of property_ids already cleared in this batch.
+            When provided (Excel imports), existing loans are deleted on first
+            encounter so all rows get inserted fresh — supports multiple loans
+            per property.
+    """
     from django.db import connection
 
     property_name = parsed.get('property_name')
@@ -588,91 +724,142 @@ def _update_db(parsed):
             prop_id = matched['property_id']
             prop_name = matched['property_name']
 
-            # Update property_stage with loan info
-            updates = []
-            params = []
-            if parsed.get('principal_balance'):
-                updates.append("current_total_loan_balance = %s")
-                params.append(Decimal(str(parsed['principal_balance'])))
+            # Update property_stage lender if not already set
             if parsed.get('lender') and not matched.get('lender'):
-                updates.append("lender = %s")
-                params.append(parsed['lender'])
-            if parsed.get('interest_rate'):
-                # Store LTV isn't rate, but we can update lender
-                pass
-
-            if updates:
-                params.append(prop_id)
-                cursor.execute(f"""
+                cursor.execute("""
                     UPDATE web_ai.real_estate_owned_managed_property_stage
-                    SET {', '.join(updates)}
-                    WHERE property_id = %s
-                """, params)
+                    SET lender = %s WHERE property_id = %s
+                """, [parsed['lender'], prop_id])
 
             # Upsert into loan_details
             balance = parsed.get('principal_balance')
             rate = parsed.get('interest_rate')
             lender = parsed.get('lender')
             maturity = parsed.get('maturity_date')
+            term_months = parsed.get('term_months')
+            io_months = parsed.get('io_months')
+            prepayment_calc = parsed.get('prepayment_calc')
 
             if balance:
-                # Check if loan record exists
-                cursor.execute("""
-                    SELECT property_id FROM web_ai.real_estate_owned_managed_properties_loan_details
-                    WHERE property_id = %s
-                """, [prop_id])
-                existing = cursor.fetchone()
+                from datetime import datetime as _dt
+                mat_date = None
+                if maturity:
+                    try:
+                        mat_date = _dt.strptime(maturity, '%m/%d/%Y').date()
+                    except Exception:
+                        pass
 
-                if existing:
-                    # Update existing
-                    loan_updates = ["current_loan_balance = %s"]
-                    loan_params = [Decimal(str(balance))]
-                    if rate:
-                        loan_updates.append("rate = %s")
-                        loan_params.append(str(rate))
-                    if lender:
-                        loan_updates.append("agency = %s")
-                        loan_params.append(lender)
-                    if maturity:
-                        try:
-                            from datetime import datetime
-                            mat_date = datetime.strptime(maturity, '%m/%d/%Y').date()
-                            loan_updates.append("maturity_date = %s")
-                            loan_params.append(mat_date)
-                        except Exception:
-                            pass
-                    loan_params.append(prop_id)
-                    cursor.execute(f"""
-                        UPDATE web_ai.real_estate_owned_managed_properties_loan_details
-                        SET {', '.join(loan_updates)}
+                # Excel imports: clear all existing loans for this property on first
+                # encounter, then always insert — supports multiple loans per property
+                if cleared_props is not None and prop_id not in cleared_props:
+                    cursor.execute("""
+                        DELETE FROM web_ai.real_estate_owned_managed_properties_loan_details
                         WHERE property_id = %s
-                    """, loan_params)
-                else:
-                    # Insert new
-                    mat_date = None
-                    if maturity:
-                        try:
-                            from datetime import datetime
-                            mat_date = datetime.strptime(maturity, '%m/%d/%Y').date()
-                        except Exception:
-                            pass
+                    """, [prop_id])
+                    cleared_props.add(prop_id)
+
+                if cleared_props is not None:
+                    # Excel import: always insert (we cleared old rows above)
                     cursor.execute("""
                         INSERT INTO web_ai.real_estate_owned_managed_properties_loan_details
                         (property_id, property_name, agency, loan_amount, rate, maturity_date,
+                         term_months, io_months, prepayment_calc,
                          current_loan_balance, is_sold, insert_at)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, false, NOW())
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, NOW())
                     """, [
                         prop_id, prop_name, lender or '',
                         Decimal(str(balance)), str(rate) if rate else '',
-                        mat_date, Decimal(str(balance)),
+                        mat_date, term_months, io_months, prepayment_calc or '',
+                        Decimal(str(balance)),
                     ])
+                else:
+                    # PDF import: upsert by (property_id, agency)
+                    lender_key = (lender or '').strip()
+                    cursor.execute("""
+                        SELECT property_id FROM web_ai.real_estate_owned_managed_properties_loan_details
+                        WHERE property_id = %s AND COALESCE(LTRIM(RTRIM(agency)), '') = %s
+                    """, [prop_id, lender_key])
+                    existing = cursor.fetchone()
+
+                    if existing:
+                        loan_updates = ["current_loan_balance = %s"]
+                        loan_params = [Decimal(str(balance))]
+                        if rate:
+                            loan_updates.append("rate = %s")
+                            loan_params.append(str(rate))
+                        if mat_date:
+                            loan_updates.append("maturity_date = %s")
+                            loan_params.append(mat_date)
+                        if term_months:
+                            loan_updates.append("term_months = %s")
+                            loan_params.append(term_months)
+                        if io_months:
+                            loan_updates.append("io_months = %s")
+                            loan_params.append(io_months)
+                        if prepayment_calc:
+                            loan_updates.append("prepayment_calc = %s")
+                            loan_params.append(prepayment_calc)
+                        loan_params.extend([prop_id, lender_key])
+                        cursor.execute(f"""
+                            UPDATE web_ai.real_estate_owned_managed_properties_loan_details
+                            SET {', '.join(loan_updates)}
+                            WHERE property_id = %s AND COALESCE(LTRIM(RTRIM(agency)), '') = %s
+                        """, loan_params)
+                    else:
+                        cursor.execute("""
+                            INSERT INTO web_ai.real_estate_owned_managed_properties_loan_details
+                            (property_id, property_name, agency, loan_amount, rate, maturity_date,
+                             term_months, io_months, prepayment_calc,
+                             current_loan_balance, is_sold, insert_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, NOW())
+                        """, [
+                            prop_id, prop_name, lender or '',
+                            Decimal(str(balance)), str(rate) if rate else '',
+                            mat_date, term_months, io_months, prepayment_calc or '',
+                            Decimal(str(balance)),
+                        ])
+
+            # No balance but has supplementary fields — update existing record if one exists
+            if not balance and (term_months or io_months or prepayment_calc):
+                supp_updates = []
+                supp_params = []
+                if term_months:
+                    supp_updates.append("term_months = %s")
+                    supp_params.append(term_months)
+                if io_months:
+                    supp_updates.append("io_months = %s")
+                    supp_params.append(io_months)
+                if prepayment_calc:
+                    supp_updates.append("prepayment_calc = %s")
+                    supp_params.append(prepayment_calc)
+                if supp_updates:
+                    supp_params.append(prop_id)
+                    cursor.execute(f"""
+                        UPDATE web_ai.real_estate_owned_managed_properties_loan_details
+                        SET {', '.join(supp_updates)}
+                        WHERE property_id = %s
+                    """, supp_params)
+
+            # Recalculate total loan balance from all loan_details rows for this property
+            cursor.execute("""
+                SELECT COALESCE(SUM(current_loan_balance), 0)
+                FROM web_ai.real_estate_owned_managed_properties_loan_details
+                WHERE property_id = %s
+            """, [prop_id])
+            total_balance = cursor.fetchone()[0]
+            if total_balance:
+                cursor.execute("""
+                    UPDATE web_ai.real_estate_owned_managed_property_stage
+                    SET current_total_loan_balance = %s
+                    WHERE property_id = %s
+                """, [total_balance, prop_id])
 
             # Store matched IDs back into parsed dict for Portfolio write-back
             parsed['_matched_prop_id'] = prop_id
             parsed['_matched_prop_name'] = prop_name
 
-            logger.info("Updated loan for %s (matched: %s): balance=%s, rate=%s",
-                        property_name, prop_name, balance, rate)
+            logger.info("Updated loan for %s (matched: %s): balance=%s, rate=%s, lender=%s",
+                        property_name, prop_name, balance, rate, lender)
             return True
 
     except Exception as exc:
@@ -695,6 +882,7 @@ _COL_KEYWORDS = {
     'lender':        ['agency', 'lender', 'servicer'],
     'loan_amount':   ['loan amount', 'original balance', 'orig loan'],
     'fixed_float':   ['fixed / floating', 'fixed/floating', 'type'],
+    'floating_index': ['floating index', 'floating rate index', 'index'],
 }
 
 # Names that indicate portfolio-level rows, not individual properties
@@ -724,6 +912,9 @@ def _sniff_excel_columns(header_row):
                 continue
             for kw in keywords:
                 if kw in cell_lower:
+                    # "Contractual Maturity Year" shouldn't match maturity — need the date column
+                    if field == 'maturity' and 'year' in cell_lower:
+                        continue
                     col_map[field] = idx
                     break
     return col_map
@@ -767,6 +958,7 @@ def _parse_loan_excel(filepath, filename):
         mat_idx = col_map.get('maturity')
         lender_idx = col_map.get('lender')
         ff_idx = col_map.get('fixed_float')
+        fi_idx = col_map.get('floating_index')
 
         for row in rows[header_idx + 1:]:
             name_val = row[name_idx] if name_idx is not None and name_idx < len(row) else None
@@ -789,7 +981,7 @@ def _parse_loan_excel(filepath, filename):
                 except (ValueError, TypeError):
                     pass
 
-            # Get rate
+            # Get rate — try fixed coupon first, fall back to floating index description
             rate = None
             if rate_idx is not None and rate_idx < len(row):
                 raw_rate = row[rate_idx]
@@ -801,6 +993,10 @@ def _parse_loan_excel(filepath, filename):
                             rate = None
                     except (ValueError, TypeError):
                         pass
+            if rate is None and fi_idx is not None and fi_idx < len(row):
+                raw_fi = row[fi_idx]
+                if raw_fi:
+                    rate = str(raw_fi).strip()  # e.g. "1 mo. USD-SOFR CME Term"
 
             # Get maturity
             maturity = None
@@ -827,6 +1023,11 @@ def _parse_loan_excel(filepath, filename):
                 except (ValueError, TypeError):
                     pass
 
+            # Capture loan type suffix before stripping (e.g. Senior, Supplemental, Mezzanine)
+            loan_type_match = re.search(r'-\s*(Fixed|Floating|Senior|Supplemental|Mezzanine)',
+                                        name_str, flags=re.IGNORECASE)
+            loan_type = loan_type_match.group(1).strip().title() if loan_type_match else None
+
             # Clean up property name: strip suffixes like " - Fixed", " (assumed)"
             clean_name = re.split(r'\s*-\s*(?:Fixed|Floating|Senior|Supplemental|Mezzanine)',
                                   name_str, flags=re.IGNORECASE)[0]
@@ -840,9 +1041,11 @@ def _parse_loan_excel(filepath, filename):
                 'interest_rate': rate,
                 'maturity_date': maturity,
                 'lender': lender,
+                'loan_type': loan_type,
                 'loan_number': None,
                 'monthly_payment': None,
                 'escrow_balance': None,
+                '_from_excel': True,
             })
 
     wb.close()

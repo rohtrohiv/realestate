@@ -27783,24 +27783,26 @@ def activity_feed_api(request):
 	return JsonResponse({'items': feed[:10]})
 
 
-def _build_revenue_occupancy_forecast():
+def _build_revenue_occupancy_forecast(as_of_date=None):
 	"""Build a 6-month forward forecast for revenue and occupancy.
 
-	Hybrid model — uses real unit-level decisions where available, falls back
-	to historical rates only for undecided leases:
+	Decision-based model — confirmed lease decisions flow through directly,
+	undecided leases split using historical calendar-month stay rates:
 
 	  For each future month:
-	  1. Confirmed renewed + MTM → stay at their new_rent (or avg renewal rent).
+	  1. Confirmed renewed + MTM → stay.
 	  2. Confirmed vacating/moved out/transferring → leave.
-	  3. Undecided → apply same-calendar-month historical renewal rate to split
-	     into projected-stay vs projected-leave.
-	  4. Total projected move-outs are capped at the historical seasonal average
-	     to prevent the noisy expiration data from over-projecting turnover.
-	  5. Move-ins use the same-calendar-month historical average.
+	  3. Undecided → apply same-calendar-month historical stay rate.
+	  4. Move-ins from same-calendar-month historical average.
+	  5. No cap on move-outs — confirmed decisions are the signal.
 	  6. Revenue = three buckets:
 	     - Renewals → actual signed new_rent by calendar month
 	     - New move-ins → actual signed EffRent by calendar month
 	     - Non-expiring units → most recent month's actual rev/unit
+
+	Near-term months (1-2 mo) are mostly decided and highly accurate.
+	Further months have more undecided and degrade gracefully — the model
+	self-corrects on each page load as residents make decisions.
 
 	Returns dict with 'labels', 'occupancy', 'revenue', 'units_occupied', 'units_total'
 	or empty dict on failure.
@@ -27808,6 +27810,7 @@ def _build_revenue_occupancy_forecast():
 	from datetime import datetime
 	try:
 		# ── Current baseline ──
+		today = as_of_date or date.today()
 		with connection.cursor() as c:
 			c.execute('''
 				SELECT SUM(total_units), SUM(occupied_units),
@@ -27815,8 +27818,9 @@ def _build_revenue_occupancy_forecast():
 				FROM web_ai.olympus_lease_trend_analysis
 				WHERE snapshot_date = (
 					SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date <= %s
 				) AND equity_partner NOT ILIKE 'Livcor'
-			''')
+			''', [today])
 			row = c.fetchone()
 			if not row or not row[0]:
 				return {}
@@ -27824,8 +27828,6 @@ def _build_revenue_occupancy_forecast():
 			occupied_now = int(row[1])
 			avg_eff_rent = float(row[2])
 			avg_mkt_rent = float(row[3])
-
-		today = date.today()
 		first_of_next = date(today.year, today.month + 1, 1) if today.month < 12 else date(today.year + 1, 1, 1)
 		_end_m = first_of_next.month + 6
 		_end_y = first_of_next.year
@@ -27845,26 +27847,28 @@ def _build_revenue_occupancy_forecast():
 					SUM(CASE WHEN e.decision IN ('Vacating','Moved out','Transferring') THEN 1 ELSE 0 END) AS leaving,
 					SUM(CASE WHEN e.decision = 'MTM' THEN 1 ELSE 0 END) AS mtm,
 					SUM(CASE WHEN e.decision = 'Unknown' OR e.decision IS NULL THEN 1 ELSE 0 END) AS undecided,
-					AVG(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0) AS avg_current_rent,
-					AVG(e.new_rent::numeric) FILTER (
+					COALESCE(SUM(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0), 0) AS total_current_rent,
+					COALESCE(SUM(e.new_rent::numeric) FILTER (
 						WHERE e.decision = 'Renewed' AND e.new_rent::numeric > 0
-					) AS avg_new_rent
+					), 0) AS total_renewal_rent,
+					AVG(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0) AS avg_current_rent
 				FROM web_ai.fact_lease_expiration_renewal e
 				JOIN web_ai.vw_property_source_of_truth sot
 				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
-				WHERE e.import_type = 'Current'
+				WHERE e.import_type = %s
 				  AND e.lease_end_date >= %s AND e.lease_end_date < %s
 				  AND sot.is_current_flag = 'Y'
 				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
 				GROUP BY 1
 				ORDER BY 1
-			''', [first_of_next, end_date])
+			''', ['History' if as_of_date else 'Current', first_of_next, end_date])
 			for row in c.fetchall():
 				monthly_exp[row[0]] = {
 					'total': row[1], 'renewed': row[2], 'leaving': row[3],
 					'mtm': row[4], 'undecided': row[5],
-					'avg_current_rent': float(row[6]) if row[6] else avg_eff_rent,
-					'avg_new_rent': float(row[7]) if row[7] else None,
+					'total_current_rent': float(row[6]),
+					'total_renewal_rent': float(row[7]),
+					'avg_current_rent': float(row[8]) if row[8] else avg_eff_rent,
 				}
 
 		# ── Historical renewal rates by calendar month (decided units only) ──
@@ -27963,37 +27967,21 @@ def _build_revenue_occupancy_forecast():
 				hist_move_in_rent[int(mo)] = float(avg)
 		_fallback_move_in_rent = (sum(hist_move_in_rent.values()) / len(hist_move_in_rent)) if hist_move_in_rent else avg_eff_rent
 
-		# ── Base rent for non-expiring units: most recent month actual rev/unit ──
-		_base_month_start = date(today.year, today.month, 1) if today.day > 15 else \
-		                    (date(today.year, today.month - 1, 1) if today.month > 1 else date(today.year - 1, 12, 1))
-		_base_month_end = date(_base_month_start.year, _base_month_start.month + 1, 1) if _base_month_start.month < 12 \
-		                  else date(_base_month_start.year + 1, 1, 1)
-		base_rev_per_unit = avg_eff_rent  # fallback
-		try:
-			with connection.cursor() as c:
-				c.execute('''
-					SELECT SUM(k.total_rental_income)
-					FROM web_ai.olympus_lease_kpis_trend_monthly k
-					WHERE k.enddateofmonth >= %s AND k.enddateofmonth < %s
-					  AND k.total_rental_income IS NOT NULL
-					  AND k.equity_partner NOT ILIKE 'Livcor'
-				''', [_base_month_start, _base_month_end])
-				_base_rev = c.fetchone()[0]
-			with connection.cursor() as c:
-				c.execute('''
-					SELECT AVG(occ) FROM (
-						SELECT SUM(occupied_units) AS occ
-						FROM web_ai.olympus_lease_trend_analysis
-						WHERE snapshot_date >= %s AND snapshot_date < %s
-						  AND equity_partner NOT ILIKE 'Livcor'
-						GROUP BY snapshot_date
-					) a
-				''', [_base_month_start, _base_month_end])
-				_base_occ = c.fetchone()[0]
-			if _base_rev and _base_occ and float(_base_occ) > 0:
-				base_rev_per_unit = float(_base_rev) / float(_base_occ)
-		except Exception:
-			pass
+		# ── Base portfolio rent: actual total from current occupied units ──
+		# Sum of effective_rent * occupied_units across all properties
+		base_total_rent = avg_eff_rent * occupied_now  # fallback
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT SUM(effective_rent * occupied_units)
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (
+					SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date <= %s
+				) AND equity_partner NOT ILIKE 'Livcor'
+			''', [today])
+			row = c.fetchone()
+			if row and row[0]:
+				base_total_rent = float(row[0])
 
 		# ── Build month-by-month forecast ──
 		labels = []
@@ -28002,7 +27990,6 @@ def _build_revenue_occupancy_forecast():
 		units_occupied_forecast = []
 
 		current_occupied = occupied_now
-		_fallback_outs = 620
 		_fallback_ins = 660
 
 		cur = first_of_next
@@ -28014,45 +28001,48 @@ def _build_revenue_occupancy_forecast():
 
 			exp = monthly_exp.get(mo_key, {
 				'total': 0, 'renewed': 0, 'leaving': 0, 'mtm': 0, 'undecided': 0,
-				'avg_current_rent': avg_eff_rent, 'avg_new_rent': None,
+				'total_current_rent': 0, 'total_renewal_rent': 0,
+				'avg_current_rent': avg_eff_rent,
 			})
 
-			# ── Decisions: use real data + historical rate for undecided ──
+			# ── Decisions ──
+			# Confirmed decisions flow through directly.
+			# Undecided units split using same-calendar-month historical stay rate.
+			# No cap — the confirmed + historical split is the projection.
 			stay_rate = hist_renewal.get(cal_month, 0.50)
 			confirmed_stay = exp['renewed'] + exp['mtm']
 			confirmed_leave = exp['leaving']
 			projected_stay = round(exp['undecided'] * stay_rate)
 			projected_leave = exp['undecided'] - projected_stay
 
-			raw_total_leave = confirmed_leave + projected_leave
-
-			# Cap total move-outs at historical seasonal average so the noisy
-			# expiration data doesn't over-project turnover
-			hist_cap = hist_move_outs.get(cal_month, _fallback_outs)
-			total_leave = min(raw_total_leave, hist_cap)
+			total_leave = confirmed_leave + projected_leave
 			total_stay = confirmed_stay + projected_stay
 
 			# Move-ins from historical seasonal average
 			move_ins = hist_move_ins.get(cal_month, _fallback_ins)
 
+			# ── Occupancy ──
 			net_change = move_ins - total_leave
 			current_occupied = max(0, min(total_units, current_occupied + net_change))
 			occ_pct = round(current_occupied / total_units * 100, 1) if total_units else 0
 
-			# ── Revenue: three buckets with actual signed rents ──
-			# 1. Renewals (confirmed + projected) → actual signed renewal rent
-			# 2. New move-ins → actual signed move-in EffRent
-			# 3. Non-expiring units → current effective rent (most recent rev/unit)
-			mo_renewal_rent = exp['avg_new_rent'] if exp['avg_new_rent'] else hist_renewal_rent.get(cal_month, _fallback_renewal_rent)
+			# ── Revenue: start with actual portfolio rent, adjust for turnover ──
+			# Use actual rent sums from the lease data — not averages * counts
 			mo_move_in_rent = hist_move_in_rent.get(cal_month, _fallback_move_in_rent)
-			non_expiring = max(0, current_occupied - total_stay - move_ins)
 
-			rev_m = round(
-				(exp['renewed'] * mo_renewal_rent +
-				 (exp['mtm'] + projected_stay) * hist_renewal_rent.get(cal_month, _fallback_renewal_rent) +
-				 move_ins * mo_move_in_rent +
-				 non_expiring * base_rev_per_unit) / 1_000_000, 2
-			)
+			# Remove ALL expiring units' actual rent from the base
+			all_expiring_rent = exp['total_current_rent']
+
+			# Add back stayers: confirmed renewals at actual signed new rent,
+			# MTM + projected-stay undecided at historical renewal rent
+			rent_stayers = exp['total_renewal_rent'] + \
+			               (exp['mtm'] + projected_stay) * hist_renewal_rent.get(cal_month, _fallback_renewal_rent)
+
+			# Add move-ins at historical move-in EffRent
+			rent_move_ins = move_ins * mo_move_in_rent
+
+			base_total_rent = base_total_rent - all_expiring_rent + rent_stayers + rent_move_ins
+			rev_m = round(base_total_rent / 1_000_000, 2)
 
 			occ_forecast.append(occ_pct)
 			rev_forecast.append(rev_m)
@@ -29233,6 +29223,86 @@ def overview_page(request):
 	# ── 6-month revenue & occupancy forecast ──
 	forecast_data = _build_revenue_occupancy_forecast()
 
+	# ── Forecast accuracy tracker ──
+	# Save current forecast to JSON. On next load, compare saved predictions
+	# against actuals for months that have since closed.
+	import json as _json
+	_FC_HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_forecast_history.json')
+	forecast_accuracy = []
+	try:
+		# Load saved forecasts
+		_fc_history = {}
+		if os.path.exists(_FC_HISTORY_FILE):
+			with open(_FC_HISTORY_FILE, 'r') as _fh:
+				_fc_history = _json.load(_fh)
+
+		# Compare saved predictions against actuals
+		if _fc_history:
+			_fc_months = {}  # label -> {occ, rev, saved_date}
+			for saved_date, saved_fc in _fc_history.items():
+				for i, lbl in enumerate(saved_fc.get('labels', [])):
+					if lbl not in _fc_months or saved_date < _fc_months[lbl]['saved']:
+						_fc_months[lbl] = {
+							'occ': saved_fc['occupancy'][i],
+							'rev': saved_fc['revenue'][i],
+							'saved': saved_date,
+						}
+
+			# Get actuals for those months
+			with connection.cursor() as _btc:
+				_btc.execute('''
+					SELECT DATE_TRUNC('month', snapshot_date)::date AS mo,
+					       ROUND(SUM(occupied_units)::numeric / NULLIF(SUM(total_units), 0) * 100, 1) AS occ
+					FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date >= %s AND snapshot_date < %s
+					  AND equity_partner NOT ILIKE 'Livcor'
+					GROUP BY 1 ORDER BY 1
+				''', [date(_today.year - 1, _today.month, 1), _today.replace(day=1)])
+				_act_occ = {r[0].strftime('%b-%y'): float(r[1]) for r in _btc.fetchall()}
+
+			with connection.cursor() as _btc:
+				_btc.execute('''
+					SELECT DATE_TRUNC('month', k.enddateofmonth)::date AS mo,
+					       ROUND(SUM(k.total_rental_income) / 1000000.0, 2) AS rev
+					FROM web_ai.olympus_lease_kpis_trend_monthly k
+					WHERE k.enddateofmonth >= %s AND k.enddateofmonth < %s
+					  AND k.total_rental_income IS NOT NULL
+					  AND k.equity_partner NOT ILIKE 'Livcor'
+					GROUP BY 1 ORDER BY 1
+				''', [date(_today.year - 1, _today.month, 1), _today.replace(day=1)])
+				_act_rev = {r[0].strftime('%b-%y'): float(r[1]) for r in _btc.fetchall()}
+
+			for lbl in sorted(_fc_months.keys()):
+				if lbl in _act_occ:
+					fc = _fc_months[lbl]
+					act_rev = _act_rev.get(lbl)
+					forecast_accuracy.append({
+						'month': lbl,
+						'fc_occ': fc['occ'],
+						'act_occ': _act_occ[lbl],
+						'occ_err': round(fc['occ'] - _act_occ[lbl], 1),
+						'fc_rev': fc['rev'],
+						'act_rev': act_rev,
+						'rev_err': round(fc['rev'] - act_rev, 2) if act_rev else None,
+					})
+			# Keep only the 3 most recent
+			forecast_accuracy = forecast_accuracy[-3:]
+
+		# Save current forecast (keyed by today's date, keep last 6 months)
+		if forecast_data and forecast_data.get('labels'):
+			_fc_history[_today.isoformat()] = {
+				'labels': forecast_data['labels'],
+				'occupancy': forecast_data['occupancy'],
+				'revenue': forecast_data['revenue'],
+			}
+			# Prune: keep only entries from last 6 months
+			_cutoff = date(_today.year, _today.month - 6, 1) if _today.month > 6 else date(_today.year - 1, _today.month + 6, 1)
+			_fc_history = {k: v for k, v in _fc_history.items() if k >= _cutoff.isoformat()}
+			with open(_FC_HISTORY_FILE, 'w') as _fh:
+				_json.dump(_fc_history, _fh)
+	except Exception:
+		pass
+
 	# ── Property list & unit count ──
 	# Both current and historical months use vw_property_source_of_truth
 	# (via get_active_properties_for_period) as the single source of truth
@@ -30050,6 +30120,7 @@ def overview_page(request):
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
 		'forecast_json':        json.dumps(forecast_data),
+		'forecast_accuracy':    forecast_accuracy,
 		'rent_analysis_json':   json.dumps({'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
@@ -35848,7 +35919,7 @@ def _load_acquisitions_db():
 		name = (r['property_name'] or '').strip()
 		loans = loan_by_name.get(name, [])
 		lender = (r['lender'] or '').strip() or ((loans[0]['agency'] or '').strip() if loans else '')
-		loan_mat = _ds(loans[0]['maturity_date']) if loans else ''
+		loan_mat = _ds(max((l['maturity_date'] for l in loans if l['maturity_date']), default=None)) if loans else ''
 		current_debt = sum(_f(l['current_loan_balance']) for l in loans) if loans else _f(r['current_total_loan_balance'])
 		TP.append([
 			name,
