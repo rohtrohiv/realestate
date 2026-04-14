@@ -4768,18 +4768,6 @@ var _snapFetching = false;
 var _snapModalOpen = false;
 var _snapSelected = new Set();
 
-// Prefetch snapshot data on page load so exposure card and occupancy table sync immediately
-(function() {
-    fetch('/api/property-snapshots/?' + new URLSearchParams(window.location.search).toString(), { headers: { 'Accept': 'application/json' } })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            _snapshotData = data;
-            if (typeof _syncExposureCard === 'function') _syncExposureCard();
-            if (typeof _syncRenewalConversionCard === 'function') _syncRenewalConversionCard();
-            if (typeof _syncOccupancyTable === 'function') _syncOccupancyTable();
-        })
-        .catch(function() {});
-})();
 
 function _getSnapshotUrl() {
     // Build URL preserving current dashboard filters, with cache-buster
@@ -4850,33 +4838,62 @@ function _syncRenewalConversionCard() {
     }
 }
 
-// Sync units table occupancy from snapshot data (Portfolio Overview formula)
-function _syncOccupancyTable() {
-    if (!_snapshotData || !_snapshotData.occupancy || !_snapshotData.occupancy.rows) return;
-    var occRows = _snapshotData.occupancy.rows;
-    // Build lookup by property name (case-insensitive)
-    var lookup = {};
-    for (var i = 0; i < occRows.length; i++) {
-        var r = occRows[i];
-        lookup[(r.name || '').toLowerCase().trim()] = r;
+function _syncExecRentCard(data) {
+    var erData = data && data.executed_rent_yoy;
+    if (erData && erData.rows && erData.rows.length) {
+        // Same-store: only properties with both prior and current rent
+        var sumPrior = 0, sumCurr = 0, count = 0;
+        erData.rows.forEach(function(r) {
+            if (r.prior_rent != null && r.curr_rent != null) {
+                sumPrior += r.prior_rent;
+                sumCurr += r.curr_rent;
+                count++;
+            }
+        });
+        if (count > 0 && sumPrior > 0) {
+            var avgPrior = sumPrior / count;
+            var avgCurr = sumCurr / count;
+            var delta = avgCurr - avgPrior;
+            var pct = (delta / avgPrior) * 100;
+            var card = document.getElementById('executed-rent-yoy-card');
+            if (card) {
+                var valEl = card.querySelector('div.value') || card.querySelector('.value');
+                if (!valEl) {
+                    var allDivs = card.querySelectorAll('div');
+                    for (var j = 0; j < allDivs.length; j++) {
+                        var txt = allDivs[j].textContent.trim();
+                        if (txt.match(/^[+-]?\d+\.\d+%$/) || txt === '--') { valEl = allDivs[j]; break; }
+                    }
+                }
+                if (valEl) valEl.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+            }
+        }
     }
-    // Update each row in the units table
-    var tableRows = document.querySelectorAll('#units-table .units-row');
-    for (var j = 0; j < tableRows.length; j++) {
-        var tr = tableRows[j];
-        var propName = (tr.getAttribute('data-property-name') || '').toLowerCase().trim();
-        var match = lookup[propName];
-        if (match) {
-            // Update data attributes
-            tr.setAttribute('data-total-units', match.total || 0);
-            tr.setAttribute('data-occupied-units', match.occupied || 0);
-            tr.setAttribute('data-occupancy-pct', match.value || 0);
-            // Update visible cells: Total Units (col 3), Occupied Units (col 4), Occupancy % (col 5)
-            var cells = tr.querySelectorAll('td');
-            if (cells.length >= 5) {
-                cells[2].textContent = (match.total || 0).toLocaleString();
-                cells[3].textContent = (match.occupied || 0).toLocaleString();
-                cells[4].textContent = (match.value || 0).toFixed(1) + '%';
+}
+
+function _syncNoiCard(data) {
+    var noiData = data && data.noi_percent_revenue;
+    if (noiData && noiData.rows && noiData.rows.length) {
+        var sumVal = 0, count = 0;
+        noiData.rows.forEach(function(r) {
+            if (r.value !== null && r.value !== undefined && !r.transition) {
+                sumVal += (parseFloat(r.value) || 0);
+                count++;
+            }
+        });
+        if (count > 0) {
+            var avg = sumVal / count;
+            var card = document.getElementById('noi-percent-card');
+            if (card) {
+                var valEl = card.querySelector('div.value') || card.querySelector('.value');
+                if (!valEl) {
+                    var allDivs = card.querySelectorAll('div');
+                    for (var j = 0; j < allDivs.length; j++) {
+                        var txt = allDivs[j].textContent.trim();
+                        if (txt.match(/^\d+\.\d+%$/) || txt === 'N/A' || txt === '--') { valEl = allDivs[j]; break; }
+                    }
+                }
+                if (valEl) valEl.textContent = avg.toFixed(2) + '%';
             }
         }
     }
@@ -4893,7 +4910,8 @@ function _fetchSnapshots(kpiKey) {
             _snapFetching = false;
             _syncExposureCard();
             _syncRenewalConversionCard();
-            _syncOccupancyTable();
+            _syncNoiCard(data);
+            _syncExecRentCard(data);
             // Only populate if the modal is still open (user didn't close it mid-fetch)
             if (_snapModalOpen) _showSnapshot(kpiKey);
         })
@@ -4904,6 +4922,26 @@ function _fetchSnapshots(kpiKey) {
             }
         });
 }
+
+// Preload snapshot data on page load so card values sync immediately
+document.addEventListener('DOMContentLoaded', function() {
+    if (!_snapshotData && !_snapFetching) {
+        _snapFetching = true;
+        fetch(_getSnapshotUrl(), { headers: { 'Accept': 'application/json' } })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                _snapshotData = data;
+                _propInfoMap = data._prop_info || {};
+                _snapFetching = false;
+                _syncExposureCard();
+                _syncRenewalConversionCard();
+                _syncNoiCard(data);
+                _syncExecRentCard(data);
+                if (_snapModalOpen && _snapCurrentKey) _showSnapshot(_snapCurrentKey);
+            })
+            .catch(function() { _snapFetching = false; });
+    }
+});
 
 function _showSnapshot(kpiKey) {
     var kpi = _snapshotData[kpiKey];
@@ -5170,13 +5208,17 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
     } else if (hasExecRentYoy) {
-        var _erSumPrior = 0, _erSumCurr = 0, _erCntPrior = 0, _erCntCurr = 0;
+        // Same-store only: include properties that have BOTH prior and current rent
+        var _erSumPrior = 0, _erSumCurr = 0, _erCntSS = 0;
         sorted.forEach(function(r) {
-            if (r.prior_rent != null) { _erSumPrior += r.prior_rent; _erCntPrior++; }
-            if (r.curr_rent != null) { _erSumCurr += r.curr_rent; _erCntCurr++; }
+            if (r.prior_rent != null && r.curr_rent != null) {
+                _erSumPrior += r.prior_rent;
+                _erSumCurr += r.curr_rent;
+                _erCntSS++;
+            }
         });
-        var _erAvgPrior = _erCntPrior > 0 ? _erSumPrior / _erCntPrior : null;
-        var _erAvgCurr = _erCntCurr > 0 ? _erSumCurr / _erCntCurr : null;
+        var _erAvgPrior = _erCntSS > 0 ? _erSumPrior / _erCntSS : null;
+        var _erAvgCurr = _erCntSS > 0 ? _erSumCurr / _erCntSS : null;
         var _erAvgDollar = (_erAvgPrior != null && _erAvgCurr != null) ? _erAvgCurr - _erAvgPrior : null;
         var _erAvgPct = (_erAvgPrior != null && _erAvgPrior > 0 && _erAvgCurr != null) ? ((_erAvgCurr - _erAvgPrior) / _erAvgPrior * 100) : null;
         var _erFtColor = _erAvgDollar != null ? (_erAvgDollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
