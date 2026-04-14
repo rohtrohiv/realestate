@@ -20499,6 +20499,9 @@ def property_snapshots_api(request, _as_of_date=None):
 				_row['gross_rent'] = _enr.get('gross_rent')
 				_row['eff_sqft'] = _enr.get('eff_sqft')
 				_row['gross_sqft'] = _enr.get('gross_sqft')
+				# Override main value with eff_sqft so ranking card matches property page
+				if _enr.get('eff_sqft') is not None:
+					_row['value'] = _enr['eff_sqft']
 	except Exception as _enr_exc:
 		print(f'[SNAPSHOT] In-Place Rent/SqFt enrichment failed: {_enr_exc}')
 		import traceback; traceback.print_exc()
