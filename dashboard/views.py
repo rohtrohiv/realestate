@@ -17438,10 +17438,15 @@ def dashboard(request):
 							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_qyr)[2:]}')
 			elif sel_mode == 'year' and selected_years:
 				for _enr_y in selected_years:
-					if _enr_y and _enr_y != 'all':
-						_period_date_ranges.append((f'{_enr_y}-01-01', f'{_enr_y}-12-31'))
-						for _enr_m in range(1, 13):
-							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_y)[2:]}')
+					# Only accept 4-digit numeric year strings — sentinel values
+					# like 'all' or 'All time' must be skipped to avoid
+					# producing invalid SQL date literals like "All time-01-01".
+					_enr_y_str = str(_enr_y or '').strip()
+					if not _enr_y_str.isdigit() or len(_enr_y_str) != 4:
+						continue
+					_period_date_ranges.append((f'{_enr_y_str}-01-01', f'{_enr_y_str}-12-31'))
+					for _enr_m in range(1, 13):
+						_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{_enr_y_str[2:]}')
 
 			def _build_period_date_filter(col_name):
 				"""Build a period-aware WHERE clause for a given date column."""
@@ -18889,16 +18894,17 @@ def property_snapshots_api(request, _as_of_date=None):
 				'service_request', 'average_turn_time', 'total_rental_income',
 				'total_operating_expense',
 			))
+		# Initialize maps up-front so downstream blocks (exposure PIT, scorecard
+		# filtering, etc.) don't blow up with UnboundLocalError when the user's
+		# RLS scope yields no KPI rows (e.g. spbusinessmanagers with no
+		# assigned properties).
+		_name_to_code = {}
+		_prop_map = {}
+		_prop_total_units = {}
+		_prop_occupied_units = {}
+		_prop_occupancy_pct = {}
 		if rows:
 			exp, deli, rc, sr, att, rev, opex = [], [], [], [], [], [], []
-			# Build property name -> code map for enrichment
-			_name_to_code = {}
-			# Build property_number -> property_name map for renewal lookup
-			_prop_map = {}
-			# Get total_units + occupancy from snapshot for exposure totals & expense enrichment
-			_prop_total_units = {}
-			_prop_occupied_units = {}
-			_prop_occupancy_pct = {}
 			try:
 				_snap_date_for_units = latest
 				with connection.cursor() as _tu_cur:
@@ -28549,6 +28555,21 @@ def _build_revenue_occupancy_forecast(as_of_date=None):
 		print(f'[FORECAST] failed: {exc}')
 		import traceback; traceback.print_exc()
 		return {}
+
+
+@login_required
+def home_redirect(request):
+	"""Root URL dispatcher: route users based on their group.
+
+	spbusinessmanagers → /dashboard/
+	everyone else      → overview page (default landing)
+	"""
+	group_slugs = _get_user_group_slugs(request)
+	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
+	if 'spbusinessmanagers' in group_slugs and not (group_slugs & full_access_groups):
+		from django.shortcuts import redirect
+		return redirect('/dashboard/')
+	return overview_page(request)
 
 
 @login_required

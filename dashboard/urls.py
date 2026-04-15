@@ -4,7 +4,7 @@ from . import sms_receipt
 from . import teams_bot
 
 urlpatterns = [
-    path('', views.overview_page, name='home'),
+    path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
     #path('analytics/', views.property_analytics, name='property_analytics'),
     path('analytics/', views.advanced_analytics, name='advanced_analytics'),
