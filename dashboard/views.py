@@ -16799,6 +16799,11 @@ def dashboard(request):
 		# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
 		# Current month: live drill-through. Historical: PIT reconstruction.
 		_dashboard_is_historical = not _dashboard_is_current_month
+		# RLS flag — True when user has a restricted property scope.
+		# Needed so we can distinguish "RLS yielded empty set" (must block
+		# everything) from "KPI table had no matching period rows" (fall
+		# through to all communities).
+		_db_rls_active = allowed_property_names is not None
 		try:
 			_db_exp_date = None
 			_db_pm = request.GET.get('period_month', '').strip()
@@ -16822,6 +16827,18 @@ def dashboard(request):
 					.filter(enddateofmonth=_db_kpi_latest)
 					.values_list('property_name', flat=True).distinct()
 				) if _db_kpi_latest else set()
+				# RLS: push user-scope into the SQL so we never aggregate
+				# non-accessible units.
+				#   None → full access; [] → 1=0; list → community_name IN (...)
+				_db_exp_rls_clause = ''
+				_db_exp_rls_params = []
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_db_exp_ph = ','.join(['%s'] * len(allowed_property_names))
+						_db_exp_rls_clause = f' AND community_name IN ({_db_exp_ph})'
+						_db_exp_rls_params = list(allowed_property_names)
+					else:
+						_db_exp_rls_clause = ' AND 1=0'
 				with connection.cursor() as _db_exp_cur:
 					_db_exp_cur.execute("""
 						SELECT community_name,
@@ -16845,18 +16862,27 @@ def dashboard(request):
 						           )
 						       ) AS expiring
 						FROM web_ai.total_unit_occupancy_drill_through dt
-						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'""" + _db_exp_rls_clause + """
 						GROUP BY community_name
 					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
 					      'NTV Not Leased',
-					      _exp_today, _exp_cutoff])
+					      _exp_today, _exp_cutoff] + _db_exp_rls_params)
 					_exp_total = 0
 					_exp_exposed = 0
 					for _name, _units, _vac, _ntv, _expiring in _db_exp_cur.fetchall():
 						if not _name or not _units:
 							continue
-						if _db_kpi_names and _name not in _db_kpi_names:
-							continue
+						# Distinguish "RLS scoped set empty" vs "no KPI rows".
+						# When RLS is active, always require _db_kpi_names
+						# membership (empty set → every row filtered out);
+						# otherwise fall through to the legacy "skip only if
+						# the community is not in any KPI row at all" rule.
+						if _db_rls_active:
+							if _name not in _db_kpi_names:
+								continue
+						else:
+							if _db_kpi_names and _name not in _db_kpi_names:
+								continue
 						_exp_total += _units
 						_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
 					if _exp_total > 0:
@@ -16872,6 +16898,18 @@ def dashboard(request):
 				# Same exclusions: Vacant not leased, NTV not leased, Expiring not renewed.
 				from datetime import timedelta as _exp_td
 				_db_exp_end = _db_exp_date + _exp_td(days=56)
+				# RLS: restrict the d.property_number set to the user's
+				# allowed codes when RLS is active.
+				#   None → full access; [] → 1=0; list → intersect with IN (...)
+				_db_pit_rls_clause = ''
+				_db_pit_rls_params = []
+				if allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_db_pit_ph = ','.join(['%s'] * len(allowed_property_numbers))
+						_db_pit_rls_clause = f' AND d.property_number IN ({_db_pit_ph})'
+						_db_pit_rls_params = list(allowed_property_numbers)
+					else:
+						_db_pit_rls_clause = ' AND 1=0'
 				with connection.cursor() as _db_exp_cur:
 					_db_exp_cur.execute("""
 						WITH unit_status AS (
@@ -16900,7 +16938,7 @@ def dashboard(request):
 							WHERE d.property_number IN (
 								SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
 								WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
-							)
+							)""" + _db_pit_rls_clause + """
 						)
 						SELECT COUNT(*) AS total,
 							COUNT(*) FILTER (WHERE pit_status = 'Vacant'
@@ -16914,7 +16952,7 @@ def dashboard(request):
 							) AS exposed
 						FROM unit_status
 					""", [_db_exp_date, _db_exp_date, _db_exp_date, _db_exp_date, _db_exp_end,
-					      _db_exp_date, _db_exp_date, _db_exp_date,
+					      _db_exp_date, _db_exp_date, _db_exp_date] + _db_pit_rls_params + [
 					      _db_exp_date, _db_exp_date])
 					_db_exp_r = _db_exp_cur.fetchone()
 					if _db_exp_r and _db_exp_r[0] and _db_exp_r[0] > 0:
