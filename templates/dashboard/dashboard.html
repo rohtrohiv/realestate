@@ -1101,8 +1101,22 @@ a.card.kpi:hover, div.card.kpi:hover {
             </div>
           </div>
 
-          <!-- Portfolio Summary -->
-          {% if kpi.occupancy_raw or kpi.exposure or kpi.delinquency or kpi.renewal_conversion %}
+          <!-- No Property Access Banner (BM users with empty RLS scope) -->
+          {% if no_property_access %}
+          <div role="alert" style="background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;padding:14px 18px;border-radius:8px;margin:16px 0;display:flex;align-items:flex-start;gap:12px;">
+            <span style="font-size:20px;line-height:1;">&#9888;</span>
+            <div style="flex:1;">
+              <div style="font-weight:700;margin-bottom:4px;">No properties assigned to your account</div>
+              <div style="font-size:13px;line-height:1.5;">
+                All KPI metrics will show as <strong>&mdash;</strong> until your administrator grants property access.
+                Please contact your administrator to request access.
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Portfolio Summary (suppressed when no property access) -->
+          {% if not no_property_access %}{% if kpi.occupancy_raw or kpi.exposure or kpi.delinquency or kpi.renewal_conversion %}
           <div class="portfolio-summary">
             <p class="portfolio-summary-title">Portfolio Summary</p>
             <p class="portfolio-summary-text">
@@ -1114,7 +1128,7 @@ a.card.kpi:hover, div.card.kpi:hover {
               {% if kpi.avg_turn_time %}Avg turn time is {% if kpi.avg_turn_time <= 10 %}<span class="ps-strong">fast</span>{% elif kpi.avg_turn_time <= 14 %}<span class="ps-watch">average</span>{% else %}<span class="ps-weak">slow</span>{% endif %} at {{ kpi.avg_turn_time }} days.{% endif %}
             </p>
           </div>
-          {% endif %}
+          {% endif %}{% endif %}
 
           {% include 'dashboard/partials/_dashboard_kpi_cards.html' %}
         </div>
@@ -1539,6 +1553,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                         <div class="chart-card-title">Rent Comparison</div>
                         <div class="chart-card-sub">Market Rent vs Effective Rent</div>
                     </div>
+                    {% if not no_property_access %}
                     <div class="chart-gauge-wrap">
                       <svg width="100" height="82" viewBox="0 0 100 82">
                         <defs><linearGradient id="rentGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#2E86C1"/><stop offset="100%" stop-color="#1B4F72"/></linearGradient></defs>
@@ -1547,9 +1562,18 @@ a.card.kpi:hover, div.card.kpi:hover {
                       </svg>
                       <div class="chart-gauge-center"><div class="chart-gauge-val" id="rentGaugeVal">--</div><div class="chart-gauge-lbl">Eff. Rent</div></div>
                     </div>
+                    {% endif %}
                 </div>
                 <div class="chart-canvas-wrap">
+                    {% if no_property_access %}
+                    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#94A3B8;text-align:center;padding:24px;">
+                      <div style="font-size:32px;line-height:1;margin-bottom:8px;">&mdash;</div>
+                      <div style="font-size:13px;font-weight:600;color:#6D6A63;">No chart data</div>
+                      <div style="font-size:11px;margin-top:4px;">No property access</div>
+                    </div>
+                    {% else %}
                     <canvas id="chartRent"></canvas>
+                    {% endif %}
                 </div>
             </div>
 
@@ -1560,6 +1584,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                         <div class="chart-card-title">Occupancy &amp; Revenue</div>
                         <div class="chart-card-sub">Occupancy % vs Revenue ($k)</div>
                     </div>
+                    {% if not no_property_access %}
                     <div style="display:flex;align-items:flex-start;gap:8px;">
                       <div class="chart-gauge-wrap">
                         <svg width="100" height="82" viewBox="0 0 100 82">
@@ -1575,9 +1600,18 @@ a.card.kpi:hover, div.card.kpi:hover {
                         </a>
                       </div>
                     </div>
+                    {% endif %}
                 </div>
                 <div class="chart-canvas-wrap">
+                    {% if no_property_access %}
+                    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#94A3B8;text-align:center;padding:24px;">
+                      <div style="font-size:32px;line-height:1;margin-bottom:8px;">&mdash;</div>
+                      <div style="font-size:13px;font-weight:600;color:#6D6A63;">No chart data</div>
+                      <div style="font-size:11px;margin-top:4px;">No property access</div>
+                    </div>
+                    {% else %}
                     <canvas id="chartOccRev"></canvas>
+                    {% endif %}
                 </div>
             </div>
 
@@ -1590,7 +1624,15 @@ a.card.kpi:hover, div.card.kpi:hover {
                     </div>
                 </div>
                 <div class="chart-canvas-wrap">
+                    {% if no_property_access %}
+                    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#94A3B8;text-align:center;padding:24px;">
+                      <div style="font-size:32px;line-height:1;margin-bottom:8px;">&mdash;</div>
+                      <div style="font-size:13px;font-weight:600;color:#6D6A63;">No chart data</div>
+                      <div style="font-size:11px;margin-top:4px;">No property access</div>
+                    </div>
+                    {% else %}
                     <canvas id="chartRenewals"></canvas>
+                    {% endif %}
                 </div>
             </div>
 
@@ -1608,7 +1650,15 @@ a.card.kpi:hover, div.card.kpi:hover {
                     </div>
                 </div>
                 <div class="chart-canvas-wrap">
+                    {% if no_property_access %}
+                    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#94A3B8;text-align:center;padding:24px;">
+                      <div style="font-size:32px;line-height:1;margin-bottom:8px;">&mdash;</div>
+                      <div style="font-size:13px;font-weight:600;color:#6D6A63;">No chart data</div>
+                      <div style="font-size:11px;margin-top:4px;">No property access</div>
+                    </div>
+                    {% else %}
                     <canvas id="chartMoveOut"></canvas>
+                    {% endif %}
                 </div>
             </div>
             <!--

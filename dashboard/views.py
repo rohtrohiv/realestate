@@ -18779,6 +18779,26 @@ def dashboard(request):
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
+	# RLS empty-scope flag — used by template to render "no property access"
+	# banner and to suppress misleading 0/N/A values in KPI cards.
+	# allowed_property_names = None  → full access; non-empty list → has scope.
+	# Empty list (or empty numbers) means the user is RLS-restricted but has
+	# no assigned properties yet.
+	context['no_property_access'] = (
+		(allowed_property_names is not None and not allowed_property_names)
+		or (allowed_property_numbers is not None and not allowed_property_numbers)
+	)
+	if context['no_property_access']:
+		_db_email = (
+			getattr(request.user, 'email', '')
+			or getattr(getattr(request, 'sso_profile', None) or {}, 'get', lambda *a: '')('email')
+			or ''
+		)
+		logger.warning(
+			"Dashboard rendered with no property access for user %s (groups=%s)",
+			_db_email or getattr(request.user, 'username', 'unknown'),
+			list(_get_user_group_slugs(request)),
+		)
 	# Fetch user signature for email builders
 	try:
 		from .graph_api import get_user_signature as _db_get_sig
