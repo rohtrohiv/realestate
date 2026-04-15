@@ -131,7 +131,7 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 .li-col-type{font-size:12px;font-weight:600;color:#1C2C4A;min-width:80px;flex-shrink:0}
 .li-col-desc{font-size:12.5px;color:#5A5A6E;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .li-col-amt{font-size:13px;font-weight:600;color:#1A1A2E;font-variant-numeric:tabular-nums;flex-shrink:0;min-width:70px;text-align:right}
-.line-item-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px}
+.line-item-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
 .draft-banner{background:#FDF5E8;border:1px solid #E8C97A;border-radius:8px;padding:10px 16px;font-size:13px;color:#7A4500;display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;max-width:700px}
 .draft-banner-btns{display:flex;gap:8px}
 .split-toggle-row{display:flex;align-items:center;gap:9px;padding:9px 12px;background:#F8F7F3;border:1px solid #E5E3DA;border-radius:6px;cursor:pointer;user-select:none;transition:background 0.13s;margin-top:8px}
@@ -263,6 +263,119 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
   .approval-card{break-inside:avoid;border:1px solid #ccc}
   body{font-size:12px}
 }
+
+/* ===== ENHANCED NEW EXPENSE REPORT STYLES ===== */
+
+/* Card elevation */
+.report-meta-card,.report-items-card,.report-total-bar{box-shadow:0 1px 3px rgba(0,0,0,0.04),0 4px 12px rgba(0,0,0,0.03)}
+.report-meta-card{border-radius:12px;border-color:#E8E6DE}
+.report-items-card{border-radius:12px;border-color:#E8E6DE;overflow:hidden}
+
+/* Section header accent */
+.report-meta-label{position:relative;padding-left:14px;font-size:11.5px;letter-spacing:0.08em;color:#1C2C4A}
+.report-meta-label::before{content:'';position:absolute;left:0;top:50%;transform:translateY(-50%);width:3px;height:18px;background:linear-gradient(180deg,#C9A96E,#B8964A);border-radius:2px}
+.report-meta-label svg{color:#C9A96E}
+
+/* Enhanced form inputs */
+.form-input:focus,.form-select:focus,.form-textarea:focus{border-color:#C9A96E;box-shadow:0 0 0 3px rgba(201,169,110,0.1);background:#fff}
+
+/* Receipt drop zone — compact strip */
+.receipt-drop-zone{display:flex;align-items:center;gap:12px;border:1.5px dashed #C8C4B8;border-radius:10px;background:#FAFAF8;padding:10px 16px;margin-bottom:14px;transition:all 0.2s ease;cursor:pointer;position:relative}
+.receipt-drop-zone:hover{border-color:#C9A96E;background:#FDF8EE}
+.receipt-drop-zone.active{border-color:#C9A96E;background:#FDF8EE;box-shadow:0 0 0 3px rgba(201,169,110,0.12)}
+.receipt-drop-icon{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#1C2C4A 0%,#2A4070 100%);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 1px 4px rgba(28,44,74,0.15)}
+.receipt-drop-title{font-size:13px;font-weight:600;color:#1C2C4A;letter-spacing:-0.01em}
+.receipt-drop-sub{font-size:11.5px;color:#9A9AAE;margin-top:1px}
+.receipt-drop-cta{margin-left:auto;font-size:11.5px;font-weight:500;color:#C9A96E;text-transform:uppercase;letter-spacing:0.06em;flex-shrink:0}
+
+/* Segmented type control */
+.type-segmented{display:inline-flex;background:#F0EEE6;border-radius:8px;padding:3px;gap:2px}
+.type-seg-btn{padding:6px 16px;border-radius:6px;font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer;border:none;background:transparent;color:#7A7A8E;transition:all 0.18s ease;white-space:nowrap}
+.type-seg-btn:hover{color:#4A4A5E}
+.type-seg-btn.active{background:#1C2C4A;color:#fff;box-shadow:0 1px 4px rgba(28,44,74,0.2)}
+
+/* Enhanced line item header */
+.line-item-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.line-item-badge{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#1C2C4A 0%,#2A4070 100%);color:#fff;font-size:11px;font-weight:700;flex-shrink:0;box-shadow:0 1px 4px rgba(28,44,74,0.15)}
+
+/* Enhanced collapsed row */
+.line-item-collapsed{padding:12px 18px;transition:all 0.15s ease}
+.line-item-collapsed:hover{background:#FAFAF8;box-shadow:inset 3px 0 0 #C9A96E}
+.li-col-num{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#F0EEE6 0%,#E8E6DE 100%);color:#5A5A6E;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all 0.15s}
+.line-item-collapsed:hover .li-col-num{background:linear-gradient(135deg,#1C2C4A 0%,#2A4070 100%);color:#fff}
+
+/* Premium total bar */
+.report-total-bar{background:linear-gradient(135deg,#1C2C4A 0%,#243B62 100%);border:none;border-radius:12px;padding:16px 22px;color:#fff;box-shadow:0 2px 8px rgba(28,44,74,0.18)}
+.report-total-label{font-size:13px;color:rgba(255,255,255,0.7)}
+.report-total-count{font-size:11.5px;color:rgba(201,169,110,0.8);margin-top:2px}
+.report-total-amount{font-size:22px;font-weight:700;color:#fff;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+
+/* Enhanced action footer */
+.report-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:4px;padding:16px 0}
+.report-actions .btn-primary{padding:11px 24px;font-size:14px;font-weight:600;border-radius:8px;background:linear-gradient(135deg,#C9A96E 0%,#B8964A 100%);color:#fff;box-shadow:0 2px 8px rgba(201,169,110,0.25);transition:all 0.2s}
+.report-actions .btn-primary:hover{box-shadow:0 4px 16px rgba(201,169,110,0.35);transform:translateY(-1px)}
+.report-actions .btn-secondary{padding:11px 20px;font-size:14px;border-radius:8px}
+
+/* Line items card header */
+.report-items-header{padding:16px 20px;background:linear-gradient(135deg,#FAFAF8 0%,#F8F7F3 100%)}
+.report-items-title{font-size:14px;font-weight:600;color:#1C2C4A;display:flex;align-items:center;gap:8px}
+
+/* Remove button redesign */
+.li-remove-btn{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:#9A9AAE;background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 10px;cursor:pointer;font-family:inherit;transition:all 0.15s}
+.li-remove-btn:hover{color:#A32020;background:#FFF5F5;border-color:#F4B8B8}
+
+/* Page header enhancement */
+.page-header-enhanced{margin-bottom:24px;padding-bottom:20px;border-bottom:1px solid #E8E6DE}
+.page-title-row{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.page-icon{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#1C2C4A 0%,#2A4070 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(28,44,74,0.15);flex-shrink:0}
+.page-icon svg{color:#C9A96E}
+
+/* Add line item button */
+.add-line-btn{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:#1C2C4A;background:transparent;border:none;cursor:pointer;font-family:inherit;padding:6px 12px;border-radius:6px;transition:all 0.15s}
+.add-line-btn:hover{background:#EEF3FB;color:#2D5A9E}
+
+/* Inline editable title — input sizes to content via mirror span */
+.inline-title-wrap{display:inline-flex;align-items:center;gap:14px;max-width:100%;margin-left:-6px}
+.title-input-mirror{position:relative;display:inline-block;min-width:280px;max-width:100%}
+.title-sizer{visibility:hidden;white-space:pre;padding:3px 6px;font-family:inherit;font-size:24px;font-weight:600;letter-spacing:-0.03em;line-height:1.25;display:block;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.required-mark{color:#E24B4A;font-weight:600;font-size:18px;line-height:1;flex-shrink:0;user-select:none}
+.subtitle-required-mark{font-size:13px}
+.title-edit-hint{color:#BDB9AE;opacity:0.55;flex-shrink:0;transition:all 0.15s;cursor:pointer}
+.inline-title-wrap:hover .title-edit-hint{opacity:1;color:#C9A96E}
+.inline-title-wrap:focus-within .title-edit-hint{opacity:0}
+.title-hint{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:#92600A;text-transform:uppercase;letter-spacing:0.08em;background:#FDF5E8;border:1px solid #E8C97A;padding:4px 10px;border-radius:14px;flex-shrink:0;animation:hint-pulse 2.4s ease-in-out infinite;transition:opacity 0.2s}
+.title-hint::before{content:'';display:inline-block;width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-right:6px solid #C9A96E;margin-right:1px}
+.inline-title-wrap:focus-within .title-hint{opacity:0;pointer-events:none}
+@keyframes hint-pulse{0%,100%{box-shadow:0 0 0 0 rgba(201,169,110,0.4)}50%{box-shadow:0 0 0 6px rgba(201,169,110,0)}}
+
+/* Header chrome row — policy + draft pill side-by-side */
+.header-chrome-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.draft-pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;background:#FDF5E8;border:1px solid #E8C97A;border-radius:6px;font-size:12px;color:#7A4500;font-weight:500}
+.draft-pill-dot{width:6px;height:6px;border-radius:50%;background:#C9A96E;flex-shrink:0;animation:pulse-amber 2s ease-in-out infinite}
+@keyframes pulse-amber{0%,100%{opacity:1}50%{opacity:0.4}}
+.draft-pill-btn{background:transparent;border:none;color:#7A4500;font-size:11.5px;font-weight:600;cursor:pointer;padding:2px 6px;border-radius:4px;font-family:inherit;text-transform:uppercase;letter-spacing:0.04em;transition:background 0.15s}
+.draft-pill-btn:hover{background:rgba(201,169,110,0.2)}
+.draft-pill-btn.discard{color:#9A6A3A}
+.draft-pill-sep{width:1px;height:14px;background:#E8C97A;flex-shrink:0}
+
+/* Inline editable title + subtitle */
+.inline-title-input{position:absolute;left:0;top:0;width:100%;height:100%;font-family:inherit;font-size:24px;font-weight:600;color:#1A1A2E;letter-spacing:-0.03em;border:none;background:transparent;padding:3px 6px;margin:0;border-radius:6px;outline:none;transition:background 0.15s,box-shadow 0.15s;line-height:1.25}
+.inline-title-input:hover{background:#F4F3EF}
+.inline-title-input:focus{background:#FDF8EE;box-shadow:inset 0 -2px 0 #C9A96E}
+.inline-title-input::placeholder{color:#BDB9AE;font-weight:500}
+.inline-title-input.err{box-shadow:inset 0 -2px 0 #E24B4A}
+.inline-title-input.err::placeholder{color:#E89B9B}
+.inline-subtitle-wrap{display:inline-flex;align-items:center;gap:14px;max-width:100%;margin-left:-6px;margin-top:6px}
+.subtitle-input-mirror{position:relative;display:inline-block;min-width:280px;max-width:100%}
+.subtitle-sizer{visibility:hidden;white-space:pre;padding:3px 6px;font-family:inherit;font-size:13px;line-height:1.5;display:block;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.inline-subtitle-wrap:focus-within .title-hint{opacity:0;pointer-events:none}
+.subtitle-hint{font-size:10px;padding:3px 9px}
+.inline-subtitle-input{position:absolute;left:0;top:0;width:100%;height:100%;font-family:inherit;font-size:13px;color:#5A5A6E;border:none;background:transparent;padding:3px 6px;margin:0;border-radius:6px;outline:none;transition:background 0.15s,box-shadow 0.15s,color 0.15s}
+.inline-subtitle-input:hover{background:#F4F3EF}
+.inline-subtitle-input:focus{background:#FDF8EE;color:#1A1A2E;box-shadow:inset 0 -2px 0 #C9A96E}
+.inline-subtitle-input::placeholder{color:#BDB9AE;font-style:italic}
+.inline-subtitle-input.err{box-shadow:inset 0 -2px 0 #E24B4A}
+.inline-subtitle-input.err::placeholder{color:#E89B9B}
 </style>
 {% endblock %}
 
@@ -271,6 +384,9 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 {% endblock %}
 
 {% block extra_scripts %}
+{{ expense_properties|json_script:"expense-properties-data" }}
+{{ expense_property_locations|json_script:"expense-property-locations-data" }}
+{{ expense_categories|json_script:"expense-categories-data" }}
 <script>
 window.EXPENSE_USER = {
   name: "{{ user.get_full_name|default:user.username|escapejs }}",
@@ -285,17 +401,11 @@ window.GOOGLE_MAPS_KEY = "{{ google_maps_key|default:'' }}";
 <script type="text/babel">
 const {useState,useRef,useEffect,useCallback}=React;
 
-let PROPERTIES=['Loading...'];
-let PROPERTY_LOCATIONS=[];
-fetch('/api/expense-properties/').then(r=>r.json()).then(d=>{
-  const sorted=[...d.properties].sort((a,b)=>(a.code||0)-(b.code||0));
-  PROPERTIES=sorted.map(p=>p.code+' - '+p.name);
-  PROPERTY_LOCATIONS=sorted.filter(p=>p.address).map(p=>({label:p.code+' - '+p.name,address:p.address}));
-}).catch(()=>{PROPERTIES=['HQ / Corporate'];});
-let CATEGORIES=['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Other'];
-fetch('/api/expense-categories/').then(r=>r.json()).then(d=>{
-  if(d.categories&&d.categories.length>0)CATEGORIES=d.categories.filter(c=>c.is_active).sort((a,b)=>a.sort_order-b.sort_order).map(c=>c.name);
-}).catch(()=>{});
+// Static lookups embedded server-side via json_script (no API round-trip on load).
+const _readEmbedded=(id,fallback)=>{try{const el=document.getElementById(id);return el?JSON.parse(el.textContent):fallback;}catch{return fallback;}};
+let PROPERTIES=_readEmbedded('expense-properties-data',['HQ / Corporate']);
+let PROPERTY_LOCATIONS=_readEmbedded('expense-property-locations-data',[]);
+let CATEGORIES=_readEmbedded('expense-categories-data',['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Other']);
 const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
 const CUR_YEAR=new Date().getFullYear();
@@ -1015,22 +1125,23 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
 
   return(
     <div className="line-item">
-      <div className="line-item-num">
-        <span style={{display:'flex',alignItems:'center',gap:10}}>Line item {idx+1}
-          <span style={{display:'inline-flex',gap:2,marginLeft:4}}>
+      <div className="line-item-header">
+        <span style={{display:'flex',alignItems:'center',gap:10}}>
+          <span className="line-item-badge">{idx+1}</span>
+          <span style={{fontSize:12,fontWeight:600,color:'#1C2C4A',textTransform:'uppercase',letterSpacing:'0.05em'}}>Line item {idx+1}</span>
+          <span className="type-segmented">
             {['standard','perdiem','mileage'].map(t=>(
-              <button key={t} className={'btn btn-xs'} style={{background:type===t?'#1C2C4A':'transparent',color:type===t?'#fff':'#5A5A6E',border:'1px solid '+(type===t?'#1C2C4A':'#DCDAD0'),padding:'5px 14px',fontSize:13,borderRadius:6}} onClick={()=>{upd('expenseType',t);upd('category',t==='perdiem'?'Per Diem':t==='mileage'?'Mileage':'');if(t!=='standard'){upd('amount','');upd('description','');}}}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
+              <button key={t} className={'type-seg-btn'+(type===t?' active':'')} onClick={()=>{upd('expenseType',t);upd('category',t==='perdiem'?'Per Diem':t==='mileage'?'Mileage':'');if(t!=='standard'){upd('amount','');upd('description','');}}}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
             ))}
           </span>
         </span>
-        {canRemove&&<button className="btn btn-xs" style={{background:'transparent',color:'#A32020',border:'1px solid #F4B8B8',display:'flex',alignItems:'center',gap:4}} onClick={()=>onRemove(item.key)}><IcoTrash/> Remove</button>}
+        {canRemove&&<button className="li-remove-btn" onClick={()=>onRemove(item.key)}><IcoTrash/> Remove</button>}
       </div>
 
       {/* === STANDARD EXPENSE === */}
       {type==='standard'&&(<>
         <div className="line-item-grid">
           <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Category *</label><select className={'form-select'+(item._err?.category?' err':'')} value={item.category} onChange={e=>upd('category',e.target.value)}><option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
           <div className="form-group"><label className="form-label">Amount ($) *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
           <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanLineReceipt(f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{scanning?'Scanning...':item.receiptName||'Attach / Scan'}</span></div></div>
         </div>
@@ -1242,7 +1353,7 @@ const App=()=>{
     console.log('Report items before validation:',JSON.stringify(rItems.map(i=>({glCode:i.glCode,category:i.category,amount:i.amount,desc:i.description,keys:Object.keys(i)}))));
     const validatedItems=rItems.map(item=>{
       const ie={};const type=item.expenseType||'standard';
-      if(type==='standard'){if(!item.date)ie.date=1;if(!item.category)ie.category=1;if(!item.description.trim())ie.description=1;}
+      if(type==='standard'){if(!item.date)ie.date=1;if(!item.description.trim())ie.description=1;}
       if(type==='perdiem'){if(!item.pdCity)ie.pdCity=1;if(!item.pdStartDate||!item.pdEndDate)ie.date=1;if(!item.pdGsaData)ie.pdGsa=1;}
       if(type==='mileage'){if(!item.mlMiles||parseFloat(item.mlMiles)<=0)ie.amount=1;if(!item.date)ie.date=1;if(!item.mlPurpose?.trim())ie.description=1;}
       if(!item.amount||+item.amount<=0)ie.amount=1;if(!(item.glCode||'').trim())ie.glCode=1;
@@ -1517,6 +1628,9 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
   const[dropHover,setDropHover]=useState(false);
   const[bulkScanning,setBulkScanning]=useState(0);
   const dropRef=useRef();
+  const titleInputRef=useRef();
+  const purposeInputRef=useRef();
+  useEffect(()=>{if(!rTitle&&!rPurpose&&titleInputRef.current)titleInputRef.current.focus();},[]);
 
   const handleReceiptDrop=async(files)=>{
     if(!files||!files.length)return;
@@ -1559,13 +1673,19 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     const desc=item.description||'';
     const amt=parseFloat(item.amount)||0;
     const hasErr=item._err&&Object.keys(item._err).length>0;
+    const typeIcon=type==='perdiem'?'P':type==='mileage'?'M':'S';
     return(
       <div className={'line-item-collapsed'+(hasErr?' has-err':'')} onClick={()=>setActiveKey(item.key)}>
         <span className="li-col-num">{idx+1}</span>
-        <span className="li-col-type">{label}</span>
+        <span className="li-col-type">
+          <span style={{display:'inline-flex',alignItems:'center',gap:6}}>
+            <span style={{fontSize:9,fontWeight:700,color:'#9A9AAE',background:'#F0EEE6',padding:'2px 6px',borderRadius:4,letterSpacing:'0.03em'}}>{typeIcon}</span>
+            {label}
+          </span>
+        </span>
         <span className="li-col-desc">{desc||'—'}</span>
-        <span className="li-col-amt">{amt>0?fmt(amt):'—'}</span>
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{flexShrink:0}}><path d="M5 3L9 7L5 11" stroke="#9A9AAE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        <span className="li-col-amt" style={{fontVariantNumeric:'tabular-nums'}}>{amt>0?fmt(amt):'—'}</span>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{flexShrink:0,transition:'transform 0.15s'}}><path d="M5 3L9 7L5 11" stroke="#9A9AAE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
       </div>
     );
   };
@@ -1576,72 +1696,77 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <span><IcoWarn/> You have <strong>{rejectedCount}</strong> rejected item{rejectedCount!==1?'s':''} that need{rejectedCount===1?'s':''} attention.</span>
         <button className="btn btn-xs btn-reject" onClick={onGoToRejected}>View rejected</button>
       </div>}
-      <div className="page-header">
-        <div>
-          <div className="page-title">New Expense Report</div>
-          <div className="page-subtitle">Add one or more expenses — saves as a draft in My Expenses</div>
-          <details style={{marginTop:8}}>
-            <summary style={{fontSize:12,fontWeight:500,color:'#7A7A8E',cursor:'pointer',userSelect:'none',display:'flex',alignItems:'center',gap:6}}>
-              <span style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:18,height:18,borderRadius:'50%',background:'#1C2C4A',color:'#fff',fontSize:10,fontWeight:700,flexShrink:0}}>i</span>
-              Expense Policy Quick Reference
-            </summary>
-            <div style={{marginTop:10,background:'#1C2C4A',borderRadius:8,padding:'14px 18px',display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:14,fontSize:11.5,lineHeight:1.7,color:'rgba(255,255,255,0.85)'}}>
-              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Receipts</div>&#8226; Required over <strong style={{color:'#fff'}}>${policy.require_receipt_above||75}</strong><br/>&#8226; Must show vendor, date & amount</div>
-              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Auto-Approve</div>{policy.auto_approve_limit>0?<>&#8226; Expenses under <strong style={{color:'#fff'}}>${policy.auto_approve_limit}</strong> are auto-approved</>:<>&#8226; All expenses require manager approval</>}</div>
-              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Travel</div>&#8226; Economy flights only<br/>&#8226; Hotels up to <strong style={{color:'#fff'}}>$250/night</strong></div>
-              <div><div style={{fontWeight:600,color:'#C9A96E',marginBottom:2}}>Mileage & Per Diem</div>&#8226; IRS rate: <strong style={{color:'#fff'}}>${IRS_RATE}/mile</strong><br/>&#8226; Per diem: GSA rates by city</div>
+      <div className="page-header-enhanced">
+        <div className="page-title-row" style={{alignItems:'flex-start'}}>
+          <div className="page-icon" style={{marginTop:4}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></div>
+          <div style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'flex-start'}}>
+            <div className="inline-title-wrap">
+              <div className="title-input-mirror">
+                <span className="title-sizer">{rTitle||"Untitled Report"}</span>
+                <input ref={titleInputRef} className={'inline-title-input'+(rErrors.title?' err':'')} type="text" placeholder="Untitled Report" value={rTitle} onChange={e=>setRTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();purposeInputRef.current?.focus();}}} maxLength={200}/>
+              </div>
+              <span className="required-mark" title="Required" aria-label="Required">*</span>
+              <svg className="title-edit-hint" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              {!rTitle&&!rPurpose&&<span className="title-hint">Start here</span>}
             </div>
-          </details>
-        </div>
-      </div>
-      {rDraftInfo&&<div className="draft-banner"><span>Report draft saved {fmtTime(rDraftInfo)}</span><div className="draft-banner-btns"><button className="btn btn-warn btn-sm" onClick={onLoadReportDraft}>Restore</button><button className="btn btn-secondary btn-sm" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([newLineItem()]);}}>Discard</button></div></div>}
-      <div className="report-meta-card">
-        <div className="report-meta-label"><IcoReport/> Report details</div>
-        <div className="form-grid">
-          <div className="form-group full"><label className="form-label">Report title *</label><input className={'form-input'+(rErrors.title?' err':'')} type="text" placeholder='e.g. "March Site Visits - TX Portfolio"' value={rTitle} onChange={e=>setRTitle(e.target.value)}/></div>
-          <div className="form-group full"><label className="form-label">Business purpose *</label><input className={'form-input'+(rErrors.purpose?' err':'')} type="text" placeholder='e.g. "Q1 property inspection tour"' value={rPurpose} onChange={e=>setRPurpose(e.target.value)}/></div>
+            <div className="inline-subtitle-wrap">
+              <div className="subtitle-input-mirror">
+                <span className="subtitle-sizer">{rPurpose||"Add a business purpose..."}</span>
+                <input ref={purposeInputRef} className={'inline-subtitle-input'+(rErrors.purpose?' err':'')} type="text" placeholder="Add a business purpose..." value={rPurpose} onChange={e=>setRPurpose(e.target.value)} maxLength={500}/>
+              </div>
+              <span className="required-mark subtitle-required-mark" title="Required" aria-label="Required">*</span>
+              {rTitle&&!rPurpose&&<span className="title-hint subtitle-hint">Next</span>}
+            </div>
+          </div>
+          {rDraftInfo&&<div className="draft-pill" style={{marginTop:6,flexShrink:0}}>
+            <span className="draft-pill-dot"/>
+            <span>Draft saved {fmtTime(rDraftInfo)}</span>
+            <span className="draft-pill-sep"/>
+            <button className="draft-pill-btn" onClick={onLoadReportDraft}>Restore</button>
+            <button className="draft-pill-btn discard" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([newLineItem()]);}}>Discard</button>
+          </div>}
         </div>
       </div>
       {/* Drag & Drop Receipt Zone */}
       <div ref={dropRef}
+        className={'receipt-drop-zone'+(dropHover?' active':'')}
         onDragOver={e=>{e.preventDefault();e.stopPropagation();setDropHover(true);}}
         onDragLeave={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);}}
         onDrop={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);handleReceiptDrop(e.dataTransfer.files);}}
-        style={{
-          border:dropHover?'2px solid #C9A96E':'2px dashed #D0CEC6',
-          borderRadius:10,background:dropHover?'#FDF8EE':'#FAFAF8',
-          padding:bulkScanning?'20px':'16px 20px',
-          textAlign:'center',marginBottom:16,transition:'all 0.2s',cursor:'pointer',position:'relative',
-        }}
         onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png';inp.onchange=e=>handleReceiptDrop(e.target.files);inp.click();}}
       >
         {bulkScanning>0?(
-          <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:10}}>
-            <div className="spinner" style={{width:20,height:20,border:'3px solid #E5E3DA',borderTop:'3px solid #C9A96E',borderRadius:'50%',animation:'spin 0.8s linear infinite'}}/>
+          <>
+            <div className="spinner" style={{width:18,height:18,border:'2.5px solid #E5E3DA',borderTop:'2.5px solid #C9A96E',borderRadius:'50%',animation:'spin 0.8s linear infinite',flexShrink:0}}/>
             <span style={{fontSize:13,color:'#7A4500',fontWeight:500}}>Scanning {bulkScanning} receipt{bulkScanning!==1?'s':''}...</span>
-          </div>
+          </>
         ):(
-          <div>
-            <div style={{fontSize:22,marginBottom:4,color:dropHover?'#C9A96E':'#A8A49D'}}><IcoClip/></div>
-            <div style={{fontSize:13,fontWeight:500,color:'#4A4A5E'}}>Drop receipts here to auto-create line items</div>
-            <div style={{fontSize:11,color:'#9A9AAE',marginTop:2}}>Drag & drop images or PDFs — each receipt becomes a line item with vendor, amount, and date auto-filled</div>
-          </div>
+          <>
+            <div className="receipt-drop-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <div className="receipt-drop-title">Drop receipts to auto-create line items</div>
+              <div className="receipt-drop-sub">Images or PDFs — vendor, amount, and date auto-filled</div>
+            </div>
+            <span className="receipt-drop-cta">Browse</span>
+          </>
         )}
       </div>
       <div className="report-items-card">
-        <div className="report-items-header"><div className="report-items-title">Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
+        <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
             ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={rItems.length>1} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses}/>
             :<CollapsedRow key={item.key} item={item} idx={idx}/>
         )}
-        <div style={{padding:'12px 18px',borderTop:'1px solid #F0EEE6'}}><button className="btn btn-ghost" onClick={()=>setRItems(p=>[...p,newLineItem()])}><IcoPlus/> Add line item</button></div>
+        <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6'}}><button className="add-line-btn" onClick={()=>setRItems(p=>[...p,newLineItem()])}><IcoPlus/> Add line item</button></div>
       </div>
       <div className="report-total-bar">
-        <div><div style={{fontSize:12.5,color:'#7A7A8E'}}>Report total</div><div style={{fontSize:11.5,color:'#9A9AAE'}}>{rItems.length} line item{rItems.length!==1?'s':''}</div></div>
-        <div style={{fontSize:18,fontWeight:600,color:'#1A1A2E',letterSpacing:'-0.02em'}}>{fmt(reportTotal)}</div>
+        <div><div className="report-total-label">Report total</div><div className="report-total-count">{rItems.length} line item{rItems.length!==1?'s':''}</div></div>
+        <div className="report-total-amount">{fmt(reportTotal)}</div>
       </div>
-      <div style={{display:'flex',gap:10,justifyContent:'flex-end'}}>
+      <div className="report-actions">
         <button className="btn btn-secondary" onClick={onClearReport}>Clear report</button>
         <button className="btn btn-primary" onClick={()=>onSubmitReport()}><IcoSave/> Save Report Draft</button>
       </div>
@@ -1922,11 +2047,6 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
         <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
           <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
           <div className="form-grid" style={{gap:12}}>
-            <div className="form-group"><label className="form-label">Category *</label>
-              <select className="form-select" value={editForm.category} onChange={e=>upd('category',e.target.value)}>
-                <option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}
-              </select>
-            </div>
             <div className="form-group"><label className="form-label">Amount ($) *</label>
               <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
             </div>
@@ -2189,11 +2309,6 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
           <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
           <div className="form-grid" style={{gap:12}}>
-            <div className="form-group"><label className="form-label">Category *</label>
-              <select className="form-select" value={editForm.category} onChange={e=>upd('category',e.target.value)}>
-                <option value="">Select</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}
-              </select>
-            </div>
             <div className="form-group"><label className="form-label">Amount ($) *</label>
               <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
             </div>
