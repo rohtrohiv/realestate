@@ -35763,7 +35763,7 @@ def expense_properties_api(request):
 @login_required
 def expense_portal(request):
     """Expense Portal page."""
-    from .models import ExpenseUserRole
+    from .models import ExpenseUserRole, ExpenseCategory
     context = {}
     _apply_sso_context(context, request)
     try:
@@ -35786,6 +35786,48 @@ def expense_portal(request):
     })
     from django.conf import settings as _settings
     context['google_maps_key'] = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '')
+
+    # Pre-fetch static lookups (properties + categories) and embed in template.
+    # Eliminates 2 API round-trips on every page load.
+    from django.db import connection
+    raw_props = []
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
+                FROM web_ai.vw_property_source_of_truth
+                WHERE original_sold_date IS NULL
+                ORDER BY community_name
+            """)
+            for pn, name, street, city, state, zipcode in cur.fetchall():
+                addr = f"{street}, {city}, {state} {zipcode}" if street else ''
+                raw_props.append({'code': pn, 'name': name or '', 'address': addr})
+    except Exception:
+        try:
+            from .models import PropertyMaster
+            db_props = PropertyMaster.objects.all().order_by('property_number')
+            raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+        except Exception:
+            raw_props = []
+    # Sort by code (matches the JS sort the template used to do client-side)
+    raw_props.sort(key=lambda p: p['code'] if p['code'] is not None else 0)
+    context['expense_properties'] = [f"{p['code']} - {p['name']}" for p in raw_props]
+    context['expense_property_locations'] = [
+        {'label': f"{p['code']} - {p['name']}", 'address': p['address']}
+        for p in raw_props if p['address']
+    ]
+
+    # Categories
+    try:
+        cats = list(ExpenseCategory.objects.filter(is_active=True).order_by('sort_order').values_list('name', flat=True))
+    except Exception:
+        cats = []
+    if not cats:
+        cats = ['Travel & Transportation', 'Meals & Entertainment', 'Office Supplies',
+                'Marketing & Advertising', 'Maintenance & Repairs', 'Professional Services',
+                'Technology & Software', 'Other']
+    context['expense_categories'] = cats
+
     return render(request, 'dashboard/expenses.html', context)
 
 @login_required
