@@ -2561,6 +2561,18 @@ a.card.kpi:hover, div.card.kpi:hover {
     </script>
     <script>
     function renderCharts(){
+        {% if no_property_access %}
+        // No property access — chart canvases are replaced by "no data"
+        // placeholders in the template, so skip Chart.js init (would throw
+        // "can't acquire context from the given item"). Hide the loading
+        // overlay before returning, since the normal hide call at the
+        // bottom of this function is now unreachable.
+        try{
+            const _lo = document.getElementById('loadingOverlay');
+            if(_lo) _lo.style.display = 'none';
+        }catch(e){}
+        return;
+        {% endif %}
         // Charts data prepared by server (deduped per property per bucket)
         const chartRentData = JSON.parse('{{ chart_rent_json|default:"{}"|escapejs }}');
         if(chartRentData && Array.isArray(chartRentData.datasets)){
@@ -3108,7 +3120,9 @@ a.card.kpi:hover, div.card.kpi:hover {
 
     // Show overlay immediately on DOM ready to indicate charts are loading.
     document.addEventListener('DOMContentLoaded',()=>{
+        {% if not no_property_access %}
         try{ const loadingOverlay = document.getElementById('loadingOverlay'); if(loadingOverlay) loadingOverlay.style.display='flex'; }catch(e){}
+        {% endif %}
         if(window.Chart){ renderCharts(); } else { const t=setInterval(()=>{ if(window.Chart){ clearInterval(t); renderCharts(); } },50); }
     });
     </script>
