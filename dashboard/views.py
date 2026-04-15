@@ -15506,7 +15506,12 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 def dashboard(request):
 	user = request.user
 	print(f"Dashboard accessed by user: {getattr(user, 'username', None)}")
-	_apply_sso_context({}, request, refresh_graph=True)
+	# refresh_graph=False: reuse session-cached group names (resolved at SSO
+	# login). Forcing a refresh on every page load triggers a Graph OBO call
+	# that fails with `provider_config.token_endpoint = None` and slows the
+	# request down. Login flow (sso_login) is the only place we need fresh
+	# group resolution.
+	_apply_sso_context({}, request)
 	sso_profile = request.sso_profile
 	sso_groups = request.sso_groups
 	sso_claims = request.sso_claims
@@ -15747,6 +15752,12 @@ def dashboard(request):
 
 		# Build filtered trend analysis queryset (shared by current + historical)
 		_rsq_ta_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		# RLS: scope to user's allowed properties; empty list → no access.
+		if allowed_property_names is not None:
+			if allowed_property_names:
+				_rsq_ta_qs = _rsq_ta_qs.filter(property_name__in=allowed_property_names)
+			else:
+				_rsq_ta_qs = _rsq_ta_qs.none()
 		if _rsq_comm:
 			_rsq_ta_qs = _rsq_ta_qs.filter(property_name__in=_rsq_comm)
 		if _rsq_inv:
@@ -15769,6 +15780,14 @@ def dashboard(request):
 			# ── CURRENT MONTH: live drill-through + fact_lease (per-property avg) ──
 			_rsq_where = ["d.\"Effective Rent\" IS NOT NULL", "COALESCE(d.type, 'Current Resident') = 'Current Resident'"]
 			_rsq_params = []
+			# RLS: scope to user's allowed properties.
+			#   None → full access; []  → no access (1=0); list → restrict
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_rsq_where.append("d.community_name IN %s")
+					_rsq_params.append(tuple(allowed_property_names))
+				else:
+					_rsq_where.append("1=0")
 			if _rsq_comm:
 				_rsq_where.append("d.community_name IN %s")
 				_rsq_params.append(tuple(_rsq_comm))
@@ -15844,9 +15863,23 @@ def dashboard(request):
 			if _rsq_target_date:
 				_rsq_hist_comm_filter = ""
 				_rsq_hist_params = [_rsq_target_date, _rsq_target_date]
-				if _rsq_comm:
+				# RLS: combine user scope with optional community filter.
+				_rsq_hist_effective_comm = None
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_rsq_hist_effective_comm = (
+							[c for c in _rsq_comm if c in allowed_property_names]
+							if _rsq_comm else list(allowed_property_names)
+						)
+						if not _rsq_hist_effective_comm:
+							_rsq_hist_effective_comm = ['__no_access__']
+					else:
+						_rsq_hist_effective_comm = ['__no_access__']
+				elif _rsq_comm:
+					_rsq_hist_effective_comm = list(_rsq_comm)
+				if _rsq_hist_effective_comm:
 					_rsq_hist_comm_filter = "AND d.community_name IN %s"
-					_rsq_hist_params.append(tuple(_rsq_comm))
+					_rsq_hist_params.append(tuple(_rsq_hist_effective_comm))
 				try:
 					with connection.cursor() as _rsq_hc:
 						_rsq_hc.execute(f"""
@@ -15913,14 +15946,33 @@ def dashboard(request):
 		try:
 			if _rsq_gross is not None and _rsq_snap_date:
 				_rsq_gpy_target = _rsq_snap_date.replace(year=_rsq_snap_date.year - 1)
+				# RLS: combine user scope with optional community filter so both
+				# current-period and prior-year gross/sqft queries respect access.
+				_rsq_gpy_effective_comm = None
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_rsq_gpy_effective_comm = (
+							[c for c in _rsq_comm if c in allowed_property_names]
+							if _rsq_comm else list(allowed_property_names)
+						)
+						if not _rsq_gpy_effective_comm:
+							_rsq_gpy_effective_comm = ['__no_access__']
+					else:
+						_rsq_gpy_effective_comm = ['__no_access__']
+				elif _rsq_comm:
+					_rsq_gpy_effective_comm = list(_rsq_comm)
 				_rsq_gpy_comm_filter = ""
+				_rsq_gpy_curr_filter = ""
+				_rsq_gpy_curr_params = []
 				_rsq_gpy_params = [_rsq_gpy_target, _rsq_gpy_target]
-				if _rsq_comm:
+				if _rsq_gpy_effective_comm:
 					_rsq_gpy_comm_filter = "AND d.community_name IN %s"
-					_rsq_gpy_params.append(tuple(_rsq_comm))
+					_rsq_gpy_curr_filter = "AND d.community_name IN %s"
+					_rsq_gpy_curr_params.append(tuple(_rsq_gpy_effective_comm))
+					_rsq_gpy_params.append(tuple(_rsq_gpy_effective_comm))
 				with connection.cursor() as _gpy_cur:
 					# Current period: per-property avg gross/sqft
-					_gpy_curr_sql = """
+					_gpy_curr_sql = f"""
 						SELECT d.community_name,
 						       ROUND(AVG(CASE WHEN du.sqft > 0 AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
 						                      THEN fl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
@@ -15940,9 +15992,10 @@ def dashboard(request):
 						WHERE d."Effective Rent" IS NOT NULL
 						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
 						  AND fl.lease_rent IS NOT NULL
+						  {_rsq_gpy_curr_filter}
 						GROUP BY d.community_name
 					"""
-					_gpy_cur.execute(_gpy_curr_sql)
+					_gpy_cur.execute(_gpy_curr_sql, _rsq_gpy_curr_params)
 					_gpy_curr_map = {}
 					for _gc in _gpy_cur.fetchall():
 						if _gc[0] and _gc[1]:
@@ -16982,6 +17035,19 @@ def dashboard(request):
 				_db_att_end = None
 			if _db_att_start and _db_att_end:
 				from django.db import connection as _turn_conn
+				# RLS: filter by user's allowed property codes.
+				#   None  → full access (no extra clause)
+				#   []    → no access; force zero rows
+				#   list  → restrict via property_code::int IN (...)
+				_turn_rls_clause = ''
+				_turn_rls_params = []
+				if allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_turn_ph = ','.join(['%s'] * len(allowed_property_numbers))
+						_turn_rls_clause = f' AND property_code::int IN ({_turn_ph})'
+						_turn_rls_params = list(allowed_property_numbers)
+					else:
+						_turn_rls_clause = ' AND 1=0'
 				with _turn_conn.cursor() as _turn_cur:
 					_turn_cur.execute("""
 						SELECT SUM(community_avg), SUM(unit_count)::int
@@ -16996,7 +17062,7 @@ def dashboard(request):
 								WHERE turn_time_measure_second IS NOT NULL
 								AND "Make Ready Date" >= %s
 								AND "Make Ready Date" <= %s
-								AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'
+								AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'""" + _turn_rls_clause + """
 								GROUP BY community_name, unit
 							) u
 							GROUP BY community_name
@@ -17004,7 +17070,7 @@ def dashboard(request):
 					""", [
 						datetime(_db_att_start.year, _db_att_start.month, _db_att_start.day, 0, 0, 0),
 						datetime(_db_att_end.year, _db_att_end.month, _db_att_end.day, 23, 59, 59),
-					])
+					] + _turn_rls_params)
 					_turn_row = _turn_cur.fetchone()
 					_turn_sum = float(_turn_row[0]) if _turn_row and _turn_row[0] is not None else 0
 					_turn_units = int(_turn_row[1]) if _turn_row and _turn_row[1] is not None else 0
@@ -18376,13 +18442,27 @@ def dashboard(request):
 			kpi = context.get('kpi') or {}
 			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
 			_sr_today = _now.date() if hasattr(_now, 'date') else _now
+			# RLS: scope live count to user's allowed properties.
+			#   None  → full access (no extra clause)
+			#   []    → no access; force zero rows via 1=0
+			#   list  → restrict via community_name IN (...)
+			_sr_rls_clause = ''
+			_sr_rls_params = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_sr_ph = ','.join(['%s'] * len(allowed_property_names))
+					_sr_rls_clause = f' AND community_name IN ({_sr_ph})'
+					_sr_rls_params = list(allowed_property_names)
+				else:
+					_sr_rls_clause = ' AND 1=0'
 			with connection.cursor() as _sr_cur:
 				_sr_cur.execute(
 					"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through"
 					" WHERE (equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))"
 					" AND (status IS NULL OR status::text NOT ILIKE 'Canceled')"
-					" AND created_date >= %s AND created_date <= %s) sr",
-					[_sr_month_start, _sr_today],
+					" AND created_date >= %s AND created_date <= %s"
+					+ _sr_rls_clause + ") sr",
+					[_sr_month_start, _sr_today] + _sr_rls_params,
 				)
 				_sr_live = _sr_cur.fetchone()
 				if _sr_live and _sr_live[0] is not None:
