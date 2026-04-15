@@ -86,6 +86,7 @@ class Command(BaseCommand):
                 'original_hire_date': _parse_date(r.get('Original Hire')),
                 'termination_date': _parse_date(r.get('Termination Date')),
                 'tenure_years': _parse_float(r.get('Last Hire Years')),
+                'birth_date': _parse_date(r.get('Birth Date')),
             }
 
             _, is_new = OllyEmployee.objects.update_or_create(

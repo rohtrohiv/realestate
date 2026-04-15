@@ -1,7 +1,7 @@
 from django.urls import path
 from . import views
 from . import sms_receipt
-# from . import teams_bot  # requires botbuilder-core package
+from . import teams_bot
 
 urlpatterns = [
     path('', views.overview_page, name='home'),
@@ -43,6 +43,7 @@ urlpatterns = [
     path('api/rent-sqft-detail/', views.rent_sqft_detail_api, name='rent_sqft_detail_api'),
     path('api/executed-rent-yoy-detail/', views.executed_rent_yoy_detail_api, name='executed_rent_yoy_detail_api'),
     path('api/revenue-breakdown/', views.revenue_breakdown_api, name='revenue_breakdown_api'),
+    path('api/revenue-trend/', views.revenue_trend_api, name='revenue_trend_api'),
     path('api/yoy-revenue-breakdown/', views.yoy_revenue_breakdown_api, name='yoy_revenue_breakdown_api'),
     path('api/yoy-expense-breakdown/', views.yoy_expense_breakdown_api, name='yoy_expense_breakdown_api'),
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
@@ -162,7 +163,7 @@ urlpatterns = [
     path('api/expense-delegations/', views.expense_delegation_api, name='expense_delegation_api'),
     path('api/expense-delegations/<int:pk>/', views.expense_delegation_detail_api, name='expense_delegation_detail_api'),
     path('api/sms-receipt/', sms_receipt.sms_receipt_webhook, name='sms_receipt'),
-    # path('api/bot/messages', teams_bot.bot_messages, name='bot_messages'),  # requires botbuilder-core
+    path('api/bot/messages', teams_bot.bot_messages, name='bot_messages'),
     # Expense Admin
     path('api/expense-gl-accounts/', views.expense_gl_accounts_api, name='expense_gl_accounts_api'),
     path('api/expense-gl-accounts/<int:pk>/', views.expense_gl_account_detail_api, name='expense_gl_account_detail_api'),

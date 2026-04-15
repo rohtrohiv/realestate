@@ -2784,7 +2784,10 @@ document.addEventListener('DOMContentLoaded', function() {
 #ov-snapshot-search { width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;margin-bottom:14px;outline:none;box-sizing:border-box; }
 #ov-snapshot-search:focus { border-color:#273B56;box-shadow:0 0 0 2px rgba(39,59,86,0.15); }
 #ov-snapshot-table { width:100%;border-collapse:collapse; }
-#ov-snapshot-table th { text-align:left;padding:8px 10px;border-bottom:2px solid #E5E7EB;font-size:12px;color:#6B7280;cursor:pointer;user-select:none;position:sticky;top:0;background:#fff;z-index:1; }
+#ov-snapshot-table th { text-align:left;padding:8px 10px;border-bottom:2px solid #E5E7EB;font-size:12px;color:#6B7280;cursor:pointer;user-select:none;position:sticky;top:0;background:#fff;z-index:1;white-space:nowrap; }
+#ov-snapshot-table th:hover { color:#273B56; }
+#ov-snapshot-table th .ov-sort-arrow { font-size:10px;margin-left:4px;opacity:0.5; }
+#ov-snapshot-table th.active-sort .ov-sort-arrow { opacity:1;color:#273B56; }
 #ov-snapshot-table td { padding:8px 10px;border-bottom:1px solid #F3F4F6;font-size:13px; }
 #ov-snapshot-table tr:hover td { background:#F9FAFB; }
 .ov-snap-rank { display:inline-block;width:22px;text-align:center;font-weight:600;color:#9CA3AF; }
@@ -2913,9 +2916,9 @@ var _kpiTrendCfg = {
 
 var _kpiTrendCacheAsOf = null;
 var _kpiTrendActiveKey = null;
+var _kpiTrendSelectedKeys = [];  // multi-select: ordered list of active keys
 
 function _kpiTrendSetAsOf(asOfStr) {
-  // asOfStr is MM-DD-YYYY from the API; fall back to snapshot_date_display
   var sub = document.getElementById('kpiTrendSub');
   if (asOfStr) {
     var isPartial = _kpiTrendCache && _kpiTrendCache.is_partial_month;
@@ -2929,12 +2932,28 @@ function _kpiTrendSetAsOf(asOfStr) {
   }
 }
 
+function _updateKpiTrendTitle() {
+  var names = _kpiTrendSelectedKeys.map(function(k) { return _kpiTrendCfg[k].label; });
+  var title = names.length ? names.join(' + ') : 'KPI';
+  document.getElementById('kpiTrendTitle').textContent = title + ' \u2014 12-Month Trend';
+}
+
+function _updateKpiTabStyles() {
+  var tabs = document.querySelectorAll('#kpiTrendTabs .ktp-tab');
+  var tabKeys = ['occupancy','revenue','expense','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
+  tabs.forEach(function(t, i) {
+    var isSelected = _kpiTrendSelectedKeys.indexOf(tabKeys[i]) >= 0;
+    t.classList.toggle('active', isSelected);
+  });
+}
+
 function openKpiTrend(key, btnEl) {
   var modal = document.getElementById('kpiTrendModal');
   var cfg = _kpiTrendCfg[key];
   if (!cfg) return;
   _kpiTrendActiveKey = key;
-  document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
+  _kpiTrendSelectedKeys = [key];
+  _updateKpiTrendTitle();
   // Build tabs
   var tabsHtml = '';
   var tabKeys = ['occupancy','revenue','expense','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
@@ -2949,7 +2968,7 @@ function openKpiTrend(key, btnEl) {
   var asOf = _getAsOfParam() || '';
   if (_kpiTrendCache && _kpiTrendCacheAsOf === asOf) {
     _kpiTrendSetAsOf(_kpiTrendCache.as_of || '');
-    _renderKpiTrend(key, cfg);
+    _renderKpiTrendMulti();
   } else {
     _kpiTrendCache = null;
     document.getElementById('kpiTrendSub').textContent = 'Loading\u2026';
@@ -2960,7 +2979,7 @@ function openKpiTrend(key, btnEl) {
         _kpiTrendCache = data;
         _kpiTrendCacheAsOf = asOf;
         _kpiTrendSetAsOf(data.as_of || '');
-        _renderKpiTrend(key, cfg);
+        _renderKpiTrendMulti();
       })
       .catch(function() {
         modal.style.display = 'none';
@@ -2971,121 +2990,199 @@ function openKpiTrend(key, btnEl) {
 function switchKpiTrend(key) {
   var cfg = _kpiTrendCfg[key];
   if (!cfg) return;
-  _kpiTrendActiveKey = key;
-  document.getElementById('kpiTrendTitle').textContent = cfg.label + ' \u2014 12-Month Trend';
-  // Update tab active state
-  var tabs = document.querySelectorAll('#kpiTrendTabs .ktp-tab');
-  var tabKeys = ['occupancy','revenue','expense','renewal_conversion','trade_out','exposure','delinquency','service_requests','avg_turn_time'];
-  tabs.forEach(function(t, i) {
-    t.classList.toggle('active', tabKeys[i] === key);
-  });
-  if (_kpiTrendCache) _renderKpiTrend(key, cfg);
+  var idx = _kpiTrendSelectedKeys.indexOf(key);
+  if (idx >= 0) {
+    // Deselect — but don't allow deselecting the last one
+    if (_kpiTrendSelectedKeys.length > 1) {
+      _kpiTrendSelectedKeys.splice(idx, 1);
+    }
+  } else {
+    _kpiTrendSelectedKeys.push(key);
+  }
+  _kpiTrendActiveKey = _kpiTrendSelectedKeys[0];
+  _updateKpiTrendTitle();
+  _updateKpiTabStyles();
+  if (_kpiTrendCache) _renderKpiTrendMulti();
 }
 
-function _renderKpiTrend(key, cfg) {
+function _renderKpiTrendMulti() {
   var canvas = document.getElementById('kpiTrendCanvas');
   if (_kpiTrendChart) { _kpiTrendChart.destroy(); _kpiTrendChart = null; }
   var labels = _kpiTrendCache.labels || [];
-  var data = (_kpiTrendCache.series || {})[key] || [];
-  if (!data.length) return;
   var isPartial = !!_kpiTrendCache.is_partial_month;
   var partialThrough = _kpiTrendCache.partial_through || '';
-  var pre = cfg.prefix || '';
-  var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
-  var lastIdx = data.length - 1;
+  var selectedKeys = _kpiTrendSelectedKeys.length ? _kpiTrendSelectedKeys : [_kpiTrendActiveKey];
+
+  // Group selected keys by their unit type for Y-axis assignment
+  // Left axis = first selected key's unit group; right axis = everything else
+  var unitGroup = function(k) {
+    var c = _kpiTrendCfg[k];
+    return (c.prefix || '') + (c.unit || '');
+  };
+  var leftUnit = unitGroup(selectedKeys[0]);
+
+  var datasets = [];
+  var needRightAxis = false;
+
+  selectedKeys.forEach(function(key, si) {
+    var cfg = _kpiTrendCfg[key];
+    var data = (_kpiTrendCache.series || {})[key] || [];
+    if (!data.length) return;
+    var lastIdx = data.length - 1;
+    var isRight = unitGroup(key) !== leftUnit;
+    if (isRight) needRightAxis = true;
+
+    datasets.push({
+      label: cfg.label,
+      data: data,
+      borderColor: cfg.color,
+      backgroundColor: si === 0 ? cfg.color + '18' : 'transparent',
+      borderWidth: 2.5,
+      pointRadius: 4,
+      pointHoverRadius: 6,
+      pointBackgroundColor: data.map(function(v, i) {
+        return (isPartial && i === lastIdx) ? '#fff' : cfg.color;
+      }),
+      pointBorderColor: cfg.color,
+      pointBorderWidth: data.map(function(v, i) {
+        return (isPartial && i === lastIdx) ? 2.5 : 0;
+      }),
+      tension: 0.3,
+      fill: si === 0,
+      spanGaps: true,
+      yAxisID: isRight ? 'yRight' : 'y',
+      segment: {
+        borderDash: function(ctx) {
+          return (isPartial && ctx.p1DataIndex === lastIdx) ? [6, 3] : undefined;
+        }
+      },
+      _kpiKey: key  // custom property for tooltip
+    });
+  });
+
+  // Build scales
+  var leftCfg = _kpiTrendCfg[selectedKeys[0]];
+  var leftPre = leftCfg.prefix || '';
+  var leftDec = leftCfg.decimals !== undefined ? leftCfg.decimals : 1;
+  var scales = {
+    x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
+    y: {
+      position: 'left',
+      grid: { color: 'rgba(0,0,0,.06)' },
+      beginAtZero: false,
+      ticks: {
+        callback: function(v) { return leftPre + parseFloat(v).toFixed(leftDec) + leftCfg.unit; },
+        font: { size: 11 },
+        color: selectedKeys.length > 1 ? leftCfg.color : '#666'
+      }
+    }
+  };
+
+  if (needRightAxis) {
+    // Find first right-axis key for formatting
+    var rightKey = selectedKeys.find(function(k) { return unitGroup(k) !== leftUnit; });
+    var rightCfg = _kpiTrendCfg[rightKey];
+    var rightPre = rightCfg.prefix || '';
+    var rightDec = rightCfg.decimals !== undefined ? rightCfg.decimals : 1;
+    scales.yRight = {
+      position: 'right',
+      grid: { drawOnChartArea: false },
+      beginAtZero: false,
+      ticks: {
+        callback: function(v) { return rightPre + parseFloat(v).toFixed(rightDec) + rightCfg.unit; },
+        font: { size: 11 },
+        color: rightCfg.color
+      }
+    };
+  }
+
   _kpiTrendChart = new Chart(canvas, {
     type: 'line',
-    data: {
-      labels: labels,
-      datasets: [{
-        label: cfg.label,
-        data: data,
-        borderColor: cfg.color,
-        backgroundColor: cfg.color + '18',
-        borderWidth: 2.5,
-        pointRadius: 5,
-        pointHoverRadius: 7,
-        pointBackgroundColor: data.map(function(v, i) {
-          return (isPartial && i === lastIdx) ? '#fff' : cfg.color;
-        }),
-        pointBorderColor: cfg.color,
-        pointBorderWidth: data.map(function(v, i) {
-          return (isPartial && i === lastIdx) ? 2.5 : 0;
-        }),
-        tension: 0.3,
-        fill: true,
-        spanGaps: true,
-        segment: {
-          borderDash: function(ctx) {
-            return (isPartial && ctx.p1DataIndex === lastIdx) ? [6, 3] : undefined;
-          }
-        }
-      }]
-    },
+    data: { labels: labels, datasets: datasets },
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: {
-        legend: { display: false },
+        legend: {
+          display: selectedKeys.length > 1,
+          position: 'top',
+          labels: { usePointStyle: true, pointStyle: 'circle', padding: 16, font: { size: 11 } }
+        },
         tooltip: {
           backgroundColor: '#1E3A5F',
           titleFont: { size: 13 },
           bodyFont: { size: 13 },
           padding: 10,
+          mode: 'index',
+          intersect: false,
           callbacks: {
             label: function(ctx) {
+              var ds = ctx.dataset;
+              var kk = ds._kpiKey || selectedKeys[0];
+              var cc = _kpiTrendCfg[kk];
               var val = ctx.parsed.y;
-              if (val === null || val === undefined) return ' No data';
-              var suffix = (isPartial && ctx.dataIndex === lastIdx && key === 'service_requests') ? ' (MTD)' : '';
-              return ' ' + pre + parseFloat(val).toFixed(dec) + cfg.unit + suffix;
+              if (val === null || val === undefined) return ' ' + cc.label + ': No data';
+              var p = cc.prefix || '';
+              var d = cc.decimals !== undefined ? cc.decimals : 1;
+              var lastIdx = (ds.data || []).length - 1;
+              var suffix = (isPartial && ctx.dataIndex === lastIdx && kk === 'service_requests') ? ' (MTD)' : '';
+              return ' ' + cc.label + ': ' + p + parseFloat(val).toFixed(d) + cc.unit + suffix;
             }
           }
         }
       },
-      scales: {
-        x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 45, minRotation: 45 } },
-        y: { grid: { color: 'rgba(0,0,0,.06)' }, beginAtZero: false, ticks: { callback: function(v) { return pre + parseFloat(v).toFixed(dec) + cfg.unit; }, font: { size: 11 } } }
-      }
+      scales: scales
     }
   });
 
-  // Summary stats — exclude null values (e.g. revenue for partial month)
-  var validData = data.filter(function(v) { return v !== null && v !== undefined; });
-  if (!validData.length) {
-    document.getElementById('kpiTrendSummary').innerHTML = '';
-    return;
-  }
-  // For partial month, exclude the last point from full-period stats for service_requests (MTD count not comparable)
-  var statsData = (isPartial && key === 'service_requests') ? validData.slice(0, -1) : validData;
-  if (!statsData.length) statsData = validData;
-  var min = Math.min.apply(null, statsData);
-  var max = Math.max.apply(null, statsData);
-  var avg = statsData.reduce(function(s,v){return s+v;},0) / statsData.length;
-  var first = statsData[0];
-  var last = validData[validData.length - 1];
-  var change = last - first;
-  var changeColor = change >= 0 ? '#22915A' : '#D44040';
-  // For "lower is better" metrics, flip the color
-  if (['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) {
-    changeColor = change <= 0 ? '#22915A' : '#D44040';
-  }
-  var changeSign = change >= 0 ? '+' : '';
-  var currentLabel = (isPartial && key === 'service_requests') ? 'MTD Count' : 'Current';
-  var currentSuffix = (isPartial && key === 'service_requests') ? ' <span style="color:#94A3B8;font-weight:400;">(through ' + partialThrough + ')</span>' : '';
-  var h = '<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:12px 16px;background:#F8FAFC;border-radius:8px;border:1px solid #E5E7EB;">';
-  h += '<div><span style="color:#64748B;">Low:</span> <strong>' + pre + min.toFixed(dec) + cfg.unit + '</strong></div>';
-  h += '<div><span style="color:#64748B;">High:</span> <strong>' + pre + max.toFixed(dec) + cfg.unit + '</strong></div>';
-  h += '<div><span style="color:#64748B;">Avg:</span> <strong>' + pre + avg.toFixed(dec) + cfg.unit + '</strong></div>';
-  if (key !== 'service_requests' || !isPartial) {
-    h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
-  }
-  h += '<div><span style="color:#64748B;">' + currentLabel + ':</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong>' + currentSuffix + '</div>';
+  // Summary stats for each selected key
+  var h = '';
+  selectedKeys.forEach(function(key) {
+    var cfg = _kpiTrendCfg[key];
+    var data = (_kpiTrendCache.series || {})[key] || [];
+    var pre = cfg.prefix || '';
+    var dec = cfg.decimals !== undefined ? cfg.decimals : 1;
+    var validData = data.filter(function(v) { return v !== null && v !== undefined; });
+    if (!validData.length) return;
+    var statsData = (isPartial && key === 'service_requests') ? validData.slice(0, -1) : validData;
+    if (!statsData.length) statsData = validData;
+    var min = Math.min.apply(null, statsData);
+    var max = Math.max.apply(null, statsData);
+    var avg = statsData.reduce(function(s,v){return s+v;},0) / statsData.length;
+    var first = statsData[0];
+    var last = validData[validData.length - 1];
+    var change = last - first;
+    var changeColor = change >= 0 ? '#22915A' : '#D44040';
+    if (['exposure','delinquency','service_requests','avg_turn_time'].indexOf(key) >= 0) {
+      changeColor = change <= 0 ? '#22915A' : '#D44040';
+    }
+    var changeSign = change >= 0 ? '+' : '';
+    var currentLabel = (isPartial && key === 'service_requests') ? 'MTD Count' : 'Current';
+    var currentSuffix = (isPartial && key === 'service_requests') ? ' <span style="color:#94A3B8;font-weight:400;">(through ' + partialThrough + ')</span>' : '';
+
+    h += '<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:10px 16px;background:#F8FAFC;border-radius:8px;border:1px solid #E5E7EB;' + (selectedKeys.length > 1 ? 'border-left:4px solid ' + cfg.color + ';' : '') + 'margin-bottom:6px;">';
+    if (selectedKeys.length > 1) {
+      h += '<div style="font-weight:700;color:' + cfg.color + ';min-width:100%;">' + cfg.label + '</div>';
+    }
+    h += '<div><span style="color:#64748B;">Low:</span> <strong>' + pre + min.toFixed(dec) + cfg.unit + '</strong></div>';
+    h += '<div><span style="color:#64748B;">High:</span> <strong>' + pre + max.toFixed(dec) + cfg.unit + '</strong></div>';
+    h += '<div><span style="color:#64748B;">Avg:</span> <strong>' + pre + avg.toFixed(dec) + cfg.unit + '</strong></div>';
+    if (key !== 'service_requests' || !isPartial) {
+      h += '<div><span style="color:#64748B;">12mo Change:</span> <strong style="color:' + changeColor + ';">' + changeSign + pre + change.toFixed(dec) + cfg.unit + '</strong></div>';
+    }
+    h += '<div><span style="color:#64748B;">' + currentLabel + ':</span> <strong style="color:' + cfg.color + ';">' + pre + last.toFixed(dec) + cfg.unit + '</strong>' + currentSuffix + '</div>';
+    h += '</div>';
+  });
   if (isPartial) {
-    var mtdNote = key === 'revenue' ? 'Revenue not yet available for current month.' : '';
-    if (key !== 'revenue') mtdNote = 'Current month data through ' + partialThrough + ' \u2014 dashed line indicates partial period.';
-    h += '<div style="width:100%;color:#64748B;font-style:italic;">' + mtdNote + '</div>';
+    var mtdNote = 'Current month data through ' + partialThrough + ' \u2014 dashed line indicates partial period.';
+    h += '<div style="color:#64748B;font-style:italic;font-size:11px;margin-top:4px;">' + mtdNote + '</div>';
   }
-  h += '</div>';
   document.getElementById('kpiTrendSummary').innerHTML = h;
+}
+
+// Backwards compat: single-key render delegates to multi
+function _renderKpiTrend(key, cfg) {
+  _kpiTrendSelectedKeys = [key];
+  _renderKpiTrendMulti();
 }
 
 function closeKpiTrend() {
@@ -3423,7 +3520,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasExposure) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortOvSnapshot(\'total\');" style="text-align:right;">Total Units <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="exposed" onclick="sortOvSnapshot(\'exposed\');" style="text-align:right;">Exposed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Exposure % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasOccupied) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Total</th><th style="text-align:right;">Occupied</th><th style="text-align:right;">Vacant</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortOvSnapshot(\'total\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="occupied" onclick="sortOvSnapshot(\'occupied\');" style="text-align:right;">Occupied <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="vacant" onclick="sortOvSnapshot(\'vacant\');" style="text-align:right;">Vacant <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Occ % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasServiceReq) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
   } else if (hasDelinquency) {
@@ -3438,6 +3535,8 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_prev_rent" onclick="sortOvSnapshot(\'avg_prev_rent\');" style="text-align:right;">Avg Prev Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_curr_rent" onclick="sortOvSnapshot(\'avg_curr_rent\');" style="text-align:right;">Avg Curr Rent <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Trade Out $ <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="trade_out_pct" onclick="sortOvSnapshot(\'trade_out_pct\');" style="text-align:right;">Trade Out % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'total_units') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Units <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (_ovSnapCurrentKey === 'revenue') {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total Operating Revenue <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   }
@@ -3658,6 +3757,19 @@ function renderOvSnapshotTable(rows) {
   html += '</tr>';
 
   document.getElementById('ov-snapshot-tbody').innerHTML = html;
+  // Highlight the active sort column header
+  var allTh = document.querySelectorAll('#ov-snapshot-table thead th');
+  for (var ti = 0; ti < allTh.length; ti++) {
+    var th = allTh[ti];
+    var arrow = th.querySelector('.ov-sort-arrow');
+    if (th.getAttribute('data-sort') === _ovSnapSortKey) {
+      th.classList.add('active-sort');
+      if (arrow) arrow.innerHTML = _ovSnapSortAsc ? '&#9650;' : '&#9660;';
+    } else {
+      th.classList.remove('active-sort');
+      if (arrow) arrow.innerHTML = '&#9660;';
+    }
+  }
 }
 
 function sortOvSnapshot(key) {
@@ -4344,12 +4456,9 @@ function _drillExposureDetail(propNameOrNames) {
   var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
   panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 
-  var asOf = _getAsOfParam();
-  if (!asOf) {
-    var _sdd = '{{ snapshot_date_display|default:"" }}';
-    var _parts = _sdd.split('/');
-    if (_parts.length === 3) asOf = _parts[2] + '-' + _parts[0] + '-' + _parts[1];
-  }
+  // Use the actual as-of date (today for current month), not the month-end dropdown
+  var asOf = "{{ snapshot_as_of }}";
+  if (!asOf) asOf = _getAsOfParam();
 
   var allResults = [];
   var pending = names.length;
@@ -4684,7 +4793,9 @@ function _drillYoyExpenseDetail(names) {
   var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
   document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 YoY Expense Breakdown';
   document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
   _clearDetailModes();
+  window._revenueBreakdownMode = true;  // reuse this mode for rendered HTML export
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
@@ -4710,31 +4821,31 @@ function _drillYoyExpenseDetail(names) {
         return sign + '$' + abs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
       }
 
+      var _isMtd = !!data.is_mtd;
       var html = '';
       data.sections.forEach(function(sec, si) {
         if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
         html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+        if (_isMtd) html += '<div style="font-size:11px;color:#64748B;font-style:italic;margin-bottom:6px;">MTD through ' + new Date().toLocaleDateString('en-US', {month:'2-digit',day:'2-digit',year:'numeric'}) + ' — partial month</div>';
         html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
         html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
         var _hasBudget = sec.lines.some(function(l) { return l.budget && l.budget !== 0; });
         html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">GL Account</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')' + (_isMtd ? ' MTD' : '') + '</th>';
         if (_hasBudget) html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Budget</th>';
         if (_hasBudget) html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Var %</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')' + (_isMtd ? ' Full Mo' : '') + '</th>';
+        if (!_isMtd) html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
+        if (!_isMtd) html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">% of Total</th>';
+        if (!_isMtd) html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Contrib.</th>';
         html += '</tr></thead><tbody>';
 
         sec.lines.forEach(function(l) {
-          var yoyStr = l.yoy_pct !== null ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
-          // For expenses: increase = bad (red), decrease = good (green)
-          var yoyColor = l.yoy_pct === null ? '#6D6A63' : (l.yoy_pct <= 0 ? '#22915A' : '#D44040');
+          var yoyStr = l.yoy_pct !== null && l.yoy_pct !== undefined ? (l.yoy_pct >= 0 ? '+' : '') + l.yoy_pct.toFixed(2) + '%' : '\u2014';
+          var yoyColor = l.yoy_pct === null || l.yoy_pct === undefined ? '#6D6A63' : (l.yoy_pct <= 0 ? '#22915A' : '#D44040');
           var pctStr = l.pct_of_total !== null && l.pct_of_total !== undefined ? l.pct_of_total.toFixed(1) + '%' : '\u2014';
-          var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
+          var contribStr = l.contribution !== null && l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
           var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
-          // Budget variance: over budget = red, under = green
           var bvStr = l.budget_var_pct !== null && l.budget_var_pct !== undefined ? (l.budget_var_pct >= 0 ? '+' : '') + l.budget_var_pct.toFixed(1) + '%' : '\u2014';
           var bvColor = l.budget_var_pct === null || l.budget_var_pct === undefined ? '#6D6A63' : (l.budget_var_pct <= 0 ? '#22915A' : '#D44040');
           html += '<tr style="border-bottom:1px solid #F3F4F6;">';
@@ -4742,16 +4853,16 @@ function _drillYoyExpenseDetail(names) {
           html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
           if (_hasBudget) html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + (l.budget ? _fmt(l.budget) : '\u2014') + '</td>';
           if (_hasBudget) html += '<td style="text-align:right;padding:5px 8px;color:' + bvColor + ';font-weight:600;">' + bvStr + '</td>';
-          html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
-          html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
-          html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
-          html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
+          html += '<td style="text-align:right;padding:5px 8px;color:#64748B;">' + _fmt(l.prior) + '</td>';
+          if (!_isMtd) html += '<td style="text-align:right;padding:5px 8px;color:' + yoyColor + ';font-weight:600;">' + yoyStr + '</td>';
+          if (!_isMtd) html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + pctStr + '</td>';
+          if (!_isMtd) html += '<td style="text-align:right;padding:5px 8px;color:#6D6A63;">' + contribStr + '</td>';
           html += '</tr>';
         });
 
         // Total row
-        var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
-        var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total <= 0 ? '#22915A' : '#D44040');
+        var totYoyStr = sec.yoy_total !== null && sec.yoy_total !== undefined ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
+        var totYoyColor = sec.yoy_total === null || sec.yoy_total === undefined ? '#6D6A63' : (sec.yoy_total <= 0 ? '#22915A' : '#D44040');
         var totBvStr = sec.budget_var_total !== null && sec.budget_var_total !== undefined ? (sec.budget_var_total >= 0 ? '+' : '') + sec.budget_var_total.toFixed(1) + '%' : '\u2014';
         var totBvColor = sec.budget_var_total === null || sec.budget_var_total === undefined ? '#6D6A63' : (sec.budget_var_total <= 0 ? '#22915A' : '#D44040');
         html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
@@ -4759,10 +4870,10 @@ function _drillYoyExpenseDetail(names) {
         html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
         if (_hasBudget) html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.budget_total) + '</td>';
         if (_hasBudget) html += '<td style="text-align:right;padding:6px 8px;color:' + totBvColor + ';">' + totBvStr + '</td>';
-        html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
-        html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
-        html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
-        html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+        html += '<td style="text-align:right;padding:6px 8px;color:#64748B;">' + _fmt(sec.prior_total) + '</td>';
+        if (!_isMtd) html += '<td style="text-align:right;padding:6px 8px;color:' + totYoyColor + ';">' + totYoyStr + '</td>';
+        if (!_isMtd) html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
+        if (!_isMtd) html += '<td style="text-align:right;padding:6px 8px;">100%</td>';
         html += '</tr></tbody></table>';
       });
 
@@ -4839,27 +4950,73 @@ function _drillRevenueDetail(names) {
         html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + propName + '</div>';
 
         // Reconciliation
+        var _reconId = 'recon-trend-' + pi;
         html += '<div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;line-height:1.7;">';
-        html += '<div style="font-weight:600;font-size:12px;color:#1E3A5F;margin-bottom:4px;">Revenue Breakdown (Month-End Snapshot)</div>';
+        var _chartId = 'recon-chart-' + pi;
+        html += '<div style="font-weight:600;font-size:12px;color:#1E3A5F;margin-bottom:4px;">';
+        html += 'Revenue Breakdown (Month-End Snapshot) ';
+        html += '<span style="font-weight:400;font-size:10px;color:#64748B;margin-left:6px;border-bottom:1px dashed #94A3B8;cursor:pointer;" onclick="_loadRevenueTrend(\'' + propName.replace(/'/g, "\\'") + '\', \'' + _reconId + '\')">&#9660; 6-mo table</span> ';
+        html += '<span style="display:inline-block;cursor:pointer;vertical-align:middle;margin-left:6px;padding:2px 4px;border-radius:4px;border:1px solid #CBD5E1;background:#fff;" onclick="_loadRevenueTrendChart(\'' + propName.replace(/'/g, "\\'") + '\', \'' + _chartId + '\')" title="6-month line chart"><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="#2E86C1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1,10 4,6 7,8 10,3 14,1"/><line x1="1" y1="11" x2="15" y2="11" stroke="#94A3B8" stroke-width="0.5"/></svg></span>';
+        html += '</div>';
         html += '<table style="font-size:12px;border-collapse:collapse;">';
-        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">KPI Revenue:</td><td style="font-weight:700;">$' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
-        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">Income Statement:</td><td style="font-weight:700;">$' + propGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">Total Operating Revenue <span style="display:inline-block;width:14px;height:14px;line-height:14px;text-align:center;border-radius:50%;background:#CBD5E1;color:#fff;font-size:9px;font-weight:700;cursor:help;vertical-align:middle;" title="Operating Revenue + Adjustments + Other Income (fees, reimbursements, late charges)">?</span>:</td><td style="font-weight:700;">$' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        html += '<tr><td style="padding:2px 12px 2px 0;color:#374151;">Total Rental Income <span style="display:inline-block;width:14px;height:14px;line-height:14px;text-align:center;border-radius:50%;background:#CBD5E1;color:#fff;font-size:9px;font-weight:700;cursor:help;vertical-align:middle;" title="Operating Revenue + Adjustments only (excludes Other Income such as fees, reimbursements, late charges)">?</span>:</td><td style="font-weight:700;">$' + propGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         if (propReconciles) {
           html += '<td style="padding-left:10px;color:#22915A;font-weight:600;font-size:11px;">Reconciled</td>';
         } else {
           var d = propGl - propKpi;
           html += '<td style="padding-left:10px;color:#D44040;font-size:11px;">Diff: ' + (d>=0?'+':'') + '$' + d.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         }
-        html += '</tr></table></div>';
+        html += '</tr></table>';
+        html += '<div id="' + _reconId + '" style="display:none;margin-top:8px;"></div>';
+        html += '<div id="' + _chartId + '" style="display:none;margin-top:8px;"></div>';
+        html += '</div>';
 
-        // Group by subcategory within this property
-        var subGroups = {};
-        var subOrder = [];
+        // Sort lines into custom P&L order
+        var opRevLines = [];   // Operating Revenue lines
+        var adjLines = [];     // Adjustment lines
+        var otherLines = [];   // Everything else
         lines.forEach(function(l) {
-          var sub = l.subcategory || 'Other';
-          if (!subGroups[sub]) { subGroups[sub] = []; subOrder.push(sub); }
-          subGroups[sub].push(l);
+          if (l.subcategory === 'Operating Revenue') opRevLines.push(l);
+          else if (l.subcategory === 'Adjustment') adjLines.push(l);
+          else otherLines.push(l);
         });
+
+        // Within Operating Revenue: Gross Potential Rent first, then Loss/Gain to Lease, then rest
+        var opRevOrder = ['Gross Potential Rent', 'Loss/ Gain to Lease'];
+        opRevLines.sort(function(a, b) {
+          var ai = opRevOrder.indexOf(a.account_name), bi = opRevOrder.indexOf(b.account_name);
+          if (ai < 0) ai = 99; if (bi < 0) bi = 99;
+          return ai - bi;
+        });
+
+        // Within Adjustments: Vacancy Loss first, Bad Debt second, then rest
+        var adjOrder = ['Vacancy Loss', 'Bad Debt - Rents'];
+        adjLines.sort(function(a, b) {
+          var ai = adjOrder.indexOf(a.account_name), bi = adjOrder.indexOf(b.account_name);
+          if (ai < 0) ai = 99; if (bi < 0) bi = 99;
+          return ai - bi;
+        });
+
+        var opRevTotal = opRevLines.reduce(function(s, l) { return s + l.amount; }, 0);
+        var adjTotal = adjLines.reduce(function(s, l) { return s + l.amount; }, 0);
+
+        // Render line helper
+        function _glRow(l) {
+          var ac = l.amount >= 0 ? '#374151' : '#D44040';
+          return '<tr><td style="padding:3px 8px;color:#6D6A63;font-size:11px;font-family:monospace;">' + l.account_code + '</td>' +
+                 '<td style="padding:3px 8px;">' + l.account_name + '</td>' +
+                 '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + ac + ';">$' + l.amount.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        }
+        function _divider() {
+          return '<tr><td colspan="3" style="border-top:1.5px solid #D1D5DB;padding:0;"></td></tr>';
+        }
+        function _subtotalRow(label, amount, color, bg) {
+          var ac = amount >= 0 ? (color || '#374151') : '#D44040';
+          return '<tr style="background:' + (bg || '#F9FAFB') + ';font-weight:700;">' +
+                 '<td></td><td style="padding:5px 8px;color:' + ac + ';">' + label + '</td>' +
+                 '<td style="padding:5px 8px;text-align:right;color:' + ac + ';">$' + amount.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
+        }
 
         // Table
         html += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;">';
@@ -4869,19 +5026,29 @@ function _drillRevenueDetail(names) {
         html += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Amount</th>';
         html += '</tr></thead><tbody>';
 
-        subOrder.forEach(function(sub) {
-          var gl = subGroups[sub];
-          var subTotal = gl.reduce(function(s, l) { return s + l.amount; }, 0);
-          var subColor = sub === 'Operating Revenue' ? '#22915A' : sub === 'Adjustment' ? '#D47820' : '#2E86C1';
-          html += '<tr style="background:#F1F5F9;"><td colspan="3" style="padding:5px 8px;font-weight:700;font-size:11px;color:' + subColor + ';text-transform:uppercase;letter-spacing:.05em;">' + sub + ' <span style="float:right;">$' + subTotal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span></td></tr>';
-          gl.forEach(function(l) {
-            var ac = l.amount >= 0 ? '#374151' : '#D44040';
-            html += '<tr><td style="padding:3px 8px;color:#6D6A63;font-size:11px;font-family:monospace;">' + l.account_code + '</td>';
-            html += '<td style="padding:3px 8px;">' + l.account_name + '</td>';
-            html += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + ac + ';">$' + l.amount.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
-          });
-        });
+        // 1. Operating Revenue header + lines
+        html += '<tr style="background:#F1F5F9;"><td colspan="3" style="padding:5px 8px;font-weight:700;font-size:11px;color:#22915A;text-transform:uppercase;letter-spacing:.05em;">Operating Revenue <span style="float:right;">$' + opRevTotal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</span></td></tr>';
+        opRevLines.forEach(function(l) { html += _glRow(l); });
 
+        // 2. Divider
+        html += _divider();
+
+        // 3. Adjustments header + lines
+        html += '<tr style="background:#F1F5F9;"><td colspan="3" style="padding:5px 8px;font-weight:700;font-size:11px;color:#D47820;text-transform:uppercase;letter-spacing:.05em;">Adjustments</td></tr>';
+        adjLines.forEach(function(l) { html += _glRow(l); });
+
+        // 4. Divider + Adjustment subtotal
+        html += _divider();
+        html += _subtotalRow('Total Adjustments', adjTotal, '#D47820', '#FEF3C7');
+
+        // 5. Other income lines if any
+        if (otherLines.length) {
+          html += _divider();
+          html += '<tr style="background:#F1F5F9;"><td colspan="3" style="padding:5px 8px;font-weight:700;font-size:11px;color:#2E86C1;text-transform:uppercase;letter-spacing:.05em;">Other</td></tr>';
+          otherLines.forEach(function(l) { html += _glRow(l); });
+        }
+
+        // 6. Divider + Total Rental Income
         html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F0F9FF;">';
         html += '<td></td><td style="padding:6px 8px;">Total Rental Income</td>';
         html += '<td style="padding:6px 8px;text-align:right;font-size:13px;">$' + propGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
@@ -4895,7 +5062,7 @@ function _drillRevenueDetail(names) {
         html += '<table style="font-size:14px;font-weight:700;width:100%;">';
         html += '<tr><td style="color:#1E3A5F;">Combined Total Rental Income (' + propOrder.length + ' properties)</td>';
         html += '<td style="text-align:right;">$' + grandGl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
-        html += '<tr><td style="font-size:12px;color:#64748B;font-weight:500;">KPI Revenue Total</td>';
+        html += '<tr><td style="font-size:12px;color:#64748B;font-weight:500;">Total Operating Revenue</td>';
         html += '<td style="text-align:right;font-size:12px;color:#64748B;font-weight:500;">$' + kpiTotal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td></tr>';
         html += '</table></div>';
       }
@@ -4913,6 +5080,218 @@ function _drillRevenueDetail(names) {
       loading.style.display = 'none';
       body.innerHTML = '<div style="text-align:center;padding:20px;color:#D44040;">Error loading revenue data.</div>';
     });
+}
+
+function _loadRevenueTrend(propName, containerId) {
+  var el = document.getElementById(containerId);
+  if (!el) return;
+  // Toggle: if already visible, hide it
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  el.innerHTML = '<div style="color:#64748B;font-size:11px;padding:6px 0;">Loading 6-month trend...</div>';
+
+  var qs = 'property_name=' + encodeURIComponent(propName) + _asOfQS();
+  fetch('/api/revenue-trend/?' + qs)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (!data.months || !data.rows || !data.rows.length) {
+        el.innerHTML = '<div style="color:#94A3B8;font-size:11px;">No trend data available.</div>';
+        return;
+      }
+      var months = data.months;
+      var html = '<table style="width:100%;border-collapse:collapse;font-size:11px;margin-top:4px;">';
+      // Header row with months
+      html += '<thead><tr style="background:#E0F2FE;">';
+      html += '<th style="text-align:left;padding:4px 6px;border-bottom:2px solid #BAE6FD;font-size:10px;min-width:120px;">Account</th>';
+      months.forEach(function(m) {
+        html += '<th style="text-align:right;padding:4px 6px;border-bottom:2px solid #BAE6FD;font-size:10px;min-width:70px;">' + m + '</th>';
+      });
+      html += '</tr></thead><tbody>';
+
+      // Group detail rows by subcategory
+      var subGroups = {};
+      var subOrder = [];
+      data.rows.forEach(function(r) {
+        var sub = r.subcategory || 'Other';
+        if (!subGroups[sub]) { subGroups[sub] = []; subOrder.push(sub); }
+        subGroups[sub].push(r);
+      });
+
+      var subColors = {'Operating Revenue': '#22915A', 'Adjustment': '#D47820'};
+      subOrder.forEach(function(sub) {
+        var rows = subGroups[sub];
+        // Subcategory header
+        var subColor = subColors[sub] || '#2E86C1';
+        html += '<tr style="background:#F1F5F9;"><td colspan="' + (months.length + 1) + '" style="padding:4px 6px;font-weight:700;font-size:10px;color:' + subColor + ';text-transform:uppercase;letter-spacing:.05em;">' + sub + '</td></tr>';
+        rows.forEach(function(r) {
+          html += '<tr>';
+          html += '<td style="padding:3px 6px;color:#374151;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;" title="' + r.account_name + '">' + r.account_name + '</td>';
+          r.values.forEach(function(v) {
+            var vc = v < 0 ? '#D44040' : '#374151';
+            html += '<td style="padding:3px 6px;text-align:right;color:' + vc + ';font-family:monospace;">$' + v.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+          });
+          html += '</tr>';
+        });
+      });
+
+      // Summary rows
+      if (data.summary_rows && data.summary_rows.length) {
+        html += '<tr><td colspan="' + (months.length + 1) + '" style="border-top:2px solid #273B56;"></td></tr>';
+        data.summary_rows.forEach(function(sr) {
+          var isTotalOp = sr.account_name === 'Total Operating Revenue';
+          var bg = isTotalOp ? '#1E3A5F' : '#F0F9FF';
+          var fg = isTotalOp ? '#fff' : '#1E3A5F';
+          html += '<tr style="background:' + bg + ';font-weight:700;">';
+          html += '<td style="padding:4px 6px;color:' + fg + ';font-size:11px;">' + sr.account_name + '</td>';
+          sr.values.forEach(function(v) {
+            html += '<td style="padding:4px 6px;text-align:right;color:' + fg + ';font-family:monospace;font-size:11px;">$' + v.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+          });
+          html += '</tr>';
+        });
+      }
+
+      html += '</tbody></table>';
+      el.innerHTML = html;
+      // Cache trend data for export
+      if (!window._revenueTrendDataMap) window._revenueTrendDataMap = {};
+      window._revenueTrendDataMap[propName] = data;
+    })
+    .catch(function() {
+      el.innerHTML = '<div style="color:#D44040;font-size:11px;">Error loading trend data.</div>';
+    });
+}
+
+// Track active chart instances for cleanup
+var _revTrendCharts = {};
+
+function _loadRevenueTrendChart(propName, containerId) {
+  var el = document.getElementById(containerId);
+  if (!el) return;
+  // Toggle: if already visible, hide and destroy chart
+  if (el.style.display === 'block') {
+    el.style.display = 'none';
+    if (_revTrendCharts[containerId]) { _revTrendCharts[containerId].destroy(); delete _revTrendCharts[containerId]; }
+    return;
+  }
+  el.style.display = 'block';
+  el.innerHTML = '<div style="color:#64748B;font-size:11px;padding:6px 0;">Loading chart...</div>';
+
+  // Use cached data if available
+  var cached = (window._revenueTrendDataMap || {})[propName];
+  if (cached) {
+    _renderRevenueTrendChart(el, containerId, propName, cached);
+    return;
+  }
+
+  var qs = 'property_name=' + encodeURIComponent(propName) + _asOfQS();
+  fetch('/api/revenue-trend/?' + qs)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (!data.months || !data.rows || !data.rows.length) {
+        el.innerHTML = '<div style="color:#94A3B8;font-size:11px;">No trend data available.</div>';
+        return;
+      }
+      if (!window._revenueTrendDataMap) window._revenueTrendDataMap = {};
+      window._revenueTrendDataMap[propName] = data;
+      _renderRevenueTrendChart(el, containerId, propName, data);
+    })
+    .catch(function() {
+      el.innerHTML = '<div style="color:#D44040;font-size:11px;">Error loading chart data.</div>';
+    });
+}
+
+function _renderRevenueTrendChart(el, containerId, propName, data) {
+  var months = data.months;
+
+  // Adjustment accounts only — single axis, 0 at bottom, negatives go up
+  var chartAccounts = {
+    'Vacancy Loss': '#D44040',
+    'Bad Debt - Rents': '#E67E73',
+    'Rent Concession - New': '#E8B74A'
+  };
+
+  var datasets = [];
+  data.rows.forEach(function(r) {
+    var color = chartAccounts[r.account_name];
+    if (!color) return;
+    datasets.push({
+      label: r.account_name,
+      data: r.values.map(function(v) { return Math.abs(v); }),
+      borderColor: color,
+      backgroundColor: 'transparent',
+      borderWidth: 2.5,
+      pointRadius: 5,
+      pointHoverRadius: 7,
+      pointBackgroundColor: color,
+      tension: 0.3,
+      spanGaps: true,
+      _rawValues: r.values
+    });
+  });
+
+  // Render chart container
+  var canvasId = containerId + '-canvas';
+  el.innerHTML = '<div style="position:relative;height:340px;margin-bottom:8px;"><canvas id="' + canvasId + '"></canvas></div>';
+
+  var canvas = document.getElementById(canvasId);
+  if (_revTrendCharts[containerId]) { _revTrendCharts[containerId].destroy(); }
+
+  _revTrendCharts[containerId] = new Chart(canvas, {
+    type: 'line',
+    data: { labels: months, datasets: datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          display: true,
+          position: 'bottom',
+          labels: {
+            usePointStyle: true,
+            padding: 14,
+            font: { size: 10 },
+            boxWidth: 10
+          }
+        },
+        tooltip: {
+          backgroundColor: '#1E3A5F',
+          titleFont: { size: 12 },
+          bodyFont: { size: 11 },
+          padding: 10,
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            label: function(ctx) {
+              var ds = ctx.dataset;
+              var rawVals = ds._rawValues;
+              var val = rawVals ? rawVals[ctx.dataIndex] : ctx.parsed.y;
+              if (val === null || val === undefined) return '';
+              var sign = val < 0 ? '-' : '';
+              return ' ' + ds.label + ': ' + sign + '$' + Math.abs(val).toLocaleString(undefined, {maximumFractionDigits: 0});
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { font: { size: 11 } }
+        },
+        y: {
+          min: 0,
+          grid: { color: 'rgba(0,0,0,.06)' },
+          ticks: {
+            callback: function(v) { return '-$' + v.toLocaleString(undefined, {maximumFractionDigits: 0}); },
+            font: { size: 10 }
+          }
+        }
+      },
+      interaction: {
+        mode: 'index',
+        intersect: false
+      }
+    }
+  });
 }
 
 function _drillSelectedUnitDetail(names) {
@@ -5446,12 +5825,39 @@ function _emailRenderedDetail() {
   if (!body) return;
   var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
 
+  // Clone the body so we can modify it without affecting the live DOM
+  var clone = body.cloneNode(true);
+
+  // Remove all hidden elements (display:none) from the clone
+  clone.querySelectorAll('[style*="display:none"], [style*="display: none"]').forEach(function(el) {
+    el.parentNode.removeChild(el);
+  });
+
+  // Convert any visible Chart.js canvases to inline images
+  var canvases = body.querySelectorAll('canvas');
+  canvases.forEach(function(canvas) {
+    if (canvas.offsetParent === null) return;  // not visible
+    try {
+      var dataUrl = canvas.toDataURL('image/png');
+      // Find matching canvas in clone by id
+      var cloneCanvas = clone.querySelector('#' + canvas.id);
+      if (cloneCanvas) {
+        var img = document.createElement('img');
+        img.src = dataUrl;
+        img.style.width = '100%';
+        img.style.maxWidth = '800px';
+        img.style.height = 'auto';
+        cloneCanvas.parentNode.replaceChild(img, cloneCanvas);
+      }
+    } catch(e) {}
+  });
+
   var h = '<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:900px;">';
   h += '<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
   h += '<h2 style="margin:0;font-size:18px;">' + title + '</h2>';
   h += '<p style="margin:4px 0 0;font-size:12px;opacity:.8;">As of ' + asOf + '</p></div>';
   h += '<div style="padding:16px 20px;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;">';
-  h += body.innerHTML;
+  h += clone.innerHTML;
   h += '</div></div>';
   if (typeof _userSignature !== 'undefined' && _userSignature) h += '<br><br>' + _userSignature;
 
@@ -5513,6 +5919,7 @@ function _exportRevenueBreakdown() {
   if (!rd || !rd.lines || !rd.lines.length) return;
   var asOf = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
   var kpiMap = window._revenueBreakdownKpiMap || {};
+  var trendMap = window._revenueTrendDataMap || {};
   var wb = XLSX.utils.book_new();
   var hdr = ['Account Code', 'Account Name', 'Subcategory', 'Amount'];
 
@@ -5524,7 +5931,7 @@ function _exportRevenueBreakdown() {
     propLines[l.property].push(l);
   });
 
-  // One tab per property
+  // One tab per property — current month breakdown
   propOrder.forEach(function(propName) {
     var lines = propLines[propName];
     var propKpi = kpiMap[propName] || 0;
@@ -5532,8 +5939,8 @@ function _exportRevenueBreakdown() {
     var data = [
       [propName + ' \u2014 Revenue Breakdown'],
       ['As of: ' + asOf],
-      ['KPI Revenue: $' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0})],
-      ['Income Statement Total: $' + propGl.toLocaleString(undefined,{maximumFractionDigits:0})],
+      ['Total Operating Revenue: $' + propKpi.toLocaleString(undefined,{maximumFractionDigits:0})],
+      ['Total Rental Income: $' + propGl.toLocaleString(undefined,{maximumFractionDigits:0})],
       [],
       hdr
     ];
@@ -5544,6 +5951,32 @@ function _exportRevenueBreakdown() {
     ws['!cols'] = [{ wch: 14 }, { wch: 35 }, { wch: 20 }, { wch: 14 }];
     var tabName = propName.substring(0, 31);
     XLSX.utils.book_append_sheet(wb, ws, tabName);
+
+    // Add 6-month trend tab if data was loaded for this property
+    var trend = trendMap[propName];
+    if (trend && trend.months && trend.rows) {
+      var tHdr = ['Account', 'Subcategory'].concat(trend.months);
+      var tData = [
+        [propName + ' \u2014 6-Month Revenue Trend'],
+        [],
+        tHdr
+      ];
+      trend.rows.forEach(function(r) {
+        tData.push([r.account_name, r.subcategory].concat(r.values));
+      });
+      if (trend.summary_rows) {
+        tData.push([]);
+        trend.summary_rows.forEach(function(sr) {
+          tData.push([sr.account_name, ''].concat(sr.values));
+        });
+      }
+      var tws = XLSX.utils.aoa_to_sheet(tData);
+      var cols = [{ wch: 30 }, { wch: 20 }];
+      trend.months.forEach(function() { cols.push({ wch: 12 }); });
+      tws['!cols'] = cols;
+      var tTabName = (propName + ' Trend').substring(0, 31);
+      XLSX.utils.book_append_sheet(wb, tws, tTabName);
+    }
   });
 
   var filename = propOrder.length === 1

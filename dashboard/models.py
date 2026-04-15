@@ -1916,6 +1916,7 @@ class OllyEmployee(models.Model):
     original_hire_date = models.DateField(null=True, blank=True)
     termination_date = models.DateField(null=True, blank=True)
     tenure_years = models.FloatField(null=True, blank=True)  # Last Hire Years
+    birth_date = models.DateField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -1988,6 +1989,7 @@ class OllyBotConversation(models.Model):
     user_name = models.CharField(max_length=255, blank=True, default='')
     conversation_id = models.CharField(max_length=500, blank=True, default='')
     conversation_ref = models.TextField(help_text='JSON-serialized ConversationReference from Bot Framework')
+    chat_history = models.TextField(blank=True, default='', help_text='JSON array of recent chat messages for AI context')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

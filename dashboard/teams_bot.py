@@ -14,6 +14,7 @@ Proactive messaging:
 import json
 import asyncio
 import traceback
+from asgiref.sync import sync_to_async
 
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -38,6 +39,7 @@ def _get_adapter() -> BotFrameworkAdapter:
         _adapter = BotFrameworkAdapter(BotFrameworkAdapterSettings(
             app_id=getattr(settings, 'BOT_APP_ID', ''),
             app_password=getattr(settings, 'BOT_APP_SECRET', ''),
+            channel_auth_tenant=getattr(settings, 'AZURE_TENANT_ID', ''),
         ))
     return _adapter
 
@@ -54,7 +56,7 @@ async def _on_turn(turn_context: TurnContext):
             for member in activity.members_added:
                 # Don't greet ourselves
                 if member.id != activity.recipient.id:
-                    _save_conversation_reference(turn_context)
+                    await sync_to_async(_save_conversation_reference, thread_sensitive=False)(turn_context)
                     await turn_context.send_activity(
                         "Hey! I'm **Olly**, your AI assistant. "
                         "You can message me here anytime — I'll read and respond. "
@@ -65,7 +67,7 @@ async def _on_turn(turn_context: TurnContext):
 
     # ── Message from user ──
     if activity.type == ActivityTypes.message:
-        _save_conversation_reference(turn_context)
+        await sync_to_async(_save_conversation_reference, thread_sensitive=False)(turn_context)
         user_text = (activity.text or '').strip()
 
         if not user_text:
@@ -87,16 +89,13 @@ async def _on_turn(turn_context: TurnContext):
             await _handle_monitor_continue(turn_context)
             return
 
-        # General message — acknowledge and store for when Olly checks in
-        await turn_context.send_activity(
-            "Got it! I've saved your message. Next time I check in, I'll respond to this. "
-            "Or say **\"Hey Olly, check your Teams\"** on the web app for an immediate response."
-        )
+        # Chat with Olly AI
+        await _handle_ai_chat(turn_context, user_text)
         return
 
     # ── Install update ──
     if activity.type == ActivityTypes.install_update:
-        _save_conversation_reference(turn_context)
+        await sync_to_async(_save_conversation_reference, thread_sensitive=False)(turn_context)
         return
 
 
@@ -139,6 +138,294 @@ def _serialize_ref(ref):
         'channel_id': getattr(ref, 'channel_id', None),
         'service_url': getattr(ref, 'service_url', None),
     }
+
+
+async def _handle_ai_chat(turn_context: TurnContext, user_text: str):
+    """Run user message through Olly AI and reply in Teams."""
+    try:
+        from_obj = turn_context.activity.from_property
+        user_aad_id = getattr(from_obj, 'aad_object_id', '') or ''
+        user_name = getattr(from_obj, 'name', '') or 'there'
+
+        # All ORM + Anthropic calls run in a sync thread
+        reply_text = await sync_to_async(_get_ai_reply, thread_sensitive=False)(
+            user_text, user_aad_id, user_name
+        )
+        await turn_context.send_activity(reply_text)
+
+    except Exception as e:
+        print(f'[OllyBot] AI chat error: {traceback.format_exc()}')
+        await turn_context.send_activity(
+            "Sorry, I hit an error processing that. Try again in a moment!"
+        )
+
+
+def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
+    """Synchronous: look up user, build context, call Claude, save history.
+
+    Uses keyword routing to only load relevant data:
+      - People questions → employee directory
+      - Portfolio questions → occupancy/KPI data
+      - General → base Olly context only (fastest)
+    """
+    import anthropic
+    import datetime
+    from dashboard.models import OllyEmployee, OllyKnowledge, OllyBotConversation
+    from django.db.models import Max, Avg, Sum
+
+    api_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return "I'm not configured with an AI key yet. Ask the dev team!"
+
+    # ── Identify the user ──
+    user_email = ''
+    user_title = ''
+    user_property = ''
+    if user_aad_id:
+        try:
+            from dashboard.graph_api import _graph
+            import urllib.parse
+            graph_user = _graph(f'/users/{urllib.parse.quote(user_aad_id)}',
+                                {'$select': 'mail,jobTitle,displayName'})
+            user_email = graph_user.get('mail', '') or ''
+            user_title = graph_user.get('jobTitle', '') or ''
+            user_name = graph_user.get('displayName', '') or user_name
+        except Exception:
+            pass
+
+    emp = None
+    if user_email:
+        emp = OllyEmployee.objects.filter(
+            email__iexact=user_email, employment_status='Active'
+        ).first()
+    if emp:
+        user_title = user_title or emp.job_title
+        user_property = emp.property_name or ''
+
+    # ── Load conversation history ──
+    bot_conv = None
+    if user_aad_id:
+        bot_conv = OllyBotConversation.objects.filter(user_aad_id=user_aad_id).first()
+
+    chat_history = []
+    if bot_conv and bot_conv.chat_history:
+        try:
+            chat_history = json.loads(bot_conv.chat_history)[-18:]
+        except Exception:
+            chat_history = []
+
+    # ── Strip Teams HTML/mention tags from text ──
+    import re
+    clean_text = re.sub(r'<at>[^<]*</at>', '', user_text).strip()
+    clean_text = re.sub(r'<[^>]+>', '', clean_text).strip()
+
+    # ── Classify the question to decide what data to load ──
+    text_lower = clean_text.lower() if clean_text else user_text.lower()
+
+    needs_people = any(kw in text_lower for kw in [
+        'who is', 'who are', 'manager', 'supervisor', 'staff', 'employee',
+        'contact', 'email for', 'phone', 'works at', 'assigned to',
+        'business manager', 'maintenance', 'leasing', 'regional',
+    ])
+
+    needs_portfolio = any(kw in text_lower for kw in [
+        'occupancy', 'revenue', 'delinquency', 'exposure', 'units',
+        'portfolio', 'properties', 'how many', 'total', 'average',
+        'rent', 'income', 'kpi', 'move-in', 'move-out', 'renewal',
+    ])
+
+    # ── People data (only when needed) ──
+    people_section = ''
+    if needs_people:
+        try:
+            print(f'[OllyBot] People search triggered for: {text_lower[:80]}')
+            # Search for employees matching keywords in the question
+            # Extract likely property or person name from the question
+            search_results = []
+
+            # Try matching by property name
+            all_props = OllyEmployee.objects.filter(
+                employment_status='Active'
+            ).values_list('property_name', flat=True).distinct()
+            matched_prop = None
+            for prop in all_props:
+                if prop and prop.lower() in text_lower:
+                    matched_prop = prop
+                    break
+            # Also try partial match (e.g. "1818 church" matching "1818 Church Street")
+            if not matched_prop:
+                import re
+                words = re.findall(r'\b[a-z0-9]+\b', text_lower)
+                for prop in all_props:
+                    if prop and all(w in prop.lower() for w in words if len(w) > 2 and w not in (
+                        'who', 'the', 'for', 'what', 'and', 'are', 'how', 'manager', 'staff',
+                        'business', 'maintenance', 'leasing', 'assigned', 'works',
+                    )):
+                        matched_prop = prop
+                        break
+
+            if matched_prop:
+                staff = list(OllyEmployee.objects.filter(
+                    property_name=matched_prop, employment_status='Active'
+                ).values_list('first_name', 'last_name', 'job_title', 'email',
+                              'supervisor_name', 'hire_date', 'original_hire_date',
+                              'tenure_years', 'birth_date')[:20])
+                if staff:
+                    people_section = f'STAFF AT {matched_prop.upper()}:\n'
+                    for fn, ln, title, email, sup, hire, orig_hire, tenure, bday in staff:
+                        line = f'- {fn} {ln} — {title} ({email})'
+                        if sup:
+                            line += f' | Supervisor: {sup}'
+                        if hire:
+                            line += f' | Last hire: {hire}'
+                        if orig_hire and orig_hire != hire:
+                            line += f' | Original hire: {orig_hire}'
+                        if tenure:
+                            line += f' | Tenure: {tenure:.1f} yrs'
+                        if bday:
+                            line += f' | Birthday: {bday.strftime("%b %d")}'
+                        people_section += line + '\n'
+                    people_section += '\n'
+                else:
+                    people_section = f'No active employees found at "{matched_prop}".\n\n'
+            else:
+                # Try matching by person name
+                name_words = [w for w in text_lower.split() if len(w) > 2 and w not in (
+                    'who', 'the', 'for', 'what', 'and', 'are', 'how', 'manager',
+                    'staff', 'business', 'maintenance', 'leasing', 'contact',
+                    'email', 'phone', 'assigned',
+                )]
+                if name_words:
+                    from django.db.models import Q
+                    q = Q()
+                    for w in name_words[:3]:
+                        q |= Q(first_name__icontains=w) | Q(last_name__icontains=w)
+                    matches = list(OllyEmployee.objects.filter(
+                        q, employment_status='Active'
+                    ).values_list('first_name', 'last_name', 'job_title', 'email',
+                                  'property_name', 'supervisor_name')[:10])
+                    if matches:
+                        people_section = 'EMPLOYEE SEARCH RESULTS:\n'
+                        for fn, ln, title, email, prop, sup in matches:
+                            people_section += f'- {fn} {ln} — {title} at {prop} ({email})'
+                            if sup:
+                                people_section += f' | Reports to: {sup}'
+                            people_section += '\n'
+                        people_section += '\n'
+        except Exception:
+            pass
+
+    # ── Portfolio data (only when needed) ──
+    portfolio_section = ''
+    if needs_portfolio:
+        try:
+            from dashboard.models import OlympusLeaseTrendAnalysis
+            snap_date = OlympusLeaseTrendAnalysis.objects.aggregate(
+                m=Max('snapshotdate'))['m']
+            if snap_date:
+                snap_qs = OlympusLeaseTrendAnalysis.objects.filter(
+                    snapshotdate=snap_date, percentage_occupacy__gt=0)
+                total_units = OlympusLeaseTrendAnalysis.objects.filter(
+                    snapshotdate=snap_date).aggregate(s=Sum('total_units'))['s'] or 0
+                avg_occ = round(snap_qs.aggregate(a=Avg('percentage_occupacy'))['a'] or 0, 1)
+                prop_count = OlympusLeaseTrendAnalysis.objects.filter(
+                    snapshotdate=snap_date).values('property_number').distinct().count()
+
+                rev = exp = deli = 'N/A'
+                try:
+                    from django.db import connection
+                    with connection.cursor() as cur:
+                        cur.execute(
+                            'SELECT total_rental_income, exposure, delinquency '
+                            'FROM web_ai."OlympusLeaseKpisTrendMonthly" '
+                            'WHERE total_rental_income IS NOT NULL '
+                            'ORDER BY "enddateofmonth" DESC LIMIT 1'
+                        )
+                        row = cur.fetchone()
+                        if row:
+                            rev = f'${row[0]:,.0f}' if row[0] else 'N/A'
+                            exp = round((row[1] or 0) * 100, 1)
+                            deli = round((row[2] or 0) * 100, 1)
+                except Exception:
+                    pass
+
+                portfolio_section = (
+                    f'PORTFOLIO SNAPSHOT ({snap_date}):\n'
+                    f'- {prop_count} properties | {total_units:,} units | {avg_occ}% occupancy\n'
+                    f'- Revenue: {rev} | Exposure: {exp}% | Delinquency: {deli}%\n\n'
+                )
+        except Exception:
+            pass
+
+    # ── Learned knowledge (always lightweight, ~20 items) ──
+    knowledge_section = ''
+    try:
+        kb = list(OllyKnowledge.objects.filter(is_active=True).order_by(
+            '-times_referenced', '-updated_at')[:20])
+        if kb:
+            knowledge_section = 'OLLY KNOWLEDGE:\n' + '\n'.join(
+                f'- [{k.category}] {k.title}: {k.content}' for k in kb
+            ) + '\n\n'
+    except Exception:
+        pass
+
+    # ── Build system prompt ──
+    now = datetime.datetime.now()
+    system_prompt = (
+        f"You are Olly, the AI assistant for Olympus Property Management.\n"
+        f"TIME: {now.strftime('%A, %B %d, %Y %I:%M %p')}\n"
+        f"CHANNEL: Microsoft Teams (direct chat)\n\n"
+
+        f"YOU ARE TALKING TO: {user_name}\n"
+        + (f"Email: {user_email}\n" if user_email else "")
+        + (f"Title: {user_title}\n" if user_title else "")
+        + (f"Property: {user_property}\n" if user_property else "")
+        + "\n"
+
+        f"RESPONSE STYLE:\n"
+        f"- Be CONCISE. This is Teams chat, not a report. Keep replies short.\n"
+        f"- Lead with the key answer in 1-2 sentences.\n"
+        f"- Use **bold** for emphasis. Teams supports markdown.\n"
+        f"- NEVER invent numbers. If you don't have data, say so.\n"
+        f"- For deep analysis, suggest the web app at olympusproperty.ai.\n\n"
+
+        + portfolio_section
+        + people_section
+        + knowledge_section
+    )
+
+    # ── Model routing ──
+    model = 'claude-haiku-4-5-20251001'
+    max_tokens = 600
+    complex_keywords = ['email', 'draft', 'report', 'compare', 'analyze',
+                       'across all', 'every property', 'write a', 'explain']
+    if any(kw in text_lower for kw in complex_keywords):
+        model = 'claude-sonnet-4-6'
+        max_tokens = 1200
+
+    # ── Build messages ──
+    messages = list(chat_history)
+    messages.append({'role': 'user', 'content': user_text})
+
+    # ── Call Claude ──
+    client = anthropic.Anthropic(api_key=api_key)
+    response = client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        system=system_prompt,
+        messages=messages,
+    )
+    reply_text = response.content[0].text
+
+    # ── Save conversation history ──
+    chat_history.append({'role': 'user', 'content': user_text})
+    chat_history.append({'role': 'assistant', 'content': reply_text})
+    chat_history = chat_history[-18:]
+    if bot_conv:
+        bot_conv.chat_history = json.dumps(chat_history)
+        bot_conv.save(update_fields=['chat_history'])
+
+    return reply_text
 
 
 async def _handle_possible_monitor_url(turn_context: TurnContext, url: str):
@@ -222,6 +509,12 @@ def bot_messages(request):
     try:
         body = json.loads(request.body)
         activity = Activity().deserialize(body)
+        # deserialize() may not map camelCase JSON keys properly —
+        # ensure critical fields are set from the raw body
+        if not activity.service_url and body.get('serviceUrl'):
+            activity.service_url = body['serviceUrl']
+        if not activity.channel_id and body.get('channelId'):
+            activity.channel_id = body['channelId']
         auth_header = request.META.get('HTTP_AUTHORIZATION', '')
 
         adapter = _get_adapter()
