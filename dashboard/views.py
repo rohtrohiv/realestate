@@ -18219,10 +18219,18 @@ def dashboard(request):
 				_align_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
 					enddateofmonth=_kpi_date
 				).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
-				if allowed_property_names:
-					_align_qs = _align_qs.filter(property_name__in=allowed_property_names)
-				elif allowed_property_numbers:
-					_align_qs = _align_qs.filter(property_number__in=allowed_property_numbers)
+				# RLS: empty list = no access; short-circuit to .none().
+				# Using truthiness check on the list silently skips the filter.
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_align_qs = _align_qs.filter(property_name__in=allowed_property_names)
+					else:
+						_align_qs = _align_qs.none()
+				elif allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_align_qs = _align_qs.filter(property_number__in=allowed_property_numbers)
+					else:
+						_align_qs = _align_qs.none()
 
 				_align_count = _align_qs.count()
 				if _align_count > 0:
@@ -18246,6 +18254,17 @@ def dashboard(request):
 
 					# ── Service Avg Days Open — exact same query as overview ──
 					try:
+						# RLS: scope to user's allowed communities.
+						#   None → full access; [] → 1=0; list → IN (...)
+						_sd_rls_clause = ''
+						_sd_rls_params = []
+						if allowed_property_names is not None:
+							if allowed_property_names:
+								_sd_ph = ','.join(['%s'] * len(allowed_property_names))
+								_sd_rls_clause = f' AND community_name IN ({_sd_ph})'
+								_sd_rls_params = list(allowed_property_names)
+							else:
+								_sd_rls_clause = ' AND 1=0'
 						with connection.cursor() as _sd_cur:
 							_sd_cur.execute(
 								"SELECT ROUND(AVG(days_open::numeric), 1)"
@@ -18253,6 +18272,8 @@ def dashboard(request):
 								" WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
 								" AND days_open IS NOT NULL"
 								" AND status NOT IN ('Complete', 'Canceled')"
+								+ _sd_rls_clause,
+								_sd_rls_params,
 							)
 							_sd_r = _sd_cur.fetchone()
 							if _sd_r and _sd_r[0] is not None:
@@ -18267,10 +18288,17 @@ def dashboard(request):
 						_py_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
 							enddateofmonth=_py_date
 						).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
-						if allowed_property_names:
-							_py_qs = _py_qs.filter(property_name__in=allowed_property_names)
-						elif allowed_property_numbers:
-							_py_qs = _py_qs.filter(property_number__in=allowed_property_numbers)
+						# RLS: empty list = no access; short-circuit to .none().
+						if allowed_property_names is not None:
+							if allowed_property_names:
+								_py_qs = _py_qs.filter(property_name__in=allowed_property_names)
+							else:
+								_py_qs = _py_qs.none()
+						elif allowed_property_numbers is not None:
+							if allowed_property_numbers:
+								_py_qs = _py_qs.filter(property_number__in=allowed_property_numbers)
+							else:
+								_py_qs = _py_qs.none()
 						_py = _py_qs.aggregate(
 							_sr=Sum('service_request'),
 							_turn=Avg('average_turn_time'),
@@ -18396,6 +18424,20 @@ def dashboard(request):
 						# to match the popup module (same source as card value)
 						_low_rc = 0
 						try:
+							# RLS: restrict prop_code set to user's allowed codes.
+							#   None → full access; [] → 1=0; list → IN (...)
+							_low_rc_rls_clause = ''
+							_low_rc_rls_params = []
+							if allowed_property_numbers is not None:
+								if allowed_property_numbers:
+									_low_rc_ph = ','.join(['%s'] * len(allowed_property_numbers))
+									_low_rc_rls_clause = (
+										f" AND SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int "
+										f"IN ({_low_rc_ph})"
+									)
+									_low_rc_rls_params = list(allowed_property_numbers)
+								else:
+									_low_rc_rls_clause = ' AND 1=0'
 							with connection.cursor() as _low_cur:
 								_low_cur.execute("""
 									SELECT COUNT(*) FROM (
@@ -18425,12 +18467,12 @@ def dashboard(request):
 											AND (
 												(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
 												OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-											)
+											)""" + _low_rc_rls_clause + """
 										GROUP BY prop_code
 										HAVING COUNT(*) > 0
 									) sub
 									WHERE total_exp > 0 AND (total_renewed::float / total_exp * 100) < 50
-								""", [_kpi_date.month, _kpi_date.year])
+								""", [_kpi_date.month, _kpi_date.year] + _low_rc_rls_params)
 								_low_rc = _low_cur.fetchone()[0] or 0
 						except Exception:
 							pass
@@ -18446,6 +18488,20 @@ def dashboard(request):
 							_to_month_end = _kpi_date.replace(year=_kpi_date.year + 1, month=1, day=1)
 						else:
 							_to_month_end = _kpi_date.replace(month=_kpi_date.month + 1, day=1)
+						# RLS: restrict site-id property-code set to user's scope.
+						#   None → full access; [] → 1=0; list → IN (...)
+						_to_rls_clause = ''
+						_to_rls_params = []
+						if allowed_property_numbers is not None:
+							if allowed_property_numbers:
+								_to_ph = ','.join(['%s'] * len(allowed_property_numbers))
+								_to_rls_clause = (
+									" AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int "
+									f"IN ({_to_ph})"
+								)
+								_to_rls_params = list(allowed_property_numbers)
+							else:
+								_to_rls_clause = ' AND 1=0'
 						with connection.cursor() as _to_cur:
 							_to_cur.execute(
 								'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
@@ -18456,8 +18512,9 @@ def dashboard(request):
 								' AND "Current_lease_Lease_Start"::date < %s'
 								' AND SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN'
 								' (SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly'
-								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')',
-								[_to_month_start, _to_month_end, _kpi_date],
+								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
+								+ _to_rls_clause,
+								[_to_month_start, _to_month_end, _kpi_date] + _to_rls_params,
 							)
 							_to_r = _to_cur.fetchone()
 							if _to_r and _to_r[0] is not None:
