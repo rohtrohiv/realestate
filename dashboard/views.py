@@ -16091,8 +16091,13 @@ def dashboard(request):
 		if _fkpi_kpi_date:
 			try:
 				_kpi_rev_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-				if _fkpi_props is not None and _fkpi_props:
-					_kpi_rev_qs = _kpi_rev_qs.filter(property_name__in=_fkpi_props)
+				# RLS: empty list = user has no property access; must short-circuit
+				# to .none() instead of falling through to portfolio-wide data.
+				if _fkpi_props is not None:
+					if _fkpi_props:
+						_kpi_rev_qs = _kpi_rev_qs.filter(property_name__in=_fkpi_props)
+					else:
+						_kpi_rev_qs = _kpi_rev_qs.none()
 				# Check if selected month has KPI revenue (complete month)
 				_yoy_kpi_date = _fkpi_kpi_date
 				_yoy_has_kpi_rev = _kpi_rev_qs.filter(
@@ -16156,8 +16161,12 @@ def dashboard(request):
 			try:
 				if True:
 					_kpi_exp_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-					if _fkpi_props is not None and _fkpi_props:
-						_kpi_exp_qs = _kpi_exp_qs.filter(property_name__in=_fkpi_props)
+					# RLS: empty list = no access; short-circuit to .none()
+					if _fkpi_props is not None:
+						if _fkpi_props:
+							_kpi_exp_qs = _kpi_exp_qs.filter(property_name__in=_fkpi_props)
+						else:
+							_kpi_exp_qs = _kpi_exp_qs.none()
 					_yoy_exp_date = _fkpi_kpi_date
 					_yoy_has_kpi_exp = _kpi_exp_qs.filter(
 						enddateofmonth=_yoy_exp_date, total_operating_expense__isnull=False
