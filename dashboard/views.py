@@ -16957,36 +16957,64 @@ def dashboard(request):
 			except Exception as _del_yoy_exc:
 				print(f'[DELINQ_YOY] failed: {_del_yoy_exc}')
 
-		# Calculate avg_turn_time — use live MTD from fact_turnover_history for current month,
-		# otherwise use OlympusLeaseKpisTrendMonthly aggregated data for historical months
-		if _dashboard_is_current_month:
-			try:
+		# Calculate avg_turn_time — use drill-through view (same source as snapshot modal)
+		# so card and popup agree for both current and historical months.
+		# Formula: sum(community avgs) / active property count (properties with no turns = 0)
+		try:
+			_now_d = date.today()
+			if _dashboard_is_current_month:
+				_db_att_start = _now_d.replace(day=1)
+				_db_att_end = _now_d
+			elif _db_period_dates:
+				_db_att_start = min(_db_period_dates).replace(day=1)
+				_db_att_end = max(_db_period_dates)
+			else:
+				_db_att_start = None
+				_db_att_end = None
+			if _db_att_start and _db_att_end:
 				from django.db import connection as _turn_conn
 				with _turn_conn.cursor() as _turn_cur:
 					_turn_cur.execute("""
-						SELECT AVG(turnover_days), COUNT(*)
-						FROM analytics.fact_turnover_history
-						WHERE is_current_turn = 1
-						AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
-						AND site_id_property_unit_number NOT LIKE ANY(
-							SELECT '%%' || property_code::text || '%%'
-							FROM web_ai.vw_property_source_of_truth
-							WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
-							AND property_code IS NOT NULL
-						)
-					""")
+						SELECT SUM(community_avg), SUM(unit_count)::int
+						FROM (
+							SELECT community_name,
+								AVG(turn_days) AS community_avg,
+								COUNT(*) AS unit_count
+							FROM (
+								SELECT community_name, unit,
+									MAX(turn_time_measure_second::numeric) AS turn_days
+								FROM web_ai.avg_turn_time_drill_through
+								WHERE turn_time_measure_second IS NOT NULL
+								AND "Make Ready Date" >= %s
+								AND "Make Ready Date" <= %s
+								AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'
+								GROUP BY community_name, unit
+							) u
+							GROUP BY community_name
+						) c
+					""", [
+						datetime(_db_att_start.year, _db_att_start.month, _db_att_start.day, 0, 0, 0),
+						datetime(_db_att_end.year, _db_att_end.month, _db_att_end.day, 23, 59, 59),
+					])
 					_turn_row = _turn_cur.fetchone()
-					if _turn_row and _turn_row[0] is not None:
-						kpi_overrides['avg_turn_time'] = round(float(_turn_row[0]), 1)
-						kpi_overrides['turn_unit_count'] = int(_turn_row[1])
+					_turn_sum = float(_turn_row[0]) if _turn_row and _turn_row[0] is not None else 0
+					_turn_units = int(_turn_row[1]) if _turn_row and _turn_row[1] is not None else 0
+
+				# Divide by active property count (same as overview page)
+				_db_att_active = len(_db_active_props.names) if _db_active_props else 0
+				_db_att_denom = max(_db_att_active, 1)
+				if _turn_sum > 0:
+					kpi_overrides['avg_turn_time'] = round(_turn_sum / _db_att_denom, 1)
+					kpi_overrides['turn_unit_count'] = _turn_units
+					if _dashboard_is_current_month:
 						kpi_overrides['turn_is_mtd'] = True
-			except Exception as _turn_exc:
-				print(f'[TURN_MTD] Live turn time failed: {_turn_exc}')
-				# Fall back to KPI monthly
-				if turn_den:
-					kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
-		elif turn_den:
-			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+			elif turn_den:
+				kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+		except Exception as _turn_exc:
+			print(f'[TURN] Drill-through turn time failed: {_turn_exc}')
+			# Fall back to KPI monthly
+			if turn_den:
+				kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
 		
 		# ── Renewal conversion from fact_lease_expiration_renewal ──
 		# Formula: Renewed / Total Expirations * 100
@@ -28883,14 +28911,6 @@ def overview_page(request):
 		avg_exposure=Avg('exposure', filter=Q(exposure__gte=0, exposure__lte=1)),
 		total_service_req=Sum('service_request'),
 	)
-	# Avg turn time: weighted pooled average (same method as Property Dashboard)
-	# Accumulate numerator (avg_turn * count) and denominator (count) per property
-	# For a single month this equals simple AVG, but matches the dashboard's multi-period method
-	_ov_turn_num = 0.0
-	_ov_turn_den = 0
-	for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
-		_ov_turn_num += float(_tr['average_turn_time'])
-		_ov_turn_den += 1
 	# Delinquency: filter out extreme outliers (valid range 0–1 as fraction)
 	del_agg = current_kpi.filter(
 		delinquency__gte=0, delinquency__lte=1
@@ -28898,33 +28918,69 @@ def overview_page(request):
 	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
 	total_service   = int(health_agg.get('total_service_req') or 0)
-	avg_turn        = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
+	avg_turn        = 0
 	_ov_turn_is_mtd = False
 	_ov_turn_unit_count = 0
 
-	# For current month: use live MTD turn time from fact_turnover_history
-	if _is_current_month_selected:
-		try:
+	# Avg turn time: always use drill-through view (same source as snapshot modal)
+	# so card and popup agree for both current and historical months
+	try:
+		if _is_current_month_selected:
+			_ov_att_start = _today.replace(day=1)
+			_ov_att_end = _today
+		elif latest_kpi_date:
+			_ov_att_start = latest_kpi_date.replace(day=1)
+			_ov_att_end = latest_kpi_date
+		else:
+			_ov_att_start = None
+			_ov_att_end = None
+		if _ov_att_start and _ov_att_end:
+			# Get sum of community averages and unit count from drill-through
 			with connection.cursor() as _ov_turn_cur:
 				_ov_turn_cur.execute("""
-					SELECT AVG(turnover_days), COUNT(*)
-					FROM analytics.fact_turnover_history
-					WHERE is_current_turn = 1
-					AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
-					AND site_id_property_unit_number NOT LIKE ANY(
-						SELECT '%%' || property_code::text || '%%'
-						FROM web_ai.vw_property_source_of_truth
-						WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
-						AND property_code IS NOT NULL
-					)
-				""")
+					SELECT SUM(community_avg), COUNT(*), SUM(unit_count)::int
+					FROM (
+						SELECT community_name,
+							AVG(turn_days) AS community_avg,
+							COUNT(*) AS unit_count
+						FROM (
+							SELECT community_name, unit,
+								MAX(turn_time_measure_second::numeric) AS turn_days
+							FROM web_ai.avg_turn_time_drill_through
+							WHERE turn_time_measure_second IS NOT NULL
+							AND "Make Ready Date" >= %s
+							AND "Make Ready Date" <= %s
+							AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'
+							GROUP BY community_name, unit
+						) u
+						GROUP BY community_name
+					) c
+				""", [
+					datetime(_ov_att_start.year, _ov_att_start.month, _ov_att_start.day, 0, 0, 0),
+					datetime(_ov_att_end.year, _ov_att_end.month, _ov_att_end.day, 23, 59, 59),
+				])
 				_ov_turn_row = _ov_turn_cur.fetchone()
-				if _ov_turn_row and _ov_turn_row[0] is not None:
-					avg_turn = round(float(_ov_turn_row[0]), 1)
-					_ov_turn_unit_count = int(_ov_turn_row[1])
+				_ov_turn_sum = float(_ov_turn_row[0]) if _ov_turn_row and _ov_turn_row[0] is not None else 0
+				_ov_turn_units = int(_ov_turn_row[2]) if _ov_turn_row and _ov_turn_row[2] is not None else 0
+
+			# Use active property count from get_active_properties_for_period()
+			# (properties with no turns count as 0, matching snapshot footer)
+			_ov_active_count = len(_active_props.names) if _active_props else 0
+			_ov_turn_denom = max(_ov_active_count, 1)
+			if _ov_turn_sum > 0:
+				avg_turn = round(_ov_turn_sum / _ov_turn_denom, 1)
+				_ov_turn_unit_count = _ov_turn_units
+				if _is_current_month_selected:
 					_ov_turn_is_mtd = True
-		except Exception as _ov_turn_exc:
-			print(f'[OVERVIEW_TURN_MTD] Live turn time failed: {_ov_turn_exc}')
+	except Exception as _ov_turn_exc:
+		print(f'[OVERVIEW_TURN] Drill-through turn time failed: {_ov_turn_exc}')
+		# Fall back to KPI monthly table
+		_ov_turn_num = 0.0
+		_ov_turn_den = 0
+		for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
+			_ov_turn_num += float(_tr['average_turn_time'])
+			_ov_turn_den += 1
+		avg_turn = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
 
 	# Expirations/renewed: use KPI table for current month, fact_lease_report for historical
 	rc_expirations = 0
@@ -30627,6 +30683,21 @@ def overview_page(request):
 					context['avg_renewal_conversion'] = avg_renewal_conversion
 					context['rc_expirations'] = rc_expirations
 					context['rc_renewed'] = rc_renewed
+		except Exception:
+			pass
+		# Override avg turn time card from snapshot popup totals
+		# so card and popup always agree (single source of truth).
+		try:
+			_snap_att_rows = (_snap_parsed.get('avg_turn_time') or {}).get('rows', [])
+			if _snap_att_rows:
+				_snap_att_sum = sum(float(r.get('value', 0) or 0) for r in _snap_att_rows)
+				_snap_att_count = len(_snap_att_rows)
+				if _snap_att_count > 0:
+					context['avg_turn'] = round(_snap_att_sum / _snap_att_count, 1)
+					_snap_att_units = sum(1 for r in _snap_att_rows if float(r.get('value', 0) or 0) > 0)
+					# Unit count: keep the drill-through count if available
+					if _ov_turn_unit_count:
+						context['turn_unit_count_mtd'] = _ov_turn_unit_count
 		except Exception:
 			pass
 	except Exception as _snap_exc:
@@ -46965,3 +47036,89 @@ def move_in_gifts_history_api(request):
 def terms_page(request):
     """Public terms of service page (no login required)."""
     return render(request, 'dashboard/terms.html')
+
+
+@csrf_exempt
+def scheduler_notify(request):
+    """API endpoint for the master scheduler to send Teams notifications.
+
+    POST /api/scheduler-notify/
+    {
+        "task_name": "Balance Sheet - DB Import",
+        "status": "failed",        # "failed" or "success"
+        "error": "optional error details",
+        "secret": "olly-scheduler-2026"
+    }
+
+    Sends an urgent Teams message to all developer users with active
+    Olly bot conversations.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    # Simple shared secret to prevent unauthorized calls
+    if data.get('secret') != 'olly-scheduler-2026':
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    task_name = data.get('task_name', 'Unknown Task')
+    status = data.get('status', 'failed')
+    error_detail = data.get('error', '')
+
+    from dashboard.teams_bot import send_proactive_message
+    from dashboard.models import OllyBotConversation
+    from django.contrib.auth.models import Group
+
+    # Find developer users with active bot conversations
+    dev_aad_ids = set()
+    try:
+        dev_group = Group.objects.get(name='spdeveloper')
+        dev_users = dev_group.user_set.all()
+        # Map developer emails to AAD IDs via bot conversations
+        for conv in OllyBotConversation.objects.all():
+            dev_aad_ids.add(conv.user_aad_id)
+    except Group.DoesNotExist:
+        # Fall back to all bot conversation users
+        for conv in OllyBotConversation.objects.all():
+            dev_aad_ids.add(conv.user_aad_id)
+
+    if not dev_aad_ids:
+        return JsonResponse({'error': 'No users with active bot conversations'}, status=404)
+
+    # Build the message
+    if status == 'failed':
+        html_msg = (
+            f'<span style="color:red"><b>URGENT: Scheduled Task Failed</b></span><br><br>'
+            f'<b>Task:</b> {task_name}<br>'
+            f'<b>Status:</b> <span style="color:red">FAILED</span><br>'
+            f'<b>Time:</b> {datetime.now().strftime("%m/%d/%Y %I:%M %p")}<br>'
+        )
+        if error_detail:
+            html_msg += f'<br><b>Error:</b><br><pre>{error_detail[:500]}</pre>'
+        html_msg += f'<br>Check logs at <code>Z:\\app\\scheduler\\logs\\</code>'
+    else:
+        html_msg = (
+            f'<b>Scheduled Task Completed</b><br><br>'
+            f'<b>Task:</b> {task_name}<br>'
+            f'<b>Status:</b> SUCCESS<br>'
+            f'<b>Time:</b> {datetime.now().strftime("%m/%d/%Y %I:%M %p")}<br>'
+        )
+
+    # Send to all developer users — urgent for failures
+    msg_importance = 'urgent' if status == 'failed' else 'normal'
+    sent_count = 0
+    for aad_id in dev_aad_ids:
+        success = send_proactive_message(user_aad_id=aad_id, message=html_msg, html=html_msg, importance=msg_importance)
+        if success:
+            sent_count += 1
+
+    return JsonResponse({
+        'sent': sent_count,
+        'total_users': len(dev_aad_ids),
+        'task': task_name,
+        'status': status,
+    })

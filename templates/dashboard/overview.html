@@ -3747,9 +3747,11 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;font-weight:700;color:' + (_toAvg >= 0 ? '#22915A' : '#D44040') + ';">' + _toAvgSign + '$' + Math.abs(_toAvg).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
     html += '<td style="text-align:right;font-weight:700;color:' + _toWtdColor + ';">' + _toWtdSign + _toWtdPct + '%</td>';
   } else {
+    var isAvgMetric = _ovSnapCurrentKey === 'avg_turn_time' || _ovSnapCurrentKey === 'service_requests' || _ovSnapCurrentKey === 'renewal_conversion';
+    var avgVal = sorted.length > 0 ? sumVal / sorted.length : 0;
     html += '<td>Total (' + sorted.length + ')</td>';
-    if (isPercent) {
-      html += '<td style="text-align:right;">' + prefix + (sumVal / sorted.length).toFixed(2) + unit + '</td>';
+    if (isPercent || isAvgMetric) {
+      html += '<td style="text-align:right;">' + prefix + avgVal.toFixed(1) + unit + '</td>';
     } else {
       html += '<td style="text-align:right;">' + prefix + sumVal.toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
     }

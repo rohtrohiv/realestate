@@ -226,6 +226,9 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         'who is', 'who are', 'manager', 'supervisor', 'staff', 'employee',
         'contact', 'email for', 'phone', 'works at', 'assigned to',
         'business manager', 'maintenance', 'leasing', 'regional',
+        'birthday', 'birth date', 'how long', 'tenure', 'hire date',
+        'hired', 'when did', 'when was', 'reports to', 'work at',
+        'my boss', 'my manager', 'my supervisor', 'my team', 'my property',
     ])
 
     needs_portfolio = any(kw in text_lower for kw in [
@@ -239,6 +242,21 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
     if needs_people:
         try:
             print(f'[OllyBot] People search triggered for: {text_lower[:80]}')
+
+            # Self-lookup: if the user asks about "my" anything, inject their record
+            if emp and any(w in text_lower for w in ['my boss', 'my manager', 'my supervisor',
+                    'my team', 'my property', 'my hire', 'my tenure', 'my birthday']):
+                people_section = (
+                    f'YOUR EMPLOYEE RECORD ({user_name}):\n'
+                    f'- Title: {emp.job_title}\n'
+                    f'- Property: {emp.property_name}\n'
+                    f'- Supervisor: {emp.supervisor_name}\n'
+                    f'- Hire date: {emp.hire_date}\n'
+                    + (f'- Original hire: {emp.original_hire_date}\n' if emp.original_hire_date and emp.original_hire_date != emp.hire_date else '')
+                    + (f'- Tenure: {emp.tenure_years:.1f} years\n' if emp.tenure_years else '')
+                    + (f'- Birthday: {emp.birth_date.strftime("%b %d")}\n' if emp.birth_date else '')
+                    + '\n'
+                )
             # Search for employees matching keywords in the question
             # Extract likely property or person name from the question
             search_results = []
@@ -293,7 +311,9 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
                 name_words = [w for w in text_lower.split() if len(w) > 2 and w not in (
                     'who', 'the', 'for', 'what', 'and', 'are', 'how', 'manager',
                     'staff', 'business', 'maintenance', 'leasing', 'contact',
-                    'email', 'phone', 'assigned',
+                    'email', 'phone', 'assigned', 'when', 'long', 'has', 'been',
+                    'birthday', 'birth', 'date', 'tenure', 'hired', 'hire',
+                    'does', 'work', 'reports',
                 )]
                 if name_words:
                     from django.db.models import Q
@@ -303,14 +323,23 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
                     matches = list(OllyEmployee.objects.filter(
                         q, employment_status='Active'
                     ).values_list('first_name', 'last_name', 'job_title', 'email',
-                                  'property_name', 'supervisor_name')[:10])
+                                  'property_name', 'supervisor_name', 'hire_date',
+                                  'original_hire_date', 'tenure_years', 'birth_date')[:10])
                     if matches:
                         people_section = 'EMPLOYEE SEARCH RESULTS:\n'
-                        for fn, ln, title, email, prop, sup in matches:
-                            people_section += f'- {fn} {ln} — {title} at {prop} ({email})'
+                        for fn, ln, title, email, prop, sup, hire, orig_hire, tenure, bday in matches:
+                            line = f'- {fn} {ln} — {title} at {prop} ({email})'
                             if sup:
-                                people_section += f' | Reports to: {sup}'
-                            people_section += '\n'
+                                line += f' | Supervisor: {sup}'
+                            if hire:
+                                line += f' | Last hire: {hire}'
+                            if orig_hire and orig_hire != hire:
+                                line += f' | Original hire: {orig_hire}'
+                            if tenure:
+                                line += f' | Tenure: {tenure:.1f} yrs'
+                            if bday:
+                                line += f' | Birthday: {bday.strftime("%b %d")}'
+                            people_section += line + '\n'
                         people_section += '\n'
         except Exception:
             pass
@@ -387,7 +416,8 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         f"- Lead with the key answer in 1-2 sentences.\n"
         f"- Use **bold** for emphasis. Teams supports markdown.\n"
         f"- NEVER invent numbers. If you don't have data, say so.\n"
-        f"- For deep analysis, suggest the web app at olympusproperty.ai.\n\n"
+        f"- For deep analysis, suggest the web app at olympusproperty.ai.\n"
+        f"- BIRTHDAYS: Only share month and day (e.g. April 19). NEVER reveal the birth year or age.\n\n"
 
         + portfolio_section
         + people_section
@@ -537,10 +567,12 @@ def bot_messages(request):
 # ── Proactive messaging ─────────────────────────────────────────────────────
 
 def send_proactive_message(user_aad_id: str = None, user_email: str = None,
-                           message: str = '', html: str = '') -> bool:
+                           message: str = '', html: str = '',
+                           importance: str = 'normal') -> bool:
     """Send a proactive message to a user via the Olly Teams bot.
 
     Provide either user_aad_id or user_email to identify the user.
+    importance: 'normal', 'high', or 'urgent'.
     Returns True on success.
     """
     try:
@@ -587,14 +619,15 @@ def send_proactive_message(user_aad_id: str = None, user_email: str = None,
         adapter = _get_adapter()
 
         async def _callback(turn_context: TurnContext):
-            if html:
-                await turn_context.send_activity(Activity(
-                    type=ActivityTypes.message,
-                    text=message or '',
-                    text_format='html' if html else 'plain',
-                ))
-            else:
-                await turn_context.send_activity(message)
+            activity = Activity(
+                type=ActivityTypes.message,
+                text=html if html else message,
+                text_format='xml' if html else 'plain',
+            )
+            if importance and importance != 'normal':
+                activity.importance = importance
+                activity.channel_data = {'notification': {'alertInMeeting': True}, 'importance': importance}
+            await turn_context.send_activity(activity)
 
         loop = asyncio.new_event_loop()
         try:

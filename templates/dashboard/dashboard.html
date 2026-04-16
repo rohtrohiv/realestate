@@ -4838,6 +4838,29 @@ function _syncRenewalConversionCard() {
     }
 }
 
+// Sync avg turn time card value from snapshot data (same source as modal footer)
+function _syncAvgTurnTimeCard() {
+    if (!_snapshotData || !_snapshotData.avg_turn_time || !_snapshotData.avg_turn_time.rows) return;
+    var rows = _snapshotData.avg_turn_time.rows;
+    if (!rows.length) return;
+    var sum = 0;
+    for (var i = 0; i < rows.length; i++) sum += (parseFloat(rows[i].value) || 0);
+    var avg = (sum / rows.length).toFixed(1);
+    var valEl = document.getElementById('dbTurnTimeValue');
+    if (valEl) {
+        var accent = parseFloat(avg) > 14 ? '#D44040' : parseFloat(avg) > 10 ? '#D47820' : '#22915A';
+        var mtdBadge = valEl.querySelector('span[style*="E8B74A"]');
+        var mtdHtml = mtdBadge ? mtdBadge.outerHTML : '';
+        valEl.style.color = accent;
+        valEl.innerHTML = avg + '<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:\'DM Sans\',sans-serif;"> days</span>' + mtdHtml;
+    }
+    var subEl = document.getElementById('dbTurnTimeSub');
+    if (subEl) {
+        var unitCount = 0;
+        for (var j = 0; j < rows.length; j++) if (parseFloat(rows[j].value) > 0) unitCount++;
+    }
+}
+
 function _syncExecRentCard(data) {
     var erData = data && data.executed_rent_yoy;
     if (erData && erData.rows && erData.rows.length) {
@@ -4910,6 +4933,7 @@ function _fetchSnapshots(kpiKey) {
             _snapFetching = false;
             _syncExposureCard();
             _syncRenewalConversionCard();
+            _syncAvgTurnTimeCard();
             _syncNoiCard(data);
             _syncExecRentCard(data);
             // Only populate if the modal is still open (user didn't close it mid-fetch)
@@ -4935,6 +4959,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 _snapFetching = false;
                 _syncExposureCard();
                 _syncRenewalConversionCard();
+                _syncAvgTurnTimeCard();
                 _syncNoiCard(data);
                 _syncExecRentCard(data);
                 if (_snapModalOpen && _snapCurrentKey) _showSnapshot(_snapCurrentKey);
@@ -5252,13 +5277,16 @@ function renderSnapshotTable(rows) {
             });
             _footerAvg = _wCnt > 0 ? Math.round(_wSum / _wCnt) : 0;
         } else {
-            _footerAvg = _nonNullCount > 0 ? Math.round(sumVal / _nonNullCount) : 0;
+            _footerAvg = _nonNullCount > 0 ? sumVal / _nonNullCount : 0;
         }
         html += '<td>Total (' + sorted.length + ')</td>';
+        var _isAvgMetric = _snapCurrentKey === 'avg_turn_time' || _snapCurrentKey === 'service_requests';
         if (isPercent) {
-            html += '<td style="text-align:right;">Avg: ' + prefix + (_nonNullCount > 0 ? (sumVal / _nonNullCount).toFixed(2) : '0.00') + unit + '</td>';
+            html += '<td style="text-align:right;">' + prefix + (sorted.length > 0 ? (sumVal / sorted.length).toFixed(2) : '0.00') + unit + '</td>';
+        } else if (_isAvgMetric) {
+            html += '<td style="text-align:right;">' + prefix + (sorted.length > 0 ? (sumVal / sorted.length).toFixed(1) : '0.0') + unit + '</td>';
         } else {
-            html += '<td style="text-align:right;">Avg: ' + prefix + _footerAvg.toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
+            html += '<td style="text-align:right;">' + prefix + Math.round(_footerAvg).toLocaleString(undefined, {maximumFractionDigits: 0}) + unit + '</td>';
         }
     }
     html += '</tr>';

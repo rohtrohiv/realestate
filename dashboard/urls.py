@@ -164,6 +164,7 @@ urlpatterns = [
     path('api/expense-delegations/<int:pk>/', views.expense_delegation_detail_api, name='expense_delegation_detail_api'),
     path('api/sms-receipt/', sms_receipt.sms_receipt_webhook, name='sms_receipt'),
     path('api/bot/messages', teams_bot.bot_messages, name='bot_messages'),
+    path('api/scheduler-notify/', views.scheduler_notify, name='scheduler_notify'),
     # Expense Admin
     path('api/expense-gl-accounts/', views.expense_gl_accounts_api, name='expense_gl_accounts_api'),
     path('api/expense-gl-accounts/<int:pk>/', views.expense_gl_account_detail_api, name='expense_gl_account_detail_api'),
