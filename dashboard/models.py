@@ -2125,3 +2125,19 @@ class SmsPhoneRegistry(models.Model):
 
     def __str__(self):
         return f"{self.phone_digits} → {self.user.email}"
+
+
+class ForecastHistory(models.Model):
+    """Stores daily forecast snapshots for accuracy tracking.
+
+    Replaces the old _forecast_history.json file approach.
+    Each row = one (date, month-label) prediction.
+    """
+    forecast_date = models.DateField(db_index=True)
+    label = models.CharField(max_length=10)          # e.g. 'May-26'
+    occupancy = models.DecimalField(max_digits=5, decimal_places=1)
+    revenue = models.DecimalField(max_digits=10, decimal_places=2)
+
+    class Meta:
+        db_table = '"web_ai"."forecast_history"'
+        unique_together = (('forecast_date', 'label'),)

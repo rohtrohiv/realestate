@@ -29961,31 +29961,21 @@ def overview_page(request):
 	forecast_data = _build_revenue_occupancy_forecast()
 
 	# ── Forecast accuracy tracker ──
-	# Save current forecast to JSON. On next load, compare saved predictions
+	# Save current forecast to DB table. On next load, compare saved predictions
 	# against actuals for months that have since closed.
-	import json as _json
-	_FC_HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_forecast_history.json')
 	forecast_accuracy = []
 	try:
-		# Load saved forecasts
-		_fc_history = {}
-		if os.path.exists(_FC_HISTORY_FILE):
-			with open(_FC_HISTORY_FILE, 'r') as _fh:
-				_fc_history = _json.load(_fh)
+		# Load earliest saved forecast per label from DB (oldest prediction = fairest comparison)
+		with connection.cursor() as _btc:
+			_btc.execute('''
+				SELECT DISTINCT ON (label) label, occupancy, revenue, forecast_date
+				FROM web_ai.forecast_history
+				ORDER BY label, forecast_date
+			''')
+			_fc_months = {r[0]: {'occ': float(r[1]), 'rev': float(r[2]), 'saved': r[3].isoformat()} for r in _btc.fetchall()}
 
 		# Compare saved predictions against actuals
-		if _fc_history:
-			_fc_months = {}  # label -> {occ, rev, saved_date}
-			for saved_date, saved_fc in _fc_history.items():
-				for i, lbl in enumerate(saved_fc.get('labels', [])):
-					if lbl not in _fc_months or saved_date < _fc_months[lbl]['saved']:
-						_fc_months[lbl] = {
-							'occ': saved_fc['occupancy'][i],
-							'rev': saved_fc['revenue'][i],
-							'saved': saved_date,
-						}
-
-			# Get actuals for those months
+		if _fc_months:
 			with connection.cursor() as _btc:
 				_btc.execute('''
 					SELECT DATE_TRUNC('month', snapshot_date)::date AS mo,
@@ -30025,18 +30015,19 @@ def overview_page(request):
 			# Keep only the 3 most recent
 			forecast_accuracy = forecast_accuracy[-3:]
 
-		# Save current forecast (keyed by today's date, keep last 6 months)
+		# Save current forecast to DB (upsert today's predictions)
 		if forecast_data and forecast_data.get('labels'):
-			_fc_history[_today.isoformat()] = {
-				'labels': forecast_data['labels'],
-				'occupancy': forecast_data['occupancy'],
-				'revenue': forecast_data['revenue'],
-			}
-			# Prune: keep only entries from last 6 months
-			_cutoff = date(_today.year, _today.month - 6, 1) if _today.month > 6 else date(_today.year - 1, _today.month + 6, 1)
-			_fc_history = {k: v for k, v in _fc_history.items() if k >= _cutoff.isoformat()}
-			with open(_FC_HISTORY_FILE, 'w') as _fh:
-				_json.dump(_fc_history, _fh)
+			with connection.cursor() as _btc:
+				for i, lbl in enumerate(forecast_data['labels']):
+					_btc.execute('''
+						INSERT INTO web_ai.forecast_history (forecast_date, label, occupancy, revenue)
+						VALUES (%s, %s, %s, %s)
+						ON CONFLICT (forecast_date, label)
+						DO UPDATE SET occupancy = EXCLUDED.occupancy, revenue = EXCLUDED.revenue
+					''', [_today, lbl, forecast_data['occupancy'][i], forecast_data['revenue'][i]])
+				# Prune entries older than 6 months
+				_cutoff = date(_today.year, _today.month - 6, 1) if _today.month > 6 else date(_today.year - 1, _today.month + 6, 1)
+				_btc.execute('DELETE FROM web_ai.forecast_history WHERE forecast_date < %s', [_cutoff])
 	except Exception:
 		pass
 
