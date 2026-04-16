@@ -6,6 +6,8 @@ Usage:
     python manage.py import_balance_sheet "path/to/file.csv" --dry-run
 """
 
+import csv
+import io
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -197,8 +199,12 @@ class Command(BaseCommand):
                 if not line:
                     continue
 
-                # Skip header lines
-                if any(x in line for x in ['Total Units:', 'Rentable Sqft:', 'Comparative Balance Sheet',
+                # Skip header/metadata lines. "Rentable Sqft" appears in the CSV
+                # with or without a colon and in mixed case (e.g. "Total Rentable SqFt:",
+                # "Rentable Sqft 308,940330--Mirador") — match case-insensitively.
+                if re.match(r'^(Total\s+)?Rentable\s+Sq\s*[Ff]t', line, re.IGNORECASE):
+                    continue
+                if any(x in line for x in ['Total Units:', 'Comparative Balance Sheet',
                                            'Property:', 'As Of:', 'Current Month', 'Prior Month']):
                     if 'As Of:' in line or 'Current Month' in line:
                         in_data = True
@@ -207,7 +213,9 @@ class Command(BaseCommand):
                 if not in_data:
                     continue
 
-                parts = line.split(',')
+                # Use csv.reader to handle quoted fields containing commas
+                # (e.g. "1999.26 - Investment - Olympus Anatole on Briarwood, DST",...)
+                parts = next(csv.reader(io.StringIO(line)), None) or []
                 if len(parts) < 2:
                     continue
 
@@ -228,8 +236,8 @@ class Command(BaseCommand):
                         subcategory = label
                     continue
 
-                # Parse account line
-                acct_match = re.match(r'^(\d+)\s*-\s*(.+)$', label)
+                # Parse account line (code may contain dots, e.g. "1410.01")
+                acct_match = re.match(r'^(\d+(?:\.\d+)*)\s*-\s*(.+)$', label)
                 if acct_match:
                     account_code = acct_match.group(1)
                     account_name = acct_match.group(2).strip()
