@@ -1187,31 +1187,62 @@ function Portfolio({onSelect}){
 
       const BudgetChart=({title,data,color,invertVar,metricKey})=>{
         const varColor=invertVar?(data.varPct<=0?C.green:C.red):(data.varPct>=0?C.green:C.red);
+        const varSign=data.varPct>=0?"+":"";
         const handleClick=(chartData,idx)=>{
           if(chartData&&chartData.activePayload&&chartData.activePayload[0]){
             const mo=chartData.activePayload[0].payload.mo;
             setDrillModal({month:mo,metric:metricKey});
           }
         };
-        return(<Card title={title} sub={`YTD ${data.varPct>=0?"+":""}${data.varPct}% vs budget \u00B7 ${f$(data.totalActual)} actual / ${f$(data.ytdBudget)} budget`}>
-          <div style={{fontSize:9,color:C.txL,textAlign:"right",marginBottom:2,marginRight:8}}>Click any month to drill down</div>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={data.allMonths.map((m,i)=>({mo:m,actual:data.actualData[i]||null,budget:data.budgetData[i]}))} margin={{top:10,right:8,left:8,bottom:4}} onClick={handleClick} style={{cursor:"pointer"}}>
-              <CartesianGrid strokeDasharray="3 3" stroke={C.borderL}/>
-              <XAxis dataKey="mo" tick={{fill:C.txL,fontSize:9}} axisLine={{stroke:C.border}} tickLine={false}/>
-              <YAxis tick={{fill:C.txL,fontSize:9}} axisLine={false} tickLine={false} tickFormatter={f$}/>
-              <Tooltip content={<Tip fmt={fF}/>}/>
-              <Bar dataKey="budget" name="Budget" fill={C.border} radius={[3,3,0,0]} barSize={16} cursor="pointer"/>
-              <Bar dataKey="actual" name="Actual" fill={color} radius={[3,3,0,0]} barSize={16} cursor="pointer"/>
-            </BarChart>
-          </ResponsiveContainer>
+        const chartData=data.allMonths.map((m,i)=>({mo:m,actual:data.actualData[i]||null,budget:data.budgetData[i],isFuture:data.actualData[i]==null||data.actualData[i]===0}));
+        return(<Card noPad style={{overflow:"hidden"}}>
+          <div style={{padding:"18px 20px 0"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+              <div>
+                <div style={{fontSize:13.5,fontWeight:700,color:C.navy,letterSpacing:"0.01em"}}>{title}</div>
+                <div style={{fontSize:11,color:C.txL,marginTop:3}}>
+                  {f$(data.totalActual)} actual / {f$(data.ytdBudget)} budget
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <span style={{display:"inline-flex",alignItems:"center",gap:4,padding:"4px 10px",borderRadius:99,fontSize:11.5,fontWeight:700,background:varColor+"12",color:varColor}}>
+                  <span style={{fontSize:9}}>{data.varPct>=0?"\u25B2":"\u25BC"}</span>
+                  {varSign}{data.varPct}%
+                </span>
+                <div style={{fontSize:9.5,color:C.txL,marginTop:3}}>vs budget YTD</div>
+              </div>
+            </div>
+            {/* Legend */}
+            <div style={{display:"flex",gap:14,marginTop:10}}>
+              <div style={{display:"flex",alignItems:"center",gap:5}}>
+                <div style={{width:10,height:10,borderRadius:2,background:color}}/>
+                <span style={{fontSize:10,color:C.txM,fontWeight:500}}>Actual</span>
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:5}}>
+                <div style={{width:10,height:10,borderRadius:2,background:C.border}}/>
+                <span style={{fontSize:10,color:C.txM,fontWeight:500}}>Budget</span>
+              </div>
+            </div>
+          </div>
+          <div style={{padding:"8px 4px 12px"}}>
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={chartData} margin={{top:8,right:12,left:4,bottom:4}} onClick={handleClick} style={{cursor:"pointer"}}>
+                <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={C.borderL}/>
+                <XAxis dataKey="mo" tick={{fill:C.txL,fontSize:9,fontWeight:500}} axisLine={{stroke:C.border}} tickLine={false}/>
+                <YAxis tick={{fill:C.txL,fontSize:9}} axisLine={false} tickLine={false} tickFormatter={f$} width={52}/>
+                <Tooltip content={<Tip fmt={fF}/>} cursor={{fill:C.navy+"08"}}/>
+                <Bar dataKey="budget" name="Budget" fill={C.border} radius={[4,4,0,0]} barSize={14} cursor="pointer"/>
+                <Bar dataKey="actual" name="Actual" fill={color} radius={[4,4,0,0]} barSize={14} cursor="pointer"/>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </Card>);
       };
 
       return(<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:16}}>
-        <BudgetChart title="Rental Income vs Budget" data={rental} color={C.navy+"88"} metricKey="rental"/>
-        <BudgetChart title="Operating Expense vs Budget" data={opex} color={C.orange+"88"} invertVar metricKey="opex"/>
-        <BudgetChart title="NOI vs Budget" data={noi} color={C.green+"88"} metricKey="noi"/>
+        <BudgetChart title="Rental Income vs Budget" data={rental} color={C.navy} metricKey="rental"/>
+        <BudgetChart title="Operating Expense vs Budget" data={opex} color={C.orange} invertVar metricKey="opex"/>
+        <BudgetChart title="NOI vs Budget" data={noi} color={C.green} metricKey="noi"/>
       </div>);
     })()}
 
@@ -3212,11 +3243,24 @@ function PropBalanceSheet({prop,pc}){
   const bsAllOpen=allSecNames.length>0&&allSecNames.every(n=>expandedSections[n]===true);
   const toggleAllBs=()=>{const next={};allSecNames.forEach(n=>{next[n]=!bsAllOpen;});setExpanded(next);};
 
-  return(<div style={{display:"flex",flexDirection:"column",gap:16}}>
-    <div style={{fontSize:11,color:C.txL}}>As of {bs.as_of}{bs.prior_label?` vs ${bs.prior_label}`:""}</div>
+  // Change badge for non-zero values
+  const ChangeBadge=({value})=>{
+    if(!value||value===0)return <span style={{color:C.txL,fontVariantNumeric:"tabular-nums"}}>–</span>;
+    const isPos=value>0;
+    return(<span style={{display:"inline-flex",alignItems:"center",gap:3,padding:"2px 8px",borderRadius:99,fontSize:10,fontWeight:600,fontVariantNumeric:"tabular-nums",background:isPos?C.green+"10":C.red+"10",color:isPos?C.green:C.red}}>
+      <span style={{fontSize:8}}>{isPos?"▲":"▼"}</span>{isPos?"+":""}{fF(value)}
+    </span>);
+  };
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:20}}>
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+      <div style={{fontSize:11.5,color:C.txL,fontWeight:500}}>As of {bs.as_of}{bs.prior_label?` vs ${bs.prior_label}`:""}</div>
+      <button onClick={toggleAllBs} style={{padding:"6px 14px",fontSize:10.5,background:bsAllOpen?C.navy:C.card,border:`1px solid ${bsAllOpen?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:bsAllOpen?"#fff":C.txM,fontWeight:600,letterSpacing:".03em",textTransform:"uppercase",transition:"all .15s"}}>
+        {bsAllOpen?"Collapse All":"Expand All"}</button>
+    </div>
 
     {/* KPI cards */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(155px,1fr))",gap:12}}>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(165px,1fr))",gap:14}}>
       <Metric label="Total Assets" value={fBs(ta.current)} sub={`${ta.change>=0?"+":""}${fBs(ta.change)}`} accent small/>
       <Metric label="Total Liabilities" value={fBs(tl.current)} sub={`Debt: ${fBs(tll.current||0)}`} small/>
       <Metric label="Total Equity" value={fBs(te.current)} sub={`${te.change>=0?"+":""}${fBs(te.change)}`} small/>
@@ -3224,60 +3268,54 @@ function PropBalanceSheet({prop,pc}){
       <Metric label="Debt-to-Equity" value={debtToEquity.toFixed(2)+"x"} sub={`${fBs(tl.current)} / ${fBs(te.current)}`} small/>
     </div>
 
-    {/* Toggle */}
-    <div style={{display:"flex",justifyContent:"flex-end"}}>
-      <button onClick={toggleAllBs} style={{padding:"6px 12px",fontSize:11,background:bsAllOpen?C.navy:C.card,border:`1px solid ${bsAllOpen?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:bsAllOpen?"#fff":C.txM,fontWeight:500,transition:"all .15s"}}>
-        {bsAllOpen?"Collapse All":"Expand All"}</button>
-    </div>
-
     {/* Balance Sheet + Cash Forecast side by side */}
     <div style={{display:"grid",gridTemplateColumns:"3fr 2fr",gap:16,alignItems:"start"}}>
     <Card noPad style={{overflow:"hidden"}}>
       <div style={{overflowX:"auto"}}>
-        <table style={{width:"100%",borderCollapse:"collapse",fontSize:11.5}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
           <thead>
             <tr>
-              <TH style={{minWidth:220}}>Account</TH>
-              <TH align="right" style={{minWidth:100}}>Current</TH>
-              <TH align="right" style={{minWidth:100}}>Prior Month</TH>
-              <TH align="right" style={{minWidth:90}}>Change</TH>
+              <TH style={{minWidth:240,padding:"10px 16px"}}>Account</TH>
+              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Current</TH>
+              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Prior Month</TH>
+              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Change</TH>
             </tr>
           </thead>
           <tbody>
             {groups.map(g=>(<React.Fragment key={g.key}>
               {/* Group header row (Assets / Liabilities / Equity) */}
               <tr>
-                <td colSpan={4} style={{padding:"10px 12px 6px",fontSize:12,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".03em",textTransform:"uppercase"}}>{g.label}</td>
+                <td colSpan={4} style={{padding:"14px 16px 8px",fontSize:12.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".04em",textTransform:"uppercase"}}>{g.label}</td>
               </tr>
               {g.sections.map((sec,si)=>{
                 const isOpen=expandedSections[sec.name]===true;
                 const hasItems=sec.items&&sec.items.length>0;
                 return(<React.Fragment key={si}>
                   {/* Sub-section header (Current Assets, Fixed Assets, etc.) */}
-                  <tr onClick={()=>hasItems&&toggle(sec.name)} style={{cursor:hasItems?"pointer":"default",background:C.alt,transition:"background .1s"}} onMouseEnter={e=>{if(hasItems)e.currentTarget.style.background=C.borderL}} onMouseLeave={e=>e.currentTarget.style.background=C.alt}>
-                    <td style={{padding:"6px 12px",fontSize:11,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
-                      {hasItems&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
+                  <tr onClick={()=>hasItems&&toggle(sec.name)} style={{cursor:hasItems?"pointer":"default",background:C.alt,transition:"background .15s"}} onMouseEnter={e=>{if(hasItems)e.currentTarget.style.background="#F0EEE9"}} onMouseLeave={e=>e.currentTarget.style.background=C.alt}>
+                    <td style={{padding:"9px 16px",fontSize:11.5,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
+                      {hasItems&&<span style={{display:"inline-block",width:16,textAlign:"center",fontSize:8,color:C.txL,marginRight:6,transition:"transform .15s",transform:isOpen?"rotate(0deg)":"rotate(-90deg)"}}>{"\u25BC"}</span>}
                       {sec.name}
                     </td>
-                    <td style={{padding:"6px 10px",textAlign:"right",fontSize:11,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{sec.total?fF(sec.total.current):""}</td>
-                    <td style={{padding:"6px 10px",textAlign:"right",fontSize:11,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{sec.total?fF(sec.total.prior):""}</td>
-                    <td style={{padding:"6px 10px",textAlign:"right",fontSize:11,fontWeight:sec.total&&sec.total.change!==0?600:400,color:sec.total?(sec.total.change>0?C.green:sec.total.change<0?C.red:C.txL):C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{sec.total?`${sec.total.change>0?"+":""}${fF(sec.total.change)}`:""}</td>
+                    <td style={{padding:"9px 14px",textAlign:"right",fontSize:11.5,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.current):""}</td>
+                    <td style={{padding:"9px 14px",textAlign:"right",fontSize:11.5,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.prior):""}</td>
+                    <td style={{padding:"9px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>{sec.total?<ChangeBadge value={sec.total.change}/>:""}</td>
                   </tr>
                   {/* Expanded line items */}
-                  {isOpen&&sec.items.map((item,ii)=>(<tr key={ii} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                    <td style={{padding:"4px 12px 4px 32px",fontSize:10.5,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:280}}>{item.label}</td>
-                    <td style={{padding:"4px 10px",textAlign:"right",fontSize:10.5,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(item.current)}</td>
-                    <td style={{padding:"4px 10px",textAlign:"right",fontSize:10.5,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(item.prior)}</td>
-                    <td style={{padding:"4px 10px",textAlign:"right",fontSize:10.5,color:item.change>0?C.green:item.change<0?C.red:C.txL,fontWeight:item.change!==0?500:400,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{item.change>0?"+":""}{fF(item.change)}</td>
+                  {isOpen&&sec.items.map((item,ii)=>(<tr key={ii} style={{background:ii%2===0?"transparent":"#FDFCFA"}} onMouseEnter={e=>e.currentTarget.style.background="#F6F5F2"} onMouseLeave={e=>e.currentTarget.style.background=ii%2===0?"transparent":"#FDFCFA"}>
+                    <td style={{padding:"6px 16px 6px 44px",fontSize:11,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:300}}>{item.label}</td>
+                    <td style={{padding:"6px 14px",textAlign:"right",fontSize:11,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.current)}</td>
+                    <td style={{padding:"6px 14px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.prior)}</td>
+                    <td style={{padding:"6px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}><ChangeBadge value={item.change}/></td>
                   </tr>))}
                 </React.Fragment>);
               })}
               {/* Group total row */}
-              <tr>
-                <td style={{padding:"7px 12px",fontSize:11.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`}}>Total {g.label}</td>
-                <td style={{padding:"7px 10px",textAlign:"right",fontSize:11.5,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums"}}>{fF(g.total.current)}</td>
-                <td style={{padding:"7px 10px",textAlign:"right",fontSize:11.5,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums"}}>{fF(g.total.prior)}</td>
-                <td style={{padding:"7px 10px",textAlign:"right",fontSize:11.5,fontWeight:700,color:g.total.change>0?C.green:g.total.change<0?C.red:C.txL,borderBottom:`2px solid ${C.border}`,fontVariantNumeric:"tabular-nums"}}>{g.total.change>0?"+":""}{fF(g.total.change)}</td>
+              <tr style={{background:g.accent+"08"}}>
+                <td style={{padding:"10px 16px",fontSize:12,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}>Total {g.label}</td>
+                <td style={{padding:"10px 14px",textAlign:"right",fontSize:12,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.current)}</td>
+                <td style={{padding:"10px 14px",textAlign:"right",fontSize:12,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.prior)}</td>
+                <td style={{padding:"10px 14px",textAlign:"right",borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}><ChangeBadge value={g.total.change}/></td>
               </tr>
             </React.Fragment>))}
           </tbody>
