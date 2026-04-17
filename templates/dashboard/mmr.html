@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% block title %}Monday Management Report | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.mmr-container { max-width: 1700px; margin: 0 auto; padding: 24px; }
+
+/* Page tab nav */
+.rm-page-tabs { display:flex; gap:4px; margin-bottom:20px; }
+.rm-page-tab { padding:9px 22px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .2s; }
+.rm-page-tab:hover { border-color:#0E555A; color:#0E555A; }
+.rm-page-tab.active { background:#0E555A; border-color:#0E555A; color:#fff; }
+
+/* Header */
+.mmr-header { background: linear-gradient(135deg, #1F3639 0%, #0E555A 60%, #48C9B0 100%); border-radius: 16px; padding: 32px 40px; margin-bottom: 24px; color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.3); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }
+.mmr-header h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.mmr-header p { margin: 0; font-size: 14px; opacity: .85; }
+.mmr-week-badge { background: rgba(255,255,255,.18); border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 600; white-space: nowrap; text-align: center; line-height: 1.5; }
+.mmr-week-badge small { display:block; font-size:11px; opacity:.75; font-weight:400; margin-bottom:2px; }
+
+/* Filters */
+.mmr-filters { background:#fff; border-radius:12px; padding:16px 24px; box-shadow:0 2px 8px rgba(0,0,0,.06); margin-bottom:22px; display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; }
+.mmr-filter-group { display:flex; flex-direction:column; gap:5px; }
+.mmr-filter-group label { font-size:12px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.mmr-filter-group select, .mmr-filter-group input { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; color:#1F3639; outline:none; min-width:180px; }
+.mmr-filter-group select:focus, .mmr-filter-group input:focus { border-color:#0E555A; box-shadow:0 0 0 3px rgba(14,85,90,.1); }
+.mmr-filter-btn { padding:9px 24px; background:#0E555A; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; align-self:flex-end; }
+.mmr-filter-btn:hover { background:#0a4246; }
+.mmr-filter-clear { padding:9px 16px; background:#F1F5F9; color:#475569; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; align-self:flex-end; text-decoration:none; display:inline-block; }
+
+/* KPI cards */
+.mmr-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:14px; margin-bottom:24px; }
+.mmr-kpi { background:#fff; border-radius:12px; padding:18px 20px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-top:4px solid #0E555A; }
+.mmr-kpi.gold { border-top-color:#C69A58; }
+.mmr-kpi.blue { border-top-color:#3B82F6; }
+.mmr-kpi.red  { border-top-color:#EF4444; }
+.mmr-kpi.green{ border-top-color:#10B981; }
+.mmr-kpi-label { font-size:11px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.05em; margin-bottom:6px; }
+.mmr-kpi-value { font-size:26px; font-weight:700; color:#0B3A3F; line-height:1; }
+.mmr-kpi-sub { font-size:11px; color:#94A3B8; margin-top:4px; }
+
+/* Section header pills */
+.section-pill { display:inline-block; padding:3px 12px; border-radius:20px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-right:6px; }
+.pill-overview  { background:#EEF2FF; color:#3730A3; }
+.pill-occ       { background:#ECFDF5; color:#065F46; }
+.pill-traffic   { background:#EFF6FF; color:#1D4ED8; }
+.pill-renewals  { background:#FEF3C7; color:#92400E; }
+.pill-delinq    { background:#FEE2E2; color:#991B1B; }
+
+/* Main table */
+.mmr-table-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
+.mmr-table-hdr { padding:18px 24px 14px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+.mmr-table-hdr h2 { margin:0; font-size:17px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
+.mmr-table-count { font-size:13px; color:#64748B; margin-top:2px; }
+.mmr-search { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; outline:none; width:220px; }
+.mmr-search:focus { border-color:#0E555A; }
+.mmr-table-scroll { overflow-x:auto; }
+
+table.mmr-table { width:100%; border-collapse:collapse; font-size:12.5px; white-space:nowrap; }
+table.mmr-table thead tr.section-row th { padding:6px 10px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; text-align:center; border-bottom:1px solid #E2E8F0; }
+table.mmr-table thead tr.section-row th.th-overview { background:#EEF2FF; color:#3730A3; }
+table.mmr-table thead tr.section-row th.th-occ     { background:#ECFDF5; color:#065F46; }
+table.mmr-table thead tr.section-row th.th-traffic  { background:#EFF6FF; color:#1D4ED8; }
+table.mmr-table thead tr.section-row th.th-renewals { background:#FEF3C7; color:#92400E; }
+table.mmr-table thead tr.section-row th.th-delinq   { background:#FEE2E2; color:#991B1B; }
+table.mmr-table thead tr.col-row th { background:#F8FAFC; padding:8px 10px; font-weight:700; color:#475569; font-size:11px; text-transform:uppercase; letter-spacing:.03em; border-bottom:2px solid #E2E8F0; text-align:center; cursor:pointer; user-select:none; }
+table.mmr-table thead tr.col-row th:hover { color:#0E555A; }
+table.mmr-table thead tr.col-row th.col-left { text-align:left; }
+table.mmr-table tbody td { padding:8px 10px; border-bottom:1px solid #F1F5F9; color:#1F3639; text-align:center; vertical-align:middle; }
+table.mmr-table tbody td.td-left { text-align:left; font-weight:600; }
+table.mmr-table tbody td.td-name { min-width:160px; max-width:200px; white-space:normal; font-weight:600; color:#0B3A3F; }
+table.mmr-table tbody tr:last-child td { border-bottom:none; }
+table.mmr-table tbody tr:hover td { background:#F8FAFC; }
+table.mmr-table tbody tr.totals-row td { background:#F1F5F9; font-weight:700; color:#0B3A3F; border-top:2px solid #CBD5E1; }
+table.mmr-table tbody tr.totals-row td.td-name { color:#0B3A3F; }
+
+/* Delinquency amount cells */
+.dq-amt { font-size:11.5px; }
+.dq-pos { color:#EF4444; font-weight:600; }
+.dq-zero { color:#94A3B8; }
+
+/* Responsive */
+@media(max-width:768px){
+  .mmr-kpi-grid { grid-template-columns:repeat(2,1fr); }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="mmr-container">
+
+  <!-- Page Tabs -->
+  <div class="rm-page-tabs">
+    <a href="/revenue-management/" class="rm-page-tab">Revenue Management</a>
+    <a href="/revenue-management/mmr/" class="rm-page-tab active">Monday Management Report</a>
+    <a href="/revenue-management/ops/" class="rm-page-tab">Ops</a>
+    <a href="/revenue-management/rental-income/" class="rm-page-tab">Monthly Rental Income</a>
+  </div>
+
+  <!-- Header -->
+  <div class="mmr-header">
+    <div>
+      <h1>Monday Management Report</h1>
+      <p>Weekly portfolio summary — occupancy, traffic, renewals &amp; delinquency</p>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;opacity:.7;margin-bottom:4px;">Report Week</div>
+      <div style="font-size:28px;font-weight:700;letter-spacing:-.01em;line-height:1.1;">{{ week_start|date:"M j" }} – {{ week_end|date:"M j, Y" }}</div>
+      {% if snap_date %}<div style="font-size:12px;opacity:.75;margin-top:6px;">Snapshot: {{ snap_date|date:"M j, Y" }}</div>{% endif %}
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="mmr-filters">
+    <div class="mmr-filter-group">
+      <label>Regional Manager</label>
+      <select name="regional_manager">
+        <option value="">All Managers</option>
+        {% for rm in regional_managers %}<option value="{{ rm }}" {% if rm == selected_rm %}selected{% endif %}>{{ rm }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="mmr-filter-group">
+      <label>Property</label>
+      <input type="text" name="community" value="{{ selected_community }}" placeholder="Search property...">
+    </div>
+    <button type="submit" class="mmr-filter-btn">Apply</button>
+    <a href="/revenue-management/mmr/" class="mmr-filter-clear">Clear</a>
+  </form>
+
+  <!-- KPI Cards -->
+  <div class="mmr-kpi-grid">
+    <div class="mmr-kpi blue">
+      <div class="mmr-kpi-label">Avg Occupancy</div>
+      <div class="mmr-kpi-value">{{ avg_occ }}%</div>
+      <div class="mmr-kpi-sub">Portfolio average</div>
+    </div>
+    <div class="mmr-kpi">
+      <div class="mmr-kpi-label">Total Units</div>
+      <div class="mmr-kpi-value">{{ port_total_units|default:0 }}</div>
+      <div class="mmr-kpi-sub">{{ row_count }} propert{{ row_count|pluralize:"y,ies" }}</div>
+    </div>
+    <div class="mmr-kpi green">
+      <div class="mmr-kpi-label">Move-Ins</div>
+      <div class="mmr-kpi-value">{{ port_move_ins|default:0 }}</div>
+      <div class="mmr-kpi-sub">Portfolio total</div>
+    </div>
+    <div class="mmr-kpi gold">
+      <div class="mmr-kpi-label">Move-Outs</div>
+      <div class="mmr-kpi-value">{{ port_move_outs|default:0 }}</div>
+      <div class="mmr-kpi-sub">Portfolio total</div>
+    </div>
+    <div class="mmr-kpi">
+      <div class="mmr-kpi-label">NTVs</div>
+      <div class="mmr-kpi-value">{{ port_ntv|default:0 }}</div>
+      <div class="mmr-kpi-sub">Notices to vacate</div>
+    </div>
+    <div class="mmr-kpi">
+      <div class="mmr-kpi-label">Curr Month Exp</div>
+      <div class="mmr-kpi-value">{{ port_curr_exp|default:0 }}</div>
+      <div class="mmr-kpi-sub">{{ month0_label }}</div>
+    </div>
+    <div class="mmr-kpi">
+      <div class="mmr-kpi-label">Next Month Exp</div>
+      <div class="mmr-kpi-value">{{ port_next_exp|default:0 }}</div>
+      <div class="mmr-kpi-sub">{{ month1_label }}</div>
+    </div>
+    <div class="mmr-kpi red">
+      <div class="mmr-kpi-label">Total Delinquent</div>
+      <div class="mmr-kpi-value">${{ port_delinquent|floatformat:0 }}</div>
+      <div class="mmr-kpi-sub">Portfolio total</div>
+    </div>
+  </div>
+
+  <!-- Main Table -->
+  <div class="mmr-table-card">
+    <div class="mmr-table-hdr">
+      <div>
+        <h2>Property Detail</h2>
+        <div class="mmr-table-count">{{ row_count }} propert{{ row_count|pluralize:"y,ies" }}</div>
+      </div>
+      <input type="text" class="mmr-search" id="mmrSearch" placeholder="Search properties..." oninput="filterMMR(this.value)">
+    </div>
+    <div class="mmr-table-scroll">
+      <table class="mmr-table" id="mmrTable">
+        <thead>
+          <!-- Section header row -->
+          <tr class="section-row">
+            <th class="th-overview" colspan="6">Community Overview</th>
+            <th class="th-occ" colspan="3">Occupancy</th>
+            <th class="th-traffic" colspan="7">Traffic &amp; Leasing</th>
+            <th class="th-renewals" colspan="3">Expirations</th>
+            <th class="th-delinq" colspan="5">Delinquency</th>
+          </tr>
+          <!-- Column header row -->
+          <tr class="col-row">
+            <th class="col-left">Property</th>
+            <th class="col-left">Manager</th>
+            <th class="col-left">Regional Mgr</th>
+            <th># Units</th>
+            <th>Eff Rent</th>
+            <th>Gross Rent PSF</th>
+            <!-- Occupancy -->
+            <th>Occ %</th>
+            <th>Occupied</th>
+            <th>NTV</th>
+            <!-- Traffic -->
+            <th>Move-Ins</th>
+            <th>Move-Outs</th>
+            <th>Visits</th>
+            <th>Apps</th>
+            <th>Net Leases</th>
+            <th>Cancelled</th>
+            <th>Closing %</th>
+            <!-- Expirations -->
+            <th title="{{ month0_label }}">{{ month0_label }}</th>
+            <th title="{{ month1_label }}">{{ month1_label }}</th>
+            <th title="{{ month2_label }}">{{ month2_label }}</th>
+            <!-- Delinquency -->
+            <th>0-30 Days</th>
+            <th>31-60 Days</th>
+            <th>61-90 Days</th>
+            <th>91+ Days</th>
+            <th>Total Delinquent</th>
+          </tr>
+        </thead>
+        <tbody id="mmrTableBody">
+          {% for row in rows %}
+          <tr>
+            <td class="td-name">{{ row.property_name }}</td>
+            <td class="td-left">{{ row.business_manager }}</td>
+            <td class="td-left">{{ row.regional_area_manager }}</td>
+            <td>{{ row.total_units }}</td>
+            <td>${{ row.eff_rent|floatformat:0 }}</td>
+            <td>${{ row.gross_rent_psf|floatformat:2 }}</td>
+            <!-- Occupancy -->
+            <td>{{ row.occupancy_pct }}%</td>
+            <td>{{ row.occupied_units }}</td>
+            <td>{{ row.ntv }}</td>
+            <!-- Traffic -->
+            <td>{{ row.move_ins }}</td>
+            <td>{{ row.move_outs }}</td>
+            <td>{{ row.visits }}</td>
+            <td>{{ row.applications }}</td>
+            <td>{{ row.net_leases }}</td>
+            <td>{{ row.cancelled }}</td>
+            <td>{{ row.closing_ratio }}%</td>
+            <!-- Expirations -->
+            <td>{{ row.curr_month_exp }}</td>
+            <td>{{ row.next_month_exp }}</td>
+            <td>{{ row.month2_exp }}</td>
+            <!-- Delinquency -->
+            <td class="dq-amt {% if row.delinq_0_30 > 0 %}dq-pos{% else %}dq-zero{% endif %}">${{ row.delinq_0_30|floatformat:0 }}</td>
+            <td class="dq-amt {% if row.delinq_30_60 > 0 %}dq-pos{% else %}dq-zero{% endif %}">${{ row.delinq_30_60|floatformat:0 }}</td>
+            <td class="dq-amt {% if row.delinq_60_90 > 0 %}dq-pos{% else %}dq-zero{% endif %}">${{ row.delinq_60_90|floatformat:0 }}</td>
+            <td class="dq-amt {% if row.delinq_90_plus > 0 %}dq-pos{% else %}dq-zero{% endif %}">${{ row.delinq_90_plus|floatformat:0 }}</td>
+            <td class="dq-amt {% if row.total_delinquent > 0 %}dq-pos{% else %}dq-zero{% endif %}"><strong>${{ row.total_delinquent|floatformat:0 }}</strong></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="24" style="text-align:center;padding:40px;color:#94A3B8;">No data available.</td></tr>
+          {% endfor %}
+          <!-- Totals row -->
+          {% if rows %}
+          <tr class="totals-row">
+            <td class="td-name">PORTFOLIO TOTAL</td>
+            <td></td>
+            <td></td>
+            <td>{{ port_total_units }}</td>
+            <td></td>
+            <td></td>
+            <td><strong>{{ avg_occ }}%</strong></td>
+            <td></td>
+            <td>{{ port_ntv }}</td>
+            <td>{{ port_move_ins }}</td>
+            <td>{{ port_move_outs }}</td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td>{{ port_curr_exp }}</td>
+            <td>{{ port_next_exp }}</td>
+            <td>{{ port_m2_exp }}</td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td><strong>${{ port_delinquent|floatformat:0 }}</strong></td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+function filterMMR(q) {
+  const rows = document.querySelectorAll('#mmrTableBody tr:not(.totals-row)');
+  const lq = q.toLowerCase();
+  rows.forEach(r => { r.style.display = r.textContent.toLowerCase().includes(lq) ? '' : 'none'; });
+}
+
+// Column sort
+let sortCol = -1, sortAsc = true;
+document.querySelectorAll('#mmrTable thead tr.col-row th').forEach((th, i) => {
+  th.addEventListener('click', () => {
+    if (sortCol === i) { sortAsc = !sortAsc; } else { sortCol = i; sortAsc = true; }
+    const tbody = document.getElementById('mmrTableBody');
+    const dataRows = Array.from(tbody.querySelectorAll('tr:not(.totals-row)'));
+    const totalsRow = tbody.querySelector('.totals-row');
+    dataRows.sort((a, b) => {
+      const av = a.cells[i]?.textContent.trim().replace(/[$,%]/g, '') || '';
+      const bv = b.cells[i]?.textContent.trim().replace(/[$,%]/g, '') || '';
+      const an = parseFloat(av), bn = parseFloat(bv);
+      const cmp = isNaN(an) || isNaN(bn) ? av.localeCompare(bv) : an - bn;
+      return sortAsc ? cmp : -cmp;
+    });
+    dataRows.forEach(r => tbody.insertBefore(r, totalsRow));
+  });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,512 @@
+Property,Metric,Current Month (Feb-26),Next Month (Mar-26),2 Month Future (Apr-26)
+Odyssey Lake,Expirations,11,14,12
+Odyssey Lake,Notices/Move-Outs,4,8,4
+Odyssey Lake,Renewals,6,5,7
+Odyssey Lake,Total Pending Signature,0,0,0
+Odyssey Lake,Undecided,0,1,1
+Odyssey Lake,MTM,1,0,0
+Odyssey Lake,Closing Ratio,55%,36%,58%
+The Legends at White Oak,Expirations,19,24,17
+The Legends at White Oak,Notices/Move-Outs,8,10,6
+The Legends at White Oak,Renewals,10,12,9
+The Legends at White Oak,Total Pending Signature,0,0,0
+The Legends at White Oak,Undecided,0,0,2
+The Legends at White Oak,MTM,1,2,0
+The Legends at White Oak,Closing Ratio,53%,50%,53%
+Olympus Encantada,Expirations,20,39,37
+Olympus Encantada,Notices/Move-Outs,6,12,20
+Olympus Encantada,Renewals,14,23,12
+Olympus Encantada,Total Pending Signature,0,0,0
+Olympus Encantada,Undecided,0,3,5
+Olympus Encantada,MTM,0,1,0
+Olympus Encantada,Closing Ratio,70%,59%,32%
+Olympus Fenwick,Expirations,37,32,36
+Olympus Fenwick,Notices/Move-Outs,18,11,11
+Olympus Fenwick,Renewals,18,17,16
+Olympus Fenwick,Total Pending Signature,0,0,0
+Olympus Fenwick,Undecided,0,2,9
+Olympus Fenwick,MTM,1,2,0
+Olympus Fenwick,Closing Ratio,49%,53%,44%
+Vive,Expirations,15,18,13
+Vive,Notices/Move-Outs,4,12,3
+Vive,Renewals,11,6,7
+Vive,Total Pending Signature,0,0,0
+Vive,Undecided,0,0,3
+Vive,MTM,0,0,0
+Vive,Closing Ratio,73%,33%,54%
+Olympus Waterford,Expirations,16,14,11
+Olympus Waterford,Notices/Move-Outs,3,3,3
+Olympus Waterford,Renewals,13,10,1
+Olympus Waterford,Total Pending Signature,0,0,0
+Olympus Waterford,Undecided,0,1,7
+Olympus Waterford,MTM,0,0,0
+Olympus Waterford,Closing Ratio,81%,71%,9%
+Olympus Stone Glen,Expirations,18,13,17
+Olympus Stone Glen,Notices/Move-Outs,4,4,3
+Olympus Stone Glen,Renewals,14,7,10
+Olympus Stone Glen,Total Pending Signature,0,0,0
+Olympus Stone Glen,Undecided,0,2,4
+Olympus Stone Glen,MTM,0,0,0
+Olympus Stone Glen,Closing Ratio,78%,54%,59%
+Olympus Town Center,Expirations,17,23,23
+Olympus Town Center,Notices/Move-Outs,5,6,12
+Olympus Town Center,Renewals,11,17,9
+Olympus Town Center,Total Pending Signature,0,0,0
+Olympus Town Center,Undecided,0,0,2
+Olympus Town Center,MTM,1,0,0
+Olympus Town Center,Closing Ratio,65%,74%,39%
+Olympus Carrington,Expirations,21,22,18
+Olympus Carrington,Notices/Move-Outs,7,8,8
+Olympus Carrington,Renewals,11,11,0
+Olympus Carrington,Total Pending Signature,0,0,0
+Olympus Carrington,Undecided,0,3,10
+Olympus Carrington,MTM,3,0,0
+Olympus Carrington,Closing Ratio,52%,50%,0%
+Olympus Corsair,Expirations,20,14,15
+Olympus Corsair,Notices/Move-Outs,6,7,8
+Olympus Corsair,Renewals,13,6,3
+Olympus Corsair,Total Pending Signature,0,0,0
+Olympus Corsair,Undecided,0,1,4
+Olympus Corsair,MTM,1,0,0
+Olympus Corsair,Closing Ratio,65%,43%,20%
+Olympus at Daybreak,Expirations,19,24,25
+Olympus at Daybreak,Notices/Move-Outs,8,10,9
+Olympus at Daybreak,Renewals,11,13,12
+Olympus at Daybreak,Total Pending Signature,0,0,0
+Olympus at Daybreak,Undecided,0,0,4
+Olympus at Daybreak,MTM,0,1,0
+Olympus at Daybreak,Closing Ratio,58%,54%,48%
+Olympus Steelyard,Expirations,21,23,36
+Olympus Steelyard,Notices/Move-Outs,7,9,15
+Olympus Steelyard,Renewals,13,8,1
+Olympus Steelyard,Total Pending Signature,0,0,0
+Olympus Steelyard,Undecided,0,6,20
+Olympus Steelyard,MTM,1,0,0
+Olympus Steelyard,Closing Ratio,62%,35%,3%
+Sundance Creek,Expirations,25,26,17
+Sundance Creek,Notices/Move-Outs,12,11,5
+Sundance Creek,Renewals,11,13,6
+Sundance Creek,Total Pending Signature,0,0,0
+Sundance Creek,Undecided,0,1,6
+Sundance Creek,MTM,2,1,0
+Sundance Creek,Closing Ratio,44%,50%,35%
+Sedona Ranch,Expirations,23,22,16
+Sedona Ranch,Notices/Move-Outs,13,12,7
+Sedona Ranch,Renewals,7,9,6
+Sedona Ranch,Total Pending Signature,0,0,0
+Sedona Ranch,Undecided,0,1,3
+Sedona Ranch,MTM,3,0,0
+Sedona Ranch,Closing Ratio,30%,41%,38%
+Olympus Willow Park,Expirations,28,22,22
+Olympus Willow Park,Notices/Move-Outs,10,11,9
+Olympus Willow Park,Renewals,16,10,10
+Olympus Willow Park,Total Pending Signature,0,0,0
+Olympus Willow Park,Undecided,0,1,3
+Olympus Willow Park,MTM,2,0,0
+Olympus Willow Park,Closing Ratio,57%,45%,45%
+Olympus Grand Crossing,Expirations,20,25,23
+Olympus Grand Crossing,Notices/Move-Outs,12,11,8
+Olympus Grand Crossing,Renewals,8,14,14
+Olympus Grand Crossing,Total Pending Signature,0,0,0
+Olympus Grand Crossing,Undecided,0,0,1
+Olympus Grand Crossing,MTM,0,0,0
+Olympus Grand Crossing,Closing Ratio,40%,56%,61%
+The Hawthorne,Expirations,14,22,5
+The Hawthorne,Notices/Move-Outs,6,4,3
+The Hawthorne,Renewals,7,17,2
+The Hawthorne,Total Pending Signature,0,0,0
+The Hawthorne,Undecided,0,1,0
+The Hawthorne,MTM,1,0,0
+The Hawthorne,Closing Ratio,50%,77%,40%
+Olympus Auburn Lakes,Expirations,18,39,22
+Olympus Auburn Lakes,Notices/Move-Outs,6,22,12
+Olympus Auburn Lakes,Renewals,10,17,9
+Olympus Auburn Lakes,Total Pending Signature,0,0,0
+Olympus Auburn Lakes,Undecided,0,0,1
+Olympus Auburn Lakes,MTM,2,0,0
+Olympus Auburn Lakes,Closing Ratio,56%,44%,41%
+Anatole on Briarwood,Expirations,25,20,26
+Anatole on Briarwood,Notices/Move-Outs,8,9,12
+Anatole on Briarwood,Renewals,13,8,1
+Anatole on Briarwood,Total Pending Signature,0,0,0
+Anatole on Briarwood,Undecided,0,3,13
+Anatole on Briarwood,MTM,4,0,0
+Anatole on Briarwood,Closing Ratio,52%,40%,4%
+Olympus Sierra Pines,Expirations,27,23,9
+Olympus Sierra Pines,Notices/Move-Outs,11,10,5
+Olympus Sierra Pines,Renewals,15,13,3
+Olympus Sierra Pines,Total Pending Signature,0,0,0
+Olympus Sierra Pines,Undecided,0,0,1
+Olympus Sierra Pines,MTM,1,0,0
+Olympus Sierra Pines,Closing Ratio,56%,57%,33%
+Olympus Northpoint,Expirations,15,12,10
+Olympus Northpoint,Notices/Move-Outs,5,5,6
+Olympus Northpoint,Renewals,10,6,2
+Olympus Northpoint,Total Pending Signature,0,0,0
+Olympus Northpoint,Undecided,0,1,2
+Olympus Northpoint,MTM,0,0,0
+Olympus Northpoint,Closing Ratio,67%,50%,20%
+Olympus at the District,Expirations,11,16,15
+Olympus at the District,Notices/Move-Outs,2,3,5
+Olympus at the District,Renewals,9,11,9
+Olympus at the District,Total Pending Signature,0,0,0
+Olympus at the District,Undecided,0,2,1
+Olympus at the District,MTM,0,0,0
+Olympus at the District,Closing Ratio,82%,69%,60%
+Carrington Oaks,Expirations,20,21,19
+Carrington Oaks,Notices/Move-Outs,9,11,5
+Carrington Oaks,Renewals,11,9,7
+Carrington Oaks,Total Pending Signature,0,0,0
+Carrington Oaks,Undecided,0,0,7
+Carrington Oaks,MTM,0,1,0
+Carrington Oaks,Closing Ratio,55%,43%,37%
+Fusion,Expirations,21,20,12
+Fusion,Notices/Move-Outs,9,3,8
+Fusion,Renewals,10,16,2
+Fusion,Total Pending Signature,0,0,0
+Fusion,Undecided,0,1,2
+Fusion,MTM,2,0,0
+Fusion,Closing Ratio,48%,80%,17%
+The Enclave,Expirations,11,13,11
+The Enclave,Notices/Move-Outs,3,8,3
+The Enclave,Renewals,7,5,7
+The Enclave,Total Pending Signature,0,0,0
+The Enclave,Undecided,0,0,1
+The Enclave,MTM,1,0,0
+The Enclave,Closing Ratio,64%,38%,64%
+Granite 550,Expirations,13,25,23
+Granite 550,Notices/Move-Outs,7,12,8
+Granite 550,Renewals,6,11,11
+Granite 550,Total Pending Signature,0,0,0
+Granite 550,Undecided,0,2,4
+Granite 550,MTM,0,0,0
+Granite 550,Closing Ratio,46%,44%,48%
+Mountain Trail,Expirations,8,14,15
+Mountain Trail,Notices/Move-Outs,6,4,5
+Mountain Trail,Renewals,2,10,4
+Mountain Trail,Total Pending Signature,0,0,0
+Mountain Trail,Undecided,0,0,6
+Mountain Trail,MTM,0,0,0
+Mountain Trail,Closing Ratio,25%,71%,27%
+Ocio Plaza Del Rio,Expirations,27,36,40
+Ocio Plaza Del Rio,Notices/Move-Outs,10,18,28
+Ocio Plaza Del Rio,Renewals,16,18,8
+Ocio Plaza Del Rio,Total Pending Signature,0,0,0
+Ocio Plaza Del Rio,Undecided,0,0,4
+Ocio Plaza Del Rio,MTM,1,0,0
+Ocio Plaza Del Rio,Closing Ratio,59%,50%,20%
+Olympus Rodeo,Expirations,13,12,12
+Olympus Rodeo,Notices/Move-Outs,5,6,6
+Olympus Rodeo,Renewals,6,6,4
+Olympus Rodeo,Total Pending Signature,0,0,0
+Olympus Rodeo,Undecided,0,0,2
+Olympus Rodeo,MTM,2,0,0
+Olympus Rodeo,Closing Ratio,46%,50%,33%
+Olympus Emerald Coast,Expirations,25,31,25
+Olympus Emerald Coast,Notices/Move-Outs,12,16,9
+Olympus Emerald Coast,Renewals,13,11,13
+Olympus Emerald Coast,Total Pending Signature,0,0,0
+Olympus Emerald Coast,Undecided,0,3,3
+Olympus Emerald Coast,MTM,0,1,0
+Olympus Emerald Coast,Closing Ratio,52%,35%,52%
+Olympus Alameda,Expirations,20,28,32
+Olympus Alameda,Notices/Move-Outs,6,13,12
+Olympus Alameda,Renewals,12,11,13
+Olympus Alameda,Total Pending Signature,0,0,0
+Olympus Alameda,Undecided,0,3,7
+Olympus Alameda,MTM,2,1,0
+Olympus Alameda,Closing Ratio,60%,39%,41%
+Olympus at Waterside Estates,Expirations,19,13,10
+Olympus at Waterside Estates,Notices/Move-Outs,4,5,4
+Olympus at Waterside Estates,Renewals,15,6,4
+Olympus at Waterside Estates,Total Pending Signature,0,0,0
+Olympus at Waterside Estates,Undecided,0,1,2
+Olympus at Waterside Estates,MTM,0,1,0
+Olympus at Waterside Estates,Closing Ratio,79%,46%,40%
+Capitol Flats,Expirations,8,11,7
+Capitol Flats,Notices/Move-Outs,4,3,2
+Capitol Flats,Renewals,4,7,1
+Capitol Flats,Total Pending Signature,0,0,0
+Capitol Flats,Undecided,0,1,4
+Capitol Flats,MTM,0,0,0
+Capitol Flats,Closing Ratio,50%,64%,14%
+Olympus Falcon Landing,Expirations,33,40,18
+Olympus Falcon Landing,Notices/Move-Outs,12,20,5
+Olympus Falcon Landing,Renewals,18,17,6
+Olympus Falcon Landing,Total Pending Signature,0,0,0
+Olympus Falcon Landing,Undecided,0,0,7
+Olympus Falcon Landing,MTM,3,3,0
+Olympus Falcon Landing,Closing Ratio,55%,42%,33%
+Sonoma Palms,Expirations,13,17,9
+Sonoma Palms,Notices/Move-Outs,6,11,1
+Sonoma Palms,Renewals,6,5,5
+Sonoma Palms,Total Pending Signature,0,0,0
+Sonoma Palms,Undecided,0,1,3
+Sonoma Palms,MTM,1,0,0
+Sonoma Palms,Closing Ratio,46%,29%,56%
+The Village at Apison Pike,Expirations,13,15,19
+The Village at Apison Pike,Notices/Move-Outs,2,5,9
+The Village at Apison Pike,Renewals,11,10,7
+The Village at Apison Pike,Total Pending Signature,0,0,0
+The Village at Apison Pike,Undecided,0,0,3
+The Village at Apison Pike,MTM,0,0,0
+The Village at Apison Pike,Closing Ratio,85%,67%,37%
+Olympus at the Canyons,Expirations,9,13,17
+Olympus at the Canyons,Notices/Move-Outs,1,5,6
+Olympus at the Canyons,Renewals,7,8,11
+Olympus at the Canyons,Total Pending Signature,0,0,0
+Olympus at the Canyons,Undecided,0,0,0
+Olympus at the Canyons,MTM,1,0,0
+Olympus at the Canyons,Closing Ratio,78%,62%,65%
+Olympus at Ten Mile,Expirations,6,8,7
+Olympus at Ten Mile,Notices/Move-Outs,3,4,3
+Olympus at Ten Mile,Renewals,3,4,0
+Olympus at Ten Mile,Total Pending Signature,0,0,0
+Olympus at Ten Mile,Undecided,0,0,4
+Olympus at Ten Mile,MTM,0,0,0
+Olympus at Ten Mile,Closing Ratio,50%,50%,0%
+Rocket Pointe,Expirations,19,19,17
+Rocket Pointe,Notices/Move-Outs,9,6,6
+Rocket Pointe,Renewals,10,9,0
+Rocket Pointe,Total Pending Signature,0,0,0
+Rocket Pointe,Undecided,0,4,11
+Rocket Pointe,MTM,0,0,0
+Rocket Pointe,Closing Ratio,53%,47%,0%
+Olympus Highlands North,Expirations,4,4,7
+Olympus Highlands North,Notices/Move-Outs,1,2,2
+Olympus Highlands North,Renewals,3,1,1
+Olympus Highlands North,Total Pending Signature,0,0,0
+Olympus Highlands North,Undecided,0,1,4
+Olympus Highlands North,MTM,0,0,0
+Olympus Highlands North,Closing Ratio,75%,25%,14%
+The Heights at McArthur Park,Expirations,16,17,28
+The Heights at McArthur Park,Notices/Move-Outs,7,8,14
+The Heights at McArthur Park,Renewals,9,9,13
+The Heights at McArthur Park,Total Pending Signature,0,0,0
+The Heights at McArthur Park,Undecided,0,0,1
+The Heights at McArthur Park,MTM,0,0,0
+The Heights at McArthur Park,Closing Ratio,56%,53%,46%
+Cedar Park and Canyon Falls Townhomes,Expirations,16,14,12
+Cedar Park and Canyon Falls Townhomes,Notices/Move-Outs,5,6,6
+Cedar Park and Canyon Falls Townhomes,Renewals,6,5,2
+Cedar Park and Canyon Falls Townhomes,Total Pending Signature,0,0,0
+Cedar Park and Canyon Falls Townhomes,Undecided,0,3,4
+Cedar Park and Canyon Falls Townhomes,MTM,5,0,0
+Cedar Park and Canyon Falls Townhomes,Closing Ratio,38%,36%,17%
+The Preserve at Greenway Park,Expirations,18,37,33
+The Preserve at Greenway Park,Notices/Move-Outs,7,12,12
+The Preserve at Greenway Park,Renewals,8,20,9
+The Preserve at Greenway Park,Total Pending Signature,0,0,0
+The Preserve at Greenway Park,Undecided,0,5,12
+The Preserve at Greenway Park,MTM,3,0,0
+The Preserve at Greenway Park,Closing Ratio,44%,54%,27%
+Olympus Harbour Island,Expirations,22,16,17
+Olympus Harbour Island,Notices/Move-Outs,8,6,10
+Olympus Harbour Island,Renewals,13,8,3
+Olympus Harbour Island,Total Pending Signature,0,0,0
+Olympus Harbour Island,Undecided,0,2,4
+Olympus Harbour Island,MTM,1,0,0
+Olympus Harbour Island,Closing Ratio,59%,50%,18%
+Olympus Hudson Oaks,Expirations,24,21,22
+Olympus Hudson Oaks,Notices/Move-Outs,12,11,12
+Olympus Hudson Oaks,Renewals,11,7,8
+Olympus Hudson Oaks,Total Pending Signature,0,0,0
+Olympus Hudson Oaks,Undecided,0,3,2
+Olympus Hudson Oaks,MTM,1,0,0
+Olympus Hudson Oaks,Closing Ratio,46%,33%,36%
+Olympus at Memorial,Expirations,33,25,31
+Olympus at Memorial,Notices/Move-Outs,14,10,12
+Olympus at Memorial,Renewals,17,15,14
+Olympus at Memorial,Total Pending Signature,0,0,0
+Olympus at Memorial,Undecided,0,0,5
+Olympus at Memorial,MTM,2,0,0
+Olympus at Memorial,Closing Ratio,52%,60%,45%
+Stone Gables,Expirations,16,17,15
+Stone Gables,Notices/Move-Outs,8,9,8
+Stone Gables,Renewals,7,7,7
+Stone Gables,Total Pending Signature,0,0,0
+Stone Gables,Undecided,0,1,0
+Stone Gables,MTM,1,0,0
+Stone Gables,Closing Ratio,44%,41%,47%
+Olympus de Santa Fe,Expirations,9,12,12
+Olympus de Santa Fe,Notices/Move-Outs,2,3,8
+Olympus de Santa Fe,Renewals,7,7,4
+Olympus de Santa Fe,Total Pending Signature,0,0,0
+Olympus de Santa Fe,Undecided,0,2,0
+Olympus de Santa Fe,MTM,0,0,0
+Olympus de Santa Fe,Closing Ratio,78%,58%,33%
+The Residences at Escaya,Expirations,16,20,20
+The Residences at Escaya,Notices/Move-Outs,6,8,9
+The Residences at Escaya,Renewals,9,9,7
+The Residences at Escaya,Total Pending Signature,0,0,0
+The Residences at Escaya,Undecided,0,3,4
+The Residences at Escaya,MTM,1,0,0
+The Residences at Escaya,Closing Ratio,56%,45%,35%
+Olympus at Jack Britt,Expirations,12,24,19
+Olympus at Jack Britt,Notices/Move-Outs,5,6,6
+Olympus at Jack Britt,Renewals,7,16,7
+Olympus at Jack Britt,Total Pending Signature,0,0,0
+Olympus at Jack Britt,Undecided,0,2,6
+Olympus at Jack Britt,MTM,0,0,0
+Olympus at Jack Britt,Closing Ratio,58%,67%,37%
+Angelene Apartments,Expirations,10,8,12
+Angelene Apartments,Notices/Move-Outs,3,1,5
+Angelene Apartments,Renewals,7,6,0
+Angelene Apartments,Total Pending Signature,0,0,0
+Angelene Apartments,Undecided,0,1,7
+Angelene Apartments,MTM,0,0,0
+Angelene Apartments,Closing Ratio,70%,75%,0%
+Capital Crest at Godley Station,Expirations,12,18,13
+Capital Crest at Godley Station,Notices/Move-Outs,6,6,5
+Capital Crest at Godley Station,Renewals,6,9,4
+Capital Crest at Godley Station,Total Pending Signature,0,0,0
+Capital Crest at Godley Station,Undecided,0,1,4
+Capital Crest at Godley Station,MTM,0,2,0
+Capital Crest at Godley Station,Closing Ratio,50%,50%,31%
+Olympus Preserve at Town Center,Expirations,27,29,34
+Olympus Preserve at Town Center,Notices/Move-Outs,11,14,16
+Olympus Preserve at Town Center,Renewals,16,15,13
+Olympus Preserve at Town Center,Total Pending Signature,0,0,0
+Olympus Preserve at Town Center,Undecided,0,0,5
+Olympus Preserve at Town Center,MTM,0,0,0
+Olympus Preserve at Town Center,Closing Ratio,59%,52%,38%
+Trailside Apartments,Expirations,6,8,11
+Trailside Apartments,Notices/Move-Outs,3,3,4
+Trailside Apartments,Renewals,3,4,6
+Trailside Apartments,Total Pending Signature,0,0,0
+Trailside Apartments,Undecided,0,1,1
+Trailside Apartments,MTM,0,0,0
+Trailside Apartments,Closing Ratio,50%,50%,55%
+Alleia Luxury Apartments,Expirations,17,26,30
+Alleia Luxury Apartments,Notices/Move-Outs,10,14,10
+Alleia Luxury Apartments,Renewals,6,11,14
+Alleia Luxury Apartments,Total Pending Signature,0,0,0
+Alleia Luxury Apartments,Undecided,0,0,6
+Alleia Luxury Apartments,MTM,1,1,0
+Alleia Luxury Apartments,Closing Ratio,35%,42%,47%
+Aiya,Expirations,28,29,35
+Aiya,Notices/Move-Outs,14,12,16
+Aiya,Renewals,13,17,12
+Aiya,Total Pending Signature,0,0,0
+Aiya,Undecided,0,0,7
+Aiya,MTM,1,0,0
+Aiya,Closing Ratio,46%,59%,34%
+Primrose at Santa Rosa Beach,Expirations,23,24,29
+Primrose at Santa Rosa Beach,Notices/Move-Outs,9,15,15
+Primrose at Santa Rosa Beach,Renewals,13,8,9
+Primrose at Santa Rosa Beach,Total Pending Signature,0,0,0
+Primrose at Santa Rosa Beach,Undecided,0,1,5
+Primrose at Santa Rosa Beach,MTM,1,0,0
+Primrose at Santa Rosa Beach,Closing Ratio,57%,33%,31%
+Coronado on Briarwood,Expirations,34,41,24
+Coronado on Briarwood,Notices/Move-Outs,18,23,15
+Coronado on Briarwood,Renewals,15,12,2
+Coronado on Briarwood,Total Pending Signature,0,0,0
+Coronado on Briarwood,Undecided,0,4,7
+Coronado on Briarwood,MTM,1,2,0
+Coronado on Briarwood,Closing Ratio,44%,29%,8%
+Olympus Chandler at the Park,Expirations,16,23,19
+Olympus Chandler at the Park,Notices/Move-Outs,7,14,12
+Olympus Chandler at the Park,Renewals,8,9,2
+Olympus Chandler at the Park,Total Pending Signature,0,0,0
+Olympus Chandler at the Park,Undecided,0,0,5
+Olympus Chandler at the Park,MTM,1,0,0
+Olympus Chandler at the Park,Closing Ratio,50%,39%,11%
+The Plaza Taos,Expirations,12,17,13
+The Plaza Taos,Notices/Move-Outs,6,12,6
+The Plaza Taos,Renewals,5,5,6
+The Plaza Taos,Total Pending Signature,0,0,0
+The Plaza Taos,Undecided,0,0,1
+The Plaza Taos,MTM,1,0,0
+The Plaza Taos,Closing Ratio,42%,29%,46%
+930 Central Flats,Expirations,14,9,4
+930 Central Flats,Notices/Move-Outs,4,5,1
+930 Central Flats,Renewals,9,4,2
+930 Central Flats,Total Pending Signature,0,0,0
+930 Central Flats,Undecided,0,0,1
+930 Central Flats,MTM,1,0,0
+930 Central Flats,Closing Ratio,64%,44%,50%
+The Griff,Expirations,22,18,9
+The Griff,Notices/Move-Outs,8,8,3
+The Griff,Renewals,12,9,3
+The Griff,Total Pending Signature,0,0,0
+The Griff,Undecided,0,0,3
+The Griff,MTM,2,1,0
+The Griff,Closing Ratio,55%,50%,33%
+Olympus at Arroyo Verde,Expirations,6,8,14
+Olympus at Arroyo Verde,Notices/Move-Outs,3,1,9
+Olympus at Arroyo Verde,Renewals,3,6,3
+Olympus at Arroyo Verde,Total Pending Signature,0,0,0
+Olympus at Arroyo Verde,Undecided,0,1,2
+Olympus at Arroyo Verde,MTM,0,0,0
+Olympus at Arroyo Verde,Closing Ratio,50%,75%,21%
+Regency Apartment Homes,Expirations,12,16,15
+Regency Apartment Homes,Notices/Move-Outs,6,3,2
+Regency Apartment Homes,Renewals,5,10,11
+Regency Apartment Homes,Total Pending Signature,0,0,0
+Regency Apartment Homes,Undecided,0,3,2
+Regency Apartment Homes,MTM,1,0,0
+Regency Apartment Homes,Closing Ratio,42%,62%,73%
+University Commons,Expirations,14,18,14
+University Commons,Notices/Move-Outs,3,12,5
+University Commons,Renewals,7,4,1
+University Commons,Total Pending Signature,0,0,0
+University Commons,Undecided,0,1,8
+University Commons,MTM,4,1,0
+University Commons,Closing Ratio,50%,22%,7%
+Olympus Latitude,Expirations,25,10,8
+Olympus Latitude,Notices/Move-Outs,20,4,2
+Olympus Latitude,Renewals,4,4,4
+Olympus Latitude,Total Pending Signature,0,0,0
+Olympus Latitude,Undecided,0,0,1
+Olympus Latitude,MTM,1,2,1
+Olympus Latitude,Closing Ratio,16%,40%,50%
+The Lock at Flatirons,Expirations,7,9,7
+The Lock at Flatirons,Notices/Move-Outs,2,5,4
+The Lock at Flatirons,Renewals,5,3,3
+The Lock at Flatirons,Total Pending Signature,0,0,0
+The Lock at Flatirons,Undecided,0,0,0
+The Lock at Flatirons,MTM,0,1,0
+The Lock at Flatirons,Closing Ratio,71%,33%,43%
+Fifteen,Expirations,10,27,9
+Fifteen,Notices/Move-Outs,7,20,6
+Fifteen,Renewals,3,6,2
+Fifteen,Total Pending Signature,0,0,0
+Fifteen,Undecided,0,0,1
+Fifteen,MTM,0,1,0
+Fifteen,Closing Ratio,30%,22%,22%
+Tradewinds Apartments,Expirations,18,12,10
+Tradewinds Apartments,Notices/Move-Outs,7,5,2
+Tradewinds Apartments,Renewals,8,1,5
+Tradewinds Apartments,Total Pending Signature,0,0,0
+Tradewinds Apartments,Undecided,0,5,3
+Tradewinds Apartments,MTM,3,1,0
+Tradewinds Apartments,Closing Ratio,44%,8%,50%
+Olympus at Three Springs,Expirations,10,9,14
+Olympus at Three Springs,Notices/Move-Outs,2,2,3
+Olympus at Three Springs,Renewals,8,6,8
+Olympus at Three Springs,Total Pending Signature,0,0,0
+Olympus at Three Springs,Undecided,0,1,3
+Olympus at Three Springs,MTM,0,0,0
+Olympus at Three Springs,Closing Ratio,80%,67%,57%
+1818 Church,Expirations,7,6,13
+1818 Church,Notices/Move-Outs,3,3,7
+1818 Church,Renewals,4,2,3
+1818 Church,Total Pending Signature,0,0,0
+1818 Church,Undecided,0,1,3
+1818 Church,MTM,0,0,0
+1818 Church,Closing Ratio,57%,33%,23%
+Avion Apartment Homes,Expirations,11,9,10
+Avion Apartment Homes,Notices/Move-Outs,4,4,2
+Avion Apartment Homes,Renewals,3,0,0
+Avion Apartment Homes,Total Pending Signature,0,0,0
+Avion Apartment Homes,Undecided,0,5,8
+Avion Apartment Homes,MTM,4,0,0
+Avion Apartment Homes,Closing Ratio,27%,0%,0%
+The Terra Apartment Homes,Expirations,11,15,6
+The Terra Apartment Homes,Notices/Move-Outs,3,5,2
+The Terra Apartment Homes,Renewals,0,4,0
+The Terra Apartment Homes,Total Pending Signature,0,0,0
+The Terra Apartment Homes,Undecided,0,6,4
+The Terra Apartment Homes,MTM,8,0,0
+The Terra Apartment Homes,Closing Ratio,0%,27%,0%

@@ -1,0 +1,293 @@
+{% extends "base.html" %}
+{% block title %}Revenue Management | Olympus{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+/* Page tab nav */
+.rm-page-tabs { display:flex; gap:4px; margin-bottom:20px; }
+.rm-page-tab { padding:9px 22px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .2s; }
+.rm-page-tab:hover { border-color:#0E555A; color:#0E555A; }
+.rm-page-tab.active { background:#0E555A; border-color:#0E555A; color:#fff; }
+
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.rm-container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+/* Header */
+.rm-header { background: linear-gradient(135deg, #0E555A 0%, #1a8a7d 50%, #48C9B0 100%); border-radius: 16px; padding: 32px 40px; margin-bottom: 28px; color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.25); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }
+.rm-header h1 { margin: 0 0 6px; font-size: 28px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.rm-header p { margin: 0; font-size: 14px; opacity: .85; }
+.rm-snap-badge { background: rgba(255,255,255,.18); border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+/* Filters */
+.rm-filters { background:#fff; border-radius:12px; padding:18px 24px; box-shadow:0 2px 8px rgba(0,0,0,.06); margin-bottom:24px; display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; }
+.rm-filter-group { display:flex; flex-direction:column; gap:5px; }
+.rm-filter-group label { font-size:12px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.rm-filter-group select, .rm-filter-group input { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; color:#1F3639; outline:none; min-width:180px; }
+.rm-filter-group select:focus, .rm-filter-group input:focus { border-color:#0E555A; box-shadow:0 0 0 3px rgba(14,85,90,.1); }
+.rm-filter-btn { padding:9px 24px; background:#0E555A; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; transition:background .2s; align-self:flex-end; }
+.rm-filter-btn:hover { background:#0a4246; }
+.rm-filter-clear { padding:9px 16px; background:#F1F5F9; color:#475569; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; align-self:flex-end; }
+.rm-filter-clear:hover { background:#E2E8F0; }
+
+/* KPI Cards */
+.rm-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:16px; margin-bottom:28px; }
+.rm-kpi { background:#fff; border-radius:12px; padding:20px 24px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-top:4px solid #0E555A; }
+.rm-kpi.gold { border-top-color:#C69A58; }
+.rm-kpi.blue { border-top-color:#3B82F6; }
+.rm-kpi.green { border-top-color:#10B981; }
+.rm-kpi.purple { border-top-color:#8B5CF6; }
+.rm-kpi-label { font-size:12px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px; }
+.rm-kpi-value { font-size:28px; font-weight:700; color:#0B3A3F; line-height:1; margin-bottom:4px; }
+.rm-kpi-sub { font-size:12px; color:#94A3B8; }
+
+/* Charts */
+.rm-charts { display:grid; grid-template-columns:2fr 1fr; gap:20px; margin-bottom:28px; }
+@media(max-width:900px){ .rm-charts { grid-template-columns:1fr; } }
+.rm-chart-card { background:#fff; border-radius:12px; padding:24px; box-shadow:0 2px 8px rgba(0,0,0,.06); }
+.rm-chart-title { font-size:15px; font-weight:700; color:#0B3A3F; margin-bottom:4px; font-family:"Playfair Display",Georgia,serif; }
+.rm-chart-sub { font-size:12px; color:#64748B; margin-bottom:18px; }
+.rm-chart-wrap { position:relative; height:280px; }
+
+/* Table */
+.rm-table-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
+.rm-table-hdr { padding:20px 24px 16px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+.rm-table-hdr h2 { margin:0; font-size:17px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
+.rm-table-count { font-size:13px; color:#64748B; }
+.rm-search { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; outline:none; width:220px; }
+.rm-search:focus { border-color:#0E555A; }
+.rm-table-wrap { overflow-x:auto; }
+table.rm-table { width:100%; border-collapse:collapse; font-size:13px; }
+table.rm-table thead th { background:#F8FAFC; padding:10px 14px; text-align:left; font-weight:700; color:#475569; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; cursor:pointer; white-space:nowrap; user-select:none; }
+table.rm-table thead th:hover { color:#0E555A; }
+table.rm-table thead th .sort-icon { margin-left:4px; opacity:.4; font-size:10px; }
+table.rm-table thead th.sort-asc .sort-icon::after { content:"▲"; opacity:1; }
+table.rm-table thead th.sort-desc .sort-icon::after { content:"▼"; opacity:1; }
+table.rm-table tbody td { padding:10px 14px; border-bottom:1px solid #F1F5F9; color:#1F3639; }
+table.rm-table tbody tr:last-child td { border-bottom:none; }
+table.rm-table tbody tr:hover { background:#F8FAFC; }
+.badge-pos { background:#D1FAE5; color:#065F46; padding:2px 8px; border-radius:20px; font-size:12px; font-weight:600; }
+.badge-neg { background:#FEE2E2; color:#991B1B; padding:2px 8px; border-radius:20px; font-size:12px; font-weight:600; }
+.badge-neu { background:#F1F5F9; color:#475569; padding:2px 8px; border-radius:20px; font-size:12px; font-weight:600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rm-container">
+
+  <!-- Page Tabs -->
+  <div class="rm-page-tabs">
+    <a href="/revenue-management/" class="rm-page-tab active">Revenue Management</a>
+    <a href="/revenue-management/mmr/" class="rm-page-tab">Monday Management Report</a>
+    <a href="/revenue-management/ops/" class="rm-page-tab">Ops</a>
+    <a href="/revenue-management/rental-income/" class="rm-page-tab">Monthly Rental Income</a>
+  </div>
+
+  <!-- Header -->
+  <div class="rm-header">
+    <div>
+      <h1>Revenue Management</h1>
+      <p>Effective rent vs. market rent performance across the portfolio</p>
+    </div>
+    {% if snap_date %}
+    <div style="text-align:right;">
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;opacity:.7;margin-bottom:4px;">As of</div>
+      <div style="font-size:28px;font-weight:700;letter-spacing:-.01em;line-height:1;">{{ snap_date|date:"M j, Y" }}</div>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="rm-filters">
+    <div class="rm-filter-group">
+      <label>Investor</label>
+      <select name="investor">
+        <option value="">All Investors</option>
+        {% for inv in investors %}<option value="{{ inv }}" {% if inv == selected_investor %}selected{% endif %}>{{ inv }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="rm-filter-group">
+      <label>Regional Manager</label>
+      <select name="regional_manager">
+        <option value="">All Managers</option>
+        {% for rm in regional_managers %}<option value="{{ rm }}" {% if rm == selected_rm %}selected{% endif %}>{{ rm }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="rm-filter-group">
+      <label>Property</label>
+      <input type="text" name="community" value="{{ selected_community }}" placeholder="Search property...">
+    </div>
+    <button type="submit" class="rm-filter-btn">Apply</button>
+    <a href="/revenue-management/" class="rm-filter-clear">Clear</a>
+  </form>
+
+  <!-- KPI Cards -->
+  <div class="rm-kpi-grid">
+    <div class="rm-kpi">
+      <div class="rm-kpi-label">Avg Effective Rent</div>
+      <div class="rm-kpi-value">${{ avg_eff_rent|floatformat:0 }}</div>
+      <div class="rm-kpi-sub">Portfolio average</div>
+    </div>
+    <div class="rm-kpi gold">
+      <div class="rm-kpi-label">Avg Market Rent</div>
+      <div class="rm-kpi-value">${{ avg_mkt_rent|floatformat:0 }}</div>
+      <div class="rm-kpi-sub">Portfolio average</div>
+    </div>
+    <div class="rm-kpi {% if rent_to_market >= 100 %}green{% elif rent_to_market >= 95 %}blue{% else %}rm-kpi{% endif %}">
+      <div class="rm-kpi-label">Rent-to-Market</div>
+      <div class="rm-kpi-value">{{ rent_to_market }}%</div>
+      <div class="rm-kpi-sub">Effective ÷ Market</div>
+    </div>
+    <div class="rm-kpi blue">
+      <div class="rm-kpi-label">Occupancy</div>
+      <div class="rm-kpi-value">{{ occupancy_pct }}%</div>
+      <div class="rm-kpi-sub">{{ occupied_units }} / {{ total_units }} units</div>
+    </div>
+    <div class="rm-kpi purple">
+      <div class="rm-kpi-label">Monthly Revenue</div>
+      <div class="rm-kpi-value">${{ monthly_revenue|floatformat:0 }}k</div>
+      <div class="rm-kpi-sub">Occupied units × eff. rent</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="rm-charts">
+    <div class="rm-chart-card">
+      <div class="rm-chart-title">Rent Trend</div>
+      <div class="rm-chart-sub">Avg Effective vs. Market Rent over time</div>
+      <div class="rm-chart-wrap"><canvas id="rentTrendChart"></canvas></div>
+    </div>
+    <div class="rm-chart-card">
+      <div class="rm-chart-title">Occupancy Trend</div>
+      <div class="rm-chart-sub">Portfolio avg occupancy % over time</div>
+      <div class="rm-chart-wrap"><canvas id="occTrendChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Property Table -->
+  <div class="rm-table-card">
+    <div class="rm-table-hdr">
+      <div>
+        <h2>Property Detail</h2>
+        <div class="rm-table-count">{{ row_count }} propert{{ row_count|pluralize:"y,ies" }}</div>
+      </div>
+      <input type="text" class="rm-search" id="rmSearch" placeholder="Search properties..." oninput="filterTable(this.value)">
+    </div>
+    <div class="rm-table-wrap">
+      <table class="rm-table" id="rmTable">
+        <thead>
+          <tr>
+            <th onclick="sortTable(0)">Property <span class="sort-icon"></span></th>
+            <th onclick="sortTable(1)">Regional Manager <span class="sort-icon"></span></th>
+            <th onclick="sortTable(2)" style="text-align:right;">Total Units <span class="sort-icon"></span></th>
+            <th onclick="sortTable(3)" style="text-align:right;">Occupancy % <span class="sort-icon"></span></th>
+            <th onclick="sortTable(4)" style="text-align:right;">Eff. Rent <span class="sort-icon"></span></th>
+            <th onclick="sortTable(5)" style="text-align:right;">Mkt. Rent <span class="sort-icon"></span></th>
+            <th onclick="sortTable(6)" style="text-align:right;">Variance <span class="sort-icon"></span></th>
+            <th onclick="sortTable(7)" style="text-align:right;">Variance % <span class="sort-icon"></span></th>
+            <th onclick="sortTable(8)" style="text-align:right;">$/sqft <span class="sort-icon"></span></th>
+          </tr>
+        </thead>
+        <tbody id="rmTableBody">
+          {% for row in rows %}
+          <tr>
+            <td><strong>{{ row.property_name }}</strong></td>
+            <td>{{ row.regional_area_manager|default:"—" }}</td>
+            <td style="text-align:right;">{{ row.total_units }}</td>
+            <td style="text-align:right;">{{ row.percentage_occupacy }}%</td>
+            <td style="text-align:right;">${{ row.effective_rent|floatformat:0 }}</td>
+            <td style="text-align:right;">${{ row.market_rent|floatformat:0 }}</td>
+            <td style="text-align:right;">
+              <span class="{% if row.variance > 0 %}badge-pos{% elif row.variance < 0 %}badge-neg{% else %}badge-neu{% endif %}">
+                {% if row.variance > 0 %}+{% endif %}${{ row.variance|floatformat:0 }}
+              </span>
+            </td>
+            <td style="text-align:right;">
+              <span class="{% if row.variance_pct > 0 %}badge-pos{% elif row.variance_pct < 0 %}badge-neg{% else %}badge-neu{% endif %}">
+                {% if row.variance_pct > 0 %}+{% endif %}{{ row.variance_pct|floatformat:1 }}%
+              </span>
+            </td>
+            <td style="text-align:right;">${{ row.avg_amount_per_sqft|floatformat:2 }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="9" style="text-align:center;padding:40px;color:#94A3B8;">No data available.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ── Charts ──────────────────────────────────────────────────────────────────
+const labels   = {{ chart_labels_json|safe }};
+const effData  = {{ chart_eff_json|safe }};
+const mktData  = {{ chart_mkt_json|safe }};
+const occData  = {{ chart_occ_json|safe }};
+
+new Chart(document.getElementById('rentTrendChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [
+      { label: 'Effective Rent', data: effData, borderColor: '#0E555A', backgroundColor: 'rgba(14,85,90,.08)', borderWidth: 2.5, tension: 0.3, fill: true, pointRadius: 3 },
+      { label: 'Market Rent',    data: mktData, borderColor: '#C69A58', backgroundColor: 'transparent',       borderWidth: 2,   tension: 0.3, fill: false, pointRadius: 3, borderDash: [5,4] },
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'top' }, tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': $' + ctx.parsed.y.toLocaleString() } } },
+    scales: {
+      x: { grid: { color: 'rgba(0,0,0,.04)' } },
+      y: { grid: { color: 'rgba(0,0,0,.04)' }, ticks: { callback: v => '$' + v.toLocaleString() } }
+    }
+  }
+});
+
+new Chart(document.getElementById('occTrendChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [{ label: 'Occupancy %', data: occData, borderColor: '#3B82F6', backgroundColor: 'rgba(59,130,246,.1)', borderWidth: 2.5, tension: 0.3, fill: true, pointRadius: 3 }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ctx.parsed.y.toFixed(1) + '%' } } },
+    scales: {
+      x: { grid: { color: 'rgba(0,0,0,.04)' } },
+      y: { min: 80, max: 100, grid: { color: 'rgba(0,0,0,.04)' }, ticks: { callback: v => v + '%' } }
+    }
+  }
+});
+
+// ── Table search ─────────────────────────────────────────────────────────────
+function filterTable(q) {
+  const rows = document.querySelectorAll('#rmTableBody tr');
+  const lq = q.toLowerCase();
+  rows.forEach(r => { r.style.display = r.textContent.toLowerCase().includes(lq) ? '' : 'none'; });
+}
+
+// ── Table sort ───────────────────────────────────────────────────────────────
+let sortCol = -1, sortAsc = true;
+function sortTable(col) {
+  const tbody = document.getElementById('rmTableBody');
+  const rows = Array.from(tbody.querySelectorAll('tr'));
+  const ths = document.querySelectorAll('#rmTable thead th');
+
+  if (sortCol === col) { sortAsc = !sortAsc; } else { sortCol = col; sortAsc = true; }
+  ths.forEach((th, i) => { th.classList.toggle('sort-asc', i === col && sortAsc); th.classList.toggle('sort-desc', i === col && !sortAsc); });
+
+  rows.sort((a, b) => {
+    const av = a.cells[col]?.textContent.trim().replace(/[$,%+]/g, '') || '';
+    const bv = b.cells[col]?.textContent.trim().replace(/[$,%+]/g, '') || '';
+    const an = parseFloat(av), bn = parseFloat(bv);
+    const cmp = isNaN(an) || isNaN(bn) ? av.localeCompare(bv) : an - bn;
+    return sortAsc ? cmp : -cmp;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+}
+</script>
+{% endblock %}

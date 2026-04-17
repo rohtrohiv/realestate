@@ -50733,3 +50733,496 @@ def concessions_dashboard(request):
 	context['dashboard_as_of_display'] = None
 	return render(request, 'dashboard/concessions.html', context)
 
+
+# ────────────────────────────────────────────────────────────────────────────
+# Investor KPIs — Rolling 13 Months
+# Mirrors the setKPIs tab in "KPI 2025 rolling 13 INV Q4.xlsx".
+# Uses property_utils (vw_property_timeline) for as-of-date property scope —
+# Blackstone/LivCor, disposed, and Development-type properties are excluded
+# automatically by get_active_properties_for_period(exclude_livcor=True).
+# ────────────────────────────────────────────────────────────────────────────
+@login_required
+def investor_kpis_page(request):
+    """Rolling 13-month portfolio KPIs + quarterly comparison + per-property detail."""
+    from django.db import connection
+    from datetime import date
+    import calendar as _cal
+    from .property_utils import get_active_properties_for_period, month_end
+
+    # KPI catalogue (summary-line account_name → short slug)
+    KPIS = [
+        ('Total Rental Income',     'rental'),
+        ('Total Other Income',      'other'),
+        ('Total Operating Revenue', 'op_revenue'),
+        ('Total Operating Expense', 'op_expense'),
+        ('Net Operating Income',    'noi'),
+        ('Net Income',              'net_income'),
+    ]
+    kpi_names = [k[0] for k in KPIS]
+
+    # ── Resolve the "managed before" as-of cutoff (YYYY-MM, default current month) ─
+    today = date.today()
+    mb_raw = (request.GET.get('managed_before') or '').strip()
+    managed_before = None
+    if mb_raw:
+        try:
+            y, m = mb_raw.split('-')
+            managed_before = date(int(y), int(m), 1)
+        except Exception:
+            managed_before = None
+    if managed_before is None:
+        managed_before = date(today.year, today.month, 1)
+
+    # "Managed before April 2026" => active as-of 2026-03-31 (last day of the
+    # month *prior* to the selected cutoff month).
+    if managed_before.month == 1:
+        as_of_date = date(managed_before.year - 1, 12, 31)
+    else:
+        as_of_date = month_end(managed_before.year, managed_before.month - 1)
+
+    # RLS + active property scope. `include_sold_after=False` excludes any
+    # property with *any* original_sold_date, including recap predecessors and
+    # properties sold after the as-of date. Only currently-owned, never-sold
+    # assets remain.
+    allowed_nums, allowed_names = _get_user_property_access(request)
+    active = get_active_properties_for_period(
+        as_of_date,
+        allowed_property_numbers=allowed_nums,
+        allowed_property_names=allowed_names,
+        exclude_livcor=True,
+        include_sold_after=False,
+    )
+    # Only include property_codes whose original_sold_date is still NULL as of
+    # the cutoff (property_utils handles that filter). Prior-recap codes like
+    # Sundance Creek 131 are excluded by design — we do NOT merge or roll up
+    # their historical data into the new-code row.
+    included_codes = [str(c) for c in active.code_list()]  # ISA uses varchar
+
+    # ── Latest month with data for the active set ──
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT MAX(year*100 + month) AS ym
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND property_code = ANY(%s)
+        """, [list(kpi_names), included_codes])
+        row = cur.fetchone()
+
+    latest_ym = (row[0] if row and row[0] else None)
+    if not latest_ym or not included_codes:
+        # Build empty month selector options and render gracefully.
+        _start_year = today.year - 3
+        mb_options = []
+        for yy in range(_start_year, today.year + 1):
+            for mm in range(1, 13):
+                if yy == today.year and mm > today.month:
+                    break
+                mb_options.append({'value': f"{yy}-{mm:02d}", 'label': f"{_cal.month_name[mm]} {yy}"})
+        mb_options.reverse()
+        return render(request, 'dashboard/investor_kpis.html', {
+            'error': 'No financial data available for the selected period.',
+            'managed_before_options': mb_options,
+            'selected_mb_value': f"{managed_before.year}-{managed_before.month:02d}",
+            'included_count': len(included_codes),
+            'managed_before_label': f"{_cal.month_name[managed_before.month]} {managed_before.year}",
+            'sso_profile':     getattr(request, 'sso_profile', {}),
+            'sso_group_names': getattr(request, 'sso_group_names', {}),
+        })
+    latest_year, latest_month = latest_ym // 100, latest_ym % 100
+
+    # ── Build the trailing 13 months (oldest → newest) ──
+    def _sub_month(y, m, k):
+        total = y * 12 + (m - 1) - k
+        return (total // 12, (total % 12) + 1)
+    months_13 = [_sub_month(latest_year, latest_month, k) for k in range(12, -1, -1)]
+    month_labels = [f"{_cal.month_abbr[m]}-{y}" for y, m in months_13]
+
+    portfolio_trend = {name: [0] * 13 for name in kpi_names}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_name
+        """, [list(kpi_names), months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for y, m, acct, amt in cur.fetchall():
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None and acct in portfolio_trend:
+                portfolio_trend[acct][idx] = float(amt or 0)
+
+    # ── Quarterly comparison (last 6 COMPLETE quarters) ──
+    def _quarter_of(month):
+        return (month - 1) // 3 + 1
+    def _quarter_months(y, q):
+        start_m = (q - 1) * 3 + 1
+        return [(y, start_m), (y, start_m + 1), (y, start_m + 2)]
+
+    latest_q = _quarter_of(latest_month)
+    if latest_month < latest_q * 3:
+        latest_q -= 1
+        latest_q_year = latest_year
+        if latest_q == 0:
+            latest_q = 4
+            latest_q_year -= 1
+    else:
+        latest_q_year = latest_year
+
+    quarters = []
+    cy, cq = latest_q_year, latest_q
+    for _ in range(6):
+        quarters.append((cy, cq))
+        cq -= 1
+        if cq == 0:
+            cq = 4
+            cy -= 1
+    quarter_labels = [f"Q{q}{y}" for y, q in quarters]
+
+    oldest_q_year, oldest_q_num = quarters[-1]
+    oldest_q_start = date(oldest_q_year, (oldest_q_num - 1) * 3 + 1, 1)
+    oldest_ym = oldest_q_start.year * 100 + oldest_q_start.month
+
+    quarter_data = {name: {f"Q{q}{y}": 0 for y, q in quarters} for name in kpi_names}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) >= %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_name
+        """, [list(kpi_names), oldest_ym, included_codes])
+        for y, m, acct, amt in cur.fetchall():
+            q_label = f"Q{_quarter_of(m)}{y}"
+            if q_label in quarter_data.get(acct, {}):
+                quarter_data[acct][q_label] += float(amt or 0)
+
+    quarter_rows = []
+    for name in kpi_names:
+        vals = [quarter_data[name][lbl] for lbl in quarter_labels]
+        curr, prev = vals[0], vals[1]
+        quarter_rows.append({
+            'name':        name,
+            'values':      vals,
+            'qoq':         curr - prev,
+            'qoq_pct':     ((curr - prev) / prev * 100) if prev else 0,
+            'is_currency': True,
+        })
+
+    # ── Net Effective Rent (per occupied unit per month) ──
+    # NER = (Gross Income + Vacancy Loss 4301 + Model Units 4315) /
+    #       (3 months × Avg Occupied Units in quarter)
+    numerator_by_month = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_code, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE account_code IN ('GROSS_INCOME', '4301', '4315')
+              AND (year*100 + month) >= %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_code
+        """, [oldest_ym, included_codes])
+        for y, m, code, amt in cur.fetchall():
+            numerator_by_month.setdefault((y, m), 0.0)
+            numerator_by_month[(y, m)] += float(amt or 0)
+
+    # Avg occupied units per month (end-of-month snapshot, active codes only)
+    occ_by_month = {}
+    active_int_codes = list(active.codes)
+    if active_int_codes:
+        with connection.cursor() as cur:
+            cur.execute("""
+                WITH month_last AS (
+                    SELECT EXTRACT(YEAR  FROM snapshot_date)::int AS y,
+                           EXTRACT(MONTH FROM snapshot_date)::int AS m,
+                           property_code,
+                           MAX(snapshot_date) AS last_snap
+                    FROM web_ai.olympus_lease_trend_analysis
+                    WHERE snapshot_date >= %s
+                      AND property_code = ANY(%s)
+                    GROUP BY 1, 2, property_code
+                )
+                SELECT ml.y, ml.m, SUM(lt.occupied_units)
+                FROM month_last ml
+                JOIN web_ai.olympus_lease_trend_analysis lt
+                  ON lt.property_code = ml.property_code
+                 AND lt.snapshot_date = ml.last_snap
+                GROUP BY ml.y, ml.m
+            """, [oldest_q_start, active_int_codes])
+            for y, m, occ in cur.fetchall():
+                occ_by_month[(int(y), int(m))] = float(occ or 0)
+
+    ner_vals = []
+    for y, q in quarters:
+        q_months = _quarter_months(y, q)
+        occ_vals = [occ_by_month[mk] for mk in q_months if mk in occ_by_month]
+        num_total = sum(numerator_by_month.get(mk, 0) for mk in q_months)
+        if not occ_vals or not num_total:
+            ner_vals.append(0)
+            continue
+        avg_occupied = sum(occ_vals) / len(occ_vals)
+        ner_vals.append((num_total / 3.0) / avg_occupied if avg_occupied else 0)
+
+    curr_ner, prev_ner = ner_vals[0], ner_vals[1]
+    quarter_rows.append({
+        'name':        'Net Effective Rent',
+        'values':      ner_vals,
+        'qoq':         curr_ner - prev_ner,
+        'qoq_pct':     ((curr_ner - prev_ner) / prev_ner * 100) if prev_ner else 0,
+        'is_currency': True,
+        'is_per_unit': True,
+    })
+
+    # ── Per-property rolling 13-month detail ──
+    prop_data = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT property_name, year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY property_name, year, month, account_name
+        """, [list(kpi_names), months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for pname, y, m, acct, amt in cur.fetchall():
+            if not pname:
+                continue
+            pname = pname.strip()
+            prop_data.setdefault(pname, {k: [0]*13 for k in kpi_names})
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None and acct in prop_data[pname]:
+                prop_data[pname][acct][idx] = float(amt or 0)
+
+    selected_kpi = request.GET.get('kpi', 'Total Rental Income')
+    if selected_kpi not in kpi_names:
+        selected_kpi = 'Total Rental Income'
+
+    property_rows = []
+    for pname in sorted(prop_data.keys()):
+        vals = prop_data[pname].get(selected_kpi, [0]*13)
+        total = sum(vals)
+        if total == 0:
+            continue
+        property_rows.append({'name': pname, 'values': vals, 'total': total})
+
+    # KPI strip tiles show the most recent COMPLETE quarter totals
+    latest_q_label = quarter_labels[0] if quarter_labels else ''
+    current_totals = {name: quarter_data[name].get(latest_q_label, 0) for name in kpi_names}
+
+    # Month options for the selector (3 years back through current month)
+    _start_year = today.year - 3
+    mb_options = []
+    for yy in range(_start_year, today.year + 1):
+        for mm in range(1, 13):
+            if yy == today.year and mm > today.month:
+                break
+            mb_options.append({'value': f"{yy}-{mm:02d}", 'label': f"{_cal.month_name[mm]} {yy}"})
+    mb_options.reverse()
+
+    context = {
+        'month_labels':           month_labels,
+        'quarter_labels':         quarter_labels,
+        'kpi_names':              kpi_names,
+        'kpi_slugs':              {n: s for n, s in KPIS},
+        'portfolio_trend':        portfolio_trend,
+        'quarter_rows':           quarter_rows,
+        'property_rows':          property_rows,
+        'selected_kpi':           selected_kpi,
+        'current_totals':         current_totals,
+        'latest_period':          f"{_cal.month_name[latest_month]} {latest_year}",
+        'latest_quarter_label':   latest_q_label,
+        'managed_before_options': mb_options,
+        'selected_mb_value':      f"{managed_before.year}-{managed_before.month:02d}",
+        'included_count':         len(included_codes),
+        'managed_before_label':   f"{_cal.month_name[managed_before.month]} {managed_before.year}",
+        'sso_profile':     getattr(request, 'sso_profile', {}),
+        'sso_group_names': getattr(request, 'sso_group_names', {}),
+    }
+    return render(request, 'dashboard/investor_kpis.html', context)
+
+
+@login_required
+def investor_kpis_export(request):
+    """Export the 'By Property' table for the Investor KPIs page to Excel.
+
+    Respects the same `kpi` and `managed_before` GET params as the page.
+    """
+    from django.db import connection
+    from datetime import date
+    import calendar as _cal
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from io import BytesIO
+    from .property_utils import get_active_properties_for_period, month_end
+
+    KPIS = [
+        'Total Rental Income', 'Total Other Income', 'Total Operating Revenue',
+        'Total Operating Expense', 'Net Operating Income', 'Net Income',
+    ]
+    selected_kpi = request.GET.get('kpi', 'Total Operating Revenue')
+    if selected_kpi not in KPIS:
+        selected_kpi = 'Total Operating Revenue'
+
+    # ── Resolve managed_before cutoff (same logic as the page) ──
+    today = date.today()
+    mb_raw = (request.GET.get('managed_before') or '').strip()
+    managed_before = None
+    if mb_raw:
+        try:
+            y, m = mb_raw.split('-')
+            managed_before = date(int(y), int(m), 1)
+        except Exception:
+            managed_before = None
+    if managed_before is None:
+        managed_before = date(today.year, today.month, 1)
+
+    if managed_before.month == 1:
+        as_of_date = date(managed_before.year - 1, 12, 31)
+    else:
+        as_of_date = month_end(managed_before.year, managed_before.month - 1)
+
+    allowed_nums, allowed_names = _get_user_property_access(request)
+    active = get_active_properties_for_period(
+        as_of_date,
+        allowed_property_numbers=allowed_nums,
+        allowed_property_names=allowed_names,
+        exclude_livcor=True,
+        include_sold_after=False,
+    )
+    included_codes = [str(c) for c in active.code_list()]
+    if not included_codes:
+        return HttpResponse('No properties in scope.', status=400)
+
+    # ── Latest month with data ──
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT MAX(year*100 + month)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true AND account_name = %s
+              AND property_code = ANY(%s)
+        """, [selected_kpi, included_codes])
+        row = cur.fetchone()
+    latest_ym = row[0] if row and row[0] else None
+    if not latest_ym:
+        return HttpResponse('No data available for export.', status=400)
+    latest_year, latest_month = latest_ym // 100, latest_ym % 100
+
+    def _sub_month(y, m, k):
+        total = y * 12 + (m - 1) - k
+        return (total // 12, (total % 12) + 1)
+    months_13 = [_sub_month(latest_year, latest_month, k) for k in range(12, -1, -1)]
+    month_labels = [f"{_cal.month_abbr[m]}-{y}" for y, m in months_13]
+
+    # ── Per-property values for the selected KPI ──
+    prop_values = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT property_name, year, month, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true AND account_name = %s
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY property_name, year, month
+        """, [selected_kpi, months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for pname, y, m, amt in cur.fetchall():
+            if not pname:
+                continue
+            pname = pname.strip()
+            prop_values.setdefault(pname, [0]*13)
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None:
+                prop_values[pname][idx] = float(amt or 0)
+
+    # ── Build workbook ──
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'By Property'[:31]
+
+    hdr_font = Font(bold=True, color='FFFFFF', size=11)
+    hdr_fill = PatternFill('solid', fgColor='1F6B75')
+    lbl_font = Font(bold=True)
+    total_fill = PatternFill('solid', fgColor='D9EFF0')
+    total_font = Font(bold=True)
+    center = Alignment(horizontal='center')
+    right_align = Alignment(horizontal='right')
+
+    # Title row
+    ws.cell(row=1, column=1, value=f"Investor KPIs — {selected_kpi} (Rolling 13 Months)").font = Font(bold=True, size=14)
+    mb_label = f"{_cal.month_name[managed_before.month]} {managed_before.year}"
+    ws.cell(row=2, column=1, value=f"Properties managed before {mb_label} — {len(prop_values)} communities").font = Font(size=10, italic=True)
+
+    # Header row — month order reversed so most-recent month is leftmost
+    header_row = 4
+    month_labels_desc = list(reversed(month_labels))
+    headers = ['Property'] + month_labels_desc + ['13-Mo Total']
+    for col_idx, h in enumerate(headers, 1):
+        c = ws.cell(row=header_row, column=col_idx, value=h)
+        c.font = hdr_font
+        c.fill = hdr_fill
+        c.alignment = center if col_idx == 1 else right_align
+
+    # Data rows
+    row_idx = header_row + 1
+    column_totals = [0.0] * 13
+    grand_total = 0.0
+    for pname in sorted(prop_values.keys()):
+        vals = prop_values[pname]
+        prop_total = sum(vals)
+        if prop_total == 0:
+            continue
+        vals_desc = list(reversed(vals))
+        ws.cell(row=row_idx, column=1, value=pname).font = lbl_font
+        for i, v in enumerate(vals_desc):
+            cell = ws.cell(row=row_idx, column=2 + i, value=v if v else None)
+            cell.number_format = '"$"#,##0'
+            column_totals[i] += v
+        total_cell = ws.cell(row=row_idx, column=2 + 13, value=prop_total)
+        total_cell.number_format = '"$"#,##0'
+        total_cell.font = lbl_font
+        grand_total += prop_total
+        row_idx += 1
+
+    # Totals footer
+    tot_row = row_idx
+    c = ws.cell(row=tot_row, column=1, value='Total')
+    c.font = total_font
+    c.fill = total_fill
+    for i, v in enumerate(column_totals):
+        cell = ws.cell(row=tot_row, column=2 + i, value=v if v else None)
+        cell.number_format = '"$"#,##0'
+        cell.font = total_font
+        cell.fill = total_fill
+    gt_cell = ws.cell(row=tot_row, column=2 + 13, value=grand_total)
+    gt_cell.number_format = '"$"#,##0'
+    gt_cell.font = total_font
+    gt_cell.fill = total_fill
+
+    # Column widths
+    ws.column_dimensions[get_column_letter(1)].width = 38
+    for i in range(2, 16):
+        ws.column_dimensions[get_column_letter(i)].width = 14
+
+    # Freeze header row + property column
+    ws.freeze_panes = 'B5'
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    from django.utils import timezone as _tz
+    timestamp = _tz.now().strftime('%Y%m%d_%H%M%S')
+    kpi_slug = selected_kpi.lower().replace(' ', '_').replace('/', '_')
+    filename = f"investor_kpis_{kpi_slug}_{timestamp}.xlsx"
+
+    response = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response

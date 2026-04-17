@@ -1,0 +1,551 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}Monthly Rental Income | Olympus{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.ri-container { max-width: 1600px; margin: 0 auto; padding: 24px; }
+
+/* Page tab nav */
+.rm-page-tabs { display:flex; gap:4px; margin-bottom:20px; flex-wrap:wrap; }
+.rm-page-tab { padding:9px 22px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .2s; }
+.rm-page-tab:hover { border-color:#0E555A; color:#0E555A; }
+.rm-page-tab.active { background:#0E555A; border-color:#0E555A; color:#fff; }
+
+/* Header */
+.ri-header { background: linear-gradient(135deg, #0B3A3F 0%, #0E555A 55%, #2D9E8C 100%); border-radius: 16px; padding: 32px 40px; margin-bottom: 24px; color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.28); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }
+.ri-header h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.ri-header p  { margin: 0; font-size: 14px; opacity: .85; }
+
+/* Filters */
+.ri-filters { background:#fff; border-radius:12px; padding:16px 24px; box-shadow:0 2px 8px rgba(0,0,0,.06); margin-bottom:22px; display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; }
+.ri-filter-group { display:flex; flex-direction:column; gap:5px; }
+.ri-filter-group label { font-size:12px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.ri-filter-group select { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; color:#1F3639; outline:none; min-width:180px; }
+.ri-filter-group select:focus { border-color:#0E555A; }
+.ri-filter-btn { padding:9px 24px; background:#0E555A; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; align-self:flex-end; }
+.ri-filter-btn:hover { background:#0a4246; }
+.ri-filter-clear { padding:9px 16px; background:#F1F5F9; color:#475569; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; align-self:flex-end; text-decoration:none; display:inline-block; }
+
+/* Summary KPIs */
+.ri-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px,1fr)); gap:14px; margin-bottom:24px; }
+.ri-kpi { background:#fff; border-radius:12px; padding:20px 22px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-top:4px solid #0E555A; }
+.ri-kpi.teal   { border-top-color:#0E555A; }
+.ri-kpi.red    { border-top-color:#EF4444; }
+.ri-kpi.amber  { border-top-color:#F59E0B; }
+.ri-kpi.green  { border-top-color:#10B981; }
+.ri-kpi.blue   { border-top-color:#3B82F6; }
+.ri-kpi-label { font-size:11px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+.ri-kpi-value { font-size:26px; font-weight:700; color:#0B3A3F; line-height:1.1; }
+.ri-kpi-sub   { font-size:11px; color:#94A3B8; margin-top:4px; }
+.ri-delta-pos { color:#10B981; font-size:13px; font-weight:600; }
+.ri-delta-neg { color:#EF4444; font-size:13px; font-weight:600; }
+
+/* Two-column layout */
+.ri-two-col { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-bottom:24px; }
+@media(max-width:900px){ .ri-two-col { grid-template-columns:1fr; } }
+
+/* Chart card */
+.ri-chart-card { background:#fff; border-radius:12px; padding:22px; box-shadow:0 2px 8px rgba(0,0,0,.06); }
+.ri-chart-title { font-size:14px; font-weight:700; color:#0B3A3F; margin-bottom:3px; font-family:"Playfair Display",Georgia,serif; }
+.ri-chart-sub   { font-size:12px; color:#64748B; margin-bottom:16px; }
+.ri-chart-wrap  { position:relative; height:260px; }
+
+/* Pivot table */
+.ri-pivot-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; margin-bottom:24px; }
+.ri-pivot-hdr { padding:16px 22px 12px; border-bottom:1px solid #F1F5F9; }
+.ri-pivot-hdr h2 { margin:0; font-size:16px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
+.ri-pivot-scroll { overflow-x:auto; }
+table.ri-pivot-table { width:100%; border-collapse:collapse; font-size:13px; white-space:nowrap; }
+table.ri-pivot-table thead tr.group-hdr th { background:#0E555A; color:#fff; padding:8px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; text-align:center; }
+table.ri-pivot-table thead tr.col-hdr th  { background:#F8FAFC; padding:8px 12px; font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; text-align:right; }
+table.ri-pivot-table thead tr.col-hdr th:first-child { text-align:left; }
+table.ri-pivot-table tbody td { padding:9px 12px; border-bottom:1px solid #F1F5F9; color:#1F3639; text-align:right; }
+table.ri-pivot-table tbody td:first-child { text-align:left; font-weight:600; }
+table.ri-pivot-table tbody tr:last-child td { border-bottom:none; background:#F8FAFC; font-weight:700; }
+table.ri-pivot-table tbody tr:hover td { background:#F0FDF4; }
+.pos { color:#10B981; font-weight:600; }
+.neg { color:#EF4444; font-weight:600; }
+
+/* Property table */
+.ri-table-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
+.ri-table-hdr { padding:18px 24px 14px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+.ri-table-hdr h2 { margin:0; font-size:17px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
+.ri-table-count { font-size:13px; color:#64748B; margin-top:2px; }
+.ri-search { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; outline:none; width:220px; }
+.ri-search:focus { border-color:#0E555A; }
+.ri-table-scroll { overflow-x:auto; overflow-y:auto; max-height:560px; }
+table.ri-table thead th { position:sticky; top:0; z-index:4; }
+table.ri-table { width:100%; border-collapse:collapse; font-size:13px; white-space:nowrap; }
+table.ri-table thead th { background:#F8FAFC; padding:9px 12px; text-align:left; font-weight:700; color:#475569; font-size:11px; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; cursor:pointer; user-select:none; }
+table.ri-table thead th:hover { color:#0E555A; }
+table.ri-table thead th.num { text-align:right; }
+table.ri-table tbody td { padding:8px 12px; border-bottom:1px solid #F1F5F9; color:#1F3639; }
+table.ri-table tbody td.num { text-align:right; }
+table.ri-table tbody tr:last-child td { border-bottom:none; }
+table.ri-table tbody tr:hover td { background:#F8FAFC; }
+.status-red    { background:#FEE2E2; color:#991B1B; padding:2px 9px; border-radius:20px; font-size:11px; font-weight:700; display:inline-block; }
+.status-yellow { background:#FEF3C7; color:#92400E; padding:2px 9px; border-radius:20px; font-size:11px; font-weight:700; display:inline-block; }
+.status-ok     { background:#D1FAE5; color:#065F46; padding:2px 9px; border-radius:20px; font-size:11px; font-weight:700; display:inline-block; }
+table.ri-table tbody td.delta-pos { color:#10B981; font-weight:600; }
+table.ri-table tbody td.delta-neg { color:#EF4444; font-weight:600; }
+table.ri-table th.grp, table.ri-table td.grp { border-left: 2px solid #CBD5E1; }
+/* Frozen first two columns */
+table.ri-table th:nth-child(1), table.ri-table td:nth-child(1) { position:sticky; left:0; z-index:2; background:#F8FAFC; min-width:160px; max-width:160px; white-space:normal; word-break:break-word; }
+table.ri-table th:nth-child(2), table.ri-table td:nth-child(2) { position:sticky; left:160px; z-index:2; background:#F8FAFC; min-width:120px; max-width:120px; box-shadow: 3px 0 6px rgba(0,0,0,.08); }
+table.ri-table thead th:nth-child(1), table.ri-table thead th:nth-child(2) { background:#F8FAFC; z-index:3; }
+table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:nth-child(2) { background:#F0FDF4; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ri-container">
+
+  <!-- Page Tabs -->
+  <div class="rm-page-tabs">
+    <a href="/revenue-management/" class="rm-page-tab">Revenue Management</a>
+    <a href="/revenue-management/mmr/" class="rm-page-tab">Monday Management Report</a>
+    <a href="/revenue-management/ops/" class="rm-page-tab">Ops</a>
+    <a href="/revenue-management/rental-income/" class="rm-page-tab active">Monthly Rental Income</a>
+    <a href="/revenue-management/private-rental-income/" class="rm-page-tab">Private Portfolio Rental Income</a>
+  </div>
+
+  <!-- Header -->
+  <div class="ri-header">
+    <div>
+      <h1>Monthly Rental Income Review</h1>
+      <p>Gross income, vacancy, concessions &amp; total rental income vs budget by market and property</p>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;opacity:.7;margin-bottom:4px;">Period</div>
+      <div style="font-size:28px;font-weight:700;letter-spacing:-.01em;line-height:1;">{% if period_label %}{{ period_label }}{% else %}No Data{% endif %}</div>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="ri-filters" id="riFiltersForm">
+    <div class="ri-filter-group">
+      <label>View By</label>
+      <select name="view_by" id="riViewBy" onchange="riTogglePeriodSelectors(this.value)">
+        <option value="month"   {% if view_by == 'month'   %}selected{% endif %}>Month</option>
+        <option value="quarter" {% if view_by == 'quarter' %}selected{% endif %}>Quarter</option>
+        <option value="year"    {% if view_by == 'year'    %}selected{% endif %}>Year</option>
+      </select>
+    </div>
+    <div class="ri-filter-group" id="riMonthGroup" {% if view_by != 'month' %}style="display:none"{% endif %}>
+      <label>Period</label>
+      <select name="period">
+        {% for opt in period_options %}
+        <option value="{{ opt }}" {% if opt == selected_period %}selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="ri-filter-group" id="riQuarterGroup" {% if view_by != 'quarter' %}style="display:none"{% endif %}>
+      <label>Quarter</label>
+      <select name="quarter">
+        {% for opt in quarter_options %}
+        <option value="{{ opt }}" {% if opt == selected_quarter %}selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="ri-filter-group" id="riYearGroup" {% if view_by != 'year' %}style="display:none"{% endif %}>
+      <label>Year</label>
+      <select name="year">
+        {% for yr in year_options %}
+        <option value="{{ yr }}" {% if yr == selected_year %}selected{% endif %}>{{ yr }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="ri-filter-group">
+      <label>Market</label>
+      <select name="market">
+        <option value="">All Markets</option>
+        {% for m in markets %}<option value="{{ m }}" {% if m == selected_market %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="ri-filter-btn">Apply</button>
+    <a href="/revenue-management/rental-income/" class="ri-filter-clear">Clear</a>
+  </form>
+  <script>
+  function riTogglePeriodSelectors(val) {
+    document.getElementById('riMonthGroup').style.display   = val === 'month'   ? '' : 'none';
+    document.getElementById('riQuarterGroup').style.display = val === 'quarter' ? '' : 'none';
+    document.getElementById('riYearGroup').style.display    = val === 'year'    ? '' : 'none';
+  }
+  </script>
+
+  <!-- Portfolio KPIs -->
+  <div class="ri-kpi-grid">
+    <div class="ri-kpi teal">
+      <div class="ri-kpi-label">Gross Income — Actual</div>
+      <div class="ri-kpi-value">${{ port_gross_actual|floatformat:0|intcomma }}</div>
+      <div class="ri-kpi-sub">
+        Budget: ${{ port_gross_budget|floatformat:0|intcomma }}&nbsp;
+        <span class="{% if port_gross_delta >= 0 %}ri-delta-pos{% else %}ri-delta-neg{% endif %}">
+          {% if port_gross_delta >= 0 %}+{% endif %}${{ port_gross_delta|floatformat:0|intcomma }}
+        </span>
+      </div>
+    </div>
+    <div class="ri-kpi red">
+      <div class="ri-kpi-label">Vacancy Loss</div>
+      <div class="ri-kpi-value">${{ port_vacancy_actual|floatformat:0|intcomma }}</div>
+      <div class="ri-kpi-sub">Portfolio total</div>
+    </div>
+    <div class="ri-kpi amber">
+      <div class="ri-kpi-label">Concessions</div>
+      <div class="ri-kpi-value">${{ port_concession_actual|floatformat:0|intcomma }}</div>
+      <div class="ri-kpi-sub">Portfolio total</div>
+    </div>
+    <div class="ri-kpi green">
+      <div class="ri-kpi-label">Total Rental Income — Actual</div>
+      <div class="ri-kpi-value">${{ port_total_actual|floatformat:0|intcomma }}</div>
+      <div class="ri-kpi-sub">
+        Budget: ${{ port_total_budget|floatformat:0|intcomma }}&nbsp;
+        <span class="{% if port_total_delta >= 0 %}ri-delta-pos{% else %}ri-delta-neg{% endif %}">
+          {% if port_total_delta >= 0 %}+{% endif %}${{ port_total_delta|floatformat:0|intcomma }}
+        </span>
+      </div>
+    </div>
+    <div class="ri-kpi blue">
+      <div class="ri-kpi-label">Property Status</div>
+      <div class="ri-kpi-value">{{ prop_count }}</div>
+      <div class="ri-kpi-sub">
+        <span style="color:#EF4444;font-weight:600;">{{ n_red }} Red</span>&nbsp;·&nbsp;
+        <span style="color:#F59E0B;font-weight:600;">{{ n_yellow }} Yellow</span>&nbsp;·&nbsp;
+        <span style="color:#10B981;font-weight:600;">{{ n_green }} OK</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Market Chart -->
+  <div class="ri-chart-card" style="margin-bottom:24px;">
+    <div class="ri-chart-title">Total Rental Income by Market — Actual vs Budget</div>
+    <div class="ri-chart-sub">{{ period_label }}</div>
+    <div class="ri-chart-wrap"><canvas id="marketChart"></canvas></div>
+  </div>
+
+  <!-- Bottom 5 Property Performers -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:24px;">
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Bottom 5 — Gross Income % Delta</div>
+      <div class="ri-chart-sub">Lowest performers vs budget</div>
+      <div style="position:relative;height:200px;"><canvas id="b5GrossChart"></canvas></div>
+    </div>
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Bottom 5 — Vacancy % Delta</div>
+      <div class="ri-chart-sub">Lowest performers vs budget</div>
+      <div style="position:relative;height:200px;"><canvas id="b5VacancyChart"></canvas></div>
+    </div>
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Bottom 5 — Concession % Delta</div>
+      <div class="ri-chart-sub">Lowest performers vs budget</div>
+      <div style="position:relative;height:200px;"><canvas id="b5ConcessionChart"></canvas></div>
+    </div>
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Bottom 5 — Total Rental Income % Delta</div>
+      <div class="ri-chart-sub">Lowest performers vs budget</div>
+      <div style="position:relative;height:200px;"><canvas id="b5TotalChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Pivot Table -->
+  {% if pivot_rows %}
+  <div class="ri-pivot-card">
+    <div class="ri-pivot-hdr"><h2>Market Summary — {{ period_label }}</h2></div>
+    <div class="ri-pivot-scroll">
+      <table class="ri-pivot-table">
+        <thead>
+          <tr class="group-hdr">
+            <th rowspan="2" style="text-align:left;background:#0B3A3F;">Market</th>
+            <th colspan="4">Gross Income</th>
+            <th colspan="4">Vacancy Loss</th>
+            <th colspan="4">Concessions</th>
+            <th colspan="4">Total Rental Income</th>
+          </tr>
+          <tr class="col-hdr">
+            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
+            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
+            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
+            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in pivot_rows %}
+          <tr>
+            <td>{{ r.market }}</td>
+            <td>${{ r.gross_income_actual|floatformat:0|intcomma }}</td>
+            <td>${{ r.gross_income_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if r.gross_income_delta >= 0 %}pos{% else %}neg{% endif %}">${{ r.gross_income_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.gross_income_pct_delta >= 0 %}pos{% else %}neg{% endif %}">{{ r.gross_income_pct_delta|floatformat:2 }}%</td>
+
+            <td>${{ r.vacancy_actual|floatformat:0|intcomma }}</td>
+            <td>${{ r.vacancy_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if r.vacancy_delta <= 0 %}pos{% else %}neg{% endif %}">${{ r.vacancy_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.vacancy_pct_delta <= 0 %}pos{% else %}neg{% endif %}">{{ r.vacancy_pct_delta|floatformat:2 }}%</td>
+
+            <td>${{ r.concession_actual|floatformat:0|intcomma }}</td>
+            <td>${{ r.concession_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if r.concession_delta <= 0 %}pos{% else %}neg{% endif %}">${{ r.concession_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.concession_pct_delta <= 0 %}pos{% else %}neg{% endif %}">{{ r.concession_pct_delta|floatformat:2 }}%</td>
+
+            <td>${{ r.total_rental_actual|floatformat:0|intcomma }}</td>
+            <td>${{ r.total_rental_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if r.total_rental_delta >= 0 %}pos{% else %}neg{% endif %}">${{ r.total_rental_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.total_rental_pct_delta >= 0 %}pos{% else %}neg{% endif %}">{{ r.total_rental_pct_delta|floatformat:2 }}%</td>
+          </tr>
+          {% endfor %}
+          <!-- Portfolio total row -->
+          <tr>
+            <td>Portfolio Total</td>
+            <td>${{ port_gross_actual|floatformat:0|intcomma }}</td>
+            <td>${{ port_gross_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if port_gross_delta >= 0 %}pos{% else %}neg{% endif %}">${{ port_gross_delta|floatformat:0|intcomma }}</td>
+            <td>—</td>
+            <td>${{ port_vacancy_actual|floatformat:0|intcomma }}</td>
+            <td>—</td><td>—</td><td>—</td>
+            <td>${{ port_concession_actual|floatformat:0|intcomma }}</td>
+            <td>—</td><td>—</td><td>—</td>
+            <td>${{ port_total_actual|floatformat:0|intcomma }}</td>
+            <td>${{ port_total_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if port_total_delta >= 0 %}pos{% else %}neg{% endif %}">${{ port_total_delta|floatformat:0|intcomma }}</td>
+            <td>—</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Property Detail Table -->
+  <div class="ri-table-card">
+    <div class="ri-table-hdr">
+      <div>
+        <h2>Property Detail — {{ period_label }}</h2>
+        <div class="ri-table-count">{{ prop_count }} propert{{ prop_count|pluralize:"y,ies" }}</div>
+      </div>
+      <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
+    </div>
+    <div class="ri-table-scroll">
+      <table class="ri-table" id="riTable">
+        <thead>
+          <tr>
+            <th onclick="sortRI(0)">Property</th>
+            <th onclick="sortRI(1)">Market</th>
+            <th class="num grp" onclick="sortRI(2)">Gross Actual</th>
+            <th class="num" onclick="sortRI(3)">Gross Budget</th>
+            <th class="num" onclick="sortRI(4)">Gross $ Delta</th>
+            <th class="num" onclick="sortRI(5)">Gross % Delta</th>
+            <th class="num grp" onclick="sortRI(6)">Vacancy Actual</th>
+            <th class="num" onclick="sortRI(7)">Vacancy Budget</th>
+            <th class="num" onclick="sortRI(8)">Vacancy $ Delta</th>
+            <th class="num" onclick="sortRI(9)">Vacancy %</th>
+            <th class="num grp" onclick="sortRI(10)">Concession Actual</th>
+            <th class="num" onclick="sortRI(11)">Concession Budget</th>
+            <th class="num" onclick="sortRI(12)">Concession $ Delta</th>
+            <th class="num" onclick="sortRI(13)">Concession %</th>
+            <th class="num grp" onclick="sortRI(14)">Total Rental Actual</th>
+            <th class="num" onclick="sortRI(15)">Total Rental Budget</th>
+            <th class="num" onclick="sortRI(16)">Total $ Delta</th>
+            <th class="num" onclick="sortRI(17)">Total % Delta</th>
+            <th class="num grp" onclick="sortRI(18)">Econ Occupancy</th>
+            <th class="grp" onclick="sortRI(19)">Status</th>
+          </tr>
+        </thead>
+        <tbody id="riTableBody">
+          {% for row in prop_rows %}
+          <tr>
+            <td><strong>{{ row.asset_name }}</strong></td>
+            <td>{{ row.market }}</td>
+            <td class="num grp">${{ row.gross_income_actual|floatformat:0|intcomma }}</td>
+            <td class="num">${{ row.gross_income_budget|floatformat:0|intcomma }}</td>
+            <td class="num {% if row.gross_income_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}">
+              {% if row.gross_income_delta >= 0 %}+{% endif %}${{ row.gross_income_delta|floatformat:0|intcomma }}
+            </td>
+            <td class="num {% if row.gross_income_pct_delta is not None %}{% if row.gross_income_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.gross_income_pct_delta is not None %}{% if row.gross_income_pct_delta >= 0 %}+{% endif %}{{ row.gross_income_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num grp">${{ row.vacancy_actual|floatformat:0|intcomma }}</td>
+            <td class="num">{% if row.vacancy_budget is not None %}${{ row.vacancy_budget|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
+            <td class="num {% if row.vacancy_delta is not None %}{% if row.vacancy_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.vacancy_delta is not None %}{% if row.vacancy_delta >= 0 %}+{% endif %}${{ row.vacancy_delta|floatformat:0|intcomma }}{% else %}—{% endif %}
+            </td>
+            <td class="num {% if row.vacancy_pct_delta is not None %}{% if row.vacancy_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.vacancy_pct_delta is not None %}{% if row.vacancy_pct_delta >= 0 %}+{% endif %}{{ row.vacancy_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num grp">${{ row.concession_actual|floatformat:0|intcomma }}</td>
+            <td class="num">{% if row.concession_budget is not None %}${{ row.concession_budget|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
+            <td class="num {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}+{% endif %}${{ row.concession_delta|floatformat:0|intcomma }}{% else %}—{% endif %}
+            </td>
+            <td class="num {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}+{% endif %}{{ row.concession_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num grp">${{ row.total_rental_actual|floatformat:0|intcomma }}</td>
+            <td class="num">${{ row.total_rental_budget|floatformat:0|intcomma }}</td>
+            <td class="num {% if row.total_rental_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}">
+              {% if row.total_rental_delta >= 0 %}+{% endif %}${{ row.total_rental_delta|floatformat:0|intcomma }}
+            </td>
+            <td class="num {% if row.total_rental_pct_delta is not None %}{% if row.total_rental_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.total_rental_pct_delta is not None %}{% if row.total_rental_pct_delta >= 0 %}+{% endif %}{{ row.total_rental_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num grp">
+              {% if row.economic_occupancy %}{{ row.economic_occupancy|floatformat:1 }}%{% else %}—{% endif %}
+            </td>
+            <td class="grp">
+              {% if row.status == 'Red' %}<span class="status-red">Red</span>
+              {% elif row.status == 'Yellow' %}<span class="status-yellow">Yellow</span>
+              {% elif row.status %}<span class="status-ok">{{ row.status }}</span>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="20" style="text-align:center;padding:48px;color:#94A3B8;">No data available for this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const chartLabels = {{ chart_labels_json|safe }};
+const chartActual = {{ chart_actual_json|safe }};
+const chartBudget = {{ chart_budget_json|safe }};
+const chartCount  = {{ chart_count_json|safe }};
+
+new Chart(document.getElementById('marketChart').getContext('2d'), {
+  type: 'bar',
+  data: {
+    labels: chartLabels,
+    datasets: [
+      { label: 'Actual',  data: chartActual, backgroundColor: 'rgba(14,85,90,.85)',  borderRadius: 4, yAxisID: 'y' },
+      { label: 'Budget',  data: chartBudget, backgroundColor: 'rgba(203,213,225,.7)', borderRadius: 4, yAxisID: 'y' },
+      {
+        label: 'Properties by Count',
+        data: chartCount,
+        type: 'line',
+        yAxisID: 'yCount',
+        borderColor: '#F59E0B',
+        backgroundColor: 'rgba(245,158,11,.15)',
+        pointBackgroundColor: '#F59E0B',
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        borderWidth: 2,
+        tension: 0.3,
+        fill: false,
+      },
+    ]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { position: 'top' },
+      tooltip: {
+        callbacks: {
+          label: ctx => {
+            if (ctx.dataset.label === 'Properties by Count') return ` ${ctx.parsed.y} properties`;
+            return ` $${ctx.parsed.y.toLocaleString()}`;
+          }
+        }
+      }
+    },
+    scales: {
+      x: { grid: { display: false } },
+      y: {
+        grid: { color: 'rgba(0,0,0,.04)' },
+        ticks: { callback: v => '$' + (v/1e6).toFixed(1) + 'M' },
+        title: { display: true, text: 'Rental Income', font: { size: 11 }, color: '#64748B' },
+      },
+      yCount: {
+        position: 'right',
+        grid: { drawOnChartArea: false },
+        ticks: { stepSize: 1, callback: v => Number.isInteger(v) ? v : '' },
+        title: { display: true, text: 'Properties by Count', font: { size: 11 }, color: '#F59E0B' },
+      },
+    }
+  }
+});
+
+// Bottom 5 horizontal bar charts
+const b5Gross      = {{ b5_gross_json|safe }};
+const b5Vacancy    = {{ b5_vacancy_json|safe }};
+const b5Concession = {{ b5_concession_json|safe }};
+const b5Total      = {{ b5_total_json|safe }};
+
+function makeB5Chart(canvasId, data, title) {
+  new Chart(document.getElementById(canvasId).getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: data.labels,
+      datasets: [{
+        label: title,
+        data: data.values,
+        backgroundColor: data.colors,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: { label: ctx => ` ${ctx.parsed.x >= 0 ? '+' : ''}${ctx.parsed.x.toFixed(2)}%` }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(0,0,0,.04)' },
+          ticks: { callback: v => v + '%' },
+        },
+        y: {
+          grid: { display: false },
+          ticks: {
+            font: { size: 11 },
+            callback: function(val) {
+              const label = this.getLabelForValue(val);
+              return label.length > 22 ? label.slice(0, 22) + '…' : label;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+makeB5Chart('b5GrossChart',      b5Gross,      'Gross % Delta');
+makeB5Chart('b5VacancyChart',    b5Vacancy,    'Vacancy % Delta');
+makeB5Chart('b5ConcessionChart', b5Concession, 'Concession % Delta');
+makeB5Chart('b5TotalChart',      b5Total,      'Total Rental % Delta');
+
+// Table search
+function filterRI(q) {
+  const rows = document.querySelectorAll('#riTableBody tr');
+  const lq = q.toLowerCase();
+  rows.forEach(r => { r.style.display = r.textContent.toLowerCase().includes(lq) ? '' : 'none'; });
+}
+
+// Table sort
+let sortCol = -1, sortAsc = true;
+function sortRI(col) {
+  const tbody = document.getElementById('riTableBody');
+  const rows  = Array.from(tbody.querySelectorAll('tr'));
+  if (sortCol === col) { sortAsc = !sortAsc; } else { sortCol = col; sortAsc = true; }
+  rows.sort((a, b) => {
+    const av = a.cells[col]?.textContent.trim().replace(/[$,+%]/g, '') || '';
+    const bv = b.cells[col]?.textContent.trim().replace(/[$,+%]/g, '') || '';
+    const an = parseFloat(av), bn = parseFloat(bv);
+    const cmp = isNaN(an) || isNaN(bn) ? av.localeCompare(bv) : an - bn;
+    return sortAsc ? cmp : -cmp;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+}
+</script>
+{% endblock %}

@@ -217,4 +217,7 @@ urlpatterns = [
     path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
     # Legal
     path('terms/', views.terms_page, name='terms_page'),
+    # Revenue Management — Investor KPIs (Rolling 13)
+    path('revenue-management/investor-kpis/', views.investor_kpis_page, name='investor_kpis_page'),
+    path('revenue-management/investor-kpis/export/', views.investor_kpis_export, name='investor_kpis_export'),
 ]
