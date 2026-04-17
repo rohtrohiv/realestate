@@ -31093,7 +31093,8 @@ def overview_page(request):
 	except Exception as _snap_exc:
 		print(f'[OVERVIEW] Inline snapshot precompute failed: {_snap_exc}')
 		context['snapshot_data_json'] = '{}'
-	# Cache the context for 30 minutes (overview data doesn't change frequently)
+	# Cache for 30 minutes. Warmed on deploy and via cron every 25 min.
+	# Users can force-refresh with ?rebuild=1.
 	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
 
