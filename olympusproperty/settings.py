@@ -94,7 +94,7 @@ MIDDLEWARE = [
 # ======================
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
 SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
-SESSION_SAVE_EVERY_REQUEST = True        # Ensure last_activity always persists
+SESSION_SAVE_EVERY_REQUEST = False       # IdleTimeoutMiddleware explicitly sets session['last_activity'] when needed
 IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
@@ -195,10 +195,17 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Olympus Expenses <noreply@
 # ======================
 CACHES = {
     'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache',
+        'OPTIONS': {'MAX_ENTRIES': 2000},
+        'TIMEOUT': 1800,
+    },
+    # Fast process-local cache for hot-path lookups (Graph group names, etc.)
+    'locmem': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'financial-reporting-cache',
-        'OPTIONS': {'MAX_ENTRIES': 1000}
-    }
+        'LOCATION': 'fast-local-cache',
+        'OPTIONS': {'MAX_ENTRIES': 500},
+    },
 }
 
 AUTHENTICATION_BACKENDS = [

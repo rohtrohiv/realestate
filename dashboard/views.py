@@ -30,42 +30,134 @@ from .models import *  # noqa: F401,F403
 from .services import DashboardPageService
 from .page_registry import register_page
 
-GRAPH_GROUP_ENDPOINT = "https://graph.microsoft.com/v1.0/groups/{group_id}?$select=id,displayName"
 GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
 GRAPH_GROUP_CACHE_SECONDS = 3600
+GRAPH_BATCH_ENDPOINT = "https://graph.microsoft.com/v1.0/$batch"
+GRAPH_BATCH_MAX = 20  # Microsoft Graph $batch limit per request
+
+def _get_locmem_cache():
+	"""Return the fast process-local cache (falls back to default if 'locmem' alias missing)."""
+	from django.core.cache import caches
+	try:
+		return caches['locmem']
+	except Exception:
+		return cache
 
 
 def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache: bool = False) -> Dict[str, str]:
+	"""Resolve Azure AD group UUIDs to display names.
+
+	Resolution order (L1 → L2 → L3):
+	  1. LocMemCache (process-local, fast)
+	  2. AzureGroupCache DB table (survives restarts, shared across workers)
+	  3. Microsoft Graph $batch API (one HTTP call for up to 20 groups)
+	"""
 	if not graph_token or not group_ids:
 		return {}
-	headers = {
-		"Authorization": f"Bearer {graph_token}",
-		"Accept": "application/json",
-	}
-	resolved: Dict[str, Optional[str]] = {}
+
+	resolved: Dict[str, str] = {}
+	remaining: List[str] = []
+	_local_cache = _get_locmem_cache()
+
+	# ── L1: LocMemCache (process-local, no DB/network round-trip) ──
 	for group_id in group_ids:
 		if not group_id:
 			continue
-		cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
 		if not skip_cache:
-			cached = cache.get(cache_key)
+			cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
+			cached = _local_cache.get(cache_key)
 			if cached is not None:
 				resolved[group_id] = cached
 				continue
-		url = GRAPH_GROUP_ENDPOINT.format(group_id=group_id)
+		remaining.append(group_id)
+
+	if not remaining:
+		return resolved
+
+	# ── L2: DB cache (AzureGroupCache) ──
+	if not skip_cache:
 		try:
-			resp = requests.get(url, headers=headers, timeout=8)
+			from .models import AzureGroupCache
+			db_hits = AzureGroupCache.objects.filter(
+				group_uuid__in=remaining,
+			).values_list('group_uuid', 'display_name')
+			for uuid, name in db_hits:
+				resolved[uuid] = name
+				_local_cache.set(f"{GRAPH_GROUP_CACHE_PREFIX}{uuid}", name, GRAPH_GROUP_CACHE_SECONDS)
+			remaining = [g for g in remaining if g not in resolved]
+		except Exception:
+			pass  # DB unavailable — fall through to Graph API
+
+	if not remaining:
+		return resolved
+
+	# ── L3: Microsoft Graph $batch API ──
+	headers = {
+		"Authorization": f"Bearer {graph_token}",
+		"Content-Type": "application/json",
+		"Accept": "application/json",
+	}
+
+	# Process in chunks of GRAPH_BATCH_MAX
+	for i in range(0, len(remaining), GRAPH_BATCH_MAX):
+		chunk = remaining[i:i + GRAPH_BATCH_MAX]
+		batch_requests = [
+			{
+				"id": group_id,
+				"method": "GET",
+				"url": f"/groups/{group_id}?$select=id,displayName",
+			}
+			for group_id in chunk
+		]
+		try:
+			resp = requests.post(
+				GRAPH_BATCH_ENDPOINT,
+				headers=headers,
+				json={"requests": batch_requests},
+				timeout=15,
+			)
 		except requests.RequestException as exc:
-			logger.warning("Graph lookup failed for %s due to network error: %s", group_id, exc)
+			logger.warning("Graph $batch request failed: %s", exc)
 			continue
-		if resp.status_code == 200:
-			payload = resp.json()
-			display_name = payload.get("displayName")
-			resolved[group_id] = display_name
-			if not skip_cache:
-				cache.set(cache_key, display_name, GRAPH_GROUP_CACHE_SECONDS)
-		else:
-			logger.warning("Graph lookup failed for %s | status=%s | body=%s", group_id, resp.status_code, resp.text)
+
+		if resp.status_code != 200:
+			logger.warning("Graph $batch returned status=%s | body=%s", resp.status_code, resp.text[:500])
+			continue
+
+		for response in resp.json().get("responses", []):
+			group_id = response.get("id")
+			if not group_id:
+				continue
+			if response.get("status") == 200:
+				display_name = response.get("body", {}).get("displayName")
+				if display_name:
+					resolved[group_id] = display_name
+					_local_cache.set(f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}", display_name, GRAPH_GROUP_CACHE_SECONDS)
+			else:
+				logger.warning(
+					"Graph batch item failed for %s | status=%s",
+					group_id, response.get("status"),
+				)
+
+	# ── Persist newly resolved names to DB cache ──
+	newly_resolved = {gid: name for gid, name in resolved.items() if gid in remaining}
+	if newly_resolved:
+		try:
+			from .models import AzureGroupCache
+			from django.utils import timezone
+			objs = [
+				AzureGroupCache(group_uuid=gid, display_name=name)
+				for gid, name in newly_resolved.items()
+			]
+			AzureGroupCache.objects.bulk_create(
+				objs,
+				update_conflicts=True,
+				unique_fields=['group_uuid'],
+				update_fields=['display_name', 'last_resolved'],
+			)
+		except Exception:
+			pass  # Non-critical — LocMemCache still has the values
+
 	return {gid: name for gid, name in resolved.items() if name}
 
 logger = logging.getLogger(__name__)
@@ -489,13 +581,22 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	if request is None:
 		return [], []
 
+	# Request-level memoization — avoid re-running DB queries within the same request
+	cached = getattr(request, '_cached_property_access', None)
+	if cached is not None:
+		return cached
+
 	if not getattr(request, 'sso_profile', None):
 		_resolve_sso_context(request)
+
+	def _cache_and_return(result):
+		request._cached_property_access = result
+		return result
 
 	# Full-access groups bypass property filtering entirely
 	_full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	if _get_user_group_slugs(request) & _full_access_groups:
-		return None, None
+		return _cache_and_return((None, None))
 
 	profile = getattr(request, 'sso_profile', {}) or {}
 	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
@@ -507,7 +608,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 			"_get_user_property_access: no email found for user %s",
 			getattr(request.user, 'username', 'unknown'),
 		)
-		return [], []
+		return _cache_and_return(([], []))
 
 	number_set: Set[int] = set()
 	property_numbers_qs = (
@@ -526,7 +627,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	property_numbers = sorted(number_set)
 	if not property_numbers:
 		print(f"_get_user_property_access: email={email} | property_numbers=[] | property_names=[]")
-		return [], []
+		return _cache_and_return(([], []))
 
 	property_names: Set[str] = set()
 	patterns = [f"{pn}-%" for pn in property_numbers]
@@ -565,7 +666,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	print(
 		f"_get_user_property_access: email={email} | property_numbers={property_numbers} | property_names={property_names_sorted}"
 	)
-	return property_numbers, property_names_sorted
+	return _cache_and_return((property_numbers, property_names_sorted))
 
 
 def sample_page(request):

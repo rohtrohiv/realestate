@@ -2143,6 +2143,23 @@ class ForecastHistory(models.Model):
         unique_together = (('forecast_date', 'label'),)
 
 
+class AzureGroupCache(models.Model):
+    """DB-level cache for Azure AD group UUID → display name mappings.
+
+    Survives server restarts (unlike LocMemCache) so the first login after
+    a deploy does not need to call Microsoft Graph for every group.
+    """
+    group_uuid = models.CharField(max_length=36, unique=True, db_index=True)
+    display_name = models.CharField(max_length=256)
+    last_resolved = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."azure_group_cache"'
+
+    def __str__(self):
+        return f"{self.group_uuid} -> {self.display_name}"
+
+
 class ConcessionByUnit(models.Model):
     """Per-unit concession data from OneSite Rents Concessions reports.
 
