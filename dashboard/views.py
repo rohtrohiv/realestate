@@ -14311,9 +14311,38 @@ def trade_out_drillthrough_view(request):
 		start_date = first_of_previous_month.isoformat()
 		end_date = last_of_previous_month.isoformat()
 
+	# ── Canonical active-property set (same formula as Portfolio Overview) ──
+	# Use month-end date (not today) to match Portfolio Overview's logic
+	import calendar as _to_cal
+	from .property_utils import get_active_properties_for_period
+	_to_ref = date.fromisoformat(end_date) if end_date else date.today()
+	_to_period_date = date(_to_ref.year, _to_ref.month, _to_cal.monthrange(_to_ref.year, _to_ref.month)[1])
+	_to_active_props = get_active_properties_for_period(
+		_to_period_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+	)
+	_to_active_codes = sorted(_to_active_props.codes) if _to_active_props else []
+	# Expand with old recap codes so trade-out data under old property codes is included
+	_to_recap_reverse = _to_active_props.recap_reverse if _to_active_props else {}
+	_to_expanded_codes = list(_to_active_codes)
+	for _nc in list(_to_active_codes):
+		_oc = _to_recap_reverse.get(_nc)
+		if _oc and _oc not in _to_expanded_codes:
+			_to_expanded_codes.append(_oc)
+
 	# Build WHERE clause
 	where_clauses = []
 	params = []
+
+	# Gate to SOT active properties (acquired, not sold, not LivCor, RLS applied)
+	if _to_expanded_codes:
+		_to_code_ph = ','.join(['%s'] * len(_to_expanded_codes))
+		where_clauses.append(f'property_code IN ({_to_code_ph})')
+		params.extend(_to_expanded_codes)
+	else:
+		where_clauses.append('1=0')
 
 	if community_list:
 		clause_parts = ['community_name ILIKE %s' for _ in community_list]
@@ -14331,7 +14360,7 @@ def trade_out_drillthrough_view(request):
 		clause_parts = ['equity_partner ILIKE %s' for _ in investor_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in investor_list])
-	
+
 	# Apply date filter based on criteria
 	# 'start' = Current Lease Start Date, 'signed' = Current_lease_App_Signed Date
 	date_field = '"Current Lease Start Date"' if criteria == 'start' else '"Current_lease_App_Signed Date"'
@@ -14342,13 +14371,11 @@ def trade_out_drillthrough_view(request):
 		where_clauses.append(f'{date_field} <= %s')
 		params.append(end_date)
 
-	if rls_active:
-		if rls_combined_clause:
-			where_clauses.append(rls_combined_clause)
-			params.extend(rls_params)
-		else:
-			where_clauses.append('1=0')
-	
+	# RLS is already handled by get_active_properties_for_period above,
+	# but keep the no-access guard for users with empty property lists
+	if rls_active and not _to_active_codes:
+		where_clauses.append('1=0')
+
 	# Exclude corrupt rows with unrealistic lease terms (data quality filter)
 	where_clauses.append('COALESCE("Current Lease Term", 0) <= 24')
 
@@ -14745,35 +14772,25 @@ def trade_out_drillthrough_view(request):
 		cursor.execute(investor_sql, investor_params)
 		investors = [row[0] for row in cursor.fetchall()]
 
-		# Property list for modal — cross-reference with vw_property_source_of_truth
-		# to prepend the property code (e.g. "119-Olympus Waterford")
+		# Property list for modal — ALL active SOT properties (same as Portfolio Overview),
+		# regardless of whether they have trade-out data in the selected period.
 		property_list = []
 		total_properties = 0
 		try:
-			prop_clauses = ["t.community_name IS NOT NULL", "TRIM(t.community_name::text) <> ''"]
-			prop_clauses.extend([c.replace('community_name', 't.community_name')
-				.replace('equity_partner', 't.equity_partner')
-				.replace('regional_area_manager', 't.regional_area_manager')
-				.replace('regional_vp', 't.regional_vp')
-				.replace('"Regional VP  | Sr. VP"', 't."Regional VP  | Sr. VP"')
-				for c in where_clauses])
-			prop_sql = """
-				SELECT DISTINCT
-					CASE
-						WHEN sot.property_code IS NOT NULL
-							AND t.community_name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
-							THEN CAST(sot.property_code AS TEXT) || '-' || t.community_name
-						ELSE t.community_name
-					END AS display_name
-				FROM web_ai.trade_out_drill_through t
-				LEFT JOIN (
-					SELECT property_code, community_name
+			if _to_active_codes:
+				_pl_ph = ','.join(['%s'] * len(_to_active_codes))
+				prop_sql = f"""
+					SELECT property_code,
+						   COALESCE(community_name, '') AS community_name
 					FROM web_ai.vw_property_source_of_truth
-					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
-				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(t.community_name))
-				WHERE """ + ' AND '.join(prop_clauses) + " ORDER BY display_name"
-			cursor.execute(prop_sql, params)
-			property_list = [r[0] for r in cursor.fetchall() if r[0]]
+					WHERE property_code IN ({_pl_ph})
+					ORDER BY community_name
+				"""
+				cursor.execute(prop_sql, _to_active_codes)
+				property_list = [
+					f"{r[0]}-{r[1].strip()}" if r[1] and r[1].strip() else str(r[0])
+					for r in cursor.fetchall() if r[0]
+				]
 			total_properties = len(property_list)
 		except Exception as _plist_exc:
 			print('Trade out property list failed:', _plist_exc)
@@ -15201,8 +15218,9 @@ def trade_out_drillthrough_view(request):
 		'property_list': property_list,
 		'total_properties': total_properties,
 		'property_snapshot_json': property_snapshot_json,
-		'property_list_sc_source': 'web_ai.trade_out_drill_through  ×  web_ai.vw_property_source_of_truth',
-		'property_list_sc_logic': 'DISTINCT community_name from the trade-out view, LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on normalised community name to obtain the property code. Active filters (date range, community, investor, regional manager, RLS) are applied before deduplication.',
+		'sot_active_count': len(_to_active_codes),
+		'property_list_sc_source': 'web_ai.trade_out_drill_through  ×  web_ai.vw_property_source_of_truth (get_active_properties_for_period)',
+		'property_list_sc_logic': 'Properties gated by get_active_properties_for_period (same as Portfolio Overview): acquired <= period_date, not sold, not LivCor, RLS applied. Then DISTINCT community_name from trade-out data filtered to those active property_codes.',
 		'property_list_sc_count_reason': _build_tradeout_property_count_reason(
 			{'start_date': start_date, 'end_date': end_date, 'community': community_list},
 			rls_active, allowed_numbers,
@@ -15240,6 +15258,58 @@ def trade_out_drillthrough_view(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	# Override subheader with the Trade Out's SOT active set so the count
+	# matches Portfolio Overview (same get_active_properties_for_period call).
+	if _to_active_props:
+		context['insights_communities'] = len(_to_active_props.codes)
+		# Build community list from SOT — same source as Portfolio Overview.
+		# Current month: unit counts from total_unit_occupancy_drill_through (live).
+		# Historical: unit counts from SOT unit_count field.
+		_to_is_current = (_to_period_date.year == date.today().year and _to_period_date.month == date.today().month)
+		_to_sot_community_list = []
+		_to_total_units = 0
+		try:
+			_to_sot_codes = sorted(_to_active_props.codes)
+			_to_sot_ph = ','.join(['%s'] * len(_to_sot_codes))
+			with connection.cursor() as _to_sot_cur:
+				if _to_is_current:
+					# Current month: live unit counts from drill-through (matches Portfolio Overview)
+					_to_sot_cur.execute(f"""
+						SELECT sot.community_name, sot.property_code,
+							COALESCE(d.unit_count, sot.unit_count, 0) AS units
+						FROM web_ai.vw_property_source_of_truth sot
+						LEFT JOIN (
+							SELECT community_name, COUNT(*) AS unit_count
+							FROM web_ai.total_unit_occupancy_drill_through
+							WHERE community_name IS NOT NULL
+							GROUP BY community_name
+						) d ON d.community_name = sot.community_name
+						WHERE sot.property_code IN ({_to_sot_ph})
+						ORDER BY sot.community_name
+					""", _to_sot_codes)
+				else:
+					# Historical: SOT unit_count (matches Portfolio Overview)
+					_to_sot_cur.execute(f"""
+						SELECT community_name, property_code, COALESCE(unit_count, 0)
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_to_sot_ph})
+						ORDER BY community_name
+					""", _to_sot_codes)
+				_to_seen = set()
+				for _sn, _sc, _su in _to_sot_cur.fetchall():
+					_sn = (_sn or '').strip()
+					if not _sn or _sn in _to_seen:
+						continue
+					_to_seen.add(_sn)
+					_su = int(_su or 0)
+					_to_sot_community_list.append({
+						'property_number': _sc, 'property_name': _sn, 'total_units': _su
+					})
+					_to_total_units += _su
+			context['insights_units'] = _to_total_units
+		except Exception as _to_cl_exc:
+			print(f'[TRADE_OUT] SOT community list failed: {_to_cl_exc}')
+		context['insights_community_list'] = _to_sot_community_list
 	_to_sd = (context.get('filters') or {}).get('start_date_display', '')
 	_to_ed = (context.get('filters') or {}).get('end_date_display', '')
 	if _to_sd or _to_ed:
@@ -30867,6 +30937,9 @@ def overview_page(request):
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
+		# Drillthrough date range: current month = 1st to today, historical = full month
+		'drill_start_date': _date_cls(_selected_as_of.year, _selected_as_of.month, 1).isoformat() if _selected_as_of else '',
+		'drill_end_date': _today.isoformat() if _is_current_month_selected else (_selected_as_of.isoformat() if _selected_as_of else ''),
 	}
 	# Fetch user signature for email builders (eml files)
 	try:

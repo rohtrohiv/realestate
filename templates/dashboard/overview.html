@@ -86,15 +86,20 @@
 /* ── KPI icon tooltips ── */
 .kpi-tip-wrap { position: relative; cursor: pointer; }
 .kpi-tip {
-  display: none; position: absolute; left: calc(100% + 8px); top: 50%;
-  transform: translateY(-50%);
+  display: none; position: absolute;
   background: #1E293B; color: #E2E8F0; font-size: 12px; line-height: 1.5;
   padding: 10px 14px; border-radius: 8px; width: 220px;
-  box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 100;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 9999;
   text-transform: none; letter-spacing: 0; font-weight: 400;
   pointer-events: none; white-space: normal;
+  /* Default: up-right */
+  bottom: calc(100% + 8px); left: 0;
 }
 .kpi-tip-wrap:hover .kpi-tip { display: block; }
+/* Up centered (middle cards) */
+.kpi-tip.tip-up { bottom: calc(100% + 8px); left: 50%; right: auto; transform: translateX(-50%); }
+/* Up-left (right-side cards) */
+.kpi-tip.tip-up-left { bottom: calc(100% + 8px); right: 0; left: auto; }
 
 /* YoY tooltip showing current vs prior values */
 .yoy-tip-wrap-ov { position:relative; display:inline-block; cursor:help; }
@@ -469,7 +474,7 @@
       <div class="hc-action-row">
           <div class="kpi-icon kpi-tip-wrap">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
-            <span class="kpi-tip">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
+            <span class="kpi-tip tip-up">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
           </div>
           <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('occupancy');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -492,7 +497,7 @@
       <div class="hc-action-row">
           <div class="kpi-icon kpi-tip-wrap">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-            <span class="kpi-tip">Total gross rental income for the most recent complete month across all properties.</span>
+            <span class="kpi-tip tip-up-left">Total gross rental income for the most recent complete month across all properties.</span>
           </div>
           <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('revenue');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -522,7 +527,7 @@
       <div class="hc-action-row">
           <div class="kpi-icon kpi-tip-wrap">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
-            <span class="kpi-tip">Total operating expense for the most recent complete month across all properties.</span>
+            <span class="kpi-tip tip-up-left">Total operating expense for the most recent complete month across all properties.</span>
           </div>
           <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('expense');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -553,14 +558,14 @@
 
       <!-- Renewal Conversion -->
       <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};">
-        <a class="hc-drill-btn" href="/drillthrough/renewal-tracking/?return_url=/overview/" title="Open drillthrough">
+        <a class="hc-drill-btn" href="/drillthrough/renewal-tracking/?return_url=/overview/{% if drill_start_date %}&amp;expiry_start={{ drill_start_date }}&amp;expiry_end={{ drill_end_date }}{% endif %}" title="Open drillthrough">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>
         <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Renewal Conv.</div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_renewal_conversion >= 65 %}#F0FDF4{% elif avg_renewal_conversion >= 50 %}#FFFBEB{% else %}#FEF2F2{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
-            <span class="kpi-tip">Renewed / Total Expirations per active property (SOT), confirmed by FLER. All active properties included (0% if no expirations). Higher is better.</span>
+            <span class="kpi-tip">Renewed / Total Expirations per active property (<abbr title="Source of Truth — vw_property_source_of_truth">SOT</abbr>), confirmed by <abbr title="Fact Lease Expiration &amp; Renewal table">FLER</abbr>. All active properties included (0% if no expirations). Higher is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('renewal_conversion');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -582,7 +587,7 @@
 
       <!-- Trade Out -->
       <div class="health-card" id="hcTradeOutCard" style="--card-accent:{% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_trade_out and avg_trade_out >= 0 %}#22915A{% elif avg_trade_out %}#D44040{% else %}#94A3B8{% endif %};">
-        <a class="hc-drill-btn" href="/drillthrough/trade-out/?return_url=/overview/" title="Open drillthrough">
+        <a class="hc-drill-btn" href="/drillthrough/trade-out/?return_url=/overview/{% if drill_start_date %}&amp;start_date={{ drill_start_date }}&amp;end_date={{ drill_end_date }}{% endif %}" title="Open drillthrough">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
@@ -650,7 +655,7 @@
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            <span class="kpi-tip">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
+            <span class="kpi-tip tip-up">The percentage of units projected to be vacant and unleased within the next 8 weeks, combining current vacancies with upcoming scheduled move-outs. Lower is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('exposure');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -679,7 +684,7 @@
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_delinquency > 5 %}#FEF2F2{% elif avg_delinquency > 2 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <span class="kpi-tip">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
+            <span class="kpi-tip tip-up">The percentage of total rent charges that are past due. Includes all outstanding balances across the portfolio. Lower is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('delinquency');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -708,7 +713,7 @@
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:#EFF6FF;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E86C1" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
-            <span class="kpi-tip">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
+            <span class="kpi-tip tip-up-left">Total open maintenance work orders across the portfolio for the current period. Tracks resident service requests that are pending or in progress.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('service_requests');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -737,7 +742,7 @@
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_turn > 14 %}#FEF2F2{% elif avg_turn > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
+            <span class="kpi-tip tip-up-left">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
           </div>
           <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openOvPropertySnapshot('avg_turn_time');" title="View by community">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -1159,7 +1164,6 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 });
 </script>
-
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>

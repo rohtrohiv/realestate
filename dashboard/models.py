@@ -2141,3 +2141,92 @@ class ForecastHistory(models.Model):
     class Meta:
         db_table = '"web_ai"."forecast_history"'
         unique_together = (('forecast_date', 'label'),)
+
+
+class ConcessionByUnit(models.Model):
+    """Per-unit concession data from OneSite Rents Concessions reports.
+
+    Change-tracking: lookup by (pms_id, bldg_unit, is_current=True).
+    If lease_start_date shifts >14 days AND move_in_date is not NULL,
+    old record is marked is_current=False and a new record is inserted.
+    Otherwise the existing record is updated in place.
+
+    Connects to other unit-level models via site_id_property_unit_number
+    which equals '{pms_id}_{bldg_unit}'.
+    """
+    pms_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=200)
+    bldg_unit = models.CharField(max_length=30)
+    site_id_property_unit_number = models.CharField(max_length=60, db_index=True,
+        help_text='Computed: {pms_id}_{bldg_unit} — join key to other unit tables')
+    floorplan = models.CharField(max_length=30, blank=True, default='')
+    resident_name = models.CharField(max_length=200, blank=True, default='')
+    move_in_date = models.DateField(null=True, blank=True)
+    lease_start_date = models.DateField(null=True, blank=True)
+    total_conc_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    total_conc_remaining = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    conc_end_date = models.DateField(null=True, blank=True)
+    conc_end_date_extended = models.BooleanField(default=False,
+        help_text='True if billing end date is past lease end (asterisk in report)')
+    lease_term = models.IntegerField(null=True, blank=True)
+    market_rent = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    lease_rent = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    current_month_conc = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    report_date = models.DateField(help_text='Date from the report header')
+    is_current = models.BooleanField(default=True, db_index=True,
+        help_text='False = superseded by a newer record for this unit')
+    insert_date = models.DateTimeField(auto_now_add=True)
+    last_update_date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."concession_by_unit"'
+        indexes = [
+            models.Index(fields=['pms_id', 'bldg_unit', 'is_current']),
+            models.Index(fields=['site_id_property_unit_number', 'is_current']),
+            models.Index(fields=['lease_start_date']),
+            models.Index(fields=['report_date']),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.site_id_property_unit_number = f"{self.pms_id}_{self.bldg_unit}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.pms_id} {self.bldg_unit} — {self.resident_name}"
+
+
+class ConcessionProjectionByUnit(models.Model):
+    """Monthly concession projections per unit from OneSite Rents reports.
+
+    Stores one row per unit per projection month (normalized).
+    Upserted on each import by (pms_id, bldg_unit, projection_year, projection_month).
+    """
+    pms_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=200)
+    bldg_unit = models.CharField(max_length=30)
+    site_id_property_unit_number = models.CharField(max_length=60, db_index=True)
+    floorplan = models.CharField(max_length=30, blank=True, default='')
+    resident_name = models.CharField(max_length=200, blank=True, default='')
+    projection_year = models.SmallIntegerField()
+    projection_month = models.SmallIntegerField()
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    is_future = models.BooleanField(default=False,
+        help_text='True for the "Future" bucket (beyond 12-month window)')
+    report_date = models.DateField()
+    insert_date = models.DateTimeField(auto_now_add=True)
+    last_update_date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."concession_projection_by_unit"'
+        unique_together = ('pms_id', 'bldg_unit', 'projection_year', 'projection_month', 'is_future')
+        indexes = [
+            models.Index(fields=['pms_id', 'bldg_unit']),
+            models.Index(fields=['report_date']),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.site_id_property_unit_number = f"{self.pms_id}_{self.bldg_unit}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.pms_id} {self.bldg_unit} — {self.projection_year}-{self.projection_month:02d}"

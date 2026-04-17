@@ -2801,6 +2801,30 @@ function PropAnnual({prop,pc}){
   const noiChg=prev&&prev.noi>0?((latest.noi-prev.noi)/prev.noi*100).toFixed(1):null;
   const activeYears=chart.map(c=>c.year);
 
+  // YTD comparison columns
+  const ytdM=yoy.ytd_meta;
+  const hasYtd=!!(ytdM&&(ytdM.prior_yr||ytdM.current_yr));
+  const totalCols=activeYears.length+1+(hasYtd?5:0);
+
+  // Render 4 YTD comparison cells (+ gap break) for a statement line
+  const gapSt={padding:0,width:28,border:'none',background:'transparent'};
+  const ytdCells=(line,{fw=400,fs=11,borderW='1px',borderC=C.borderL,bold=false,bgBase='transparent'}={})=>{
+    if(!hasYtd)return null;
+    const c=line.c||{};
+    const mono="'JetBrains Mono',monospace";
+    const base={padding:"4px 14px",textAlign:"right",fontFamily:mono,fontSize:fs,borderBottom:`${borderW} solid ${borderC}`};
+    const numC=v=>v!=null&&v<0?C.red:bold?C.navy:C.txM;
+    const pctC=v=>v!=null&&v<0?C.red:v!=null&&v>0?'#1a7a3a':C.txL;
+    const fmt=v=>v!=null&&v!==0?v.toLocaleString():'\u2013';
+    return(<>
+      <td style={gapSt}/>
+      <td style={{...base,fontWeight:bold?700:fw,color:numC(c.pytd),background:bgBase}}>{fmt(c.pytd)}</td>
+      <td style={{...base,fontWeight:bold?700:fw,color:numC(c.cytd),background:bgBase}}>{fmt(c.cytd)}</td>
+      <td style={{...base,fontWeight:bold?700:fw,color:numC(c.diff),background:bgBase}}>{fmt(c.diff)}</td>
+      <td style={{...base,fontWeight:bold?700:fw,color:pctC(c.pct),background:bgBase}}>{c.pct!=null?`${c.pct.toFixed(1)}%`:'\u2013'}</td>
+    </>);
+  };
+
   return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
 
     {/* Annual Income Statement */}
@@ -2810,6 +2834,12 @@ function PropAnnual({prop,pc}){
           <thead><tr style={{background:C.alt}}>
             <th style={{padding:"7px 10px",textAlign:"left",fontSize:9.5,fontWeight:600,color:C.txL,textTransform:"uppercase",letterSpacing:"1.2px",borderBottom:`2px solid ${C.border}`,minWidth:200}}>Account</th>
             {activeYears.map(y=>(<th key={y} style={{padding:"7px 14px",textAlign:"right",fontSize:10,fontWeight:y===activeYears[activeYears.length-1]?700:600,color:y===activeYears[activeYears.length-1]?C.navy:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:100,background:y===activeYears[activeYears.length-1]?C.goldBg:"transparent"}}>{y}</th>))}
+            {hasYtd&&<><th style={gapSt}/>
+              <th style={{padding:"7px 14px",textAlign:"right",fontSize:10,fontWeight:600,color:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:100}}>{"YTD "+ytdM.prior_yr}</th>
+              <th style={{padding:"7px 14px",textAlign:"right",fontSize:10,fontWeight:700,color:C.navy,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:100,background:C.goldBg}}>{"YTD "+ytdM.current_yr}</th>
+              <th style={{padding:"7px 14px",textAlign:"right",fontSize:10,fontWeight:600,color:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:80}}>$ Diff</th>
+              <th style={{padding:"7px 14px",textAlign:"right",fontSize:10,fontWeight:600,color:C.txL,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:70}}>% Var</th>
+            </>}
           </tr></thead>
           <tbody>
             {annualSections.map((sec,si)=>{
@@ -2823,6 +2853,7 @@ function PropAnnual({prop,pc}){
                     {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
                     {sec.name}
                   </td>
+                  {hasYtd&&<><td style={gapSt}/><td colSpan={4} style={{padding:"7px 12px 4px",borderBottom:`2px solid ${accent}`,background:C.card}}/></>}
                 </tr>}
                 {isOpen&&sec.subsections.map((sub,subIdx)=>{
                   const subKey=sec.name+'|'+(sub.totalLine?sub.totalLine.n:subIdx);
@@ -2838,6 +2869,7 @@ function PropAnnual({prop,pc}){
                       return(<tr key={li} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
                         <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>{line.n}</td>
                         {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isLatest?fw+50:fw,color:v!=null&&v<0?C.red:C.txM,borderBottom:`1px solid ${C.borderL}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
+                        {ytdCells(line,{fw,fs})}
                       </tr>);
                     })}
                     {sub.totalLine&&(()=>{const line=sub.totalLine;const v_any=activeYears.some(y=>line.y?.[y]&&line.y[y]!==0);if(!v_any)return null;const canToggle=hasSubItems&&!alwaysOpen;
@@ -2847,6 +2879,7 @@ function PropAnnual({prop,pc}){
                           {line.n}
                         </td>
                         {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:isLatest?700:650,color:v!=null&&v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
+                        {ytdCells(line,{fw:650,fs:11,bold:true,borderW:'2px',borderC:C.border,bgBase:C.alt})}
                       </tr>);
                     })()}
                   </React.Fragment>);
@@ -2858,6 +2891,7 @@ function PropAnnual({prop,pc}){
                     const isLatest=y===activeYears[activeYears.length-1];
                     return(<td key={y} style={{padding:"5px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11.5,fontWeight:isLatest?750:700,color:v!=null&&v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);
                   })}
+                  {ytdCells(g,{fw:700,fs:11.5,bold:true,borderW:'2px',borderC:C.border,bgBase:C.card})}
                 </tr>);})()}
               </React.Fragment>);
             })}

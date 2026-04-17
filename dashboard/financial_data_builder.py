@@ -1208,7 +1208,7 @@ def _build_statement(actual_rows, months):
 def _build_yoy(summary_rows):
     """Build year-over-year data from IncomeStatementSummary."""
     if not summary_rows:
-        return {'ytd': {}, 'yoy_stmt': [], 'yoy_chart': []}
+        return {'ytd': {}, 'yoy_stmt': [], 'yoy_chart': [], 'ytd_meta': None}
 
     # ── YTD comparison ────────────────────────────────────────────────────
     ytd_data = {}
@@ -1233,6 +1233,26 @@ def _build_yoy(summary_rows):
             'prior': _to_int(prior),
             'diff': _to_int(current - prior),
         }
+
+    # ── YTD per-line-item (for Annual Trend tab comparison columns) ──────
+    ytd_by_name = {}       # account_name -> current YTD amount
+    prior_ytd_by_name = {} # account_name -> prior YTD amount
+    diff_by_name = {}      # account_name -> period_diff
+    pct_by_name = {}       # account_name -> period_pct_var
+    ytd_year = None
+    prior_ytd_year = None
+    for r in summary_rows:
+        name = r['account_name']
+        if r['period_type'] == 'ytd':
+            ytd_by_name[name] = _to_float(r['amount'])
+            if r.get('period_diff') is not None:
+                diff_by_name[name] = _to_float(r['period_diff'])
+            if r.get('period_pct_var') is not None:
+                pct_by_name[name] = _to_float(r['period_pct_var'])
+            ytd_year = r['year']
+        elif r['period_type'] == 'prior_ytd':
+            prior_ytd_by_name[name] = _to_float(r['amount'])
+            prior_ytd_year = r['year']
 
     # ── YoY statement (annual totals by year) ─────────────────────────────
     annual_by_name = defaultdict(dict)  # account_name -> {year: amount}
@@ -1283,12 +1303,18 @@ def _build_yoy(summary_rows):
     def _row(name):
         years_data = annual_by_name.get(name, {})
         y_dict = {str(yr): _to_int(years_data.get(yr, 0)) for yr in all_years}
+        # YTD comparison columns
+        pytd = _to_int(prior_ytd_by_name.get(name, 0))
+        cytd = _to_int(ytd_by_name.get(name, 0))
+        diff = _to_int(diff_by_name.get(name, 0))
+        pct = round(pct_by_name[name], 2) if name in pct_by_name else None
+        ytd_c = {'pytd': pytd, 'cytd': cytd, 'diff': diff, 'pct': pct}
         if name in _GRAND_NAMES:
-            return {'n': name, 'l': 0, 't': 'grand', 'y': y_dict}
+            return {'n': name, 'l': 0, 't': 'grand', 'y': y_dict, 'c': ytd_c}
         elif name.startswith('Total '):
-            return {'n': name, 'l': 0, 't': 'total', 'y': y_dict}
+            return {'n': name, 'l': 0, 't': 'total', 'y': y_dict, 'c': ytd_c}
         else:
-            return {'n': name, 'l': 2, 't': 'item', 'y': y_dict}
+            return {'n': name, 'l': 2, 't': 'item', 'y': y_dict, 'c': ytd_c}
 
     yoy_stmt = []
 
@@ -1388,7 +1414,13 @@ def _build_yoy(summary_rows):
             'noi_margin': noi_margin,
         })
 
-    return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart}
+    # YTD period labels for column headers
+    ytd_meta = None
+    if ytd_year or prior_ytd_year:
+        ytd_meta = {'prior_yr': prior_ytd_year, 'current_yr': ytd_year}
+
+    return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart,
+            'ytd_meta': ytd_meta}
 
 
 def _build_budget(budget_rows, units, summary_rows=None):

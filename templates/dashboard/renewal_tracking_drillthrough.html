@@ -708,85 +708,85 @@ switchChartMode('trend');
   </div>
 </div>
 <script>
-(function(){
-  var data = [];
-  try { data = JSON.parse('{{ prop_detail_json|escapejs }}'); } catch(e){}
-  if (!data || !data.length) return;
+var _renPropData = [];
+try { _renPropData = JSON.parse('{{ prop_detail_json|escapejs }}'); } catch(e){}
 
-  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
-  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _renRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+var _renRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _renSortCol = 'expirations', _renSortAsc = false, _renExpanded = false, _renRiskFilter = null;
+var _renLIMIT = 10;
 
-  data.forEach(function(p){
+if (_renPropData && _renPropData.length) {
+  _renPropData.forEach(function(p){
     p.risk = (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
            : (p.conversion_pct < 40 || p.avg_increase_pct < 0) ? 'watch' : 'ok';
   });
 
-  var riskCounts = {high:0, watch:0, ok:0};
-  data.forEach(function(p){ riskCounts[p.risk]++; });
+  var _renRiskCounts = {high:0, watch:0, ok:0};
+  _renPropData.forEach(function(p){ _renRiskCounts[p.risk]++; });
 
-  var pillsEl = document.getElementById('renPropRiskPills');
-  if (pillsEl) {
-    pillsEl.innerHTML = ['high','watch','ok'].map(function(r){
-      return '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid '+riskColors[r]+';color:'+riskColors[r]+';cursor:pointer;" onclick="filterRenPropRisk(\''+r+'\')" data-risk="'+r+'">'+riskLabels[r]+' ('+riskCounts[r]+')</span>';
+  var _renPillsEl = document.getElementById('renPropRiskPills');
+  if (_renPillsEl) {
+    _renPillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span id="renRiskPill_'+r+'" style="padding:6px 16px;border-radius:20px;font-size:13px;font-weight:600;border:2px solid '+_renRiskColors[r]+';color:'+_renRiskColors[r]+';background:#fff;cursor:pointer;transition:background .15s,color .15s;user-select:none;" onclick="filterRenPropRisk(\''+r+'\')">'+_renRiskLabels[r]+' ('+_renRiskCounts[r]+')</span>';
     }).join('');
   }
+}
 
-  var sortCol = 'expirations', sortAsc = false, expanded = false, riskFilter = null;
-  var LIMIT = 10;
+function _renRender(){
+  var filtered = _renPropData.slice();
+  if (_renRiskFilter) filtered = filtered.filter(function(p){ return p.risk === _renRiskFilter; });
+  filtered.sort(function(a,b){
+    var va = a[_renSortCol] || 0, vb = b[_renSortCol] || 0;
+    if (_renSortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return _renSortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
+    return _renSortAsc ? va - vb : vb - va;
+  });
+  var show = _renExpanded ? filtered : filtered.slice(0, _renLIMIT);
+  var html = '';
+  show.forEach(function(p){
+    var dot = _renRiskColors[p.risk];
+    var convClr = p.conversion_pct >= 40 ? '#22915A' : p.conversion_pct >= 20 ? '#D47820' : '#D44040';
+    var incClr = p.avg_increase_pct > 0 ? '#22915A' : p.avg_increase_pct === 0 ? '#6D6A63' : '#D44040';
+    var dolClr = p.avg_increase_dollar > 0 ? '#22915A' : p.avg_increase_dollar === 0 ? '#6D6A63' : '#D44040';
+    html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+      + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p.expirations.toLocaleString()+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+convClr+';">'+p.conversion_pct.toFixed(1)+'%</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+incClr+';">'+(p.avg_increase_pct > 0 ? '+' : '')+p.avg_increase_pct.toFixed(1)+'%</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+dolClr+';">'+(p.avg_increase_dollar > 0 ? '+' : '')+'$'+Math.round(Math.abs(p.avg_increase_dollar)).toLocaleString()+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+(p.notice_count > 0 ? '#D44040' : '#6D6A63')+';">'+p.notice_count+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+_renRiskLabels[p.risk]+'</span></td>'
+      + '</tr>';
+  });
+  document.getElementById('renPropTableBody').innerHTML = html;
+  var seeAll = document.getElementById('renPropSeeAll');
+  if (seeAll) seeAll.style.display = filtered.length > _renLIMIT ? '' : 'none';
+  var btn = document.getElementById('renPropExpandBtn');
+  if (btn) btn.textContent = _renExpanded ? 'Show less' : 'See all ' + filtered.length + ' properties';
+}
 
-  function render(){
-    var filtered = data.slice();
-    if (riskFilter) filtered = filtered.filter(function(p){ return p.risk === riskFilter; });
-    filtered.sort(function(a,b){
-      var va = a[sortCol] || 0, vb = b[sortCol] || 0;
-      if (sortCol === 'name') { va = (a.name||'').toLowerCase(); vb = (b.name||'').toLowerCase(); return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va); }
-      return sortAsc ? va - vb : vb - va;
-    });
-    var show = expanded ? filtered : filtered.slice(0, LIMIT);
-    var html = '';
-    show.forEach(function(p){
-      var dot = riskColors[p.risk];
-      var convClr = p.conversion_pct >= 40 ? '#22915A' : p.conversion_pct >= 20 ? '#D47820' : '#D44040';
-      var incClr = p.avg_increase_pct > 0 ? '#22915A' : p.avg_increase_pct === 0 ? '#6D6A63' : '#D44040';
-      var dolClr = p.avg_increase_dollar > 0 ? '#22915A' : p.avg_increase_dollar === 0 ? '#6D6A63' : '#D44040';
-      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
-        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+p.name+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+p.expirations.toLocaleString()+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+convClr+';">'+p.conversion_pct.toFixed(1)+'%</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+incClr+';">'+(p.avg_increase_pct > 0 ? '+' : '')+p.avg_increase_pct.toFixed(1)+'%</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+dolClr+';">'+(p.avg_increase_dollar > 0 ? '+' : '')+'$'+Math.round(Math.abs(p.avg_increase_dollar)).toLocaleString()+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+(p.notice_count > 0 ? '#D44040' : '#6D6A63')+';">'+p.notice_count+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[p.risk]+'</span></td>'
-        + '</tr>';
-    });
-    document.getElementById('renPropTableBody').innerHTML = html;
-    var seeAll = document.getElementById('renPropSeeAll');
-    if (seeAll) seeAll.style.display = filtered.length > LIMIT ? '' : 'none';
-    var btn = document.getElementById('renPropExpandBtn');
-    if (btn) btn.textContent = expanded ? 'Show less' : 'See all ' + filtered.length + ' properties';
-  }
+function sortRenPropTable(col){
+  if (_renSortCol === col) _renSortAsc = !_renSortAsc;
+  else { _renSortCol = col; _renSortAsc = false; }
+  _renRender();
+}
+function toggleRenPropExpand(){
+  _renExpanded = !_renExpanded;
+  _renRender();
+}
+function filterRenPropRisk(r){
+  _renRiskFilter = _renRiskFilter === r ? null : r;
+  ['high','watch','ok'].forEach(function(k){
+    var el = document.getElementById('renRiskPill_'+k);
+    if (!el) return;
+    var active = (k === _renRiskFilter);
+    el.style.background = active ? _renRiskColors[k] : '#fff';
+    el.style.color = active ? '#fff' : _renRiskColors[k];
+  });
+  _renRender();
+}
 
-  window.sortRenPropTable = function(col){
-    if (sortCol === col) sortAsc = !sortAsc;
-    else { sortCol = col; sortAsc = false; }
-    render();
-  };
-  window.toggleRenPropExpand = function(){
-    expanded = !expanded;
-    render();
-  };
-  window.filterRenPropRisk = function(r){
-    riskFilter = riskFilter === r ? null : r;
-    document.querySelectorAll('#renPropRiskPills span').forEach(function(s){
-      var isActive = s.getAttribute('data-risk') === riskFilter;
-      s.style.background = isActive ? riskColors[s.getAttribute('data-risk')] : '#fff';
-      s.style.color = isActive ? '#fff' : riskColors[s.getAttribute('data-risk')];
-    });
-    render();
-  };
-
-  render();
-})();
+if (_renPropData && _renPropData.length) _renRender();
 </script>
 {% endif %}
 {% endblock %}
