@@ -1,9 +1,8 @@
 """
-Import Portfolio Excel into both property stage tables.
+Import Portfolio Excel into the analytics property stage table.
 
 Source: Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx
-Targets:
-    web_ai.real_estate_owned_managed_property_stage
+Target:
     analytics.dim_real_estate_owned_managed_property_stage
 
 Usage:
@@ -30,8 +29,7 @@ from django.db import connection
 
 SOURCE_FILE = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
 
-WEB_AI_TABLE = 'web_ai.real_estate_owned_managed_property_stage'
-ANALYTICS_TABLE = 'analytics.dim_real_estate_owned_managed_property_stage'
+TARGET_TABLE = 'analytics.dim_real_estate_owned_managed_property_stage'
 
 # Excel column index -> DB column name
 COLUMN_MAP = {
@@ -70,7 +68,7 @@ COLUMN_MAP = {
     32: 'js_name',
 }
 
-DB_COLS = [c for c in COLUMN_MAP.values()]
+DB_COLS = [c for c in COLUMN_MAP.values()] + ['is_current_flag']
 
 DATE_COLS = {'acquisition_date', 'management_date', 'disposition_date'}
 INT_COLS = {'property_id', 'year_built', 'unit_count'}
@@ -82,7 +80,7 @@ NUM_COLS = {
 }
 TEXT_COLS = {
     'property_name', 'city', 'state', 'type', 'seller', 'seller_contact',
-    'equity_partner', 'lender', 'recap', 'js_name',
+    'equity_partner', 'lender', 'recap', 'js_name', 'is_current_flag',
 }
 
 
@@ -177,12 +175,26 @@ def values_equal(db_val, excel_val, col):
     return a == b
 
 
+def row_key(record):
+    """Composite key: (property_id, acquisition_date, management_date).
+
+    A property can appear multiple times (sold then re-acquired, or
+    ownership vs 3rd-party management), so property_id alone is not unique.
+    """
+    return (record['property_id'], record.get('acquisition_date'), record.get('management_date'))
+
+
+def _sortable_key(key):
+    """Make composite keys sortable when dates can be None."""
+    return (key[0] or 0, key[1] or date.min, key[2] or date.min)
+
+
 def read_excel():
     """Read all rows from the Portfolio Excel. Returns list of dicts.
 
-    Deduplicates by property_id — when the same ID appears multiple times
-    (e.g. sold then re-acquired), keeps the active row (no disposition_date).
-    If all rows are sold, keeps the most recent disposition.
+    Keeps all rows — a property_id can appear multiple times when there are
+    separate tenures (sold then re-acquired, ownership vs management, etc.).
+    Only removes true duplicates (identical composite key).
     """
     wb = openpyxl.load_workbook(SOURCE_FILE, read_only=True, data_only=True)
     ws = wb['Portfolio']
@@ -210,63 +222,73 @@ def read_excel():
 
     wb.close()
 
-    # Deduplicate: prefer active (no disposition) over sold
-    by_id = {}
+    # Remove true duplicates only (identical composite key)
+    seen = {}
+    rows = []
     for record in all_rows:
-        pid = record['property_id']
-        if pid not in by_id:
-            by_id[pid] = record
-        else:
-            existing = by_id[pid]
-            existing_active = existing.get('disposition_date') is None
-            new_active = record.get('disposition_date') is None
-            if new_active and not existing_active:
-                by_id[pid] = record  # prefer active row
-            elif not new_active and not existing_active:
-                # Both sold — keep more recent disposition
-                if (record.get('disposition_date') or date.min) > (existing.get('disposition_date') or date.min):
-                    by_id[pid] = record
+        key = row_key(record)
+        if key not in seen:
+            seen[key] = True
+            rows.append(record)
 
-    rows = list(by_id.values())
     if len(rows) < len(all_rows):
-        print(f'  Note: {len(all_rows) - len(rows)} duplicate IDs resolved (active rows preferred)')
+        print(f'  Note: {len(all_rows) - len(rows)} true duplicate rows removed')
+
+    # Compute is_current_flag:
+    #   'Y' if property_name appears once (single tenure)
+    #   'Y' if multiple tenures but this row has no disposition_date (active)
+    #   'N' for historical/sold rows of multi-tenure properties
+    name_counts = {}
+    for r in rows:
+        norm = (r.get('property_name') or '').strip().lower()
+        name_counts[norm] = name_counts.get(norm, 0) + 1
+
+    for r in rows:
+        norm = (r.get('property_name') or '').strip().lower()
+        if name_counts[norm] == 1:
+            r['is_current_flag'] = 'Y'
+        elif r.get('disposition_date') is None:
+            r['is_current_flag'] = 'Y'
+        else:
+            r['is_current_flag'] = 'N'
+
     return rows
 
 
 def dedup_table(table_name):
-    """Remove duplicate property_id rows from a table, keeping the most recent."""
+    """Remove true duplicate rows (identical composite key) from a table."""
     with connection.cursor() as cur:
         cur.execute(f"""
             DELETE FROM {table_name}
             WHERE ctid NOT IN (
-                SELECT DISTINCT ON (property_id) ctid
+                SELECT DISTINCT ON (property_id, acquisition_date, management_date) ctid
                 FROM {table_name}
                 WHERE property_id IS NOT NULL
-                ORDER BY property_id, insert_at DESC NULLS LAST
+                ORDER BY property_id, acquisition_date, management_date, insert_at DESC NULLS LAST
             )
             AND property_id IS NOT NULL
         """)
         if cur.rowcount > 0:
-            print(f'  Cleaned up {cur.rowcount} duplicate rows in {table_name}')
+            print(f'  Cleaned up {cur.rowcount} true duplicate rows in {table_name}')
 
 
 def read_db(auto_dedup=True):
-    """Read all rows from the stage table. Returns dict of property_id -> row dict.
+    """Read all rows from the stage table. Returns dict of composite key -> row dict.
 
-    If auto_dedup is True, removes duplicate property_id rows from both tables first.
+    Composite key: (property_id, acquisition_date, management_date).
     """
     if auto_dedup:
-        dedup_table(WEB_AI_TABLE)
-        dedup_table(ANALYTICS_TABLE)
+        dedup_table(TARGET_TABLE)
 
     cols = DB_COLS + ['insert_at']
     col_str = ', '.join(cols)
     with connection.cursor() as cur:
-        cur.execute(f'SELECT {col_str} FROM {WEB_AI_TABLE} WHERE property_id IS NOT NULL')
+        cur.execute(f'SELECT {col_str} FROM {TARGET_TABLE} WHERE property_id IS NOT NULL')
         result = {}
         for row in cur.fetchall():
             d = dict(zip(cols, row))
-            result[d['property_id']] = d
+            key = (d['property_id'], d.get('acquisition_date'), d.get('management_date'))
+            result[key] = d
     return result
 
 
@@ -283,96 +305,110 @@ def main():
 
     excel_rows = read_excel()
     db_rows = read_db()
-    print(f'Excel: {len(excel_rows)} rows (with IDs)')
-    print(f'DB:    {len(db_rows)} rows (with IDs)\n')
+    print(f'Excel: {len(excel_rows)} rows')
+    print(f'DB:    {len(db_rows)} rows\n')
 
-    excel_by_id = {r['property_id']: r for r in excel_rows}
+    excel_by_key = {row_key(r): r for r in excel_rows}
 
     # ── NEW: in Excel but not in DB ──
-    new_ids = sorted(set(excel_by_id.keys()) - set(db_rows.keys()))
-    if new_ids:
-        print(f'=== NEW ({len(new_ids)} properties) ===')
-        for pid in new_ids:
-            r = excel_by_id[pid]
-            print(f'  {pid:>5}  {r.get("property_name",""):35s}  {r.get("unit_count",0):>5} units  {r.get("type",""):15s}  {r.get("equity_partner","") or ""}')
+    new_keys = sorted(set(excel_by_key.keys()) - set(db_rows.keys()), key=_sortable_key)
+    if new_keys:
+        print(f'=== NEW ({len(new_keys)} rows) ===')
+        for key in new_keys:
+            r = excel_by_key[key]
+            pid = r['property_id']
+            print(f'  {pid:>5}  {r.get("property_name",""):35s}  acq={r.get("acquisition_date")}  mgmt={r.get("management_date")}  disp={r.get("disposition_date")}')
         print()
 
     # ── CHANGED: in both, but values differ ──
     changed = []
-    for pid in sorted(set(excel_by_id.keys()) & set(db_rows.keys())):
-        excel_r = excel_by_id[pid]
-        db_r = db_rows[pid]
+    for key in sorted(set(excel_by_key.keys()) & set(db_rows.keys()), key=_sortable_key):
+        excel_r = excel_by_key[key]
+        db_r = db_rows[key]
         diffs = []
         for col in DB_COLS:
-            if col == 'property_id':
-                continue
+            if col in ('property_id', 'acquisition_date', 'management_date'):
+                continue  # part of the key
             if not values_equal(db_r.get(col), excel_r.get(col), col):
                 diffs.append((col, db_r.get(col), excel_r.get(col)))
         if diffs:
-            changed.append((pid, excel_r.get('property_name', ''), diffs))
+            changed.append((key, excel_r.get('property_name', ''), diffs))
 
     if changed:
-        print(f'=== CHANGED ({len(changed)} properties) ===')
-        for pid, name, diffs in changed:
+        print(f'=== CHANGED ({len(changed)} rows) ===')
+        for key, name, diffs in changed:
+            pid = key[0]
             print(f'  {pid:>5}  {name}')
             for col, old, new in diffs:
                 print(f'         {col}: {old} -> {new}')
         print()
 
     # ── DB ONLY: in DB but not in Excel (report only, never delete) ──
-    db_only = sorted(set(db_rows.keys()) - set(excel_by_id.keys()))
+    db_only = sorted(set(db_rows.keys()) - set(excel_by_key.keys()), key=_sortable_key)
     if db_only:
         print(f'=== IN DB BUT NOT IN EXCEL ({len(db_only)} — kept, not deleted) ===')
-        for pid in db_only:
-            r = db_rows[pid]
-            print(f'  {pid:>5}  {r.get("property_name",""):35s}  {r.get("unit_count",0) or 0:>5} units')
+        for key in db_only:
+            r = db_rows[key]
+            pid = r['property_id']
+            print(f'  {pid:>5}  {r.get("property_name",""):35s}  acq={r.get("acquisition_date")}  mgmt={r.get("management_date")}')
         print()
 
     # ── Summary ──
-    no_changes = not new_ids and not changed
+    no_changes = not new_keys and not changed
     if no_changes:
         print('No changes detected. DB matches Excel.')
         return
 
-    print(f'Summary: {len(new_ids)} new, {len(changed)} changed, {len(db_only)} DB-only (kept)')
+    print(f'Summary: {len(new_keys)} new, {len(changed)} changed, {len(db_only)} DB-only (kept)')
 
     if not apply:
         print('\nRun with --apply to write these changes to the database.')
         return
 
-    # ── Apply changes to both tables ──
+    # ── Apply changes ──
     print('\nApplying...')
-    tables = [WEB_AI_TABLE, ANALYTICS_TABLE]
     with connection.cursor() as cur:
-        for table in tables:
-            # Insert new rows
-            for pid in new_ids:
-                record = excel_by_id[pid]
-                cols = DB_COLS + ['insert_at']
-                vals = [record.get(c) for c in DB_COLS] + [datetime.now()]
-                placeholders = ', '.join(['%s'] * len(cols))
-                cur.execute(
-                    f'INSERT INTO {table} ({", ".join(cols)}) VALUES ({placeholders})',
-                    vals
-                )
+        # Insert new rows
+        for key in new_keys:
+            record = excel_by_key[key]
+            cols = DB_COLS + ['insert_at']
+            vals = [record.get(c) for c in DB_COLS] + [datetime.now()]
+            placeholders = ', '.join(['%s'] * len(cols))
+            cur.execute(
+                f'INSERT INTO {TARGET_TABLE} ({", ".join(cols)}) VALUES ({placeholders})',
+                vals
+            )
 
-            # Update changed rows
-            for pid, name, diffs in changed:
-                record = excel_by_id[pid]
-                set_parts = []
-                params = []
-                for col, old, new in diffs:
-                    set_parts.append(f'{col} = %s')
-                    params.append(record.get(col))
-                set_parts.append('insert_at = %s')
-                params.append(datetime.now())
-                params.append(pid)
-                cur.execute(
-                    f'UPDATE {table} SET {", ".join(set_parts)} WHERE property_id = %s',
-                    params
-                )
+        # Update changed rows — match on composite key
+        for key, name, diffs in changed:
+            record = excel_by_key[key]
+            set_parts = []
+            params = []
+            for col, old, new in diffs:
+                set_parts.append(f'{col} = %s')
+                params.append(record.get(col))
+            set_parts.append('insert_at = %s')
+            params.append(datetime.now())
 
-            print(f'  {table}: {len(new_ids)} inserted, {len(changed)} updated')
+            where = 'property_id = %s'
+            params.append(key[0])
+            if key[1] is not None:
+                where += ' AND acquisition_date = %s'
+                params.append(key[1])
+            else:
+                where += ' AND acquisition_date IS NULL'
+            if key[2] is not None:
+                where += ' AND management_date = %s'
+                params.append(key[2])
+            else:
+                where += ' AND management_date IS NULL'
+
+            cur.execute(
+                f'UPDATE {TARGET_TABLE} SET {", ".join(set_parts)} WHERE {where}',
+                params
+            )
+
+        print(f'  {TARGET_TABLE}: {len(new_keys)} inserted, {len(changed)} updated')
 
     print('Done.')
 

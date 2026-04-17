@@ -1,3 +1,31 @@
+-- ==========================================================================
+-- Property Views Architecture (updated 2026-04-17)
+-- ==========================================================================
+--
+-- Two views serve property data from the same source table:
+--
+--   vw_property_source_of_truth (this file)
+--     - CURRENT-STATE ONLY — one row per property_id (213 rows)
+--     - Uses DISTINCT ON to pick the active tenure (disposition NULL first)
+--     - Safe for: dropdowns, property lists, current-period financial JOINs,
+--       is_current_flag filtering, anything that only needs "what's active now"
+--     - NOT safe for: as-of-date queries, historical analysis
+--     - Used by: 50+ direct SQL queries across views.py, olly_db.py, etc.
+--
+--   vw_property_timeline
+--     - FULL HISTORY — all tenures preserved (221 rows)
+--     - No DISTINCT ON — re-acquisitions and transitions both visible
+--     - Safe for: as-of-date logic ("was property X active on date Y?")
+--     - Date gating in property_utils guarantees 0 or 1 row per property per date
+--     - Used by: dashboard.property_utils (the only date-aware resolver)
+--
+-- Both read from: analytics.dim_real_estate_owned_managed_property_stage
+-- Both enrich via: analytics.dim_map_recap_finincials_property (recap mapping)
+--                  analytics.vw_bi_dim_info_property (PMS/RealPage data)
+--
+-- See: Z:\app\Theresa\Property Identity - Known Weaknesses - 2026-04-17.md
+-- ==========================================================================
+
 CREATE OR REPLACE VIEW web_ai.vw_property_source_of_truth AS
 SELECT reop.property_id AS property_code,
         CASE

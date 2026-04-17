@@ -19119,6 +19119,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not _from_property_overview and not _is_historical_month:
 		try:
 			with connection.cursor() as _sold_cur:
+				# FRAGILE: This recap detection relies on the SOT view having both
+				# old ('N') and new ('Y') rows for recapped properties. Works today
+				# because all recaps use different property_codes. Would break if a
+				# future recap reuses the same code. See: Z:\app\Theresa\Property
+				# Identity - Known Weaknesses - 2026-04-17.md
 				_sold_cur.execute("""
 					SELECT s.property_code, s.community_name
 					FROM web_ai.vw_property_source_of_truth s
@@ -20363,6 +20368,11 @@ def property_snapshots_api(request, _as_of_date=None):
 			# Current month: ISA (Total Operating Revenue)
 			_rtd = date.today()
 			with connection.cursor() as _rev_cur:
+				# NOTE: Financial JOINs via SOT (is_current_flag='Y') are current-state
+				# only. Correct for recent periods but not historically accurate for
+				# deep lookbacks — properties sold since the target period would be
+				# excluded. Migrate to vw_property_timeline if historical accuracy
+				# is needed. See: Z:\app\Theresa\Property Identity - Known Weaknesses
 				_rev_cur.execute("""
 					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
 					FROM web_ai.income_statement_actual i
@@ -21093,6 +21103,10 @@ def property_snapshots_api(request, _as_of_date=None):
 	_recoded_codes = set()
 	try:
 		with connection.cursor() as _rc_cur:
+			# FRAGILE: Recap detection via SOT view. Only works when old and new
+			# codes differ (SOT has one row per property_id). Would miss a recap
+			# that reuses the same property_code. See: Z:\app\Theresa\Property
+			# Identity - Known Weaknesses - 2026-04-17.md
 			_rc_cur.execute("""
 				SELECT old.property_code
 				FROM web_ai.vw_property_source_of_truth old
@@ -36842,7 +36856,7 @@ def _load_acquisitions_db():
 					estimated_value, est_per_unit, cost_basis, cost_basis_per_unit,
 					net_equity, recap, recap_price, disposition_date, sale_price,
 					sale_price_per_unit, em, irr, js_name
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				ORDER BY property_name
 			""")
 			prop_cols = [desc[0] for desc in cursor.description]
@@ -43610,7 +43624,7 @@ def renewal_pipeline(request):
 
 	# ── Common SQL fragments ──
 	_prop_join = """
-		JOIN web_ai.real_estate_owned_managed_property_stage p
+		JOIN analytics.dim_real_estate_owned_managed_property_stage p
 		  ON p.property_id = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::integer
 		  AND p.type = 'Owned/Managed'
 	"""
@@ -44408,7 +44422,7 @@ def capex_tracker(request):
 	livcor_clause = """
 		AND i.property_name NOT IN (
 			SELECT ps.property_name
-			FROM web_ai.real_estate_owned_managed_property_stage ps
+			FROM analytics.dim_real_estate_owned_managed_property_stage ps
 			WHERE ps.equity_partner ILIKE '%%livcor%%'
 		)
 	"""
@@ -44448,7 +44462,7 @@ def capex_tracker(request):
 			                  AND make_date(i2.year::int, i2.month::int, 1) <= %s
 			                  AND i2.property_name NOT IN (
 			                      SELECT ps.property_name
-			                      FROM web_ai.real_estate_owned_managed_property_stage ps
+			                      FROM analytics.dim_real_estate_owned_managed_property_stage ps
 			                      WHERE ps.equity_partner ILIKE '%%livcor%%'
 			                  )
 			                GROUP BY i2.property_name
@@ -44654,7 +44668,7 @@ def lease_audit(request):
 		with connection.cursor() as cur:
 			cur.execute("""
 				SELECT DISTINCT property_id, property_name
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				WHERE property_name IS NOT NULL
 			""")
 			for r in cur.fetchall():
@@ -44697,7 +44711,7 @@ def lease_audit(request):
 				       fl.notice_given_date,
 				       fl.lease_term
 				FROM web_ai.fact_lease fl
-				JOIN web_ai.real_estate_owned_managed_property_stage p
+				JOIN analytics.dim_real_estate_owned_managed_property_stage p
 				  ON p.property_id = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 				  AND p.type = 'Owned/Managed'
 				WHERE fl.occupancy_status = 'Current resident'
@@ -44884,7 +44898,7 @@ def investor_asset_summary(request):
 				       purchase_price, estimated_value, cost_basis, net_equity,
 				       going_in_cap_rate, acquisition_date, equity_partner,
 				       current_total_loan_balance, lender, irr, em
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				WHERE type = 'Owned/Managed'
 				  AND disposition_date IS NULL
 				  AND (equity_partner IS NULL

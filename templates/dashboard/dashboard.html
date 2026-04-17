@@ -5046,7 +5046,9 @@ function _showSnapshot(kpiKey) {
     var asOfEl = document.getElementById('snapshot-asof');
     if (asOfEl) {
         var asOfDisplay = '';
-        if (_snapshotData && _snapshotData._as_of_date) {
+        if (kpiKey === 'occupancy' && _snapshotData && _snapshotData._dates && _snapshotData._dates.occupancy) {
+            asOfDisplay = _snapshotData._dates.occupancy.date;
+        } else if (_snapshotData && _snapshotData._as_of_date) {
             asOfDisplay = _snapshotData._as_of_date;
         } else {
             var params = new URLSearchParams(window.location.search);

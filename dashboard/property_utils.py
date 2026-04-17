@@ -3,6 +3,31 @@ Shared utility for determining the canonical set of active properties for a
 given period.  Both Portfolio Overview and Property Overview consume this so
 that property counts, KPI cards, charts, and modals are consistent.
 
+IMPORTANT: This module MUST use web_ai.vw_property_timeline — NOT
+vw_property_source_of_truth. The SOT view uses DISTINCT ON (property_id)
+which collapses multiple tenures to one row, making it impossible to
+correctly resolve properties for historical dates. The timeline view
+preserves all tenures and the date gating logic here guarantees exactly
+0 or 1 row per property_code for any given date.
+
+Two views exist for property data — use the right one:
+
+    vw_property_source_of_truth (213 rows, current-state only)
+        - One row per property_id (DISTINCT ON, active tenure preferred)
+        - Use for: dropdowns, property lists, current-period JOINs,
+          anything that only needs "what's active right now"
+        - Do NOT use for: as-of-date queries, historical analysis
+
+    vw_property_timeline (221 rows, full history)
+        - All tenures preserved (re-acquisitions, ownership transitions)
+        - Use for: as-of-date logic, historical property resolution,
+          any query that asks "was property X active on date Y?"
+        - Used by: this module (property_utils) exclusively
+
+Both views read from the same source table
+(analytics.dim_real_estate_owned_managed_property_stage) and apply the
+same PMS enrichment and recap mapping JOINs.
+
 Usage
 -----
     from dashboard.property_utils import get_active_properties_for_period
@@ -202,7 +227,7 @@ def get_active_properties_for_period(
     sql = f"""
         SELECT property_code, community_name, state, equity_partner,
                acquisition_date, original_sold_date
-        FROM web_ai.vw_property_source_of_truth
+        FROM web_ai.vw_property_timeline  -- full history (221 rows), NOT the SOT view (213 rows)
         WHERE {where_sql}
         ORDER BY community_name
     """

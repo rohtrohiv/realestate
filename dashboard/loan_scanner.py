@@ -688,7 +688,7 @@ def _update_db(parsed, cleared_props=None):
             # Get all 3rd party properties for matching
             cursor.execute("""
                 SELECT property_id, property_name, lender, current_total_loan_balance
-                FROM web_ai.real_estate_owned_managed_property_stage
+                FROM analytics.dim_real_estate_owned_managed_property_stage
                 WHERE disposition_date IS NULL
                 ORDER BY property_name
             """)
@@ -727,7 +727,7 @@ def _update_db(parsed, cleared_props=None):
             # Update property_stage lender if not already set
             if parsed.get('lender') and not matched.get('lender'):
                 cursor.execute("""
-                    UPDATE web_ai.real_estate_owned_managed_property_stage
+                    UPDATE analytics.dim_real_estate_owned_managed_property_stage
                     SET lender = %s WHERE property_id = %s
                 """, [parsed['lender'], prop_id])
 
@@ -849,7 +849,7 @@ def _update_db(parsed, cleared_props=None):
             total_balance = cursor.fetchone()[0]
             if total_balance:
                 cursor.execute("""
-                    UPDATE web_ai.real_estate_owned_managed_property_stage
+                    UPDATE analytics.dim_real_estate_owned_managed_property_stage
                     SET current_total_loan_balance = %s
                     WHERE property_id = %s
                 """, [total_balance, prop_id])
