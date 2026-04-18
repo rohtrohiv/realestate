@@ -24,6 +24,14 @@
 --                  analytics.vw_bi_dim_info_property (PMS/RealPage data)
 --
 -- See: Z:\app\Theresa\Property Identity - Known Weaknesses - 2026-04-17.md
+--
+-- equity_partner logic:
+--   SOT view: PMS-enriched (current investor), falls back to stage table
+--   Timeline view: historical rows (disposition_date NOT NULL) ALWAYS use
+--     the stage table's per-tenure equity_partner. PMS enrichment only
+--     applies to current rows (disposition_date IS NULL). This prevents
+--     a current-state LivCor/BX label from masking a historical Olympus
+--     tenure (e.g. Mirador 330: Olympus 2017-2024, then BX 2024+).
 -- ==========================================================================
 
 CREATE OR REPLACE VIEW web_ai.vw_property_source_of_truth AS

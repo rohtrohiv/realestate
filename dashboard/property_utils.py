@@ -199,6 +199,10 @@ def get_active_properties_for_period(
     else:
         where_clauses.append("original_sold_date IS NULL")
 
+    # ── Type exclusion ──
+    # Development properties are not part of the active portfolio.
+    where_clauses.append("COALESCE(type, '') != 'Development'")
+
     # ── Livcor exclusion ──
     if exclude_livcor:
         where_clauses.append(_LIVCOR_EXCLUSION_SQL)

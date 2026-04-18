@@ -48,9 +48,9 @@
       <table style="width:100%;border-collapse:collapse;">
         <thead>
           <tr style="background:#F9F8F5;">
-            <th style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Code</th>
-            <th style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Community</th>
-            <th style="padding:8px 12px;text-align:right;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;">Units</th>
+            <th onclick="_insCommSort(0)" style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;cursor:pointer;user-select:none;">Code <span class="ins-sort-arrow" data-col="0"></span></th>
+            <th onclick="_insCommSort(1)" style="padding:8px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;cursor:pointer;user-select:none;">Community <span class="ins-sort-arrow" data-col="1"></span></th>
+            <th onclick="_insCommSort(2)" style="padding:8px 12px;text-align:right;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;cursor:pointer;user-select:none;">Units <span class="ins-sort-arrow" data-col="2"></span></th>
           </tr>
         </thead>
         <tbody>
@@ -75,3 +75,34 @@
     </div>
   </div>
 </div>
+<script>
+(function(){
+  var _insSort = {col: 1, asc: true};
+  window._insCommSort = function(col) {
+    if (_insSort.col === col) _insSort.asc = !_insSort.asc;
+    else { _insSort.col = col; _insSort.asc = true; }
+    var tbody = document.querySelector('#insightsCommunityModal tbody');
+    if (!tbody) return;
+    var rows = Array.from(tbody.querySelectorAll('tr.ins-comm-row'));
+    var totalRow = tbody.querySelector('tr:not(.ins-comm-row)');
+    rows.sort(function(a, b) {
+      var cells_a = a.children, cells_b = b.children;
+      var va = (cells_a[col] || {}).textContent || '';
+      var vb = (cells_b[col] || {}).textContent || '';
+      if (col === 0 || col === 2) {
+        var na = parseFloat(va.replace(/,/g, '')) || 0;
+        var nb = parseFloat(vb.replace(/,/g, '')) || 0;
+        return _insSort.asc ? na - nb : nb - na;
+      }
+      va = va.trim().toLowerCase(); vb = vb.trim().toLowerCase();
+      return _insSort.asc ? va.localeCompare(vb) : vb.localeCompare(va);
+    });
+    rows.forEach(function(r) { tbody.appendChild(r); });
+    if (totalRow) tbody.appendChild(totalRow);
+    document.querySelectorAll('.ins-sort-arrow').forEach(function(el) {
+      var c = parseInt(el.dataset.col);
+      el.textContent = c === _insSort.col ? (_insSort.asc ? '\u25B2' : '\u25BC') : '';
+    });
+  };
+})();
+</script>
