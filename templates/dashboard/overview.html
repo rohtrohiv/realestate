@@ -3745,7 +3745,13 @@ function renderOvSnapshotTable(rows) {
     var _toWtdPct = _toPrSum > 0 ? ((_toCrSum - _toPrSum) / _toPrSum * 100).toFixed(2) : '0.00';
     var _toWtdSign = parseFloat(_toWtdPct) >= 0 ? '+' : '';
     var _toWtdColor = parseFloat(_toWtdPct) >= 0 ? '#22915A' : '#D44040';
-    html += '<td>Total (' + sorted.length + ')</td>';
+    var _toReconData = (_snapshotData.trade_out && _snapshotData.trade_out.recon) || {};
+    var _toFooterLabel = 'Total (' + sorted.length;
+    if (_toReconData.kpi_count && _toReconData.kpi_count !== sorted.length) {
+      _toFooterLabel += ' of ' + _toReconData.kpi_count;
+    }
+    _toFooterLabel += ')';
+    html += '<td>' + _toFooterLabel + '</td>';
     html += '<td style="text-align:right;">$' + _toPrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
     html += '<td style="text-align:right;">$' + _toCrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
     html += '<td style="text-align:right;font-weight:700;color:' + (_toAvg >= 0 ? '#22915A' : '#D44040') + ';">' + _toAvgSign + '$' + Math.abs(_toAvg).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
@@ -4244,19 +4250,21 @@ function _renderSRSection(data, propName) {
   }
   h += '</div>';
 
-  // Table
-  var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+  // Table — sortable columns
+  var _srTblId = 'sr-tbl-' + propName.replace(/[^a-zA-Z0-9]/g, '_');
+  var tbl = '<table id="' + _srTblId + '" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:4px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
   tbl += '<thead>';
   tbl += '<tr><th colspan="8" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;border-bottom:none;">' + propName + '</th></tr>';
+  var _srThStyle = 'padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;cursor:pointer;user-select:none;';
   tbl += '<tr style="background:#F9FAFB;">';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Request #</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Category</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Status</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Opened</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Closed</th>';
-  tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Days to Close</th>';
-  tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Assigned</th>';
+  tbl += '<th data-sr-col="request_id" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Request # <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="unit" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Unit <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="category" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Category <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="status" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Status <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="opened" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Opened <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="closed" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Closed <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="days_to_close" onclick="_sortSRTable(this)" style="text-align:right;' + _srThStyle + '">Days to Close <span class="sort-indicator">&#9660;</span></th>';
+  tbl += '<th data-sr-col="assigned_to" onclick="_sortSRTable(this)" style="text-align:left;' + _srThStyle + '">Assigned <span class="sort-indicator">&#9660;</span></th>';
   tbl += '</tr></thead><tbody>';
   data.requests.forEach(function(r) {
     var done = r.status === 'Complete';
@@ -4264,7 +4272,15 @@ function _renderSRSection(data, propName) {
     var dtcText = done && dtc !== null ? dtc + 'd' : '\u2014';
     var dtcColor = done ? (dtc <= 3 ? '#22915A' : dtc <= 7 ? '#D47820' : '#D44040') : '#94A3B8';
     var sc = done ? '#22915A' : r.status === 'In progress' ? '#2E86C1' : '#6D6A63';
-    tbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+    tbl += '<tr style="border-bottom:1px solid #F3F4F6;"'
+      + ' data-request_id="' + r.request_id + '"'
+      + ' data-unit="' + (r.unit || '') + '"'
+      + ' data-category="' + (r.category || '') + '"'
+      + ' data-status="' + (r.status || '') + '"'
+      + ' data-opened="' + (r.opened || '') + '"'
+      + ' data-closed="' + (r.closed || '') + '"'
+      + ' data-days_to_close="' + (dtc !== null ? dtc : 999999) + '"'
+      + ' data-assigned_to="' + (r.assigned_to || '') + '">';
     tbl += '<td style="padding:3px 8px;font-weight:600;font-size:11px;">' + r.request_id + '</td>';
     tbl += '<td style="padding:3px 8px;">' + r.unit + '</td>';
     tbl += '<td style="padding:3px 8px;">' + r.category + '</td>';
@@ -4277,6 +4293,31 @@ function _renderSRSection(data, propName) {
   });
   tbl += '</tbody></table>';
   return h + tbl;
+}
+
+var _srSortState = {};  // tableId → {col, asc}
+function _sortSRTable(th) {
+  var col = th.getAttribute('data-sr-col');
+  var tbl = th.closest('table');
+  var id = tbl.id;
+  var prev = _srSortState[id] || {};
+  var asc = prev.col === col ? !prev.asc : true;
+  _srSortState[id] = {col: col, asc: asc};
+  var tbody = tbl.querySelector('tbody');
+  var rows = Array.from(tbody.querySelectorAll('tr'));
+  var isNum = col === 'days_to_close' || col === 'request_id';
+  rows.sort(function(a, b) {
+    var av = a.getAttribute('data-' + col) || '';
+    var bv = b.getAttribute('data-' + col) || '';
+    if (isNum) { av = parseFloat(av) || 0; bv = parseFloat(bv) || 0; }
+    else { av = av.toLowerCase(); bv = bv.toLowerCase(); }
+    if (av < bv) return asc ? -1 : 1;
+    if (av > bv) return asc ? 1 : -1;
+    return 0;
+  });
+  rows.forEach(function(r) { tbody.appendChild(r); });
+  tbl.querySelectorAll('th .sort-indicator').forEach(function(s) { s.textContent = '\u25BC'; });
+  th.querySelector('.sort-indicator').textContent = asc ? '\u25B2' : '\u25BC';
 }
 
 function _renderSRSections(results, names, asOf) {
@@ -4648,7 +4689,7 @@ function _renderTradeOutSection(data, propName) {
     return '<div style="text-align:center;padding:12px;color:#6D6A63;">No trade out leases for this period.</div>';
   }
   var s = data.summary || {};
-  var avg = s.avg != null ? s.avg : 0;
+  var avg = s.total_avg != null ? s.total_avg : (s.avg != null ? s.avg : 0);
   var avgColor = avg >= 0 ? '#22915A' : '#D44040';
 
   var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';

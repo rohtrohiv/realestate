@@ -3882,19 +3882,50 @@ def total_units_drillthrough_export(request):
 						'lease_term', 'best_term', 'unit_condition', 'type',
 						'previous_lease_term', 'onesite_id'}
 		text_col_indices = set()
+		date_col_indices = set()
+		currency_col_indices = set()
 		for i, alias in enumerate(alias_order):
+			col_1based = i + 1
 			if alias in text_aliases:
-				text_col_indices.add(i + 1)  # 1-based
+				text_col_indices.add(col_1based)
+			if alias in TOTAL_UNIT_DATE_FIELDS:
+				date_col_indices.add(col_1based)
+			if alias in TOTAL_UNIT_CURRENCY_FIELDS:
+				currency_col_indices.add(col_1based)
 
 		for row_idx, raw in enumerate(rows, 2):
-			vals = _build_row(raw)
-			for col_idx, val in enumerate(vals, 1):
+			row_dict = dict(zip(alias_order, raw))
+			for col_idx, alias in enumerate(alias_order, 1):
 				cell = ws.cell(row=row_idx, column=col_idx)
+				raw_val = row_dict.get(alias)
 				if col_idx in text_col_indices:
 					cell.number_format = '@'
-					cell.value = str(val) if val not in ('', None) else ''
+					cell.value = str(raw_val) if raw_val not in ('', None) else ''
+				elif col_idx in date_col_indices:
+					if raw_val is None or raw_val == '':
+						cell.value = ''
+					else:
+						try:
+							if isinstance(raw_val, (datetime, date)):
+								dt = raw_val.date() if isinstance(raw_val, datetime) else raw_val
+							else:
+								dt = datetime.strptime(str(raw_val).strip(), '%Y-%m-%d').date()
+							cell.value = dt
+							cell.number_format = 'MM/DD/YYYY'
+						except Exception:
+							cell.value = str(raw_val)
+				elif col_idx in currency_col_indices:
+					if raw_val is None or raw_val == '':
+						cell.value = ''
+					else:
+						try:
+							num = float(str(raw_val).replace('$', '').replace(',', '').strip())
+							cell.value = num
+							cell.number_format = '$#,##0'
+						except Exception:
+							cell.value = str(raw_val)
 				else:
-					cell.value = val
+					cell.value = _format_total_unit_value(alias, raw_val)
 
 		for col_idx in range(1, len(headers) + 1):
 			col_letter = get_column_letter(col_idx)
@@ -14479,6 +14510,8 @@ def trade_out_drillthrough_view(request):
 
 	# Exclude corrupt rows with unrealistic lease terms (data quality filter)
 	where_clauses.append('COALESCE("Current Lease Term", 0) <= 24')
+	# Exclude leases with $0 previous rent (no real prior lease to compare)
+	where_clauses.append('("Previous Lease Effective Rent" IS NULL OR ("Previous Lease Effective Rent")::numeric != 0)')
 
 	where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
 
@@ -18679,6 +18712,7 @@ def dashboard(request):
 								' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
 								' FROM web_ai.fact_lease_trade_out'
 								' WHERE "Trade_Out_$" IS NOT NULL'
+								' AND ("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'
 								' AND "Current_lease_Lease_Start"::date >= %s'
 								' AND "Current_lease_Lease_Start"::date < %s'
 								' AND SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN'
@@ -21332,6 +21366,7 @@ def property_snapshots_api(request, _as_of_date=None):
 			'"Trade Out $" IS NOT NULL',
 			'"Current Lease Start Date" >= %s',
 			'"Current Lease Start Date" < %s',
+			'("Previous Lease Effective Rent")::numeric > 0',
 		]
 		_to_params = [_snap_month_start, _snap_month_end]
 		# Livcor exclusion
@@ -22884,7 +22919,11 @@ def demographics_export_csv(request):
 
 def _trade_out_filter_clauses(request):
 	"""Build shared WHERE clauses and params for Trade Out filters (EMP, Aff, terms)."""
-	clauses = ['"Trade_Out_$" IS NOT NULL']
+	clauses = [
+		'"Trade_Out_$" IS NOT NULL',
+		'"Current_lease_Eff_Rent"::numeric > 0',
+		'"Previous_Lease_Eff_Rent"::numeric > 0',
+	]
 	params = []
 	if request.GET.get('exclude_emp') == '1':
 		clauses.append("COALESCE(\"Current_Lease_Lease_Type\", '') != 'EMP'")
@@ -23396,6 +23435,7 @@ def kpi_trends_api(request):
 	try:
 		_to_clauses = [
 			'"Trade_Out_$" IS NOT NULL',
+			'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
 			'"Current_lease_Lease_Start"::date >= %s',
 			'"Current_lease_Lease_Start"::date <= %s',
 		]
@@ -24084,6 +24124,79 @@ def revenue_breakdown_api(request):
 	)
 	summary_total = sum(float(r.amount or 0) for r in summary_qs)
 
+	# ── Fallback: if no income statement lines, try finance_drill_through ──
+	fallback = False
+	if not lines and not other_lines:
+		from django.db import connection as _conn
+		from calendar import monthrange
+		_eom = date(year, month, monthrange(year, month)[1])
+		_ph = ','.join(['%s'] * len(prop_names))
+		_sql = f"""
+			SELECT community_name, sub_category_name, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date = %s
+			  AND parent_category_name = 'Income'
+			  AND sub_sub_category_name NOT IN ('Total Rental Income', 'Total Operating Revenue')
+			  AND actual IS NOT NULL
+			ORDER BY community_name, sub_category_name, sub_sub_category_name
+		"""
+		def _parse_money(s):
+			"""Parse formatted money string like '$1,177,030.00' or '($64,799.00)' to float."""
+			s = str(s).strip()
+			neg = s.startswith('(') and s.endswith(')')
+			s = s.replace('(', '').replace(')', '').replace('$', '').replace(',', '').strip()
+			try:
+				val = float(s)
+				return -val if neg else val
+			except (ValueError, TypeError):
+				return 0.0
+
+		rental_total = 0
+		other_total = 0
+		with _conn.cursor() as _cur:
+			_cur.execute(_sql, prop_names + [_eom])
+			for _row in _cur.fetchall():
+				subcat = _row[1] or ''
+				account_full = _row[2] or ''
+				amt = _parse_money(_row[3])
+				if not amt:
+					continue
+				# Extract account code from "4010 - Gross Potential Rent" format
+				account_code = account_full.split(' - ')[0].strip() if ' - ' in account_full else ''
+				account_name = account_full.split(' - ', 1)[1].strip() if ' - ' in account_full else account_full
+				entry = {
+					'property': _row[0],
+					'code': '',
+					'account_code': account_code,
+					'account_name': account_name,
+					'subcategory': subcat,
+					'amount': round(amt, 2),
+				}
+				if subcat in ('Operating Revenue', 'Adjustment'):
+					lines.append(entry)
+					rental_total += amt
+				else:
+					other_lines.append(entry)
+					other_total += amt
+
+		total = rental_total
+		# Get summary total from the same table
+		_sum_sql = f"""
+			SELECT actual FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date = %s
+			  AND parent_category_name = 'Income'
+			  AND sub_category_name = 'Rental Income'
+			  AND sub_sub_category_name = 'Total Rental Income'
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_sum_sql, prop_names + [_eom])
+			_srow = _cur.fetchone()
+			summary_total = _parse_money(_srow[0]) if _srow else total
+
+		fallback = bool(lines or other_lines)
+
 	return JsonResponse({
 		'lines': lines,
 		'other_lines': other_lines,
@@ -24093,6 +24206,7 @@ def revenue_breakdown_api(request):
 		'month': f'{month:02d}/{year}',
 		'property_names': prop_names,
 		'count': len(lines),
+		'fallback': fallback,
 	})
 
 
@@ -24173,6 +24287,69 @@ def revenue_trend_api(request):
 
 	# Format month labels
 	month_labels = [f'{m:02d}/{y}' for y, m in months]
+
+	# ── Fallback to finance_drill_through if no ISA data ──
+	if not account_data:
+		from django.db import connection as _conn
+		from calendar import monthrange
+
+		def _parse_money_trend(s):
+			s = str(s).strip()
+			neg = s.startswith('(') and s.endswith(')')
+			s = s.replace('(', '').replace(')', '').replace('$', '').replace(',', '').strip()
+			try:
+				val = float(s)
+				return -val if neg else val
+			except (ValueError, TypeError):
+				return 0.0
+
+		_ph = ','.join(['%s'] * len(prop_names))
+		_eom_dates = [date(y, m, monthrange(y, m)[1]) for y, m in months]
+		_eom_ph = ','.join(['%s'] * len(_eom_dates))
+		_detail_sql = f"""
+			SELECT community_name, month_end_date, sub_category_name, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date IN ({_eom_ph})
+			  AND parent_category_name = 'Income'
+			  AND sub_sub_category_name NOT IN ('Total Rental Income', 'Total Operating Revenue', 'Total Other Income')
+			  AND actual IS NOT NULL
+			ORDER BY community_name, sub_category_name, sub_sub_category_name
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_detail_sql, prop_names + _eom_dates)
+			for _row in _cur.fetchall():
+				account_full = _row[3] or ''
+				acct_name = account_full.split(' - ', 1)[1].strip() if ' - ' in account_full else account_full
+				subcat = _row[2] or ''
+				amt = _parse_money_trend(_row[4])
+				med = _row[1]
+				period = (med.year, med.month) if hasattr(med, 'year') else (None, None)
+				if acct_name not in account_data:
+					account_data[acct_name] = {}
+					account_subcats[acct_name] = subcat
+				account_data[acct_name][period] = account_data[acct_name].get(period, 0) + amt
+
+		# Summary lines from finance_drill_through
+		_sum_sql = f"""
+			SELECT month_end_date, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date IN ({_eom_ph})
+			  AND parent_category_name IN ('Income', 'Total Operating Revenue')
+			  AND sub_sub_category_name IN ('Total Rental Income', 'Total Other Income', 'Total Operating Revenue')
+			  AND actual IS NOT NULL
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_sum_sql, prop_names + _eom_dates)
+			for _row in _cur.fetchall():
+				med = _row[0]
+				period = (med.year, med.month) if hasattr(med, 'year') else (None, None)
+				name = _row[1] or ''
+				amt = _parse_money_trend(_row[2])
+				if name not in summary_data:
+					summary_data[name] = {}
+				summary_data[name][period] = summary_data[name].get(period, 0) + amt
 
 	# Build account rows
 	rows = []
@@ -25078,14 +25255,19 @@ def trade_out_snapshot_data(request):
 		if _old_mapped in _seen_codes:
 			_seen_codes.add(_new_pid)
 
+	# Build old→new recap lookup so we display current property codes
+	_recap_fwd = _active_props.recap_map if _active_props else {}  # old → new
+
 	rows = []
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
 		for name, avg_to, avg_pct, cnt, pos, pcode, avg_prev, avg_curr in cur.fetchall():
 			if name and avg_to is not None:
+				# Map old recap code to current code
+				display_code = _recap_fwd.get(pcode, pcode) if pcode else ''
 				rows.append({
 					'name': name,
-					'code': pcode or '',
+					'code': display_code or '',
 					'value': round(float(avg_to), 2),
 					'pct': round(float(avg_pct), 2) if avg_pct is not None else None,
 					'count': int(cnt),
@@ -25140,13 +25322,12 @@ def trade_out_snapshot_data(request):
 					'kpi_names': [m['kpi_name'] for m in _sot_matches],
 					'codes': [m['code'] for m in _sot_matches],
 				})
-		_sot_count = len(_active_props.codes)
-		_to_unique = len([r for r in rows if r.get('count', 0) > 0])
+		_sot_count = len(_active_props) if _active_props else len(rows)
 		_recon = {
 			'kpi_count': _sot_count,
-			'to_count': _to_unique,
+			'to_count': len(rows),
 			'combined': _combined,
-			'diff_explained': _sot_count - _to_unique == sum(len(c['kpi_names']) - 1 for c in _combined),
+			'diff_explained': _sot_count - len(rows) == sum(len(c['kpi_names']) - 1 for c in _combined),
 		}
 	except Exception:
 		pass
@@ -25293,7 +25474,7 @@ def trade_out_card_data(request):
 			from datetime import timedelta as _tdd
 			py_start = month_start - _tdd(days=365)
 			py_end = month_end - _tdd(days=365)
-		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', portfolio_clause2])
+		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', portfolio_clause2, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'])
 		cur.execute(
 			f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
 			f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
@@ -25377,6 +25558,7 @@ def trade_out_all_leases(request):
 		'"Current_lease_Lease_Start" >= %s',
 		'"Current_lease_Lease_Start" < %s',
 		_al_portfolio,
+		'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
 	]
 	all_params = filter_params + [month_start, month_end] + _active_codes
 	where = ' WHERE ' + ' AND '.join(all_clauses)
@@ -25485,7 +25667,7 @@ def trade_out_export_excel(request):
 		)
 	else:
 		_ex_portfolio = '1=0'
-	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s', _ex_portfolio]
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s', _ex_portfolio, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)']
 	all_params = filter_params + [month_start, month_end] + _active_codes
 	prop_name = request.GET.get('property_name', '').strip()
 	if prop_name:
@@ -25617,7 +25799,7 @@ def trade_out_email_outlook(request):
 		)
 	else:
 		portfolio_clause = '1=0'
-	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses + [portfolio_clause])
+	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses + [portfolio_clause, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'])
 	params = filter_params + [month_start, month_end] + _active_codes
 
 	# Renewal-only summary for header
@@ -25742,7 +25924,7 @@ def trade_out_email_outlook_leases(request):
 	prop_name = request.GET.get('property_name', '').strip()
 
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
-	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s', '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)']
 	all_params = filter_params + [month_start, month_end]
 	if prop_name:
 		all_clauses.append('"Property_Name" = %s')
@@ -25864,6 +26046,7 @@ def trade_out_lease_detail(request):
 		'"Property_Name" = %s',
 		'"Current_lease_Lease_Start" >= %s',
 		'"Current_lease_Lease_Start" < %s',
+		'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
 	]
 	all_params = filter_params + [property_name, month_start, month_end]
 	where = ' WHERE ' + ' AND '.join(all_clauses)
@@ -29126,18 +29309,30 @@ def overview_page(request):
 	current_kpi  = kpi_qs.filter(enddateofmonth=latest_kpi_date)  if latest_kpi_date  else kpi_qs.none()
 
 	# ── KPI cards ──
-	# For current month: use the absolute latest snapshot for units/properties count
-	# (not _display_snap_date which may be a day behind)
-	if _is_current_month_selected and latest_snap_date:
-		_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
-	else:
-		_count_snap = current_snap
-	snap_agg = _count_snap.aggregate(
-		total_units=Sum('total_units'),
-		total_properties=Count('property_number', distinct=True),
-	)
-	total_units      = snap_agg.get('total_units') or 0
-	total_properties = snap_agg.get('total_properties') or 0
+	# Total units & property count come from the SOT view for the canonical
+	# active-property set.  Lease-trend data misses recapped properties whose
+	# data is still under old codes and properties with no lease-trend rows.
+	total_units = 0
+	total_properties = len(_active_props) if _active_props else 0
+	if _active_props:
+		try:
+			with connection.cursor() as _tu_cur:
+				_tu_ph = ','.join(['%s'] * len(_active_props.codes))
+				_tu_cur.execute(
+					f"SELECT COALESCE(SUM(unit_count::int), 0) "
+					f"FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND property_code::int IN ({_tu_ph})",
+					list(_active_props.codes),
+				)
+				total_units = _tu_cur.fetchone()[0] or 0
+		except Exception as _tu_exc:
+			print(f'[OVERVIEW] SOT total_units query failed: {_tu_exc}')
+			# Fallback to lease-trend sum if SOT query fails
+			if _is_current_month_selected and latest_snap_date:
+				_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
+			else:
+				_count_snap = current_snap
+			total_units = _count_snap.aggregate(tu=Sum('total_units'))['tu'] or 0
 	_snap_prop_numbers = set(current_snap.values_list('property_number', flat=True))
 	# Occupancy: average of per-property percentage (exclude new/empty properties)
 	# Unit-weighted occupancy: occupied / total * 100 (matches Property Overview)
@@ -29641,6 +29836,8 @@ def overview_page(request):
 		_to_active_codes = sorted(_to_code_set)
 		_to_clauses = [
 			'"Trade_Out_$" IS NOT NULL',
+			'"Current_lease_Eff_Rent"::numeric > 0',
+			'"Previous_Lease_Eff_Rent"::numeric > 0',
 			'"Current_lease_Lease_Start"::date >= %s',
 			'"Current_lease_Lease_Start"::date < %s',
 		]
@@ -29716,7 +29913,7 @@ def overview_page(request):
 			from datetime import timedelta as _tdd
 			_py_month_start = _to_month_start - _tdd(days=365)
 			_py_month_end = _to_month_end - _tdd(days=365)
-		_yoy_clauses = ['"Trade_Out_$" IS NOT NULL']
+		_yoy_clauses = ['"Trade_Out_$" IS NOT NULL', '"Current_lease_Eff_Rent"::numeric > 0', '"Previous_Lease_Eff_Rent"::numeric > 0']
 		if _to_active_codes:
 			_yoy_clauses.append(
 				'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
@@ -39326,9 +39523,18 @@ def critical_incident_email_report(request):
             h += '</tr>'
         h += '</table>'
 
-        # Detailed summaries below table
+        # Detailed summaries below table — same order as the table (by days)
+        # Build property order from all_inc (already sorted by days)
+        seen_props = []
+        _seen_set = set()
+        for row in all_inc:
+            pname = row['prop']['name']
+            if pname not in _seen_set:
+                _seen_set.add(pname)
+                seen_props.append(row['prop'])
+
         h += '<ul style="list-style-type:disc;padding-left:20px;">'
-        for prop in prop_list:
+        for prop in seen_props:
             h += f'<li style="margin-top:16px;margin-bottom:0;"><strong style="font-style:italic;">{prop["name"]}</strong>'
             for inc in prop['incidents']:
                 h += '<ul style="list-style-type:circle;margin:2px 0 0 20px;">'
