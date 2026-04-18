@@ -5667,12 +5667,14 @@ function _dbDrillYorRevenue(names, asOf) {
             }
 
             var html = '';
+            var _isSingleRev = data.sections.length === 1;
             data.sections.forEach(function(sec, si) {
                 if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
-                html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                if (!_isSingleRev) html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
                 if (_isMtd) html += '<div style="font-size:11px;color:#92400E;font-style:italic;margin-bottom:8px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;">Current month is MTD \u2014 some accounts may appear as $0 because they have not posted yet.</div>';
-                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+                html += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + sec.property.replace(/"/g,'&quot;') + '">';
                 html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
+                html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Community</th>';
                 html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Account</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
                 html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
@@ -5689,6 +5691,7 @@ function _dbDrillYorRevenue(names, asOf) {
                     var contribStr = l.contribution !== undefined ? (l.contribution >= 0 ? '+' : '') + l.contribution.toFixed(1) + '%' : '\u2014';
                     var acctLabel = l.account_code ? l.account_code + ' \u2014 ' + l.account : l.account;
                     html += '<tr style="border-bottom:1px solid #F3F4F6;">';
+                    html += '<td style="padding:5px 8px;">' + sec.property + '</td>';
                     html += '<td style="padding:5px 8px;">' + acctLabel + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.current) + '</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">' + _fmt(l.prior) + '</td>';
@@ -5701,6 +5704,7 @@ function _dbDrillYorRevenue(names, asOf) {
                 // If no prior detail, show KPI total as a single prior line
                 if (!sec.has_prior_detail && sec.prior_total > 0) {
                     html += '<tr style="border-bottom:1px solid #E5E7EB;background:#FFFBEB;">';
+                    html += '<td style="padding:5px 8px;"></td>';
                     html += '<td style="padding:5px 8px;font-style:italic;color:#92400E;">Total Rental Income (KPI)</td>';
                     html += '<td style="text-align:right;padding:5px 8px;">\u2014</td>';
                     html += '<td style="text-align:right;padding:5px 8px;font-weight:600;">' + _fmt(sec.prior_total) + '</td>';
@@ -5711,6 +5715,7 @@ function _dbDrillYorRevenue(names, asOf) {
                 var totYoyStr = sec.yoy_total !== null ? (sec.yoy_total >= 0 ? '+' : '') + sec.yoy_total.toFixed(2) + '%' : '\u2014';
                 var totYoyColor = sec.yoy_total === null ? '#6D6A63' : (sec.yoy_total >= 0 ? '#22915A' : '#D44040');
                 html += '<tr style="border-top:2px solid #273B56;font-weight:700;background:#F9FAFB;">';
+                html += '<td style="padding:6px 8px;"></td>';
                 html += '<td style="padding:6px 8px;">Total Revenue</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.curr_total) + '</td>';
                 html += '<td style="text-align:right;padding:6px 8px;">' + _fmt(sec.prior_total) + '</td>';
@@ -5771,9 +5776,11 @@ function _dbDrillYoyExpense(names, asOf) {
 
             var html = '';
             var _isSingle = data.sections.length === 1;
+            var _isExpMtd = !!data.is_mtd;
             data.sections.forEach(function(sec, si) {
                 if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
                 if (!_isSingle) html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                if (_isExpMtd) html += '<div style="font-size:11px;color:#92400E;font-style:italic;margin-bottom:8px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;">Current month is MTD \u2014 some accounts may appear as $0 because they have not posted yet.</div>';
                 html += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + sec.property.replace(/"/g,'&quot;') + '">';
                 html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
                 html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Community</th>';

@@ -24489,10 +24489,10 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 
 		# ── YoY % ──
 		# Formula: (Current − Prior) / ABS(Prior)
-		# If Prior = 0 or ABS(Prior) < 500 → None (displays "—")
+		# If Prior = 0 → None (displays "—")
 		# Loss accounts: sign reflects business meaning (less negative = positive = improvement)
 		# Suppress outliers > 1000%
-		if abs(p) >= 500:
+		if abs(p) >= 1:
 			raw_pct = round((c - p) / abs(p) * 100, 2)
 			yoy_pct = raw_pct if abs(raw_pct) <= 1000 else None
 		else:
@@ -24504,7 +24504,7 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 		account_name = code_match.group(2).strip() if code_match else cat_name
 
 		# Budget variance: (Actual − Budget) / ABS(Budget)
-		if abs(b) >= 500:
+		if abs(b) >= 1:
 			_bv_pct = round((c - b) / abs(b) * 100, 2)
 			budget_var_pct = _bv_pct if abs(_bv_pct) <= 1000 else None
 		else:
