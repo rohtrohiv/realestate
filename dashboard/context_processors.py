@@ -101,8 +101,8 @@ def nav_permissions(request):
 		return {'nav_full_access': True, 'nav_allowed_prefixes': frozenset()}
 
 	try:
-		from dashboard.middleware import _get_allowed_prefixes
-		allowed = _get_allowed_prefixes(group_slugs)
+		from dashboard.middleware import _get_allowed_prefixes_cached
+		allowed = _get_allowed_prefixes_cached(group_slugs, request)
 	except Exception:
 		allowed = frozenset()
 

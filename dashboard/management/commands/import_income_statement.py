@@ -175,9 +175,9 @@ class Command(BaseCommand):
                 )
             return
 
-        # ── Replace all existing data and insert fresh ───────────────────
-        deleted, _ = IncomeStatementActual.objects.all().delete()
-        self.stdout.write(f'Cleared {deleted} existing rows')
+        # ── Upsert: insert new rows, update existing (no full delete) ────
+        # Unique key: (property_code, year, month, account_code, is_mtd)
+        # Prior year imports won't conflict with current year data.
 
         objs = [
             IncomeStatementActual(

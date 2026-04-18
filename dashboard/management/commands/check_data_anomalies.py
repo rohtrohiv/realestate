@@ -128,23 +128,29 @@ class Command(BaseCommand):
 
             # Zero occupancy for properties that should have data
             c.execute("""
-                SELECT curr.community_name, curr.property_code, curr.total_units
+                SELECT curr.community_name, curr.property_code, curr.total_units,
+                       prev.occupied_units, prev.percentage_occupacy
                 FROM web_ai.olympus_lease_trend_analysis curr
                 JOIN web_ai.vw_property_source_of_truth sot
                     ON sot.property_code = curr.property_code
                     AND sot.original_sold_date IS NULL
+                LEFT JOIN web_ai.olympus_lease_trend_analysis prev
+                    ON prev.property_code = curr.property_code
+                    AND prev.snapshot_date = %s
                 WHERE curr.snapshot_date = %s
                   AND curr.total_units > 10
                   AND curr.occupied_units = 0
                   AND LOWER(curr.equity_partner) NOT LIKE '%%livcor%%'
-            """, [check_date])
-            for name, code, total in c.fetchall():
+            """, [prev_date, check_date])
+            for name, code, total, prev_occ, prev_pct in c.fetchall():
                 # Don't double-count drops already caught above
                 if not any(i['code'] == code for i in issues):
                     issues.append({
                         'summary': f'{name} (code {code}) — 0 occupied of {total} units',
                         'name': name, 'code': code, 'type': 'zero',
-                        'total': total, 'prev_occupied': 0, 'prev_pct': 0,
+                        'total': total,
+                        'prev_occupied': prev_occ or 0,
+                        'prev_pct': float(prev_pct) if prev_pct else 0,
                         'curr_occupied': 0,
                     })
         return issues
@@ -161,6 +167,18 @@ class Command(BaseCommand):
                           AND occupied_units != %s
                     """, [a['prev_occupied'], a['prev_pct'], a['name'],
                           check_date, a['prev_occupied']])
+                    patched += c.rowcount
+                elif a['type'] == 'zero' and a['prev_occupied'] > 0:
+                    # ETL bug: vac_counts CTE produces no row when a property
+                    # has zero vacant units, so occupied_units defaults to 0.
+                    # Restore from prior day until the stored proc is fixed.
+                    c.execute("""
+                        UPDATE web_ai.olympus_lease_trend_analysis
+                        SET occupied_units = %s, percentage_occupacy = %s
+                        WHERE community_name = %s AND snapshot_date = %s
+                          AND occupied_units = 0
+                    """, [a['prev_occupied'], a['prev_pct'], a['name'],
+                          check_date])
                     patched += c.rowcount
         return patched
 

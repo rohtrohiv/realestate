@@ -35,31 +35,28 @@
 }
 .filter-pane{
     position:fixed;left:0;top:var(--topbar-h);bottom:0;width:260px;
-    /* Slightly cooler, subtly tinted background to separate from page bg */
-    background: linear-gradient(180deg, #ffffff 0%, #eefafc 100%);
-    /* branded divider and aqua-tinted shadow for subtle emphasis */
-    border-right: 1px solid rgba(11,58,63,0.06);
-    /* use a faint aqua glow blended with a soft dark shadow to match brand */
-    box-shadow: 6px 0 40px rgba(89,230,246,0.06), 2px 0 18px rgba(9,45,47,0.06);
+    background: linear-gradient(180deg, #1C2C4A 0%, #162540 100%);
+    border-right: 1px solid rgba(255,255,255,.1);
+    box-shadow: 4px 0 32px rgba(0,0,0,.4);
     transform:translateX(-100%);transition:transform .28s ease-in-out;z-index:80;padding:12px;overflow:auto;
 }
 .filter-pane.open{transform:translateX(0)}
-.filter-pane h3{margin:0 0 8px;color:#0B3A3F;font-size:14px}
-.filter-section{background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;font-size:12px}
+.filter-pane h3{margin:0 0 8px;color:#FFFFFF;font-size:14px}
+.filter-section{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px;margin-bottom:8px;font-size:12px}
 .filter-actions{display:flex;gap:8px;align-items:center}
 
 /* Multi-select chips styling */
 .filter-chips{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;min-height:24px}
 .filter-chip{
     display:inline-flex;align-items:center;gap:4px;padding:4px 8px;
-    background:#eef6fb;border:1px solid #b3dce8;border-radius:12px;
-    font-size:11px;font-weight:600;color:#0B3A3F;
+    background:rgba(89,230,246,.15);border:1px solid rgba(89,230,246,.3);border-radius:12px;
+    font-size:11px;font-weight:600;color:#E2E8F0;
 }
 .filter-chip-remove{
-    cursor:pointer;padding:0 4px;color:#4f6bed;font-weight:700;
+    cursor:pointer;padding:0 4px;color:#59E6F6;font-weight:700;
     border:none;background:none;font-size:14px;line-height:1;
 }
-.filter-chip-remove:hover{color:#d92f44}
+.filter-chip-remove:hover{color:#dc2626}
 
 /* Custom dropdown with checkboxes */
 .custom-dropdown {
@@ -70,8 +67,8 @@
     width: 100%;
     padding: 10px 12px;
     border-radius: 8px;
-    border: 1px solid var(--border);
-    background: #fff;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.07);
     font-weight: 700;
     text-align: left;
     cursor: pointer;
@@ -79,7 +76,7 @@
     align-items: center;
     justify-content: space-between;
     font-size: 13px;
-    color: #0B3A3F;
+    color: #E2E8F0;
     transition: border-color 0.2s, box-shadow 0.2s;
 }
 .dropdown-toggle:hover {
@@ -91,9 +88,9 @@
     box-shadow: 0 0 0 3px rgba(89, 230, 246, 0.1);
 }
 .dropdown-toggle::after {
-    content: '\25BC';  /* Unicode for down-pointing triangle */
+    content: '\25BC';
     font-size: 10px;
-    color: #64748B;
+    color: #94A3B8;
     transition: transform 0.2s;
     margin-left: 8px;
 }
@@ -101,10 +98,10 @@
     transform: rotate(180deg);
 }
 .dropdown-toggle .placeholder {
-    color: #64748B;
+    color: #94A3B8;
 }
 .dropdown-toggle .selected-count {
-    color: #0E555A;
+    color: #E2E8F0;
     font-weight: 700;
 }
 .dropdown-menu {
@@ -112,10 +109,10 @@
     top: calc(100% + 4px);
     left: 0;
     right: 0;
-    background: #fff;
-    border: 1px solid var(--border);
+    background: #1C2C4A;
+    border: 1px solid rgba(255,255,255,.12);
     border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
     max-height: 280px;
     overflow-y: auto;
     z-index: 100;
@@ -130,55 +127,61 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    border-bottom: 1px solid rgba(229, 231, 235, 0.5);
+    border-bottom: 1px solid rgba(255,255,255,.07);
     transition: background 0.15s;
 }
 .dropdown-menu-item:last-child {
     border-bottom: none;
 }
 .dropdown-menu-item:hover {
-    background: #F3F6F8;
+    background: rgba(255,255,255,.08);
 }
-.dropdown-menu-item input[type="checkbox"] {
+.dropdown-menu-item input[type="checkbox"],
+.dropdown-menu-item input[type="radio"] {
     width: 18px;
     height: 18px;
     cursor: pointer;
-    accent-color: #0E555A;
+    accent-color: #59E6F6;
 }
 .dropdown-menu-item label {
     flex: 1;
     cursor: pointer;
     font-size: 13px;
-    color: #0B3A3F;
+    color: #E2E8F0;
     font-weight: 500;
     user-select: none;
 }
 .dropdown-search {
     position: sticky;
     top: 0;
-    background: #fff;
+    background: #1C2C4A;
     padding: 8px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(255,255,255,.1);
     z-index: 1;
 }
 .dropdown-search input {
     width: 100%;
     padding: 8px 10px;
-    border: 1px solid var(--border);
+    border: 1px solid rgba(255,255,255,.12);
     border-radius: 6px;
     font-size: 12px;
     outline: none;
+    background: rgba(255,255,255,.08);
+    color: #F1F5F9;
+}
+.dropdown-search input::placeholder {
+    color: #94A3B8;
 }
 .dropdown-search input:focus {
     border-color: #59E6F6;
-    box-shadow: 0 0 0 2px rgba(89, 230, 246, 0.1);
+    box-shadow: 0 0 0 2px rgba(89, 230, 246, 0.15);
 }
 .dropdown-actions {
     position: sticky;
     bottom: 0;
-    background: #fff;
+    background: #162540;
     padding: 8px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid rgba(255,255,255,.1);
     display: flex;
     gap: 6px;
     z-index: 1;
@@ -186,18 +189,18 @@
 .dropdown-actions button {
     flex: 1;
     padding: 6px 10px;
-    border: 1px solid var(--border);
+    border: 1px solid rgba(255,255,255,.12);
     border-radius: 6px;
-    background: #fff;
+    background: rgba(255,255,255,.06);
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s;
-    color: #0B3A3F;
+    color: #59E6F6;
 }
 .dropdown-actions button:hover {
-    background: #F3F6F8;
-    border-color: #59E6F6;
+    background: rgba(89,230,246,.12);
+    border-color: rgba(89,230,246,.3);
 }
 .dropdown-actions button:active {
     transform: scale(0.98);
@@ -221,7 +224,7 @@ select[multiple] option:checked {
     color: #063235;
     font-weight: 600;
 }
-.filter-close{margin-left:auto;background:none;border:none;padding:8px;border-radius:8px;cursor:pointer;color:#4f6bed}
+.filter-close{margin-left:auto;background:none;border:none;padding:8px;border-radius:8px;cursor:pointer;color:#CBD5E1}
 
 /* When filter pane is open, use padding and width to keep content within viewport */
 .filter-open .main{padding-left:260px;width:100%;box-sizing:border-box;transition:padding-left .28s}

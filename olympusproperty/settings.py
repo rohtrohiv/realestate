@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load .env
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", interpolate=False, override=True)
 
 # ======================
 # CORE SETTINGS
@@ -16,6 +16,8 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
 AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
 AZURE_CLIENT_SECRET = os.getenv("AZURE_CLIENT_SECRET", "")
+BOT_APP_ID = os.getenv("BOT_APP_ID", os.getenv("AZURE_CLIENT_ID", ""))
+BOT_APP_SECRET = os.getenv("BOT_APP_SECRET", os.getenv("AZURE_CLIENT_SECRET", ""))
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 GOOGLE_VISION_API_KEY = os.getenv("GOOGLE_VISION_API_KEY", "AIzaSyBimoWN5qsx4n8tTDX0pw_HR-pdTfKFPIc")
@@ -92,7 +94,7 @@ MIDDLEWARE = [
 # ======================
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
 SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
-SESSION_SAVE_EVERY_REQUEST = True        # Ensure last_activity always persists
+SESSION_SAVE_EVERY_REQUEST = False       # IdleTimeoutMiddleware explicitly sets session['last_activity'] when needed
 IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
@@ -131,6 +133,7 @@ DATABASES = {
             'options': f"-c search_path={os.getenv('DB_SCHEMA', 'public')}"
         },
         'CONN_MAX_AGE': int(os.getenv("DB_CONN_MAX_AGE", 600)),
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
@@ -192,10 +195,17 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Olympus Expenses <noreply@
 # ======================
 CACHES = {
     'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache',
+        'OPTIONS': {'MAX_ENTRIES': 2000},
+        'TIMEOUT': 1800,
+    },
+    # Fast process-local cache for hot-path lookups (Graph group names, etc.)
+    'locmem': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'financial-reporting-cache',
-        'OPTIONS': {'MAX_ENTRIES': 1000}
-    }
+        'LOCATION': 'fast-local-cache',
+        'OPTIONS': {'MAX_ENTRIES': 500},
+    },
 }
 
 AUTHENTICATION_BACKENDS = [

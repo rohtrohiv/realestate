@@ -194,7 +194,7 @@ class DashboardService:
     to receive the final context dict for rendering.
     """
 
-    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None):
+    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
         self.params = params or {}
         if allowed_property_numbers is not None:
             self.allowed_property_numbers = sorted({int(p) for p in allowed_property_numbers if p is not None})
@@ -204,6 +204,9 @@ class DashboardService:
             self.allowed_property_names = sorted({str(p).strip() for p in allowed_property_names if p})
         else:
             self.allowed_property_names = None
+        # Canonical active-property codes from the shared utility.
+        # When set, these are used to further restrict querysets.
+        self.active_property_codes = sorted(active_property_codes) if active_property_codes is not None else None
 
     @staticmethod
     def infer_period_from_legacy(legacy_period):
@@ -269,7 +272,16 @@ class DashboardService:
         return sorted_periods
 
     def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
-        """Restrict a queryset to accessible properties."""
+        """Restrict a queryset to accessible properties.
+
+        When ``active_property_codes`` is set (from the shared property utility),
+        it takes precedence over raw RLS filters because it already incorporates
+        sold-property exclusion, recap mapping, and acquisition-date gating.
+        """
+        if self.active_property_codes is not None:
+            if not self.active_property_codes:
+                return queryset.none()
+            return queryset.filter(**{f"{number_field}__in": self.active_property_codes})
         if self.allowed_property_numbers is not None:
             if not self.allowed_property_numbers:
                 return queryset.none()
@@ -468,10 +480,9 @@ class DashboardService:
         # Build base queryset and apply simple filters from params
         qs = OlympusLeaseTrendAnalysis.objects.all()
         qs = self._filter_queryset(qs)
-        # No sold-property exclusion for the Property Overview page.
-        # The snapshot data IS the source of truth for what was active in a given month.
-        # If a property has data in the selected period, it was active and should show.
-        # LivCor exclusion is handled separately below.
+        # When active_property_codes is set, sold-property exclusion and Livcor
+        # filtering are already applied by the shared property_utils utility.
+        # Otherwise we rely on snapshot data as the source of truth.
         income_subquery = (OlympusLeaseKpisTrendMonthly.objects
             .filter(property_number=OuterRef('property_number'), enddateofmonth__lte=OuterRef('snapshotdate'))
             .order_by('-enddateofmonth')
@@ -938,14 +949,13 @@ class DashboardService:
                         exposure_map[prop_num] = r['exposure'] * 100
 
                 # If the period has no income data, the month is incomplete —
-                # fall back to the most recent complete month for delinquency.
-                if not _period_has_income and delinq_map:
+                # fall back to the most recent complete month for delinquency AND exposure.
+                if not _period_has_income and (delinq_map or exposure_map):
                     delinq_map = {}
+                    exposure_map = {}
                     fb_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
                         total_rental_income__isnull=False,
                         total_rental_income__gt=0,
-                        delinquency__gte=0,
-                        delinquency__lte=1,
                     )
                     fb_qs = self._filter_queryset(fb_qs)
                     if selected_investor:
@@ -956,9 +966,11 @@ class DashboardService:
                         fb_qs = fb_qs.filter(property_name__in=selected_community)
                     fb_month = fb_qs.aggregate(_m=Max('enddateofmonth'))['_m']
                     if fb_month:
-                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency'):
+                        for r in fb_qs.filter(enddateofmonth=fb_month).values('property_number', 'delinquency', 'exposure'):
                             if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1:
                                 delinq_map[r['property_number']] = r['delinquency'] * 100
+                            if r['exposure'] is not None and 0 <= r['exposure'] <= 1:
+                                exposure_map[r['property_number']] = r['exposure'] * 100
                         kpi['delinquency_fallback_month'] = fb_month.strftime('%b %Y')
 
                 # Calculate average delinquency and exposure for KPI cards
@@ -1430,7 +1442,7 @@ class DashboardPageService:
       to preserve current behavior.
     """
 
-    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None):
+    def __init__(self, params, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
         self.params = params or {}
         if allowed_property_numbers is not None:
             self.allowed_property_numbers = sorted({int(p) for p in allowed_property_numbers if p is not None})
@@ -1440,6 +1452,10 @@ class DashboardPageService:
             self.allowed_property_names = sorted({str(p).strip() for p in allowed_property_names if p})
         else:
             self.allowed_property_names = None
+        # Canonical active-property codes from the shared utility.
+        # When set, these override the property_code filter in WHERE clauses
+        # to ensure sold/acquired/recap properties are handled consistently.
+        self.active_property_codes = sorted(active_property_codes) if active_property_codes is not None else None
 
     def _filter_queryset(self, queryset, number_field='property_number', name_field='property_name'):
         if self.allowed_property_numbers is not None:
@@ -1487,10 +1503,16 @@ class DashboardPageService:
             where.append(f'community_name IN ({placeholders})')
             params.extend(sel_comm)
 
-        # No sold-property exclusion for the Property Overview SQL path.
-        # The snapshot data IS the source of truth for what was active.
-
-        if self.allowed_property_numbers is not None:
+        # Active-property codes from the shared utility take precedence.
+        # They already incorporate RLS, sold-property exclusion, and recap mapping.
+        if self.active_property_codes is not None:
+            if not self.active_property_codes:
+                where.append('1=0')
+            else:
+                placeholders = ','.join(['%s'] * len(self.active_property_codes))
+                where.append(f'property_code IN ({placeholders})')
+                params.extend(self.active_property_codes)
+        elif self.allowed_property_numbers is not None:
             if not self.allowed_property_numbers:
                 where.append('1=0')
             else:
@@ -1983,9 +2005,10 @@ class DashboardPageService:
             raw = dict(self.params.items())
         else:
             raw = {}
-        payload = _json.dumps({'p': raw, 'rls': self._rls_hash()}, sort_keys=True, default=str)
+        apc = sorted(self.active_property_codes) if self.active_property_codes else None
+        payload = _json.dumps({'p': raw, 'rls': self._rls_hash(), 'apc': apc}, sort_keys=True, default=str)
         digest = hashlib.md5(payload.encode()).hexdigest()
-        return f'dashboard_ctx_v1_{digest}'
+        return f'dashboard_ctx_v2_{digest}'
 
     def get_context(self):
         # --- cache check ---
@@ -1998,6 +2021,7 @@ class DashboardPageService:
             self.params,
             allowed_property_numbers=self.allowed_property_numbers,
             allowed_property_names=self.allowed_property_names,
+            active_property_codes=self.active_property_codes,
         )
         sorted_periods = svc.build_periods()
 

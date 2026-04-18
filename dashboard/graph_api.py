@@ -1035,6 +1035,128 @@ def send_channel_message(team_id: str, channel_id: str, body_html: str, importan
         return {}
 
 
+def list_user_chats(user_email: str, top: int = 50) -> list[dict]:
+    """List a user's recent Teams chats (1:1 and group)."""
+    try:
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/chats',
+            {'$top': top, '$select': 'id,topic,chatType,lastUpdatedDateTime'}
+        )
+        return [{'id': c['id'], 'topic': c.get('topic') or '', 'type': c.get('chatType', ''),
+                 'updated': c.get('lastUpdatedDateTime', '')}
+                for c in result.get('value', [])]
+    except Exception as e:
+        print(f'[Graph] list_user_chats error: {e}')
+        return []
+
+
+def get_chat_messages(chat_id: str, count: int = 20) -> list[dict]:
+    """Get recent messages from a Teams chat (1:1 or group)."""
+    try:
+        import re as _re
+        result = _graph(
+            f'/chats/{chat_id}/messages',
+            {'$top': count, '$orderby': 'createdDateTime desc',
+             '$select': 'id,from,body,createdDateTime'}
+        )
+        out = []
+        for m in result.get('value', []):
+            body_content = m.get('body', {}).get('content', '')
+            body_text = _re.sub(r'<[^>]+>', ' ', body_content).strip()[:500]
+            if not body_text:
+                continue
+            # from can be user or application
+            _from_obj = m.get('from') or {}
+            _from_name = (
+                (_from_obj.get('user') or {}).get('displayName')
+                or (_from_obj.get('application') or {}).get('displayName')
+                or 'Unknown'
+            )
+            out.append({
+                'id': m.get('id', ''),
+                'from': _from_name,
+                'created': m.get('createdDateTime', '')[:19].replace('T', ' '),
+                'body': body_text,
+            })
+        return list(reversed(out))  # chronological order
+    except Exception as e:
+        print(f'[Graph] get_chat_messages error: {e}')
+        return []
+
+
+def find_or_create_olly_chat(user_email: str) -> str:
+    """Find the 'Olly - AI' Teams chat for a user, or create it.
+
+    Returns the chat_id string, or '' on failure.
+    The chat is a group chat with the user as member, topic = 'Olly - AI'.
+    """
+    # 1. Check Django cache first
+    from django.core.cache import cache
+    _cache_key = f'olly_chat_id_{user_email}'
+    _cached = cache.get(_cache_key)
+    if _cached:
+        return _cached
+
+    # 2. Search user's existing chats for one with topic 'Olly - AI'
+    chats = list_user_chats(user_email, top=50)
+    for c in chats:
+        if c['topic'].strip().lower() == 'olly - ai':
+            cache.set(_cache_key, c['id'], 60 * 60 * 24)  # cache 24h
+            return c['id']
+
+    # 3. Not found — create it. Group chats need ≥2 members.
+    #    Add the user + a second known user (service/admin account) so
+    #    the topic can be set. The app sends messages as itself.
+    #    If only one user resolves, try creating anyway (Graph may allow it).
+    _service_email = 'nehal.patel@olympusproperty.com'
+    _members = [user_email]
+    if user_email.lower() != _service_email.lower():
+        _members.append(_service_email)
+    result = create_group_chat(topic='Olly - AI', member_emails=_members)
+    chat_id = result.get('id', '')
+    if chat_id:
+        cache.set(_cache_key, chat_id, 60 * 60 * 24)
+        # Send welcome message
+        send_chat_message(chat_id, (
+            '<b>Olly - AI</b> is ready! 🎙️<br><br>'
+            'You can paste URLs here for me to monitor, or leave me messages '
+            'and I\'ll pick them up next time I check in.<br><br>'
+            'Just say <b>"Hey Olly, check your Teams"</b> on the web app '
+            'to have me read and respond to anything here.'
+        ))
+    return chat_id
+
+
+def get_olly_chat_unread(user_email: str, since_minutes: int = 180) -> list[dict]:
+    """Get messages from the Olly-AI chat that are recent and from the user (not the app).
+
+    Returns messages from the last `since_minutes` minutes, excluding app-sent messages.
+    """
+    chat_id = find_or_create_olly_chat(user_email)
+    if not chat_id:
+        return []
+    messages = get_chat_messages(chat_id, count=30)
+    if not messages:
+        return []
+
+    # Filter to user messages only (exclude app-sent / Olly-sent)
+    from datetime import datetime, timezone, timedelta
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
+    user_msgs = []
+    for m in messages:
+        # Skip messages from the app itself
+        if m['from'] in ('Olly - AI', 'Unknown', 'OlympusPropertyDashboard'):
+            continue
+        # Check recency
+        try:
+            msg_time = datetime.fromisoformat(m['created'].replace(' ', 'T') + '+00:00')
+            if msg_time > cutoff:
+                user_msgs.append(m)
+        except (ValueError, TypeError):
+            user_msgs.append(m)  # include if we can't parse time
+    return user_msgs
+
+
 def olly_teams_context(user_email: str, query: str = None) -> str:
     """Get Teams context (user's teams + channel messages) for Olly's system prompt."""
     try:

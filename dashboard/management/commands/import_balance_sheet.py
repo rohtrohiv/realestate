@@ -6,6 +6,8 @@ Usage:
     python manage.py import_balance_sheet "path/to/file.csv" --dry-run
 """
 
+import csv
+import io
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -98,75 +100,114 @@ class Command(BaseCommand):
         name_map = self._build_name_to_code_map()
         self.stdout.write(f'Loaded {len(name_map)} property name->code mappings')
 
-        # Parse property blocks
+        # ── Step 1: Find property blocks via "Total Units:" lines ────────────
+        # RealPage exports have this structure per entity block:
+        #   Total Units: NNN              <-- block START (column A)
+        #   Rentable Sqft: NNN[CODE--Name fused]
+        #   (blank)
+        #   Comparative Balance Sheet
+        #   Property: CODE--Name          <-- identifies the property
+        #   As Of: MM/DD/YYYY
+        #   (column headers)
+        #   (data rows...)
+        #   ...until the next "Total Units:" in column A starts the next block
+
+        # Find all "Total Units:" line positions (block boundaries)
+        block_starts = []
+        for i, line in enumerate(raw_lines):
+            col_a = line.split(',')[0].strip()
+            if re.match(r'Total Units:', col_a):
+                block_starts.append(i)
+
+        self.stdout.write(f'Found {len(block_starts)} "Total Units:" block boundaries')
+
         blocks = []
-        i = 0
-        while i < len(raw_lines):
-            line = raw_lines[i]
-            if re.search(r'Total Units[:\s]\s*\d+', line):
-                # Start of a property block
-                units_match = re.search(r'Total Units[:\s]\s*(\d+)', line)
-                total_units = int(units_match.group(1)) if units_match else None
+        for bi, start_i in enumerate(block_starts):
+            end_i = block_starts[bi + 1] if bi + 1 < len(block_starts) else len(raw_lines)
 
-                sqft_line = raw_lines[i + 1] if i + 1 < len(raw_lines) else ''
-                # Handle malformed sqft lines where comma in number merges with next field
-                # e.g. "Rentable Sqft 223,171403--Fusion" -> sqft=223171
-                sqft_match = re.search(r'Rentable Sqft[:\s]\s*([\d,]+)', sqft_line)
-                rentable_sqft = int(sqft_match.group(1).replace(',', '')) if sqft_match else None
+            # Parse Total Units from this line
+            total_units = None
+            um = re.search(r'Total Units:\s*(\d+)', raw_lines[start_i])
+            if um:
+                total_units = int(um.group(1))
 
-                # Find property name and code
-                prop_name = None
-                prop_code_from_csv = None
-                as_of_date = None
-                j = i
-                while j < min(i + 10, len(raw_lines)):
-                    if 'Property:' in raw_lines[j]:
-                        raw_prop = raw_lines[j].split('Property:')[1].strip().rstrip(',')
-                        # Handle ###--Name format (e.g. "119--Olympus Waterford")
-                        code_match = re.match(r'(\d+)--(.+)', raw_prop)
-                        if code_match:
-                            prop_code_from_csv = code_match.group(1).strip()
-                            prop_name = code_match.group(2).strip()
-                        else:
-                            prop_name = raw_prop
-                    if 'As Of:' in raw_lines[j]:
-                        m = re.search(r'As Of:\s*(\d{2}/\d{2}/\d{4})', raw_lines[j])
-                        if m:
-                            as_of_date = datetime.strptime(m.group(1), '%m/%d/%Y').date()
-                    j += 1
+            # Find "Property:" line within this block's header area
+            prop_code = None
+            prop_name = None
+            for j in range(start_i, min(start_i + 10, end_i)):
+                if 'Property:' not in raw_lines[j]:
+                    continue
+                raw_prop = raw_lines[j].split('Property:')[1].strip().rstrip(',')
+                code_match = re.match(r'(\d+)--(.+)', raw_prop)
+                if code_match:
+                    prop_code = code_match.group(1).strip()
+                    prop_name = code_match.group(2).strip()
+                else:
+                    prop_name = raw_prop.strip()
+                    clean_name = re.sub(r'_\d+$', '', prop_name).strip()
+                    prop_code = name_map.get(prop_name) or name_map.get(clean_name)
+                break
 
-                if prop_name:
-                    blocks.append({
-                        'name': prop_name,
-                        'code': prop_code_from_csv,
-                        'units': total_units,
-                        'sqft': rentable_sqft,
-                        'as_of': as_of_date,
-                        'start_line': i,
-                    })
-            i += 1
+            if not prop_code:
+                continue
 
-        self.stdout.write(f'Found {len(blocks)} property blocks')
+            # Find Rentable SqFt within the header area
+            # RealPage fuses sqft digits with property code (e.g. "188,696119--Name")
+            rentable_sqft = None
+            for j in range(start_i, min(start_i + 5, end_i)):
+                bline = raw_lines[j]
+                if re.search(r'Rentable', bline, re.IGNORECASE):
+                    clean = re.sub(re.escape(prop_code) + r'--.*', '', bline) if prop_code else bline
+                    sm = re.search(r'Rentable\s+(?:Sq\s*[Ff]t|SF)[:\s]\s*(\d[\d,]*)', clean, re.IGNORECASE)
+                    if sm:
+                        rentable_sqft = int(sm.group(1).replace(',', ''))
 
-        # Parse account lines for each block
+            # Find As Of date
+            as_of_date = None
+            for j in range(start_i, min(start_i + 10, end_i)):
+                if 'As Of:' in raw_lines[j]:
+                    m = re.search(r'As Of:\s*(\d{2}/\d{2}/\d{4})', raw_lines[j])
+                    if m:
+                        as_of_date = datetime.strptime(m.group(1), '%m/%d/%Y').date()
+                    break
+
+            blocks.append({
+                'name': prop_name,
+                'code': prop_code,
+                'units': total_units,
+                'sqft': rentable_sqft,
+                'as_of': as_of_date,
+                'start_line': start_i,
+                'end_line': end_i,
+            })
+
+        self.stdout.write(f'Found {len(blocks)} entity blocks')
+
+        # ── Step 2: Dedup — keep last block per property code ─────────────
+        # RealPage exports list sub-entities first, then the main property
+        # entity last. When multiple blocks share the same code, the last
+        # block is the one we want.
+        dedup_map = {}  # code -> block index
+        for bi, block in enumerate(blocks):
+            dedup_map[block['code']] = bi
+
+        keep_indices = set(dedup_map.values())
+        dup_count = len(blocks) - len(keep_indices)
+        if dup_count:
+            self.stdout.write(f'Deduplicated: {dup_count} sub-entity blocks removed, keeping last per property code')
+
+        # ── Step 3: Parse account lines for kept blocks ───────────────────
         items = []
         unmapped = set()
 
         for bi, block in enumerate(blocks):
-            prop_name = block['name']
-            # Use code from CSV if available (###--Name format), otherwise fall back to name lookup
-            prop_code = block.get('code')
-            if not prop_code:
-                # Handle "_NNN" suffix (e.g. "Sundance Creek_131")
-                clean_name = re.sub(r'_\d+$', '', prop_name).strip()
-                prop_code = name_map.get(prop_name) or name_map.get(clean_name)
-            if not prop_code:
-                unmapped.add(prop_name)
+            if bi not in keep_indices:
                 continue
 
-            # Find the data lines (after the header rows)
+            prop_code = block['code']
+            prop_name = block['name']
             start = block['start_line']
-            end = blocks[bi + 1]['start_line'] if bi + 1 < len(blocks) else len(raw_lines)
+            end = block['end_line']
 
             category = ''
             subcategory = ''
@@ -177,8 +218,12 @@ class Command(BaseCommand):
                 if not line:
                     continue
 
-                # Skip header lines
-                if any(x in line for x in ['Total Units:', 'Rentable Sqft:', 'Comparative Balance Sheet',
+                # Skip header/metadata lines. "Rentable Sqft" appears in the CSV
+                # with or without a colon and in mixed case (e.g. "Total Rentable SqFt:",
+                # "Rentable Sqft 308,940330--Mirador") — match case-insensitively.
+                if re.match(r'^(Total\s+)?Rentable\s+Sq\s*[Ff]t', line, re.IGNORECASE):
+                    continue
+                if any(x in line for x in ['Total Units:', 'Comparative Balance Sheet',
                                            'Property:', 'As Of:', 'Current Month', 'Prior Month']):
                     if 'As Of:' in line or 'Current Month' in line:
                         in_data = True
@@ -187,7 +232,9 @@ class Command(BaseCommand):
                 if not in_data:
                     continue
 
-                parts = line.split(',')
+                # Use csv.reader to handle quoted fields containing commas
+                # (e.g. "1999.26 - Investment - Olympus Anatole on Briarwood, DST",...)
+                parts = next(csv.reader(io.StringIO(line)), None) or []
                 if len(parts) < 2:
                     continue
 
@@ -208,8 +255,8 @@ class Command(BaseCommand):
                         subcategory = label
                     continue
 
-                # Parse account line
-                acct_match = re.match(r'^(\d+)\s*-\s*(.+)$', label)
+                # Parse account line (code may contain dots, e.g. "1410.01")
+                acct_match = re.match(r'^(\d+(?:\.\d+)*)\s*-\s*(.+)$', label)
                 if acct_match:
                     account_code = acct_match.group(1)
                     account_name = acct_match.group(2).strip()
@@ -240,55 +287,11 @@ class Command(BaseCommand):
                     import_batch=f'bs_{block["as_of"].strftime("%Y%m%d") if block["as_of"] else "unknown"}',
                 ))
 
-        self.stdout.write(f'Parsed {len(items)} line items from {len(blocks) - len(unmapped)} properties')
-        if unmapped:
-            self.stdout.write(f'Could not find codes for {len(unmapped)} properties: {", ".join(sorted(unmapped))}')
-
-        # Deduplicate: when multiple entity blocks map to the same property code,
-        # keep only the LAST block's data (accounting exports list sub-entities
-        # first, then the consolidated entity last).
-        from collections import OrderedDict
-        items_by_prop = OrderedDict()
-        for item in items:
-            items_by_prop[item.property_code] = items_by_prop.get(item.property_code, [])
-        # Re-walk items to find block boundaries per property code
-        prop_blocks = {}  # property_code -> list of lists (each list = one block)
-        current_block = {}  # property_code -> current block list
-        prev_code = None
-        for item in items:
-            code = item.property_code
-            if code not in prop_blocks:
-                prop_blocks[code] = []
-                current_block[code] = []
-            # Detect new block: if we see this code again after seeing a different code,
-            # or if this is a header-level item that restarts a block
-            if prev_code != code and current_block.get(code):
-                prop_blocks[code].append(current_block[code])
-                current_block[code] = []
-            current_block[code].append(item)
-            prev_code = code
-        # Flush remaining blocks
-        for code, block in current_block.items():
-            if block:
-                prop_blocks[code].append(block)
-
-        # Keep only the first block per property (the consolidated property BS;
-        # subsequent blocks are sub-entities/funds that would double-count)
-        deduped = []
-        dup_count = 0
-        for code, block_list in prop_blocks.items():
-            if len(block_list) > 1:
-                dup_count += 1
-                self.stdout.write(f'  {code}: {len(block_list)} entity blocks found — keeping first block ({len(block_list[0])} rows)')
-            deduped.extend(block_list[0])
-
-        if dup_count:
-            self.stdout.write(f'Deduplicated {dup_count} properties with multiple entity blocks')
-        self.stdout.write(f'Final: {len(deduped)} rows from {len(prop_blocks)} properties')
+        self.stdout.write(f'Parsed {len(items)} line items from {len(keep_indices)} properties')
 
         if dry_run:
             self.stdout.write('DRY RUN — no data saved')
-            for item in deduped[:10]:
+            for item in items[:10]:
                 self.stdout.write(f'  {item.property_code} | {item.account_code} {item.account_name} | curr={item.current_month_amount} | prior={item.prior_month_amount} | chg={item.net_change}')
             return
 
@@ -297,6 +300,6 @@ class Command(BaseCommand):
         ComparativeBalanceSheet.objects.all().delete()
         self.stdout.write(f'Cleared {old_count} existing rows')
 
-        ComparativeBalanceSheet.objects.bulk_create(deduped, batch_size=5000)
-        as_of = deduped[0].as_of_date if deduped else 'unknown'
-        self.stdout.write(f'Done! Imported {len(deduped)} rows from {len(prop_blocks)} properties (as of {as_of})')
+        ComparativeBalanceSheet.objects.bulk_create(items, batch_size=5000)
+        as_of = items[0].as_of_date if items else 'unknown'
+        self.stdout.write(f'Done! Imported {len(items)} rows from {len(keep_indices)} properties (as of {as_of})')

@@ -1,9 +1,10 @@
 from django.urls import path
 from . import views
 from . import sms_receipt
+from . import teams_bot
 
 urlpatterns = [
-    path('', views.overview_page, name='home'),
+    path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
     #path('analytics/', views.property_analytics, name='property_analytics'),
     path('analytics/', views.advanced_analytics, name='advanced_analytics'),
@@ -31,6 +32,7 @@ urlpatterns = [
     path('drillthrough/move-out-reasons/export/', views.move_out_reasons_drillthrough_export, name='move_out_reasons_drillthrough_export'),
     path('overview/', views.overview_page, name='overview_page'),
     path('api/overview-trends/', views.overview_trends_api, name='overview_trends_api'),
+    path('api/rent-analysis-drill/', views.rent_analysis_drill_api, name='rent_analysis_drill_api'),
     path('sample/', views.sample_page, name='sample_page'),
     path('demographics/', views.demographics_analytics, name='demographics_analytics'),
     path('demographics/export/', views.demographics_export_csv, name='demographics_export_csv'),
@@ -39,7 +41,11 @@ urlpatterns = [
     path('api/trade-out-leases/', views.trade_out_lease_detail, name='trade_out_lease_detail'),
     path('api/unit-detail/', views.unit_detail_api, name='unit_detail_api'),
     path('api/rent-sqft-detail/', views.rent_sqft_detail_api, name='rent_sqft_detail_api'),
+    path('api/executed-rent-yoy-detail/', views.executed_rent_yoy_detail_api, name='executed_rent_yoy_detail_api'),
     path('api/revenue-breakdown/', views.revenue_breakdown_api, name='revenue_breakdown_api'),
+    path('api/revenue-trend/', views.revenue_trend_api, name='revenue_trend_api'),
+    path('api/yoy-revenue-breakdown/', views.yoy_revenue_breakdown_api, name='yoy_revenue_breakdown_api'),
+    path('api/yoy-expense-breakdown/', views.yoy_expense_breakdown_api, name='yoy_expense_breakdown_api'),
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
     path('api/delinquency-detail/', views.delinquency_detail_api, name='delinquency_detail_api'),
     path('api/kpi-trends/', views.kpi_trends_api, name='kpi_trends_api'),
@@ -77,6 +83,7 @@ urlpatterns = [
     path('acquisitions/market-research/', views.market_research_page, name='market_research'),
     path('api/market-research/', views.market_research_api, name='market_research_api'),
     path('api/property-snapshots/', views.property_snapshots_api, name='property_snapshots_api'),
+    path('api/service-card/<str:key>/', views.service_card_api, name='service_card_api'),
     path('api/activity-feed/', views.activity_feed_api, name='activity_feed_api'),
     path('api/budget-builder/load/', views.budget_builder_load, name='budget_builder_load'),
     path('api/budget-builder/save/', views.budget_builder_save, name='budget_builder_save'),
@@ -151,7 +158,13 @@ urlpatterns = [
     path('api/expense-templates/', views.expense_templates_api, name='expense_templates_api'),
     path('api/expense-templates/<int:pk>/', views.expense_template_detail_api, name='expense_template_detail_api'),
     path('api/expense-send-reminders/', views.expense_send_reminders_api, name='expense_send_reminders_api'),
+    path('api/expense-policy/', views.expense_policy_api, name='expense_policy_api'),
+    path('api/expense-action/<str:token>/', views.expense_action_token_api, name='expense_action_token_api'),
+    path('api/expense-delegations/', views.expense_delegation_api, name='expense_delegation_api'),
+    path('api/expense-delegations/<int:pk>/', views.expense_delegation_detail_api, name='expense_delegation_detail_api'),
     path('api/sms-receipt/', sms_receipt.sms_receipt_webhook, name='sms_receipt'),
+    path('api/bot/messages', teams_bot.bot_messages, name='bot_messages'),
+    path('api/scheduler-notify/', views.scheduler_notify, name='scheduler_notify'),
     # Expense Admin
     path('api/expense-gl-accounts/', views.expense_gl_accounts_api, name='expense_gl_accounts_api'),
     path('api/expense-gl-accounts/<int:pk>/', views.expense_gl_account_detail_api, name='expense_gl_account_detail_api'),
@@ -188,10 +201,16 @@ urlpatterns = [
     path('api/meeting/start/', views.meeting_start, name='meeting_start'),
     path('api/meeting/chunk/', views.meeting_chunk, name='meeting_chunk'),
     path('api/meeting/stop/', views.meeting_stop, name='meeting_stop'),
+    # Automation recorder
+    path('api/automation/record/', views.automation_record_start, name='automation_record_start'),
+    path('api/automation/record/stop/', views.automation_record_stop, name='automation_record_stop'),
+    path('api/automation/record/status/', views.automation_record_status, name='automation_record_status'),
     # Automation verifier
     path('api/automation/verify/', views.automation_verify, name='automation_verify'),
     path('api/automation/verify/status/', views.automation_verify_status, name='automation_verify_status'),
     # Project lifecycle
     path('api/project/create/', views.project_create_api, name='project_create_api'),
     path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
+    # Legal
+    path('terms/', views.terms_page, name='terms_page'),
 ]

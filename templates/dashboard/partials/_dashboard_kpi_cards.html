@@ -41,21 +41,21 @@
 <div style="font-size:18px;font-weight:700;color:#1D1B18;margin:24px 0 12px;">Operational KPIs</div>
 <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:24px;" class="db-kpi-grid">
 
-  <!-- Occupancy -->
-  <div class="health-card" id="occupancy-card" style="--card-accent:{% if kpi.occupancy_raw >= 95 %}#22915A{% elif kpi.occupancy_raw >= 93 %}#D47820{% else %}#D44040{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.occupancy_raw >= 95 %}#22915A{% elif kpi.occupancy_raw >= 93 %}#D47820{% else %}#D44040{% endif %};">
+  <!-- Avg Occupancy — matches Portfolio Overview design & formula -->
+  <div class="health-card" id="occupancy-card" style="--card-accent:#E8B74A;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #E8B74A;">
     <a class="db-drill-link" href="/drillthrough/occupancy/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
-    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Occupancy</div>
+    <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Avg Occupancy</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
-        <span class="kpi-tip">The percentage of total units currently occupied with an active lease, reflecting real-time physical occupancy across the portfolio.</span>
+        <span class="kpi-tip">Average physical occupancy percentage across all properties, excluding non-occupiable units.</span>
       </div>
-      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('occupancy');" title="View by property">
+      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('occupancy');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.occupancy }}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.total_units %}{{ kpi.occupied_units }} occupied &middot; {{ kpi.vacant_units }} vacant of {{ kpi.total_units }} units{% else %}Portfolio average{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.occupancy }}{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.total_units %}{{ kpi.occupied_units|intcomma }} occupied &middot; {{ kpi.vacant_units|intcomma }} vacant of {{ kpi.total_units|intcomma }} units{% else %}Portfolio average{% endif %}</div>
   </div>
 
   <!-- Exposure (8 Wks) -->
@@ -71,9 +71,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.exposure|floatformat:2 }}%</div>
-    {% if kpi.exposure_yoy %}<div class="db-yoy {% if kpi.exposure_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.exposure_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.exposure_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.exposure_unit_count %}{{ kpi.exposure_unit_count }} exposed{% if kpi.exposure_total_units %} of {{ kpi.exposure_total_units }} units{% else %} units{% endif %}{% else %}Portfolio exposure{% endif %}</div>
+    <div id="exp-card-value" style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.exposure|floatformat:2 }}%{% endif %}</div>
+    {% if not no_property_access and kpi.exposure_yoy %}<div class="db-yoy {% if kpi.exposure_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.exposure_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.exposure_yoy }}% YoY</div>{% endif %}
+    <div id="exp-card-sub" style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.exposure_unit_count %}{{ kpi.exposure_unit_count }} exposed{% if kpi.exposure_total_units %} of {{ kpi.exposure_total_units }} units{% else %} units{% endif %}{% else %}Portfolio exposure{% endif %}</div>
     {% if kpi.exposure_at_risk %}<div class="db-alert">{{ kpi.exposure_at_risk }} properties above 8%</div>{% endif %}
   </div>
 
@@ -90,9 +90,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.renewal_conversion|default:"0" }}%</div>
-    {% if kpi.renewal_yoy %}<div class="db-yoy {% if kpi.renewal_yoy_dir == 'up' %}up-good{% else %}down-bad{% endif %}">{% if kpi.renewal_yoy_dir == 'up' %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.renewal_expirations_count %}{{ kpi.renewal_renewed_count|intcomma }} of {{ kpi.renewal_expirations_count|intcomma }} leases renewed{% else %}Renewal rate{% endif %}</div>
+    <div id="rc-card-value" style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.renewal_conversion|default:"0" }}%{% endif %}</div>
+    {% if not no_property_access and kpi.renewal_yoy %}<div class="db-yoy {% if kpi.renewal_yoy_dir == 'up' %}up-good{% else %}down-bad{% endif %}">{% if kpi.renewal_yoy_dir == 'up' %}&#9650;{% else %}&#9660;{% endif %} {{ kpi.renewal_yoy }}% YoY</div>{% endif %}
+    <div id="rc-card-sub" style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.renewal_expirations_count %}{{ kpi.renewal_renewed_count|intcomma }} of {{ kpi.renewal_expirations_count|intcomma }} leases renewed{% else %}Renewal rate{% endif %}</div>
     {% if kpi.renewal_below_50 %}<div class="db-alert">{{ kpi.renewal_below_50 }} properties below 50%</div>{% endif %}
   </div>
 
@@ -110,8 +110,8 @@
       </button>
     </div>
     {% if kpi.avg_trade_out != None %}
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">${{ kpi.avg_trade_out|floatformat:0 }}</div>
-    <div style="font-size:11px;color:#6D6A63;">Avg trade out &middot; {{ kpi.trade_out_positive }}/{{ kpi.trade_out_count }} positive</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}${{ kpi.avg_trade_out|floatformat:0 }}{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% else %}Avg trade out &middot; {{ kpi.trade_out_positive }}/{{ kpi.trade_out_count }} positive{% endif %}</div>
     {% else %}
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">--</div>
     <div style="font-size:11px;color:#6D6A63;">Rent trade analysis</div>
@@ -131,27 +131,32 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.service_requests|intcomma }}</div>
-    {% if kpi.service_yoy %}<div class="db-yoy {% if kpi.service_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.service_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.service_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.service_avg_days %}avg {{ kpi.service_avg_days }} days open{% else %}Open work orders{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.service_requests|intcomma }}{% endif %}</div>
+    {% if not no_property_access and kpi.service_yoy %}<div class="db-yoy {% if kpi.service_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.service_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.service_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.service_avg_days %}avg {{ kpi.service_avg_days }} days open{% else %}Open work orders{% endif %}</div>
   </div>
 
-  <!-- Avg Turn Time -->
-  <div class="health-card" id="avg-turn-time-card" style="--card-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
-    <a class="db-drill-link" href="/drillthrough/avg-turn-time/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
+  <!-- Avg Turn Time (identical to Portfolio Overview) -->
+  <div class="health-card" id="avg-turn-time-card" style="position:relative;cursor:default;--card-accent:{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %};">
+    <a class="hc-drill-btn" href="/drillthrough/avg-turn-time/?return_url=/dashboard/" title="Open drillthrough">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+    </a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Avg Turn Time</div>
     <div class="hc-action-row">
-      <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        <span class="kpi-tip">The average number of days between a unit's move-out and its next move-in, measuring how quickly vacant units are turned, cleaned, and re-leased. Lower is better.</span>
+      <div class="kpi-tip-wrap hc-action-icon" style="background:{% if kpi.avg_turn_time > 14 %}#FEF2F2{% elif kpi.avg_turn_time > 10 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if kpi.avg_turn_time > 14 %}#D44040{% elif kpi.avg_turn_time > 10 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span class="kpi-tip">The average number of days it takes to prepare a vacated unit for a new resident, from move-out to move-in ready. Lower is better.</span>
       </div>
-      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('avg_turn_time');" title="View by property">
+      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('avg_turn_time');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
+      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openAvgTurnTimeChartModal();" title="12-month trend">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
+      </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span>{% if kpi.turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}</div>
-    {% if kpi.turn_yoy and not kpi.turn_is_mtd %}<div class="db-yoy {% if kpi.turn_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.turn_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.turn_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.turn_is_mtd %}{{ kpi.turn_unit_count }} units turned MTD{% elif kpi.turn_unit_count %}{{ kpi.turn_unit_count }} units in progress{% else %}{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% endif %}</div>
+    <div id="dbTurnTimeValue" style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span>{% if kpi.turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}{% endif %}</div>
+    {% if not no_property_access and kpi.turn_yoy and not kpi.turn_is_mtd %}<div class="db-yoy {% if kpi.turn_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.turn_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.turn_yoy }}% YoY</div>{% endif %}
+    <div id="dbTurnTimeSub" style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.turn_is_mtd %}{{ kpi.turn_unit_count }} units turned MTD{% elif kpi.turn_unit_count %}{{ kpi.turn_unit_count }} units in progress{% else %}{% if kpi.avg_turn_time > 14 %}Above target{% elif kpi.avg_turn_time > 10 %}Watch{% else %}On target{% endif %}{% endif %}</div>
     {% if kpi.turn_at_risk %}<div class="db-alert">{{ kpi.turn_at_risk }} properties above 14 days</div>{% endif %}
   </div>
 
@@ -174,9 +179,9 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.delinquency|floatformat:2 }}%</div>
-    {% if kpi.delinquency_yoy %}<div class="db-yoy {% if kpi.delinquency_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.delinquency_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.delinquency_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.delinquency_total %}{{ kpi.delinquency_total }} total past due{% else %}Portfolio delinquency{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.delinquency|floatformat:2 }}%{% endif %}</div>
+    {% if not no_property_access and kpi.delinquency_yoy %}<div class="db-yoy {% if kpi.delinquency_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.delinquency_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.delinquency_yoy }}% YoY</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.delinquency_total %}{{ kpi.delinquency_total }} total past due{% else %}Portfolio delinquency{% endif %}</div>
     {% if kpi.delinquency_at_risk %}<div class="db-alert">{{ kpi.delinquency_at_risk }} properties above 3%</div>{% endif %}
   </div>
 
@@ -188,13 +193,13 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
         <span class="kpi-tip">The year-over-year change in average executed (signed) lease rent, showing how new and renewal lease rates compare to the same period last year.</span>
       </div>
-      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('executed_rent_yoy');" title="View by property">
+      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('executed_rent_yoy');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.executed_rent_yoy }}</div>
-    {% if kpi.executed_rent_ss_label %}<div style="font-size:10px;color:#22915A;font-weight:600;margin-bottom:4px;">{{ kpi.executed_rent_ss_label }}</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.avg_rent %}{{ kpi.avg_rent }} avg rent{% if kpi.rent_yoy_dollar %} &middot; {{ kpi.rent_yoy_dollar }} vs PY{% endif %}{% else %}Executed rent change{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.executed_rent_yoy|default:"&mdash;" }}{% endif %}</div>
+    {% if not no_property_access and kpi.executed_rent_ss_label %}<div style="font-size:10px;color:#22915A;font-weight:600;margin-bottom:4px;">{{ kpi.executed_rent_ss_label }}</div>{% endif %}
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.avg_rent %}{{ kpi.avg_rent }} avg rent{% if kpi.rent_yoy_dollar %} &middot; {{ kpi.rent_yoy_dollar }} vs PY{% endif %}{% else %}Executed rent change{% endif %}</div>
     {% if kpi.executed_rent_full_note %}<div class="kpi-tip-wrap" style="margin-top:4px;"><div style="font-size:9px;color:#94A3B8;cursor:help;border-bottom:1px dotted #94A3B8;display:inline;">Full portfolio context</div><span class="kpi-tip" style="width:260px;">{{ kpi.executed_rent_full_note }}</span></div>{% endif %}
   </div>
 
@@ -210,28 +215,50 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.in_place_rent_sqft }}</div>
-    <div style="font-size:11px;color:#6D6A63;">Per square foot</div>
+    <div style="display:flex;gap:16px;align-items:baseline;margin-bottom:6px;">
+      <div>
+        <div style="font-size:10px;font-weight:600;color:#6D6A63;margin-bottom:2px;">Eff/SqFt</div>
+        <div style="font-size:22px;font-weight:700;color:#2E86C1;line-height:1;">{% if no_property_access %}&mdash;{% else %}{{ kpi.in_place_eff_sqft|default:"&mdash;" }}{% endif %}</div>
+        {% if not no_property_access and kpi.in_place_eff_sqft_yoy %}
+        <div style="font-size:10px;margin-top:2px;color:{% if kpi.in_place_eff_sqft_yoy_up %}#22915A{% else %}#D44040{% endif %};font-weight:600;">
+          {% if kpi.in_place_eff_sqft_yoy_up %}&uarr;{% else %}&darr;{% endif %} {{ kpi.in_place_eff_sqft_yoy }}% YoY
+        </div>
+        {% endif %}
+      </div>
+      <div>
+        <div style="font-size:10px;font-weight:600;color:#6D6A63;margin-bottom:2px;">Gross/SqFt</div>
+        <div style="font-size:22px;font-weight:700;color:#8E44AD;line-height:1;">{% if no_property_access %}&mdash;{% else %}{{ kpi.in_place_gross_sqft|default:"&mdash;" }}{% endif %}</div>
+        {% if not no_property_access and kpi.in_place_gross_sqft_yoy %}
+        <div style="font-size:10px;margin-top:2px;color:{% if kpi.in_place_gross_sqft_yoy_up %}#22915A{% else %}#D44040{% endif %};font-weight:600;">
+          {% if kpi.in_place_gross_sqft_yoy_up %}&uarr;{% else %}&darr;{% endif %} {{ kpi.in_place_gross_sqft_yoy }}% YoY
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% else %}Per square foot{% endif %}</div>
   </div>
 
   <!-- YoY Operating Revenue -->
-  <div class="health-card" id="operating-revenue-yoy-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+  <div class="health-card" id="operating-revenue-yoy-card" style="--card-accent:{% if kpi.rev_yoy_up %}#22915A{% elif kpi.rev_yoy_pct is not None %}#D44040{% else %}#2E86C1{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.rev_yoy_up %}#22915A{% elif kpi.rev_yoy_pct is not None %}#D44040{% else %}#2E86C1{% endif %};">
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">YoY Operating Revenue</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-        <span class="kpi-tip">The year-over-year change in total operating revenue, including rental income and other fees, compared to the same period in the prior year.</span>
+        <span class="kpi-tip">Year-over-year change in total operating revenue for active non-LivCor properties. Compares current period revenue to the same month in the prior year, using recap mapping for recapitalized properties.</span>
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('yoy_operating_revenue');" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.yoy_revenue }}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.current_revenue %}{{ kpi.current_revenue }} current{% else %}Revenue change{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% elif kpi.yoy_revenue %}{{ kpi.yoy_revenue }}{% else %}&mdash;{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">
+      {% if no_property_access %}No data &mdash; no property access{% elif kpi.current_revenue and kpi.prior_revenue %}{{ kpi.current_revenue }}{% if kpi.rev_yoy_label %} ({{ kpi.rev_yoy_label }}){% endif %} · {{ kpi.prior_revenue }} prior yr{% elif kpi.current_revenue %}{{ kpi.current_revenue }} current{% else %}Revenue change{% endif %}
+      {% if not no_property_access and kpi.rev_yoy_prop_count %}<span style="color:#94A3B8;"> ({{ kpi.rev_yoy_prop_count }} properties)</span>{% endif %}
+    </div>
   </div>
 
   <!-- YoY Expense -->
-  <div class="health-card" id="expense-yoy-card" style="--card-accent:#2E86C1;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid #2E86C1;">
+  <div class="health-card" id="expense-yoy-card" style="--card-accent:{% if kpi.exp_yoy_up %}#D44040{% elif kpi.current_expense %}#22915A{% else %}#2E86C1{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.exp_yoy_up %}#D44040{% elif kpi.current_expense %}#22915A{% else %}#2E86C1{% endif %};">
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">YoY Expense</div>
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
@@ -242,8 +269,13 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.yoy_expense }}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.current_expense %}{{ kpi.current_expense }} current{% else %}Expense change{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% elif kpi.yoy_expense %}{{ kpi.yoy_expense }}{% else %}&mdash;{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">
+      {% if no_property_access %}No data &mdash; no property access{% elif kpi.current_expense and kpi.prior_expense %}{{ kpi.current_expense }} current · {{ kpi.prior_expense }} prior yr{% elif kpi.current_expense %}{{ kpi.current_expense }} current{% else %}Expense change{% endif %}
+    </div>
+    {% if not no_property_access and kpi.exp_yoy_dollar %}
+    <div style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ kpi.exp_yoy_dollar }} change</div>
+    {% endif %}
   </div>
 
   <!-- NOI % of Revenue -->
@@ -258,8 +290,8 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{{ kpi.noi_pct }}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if kpi.current_revenue_display %}{{ kpi.current_revenue_display }} revenue{% if kpi.current_noi %} &middot; {{ kpi.current_noi }} NOI{% endif %}{% else %}Operating efficiency{% endif %}</div>
+    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.noi_pct|default:"&mdash;" }}{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.current_revenue_display %}{{ kpi.current_revenue_display }} revenue{% if kpi.current_noi %} &middot; {{ kpi.current_noi }} NOI{% endif %}{% else %}Operating efficiency{% endif %}</div>
   </div>
 
 </div>

@@ -3,12 +3,30 @@ Email notifications for the Expense Management system.
 All sends are fire-and-forget: failures are logged but never raise.
 """
 import logging
+import secrets
+from datetime import timedelta
 from django.core.mail import send_mail
 from django.conf import settings
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 SITE_URL = getattr(settings, 'SITE_URL', 'https://olympus.olympusproperty.com')
+
+
+def _create_action_token(user, action, entity_type, entity_pk):
+    """Create a one-time token for email-based approve/reject (expires in 7 days)."""
+    from .models import ExpenseActionToken
+    token = secrets.token_urlsafe(32)
+    ExpenseActionToken.objects.create(
+        token=token,
+        user=user,
+        action=action,
+        entity_type=entity_type,
+        entity_pk=entity_pk,
+        expires_at=timezone.now() + timedelta(days=7),
+    )
+    return token
 
 
 def _send(subject, body, recipients):
@@ -41,34 +59,82 @@ def _approver_emails_for_expense(expense):
     return emails
 
 
+def _apply_delegations(approver_users):
+    """Swap out any approver who has an active delegation for their delegate."""
+    from .models import ExpenseDelegation
+    today = timezone.now().date()
+    active_delegations = ExpenseDelegation.objects.filter(
+        is_active=True, start_date__lte=today, end_date__gte=today
+    ).select_related('delegator', 'delegate')
+
+    delegator_map = {}
+    for d in active_delegations:
+        delegator_map[d.delegator_id] = d.delegate
+
+    final = []
+    seen = set()
+    for user in approver_users:
+        target = delegator_map.get(user.id, user)
+        if target.id not in seen:
+            final.append(target)
+            seen.add(target.id)
+    return final
+
+
 def notify_submission(expense_or_report):
-    """Notify approvers when an expense or report is submitted."""
+    """Notify approvers when an expense or report is submitted, with one-click approve/reject links."""
+    from .models import ExpenseUserRole
+    from django.contrib.auth.models import User
+
     obj = expense_or_report
     is_report = hasattr(obj, 'report_number')
     ref = obj.report_number if is_report else obj.expense_number
     amount = obj.total_amount if is_report else obj.amount
     prop = 'Multiple' if is_report else (obj.property_name or f'Property {obj.property_number}')
     submitter = obj.submitted_by.get_full_name() or obj.submitted_by.email
+    entity_type = 'report' if is_report else 'expense'
 
     if is_report:
-        from .models import ExpenseUserRole
         role_qs = ExpenseUserRole.objects.filter(
             role__in=['manager', 'finance_admin']
         ).select_related('user')
-        recipients = [r.user.email for r in role_qs]
+        approver_users = [r.user for r in role_qs]
     else:
-        recipients = _approver_emails_for_expense(obj)
+        role_qs = ExpenseUserRole.objects.filter(
+            role__in=['manager', 'finance_admin']
+        ).select_related('user')
+        approver_users = []
+        for r in role_qs:
+            if r.all_properties or r.role == 'finance_admin':
+                approver_users.append(r.user)
+            elif obj.property_number and obj.property_number in (r.scoped_property_numbers or []):
+                approver_users.append(r.user)
+
+    # Apply active delegations (swap out-of-office approvers for their delegates)
+    approver_users = _apply_delegations(approver_users)
 
     subject = f'[Olympus Expenses] New submission requires approval \u2013 {ref}'
-    body = (
-        f'A new expense submission requires your review.\n\n'
-        f'Reference:    {ref}\n'
-        f'Submitted by: {submitter}\n'
-        f'Amount:       ${float(amount):,.2f}\n'
-        f'Property:     {prop}\n\n'
-        f'Review at: {SITE_URL}/expenses/?review={obj.pk}\n'
-    )
-    _send(subject, body, recipients)
+
+    # Send individual emails with personalized one-click links
+    for approver in approver_users:
+        try:
+            approve_token = _create_action_token(approver, 'approve', entity_type, obj.pk)
+            reject_token = _create_action_token(approver, 'reject', entity_type, obj.pk)
+
+            body = (
+                f'A new expense submission requires your review.\n\n'
+                f'Reference:    {ref}\n'
+                f'Submitted by: {submitter}\n'
+                f'Amount:       ${float(amount):,.2f}\n'
+                f'Property:     {prop}\n\n'
+                f'--- Quick Actions ---\n'
+                f'Approve: {SITE_URL}/api/expense-action/{approve_token}/\n'
+                f'Reject:  {SITE_URL}/api/expense-action/{reject_token}/\n\n'
+                f'Or review in detail: {SITE_URL}/expenses/?review={obj.pk}\n'
+            )
+            _send(subject, body, [approver.email])
+        except Exception as exc:
+            logger.warning('Failed to send approval email to %s: %s', approver.email, exc)
 
 
 def notify_approved(expense_or_report):

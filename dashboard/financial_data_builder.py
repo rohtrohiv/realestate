@@ -419,9 +419,20 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     # Filter out LivCor if requested
     if investor_exclude:
         exclude_codes = set()
+        # Also check SOT view as fallback for properties missing from latest trend snapshot
+        sot_investors = {}
+        try:
+            from django.db import connection as _conn
+            with _conn.cursor() as _cur:
+                _cur.execute("SELECT property_code, equity_partner FROM web_ai.vw_property_source_of_truth WHERE equity_partner IS NOT NULL")
+                for _row in _cur.fetchall():
+                    sot_investors[str(_row[0])] = _row[1]
+        except Exception:
+            pass
         for code in all_prop_codes:
             meta = prop_meta.get(code, {})
-            if meta.get('investor', '').lower() == investor_exclude.lower():
+            investor = meta.get('investor', '') or sot_investors.get(code, '')
+            if investor.lower() == investor_exclude.lower():
                 exclude_codes.add(code)
         all_prop_codes -= exclude_codes
 
@@ -431,6 +442,10 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
         all_prop_codes -= _get_disposed_property_codes()
     except Exception:
         logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
+
+    # Exclude legacy recap codes — their new codes already represent them
+    _RECAP_LEGACY_CODES = {'328', '351', '329', '131', '142'}
+    all_prop_codes -= _RECAP_LEGACY_CODES
 
     # ── 3. Get property names/units from financial tables ─────────────────
     # Some properties might not be in OlympusLeaseTrendAnalysis
@@ -640,9 +655,11 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
             prop_data['bs'] = bs_data
 
         # Skip properties with negligible revenue (noise)
+        # Exception: properties in the Portfolio Excel are always included (pre-opening, etc.)
+        _ALWAYS_INCLUDE = {'470'}  # Olympus by the Sea
         actual_rev = abs(prop_data.get('kpis', {}).get('rev', 0))
         budget_rev = abs(prop_data.get('budget', {}).get('kpis', {}).get('rev', 0)) if prop_data.get('budget') else 0
-        if actual_rev < 50000 and budget_rev < 50000:
+        if actual_rev < 50000 and budget_rev < 50000 and code not in _ALWAYS_INCLUDE:
             continue
 
         props.append(prop_data)
@@ -1191,7 +1208,7 @@ def _build_statement(actual_rows, months):
 def _build_yoy(summary_rows):
     """Build year-over-year data from IncomeStatementSummary."""
     if not summary_rows:
-        return {'ytd': {}, 'yoy_stmt': [], 'yoy_chart': []}
+        return {'ytd': {}, 'yoy_stmt': [], 'yoy_chart': [], 'ytd_meta': None}
 
     # ── YTD comparison ────────────────────────────────────────────────────
     ytd_data = {}
@@ -1216,6 +1233,26 @@ def _build_yoy(summary_rows):
             'prior': _to_int(prior),
             'diff': _to_int(current - prior),
         }
+
+    # ── YTD per-line-item (for Annual Trend tab comparison columns) ──────
+    ytd_by_name = {}       # account_name -> current YTD amount
+    prior_ytd_by_name = {} # account_name -> prior YTD amount
+    diff_by_name = {}      # account_name -> period_diff
+    pct_by_name = {}       # account_name -> period_pct_var
+    ytd_year = None
+    prior_ytd_year = None
+    for r in summary_rows:
+        name = r['account_name']
+        if r['period_type'] == 'ytd':
+            ytd_by_name[name] = _to_float(r['amount'])
+            if r.get('period_diff') is not None:
+                diff_by_name[name] = _to_float(r['period_diff'])
+            if r.get('period_pct_var') is not None:
+                pct_by_name[name] = _to_float(r['period_pct_var'])
+            ytd_year = r['year']
+        elif r['period_type'] == 'prior_ytd':
+            prior_ytd_by_name[name] = _to_float(r['amount'])
+            prior_ytd_year = r['year']
 
     # ── YoY statement (annual totals by year) ─────────────────────────────
     annual_by_name = defaultdict(dict)  # account_name -> {year: amount}
@@ -1266,12 +1303,18 @@ def _build_yoy(summary_rows):
     def _row(name):
         years_data = annual_by_name.get(name, {})
         y_dict = {str(yr): _to_int(years_data.get(yr, 0)) for yr in all_years}
+        # YTD comparison columns
+        pytd = _to_int(prior_ytd_by_name.get(name, 0))
+        cytd = _to_int(ytd_by_name.get(name, 0))
+        diff = _to_int(diff_by_name.get(name, 0))
+        pct = round(pct_by_name[name], 2) if name in pct_by_name else None
+        ytd_c = {'pytd': pytd, 'cytd': cytd, 'diff': diff, 'pct': pct}
         if name in _GRAND_NAMES:
-            return {'n': name, 'l': 0, 't': 'grand', 'y': y_dict}
+            return {'n': name, 'l': 0, 't': 'grand', 'y': y_dict, 'c': ytd_c}
         elif name.startswith('Total '):
-            return {'n': name, 'l': 0, 't': 'total', 'y': y_dict}
+            return {'n': name, 'l': 0, 't': 'total', 'y': y_dict, 'c': ytd_c}
         else:
-            return {'n': name, 'l': 2, 't': 'item', 'y': y_dict}
+            return {'n': name, 'l': 2, 't': 'item', 'y': y_dict, 'c': ytd_c}
 
     yoy_stmt = []
 
@@ -1371,7 +1414,13 @@ def _build_yoy(summary_rows):
             'noi_margin': noi_margin,
         })
 
-    return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart}
+    # YTD period labels for column headers
+    ytd_meta = None
+    if ytd_year or prior_ytd_year:
+        ytd_meta = {'prior_yr': prior_ytd_year, 'current_yr': ytd_year}
+
+    return {'ytd': ytd, 'yoy_stmt': yoy_stmt, 'yoy_chart': yoy_chart,
+            'ytd_meta': ytd_meta}
 
 
 def _build_budget(budget_rows, units, summary_rows=None):

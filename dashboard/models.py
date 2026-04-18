@@ -1726,6 +1726,45 @@ class ExpenseApprovalSettings(models.Model):
         return f"Approval Settings ({self.key})"
 
 
+class ExpenseActionToken(models.Model):
+    """One-time token for approving/rejecting from email."""
+    token = models.CharField(max_length=64, unique=True)
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE)
+    action = models.CharField(max_length=10)  # 'approve' or 'reject'
+    entity_type = models.CharField(max_length=10)  # 'expense' or 'report'
+    entity_pk = models.IntegerField()
+    used = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = '"web_ai"."expense_action_token"'
+
+    def __str__(self):
+        return f"{self.action} {self.entity_type}:{self.entity_pk} by {self.user}"
+
+
+class ExpenseDelegation(models.Model):
+    """Temporary delegation of approval authority (out of office)."""
+    delegator = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='expense_delegations_out'
+    )
+    delegate = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='expense_delegations_in'
+    )
+    start_date = models.DateField()
+    end_date = models.DateField()
+    reason = models.CharField(max_length=255, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_delegation"'
+
+    def __str__(self):
+        return f"{self.delegator} → {self.delegate} ({self.start_date} to {self.end_date})"
+
+
 class SiteVisit(models.Model):
     """Tracks site visits to properties, with optional Outlook calendar integration."""
     VISIT_TYPE_CHOICES = [
@@ -1877,6 +1916,7 @@ class OllyEmployee(models.Model):
     original_hire_date = models.DateField(null=True, blank=True)
     termination_date = models.DateField(null=True, blank=True)
     tenure_years = models.FloatField(null=True, blank=True)  # Last Hire Years
+    birth_date = models.DateField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -1936,6 +1976,63 @@ class OllyAccessTier(models.Model):
         if self.user:
             return f"{self.user.get_full_name() or self.user.username} -> {self.tier}"
         return f"[{self.job_title_pattern or self.property_name_pattern}] -> {self.tier}"
+
+
+class OllyBotConversation(models.Model):
+    """Stores Bot Framework conversation references for proactive messaging.
+
+    When a user installs or messages the Olly bot in Teams, we save
+    the conversation reference so we can message them later without
+    them initiating first.
+    """
+    user_aad_id = models.CharField(max_length=255, unique=True, help_text='Azure AD object ID of the user')
+    user_name = models.CharField(max_length=255, blank=True, default='')
+    conversation_id = models.CharField(max_length=500, blank=True, default='')
+    conversation_ref = models.TextField(help_text='JSON-serialized ConversationReference from Bot Framework')
+    chat_history = models.TextField(blank=True, default='', help_text='JSON array of recent chat messages for AI context')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."olly_bot_conversation"'
+
+    def __str__(self):
+        return f"BotConv: {self.user_name} ({self.user_aad_id[:8]}...)"
+
+
+class OllyMonitorJob(models.Model):
+    """A web page monitoring job managed by Olly via Teams.
+
+    Olly periodically fetches the target URL and checks whether the
+    user-specified condition is met (e.g. 'registration is complete').
+    Status updates are posted to the user's Olly-AI Teams chat.
+    """
+    STATUS_CHOICES = [
+        ('pending_url', 'Waiting for URL'),
+        ('active', 'Actively Monitoring'),
+        ('paused', 'Paused'),
+        ('condition_met', 'Condition Met'),
+        ('stopped', 'Stopped'),
+    ]
+
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='olly_monitors')
+    url = models.URLField(max_length=2000, blank=True, default='')
+    condition = models.TextField(help_text='What to look for, e.g. "registration is complete"')
+    interval_minutes = models.PositiveIntegerField(default=120, help_text='How often to check (minutes)')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_url')
+    teams_chat_id = models.CharField(max_length=500, blank=True, default='')
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_result = models.TextField(blank=True, default='', help_text='Summary of what was found on last check')
+    check_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."olly_monitor_job"'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Monitor #{self.pk}: {self.condition[:50]} ({self.status})"
 
 
 class EliseAIMetrics(models.Model):
@@ -2028,3 +2125,125 @@ class SmsPhoneRegistry(models.Model):
 
     def __str__(self):
         return f"{self.phone_digits} → {self.user.email}"
+
+
+class ForecastHistory(models.Model):
+    """Stores daily forecast snapshots for accuracy tracking.
+
+    Replaces the old _forecast_history.json file approach.
+    Each row = one (date, month-label) prediction.
+    """
+    forecast_date = models.DateField(db_index=True)
+    label = models.CharField(max_length=10)          # e.g. 'May-26'
+    occupancy = models.DecimalField(max_digits=5, decimal_places=1)
+    revenue = models.DecimalField(max_digits=10, decimal_places=2)
+
+    class Meta:
+        db_table = '"web_ai"."forecast_history"'
+        unique_together = (('forecast_date', 'label'),)
+
+
+class AzureGroupCache(models.Model):
+    """DB-level cache for Azure AD group UUID → display name mappings.
+
+    Survives server restarts (unlike LocMemCache) so the first login after
+    a deploy does not need to call Microsoft Graph for every group.
+    """
+    group_uuid = models.CharField(max_length=36, unique=True, db_index=True)
+    display_name = models.CharField(max_length=256)
+    last_resolved = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."azure_group_cache"'
+
+    def __str__(self):
+        return f"{self.group_uuid} -> {self.display_name}"
+
+
+class ConcessionByUnit(models.Model):
+    """Per-unit concession data from OneSite Rents Concessions reports.
+
+    Change-tracking: lookup by (pms_id, bldg_unit, is_current=True).
+    If lease_start_date shifts >14 days AND move_in_date is not NULL,
+    old record is marked is_current=False and a new record is inserted.
+    Otherwise the existing record is updated in place.
+
+    Connects to other unit-level models via site_id_property_unit_number
+    which equals '{pms_id}_{bldg_unit}'.
+    """
+    pms_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=200)
+    bldg_unit = models.CharField(max_length=30)
+    site_id_property_unit_number = models.CharField(max_length=60, db_index=True,
+        help_text='Computed: {pms_id}_{bldg_unit} — join key to other unit tables')
+    floorplan = models.CharField(max_length=30, blank=True, default='')
+    resident_name = models.CharField(max_length=200, blank=True, default='')
+    move_in_date = models.DateField(null=True, blank=True)
+    lease_start_date = models.DateField(null=True, blank=True)
+    total_conc_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    total_conc_remaining = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    conc_end_date = models.DateField(null=True, blank=True)
+    conc_end_date_extended = models.BooleanField(default=False,
+        help_text='True if billing end date is past lease end (asterisk in report)')
+    lease_term = models.IntegerField(null=True, blank=True)
+    market_rent = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    lease_rent = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    current_month_conc = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    report_date = models.DateField(help_text='Date from the report header')
+    is_current = models.BooleanField(default=True, db_index=True,
+        help_text='False = superseded by a newer record for this unit')
+    insert_date = models.DateTimeField(auto_now_add=True)
+    last_update_date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."concession_by_unit"'
+        indexes = [
+            models.Index(fields=['pms_id', 'bldg_unit', 'is_current']),
+            models.Index(fields=['site_id_property_unit_number', 'is_current']),
+            models.Index(fields=['lease_start_date']),
+            models.Index(fields=['report_date']),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.site_id_property_unit_number = f"{self.pms_id}_{self.bldg_unit}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.pms_id} {self.bldg_unit} — {self.resident_name}"
+
+
+class ConcessionProjectionByUnit(models.Model):
+    """Monthly concession projections per unit from OneSite Rents reports.
+
+    Stores one row per unit per projection month (normalized).
+    Upserted on each import by (pms_id, bldg_unit, projection_year, projection_month).
+    """
+    pms_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=200)
+    bldg_unit = models.CharField(max_length=30)
+    site_id_property_unit_number = models.CharField(max_length=60, db_index=True)
+    floorplan = models.CharField(max_length=30, blank=True, default='')
+    resident_name = models.CharField(max_length=200, blank=True, default='')
+    projection_year = models.SmallIntegerField()
+    projection_month = models.SmallIntegerField()
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    is_future = models.BooleanField(default=False,
+        help_text='True for the "Future" bucket (beyond 12-month window)')
+    report_date = models.DateField()
+    insert_date = models.DateTimeField(auto_now_add=True)
+    last_update_date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."concession_projection_by_unit"'
+        unique_together = ('pms_id', 'bldg_unit', 'projection_year', 'projection_month', 'is_future')
+        indexes = [
+            models.Index(fields=['pms_id', 'bldg_unit']),
+            models.Index(fields=['report_date']),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.site_id_property_unit_number = f"{self.pms_id}_{self.bldg_unit}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.pms_id} {self.bldg_unit} — {self.projection_year}-{self.projection_month:02d}"

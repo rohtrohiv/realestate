@@ -668,79 +668,93 @@ document.addEventListener('DOMContentLoaded', function(){
 
 <!-- ── Property Detail Table JS ── -->
 <script>
-(function(){
-  var snapData = [];
-  try { snapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
-  if(!snapData || !snapData.length) return;
-  var LIMIT = 10, expanded = false, sortCol = 'new_to', sortAsc = true;
-  var riskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
-  var riskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _toSnapData = [];
+try { _toSnapData = JSON.parse('{{ property_snapshot_json|escapejs }}'); } catch(e){}
 
-  snapData.forEach(function(p){
+var _toRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
+var _toRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _toLIMIT = 10, _toExpanded = false, _toSortCol = 'new_to', _toSortAsc = true, _toRiskFilter = null;
+
+if (_toSnapData && _toSnapData.length) {
+  _toSnapData.forEach(function(p){
     p.new_to = p.new_avg_dollar || 0;
     p.ren_to = p.renewal_avg_dollar || 0;
     p.total_conc = (p.new_total_conc || 0) + (p.renewal_total_conc || 0);
     p.risk = (p.new_to < -200 || p.ren_to < -50) ? 'high' : (p.new_to < 0 || p.ren_to < 0) ? 'watch' : 'ok';
   });
 
-  var riskCounts = {high:0, watch:0, ok:0};
-  snapData.forEach(function(p){ riskCounts[p.risk]++; });
-  var pillsEl = document.getElementById('toPropRiskPills');
-  if(pillsEl){
-    pillsEl.innerHTML =
-      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D44040;color:#D44040;">High Risk ('+riskCounts.high+')</span>' +
-      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #D47820;color:#D47820;">Watch ('+riskCounts.watch+')</span>' +
-      '<span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid #22915A;color:#22915A;">On Track ('+riskCounts.ok+')</span>';
+  var _toRiskCounts = {high:0, watch:0, ok:0};
+  _toSnapData.forEach(function(p){ _toRiskCounts[p.risk]++; });
+
+  var _toPillsEl = document.getElementById('toPropRiskPills');
+  if (_toPillsEl) {
+    _toPillsEl.innerHTML = ['high','watch','ok'].map(function(r){
+      return '<span id="toRiskPill_'+r+'" style="padding:6px 16px;border-radius:20px;font-size:13px;font-weight:600;border:2px solid '+_toRiskColors[r]+';color:'+_toRiskColors[r]+';background:#fff;cursor:pointer;transition:background .15s,color .15s;user-select:none;" onclick="filterToPropRisk(\''+r+'\')">'+_toRiskLabels[r]+' ('+_toRiskCounts[r]+')</span>';
+    }).join('');
   }
+}
 
-  function fmt$(v){ return v >= 0 ? '+$'+Math.round(v).toLocaleString() : '-$'+Math.abs(Math.round(v)).toLocaleString(); }
-  function fmtConc(v){ return '$'+Math.round(Math.abs(v)).toLocaleString(); }
+function _toFmt$(v){ return v >= 0 ? '+$'+Math.round(v).toLocaleString() : '-$'+Math.abs(Math.round(v)).toLocaleString(); }
+function _toFmtConc(v){ return '$'+Math.round(Math.abs(v)).toLocaleString(); }
 
-  function render(){
-    var data = snapData.slice().sort(function(a,b){
-      var va, vb;
-      if(sortCol==='name'){ va=(a.property_name||'').toLowerCase(); vb=(b.property_name||'').toLowerCase(); return sortAsc?va.localeCompare(vb):vb.localeCompare(va); }
-      if(sortCol==='new') { va=a.new_leases||0; vb=b.new_leases||0; }
-      else if(sortCol==='renewals') { va=a.renewals||0; vb=b.renewals||0; }
-      else if(sortCol==='new_to') { va=a.new_to; vb=b.new_to; }
-      else if(sortCol==='ren_to') { va=a.ren_to; vb=b.ren_to; }
-      else if(sortCol==='conc') { va=a.total_conc; vb=b.total_conc; }
-      else { va=0; vb=0; }
-      return sortAsc?(va-vb):(vb-va);
-    });
-    var show = expanded ? data : data.slice(0,LIMIT);
-    var html = '';
-    show.forEach(function(p){
-      var dot = riskColors[p.risk];
-      var newClr = p.new_to >= 0 ? '#22915A' : '#D44040';
-      var renClr = p.ren_to >= 0 ? '#22915A' : '#D44040';
-      html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
-        + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+(p.property_name||'--')+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.new_leases||0)+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.renewals||0)+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+newClr+';">'+fmt$(p.new_to)+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+renClr+';">'+fmt$(p.ren_to)+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;">'+fmtConc(p.total_conc)+'</td>'
-        + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+riskLabels[p.risk]+'</span></td>'
-        + '</tr>';
-    });
-    document.getElementById('toPropTableBody').innerHTML = html;
-    var seeAll = document.getElementById('toPropSeeAll');
-    if(seeAll) seeAll.style.display = data.length > LIMIT ? 'block' : 'none';
-    if(!expanded && seeAll) document.getElementById('toPropExpandBtn').textContent = 'See all ' + data.length + ' properties';
-  }
+function _toRender(){
+  var data = _toSnapData.slice();
+  if (_toRiskFilter) data = data.filter(function(p){ return p.risk === _toRiskFilter; });
+  data.sort(function(a,b){
+    var va, vb;
+    if(_toSortCol==='name'){ va=(a.property_name||'').toLowerCase(); vb=(b.property_name||'').toLowerCase(); return _toSortAsc?va.localeCompare(vb):vb.localeCompare(va); }
+    if(_toSortCol==='new') { va=a.new_leases||0; vb=b.new_leases||0; }
+    else if(_toSortCol==='renewals') { va=a.renewals||0; vb=b.renewals||0; }
+    else if(_toSortCol==='new_to') { va=a.new_to; vb=b.new_to; }
+    else if(_toSortCol==='ren_to') { va=a.ren_to; vb=b.ren_to; }
+    else if(_toSortCol==='conc') { va=a.total_conc; vb=b.total_conc; }
+    else { va=0; vb=0; }
+    return _toSortAsc?(va-vb):(vb-va);
+  });
+  var show = _toExpanded ? data : data.slice(0,_toLIMIT);
+  var html = '';
+  show.forEach(function(p){
+    var dot = _toRiskColors[p.risk];
+    var newClr = p.new_to >= 0 ? '#22915A' : '#D44040';
+    var renClr = p.ren_to >= 0 ? '#22915A' : '#D44040';
+    html += '<tr style="border-bottom:1px solid #F1F5F9;" onmouseover="this.style.background=\'#FDFCFA\'" onmouseout="this.style.background=\'\'">'
+      + '<td style="padding:10px 12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+dot+';margin-right:8px;"></span>'+(p.property_name||'--')+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.new_leases||0)+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:#273B56;">'+(p.renewals||0)+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+newClr+';">'+_toFmt$(p.new_to)+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+renClr+';">'+_toFmt$(p.ren_to)+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;">'+_toFmtConc(p.total_conc)+'</td>'
+      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+_toRiskLabels[p.risk]+'</span></td>'
+      + '</tr>';
+  });
+  document.getElementById('toPropTableBody').innerHTML = html;
+  var seeAll = document.getElementById('toPropSeeAll');
+  if(seeAll) seeAll.style.display = data.length > _toLIMIT ? 'block' : 'none';
+  var btn = document.getElementById('toPropExpandBtn');
+  if(btn) btn.textContent = _toExpanded ? 'Show less' : 'See all ' + data.length + ' properties';
+}
 
-  window.sortToPropTable = function(col){
-    if(sortCol===col) sortAsc=!sortAsc; else { sortCol=col; sortAsc=col==='name'; }
-    render();
-  };
-  window.toggleToPropExpand = function(){
-    expanded = !expanded;
-    document.getElementById('toPropExpandBtn').textContent = expanded ? 'Show less' : 'See all';
-    render();
-  };
-  render();
-})();
+function sortToPropTable(col){
+  if(_toSortCol===col) _toSortAsc=!_toSortAsc; else { _toSortCol=col; _toSortAsc=col==='name'; }
+  _toRender();
+}
+function toggleToPropExpand(){
+  _toExpanded = !_toExpanded;
+  _toRender();
+}
+function filterToPropRisk(r){
+  _toRiskFilter = _toRiskFilter === r ? null : r;
+  ['high','watch','ok'].forEach(function(k){
+    var el = document.getElementById('toRiskPill_'+k);
+    if (!el) return;
+    var active = (k === _toRiskFilter);
+    el.style.background = active ? _toRiskColors[k] : '#fff';
+    el.style.color = active ? '#fff' : _toRiskColors[k];
+  });
+  _toRender();
+}
+
+if (_toSnapData && _toSnapData.length) _toRender();
 </script>
 {% if is_developer %}
 <div id="drillServiceCardModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">

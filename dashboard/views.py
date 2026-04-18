@@ -30,42 +30,134 @@ from .models import *  # noqa: F401,F403
 from .services import DashboardPageService
 from .page_registry import register_page
 
-GRAPH_GROUP_ENDPOINT = "https://graph.microsoft.com/v1.0/groups/{group_id}?$select=id,displayName"
 GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
 GRAPH_GROUP_CACHE_SECONDS = 3600
+GRAPH_BATCH_ENDPOINT = "https://graph.microsoft.com/v1.0/$batch"
+GRAPH_BATCH_MAX = 20  # Microsoft Graph $batch limit per request
+
+def _get_locmem_cache():
+	"""Return the fast process-local cache (falls back to default if 'locmem' alias missing)."""
+	from django.core.cache import caches
+	try:
+		return caches['locmem']
+	except Exception:
+		return cache
 
 
 def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache: bool = False) -> Dict[str, str]:
+	"""Resolve Azure AD group UUIDs to display names.
+
+	Resolution order (L1 → L2 → L3):
+	  1. LocMemCache (process-local, fast)
+	  2. AzureGroupCache DB table (survives restarts, shared across workers)
+	  3. Microsoft Graph $batch API (one HTTP call for up to 20 groups)
+	"""
 	if not graph_token or not group_ids:
 		return {}
-	headers = {
-		"Authorization": f"Bearer {graph_token}",
-		"Accept": "application/json",
-	}
-	resolved: Dict[str, Optional[str]] = {}
+
+	resolved: Dict[str, str] = {}
+	remaining: List[str] = []
+	_local_cache = _get_locmem_cache()
+
+	# ── L1: LocMemCache (process-local, no DB/network round-trip) ──
 	for group_id in group_ids:
 		if not group_id:
 			continue
-		cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
 		if not skip_cache:
-			cached = cache.get(cache_key)
+			cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
+			cached = _local_cache.get(cache_key)
 			if cached is not None:
 				resolved[group_id] = cached
 				continue
-		url = GRAPH_GROUP_ENDPOINT.format(group_id=group_id)
+		remaining.append(group_id)
+
+	if not remaining:
+		return resolved
+
+	# ── L2: DB cache (AzureGroupCache) ──
+	if not skip_cache:
 		try:
-			resp = requests.get(url, headers=headers, timeout=8)
+			from .models import AzureGroupCache
+			db_hits = AzureGroupCache.objects.filter(
+				group_uuid__in=remaining,
+			).values_list('group_uuid', 'display_name')
+			for uuid, name in db_hits:
+				resolved[uuid] = name
+				_local_cache.set(f"{GRAPH_GROUP_CACHE_PREFIX}{uuid}", name, GRAPH_GROUP_CACHE_SECONDS)
+			remaining = [g for g in remaining if g not in resolved]
+		except Exception:
+			pass  # DB unavailable — fall through to Graph API
+
+	if not remaining:
+		return resolved
+
+	# ── L3: Microsoft Graph $batch API ──
+	headers = {
+		"Authorization": f"Bearer {graph_token}",
+		"Content-Type": "application/json",
+		"Accept": "application/json",
+	}
+
+	# Process in chunks of GRAPH_BATCH_MAX
+	for i in range(0, len(remaining), GRAPH_BATCH_MAX):
+		chunk = remaining[i:i + GRAPH_BATCH_MAX]
+		batch_requests = [
+			{
+				"id": group_id,
+				"method": "GET",
+				"url": f"/groups/{group_id}?$select=id,displayName",
+			}
+			for group_id in chunk
+		]
+		try:
+			resp = requests.post(
+				GRAPH_BATCH_ENDPOINT,
+				headers=headers,
+				json={"requests": batch_requests},
+				timeout=15,
+			)
 		except requests.RequestException as exc:
-			logger.warning("Graph lookup failed for %s due to network error: %s", group_id, exc)
+			logger.warning("Graph $batch request failed: %s", exc)
 			continue
-		if resp.status_code == 200:
-			payload = resp.json()
-			display_name = payload.get("displayName")
-			resolved[group_id] = display_name
-			if not skip_cache:
-				cache.set(cache_key, display_name, GRAPH_GROUP_CACHE_SECONDS)
-		else:
-			logger.warning("Graph lookup failed for %s | status=%s | body=%s", group_id, resp.status_code, resp.text)
+
+		if resp.status_code != 200:
+			logger.warning("Graph $batch returned status=%s | body=%s", resp.status_code, resp.text[:500])
+			continue
+
+		for response in resp.json().get("responses", []):
+			group_id = response.get("id")
+			if not group_id:
+				continue
+			if response.get("status") == 200:
+				display_name = response.get("body", {}).get("displayName")
+				if display_name:
+					resolved[group_id] = display_name
+					_local_cache.set(f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}", display_name, GRAPH_GROUP_CACHE_SECONDS)
+			else:
+				logger.warning(
+					"Graph batch item failed for %s | status=%s",
+					group_id, response.get("status"),
+				)
+
+	# ── Persist newly resolved names to DB cache ──
+	newly_resolved = {gid: name for gid, name in resolved.items() if gid in remaining}
+	if newly_resolved:
+		try:
+			from .models import AzureGroupCache
+			from django.utils import timezone
+			objs = [
+				AzureGroupCache(group_uuid=gid, display_name=name)
+				for gid, name in newly_resolved.items()
+			]
+			AzureGroupCache.objects.bulk_create(
+				objs,
+				update_conflicts=True,
+				unique_fields=['group_uuid'],
+				update_fields=['display_name', 'last_resolved'],
+			)
+		except Exception:
+			pass  # Non-critical — LocMemCache still has the values
+
 	return {gid: name for gid, name in resolved.items() if name}
 
 logger = logging.getLogger(__name__)
@@ -85,11 +177,14 @@ def _get_insights_subheader(request=None):
 			.distinct().order_by('-enddateofmonth')[:24]
 		)
 
-		# Handle period_month from dashboard filter panel (takes priority over as_of)
+		# Handle period_month/quarter/year from dashboard filter panel (takes priority over as_of)
 		selected_as_of = None
 		_period_from_filter = ''
 		if request:
-			_pm_label = request.GET.get('period_month', '').strip()
+			_pm_labels = request.GET.getlist('period_month')
+			_pq_labels = request.GET.getlist('period_quarter')
+			_py_labels = request.GET.getlist('period_year')
+			_pm_label = _pm_labels[0].strip() if _pm_labels else ''
 			if _pm_label:
 				_pm_date = _month_label_to_date(_pm_label)
 				if _pm_date:
@@ -103,7 +198,27 @@ def _get_insights_subheader(request=None):
 							break
 					if not selected_as_of:
 						selected_as_of = _pm_end
-					_period_from_filter = _pm_label
+					# Show all selected months (e.g. "Jan 2025, Feb 2025")
+					_period_from_filter = ', '.join(m.strip().replace('-', ' ') for m in _pm_labels if m.strip())
+			elif _pq_labels:
+				# Quarter mode: display all selected quarters (e.g. "Q1 2025, Q2 2025")
+				import re as _pq_hdr_re
+				_pq_display = []
+				for _pq_l in _pq_labels:
+					_pq_hdr_match = _pq_hdr_re.match(r'(Q\d)[- ](\d{4})', _pq_l.strip())
+					if _pq_hdr_match:
+						_pq_display.append(f'{_pq_hdr_match.group(1)} {_pq_hdr_match.group(2)}')
+				_period_from_filter = ', '.join(_pq_display) if _pq_display else ''
+			elif _py_labels:
+				# Year mode: display all selected years (e.g. "2024, 2025")
+				_py_display = []
+				for _py_l in _py_labels:
+					_py_l = _py_l.strip()
+					if _py_l.lower() == 'all':
+						_py_display.append('All Years')
+					elif _py_l:
+						_py_display.append(_py_l)
+				_period_from_filter = ', '.join(_py_display) if _py_display else ''
 
 			if not selected_as_of:
 				_as_of_param = request.GET.get('as_of', '')
@@ -155,14 +270,43 @@ def _get_insights_subheader(request=None):
 			.distinct()
 		)
 
+		# Override count with SOT (authoritative source for active properties)
+		_sot_count = None
+		_sot_units = None
+		_sot_community_list = None
+		try:
+			from .property_utils import get_active_properties_for_period
+			_rls_nums, _rls_names = _get_user_property_access(request) if request else (None, None)
+			_sot_date = display_date or (selected_as_of or (available_dates[0] if available_dates else None))
+			if _sot_date:
+				_sot_active = get_active_properties_for_period(
+					_sot_date,
+					allowed_property_numbers=_rls_nums,
+					allowed_property_names=_rls_names,
+					exclude_livcor=True,
+				)
+				if _sot_active:
+					_sot_names = set(_sot_active.names.values())
+					# Apply dashboard filters
+					if request:
+						_comm_filter_sot = [c for c in request.GET.getlist('community') if c] if hasattr(request.GET, 'getlist') else []
+						if _comm_filter_sot:
+							_sot_names = _sot_names & set(_comm_filter_sot)
+					# Filter snap community_list to SOT active set
+					_sot_community_list = [c for c in community_list if c.get('property_name') in _sot_names]
+					_sot_count = len(_sot_names)
+					_sot_units = sum(c.get('total_units') or 0 for c in _sot_community_list)
+		except Exception as _sot_exc:
+			print(f'[SUBHEADER] SOT override failed: {_sot_exc}')
+
 		return {
-			'insights_communities': agg.get('props') or 0,
-			'insights_units': agg.get('units') or 0,
+			'insights_communities': _sot_count if _sot_count is not None else (agg.get('props') or 0),
+			'insights_units': _sot_units if _sot_units is not None else (agg.get('units') or 0),
 			'insights_as_of': display_date.strftime('%b %Y') if display_date else '',
 			'insights_as_of_full': display_date.strftime('%m-%d-%Y') if display_date else '',
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
-			'insights_community_list': community_list,
+			'insights_community_list': _sot_community_list if _sot_community_list is not None else community_list,
 			'insights_period_from_filter': _period_from_filter,
 		}
 	except Exception as e:
@@ -437,13 +581,22 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	if request is None:
 		return [], []
 
+	# Request-level memoization — avoid re-running DB queries within the same request
+	cached = getattr(request, '_cached_property_access', None)
+	if cached is not None:
+		return cached
+
 	if not getattr(request, 'sso_profile', None):
 		_resolve_sso_context(request)
+
+	def _cache_and_return(result):
+		request._cached_property_access = result
+		return result
 
 	# Full-access groups bypass property filtering entirely
 	_full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	if _get_user_group_slugs(request) & _full_access_groups:
-		return None, None
+		return _cache_and_return((None, None))
 
 	profile = getattr(request, 'sso_profile', {}) or {}
 	email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
@@ -455,7 +608,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 			"_get_user_property_access: no email found for user %s",
 			getattr(request.user, 'username', 'unknown'),
 		)
-		return [], []
+		return _cache_and_return(([], []))
 
 	number_set: Set[int] = set()
 	property_numbers_qs = (
@@ -474,7 +627,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	property_numbers = sorted(number_set)
 	if not property_numbers:
 		print(f"_get_user_property_access: email={email} | property_numbers=[] | property_names=[]")
-		return [], []
+		return _cache_and_return(([], []))
 
 	property_names: Set[str] = set()
 	patterns = [f"{pn}-%" for pn in property_numbers]
@@ -513,7 +666,7 @@ def _get_user_property_access(request) -> Tuple[Optional[List[int]], Optional[Li
 	print(
 		f"_get_user_property_access: email={email} | property_numbers={property_numbers} | property_names={property_names_sorted}"
 	)
-	return property_numbers, property_names_sorted
+	return _cache_and_return((property_numbers, property_names_sorted))
 
 
 def sample_page(request):
@@ -2300,6 +2453,25 @@ def parse_period(period):
 	return None, None
 
 
+_MONTH_ORDER = {'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
+
+def _build_month_options_desc(period_options):
+	"""Build a flat list of 'Mon-YYYY' strings sorted most recent first."""
+	months = []
+	if not period_options:
+		return months
+	for year_str, data in period_options.items():
+		try:
+			yr = int(year_str)
+		except (ValueError, TypeError):
+			continue
+		for quarter, month_names in (data.get('quarters') or {}).items():
+			for mon in month_names:
+				months.append((yr, _MONTH_ORDER.get(mon, 0), f'{mon}-{year_str}'))
+	months.sort(key=lambda t: (t[0], t[1]), reverse=True)
+	return [m[2] for m in months]
+
+
 def _extract_filter_list(request, params, key):
 	"""Return list of values for a multi-select filter key from request/params."""
 	values = []
@@ -3236,7 +3408,7 @@ def _build_total_unit_drill_context(request):
 
 
 
-def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	"""Try fetching finance KPIs via the Django ORM."""
 	# Django's ORM struggles with identifiers that contain percent signs (e.g., "noi_as_%_of_revenue").
 	# When such columns exist, skip the ORM path altogether to avoid noisy errors and rely on SQL fallback.
@@ -3249,7 +3421,12 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 		print('Finance KPI ORM base query failed:', exc)
 		return {}
 
-	if allowed_property_numbers is not None:
+	# Active-property codes from shared utility take precedence
+	if active_property_codes is not None:
+		if not active_property_codes:
+			return {}
+		qs = qs.filter(property_code__in=active_property_codes)
+	elif allowed_property_numbers is not None:
 		if not allowed_property_numbers and not (allowed_property_names or []):
 			return {}
 		prop_filter = Q()
@@ -3295,7 +3472,8 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 	try:
 		field_map = [
 			('yoy_change_operating_revenue', 'yoy_operating_revenue'),
-			('yoy_change_expense', 'yoy_operating_expense'),
+			# NOTE: yoy_operating_expense excluded — column contains dollar amounts, not YoY %.
+			# The KPI fallback at line ~16030 calculates the real YoY % from OlympusLeaseKpisTrendMonthly.
 			('noi_percent_revenue', 'noi_percent_revenue'),
 			('executed_rent_yoy', 'executed_rent_yoy'),
 			('in_place_rent_per_sqft', 'in_place_rent_per_sqft'),
@@ -3313,7 +3491,7 @@ def _fetch_finance_scorecard_metrics_orm(request, params, svc_ctx, allowed_prope
 		return {}
 
 
-def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	"""Fetch aggregated finance KPI metrics from the scorecard view via raw SQL."""
 	columns = _get_finance_scorecard_columns()
 	if not columns:
@@ -3321,7 +3499,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 
 	metric_specs = [
 		('yoy_change_operating_revenue', ['operating', 'revenue', 'yoy']),
-		('yoy_change_expense', ['expense', 'yoy']),
+		# yoy_change_expense excluded — column contains dollar amounts, not YoY %
 		('noi_percent_revenue', ['noi', 'revenue']),
 		('executed_rent_yoy', ['executed', 'rent', 'yoy']),
 		('in_place_rent_per_sqft', ['place', 'rent', 'sq'])
@@ -3410,6 +3588,16 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 	sql_params = list(filter_params)
 
 	def _append_property_filters():
+		# Active-property codes from shared utility take precedence
+		if active_property_codes is not None:
+			if not active_property_codes:
+				return 'abort'
+			if property_id_col:
+				placeholders = ','.join(['%s'] * len(active_property_codes))
+				where_clauses.append(f"{_quote_ident(property_id_col)} IN ({placeholders})")
+				sql_params.extend(active_property_codes)
+				return None
+			return 'abort'
 		if allowed_property_numbers is not None:
 			if not allowed_property_numbers and not (allowed_property_names or []):
 				return 'abort'
@@ -3514,7 +3702,7 @@ def _fetch_finance_scorecard_metrics_sql(request, params, svc_ctx, allowed_prope
 	return metrics
 
 
-def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None):
+def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_numbers=None, allowed_property_names=None, active_property_codes=None):
 	if allowed_property_numbers is not None and not allowed_property_numbers and not (allowed_property_names or []):
 		return {}
 	metrics = _fetch_finance_scorecard_metrics_orm(
@@ -3523,6 +3711,7 @@ def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_n
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=active_property_codes,
 	)
 	if metrics and any(value is not None for value in metrics.values()):
 		return metrics
@@ -3532,6 +3721,7 @@ def fetch_finance_scorecard_metrics(request, params, svc_ctx, allowed_property_n
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=active_property_codes,
 	)
 
 
@@ -3550,6 +3740,10 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 		try:
 			val = float(val)
 		except Exception:
+			return '--'
+		# Guard: if the value is absurdly large it's likely a dollar amount
+		# leaking from a mis-typed scorecard column, not a real percentage.
+		if abs(val) > 500:
 			return '--'
 		# Values are already stored as percentages, so no multiplication needed
 		return f"{val:.2f}%"
@@ -3688,19 +3882,50 @@ def total_units_drillthrough_export(request):
 						'lease_term', 'best_term', 'unit_condition', 'type',
 						'previous_lease_term', 'onesite_id'}
 		text_col_indices = set()
+		date_col_indices = set()
+		currency_col_indices = set()
 		for i, alias in enumerate(alias_order):
+			col_1based = i + 1
 			if alias in text_aliases:
-				text_col_indices.add(i + 1)  # 1-based
+				text_col_indices.add(col_1based)
+			if alias in TOTAL_UNIT_DATE_FIELDS:
+				date_col_indices.add(col_1based)
+			if alias in TOTAL_UNIT_CURRENCY_FIELDS:
+				currency_col_indices.add(col_1based)
 
 		for row_idx, raw in enumerate(rows, 2):
-			vals = _build_row(raw)
-			for col_idx, val in enumerate(vals, 1):
+			row_dict = dict(zip(alias_order, raw))
+			for col_idx, alias in enumerate(alias_order, 1):
 				cell = ws.cell(row=row_idx, column=col_idx)
+				raw_val = row_dict.get(alias)
 				if col_idx in text_col_indices:
 					cell.number_format = '@'
-					cell.value = str(val) if val not in ('', None) else ''
+					cell.value = str(raw_val) if raw_val not in ('', None) else ''
+				elif col_idx in date_col_indices:
+					if raw_val is None or raw_val == '':
+						cell.value = ''
+					else:
+						try:
+							if isinstance(raw_val, (datetime, date)):
+								dt = raw_val.date() if isinstance(raw_val, datetime) else raw_val
+							else:
+								dt = datetime.strptime(str(raw_val).strip(), '%Y-%m-%d').date()
+							cell.value = dt
+							cell.number_format = 'MM/DD/YYYY'
+						except Exception:
+							cell.value = str(raw_val)
+				elif col_idx in currency_col_indices:
+					if raw_val is None or raw_val == '':
+						cell.value = ''
+					else:
+						try:
+							num = float(str(raw_val).replace('$', '').replace(',', '').strip())
+							cell.value = num
+							cell.number_format = '$#,##0'
+						except Exception:
+							cell.value = str(raw_val)
 				else:
-					cell.value = val
+					cell.value = _format_total_unit_value(alias, raw_val)
 
 		for col_idx in range(1, len(headers) + 1):
 			col_letter = get_column_letter(col_idx)
@@ -11492,6 +11717,37 @@ def _build_service_request_drill_context(request):
 	except Exception as _pe:
 		print('SR property list failed:', _pe)
 
+	# --- Backfill sr_property_list with ALL active non-Livcor properties ---
+	# Properties with no requests still appear; sr_num_properties = total portfolio size
+	try:
+		_all_prop_sql = """
+			SELECT CAST(property_code AS TEXT) || '-' || community_name AS display_name
+			FROM web_ai.vw_property_source_of_truth
+			WHERE equity_partner NOT ILIKE '%%livcor%%'
+			  AND original_sold_date IS NULL
+			  AND community_name IS NOT NULL
+			  AND is_current_flag = 'Y'
+			ORDER BY community_name
+		"""
+		with connection.cursor() as _apc:
+			_apc.execute(_all_prop_sql)
+			_all_prop_rows = [r[0] for r in _apc.fetchall() if r[0]]
+		# Build a set of bare community names already in sr_property_list
+		_existing_names = set()
+		for _sp in sr_property_list:
+			_existing_names.add(_sp)
+			# Also store the bare name (strip code prefix if present)
+			import re as _re_bp
+			_existing_names.add(_re_bp.sub(r'^\d+-', '', _sp).strip())
+		for _ap in _all_prop_rows:
+			_bare = _re_bp.sub(r'^\d+-', '', _ap).strip()
+			if _ap not in _existing_names and _bare not in _existing_names:
+				sr_property_list.append(_ap)
+		sr_property_list.sort()
+		sr_num_properties = len(_all_prop_rows)
+	except Exception as _bpe:
+		print('SR property backfill failed:', _bpe)
+
 	# --- Unit count + per-property map from occupancy view (each row = 1 unit) ---
 	# Scope to communities present in the filtered SR property list.
 	try:
@@ -14187,9 +14443,38 @@ def trade_out_drillthrough_view(request):
 		start_date = first_of_previous_month.isoformat()
 		end_date = last_of_previous_month.isoformat()
 
+	# ── Canonical active-property set (same formula as Portfolio Overview) ──
+	# Use month-end date (not today) to match Portfolio Overview's logic
+	import calendar as _to_cal
+	from .property_utils import get_active_properties_for_period
+	_to_ref = date.fromisoformat(end_date) if end_date else date.today()
+	_to_period_date = date(_to_ref.year, _to_ref.month, _to_cal.monthrange(_to_ref.year, _to_ref.month)[1])
+	_to_active_props = get_active_properties_for_period(
+		_to_period_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+	)
+	_to_active_codes = sorted(_to_active_props.codes) if _to_active_props else []
+	# Expand with old recap codes so trade-out data under old property codes is included
+	_to_recap_reverse = _to_active_props.recap_reverse if _to_active_props else {}
+	_to_expanded_codes = list(_to_active_codes)
+	for _nc in list(_to_active_codes):
+		_oc = _to_recap_reverse.get(_nc)
+		if _oc and _oc not in _to_expanded_codes:
+			_to_expanded_codes.append(_oc)
+
 	# Build WHERE clause
 	where_clauses = []
 	params = []
+
+	# Gate to SOT active properties (acquired, not sold, not LivCor, RLS applied)
+	if _to_expanded_codes:
+		_to_code_ph = ','.join(['%s'] * len(_to_expanded_codes))
+		where_clauses.append(f'property_code IN ({_to_code_ph})')
+		params.extend(_to_expanded_codes)
+	else:
+		where_clauses.append('1=0')
 
 	if community_list:
 		clause_parts = ['community_name ILIKE %s' for _ in community_list]
@@ -14207,7 +14492,7 @@ def trade_out_drillthrough_view(request):
 		clause_parts = ['equity_partner ILIKE %s' for _ in investor_list]
 		where_clauses.append('(' + ' OR '.join(clause_parts) + ')')
 		params.extend([f'%{v}%' for v in investor_list])
-	
+
 	# Apply date filter based on criteria
 	# 'start' = Current Lease Start Date, 'signed' = Current_lease_App_Signed Date
 	date_field = '"Current Lease Start Date"' if criteria == 'start' else '"Current_lease_App_Signed Date"'
@@ -14218,15 +14503,15 @@ def trade_out_drillthrough_view(request):
 		where_clauses.append(f'{date_field} <= %s')
 		params.append(end_date)
 
-	if rls_active:
-		if rls_combined_clause:
-			where_clauses.append(rls_combined_clause)
-			params.extend(rls_params)
-		else:
-			where_clauses.append('1=0')
-	
+	# RLS is already handled by get_active_properties_for_period above,
+	# but keep the no-access guard for users with empty property lists
+	if rls_active and not _to_active_codes:
+		where_clauses.append('1=0')
+
 	# Exclude corrupt rows with unrealistic lease terms (data quality filter)
 	where_clauses.append('COALESCE("Current Lease Term", 0) <= 24')
+	# Exclude leases with $0 previous rent (no real prior lease to compare)
+	where_clauses.append('("Previous Lease Effective Rent" IS NULL OR ("Previous Lease Effective Rent")::numeric != 0)')
 
 	where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
 
@@ -14621,35 +14906,25 @@ def trade_out_drillthrough_view(request):
 		cursor.execute(investor_sql, investor_params)
 		investors = [row[0] for row in cursor.fetchall()]
 
-		# Property list for modal — cross-reference with vw_property_source_of_truth
-		# to prepend the property code (e.g. "119-Olympus Waterford")
+		# Property list for modal — ALL active SOT properties (same as Portfolio Overview),
+		# regardless of whether they have trade-out data in the selected period.
 		property_list = []
 		total_properties = 0
 		try:
-			prop_clauses = ["t.community_name IS NOT NULL", "TRIM(t.community_name::text) <> ''"]
-			prop_clauses.extend([c.replace('community_name', 't.community_name')
-				.replace('equity_partner', 't.equity_partner')
-				.replace('regional_area_manager', 't.regional_area_manager')
-				.replace('regional_vp', 't.regional_vp')
-				.replace('"Regional VP  | Sr. VP"', 't."Regional VP  | Sr. VP"')
-				for c in where_clauses])
-			prop_sql = """
-				SELECT DISTINCT
-					CASE
-						WHEN sot.property_code IS NOT NULL
-							AND t.community_name NOT LIKE CAST(sot.property_code AS TEXT) || '-%%'
-							THEN CAST(sot.property_code AS TEXT) || '-' || t.community_name
-						ELSE t.community_name
-					END AS display_name
-				FROM web_ai.trade_out_drill_through t
-				LEFT JOIN (
-					SELECT property_code, community_name
+			if _to_active_codes:
+				_pl_ph = ','.join(['%s'] * len(_to_active_codes))
+				prop_sql = f"""
+					SELECT property_code,
+						   COALESCE(community_name, '') AS community_name
 					FROM web_ai.vw_property_source_of_truth
-					WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
-				) sot ON LOWER(TRIM(sot.community_name)) = LOWER(TRIM(t.community_name))
-				WHERE """ + ' AND '.join(prop_clauses) + " ORDER BY display_name"
-			cursor.execute(prop_sql, params)
-			property_list = [r[0] for r in cursor.fetchall() if r[0]]
+					WHERE property_code IN ({_pl_ph})
+					ORDER BY community_name
+				"""
+				cursor.execute(prop_sql, _to_active_codes)
+				property_list = [
+					f"{r[0]}-{r[1].strip()}" if r[1] and r[1].strip() else str(r[0])
+					for r in cursor.fetchall() if r[0]
+				]
 			total_properties = len(property_list)
 		except Exception as _plist_exc:
 			print('Trade out property list failed:', _plist_exc)
@@ -15077,8 +15352,9 @@ def trade_out_drillthrough_view(request):
 		'property_list': property_list,
 		'total_properties': total_properties,
 		'property_snapshot_json': property_snapshot_json,
-		'property_list_sc_source': 'web_ai.trade_out_drill_through  ×  web_ai.vw_property_source_of_truth',
-		'property_list_sc_logic': 'DISTINCT community_name from the trade-out view, LEFT JOIN to vw_property_source_of_truth (is_current_flag = \'Y\') on normalised community name to obtain the property code. Active filters (date range, community, investor, regional manager, RLS) are applied before deduplication.',
+		'sot_active_count': len(_to_active_codes),
+		'property_list_sc_source': 'web_ai.trade_out_drill_through  ×  web_ai.vw_property_source_of_truth (get_active_properties_for_period)',
+		'property_list_sc_logic': 'Properties gated by get_active_properties_for_period (same as Portfolio Overview): acquired <= period_date, not sold, not LivCor, RLS applied. Then DISTINCT community_name from trade-out data filtered to those active property_codes.',
 		'property_list_sc_count_reason': _build_tradeout_property_count_reason(
 			{'start_date': start_date, 'end_date': end_date, 'community': community_list},
 			rls_active, allowed_numbers,
@@ -15116,6 +15392,58 @@ def trade_out_drillthrough_view(request):
 		context['service_card_json'] = '{}'
 	context = _apply_sso_context(context, request)
 	context.update(_get_insights_subheader(request))
+	# Override subheader with the Trade Out's SOT active set so the count
+	# matches Portfolio Overview (same get_active_properties_for_period call).
+	if _to_active_props:
+		context['insights_communities'] = len(_to_active_props.codes)
+		# Build community list from SOT — same source as Portfolio Overview.
+		# Current month: unit counts from total_unit_occupancy_drill_through (live).
+		# Historical: unit counts from SOT unit_count field.
+		_to_is_current = (_to_period_date.year == date.today().year and _to_period_date.month == date.today().month)
+		_to_sot_community_list = []
+		_to_total_units = 0
+		try:
+			_to_sot_codes = sorted(_to_active_props.codes)
+			_to_sot_ph = ','.join(['%s'] * len(_to_sot_codes))
+			with connection.cursor() as _to_sot_cur:
+				if _to_is_current:
+					# Current month: live unit counts from drill-through (matches Portfolio Overview)
+					_to_sot_cur.execute(f"""
+						SELECT sot.community_name, sot.property_code,
+							COALESCE(d.unit_count, sot.unit_count, 0) AS units
+						FROM web_ai.vw_property_source_of_truth sot
+						LEFT JOIN (
+							SELECT community_name, COUNT(*) AS unit_count
+							FROM web_ai.total_unit_occupancy_drill_through
+							WHERE community_name IS NOT NULL
+							GROUP BY community_name
+						) d ON d.community_name = sot.community_name
+						WHERE sot.property_code IN ({_to_sot_ph})
+						ORDER BY sot.community_name
+					""", _to_sot_codes)
+				else:
+					# Historical: SOT unit_count (matches Portfolio Overview)
+					_to_sot_cur.execute(f"""
+						SELECT community_name, property_code, COALESCE(unit_count, 0)
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_to_sot_ph})
+						ORDER BY community_name
+					""", _to_sot_codes)
+				_to_seen = set()
+				for _sn, _sc, _su in _to_sot_cur.fetchall():
+					_sn = (_sn or '').strip()
+					if not _sn or _sn in _to_seen:
+						continue
+					_to_seen.add(_sn)
+					_su = int(_su or 0)
+					_to_sot_community_list.append({
+						'property_number': _sc, 'property_name': _sn, 'total_units': _su
+					})
+					_to_total_units += _su
+			context['insights_units'] = _to_total_units
+		except Exception as _to_cl_exc:
+			print(f'[TRADE_OUT] SOT community list failed: {_to_cl_exc}')
+		context['insights_community_list'] = _to_sot_community_list
 	_to_sd = (context.get('filters') or {}).get('start_date_display', '')
 	_to_ed = (context.get('filters') or {}).get('end_date_display', '')
 	if _to_sd or _to_ed:
@@ -15382,7 +15710,12 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 def dashboard(request):
 	user = request.user
 	print(f"Dashboard accessed by user: {getattr(user, 'username', None)}")
-	_apply_sso_context({}, request, refresh_graph=True)
+	# refresh_graph=False: reuse session-cached group names (resolved at SSO
+	# login). Forcing a refresh on every page load triggers a Graph OBO call
+	# that fails with `provider_config.token_endpoint = None` and slows the
+	# request down. Login flow (sso_login) is the only place we need fresh
+	# group resolution.
+	_apply_sso_context({}, request)
 	sso_profile = request.sso_profile
 	sso_groups = request.sso_groups
 	sso_claims = request.sso_claims
@@ -15439,6 +15772,8 @@ def dashboard(request):
 	else:
 		# Check period_month param (e.g. "Jan-2026") to determine if historical
 		_pm_param = request.GET.get('period_month', '').strip()
+		_pq_param = request.GET.get('period_quarter', '').strip()
+		_py_param = request.GET.get('period_year', '').strip()
 		if _pm_param:
 			import re as _pm_re, calendar as _pm_cal
 			_pm_match = _pm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm_param)
@@ -15448,6 +15783,21 @@ def dashboard(request):
 				_dashboard_is_current_month = (_pm_yr == _now.year and _pm_mon == _now.month)
 			else:
 				_dashboard_is_current_month = True
+		elif _pq_param:
+			# Quarter mode (e.g. "Q1-2026"): check if the current month falls within the selected quarter
+			import re as _pq_re
+			_pq_match = _pq_re.match(r'Q(\d)[- ](\d{4})', _pq_param)
+			if _pq_match:
+				_pq_num = int(_pq_match.group(1))
+				_pq_yr = int(_pq_match.group(2))
+				_pq_start = (_pq_num - 1) * 3 + 1
+				_pq_months = [_pq_start, _pq_start + 1, _pq_start + 2]
+				_dashboard_is_current_month = (_pq_yr == _now.year and _now.month in _pq_months)
+			else:
+				_dashboard_is_current_month = False
+		elif _py_param:
+			# Year mode (e.g. "2026" or "all"): never treat as current month since it aggregates multiple months
+			_dashboard_is_current_month = False
 		else:
 			_dashboard_is_current_month = True  # No param = current month
 
@@ -15541,10 +15891,26 @@ def dashboard(request):
 		# pass through user-supplied GET parameters
 		params = request.GET
 
+	# ── Canonical active-property set (shared utility) ──
+	from .property_utils import get_active_properties_for_period, get_active_properties_for_periods, parse_period_dates
+	_db_period_dates, _db_period_mode_resolved = parse_period_dates(params)
+	if _db_period_dates:
+		_db_active_props = get_active_properties_for_periods(
+			_db_period_dates,
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+			exclude_livcor=True,
+		)
+		_db_active_codes = list(_db_active_props.codes) if _db_active_props else None
+	else:
+		_db_active_codes = None
+		_db_active_props = None
+
 	svc = DashboardPageService(
 		params,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=_db_active_codes,
 	)
 	svc_ctx = svc.get_context()
 
@@ -15554,6 +15920,7 @@ def dashboard(request):
 		svc_ctx,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		active_property_codes=_db_active_codes,
 	)
 	finance_kpi_display = (
 		format_finance_kpi_values(finance_kpi_raw, request=request, params=params, svc_ctx=svc_ctx)
@@ -15574,6 +15941,323 @@ def dashboard(request):
 			finance_kpi_display['in_place_rent_per_sqft'] = f"${_avg_sqft:,.2f}"
 	except Exception as exc:
 		print(f'In-Place Rent/SqFt override from portfolio table failed: {exc}')
+
+	# Compute Eff/SqFt and Gross/SqFt with YoY for the KPI card
+	# Current month: live data from drill-through + fact_lease
+	# Historical month: eff/sqft from olympus_lease_trend_analysis, gross/sqft from fact_lease at that date
+	try:
+		_rsq_inv = _extract_filter_list(request, params, 'investor')
+		_rsq_mgr = _extract_filter_list(request, params, 'regional_manager')
+		_rsq_comm = _extract_filter_list(request, params, 'community')
+		_rsq_eff = None
+		_rsq_gross = None
+		_rsq_eff_yoy = None
+		_rsq_gross_yoy = None
+
+		# Build filtered trend analysis queryset (shared by current + historical)
+		_rsq_ta_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		# RLS: scope to user's allowed properties; empty list → no access.
+		if allowed_property_names is not None:
+			if allowed_property_names:
+				_rsq_ta_qs = _rsq_ta_qs.filter(property_name__in=allowed_property_names)
+			else:
+				_rsq_ta_qs = _rsq_ta_qs.none()
+		if _rsq_comm:
+			_rsq_ta_qs = _rsq_ta_qs.filter(property_name__in=_rsq_comm)
+		if _rsq_inv:
+			_rsq_ta_qs = _rsq_ta_qs.filter(investor__in=_rsq_inv)
+		if _rsq_mgr:
+			_rsq_ta_qs = _rsq_ta_qs.filter(regional_area_manager__in=_rsq_mgr)
+
+		# Determine target date for the selected period
+		_rsq_target_date = None
+		_rsq_pm = request.GET.get('period_month', '').strip()
+		if _rsq_pm:
+			_rsq_target_date = _month_label_to_date(_rsq_pm)
+		if not _rsq_target_date and _as_of_param:
+			try:
+				_rsq_target_date = datetime.strptime(_as_of_param, '%Y-%m-%d').date()
+			except (ValueError, TypeError):
+				pass
+
+		if _dashboard_is_current_month:
+			# ── CURRENT MONTH: live drill-through + fact_lease (per-property avg) ──
+			_rsq_where = ["d.\"Effective Rent\" IS NOT NULL", "COALESCE(d.type, 'Current Resident') = 'Current Resident'"]
+			_rsq_params = []
+			# RLS: scope to user's allowed properties.
+			#   None → full access; []  → no access (1=0); list → restrict
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_rsq_where.append("d.community_name IN %s")
+					_rsq_params.append(tuple(allowed_property_names))
+				else:
+					_rsq_where.append("1=0")
+			if _rsq_comm:
+				_rsq_where.append("d.community_name IN %s")
+				_rsq_params.append(tuple(_rsq_comm))
+			elif _rsq_inv or _rsq_mgr:
+				_rsq_sot_where = []
+				_rsq_sot_params = []
+				if _rsq_inv:
+					_rsq_sot_where.append("equity_partner IN %s")
+					_rsq_sot_params.append(tuple(_rsq_inv))
+				if _rsq_mgr:
+					_rsq_sot_where.append("regional_area_manager IN %s")
+					_rsq_sot_params.append(tuple(_rsq_mgr))
+				with connection.cursor() as _rsq_c:
+					_rsq_c.execute(
+						"SELECT community_name FROM web_ai.vw_property_source_of_truth WHERE is_current_flag = 'Y' AND " + " AND ".join(_rsq_sot_where),
+						_rsq_sot_params,
+					)
+					_rsq_filtered_names = [r[0] for r in _rsq_c.fetchall()]
+				if _rsq_filtered_names:
+					_rsq_where.append("d.community_name IN %s")
+					_rsq_params.append(tuple(_rsq_filtered_names))
+
+			_rsq_where_sql = " AND ".join(_rsq_where)
+			with connection.cursor() as _rsq_cur:
+				# Per-property averages, then portfolio avg of those
+				_rsq_cur.execute(f"""
+					WITH per_prop AS (
+					    SELECT d.community_name,
+					           ROUND(AVG(CASE WHEN du.sqft > 0 AND d."Effective Rent"::numeric BETWEEN -10000 AND 10000
+					                          THEN d."Effective Rent"::numeric / du.sqft END), 2) AS eff_sqft,
+					           ROUND(AVG(CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
+					                          THEN fl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+					    FROM web_ai.total_unit_occupancy_drill_through d
+					    LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
+					    LEFT JOIN LATERAL (
+					        SELECT f.lease_rent
+					        FROM analytics.fact_lease f
+					        WHERE f.site_id_property_unit_number = d.site_id_property_unit_number
+					          AND f.occupancy_status = 'Current resident'
+					          AND (
+					              (f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL))
+					              OR f.is_current_lease = 1
+					          )
+					        ORDER BY
+					          CASE WHEN f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL) THEN 0 ELSE 1 END,
+					          f.lease_start_date DESC
+					        LIMIT 1
+					    ) fl ON true
+					    WHERE {_rsq_where_sql}
+					    GROUP BY d.community_name
+					)
+					SELECT ROUND(AVG(eff_sqft), 2), ROUND(AVG(gross_sqft), 2)
+					FROM per_prop
+					WHERE eff_sqft IS NOT NULL OR gross_sqft IS NOT NULL
+				""", _rsq_params)
+				_rsq_row = _rsq_cur.fetchone()
+				_rsq_eff = float(_rsq_row[0]) if _rsq_row and _rsq_row[0] else None
+				_rsq_gross = float(_rsq_row[1]) if _rsq_row and _rsq_row[1] else None
+		else:
+			# ── HISTORICAL MONTH: trend analysis for eff/sqft, fact_lease for gross/sqft ──
+			_rsq_hist_base = _rsq_ta_qs.filter(snapshotdate__lte=_rsq_target_date) if _rsq_target_date else _rsq_ta_qs
+			_rsq_hist_date = _rsq_hist_base.aggregate(latest=Max('snapshotdate'))['latest']
+			if _rsq_hist_date:
+				_rsq_hist_vals = [
+					float(r['avg_amount_per_sqft'])
+					for r in _rsq_ta_qs.filter(snapshotdate=_rsq_hist_date).values('avg_amount_per_sqft')
+					if r['avg_amount_per_sqft'] and float(r['avg_amount_per_sqft']) > 0
+				]
+				if _rsq_hist_vals:
+					_rsq_eff = round(sum(_rsq_hist_vals) / len(_rsq_hist_vals), 2)
+
+			# Gross/sqft for the historical date from fact_lease (per-property avg methodology)
+			if _rsq_target_date:
+				_rsq_hist_comm_filter = ""
+				_rsq_hist_params = [_rsq_target_date, _rsq_target_date]
+				# RLS: combine user scope with optional community filter.
+				_rsq_hist_effective_comm = None
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_rsq_hist_effective_comm = (
+							[c for c in _rsq_comm if c in allowed_property_names]
+							if _rsq_comm else list(allowed_property_names)
+						)
+						if not _rsq_hist_effective_comm:
+							_rsq_hist_effective_comm = ['__no_access__']
+					else:
+						_rsq_hist_effective_comm = ['__no_access__']
+				elif _rsq_comm:
+					_rsq_hist_effective_comm = list(_rsq_comm)
+				if _rsq_hist_effective_comm:
+					_rsq_hist_comm_filter = "AND d.community_name IN %s"
+					_rsq_hist_params.append(tuple(_rsq_hist_effective_comm))
+				try:
+					with connection.cursor() as _rsq_hc:
+						_rsq_hc.execute(f"""
+							WITH hist_lease AS (
+							    SELECT DISTINCT ON (site_id_property_unit_number)
+							           site_id_property_unit_number, lease_rent
+							    FROM analytics.fact_lease
+							    WHERE lease_start_date <= %s
+							      AND (lease_end_date >= %s OR lease_end_date IS NULL)
+							      AND occupancy_status = 'Current resident'
+							      AND lease_rent IS NOT NULL
+							    ORDER BY site_id_property_unit_number, lease_start_date DESC
+							),
+							per_prop AS (
+							    SELECT d.community_name,
+							           ROUND(AVG(CASE WHEN du.sqft > 0 AND hl.lease_rent::numeric BETWEEN -10000 AND 10000
+							                          THEN hl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+							    FROM web_ai.total_unit_occupancy_drill_through d
+							    JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
+							    JOIN hist_lease hl ON hl.site_id_property_unit_number = d.site_id_property_unit_number
+							    WHERE d."Effective Rent" IS NOT NULL
+							      AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
+							      {_rsq_hist_comm_filter}
+							    GROUP BY d.community_name
+							)
+							SELECT ROUND(AVG(gross_sqft), 2) FROM per_prop WHERE gross_sqft IS NOT NULL
+						""", _rsq_hist_params)
+						_rsq_hrow = _rsq_hc.fetchone()
+						if _rsq_hrow and _rsq_hrow[0]:
+							_rsq_gross = float(_rsq_hrow[0])
+				except Exception as _rsq_hist_exc:
+					print(f'[PROP OVERVIEW] Historical Gross/SqFt failed: {_rsq_hist_exc}')
+
+		# ── YoY: compare current period to same period one year ago ──
+		_rsq_snap_date = None
+		if _rsq_target_date and not _dashboard_is_current_month:
+			_rsq_snap_base = _rsq_ta_qs.filter(snapshotdate__lte=_rsq_target_date)
+			_rsq_snap_date = _rsq_snap_base.aggregate(latest=Max('snapshotdate'))['latest']
+		else:
+			_rsq_snap_date = _rsq_ta_qs.aggregate(latest=Max('snapshotdate'))['latest']
+
+		try:
+			if _rsq_snap_date and _rsq_eff is not None:
+				_rsq_py_target = _rsq_snap_date.replace(year=_rsq_snap_date.year - 1)
+				_rsq_py_date = _rsq_ta_qs.filter(snapshotdate__lte=_rsq_py_target).aggregate(latest=Max('snapshotdate'))['latest']
+				if _rsq_py_date:
+					_rsq_py_vals = [
+						float(r['avg_amount_per_sqft'])
+						for r in _rsq_ta_qs.filter(snapshotdate=_rsq_py_date).values('avg_amount_per_sqft')
+						if r['avg_amount_per_sqft'] and float(r['avg_amount_per_sqft']) > 0
+					]
+					if _rsq_py_vals:
+						_rsq_py_avg = sum(_rsq_py_vals) / len(_rsq_py_vals)
+						if _rsq_py_avg > 0:
+							_rsq_eff_yoy = round((_rsq_eff - _rsq_py_avg) / _rsq_py_avg * 100, 2)
+		except Exception as _rsq_yoy_exc:
+			print(f'[PROP OVERVIEW] Eff/SqFt YoY failed: {_rsq_yoy_exc}')
+
+		# Gross/SqFt YoY — per-property average methodology (matches eff/sqft)
+		# 1. Get per-property avg gross/sqft for current period
+		# 2. Get per-property avg gross/sqft for prior year
+		# 3. Only compare properties that exist in BOTH periods
+		# 4. Portfolio YoY = avg of per-property YoY changes
+		try:
+			if _rsq_gross is not None and _rsq_snap_date:
+				_rsq_gpy_target = _rsq_snap_date.replace(year=_rsq_snap_date.year - 1)
+				# RLS: combine user scope with optional community filter so both
+				# current-period and prior-year gross/sqft queries respect access.
+				_rsq_gpy_effective_comm = None
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_rsq_gpy_effective_comm = (
+							[c for c in _rsq_comm if c in allowed_property_names]
+							if _rsq_comm else list(allowed_property_names)
+						)
+						if not _rsq_gpy_effective_comm:
+							_rsq_gpy_effective_comm = ['__no_access__']
+					else:
+						_rsq_gpy_effective_comm = ['__no_access__']
+				elif _rsq_comm:
+					_rsq_gpy_effective_comm = list(_rsq_comm)
+				_rsq_gpy_comm_filter = ""
+				_rsq_gpy_curr_filter = ""
+				_rsq_gpy_curr_params = []
+				_rsq_gpy_params = [_rsq_gpy_target, _rsq_gpy_target]
+				if _rsq_gpy_effective_comm:
+					_rsq_gpy_comm_filter = "AND d.community_name IN %s"
+					_rsq_gpy_curr_filter = "AND d.community_name IN %s"
+					_rsq_gpy_curr_params.append(tuple(_rsq_gpy_effective_comm))
+					_rsq_gpy_params.append(tuple(_rsq_gpy_effective_comm))
+				with connection.cursor() as _gpy_cur:
+					# Current period: per-property avg gross/sqft
+					_gpy_curr_sql = f"""
+						SELECT d.community_name,
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
+						                      THEN fl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+						FROM web_ai.total_unit_occupancy_drill_through d
+						JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
+						LEFT JOIN LATERAL (
+						    SELECT f.lease_rent
+						    FROM analytics.fact_lease f
+						    WHERE f.site_id_property_unit_number = d.site_id_property_unit_number
+						      AND f.occupancy_status = 'Current resident'
+						      AND ((f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL))
+						           OR f.is_current_lease = 1)
+						    ORDER BY CASE WHEN f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL) THEN 0 ELSE 1 END,
+						             f.lease_start_date DESC
+						    LIMIT 1
+						) fl ON true
+						WHERE d."Effective Rent" IS NOT NULL
+						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
+						  AND fl.lease_rent IS NOT NULL
+						  {_rsq_gpy_curr_filter}
+						GROUP BY d.community_name
+					"""
+					_gpy_cur.execute(_gpy_curr_sql, _rsq_gpy_curr_params)
+					_gpy_curr_map = {}
+					for _gc in _gpy_cur.fetchall():
+						if _gc[0] and _gc[1]:
+							_gpy_curr_map[_gc[0]] = float(_gc[1])
+
+					# Prior year: per-property avg gross/sqft
+					_gpy_cur.execute(f"""
+						WITH py_lease AS (
+						    SELECT DISTINCT ON (site_id_property_unit_number)
+						           site_id_property_unit_number, lease_rent
+						    FROM analytics.fact_lease
+						    WHERE lease_start_date <= %s
+						      AND (lease_end_date >= %s OR lease_end_date IS NULL)
+						      AND occupancy_status = 'Current resident'
+						      AND lease_rent IS NOT NULL
+						    ORDER BY site_id_property_unit_number, lease_start_date DESC
+						)
+						SELECT d.community_name,
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND py.lease_rent::numeric BETWEEN -10000 AND 10000
+						                      THEN py.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+						FROM web_ai.total_unit_occupancy_drill_through d
+						JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
+						JOIN py_lease py ON py.site_id_property_unit_number = d.site_id_property_unit_number
+						WHERE d."Effective Rent" IS NOT NULL
+						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
+						  {_rsq_gpy_comm_filter}
+						GROUP BY d.community_name
+					""", _rsq_gpy_params)
+					_gpy_prior_map = {}
+					for _gp in _gpy_cur.fetchall():
+						if _gp[0] and _gp[1]:
+							_gpy_prior_map[_gp[0]] = float(_gp[1])
+
+					# Only properties in BOTH periods
+					_gpy_both = set(_gpy_curr_map.keys()) & set(_gpy_prior_map.keys())
+					if _gpy_both:
+						_gpy_curr_avg = sum(_gpy_curr_map[n] for n in _gpy_both) / len(_gpy_both)
+						_gpy_prior_avg = sum(_gpy_prior_map[n] for n in _gpy_both) / len(_gpy_both)
+						if _gpy_prior_avg > 0:
+							_rsq_gross_yoy = round((_gpy_curr_avg - _gpy_prior_avg) / _gpy_prior_avg * 100, 2)
+		except Exception as _rsq_gpy_exc:
+			print(f'[PROP OVERVIEW] Gross/SqFt YoY failed: {_rsq_gpy_exc}')
+			import traceback; traceback.print_exc()
+
+		if _rsq_eff is not None:
+			finance_kpi_display['in_place_rent_per_sqft'] = f"${_rsq_eff:,.2f}"
+			finance_kpi_display['in_place_eff_sqft'] = f"${_rsq_eff:,.2f}"
+		if _rsq_gross is not None:
+			finance_kpi_display['in_place_gross_sqft'] = f"${_rsq_gross:,.2f}"
+		if _rsq_eff_yoy is not None:
+			finance_kpi_display['in_place_eff_sqft_yoy'] = f"{abs(_rsq_eff_yoy):.2f}"
+			finance_kpi_display['in_place_eff_sqft_yoy_up'] = _rsq_eff_yoy >= 0
+		if _rsq_gross_yoy is not None:
+			finance_kpi_display['in_place_gross_sqft_yoy'] = f"{abs(_rsq_gross_yoy):.2f}"
+			finance_kpi_display['in_place_gross_sqft_yoy_up'] = _rsq_gross_yoy >= 0
+	except Exception as _rsq_exc:
+		print(f'[PROP OVERVIEW] Eff/Gross SqFt card computation failed: {_rsq_exc}')
+		import traceback; traceback.print_exc()
 
 	# \u2500\u2500 Financial KPI card enrichment (dollar amounts for sub-lines) \u2500\u2500
 	try:
@@ -15600,13 +16284,50 @@ def dashboard(request):
 				_isa_qs = _isa_qs.filter(property_name__in=_fkpi_props)
 			else:
 				_isa_qs = _isa_qs.none()
+		# ── YoY Revenue: use KPI model (has full history) with period-appropriate properties ──
+		# Determine the dashboard's selected month-end date for KPI lookup
+		_fkpi_kpi_date = None
+		_fkpi_recap_reverse = {}  # new_code → old_code
+		try:
+			import calendar as _fkpi_cal
+			# Parse selected period from request params
+			_fkpi_pm = request.GET.get('period_month', '').strip()
+			if _fkpi_pm:
+				import re as _fkpi_re
+				_fkpi_match = _fkpi_re.match(r'([A-Za-z]{3})[- ](\d{4})', _fkpi_pm)
+				if _fkpi_match:
+					_fkpi_mon = list(_fkpi_cal.month_abbr).index(_fkpi_match.group(1))
+					_fkpi_yr = int(_fkpi_match.group(2))
+					_fkpi_kpi_date = date(_fkpi_yr, _fkpi_mon, _fkpi_cal.monthrange(_fkpi_yr, _fkpi_mon)[1])
+			if not _fkpi_kpi_date:
+				# Default to latest complete KPI month with revenue
+				_fkpi_kpi_date = (
+					OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+					.filter(total_rental_income__isnull=False)
+					.aggregate(latest=_FKPI_Max('enddateofmonth'))
+				)['latest']
+		except Exception as _fkpi_dt_exc:
+			print(f'[DASHBOARD] KPI date resolution failed: {_fkpi_dt_exc}')
+		# Get recap mapping
+		try:
+			with connection.cursor() as _fkpi_cur:
+				_fkpi_cur.execute(
+					"SELECT property_id, property_mapped_id FROM web_ai.map_recap_finincials_property "
+					"WHERE property_id != property_mapped_id"
+				)
+				for _pid, _mapped in _fkpi_cur.fetchall():
+					if _pid and _mapped and int(_pid) != int(_mapped):
+						_fkpi_recap_reverse[int(_pid)] = int(_mapped)
+		except Exception as _fkpi_rc_exc:
+			print(f'[DASHBOARD] recap lookup failed: {_fkpi_rc_exc}')
+		# ISA enrichment (revenue/NOI/expense dollar amounts for sub-lines)
 		_isa_lr = _isa_qs.order_by('-year', '-month').values('year', 'month').first()
 		if _isa_lr:
 			_isa_y, _isa_m = _isa_lr['year'], _isa_lr['month']
 			_cy_qs = _isa_qs.filter(year=_isa_y, month=_isa_m)
 			_rev = float((_cy_qs.filter(account_name='Total Operating Revenue').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
 			_noi = float((_cy_qs.filter(account_name='Net Operating Income').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
-			_exp = float((_cy_qs.filter(account_name='Total Operating Expenses').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
+			_exp = float((_cy_qs.filter(account_name='Total Operating Expense').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
 			if _rev > 0:
 				finance_kpi_display['fin_revenue'] = _fkpi_fmt(_rev)
 			if _noi:
@@ -15614,19 +16335,153 @@ def dashboard(request):
 			if _exp:
 				finance_kpi_display['fin_expense'] = _fkpi_fmt(abs(_exp))
 			_py_qs = _isa_qs.filter(year=_isa_y - 1, month=_isa_m)
-			_py_rev = float((_py_qs.filter(account_name='Total Operating Revenue').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
-			_py_exp = float((_py_qs.filter(account_name='Total Operating Expenses').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
-			if _py_rev > 0:
-				finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_py_rev)
+			_py_exp = float((_py_qs.filter(account_name='Total Operating Expense').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
 			if _py_exp:
 				finance_kpi_display['fin_py_expense'] = _fkpi_fmt(abs(_py_exp))
+			if _exp and _py_exp:
+				_exp_change = abs(_exp) - abs(_py_exp)
+				finance_kpi_display['fin_exp_yoy_dollar'] = (f'+{_fkpi_fmt(_exp_change)}' if _exp_change >= 0 else f'-{_fkpi_fmt(abs(_exp_change))}')
+				finance_kpi_display['fin_exp_yoy_up'] = _exp_change >= 0
+		# ── YoY Revenue from KPI model (has full month data back to 2021) ──
+		# For current (incomplete) month, fall back to last complete KPI month
+		# so we compare full month vs full month (apples to apples).
+		if _fkpi_kpi_date:
+			try:
+				_kpi_rev_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+				# RLS: empty list = user has no property access; must short-circuit
+				# to .none() instead of falling through to portfolio-wide data.
+				if _fkpi_props is not None:
+					if _fkpi_props:
+						_kpi_rev_qs = _kpi_rev_qs.filter(property_name__in=_fkpi_props)
+					else:
+						_kpi_rev_qs = _kpi_rev_qs.none()
+				# Check if selected month has KPI revenue (complete month)
+				_yoy_kpi_date = _fkpi_kpi_date
+				_yoy_has_kpi_rev = _kpi_rev_qs.filter(
+					enddateofmonth=_yoy_kpi_date, total_rental_income__isnull=False
+				).aggregate(t=_FKPI_Sum('total_rental_income'))['t']
+				_yoy_label = None
+				if not _yoy_has_kpi_rev or float(_yoy_has_kpi_rev) == 0:
+					# Current month incomplete — use last complete KPI month
+					_yoy_kpi_date = (
+						_kpi_rev_qs.filter(total_rental_income__isnull=False, total_rental_income__gt=0)
+						.exclude(enddateofmonth=_fkpi_kpi_date)
+						.aggregate(latest=_FKPI_Max('enddateofmonth'))
+					)['latest']
+					if _yoy_kpi_date:
+						_yoy_label = _yoy_kpi_date.strftime('%b %Y')
+				if _yoy_kpi_date:
+					# Properties active in the YoY comparison month
+					_fkpi_active_codes = set(
+						_kpi_rev_qs.filter(enddateofmonth=_yoy_kpi_date)
+						.values_list('property_number', flat=True).distinct()
+					)
+					# Build prior-year code set (current codes + old recap codes)
+					_fkpi_py_codes = set(_fkpi_active_codes)
+					for _nc in _fkpi_active_codes:
+						if _nc in _fkpi_recap_reverse:
+							_fkpi_py_codes.add(_fkpi_recap_reverse[_nc])
+					# Prior year month-end
+					_fkpi_py_date = date(
+						_yoy_kpi_date.year - 1, _yoy_kpi_date.month,
+						_fkpi_cal.monthrange(_yoy_kpi_date.year - 1, _yoy_kpi_date.month)[1]
+					)
+					# Current period revenue (full month from KPI)
+					_yoy_curr_rev = float(
+						_kpi_rev_qs.filter(
+							enddateofmonth=_yoy_kpi_date,
+							property_number__in=_fkpi_active_codes,
+							total_rental_income__isnull=False,
+						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
+					)
+					# Prior year revenue (include recap old codes)
+					_kpi_py_rev = float(
+						_kpi_rev_qs.filter(
+							enddateofmonth=_fkpi_py_date,
+							property_number__in=_fkpi_py_codes,
+							total_rental_income__isnull=False,
+						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
+					)
+					if _yoy_curr_rev > 0 and _kpi_py_rev > 0:
+						finance_kpi_display['fin_revenue'] = _fkpi_fmt(_yoy_curr_rev)
+						finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_kpi_py_rev)
+						_yoy_rev_pct = round((_yoy_curr_rev - _kpi_py_rev) / _kpi_py_rev * 100, 2)
+						finance_kpi_display['yoy_change_operating_revenue'] = f'{_yoy_rev_pct:+.2f}%'
+						finance_kpi_display['fin_rev_yoy_pct'] = _yoy_rev_pct
+						finance_kpi_display['fin_rev_yoy_up'] = _yoy_rev_pct >= 0
+						finance_kpi_display['fin_rev_prop_count'] = len(_fkpi_active_codes)
+						if _yoy_label:
+							finance_kpi_display['fin_rev_yoy_label'] = _yoy_label
+			except Exception as _kpi_yoy_exc:
+				print(f'[DASHBOARD] KPI YoY revenue failed: {_kpi_yoy_exc}')
+			# ── YoY Expense from KPI model (ALWAYS recompute — scorecard yoy_operating_expense contains dollar amounts, not %) ──
+			try:
+				if True:
+					_kpi_exp_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+					# RLS: empty list = no access; short-circuit to .none()
+					if _fkpi_props is not None:
+						if _fkpi_props:
+							_kpi_exp_qs = _kpi_exp_qs.filter(property_name__in=_fkpi_props)
+						else:
+							_kpi_exp_qs = _kpi_exp_qs.none()
+					_yoy_exp_date = _fkpi_kpi_date
+					_yoy_has_kpi_exp = _kpi_exp_qs.filter(
+						enddateofmonth=_yoy_exp_date, total_operating_expense__isnull=False
+					).aggregate(t=_FKPI_Sum('total_operating_expense'))['t']
+					if not _yoy_has_kpi_exp or float(_yoy_has_kpi_exp) == 0:
+						_yoy_exp_date = (
+							_kpi_exp_qs.filter(total_operating_expense__isnull=False, total_operating_expense__gt=0)
+							.exclude(enddateofmonth=_fkpi_kpi_date)
+							.aggregate(latest=_FKPI_Max('enddateofmonth'))
+						)['latest']
+					if _yoy_exp_date:
+						_fkpi_exp_active = set(
+							_kpi_exp_qs.filter(enddateofmonth=_yoy_exp_date)
+							.values_list('property_number', flat=True).distinct()
+						)
+						_fkpi_exp_py_codes = set(_fkpi_exp_active)
+						for _nc in _fkpi_exp_active:
+							if _nc in _fkpi_recap_reverse:
+								_fkpi_exp_py_codes.add(_fkpi_recap_reverse[_nc])
+						_fkpi_exp_py_date = date(
+							_yoy_exp_date.year - 1, _yoy_exp_date.month,
+							_fkpi_cal.monthrange(_yoy_exp_date.year - 1, _yoy_exp_date.month)[1]
+						)
+						_yoy_curr_exp = float(
+							_kpi_exp_qs.filter(
+								enddateofmonth=_yoy_exp_date,
+								property_number__in=_fkpi_exp_active,
+								total_operating_expense__isnull=False,
+							).aggregate(t=_FKPI_Sum('total_operating_expense'))['t'] or 0
+						)
+						_kpi_py_exp = float(
+							_kpi_exp_qs.filter(
+								enddateofmonth=_fkpi_exp_py_date,
+								property_number__in=_fkpi_exp_py_codes,
+								total_operating_expense__isnull=False,
+							).aggregate(t=_FKPI_Sum('total_operating_expense'))['t'] or 0
+						)
+						if _yoy_curr_exp > 0 and _kpi_py_exp > 0:
+							_yoy_exp_pct = round((_yoy_curr_exp - _kpi_py_exp) / _kpi_py_exp * 100, 2)
+							finance_kpi_display['yoy_change_expense'] = f'{_yoy_exp_pct:+.2f}%'
+							finance_kpi_display['fin_expense'] = _fkpi_fmt(_yoy_curr_exp)
+							finance_kpi_display['fin_py_expense'] = _fkpi_fmt(_kpi_py_exp)
+							_exp_dollar_change = _yoy_curr_exp - _kpi_py_exp
+							finance_kpi_display['fin_exp_yoy_dollar'] = (f'+{_fkpi_fmt(_exp_dollar_change)}' if _exp_dollar_change >= 0 else f'-{_fkpi_fmt(abs(_exp_dollar_change))}')
+							finance_kpi_display['fin_exp_yoy_up'] = _exp_dollar_change >= 0
+			except Exception as _kpi_yoy_exp_exc:
+				print(f'[DASHBOARD] KPI YoY expense failed: {_kpi_yoy_exp_exc}')
 		_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
 		if _fkpi_props is not None:
 			if _fkpi_props:
 				_er_qs = _er_qs.filter(property_name__in=_fkpi_props)
 			else:
 				_er_qs = _er_qs.none()
-		_er_latest = _er_qs.aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
+		# Respect the selected as-of date so the card matches the detail table
+		_er_as_of_qs = _er_qs
+		if _fkpi_kpi_date:
+			_er_as_of_qs = _er_qs.filter(snapshotdate__lte=_fkpi_kpi_date)
+		_er_latest = _er_as_of_qs.aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
 		if _er_latest:
 			_er_curr_avg = _er_qs.filter(snapshotdate=_er_latest).aggregate(avg=_FKPI_Avg('effective_rent'))['avg']
 			if _er_curr_avg:
@@ -15648,25 +16503,29 @@ def dashboard(request):
 							_er_rls_filter = ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
 							_er_rls_params.extend(_fkpi_props)
 							_er_rls_params.extend(_fkpi_props)
+						_er_ss_params = [_er_latest, _er_prior_date]
+						if _fkpi_props is not None and _fkpi_props:
+							_er_ss_params.extend(_fkpi_props)
+							_er_ss_params.extend(_fkpi_props)
 						with connection.cursor() as _er_cur:
 							_er_cur.execute(f'''
 								WITH curr AS (
 									SELECT DISTINCT ON (property_code) property_code, effective_rent
 									FROM web_ai.olympus_lease_trend_analysis
 									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter.split(' AND community_name')[0] if _er_rls_filter else ''}
+									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
 									ORDER BY property_code, snapshot_date DESC
 								),
 								prior AS (
 									SELECT DISTINCT ON (property_code) property_code, effective_rent
 									FROM web_ai.olympus_lease_trend_analysis
 									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'
+									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
 									ORDER BY property_code, snapshot_date DESC
 								)
 								SELECT AVG(c.effective_rent), AVG(p.effective_rent), COUNT(*)
 								FROM curr c INNER JOIN prior p ON c.property_code = p.property_code
-							''', _er_rls_params[:2])
+							''', _er_ss_params)
 							_ss = _er_cur.fetchone()
 						if _ss and _ss[0] and _ss[1] and _ss[2] > 0:
 							_ss_curr = float(_ss[0])
@@ -15681,9 +16540,9 @@ def dashboard(request):
 							# Full portfolio context for subtext
 							_er_curr_count = _er_qs.filter(snapshotdate=_er_latest, effective_rent__gt=0).count()
 							_er_prior_count = _er_qs.filter(snapshotdate=_er_prior_date, effective_rent__gt=0).count()
-							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} properties)'
+							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} communities)'
 							finance_kpi_display['executed_rent_full_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
-							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} properties)'
+							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} communities)'
 					except Exception as _ss_exc:
 						print(f'[EXEC_RENT_SS] Same-store calc failed: {_ss_exc}')
 					# Fallback: use full portfolio YoY if same-store didn't set it
@@ -15910,7 +16769,7 @@ def dashboard(request):
 					monthly_qs = monthly_qs.filter(q_filter)
 
 		# Build grouped aggregation that returns all needed fields per bucket
-		from django.db.models import Case, When, Value, DecimalField as _DF
+		from django.db.models import Case, When, Value, DecimalField as _DF, Q
 		# Exclude delinquency outliers (negative or >100%) — same filter used on overview page
 		_del_valid = Q(delinquency__gte=0, delinquency__lte=1)
 		_del_sum = Sum(Case(When(_del_valid, then='delinquency'), default=None, output_field=_DF()))
@@ -16144,6 +17003,11 @@ def dashboard(request):
 		# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
 		# Current month: live drill-through. Historical: PIT reconstruction.
 		_dashboard_is_historical = not _dashboard_is_current_month
+		# RLS flag — True when user has a restricted property scope.
+		# Needed so we can distinguish "RLS yielded empty set" (must block
+		# everything) from "KPI table had no matching period rows" (fall
+		# through to all communities).
+		_db_rls_active = allowed_property_names is not None
 		try:
 			_db_exp_date = None
 			_db_pm = request.GET.get('period_month', '').strip()
@@ -16153,8 +17017,10 @@ def dashboard(request):
 				_db_exp_date = date.today()
 			if _dashboard_is_current_month:
 				# ── Current month: live drill-through (matches popup) ──
+				# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
 				from datetime import timedelta as _exp_td
 				_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+				_exp_today = date.today().strftime('%Y-%m-%d')
 				_db_kpi_latest = (
 					monthly_qs.exclude(investor__iexact='Livcor')
 					.filter(total_rental_income__isnull=False)
@@ -16165,44 +17031,94 @@ def dashboard(request):
 					.filter(enddateofmonth=_db_kpi_latest)
 					.values_list('property_name', flat=True).distinct()
 				) if _db_kpi_latest else set()
+				# RLS: push user-scope into the SQL so we never aggregate
+				# non-accessible units.
+				#   None → full access; [] → 1=0; list → community_name IN (...)
+				_db_exp_rls_clause = ''
+				_db_exp_rls_params = []
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_db_exp_ph = ','.join(['%s'] * len(allowed_property_names))
+						_db_exp_rls_clause = f' AND community_name IN ({_db_exp_ph})'
+						_db_exp_rls_params = list(allowed_property_names)
+					else:
+						_db_exp_rls_clause = ' AND 1=0'
 				with connection.cursor() as _db_exp_cur:
 					_db_exp_cur.execute("""
 						SELECT community_name,
 						       COUNT(*) AS total_units,
 						       COUNT(*) FILTER (
 						           WHERE type IN (%s, %s)
-						           AND move_out_date::date <= %s
-						       ) AS vacant_not_leased,
+						       ) AS vacant,
 						       COUNT(*) FILTER (
 						           WHERE type = %s
-						           AND move_out_date::date <= %s
-						       ) AS ntv_not_leased
-						FROM web_ai.total_unit_occupancy_drill_through
-						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
+						       ) AS ntv,
+						       COUNT(*) FILTER (
+						           WHERE type IS NULL
+						           AND "Lease End"::date > %s
+						           AND "Lease End"::date <= %s
+						           AND NOT EXISTS (
+						               SELECT 1 FROM web_ai.vw_fact_lease _fl
+						               WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+						                 AND _fl.lease_end_date > dt."Lease End"::date
+						                 AND _fl.lease_start_date BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+						                                             AND dt."Lease End"::date + INTERVAL '30 days'
+						           )
+						       ) AS expiring
+						FROM web_ai.total_unit_occupancy_drill_through dt
+						WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'""" + _db_exp_rls_clause + """
 						GROUP BY community_name
-					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
-					      'NTV Not Leased', _exp_cutoff])
+					""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
+					      'NTV Not Leased',
+					      _exp_today, _exp_cutoff] + _db_exp_rls_params)
 					_exp_total = 0
 					_exp_exposed = 0
-					for _name, _units, _vac, _ntv in _db_exp_cur.fetchall():
+					for _name, _units, _vac, _ntv, _expiring in _db_exp_cur.fetchall():
 						if not _name or not _units:
 							continue
-						if _db_kpi_names and _name not in _db_kpi_names:
-							continue
+						# Distinguish "RLS scoped set empty" vs "no KPI rows".
+						# When RLS is active, always require _db_kpi_names
+						# membership (empty set → every row filtered out);
+						# otherwise fall through to the legacy "skip only if
+						# the community is not in any KPI row at all" rule.
+						if _db_rls_active:
+							if _name not in _db_kpi_names:
+								continue
+						else:
+							if _db_kpi_names and _name not in _db_kpi_names:
+								continue
 						_exp_total += _units
-						_exp_exposed += (_vac or 0) + (_ntv or 0)
+						_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
 					if _exp_total > 0:
-						kpi_overrides['exposure'] = round(_exp_exposed / _exp_total * 100, 2)
+						# Use lease-trend total_units as denominator (excludes retail/non-standard)
+						# to match Portfolio Overview methodology
+						_lease_total = int(svc_ctx.get('kpi', {}).get('total_units') or 0)
+						_exp_denom = _lease_total if _lease_total > 0 else _exp_total
+						kpi_overrides['exposure'] = round(_exp_exposed / _exp_denom * 100, 2)
 						kpi_overrides['exposure_unit_count'] = _exp_exposed
-						kpi_overrides['exposure_total_units'] = _exp_total
+						kpi_overrides['exposure_total_units'] = _exp_denom
 			else:
 				# ── Historical month: PIT reconstruction (matches popup) ──
+				# Same exclusions: Vacant not leased, NTV not leased, Expiring not renewed.
 				from datetime import timedelta as _exp_td
 				_db_exp_end = _db_exp_date + _exp_td(days=56)
+				# RLS: restrict the d.property_number set to the user's
+				# allowed codes when RLS is active.
+				#   None → full access; [] → 1=0; list → intersect with IN (...)
+				_db_pit_rls_clause = ''
+				_db_pit_rls_params = []
+				if allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_db_pit_ph = ','.join(['%s'] * len(allowed_property_numbers))
+						_db_pit_rls_clause = f' AND d.property_number IN ({_db_pit_ph})'
+						_db_pit_rls_params = list(allowed_property_numbers)
+					else:
+						_db_pit_rls_clause = ' AND 1=0'
 				with connection.cursor() as _db_exp_cur:
 					_db_exp_cur.execute("""
 						WITH unit_status AS (
-							SELECT d.property_name,
+							SELECT d.site_id_property_unit_number AS sid,
+								fl.lease_end_date AS current_lease_end,
 								CASE
 									WHEN fl.move_in_date IS NOT NULL
 										 AND fl.move_in_date <= %s
@@ -16226,13 +17142,22 @@ def dashboard(request):
 							WHERE d.property_number IN (
 								SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
 								WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
-							)
+							)""" + _db_pit_rls_clause + """
 						)
 						SELECT COUNT(*) AS total,
-							COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+							COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+							) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+							) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+									AND _fl.lease_end_date > current_lease_end
+									AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
+							) AS exposed
 						FROM unit_status
 					""", [_db_exp_date, _db_exp_date, _db_exp_date, _db_exp_date, _db_exp_end,
-					      _db_exp_date, _db_exp_date, _db_exp_date])
+					      _db_exp_date, _db_exp_date, _db_exp_date] + _db_pit_rls_params + [
+					      _db_exp_date, _db_exp_date])
 					_db_exp_r = _db_exp_cur.fetchone()
 					if _db_exp_r and _db_exp_r[0] and _db_exp_r[0] > 0:
 						kpi_overrides['exposure'] = round(float(_db_exp_r[1]) / float(_db_exp_r[0]) * 100, 2)
@@ -16336,36 +17261,77 @@ def dashboard(request):
 			except Exception as _del_yoy_exc:
 				print(f'[DELINQ_YOY] failed: {_del_yoy_exc}')
 
-		# Calculate avg_turn_time — use live MTD from fact_turnover_history for current month,
-		# otherwise use OlympusLeaseKpisTrendMonthly aggregated data for historical months
-		if _dashboard_is_current_month:
-			try:
+		# Calculate avg_turn_time — use drill-through view (same source as snapshot modal)
+		# so card and popup agree for both current and historical months.
+		# Formula: sum(community avgs) / active property count (properties with no turns = 0)
+		try:
+			_now_d = date.today()
+			if _dashboard_is_current_month:
+				_db_att_start = _now_d.replace(day=1)
+				_db_att_end = _now_d
+			elif _db_period_dates:
+				_db_att_start = min(_db_period_dates).replace(day=1)
+				_db_att_end = max(_db_period_dates)
+			else:
+				_db_att_start = None
+				_db_att_end = None
+			if _db_att_start and _db_att_end:
 				from django.db import connection as _turn_conn
+				# RLS: filter by user's allowed property codes.
+				#   None  → full access (no extra clause)
+				#   []    → no access; force zero rows
+				#   list  → restrict via property_code::int IN (...)
+				_turn_rls_clause = ''
+				_turn_rls_params = []
+				if allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_turn_ph = ','.join(['%s'] * len(allowed_property_numbers))
+						_turn_rls_clause = f' AND property_code::int IN ({_turn_ph})'
+						_turn_rls_params = list(allowed_property_numbers)
+					else:
+						_turn_rls_clause = ' AND 1=0'
 				with _turn_conn.cursor() as _turn_cur:
 					_turn_cur.execute("""
-						SELECT AVG(turnover_days), COUNT(*)
-						FROM analytics.fact_turnover_history
-						WHERE is_current_turn = 1
-						AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
-						AND site_id_property_unit_number NOT LIKE ANY(
-							SELECT '%%' || property_code::text || '%%'
-							FROM web_ai.vw_property_source_of_truth
-							WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
-							AND property_code IS NOT NULL
-						)
-					""")
+						SELECT SUM(community_avg), SUM(unit_count)::int
+						FROM (
+							SELECT community_name,
+								AVG(turn_days) AS community_avg,
+								COUNT(*) AS unit_count
+							FROM (
+								SELECT community_name, unit,
+									MAX(turn_time_measure_second::numeric) AS turn_days
+								FROM web_ai.avg_turn_time_drill_through
+								WHERE turn_time_measure_second IS NOT NULL
+								AND "Make Ready Date" >= %s
+								AND "Make Ready Date" <= %s
+								AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'""" + _turn_rls_clause + """
+								GROUP BY community_name, unit
+							) u
+							GROUP BY community_name
+						) c
+					""", [
+						datetime(_db_att_start.year, _db_att_start.month, _db_att_start.day, 0, 0, 0),
+						datetime(_db_att_end.year, _db_att_end.month, _db_att_end.day, 23, 59, 59),
+					] + _turn_rls_params)
 					_turn_row = _turn_cur.fetchone()
-					if _turn_row and _turn_row[0] is not None:
-						kpi_overrides['avg_turn_time'] = round(float(_turn_row[0]), 1)
-						kpi_overrides['turn_unit_count'] = int(_turn_row[1])
+					_turn_sum = float(_turn_row[0]) if _turn_row and _turn_row[0] is not None else 0
+					_turn_units = int(_turn_row[1]) if _turn_row and _turn_row[1] is not None else 0
+
+				# Divide by active property count (same as overview page)
+				_db_att_active = len(_db_active_props.names) if _db_active_props else 0
+				_db_att_denom = max(_db_att_active, 1)
+				if _turn_sum > 0:
+					kpi_overrides['avg_turn_time'] = round(_turn_sum / _db_att_denom, 1)
+					kpi_overrides['turn_unit_count'] = _turn_units
+					if _dashboard_is_current_month:
 						kpi_overrides['turn_is_mtd'] = True
-			except Exception as _turn_exc:
-				print(f'[TURN_MTD] Live turn time failed: {_turn_exc}')
-				# Fall back to KPI monthly
-				if turn_den:
-					kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
-		elif turn_den:
-			kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+			elif turn_den:
+				kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
+		except Exception as _turn_exc:
+			print(f'[TURN] Drill-through turn time failed: {_turn_exc}')
+			# Fall back to KPI monthly
+			if turn_den:
+				kpi_overrides['avg_turn_time'] = round(turn_num / turn_den, 1)
 		
 		# ── Renewal conversion from fact_lease_expiration_renewal ──
 		# Formula: Renewed / Total Expirations * 100
@@ -16390,8 +17356,28 @@ def dashboard(request):
 			if regional_list and regional_list[0]:
 				_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
 			_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+			# Expand with old recap codes so data under old codes is included
+			from .property_utils import get_active_properties_for_period as _rc_get_active
+			_rc_active = _rc_get_active(
+				date.today(),
+				allowed_property_numbers=allowed_property_numbers,
+				allowed_property_names=allowed_property_names,
+				exclude_livcor=True,
+			)
+			_rc_recap_rev_card = _rc_active.recap_reverse if _rc_active else {}
+			_rc_prop_expanded = list(set(_prop_nums))
+			for _nc in list(_rc_active.codes) if _rc_active else []:
+				_oc = _rc_recap_rev_card.get(_nc)
+				if _oc and _oc not in _rc_prop_expanded:
+					_rc_prop_expanded.append(_oc)
+			# Also ensure all SOT active codes are in the list
+			for _nc in (_rc_active.codes if _rc_active else []):
+				if _nc not in _rc_prop_expanded:
+					_rc_prop_expanded.append(_nc)
+			_prop_nums = _rc_prop_expanded
 
 			# Build property filter
+			_rc_latest = None
 			rc_where = []
 			rc_params = []
 			if _prop_nums:
@@ -16438,6 +17424,7 @@ def dashboard(request):
 				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
 			)""")
 			_rc_use_kpi_table = False
+			_rc_latest = None
 			# Check if the selected period is the current month — use KPI table if so
 			# (fact_lease_report has survivorship bias for incomplete months)
 			_rc_is_current_month = False
@@ -16457,23 +17444,99 @@ def dashboard(request):
 			if _rc_date_clauses and not _rc_is_current_month:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			elif not _rc_date_clauses or _rc_is_current_month:
-				# Default (no period selected = current month): use KPI table directly
-				# fact_lease_report has survivorship bias for incomplete months
+				# Default (no period selected = current month): per-property KPI + FLER
+				# confirmation — same methodology as the popup drill-through so the
+				# card header and popup totals always agree.
 				from django.db.models import Max as _RcMax
 				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
 					investor__iexact='BLACKSTONE/LIVCOR'
 				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
-				_rc_kpi_qs = _filter_qs
 				if _rc_latest:
-					_rc_kpi_qs = _rc_kpi_qs.filter(enddateofmonth=_rc_latest)
-				_rc_kpi_agg = _rc_kpi_qs.aggregate(_exp=Sum('expirations'), _ren=Sum('renewed'))
-				_rc_kpi_exp = int(_rc_kpi_agg.get('_exp') or 0)
-				_rc_kpi_ren = int(_rc_kpi_agg.get('_ren') or 0)
+					# KPI per-property expirations/renewed (expanded codes)
+					_rc_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+						investor__iexact='BLACKSTONE/LIVCOR'
+					).exclude(investor__iexact='Livcor').filter(
+						enddateofmonth=_rc_latest,
+						property_number__in=_prop_nums,
+					)
+					_rc_kpi_by_prop = {}
+					for _kb in _rc_kpi_qs.values('property_number', 'expirations', 'renewed'):
+						_pn = int(_kb['property_number'])
+						# Map old recap code to new
+						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
+						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
+					# FLER per-property (more complete for current month)
+					_rc_fler_by_prop = {}
+					try:
+						_rc_fler_ph = ','.join(['%s'] * len(_prop_nums))
+						with _conn.cursor() as _fler_c:
+							_fler_c.execute(f"""
+								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+									COUNT(*) AS total_exp,
+									COUNT(*) FILTER (WHERE decision = 'Renewed') AS renewed
+								FROM web_ai.fact_lease_expiration_renewal
+								WHERE lease_end_date >= %s AND lease_end_date <= %s
+								AND import_type = 'Current'
+								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
+								GROUP BY prop_code
+							""", [_rc_latest.replace(day=1), _rc_latest] + _prop_nums)
+							for _fc, _fe, _fr in _fler_c.fetchall():
+								_fc = _rc_active.recap_map.get(int(_fc), int(_fc)) if _rc_active else int(_fc)
+								_rc_fler_by_prop[_fc] = (int(_fe), int(_fr))
+					except Exception:
+						pass
+					# Sum per-property with FLER confirmation (same logic as popup)
+					_rc_per_prop = {}  # code -> (exp, ren)
+					_rc_all_codes = set(_rc_kpi_by_prop.keys()) | set(_rc_fler_by_prop.keys())
+					if _rc_active:
+						_rc_all_codes |= _rc_active.codes
+					for _pc in _rc_all_codes:
+						# FLER is primary (matches detail view).
+						# KPI is fallback only when FLER has no data.
+						_fler = _rc_fler_by_prop.get(_pc)
+						if _fler and _fler[0] > 0:
+							_kexp, _kren = _fler
+						else:
+							_kexp, _kren = _rc_kpi_by_prop.get(_pc, (0, 0))
+						_rc_per_prop[_pc] = (_kexp, _kren)
+					# vw_fact_lease fallback: catch renewals missed by KPI/FLER
+					_vfl_zero_codes = [pc for pc, (e, r) in _rc_per_prop.items() if r == 0 and e > 0]
+					if _vfl_zero_codes:
+						try:
+							_vfl_exp = list(_vfl_zero_codes)
+							for _vc in list(_vfl_zero_codes):
+								_old_vc = _rc_recap_rev_card.get(_vc)
+								if _old_vc and _old_vc not in _vfl_exp:
+									_vfl_exp.append(_old_vc)
+							_vfl_ph = ','.join(['%s'] * len(_vfl_exp))
+							with _conn.cursor() as _vfl_c:
+								_vfl_c.execute(f"""
+									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+										COUNT(*) AS ren_count
+									FROM web_ai.vw_fact_lease
+									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
+									AND lease_end_date >= %s AND lease_end_date <= %s
+									AND renewal_start_date IS NOT NULL
+									AND occupancy_status IN ('Current resident', 'Former resident')
+									AND (moved_out_date IS NULL OR moved_out_date >= %s)
+									GROUP BY prop_code
+								""", _vfl_exp + [_rc_latest.replace(day=1), _rc_latest, _rc_latest.replace(day=1)])
+								for _vr in _vfl_c.fetchall():
+									_vc = _rc_active.recap_map.get(int(_vr[0]), int(_vr[0])) if _rc_active else int(_vr[0])
+									if _vc in _rc_per_prop and _rc_per_prop[_vc][1] == 0:
+										_rc_per_prop[_vc] = (_rc_per_prop[_vc][0], int(_vr[1]))
+						except Exception:
+							pass
+					_rc_kpi_exp = sum(e for e, r in _rc_per_prop.values())
+					_rc_kpi_ren = sum(r for e, r in _rc_per_prop.values())
+				else:
+					_rc_kpi_exp = 0
+					_rc_kpi_ren = 0
 				if _rc_kpi_exp > 0:
 					kpi_overrides['renewal_conversion'] = round(_rc_kpi_ren / _rc_kpi_exp * 100, 1)
 					kpi_overrides['renewal_renewed_count'] = _rc_kpi_ren
 					kpi_overrides['renewal_expirations_count'] = _rc_kpi_exp
-					print(f'[RENEWAL_CONV] KPI table (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
+					print(f'[RENEWAL_CONV] KPI+FLER (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
@@ -16665,41 +17728,100 @@ def dashboard(request):
 				_enr_wh, _enr_p = ' AND 1=0', []
 			else:
 				_enr_wh, _enr_p = '', []
-			# 1. Delinquency total dollars (latest fiscal period only)
+			# ── Build reusable period date ranges for enrichment queries ──
+			import calendar as _enr_cal
+			_period_date_ranges = []  # list of (start_date_str, end_date_str)
+			_period_fiscal_labels = []  # list of "Mon-YY" strings for delinquency
+			if sel_mode == 'month' and selected_months:
+				for _enr_pm in selected_months:
+					_enr_mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', _enr_pm)
+					if _enr_mm:
+						_enr_mon = list(_enr_cal.month_abbr).index(_enr_mm.group(1))
+						_enr_yr = int(_enr_mm.group(2))
+						_enr_ld = _enr_cal.monthrange(_enr_yr, _enr_mon)[1]
+						_period_date_ranges.append((f'{_enr_yr}-{_enr_mon:02d}-01', f'{_enr_yr}-{_enr_mon:02d}-{_enr_ld:02d}'))
+						_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_mon]}-{str(_enr_yr)[2:]}')
+			elif sel_mode == 'quarter' and selected_quarters:
+				for _enr_pq in selected_quarters:
+					_enr_qm = re.match(r'Q(\d)[- ](\d{4})', _enr_pq)
+					if _enr_qm:
+						_enr_qnum = int(_enr_qm.group(1))
+						_enr_qyr = int(_enr_qm.group(2))
+						_enr_q_start = (_enr_qnum - 1) * 3 + 1
+						_enr_q_end = _enr_q_start + 2
+						_enr_ld = _enr_cal.monthrange(_enr_qyr, _enr_q_end)[1]
+						_period_date_ranges.append((f'{_enr_qyr}-{_enr_q_start:02d}-01', f'{_enr_qyr}-{_enr_q_end:02d}-{_enr_ld:02d}'))
+						for _enr_m in range(_enr_q_start, _enr_q_end + 1):
+							_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{str(_enr_qyr)[2:]}')
+			elif sel_mode == 'year' and selected_years:
+				for _enr_y in selected_years:
+					# Only accept 4-digit numeric year strings — sentinel values
+					# like 'all' or 'All time' must be skipped to avoid
+					# producing invalid SQL date literals like "All time-01-01".
+					_enr_y_str = str(_enr_y or '').strip()
+					if not _enr_y_str.isdigit() or len(_enr_y_str) != 4:
+						continue
+					_period_date_ranges.append((f'{_enr_y_str}-01-01', f'{_enr_y_str}-12-31'))
+					for _enr_m in range(1, 13):
+						_period_fiscal_labels.append(f'{_enr_cal.month_abbr[_enr_m]}-{_enr_y_str[2:]}')
+
+			def _build_period_date_filter(col_name):
+				"""Build a period-aware WHERE clause for a given date column."""
+				if not _period_date_ranges:
+					return '', []
+				_parts = []
+				_params = []
+				for _start, _end in _period_date_ranges:
+					_parts.append(f'({col_name} >= %s AND {col_name} <= %s)')
+					_params.extend([_start, _end])
+				return ' AND (' + ' OR '.join(_parts) + ')', _params
+
+			# 1. Delinquency total dollars (period-aware)
+			if _period_fiscal_labels:
+				_del_ph = ','.join(['%s'] * len(_period_fiscal_labels))
+				_del_date_wh = f' AND "Fiscal As Of month Year" IN ({_del_ph})'
+				_del_date_p = list(_period_fiscal_labels)
+			else:
+				_del_date_wh = ' AND "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)'
+				_del_date_p = []
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT SUM("total_delinquent"), COUNT(DISTINCT unit_number) FROM web_ai.delinquency_drill_through'
-					' WHERE "Fiscal As Of month Year" = (SELECT "Fiscal As Of month Year" FROM web_ai.delinquency_drill_through ORDER BY SUBSTRING("Fiscal As Of month Year" FROM 3) || SUBSTRING("Fiscal As Of month Year" FROM 1 FOR 2) DESC LIMIT 1)' + _enr_wh,
-					_enr_p)
+					' WHERE 1=1' + _del_date_wh + _enr_wh,
+					_del_date_p + _enr_p)
 				_dr = _c.fetchone() or (None, None)
 			if _dr[0] is not None:
 				_amt = float(str(_dr[0]).replace('$', '').replace(',', ''))
 				kpi_overrides['delinquency_total_dollars'] = f'${_amt/1_000_000:.1f}M' if _amt >= 1_000_000 else f'${_amt/1_000:.1f}K'
 				kpi_overrides['delinquency_unit_count'] = int(_dr[1] or 0)
-			# 2. Service requests avg days open
+			# 2. Service requests avg days open (period-aware)
+			_sr_date_wh, _sr_date_p = _build_period_date_filter('created_date')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG(days_open), COUNT(*) FROM web_ai.service_request_drill_through'
-					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh,
-					_enr_p)
+					" WHERE status NOT IN ('Complete', 'Canceled') AND days_open > 0" + _enr_wh + _sr_date_wh,
+					_enr_p + _sr_date_p)
 				_sr = _c.fetchone() or (None, None)
 			if _sr[0] is not None:
 				kpi_overrides['service_avg_days'] = round(float(_sr[0]), 1)
-			# 3. Trade out metrics
+			# 3. Trade out metrics (period-aware)
+			_to_date_wh, _to_date_p = _build_period_date_filter('"Current Lease Start Date"')
 			with _enr_conn.cursor() as _c:
 				_c.execute(
 					'SELECT AVG("Trade Out $"), COUNT(*), COUNT(*) FILTER (WHERE "Trade Out $" > 0)'
-					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh,
-					_enr_p)
+					' FROM web_ai.trade_out_drill_through WHERE "Trade Out $" IS NOT NULL' + _enr_wh + _to_date_wh,
+					_enr_p + _to_date_p)
 				_tor = _c.fetchone() or (None, None, None)
 			if _tor[0] is not None:
 				kpi_overrides['avg_trade_out'] = round(float(_tor[0]), 0)
 				kpi_overrides['trade_out_count'] = int(_tor[1] or 0)
 				kpi_overrides['trade_out_positive'] = int(_tor[2] or 0)
-			# 4. Avg turn time units in progress
+			# 4. Avg turn time units in progress (period-aware)
+			_tt_date_wh, _tt_date_p = _build_period_date_filter('"Previous Lease Move Out"')
 			with _enr_conn.cursor() as _c:
-				if _enr_wh:
-					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through WHERE' + _enr_wh[5:], _enr_p)
+				if _enr_wh or _tt_date_wh:
+					_tt_where = ' WHERE ' + ' AND '.join(filter(None, [_enr_wh.lstrip(' AND ') if _enr_wh else '', _tt_date_wh.lstrip(' AND ') if _tt_date_wh else '']))
+					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through' + _tt_where, _enr_p + _tt_date_p)
 				else:
 					_c.execute('SELECT COUNT(DISTINCT "unit") FROM web_ai.avg_turn_time_drill_through', [])
 				_ttr = _c.fetchone() or (0,)
@@ -17148,6 +18270,7 @@ def dashboard(request):
 		'sso_groups': sso_groups,
 		'sso_group_names': request.sso_group_names,
 		'period_options': svc_ctx.get('periods'),
+		'month_options_desc': _build_month_options_desc(svc_ctx.get('periods')),
 	# Ensure templates see a concrete selected_period so client UI (filter pane)
 	# can initialize correctly. Prefer svc_ctx.selected_period, otherwise
 	# fall back to the explicit period_month/period_quarter/period_year values
@@ -17245,6 +18368,12 @@ def dashboard(request):
 			_fkpi_map = {
 				'executed_rent_yoy': 'executed_rent_yoy',
 				'in_place_rent_sqft': 'in_place_rent_per_sqft',
+				'in_place_eff_sqft': 'in_place_eff_sqft',
+				'in_place_gross_sqft': 'in_place_gross_sqft',
+				'in_place_eff_sqft_yoy': 'in_place_eff_sqft_yoy',
+				'in_place_eff_sqft_yoy_up': 'in_place_eff_sqft_yoy_up',
+				'in_place_gross_sqft_yoy': 'in_place_gross_sqft_yoy',
+				'in_place_gross_sqft_yoy_up': 'in_place_gross_sqft_yoy_up',
 				'yoy_revenue': 'yoy_change_operating_revenue',
 				'yoy_expense': 'yoy_change_expense',
 				'noi_pct': 'noi_percent_revenue',
@@ -17252,12 +18381,20 @@ def dashboard(request):
 				'rent_yoy_dollar': 'executed_rent_delta',
 				'current_revenue': 'fin_revenue',
 				'current_expense': 'fin_expense',
+				'prior_expense': 'fin_py_expense',
+				'exp_yoy_dollar': 'fin_exp_yoy_dollar',
+				'exp_yoy_up': 'fin_exp_yoy_up',
 				'current_revenue_display': 'fin_revenue',
 				'current_noi': 'fin_noi',
+				'rev_yoy_up': 'fin_rev_yoy_up',
+				'rev_yoy_pct': 'fin_rev_yoy_pct',
+				'rev_yoy_prop_count': 'fin_rev_prop_count',
+				'prior_revenue': 'fin_py_revenue',
+				'rev_yoy_label': 'fin_rev_yoy_label',
 			}
 			for tpl_key, fkpi_key in _fkpi_map.items():
 				val = finance_kpi_display.get(fkpi_key)
-				if val and val != '--':
+				if val is not None and val != '--':
 					kpi[tpl_key] = val
 		context['kpi'] = kpi
 	except Exception:
@@ -17286,10 +18423,18 @@ def dashboard(request):
 				_align_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
 					enddateofmonth=_kpi_date
 				).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
-				if allowed_property_names:
-					_align_qs = _align_qs.filter(property_name__in=allowed_property_names)
-				elif allowed_property_numbers:
-					_align_qs = _align_qs.filter(property_number__in=allowed_property_numbers)
+				# RLS: empty list = no access; short-circuit to .none().
+				# Using truthiness check on the list silently skips the filter.
+				if allowed_property_names is not None:
+					if allowed_property_names:
+						_align_qs = _align_qs.filter(property_name__in=allowed_property_names)
+					else:
+						_align_qs = _align_qs.none()
+				elif allowed_property_numbers is not None:
+					if allowed_property_numbers:
+						_align_qs = _align_qs.filter(property_number__in=allowed_property_numbers)
+					else:
+						_align_qs = _align_qs.none()
 
 				_align_count = _align_qs.count()
 				if _align_count > 0:
@@ -17313,6 +18458,17 @@ def dashboard(request):
 
 					# ── Service Avg Days Open — exact same query as overview ──
 					try:
+						# RLS: scope to user's allowed communities.
+						#   None → full access; [] → 1=0; list → IN (...)
+						_sd_rls_clause = ''
+						_sd_rls_params = []
+						if allowed_property_names is not None:
+							if allowed_property_names:
+								_sd_ph = ','.join(['%s'] * len(allowed_property_names))
+								_sd_rls_clause = f' AND community_name IN ({_sd_ph})'
+								_sd_rls_params = list(allowed_property_names)
+							else:
+								_sd_rls_clause = ' AND 1=0'
 						with connection.cursor() as _sd_cur:
 							_sd_cur.execute(
 								"SELECT ROUND(AVG(days_open::numeric), 1)"
@@ -17320,6 +18476,8 @@ def dashboard(request):
 								" WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
 								" AND days_open IS NOT NULL"
 								" AND status NOT IN ('Complete', 'Canceled')"
+								+ _sd_rls_clause,
+								_sd_rls_params,
 							)
 							_sd_r = _sd_cur.fetchone()
 							if _sd_r and _sd_r[0] is not None:
@@ -17334,10 +18492,17 @@ def dashboard(request):
 						_py_qs = OlympusLeaseKpisTrendMonthly.objects.filter(
 							enddateofmonth=_py_date
 						).exclude(investor__iexact='Livcor').exclude(investor__iexact='BLACKSTONE/LIVCOR')
-						if allowed_property_names:
-							_py_qs = _py_qs.filter(property_name__in=allowed_property_names)
-						elif allowed_property_numbers:
-							_py_qs = _py_qs.filter(property_number__in=allowed_property_numbers)
+						# RLS: empty list = no access; short-circuit to .none().
+						if allowed_property_names is not None:
+							if allowed_property_names:
+								_py_qs = _py_qs.filter(property_name__in=allowed_property_names)
+							else:
+								_py_qs = _py_qs.none()
+						elif allowed_property_numbers is not None:
+							if allowed_property_numbers:
+								_py_qs = _py_qs.filter(property_number__in=allowed_property_numbers)
+							else:
+								_py_qs = _py_qs.none()
 						_py = _py_qs.aggregate(
 							_sr=Sum('service_request'),
 							_turn=Avg('average_turn_time'),
@@ -17463,6 +18628,20 @@ def dashboard(request):
 						# to match the popup module (same source as card value)
 						_low_rc = 0
 						try:
+							# RLS: restrict prop_code set to user's allowed codes.
+							#   None → full access; [] → 1=0; list → IN (...)
+							_low_rc_rls_clause = ''
+							_low_rc_rls_params = []
+							if allowed_property_numbers is not None:
+								if allowed_property_numbers:
+									_low_rc_ph = ','.join(['%s'] * len(allowed_property_numbers))
+									_low_rc_rls_clause = (
+										f" AND SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int "
+										f"IN ({_low_rc_ph})"
+									)
+									_low_rc_rls_params = list(allowed_property_numbers)
+								else:
+									_low_rc_rls_clause = ' AND 1=0'
 							with connection.cursor() as _low_cur:
 								_low_cur.execute("""
 									SELECT COUNT(*) FROM (
@@ -17492,12 +18671,12 @@ def dashboard(request):
 											AND (
 												(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
 												OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-											)
+											)""" + _low_rc_rls_clause + """
 										GROUP BY prop_code
 										HAVING COUNT(*) > 0
 									) sub
 									WHERE total_exp > 0 AND (total_renewed::float / total_exp * 100) < 50
-								""", [_kpi_date.month, _kpi_date.year])
+								""", [_kpi_date.month, _kpi_date.year] + _low_rc_rls_params)
 								_low_rc = _low_cur.fetchone()[0] or 0
 						except Exception:
 							pass
@@ -17513,18 +18692,34 @@ def dashboard(request):
 							_to_month_end = _kpi_date.replace(year=_kpi_date.year + 1, month=1, day=1)
 						else:
 							_to_month_end = _kpi_date.replace(month=_kpi_date.month + 1, day=1)
+						# RLS: restrict site-id property-code set to user's scope.
+						#   None → full access; [] → 1=0; list → IN (...)
+						_to_rls_clause = ''
+						_to_rls_params = []
+						if allowed_property_numbers is not None:
+							if allowed_property_numbers:
+								_to_ph = ','.join(['%s'] * len(allowed_property_numbers))
+								_to_rls_clause = (
+									" AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int "
+									f"IN ({_to_ph})"
+								)
+								_to_rls_params = list(allowed_property_numbers)
+							else:
+								_to_rls_clause = ' AND 1=0'
 						with connection.cursor() as _to_cur:
 							_to_cur.execute(
 								'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
 								' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
 								' FROM web_ai.fact_lease_trade_out'
 								' WHERE "Trade_Out_$" IS NOT NULL'
+								' AND ("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'
 								' AND "Current_lease_Lease_Start"::date >= %s'
 								' AND "Current_lease_Lease_Start"::date < %s'
 								' AND SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN'
 								' (SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly'
-								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')',
-								[_to_month_start, _to_month_end, _kpi_date],
+								'  WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
+								+ _to_rls_clause,
+								[_to_month_start, _to_month_end, _kpi_date] + _to_rls_params,
 							)
 							_to_r = _to_cur.fetchone()
 							if _to_r and _to_r[0] is not None:
@@ -17540,18 +18735,34 @@ def dashboard(request):
 
 	# ── Current month: override service requests with live drill-through count ──
 	# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
-	if _dashboard_is_current_month:
+	# Only apply for single-month views (not quarter/year aggregates which have their own period-filtered values)
+	_sr_period_mode = request.GET.get('period_mode', '').strip()
+	if _dashboard_is_current_month and _sr_period_mode not in ('quarter', 'year'):
 		try:
 			kpi = context.get('kpi') or {}
 			_sr_month_start = _now.date().replace(day=1) if hasattr(_now, 'date') else _now.replace(day=1)
 			_sr_today = _now.date() if hasattr(_now, 'date') else _now
+			# RLS: scope live count to user's allowed properties.
+			#   None  → full access (no extra clause)
+			#   []    → no access; force zero rows via 1=0
+			#   list  → restrict via community_name IN (...)
+			_sr_rls_clause = ''
+			_sr_rls_params = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_sr_ph = ','.join(['%s'] * len(allowed_property_names))
+					_sr_rls_clause = f' AND community_name IN ({_sr_ph})'
+					_sr_rls_params = list(allowed_property_names)
+				else:
+					_sr_rls_clause = ' AND 1=0'
 			with connection.cursor() as _sr_cur:
 				_sr_cur.execute(
 					"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through"
 					" WHERE (equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))"
 					" AND (status IS NULL OR status::text NOT ILIKE 'Canceled')"
-					" AND created_date >= %s AND created_date <= %s) sr",
-					[_sr_month_start, _sr_today],
+					" AND created_date >= %s AND created_date <= %s"
+					+ _sr_rls_clause + ") sr",
+					[_sr_month_start, _sr_today] + _sr_rls_params,
 				)
 				_sr_live = _sr_cur.fetchone()
 				if _sr_live and _sr_live[0] is not None:
@@ -17559,6 +18770,97 @@ def dashboard(request):
 			context['kpi'] = kpi
 		except Exception as _sr_exc:
 			print(f'[Dashboard] Live service request override failed: {_sr_exc}')
+
+	# ── Override occupancy from the same source as Portfolio Overview ──
+	# Current month: drill-through unit statuses (same formula as overview_page).
+	# Historical: PIT reconstruction from unit_level_details + vw_fact_lease.
+	try:
+		kpi = context.get('kpi') or {}
+		if _dashboard_is_current_month:
+			with connection.cursor() as _oa_cur:
+				_oa_cur.execute("""
+					SELECT
+						COUNT(*) AS total,
+						COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'
+							AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')
+						) AS occupied
+					FROM web_ai.total_unit_occupancy_drill_through d
+					LEFT JOIN web_ai.vw_property_source_of_truth sot
+						ON sot.community_name = d.community_name
+					WHERE d.community_name IS NOT NULL
+						AND d.equity_partner NOT ILIKE '%%Livcor%%'
+						AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'
+						AND (sot.original_sold_date IS NULL)
+				""")
+				_oa_row = _oa_cur.fetchone()
+				if _oa_row and _oa_row[0] > 0:
+					_oa_total = int(_oa_row[0])
+					_oa_occupied = int(_oa_row[1])
+					_oa_pct = round(_oa_occupied / _oa_total * 100, 1)
+					kpi['occupancy'] = f"{_oa_pct:.1f}%"
+					kpi['occupancy_raw'] = _oa_pct
+					kpi['avg_occupancy'] = f"{_oa_pct:.1f}%"
+					kpi['total_units'] = _oa_total
+					kpi['occupied_units'] = _oa_occupied
+					kpi['vacant_units'] = _oa_total - _oa_occupied
+		else:
+			_oa_date = None
+			_pm_param_oa = request.GET.get('period_month', '').strip()
+			if _pm_param_oa:
+				_oa_date = _month_label_to_date(_pm_param_oa)
+			if not _oa_date and _as_of_dt:
+				_oa_date = _as_of_dt.date() if hasattr(_as_of_dt, 'date') else _as_of_dt
+			if not _oa_date:
+				from datetime import date as _oa_date_cls
+				_oa_date = _oa_date_cls.today()
+			_oa_codes = list(_db_active_props.codes) if _db_active_props else []
+			_oa_recap_rev = _db_active_props.recap_reverse if _db_active_props else {}
+			_oa_expanded = list(_oa_codes)
+			for _oa_nc in _oa_codes:
+				_oa_oc = _oa_recap_rev.get(_oa_nc)
+				if _oa_oc and _oa_oc not in _oa_expanded:
+					_oa_expanded.append(_oa_oc)
+			if _oa_expanded:
+				_oa_ph = ','.join(['%s'] * len(_oa_expanded))
+				with connection.cursor() as _oa_cur:
+					_oa_cur.execute(f"""
+						SELECT
+							COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE
+								fl.move_in_date IS NOT NULL
+								AND fl.move_in_date <= %s
+								AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+							) AS occupied
+						FROM web_ai.unit_level_details d
+						LEFT JOIN LATERAL (
+							SELECT fl2.move_in_date, fl2.moved_out_date
+							FROM web_ai.vw_fact_lease fl2
+							WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+							  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+							  AND fl2.move_in_date IS NOT NULL
+							  AND fl2.move_in_date <= %s
+							  AND fl2.lease_start_date <= %s
+							ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
+							LIMIT 1
+						) fl ON true
+						WHERE d.property_number IN ({_oa_ph})
+						  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+						  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
+					""", [_oa_date, _oa_date, _oa_date, _oa_date] + _oa_expanded)
+					_oa_row = _oa_cur.fetchone()
+					if _oa_row and _oa_row[0] > 0:
+						_oa_total = int(_oa_row[0])
+						_oa_occupied = int(_oa_row[1])
+						_oa_pct = round(_oa_occupied / _oa_total * 100, 1)
+						kpi['occupancy'] = f"{_oa_pct:.1f}%"
+						kpi['occupancy_raw'] = _oa_pct
+						kpi['avg_occupancy'] = f"{_oa_pct:.1f}%"
+						kpi['total_units'] = _oa_total
+						kpi['occupied_units'] = _oa_occupied
+						kpi['vacant_units'] = _oa_total - _oa_occupied
+		context['kpi'] = kpi
+	except Exception as _oa_exc:
+		print(f'[Dashboard] Occupancy override (Portfolio Overview formula) failed: {_oa_exc}')
 
 	chart_props = dict(svc_ctx.get('chart_properties', {}) or {})
 
@@ -17682,6 +18984,26 @@ def dashboard(request):
 	context.update(_get_insights_subheader(request))
 	context['dashboard_is_current_month'] = _dashboard_is_current_month
 	context['dashboard_as_of_display'] = _dashboard_as_of_display
+	# RLS empty-scope flag — used by template to render "no property access"
+	# banner and to suppress misleading 0/N/A values in KPI cards.
+	# allowed_property_names = None  → full access; non-empty list → has scope.
+	# Empty list (or empty numbers) means the user is RLS-restricted but has
+	# no assigned properties yet.
+	context['no_property_access'] = (
+		(allowed_property_names is not None and not allowed_property_names)
+		or (allowed_property_numbers is not None and not allowed_property_numbers)
+	)
+	if context['no_property_access']:
+		_db_email = (
+			getattr(request.user, 'email', '')
+			or getattr(getattr(request, 'sso_profile', None) or {}, 'get', lambda *a: '')('email')
+			or ''
+		)
+		logger.warning(
+			"Dashboard rendered with no property access for user %s (groups=%s)",
+			_db_email or getattr(request.user, 'username', 'unknown'),
+			list(_get_user_group_slugs(request)),
+		)
 	# Fetch user signature for email builders
 	try:
 		from .graph_api import get_user_signature as _db_get_sig
@@ -17690,6 +19012,28 @@ def dashboard(request):
 		context['user_signature_html'] = ''
 	_db_cache.set(_db_cache_key, context, 1800)  # 30 min cache
 	return render(request, 'dashboard/dashboard.html', context)
+
+
+@login_required
+def service_card_api(request, key):
+	"""Return live service-card metadata for a given KPI key.
+
+	Tables/fields are introspected from Django models; raw SQL tables are
+	verified against the live database.  Called via AJAX when the gear icon
+	is clicked — replaces the hardcoded JS definitions.
+	"""
+	from django.http import JsonResponse
+	from dashboard.service_cards import get_card
+
+	card_type = request.GET.get('type', 'kpi')  # 'kpi' or 'perf'
+	context = {
+		'is_current_month': request.GET.get('is_current_month', '').lower() in ('true', '1'),
+		'turn_is_mtd': request.GET.get('turn_is_mtd', '').lower() in ('true', '1'),
+	}
+	card = get_card(key, card_type=card_type, context=context)
+	if card is None:
+		return JsonResponse({'error': 'Unknown service card: ' + key}, status=404)
+	return JsonResponse(card)
 
 
 @login_required
@@ -17717,6 +19061,18 @@ def property_snapshots_api(request, _as_of_date=None):
 				pass
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Cache check: snapshot API is expensive (30-50 queries); cache for 30 min ──
+	from django.core.cache import cache as _snap_cache
+	import hashlib as _snap_hl
+	_snap_rls = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
+	_snap_qs_raw = request.GET.urlencode()
+	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_qs_raw.encode()).hexdigest()}'
+	if request.GET.get('rebuild') != '1':
+		_snap_cached = _snap_cache.get(_snap_cache_key)
+		if _snap_cached is not None:
+			return JsonResponse(_snap_cached)
+
 	snap = {}
 	latest = None  # Will be set by the KPI query below; used by trade out snapshot
 
@@ -17725,9 +19081,38 @@ def property_snapshots_api(request, _as_of_date=None):
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
 
-	# Parse period_month filter (e.g. "Mar-2026") so financial KPIs respect the selected month
+	# Parse period filter (month/quarter/year) so snapshot KPIs respect the selected period
 	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
+	_period_quarter_labels = [v for v in request.GET.getlist('period_quarter') if v]
+	_period_year_labels = [v for v in request.GET.getlist('period_year') if v]
 	_period_month_date = _month_label_to_date(_period_month_labels[0]) if _period_month_labels else None
+	_snap_period_mode = request.GET.get('period_mode', '').strip()
+
+	# Build list of (year, month) tuples for the selected period range
+	_snap_period_months = []  # list of (year, month) tuples
+	if _period_month_labels:
+		import calendar as _snap_cal
+		for _spm in _period_month_labels:
+			import re as _spm_re
+			_spm_m = _spm_re.match(r'([A-Za-z]{3})[- ](\d{4})', _spm.strip())
+			if _spm_m:
+				_snap_period_months.append((int(_spm_m.group(2)), list(_snap_cal.month_abbr).index(_spm_m.group(1))))
+	elif _period_quarter_labels:
+		for _spq in _period_quarter_labels:
+			import re as _spq_re
+			_spq_m = _spq_re.match(r'Q(\d)[- ](\d{4})', _spq.strip())
+			if _spq_m:
+				_spq_num = int(_spq_m.group(1))
+				_spq_yr = int(_spq_m.group(2))
+				_spq_start = (_spq_num - 1) * 3 + 1
+				for _spq_mon in range(_spq_start, _spq_start + 3):
+					_snap_period_months.append((_spq_yr, _spq_mon))
+	elif _period_year_labels:
+		for _spy in _period_year_labels:
+			_spy = _spy.strip()
+			if _spy and _spy.lower() != 'all' and _spy.isdigit():
+				for _spy_mon in range(1, 13):
+					_snap_period_months.append((int(_spy), _spy_mon))
 
 	# If no as_of_date was provided but period_month is set, use it as the as_of_date
 	# so the popup data matches the Property Overview page's selected month
@@ -17768,6 +19153,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	if not _from_property_overview and not _is_historical_month:
 		try:
 			with connection.cursor() as _sold_cur:
+				# FRAGILE: This recap detection relies on the SOT view having both
+				# old ('N') and new ('Y') rows for recapped properties. Works today
+				# because all recaps use different property_codes. Would break if a
+				# future recap reuses the same code. See: Z:\app\Theresa\Property
+				# Identity - Known Weaknesses - 2026-04-17.md
 				_sold_cur.execute("""
 					SELECT s.property_code, s.community_name
 					FROM web_ai.vw_property_source_of_truth s
@@ -17786,17 +19176,37 @@ def property_snapshots_api(request, _as_of_date=None):
 		except Exception:
 			pass
 
+	# ── Resolve canonical active-property set for snapshot API ──
+	from .property_utils import get_active_properties_for_period, month_end as _snap_month_end
+	_snap_ref_date = _as_of_date or date.today()
+	_snap_active = get_active_properties_for_period(
+		_snap_ref_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter or None,
+	)
+	_snap_active_codes = list(_snap_active.codes) if _snap_active else None
+	# Expand with old recap codes so KPI rows under old codes are included
+	_snap_kpi_codes = list(_snap_active_codes) if _snap_active_codes else None
+	if _snap_kpi_codes and _snap_active:
+		_kpi_recap_rev = _snap_active.recap_reverse or {}
+		for _nc in list(_snap_kpi_codes):
+			_oc = _kpi_recap_rev.get(_nc)
+			if _oc and _oc not in _snap_kpi_codes:
+				_snap_kpi_codes.append(_oc)
+
 	# ── Operational KPIs from OlympusLeaseKpisTrendMonthly ──
 	try:
 		kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
-		# Historical: exclude sold properties. Current month: KPI data is the source of truth.
-		if _sold_codes and not _viewing_current_month:
-			kpi_qs = kpi_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_kpi_codes:
+			kpi_qs = kpi_qs.filter(property_number__in=_snap_kpi_codes)
+		elif allowed_property_numbers is not None:
 			kpi_qs = kpi_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else kpi_qs.none()
 		elif allowed_property_names is not None:
 			kpi_qs = kpi_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else kpi_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			kpi_qs = kpi_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else kpi_qs.none()
 		if inv_list:
 			kpi_qs = kpi_qs.filter(investor__in=inv_list)
@@ -17828,7 +19238,20 @@ def property_snapshots_api(request, _as_of_date=None):
 			or (_as_of_date == _today_snap)  # Explicitly today
 			or (_as_of_date.year == _today_snap.year and _as_of_date.month == _today_snap.month)  # Any date in current month
 		)
-		if _is_current_snap:
+		# For quarter/year: aggregate across all months in the selected period
+		_snap_multi_month = (
+			_snap_period_mode in ('quarter', 'year')
+			and len(_snap_period_months) > 1
+		)
+		if _snap_multi_month:
+			# Build Q filter for all selected (year, month) pairs
+			from django.db.models import Q as _SnapQ
+			_snap_q = _SnapQ()
+			for _sym, _smm in _snap_period_months:
+				_snap_q |= _SnapQ(enddateofmonth__year=_sym, enddateofmonth__month=_smm)
+			_snap_filtered = kpi_qs.filter(_snap_q)
+			latest = _snap_filtered.aggregate(latest=Max('enddateofmonth'))['latest']
+		elif _is_current_snap:
 			# Current month: use latest enddateofmonth regardless of revenue
 			_kpi_latest_any = kpi_qs.aggregate(latest=Max('enddateofmonth'))['latest']
 			latest = _kpi_latest_any
@@ -17859,37 +19282,82 @@ def property_snapshots_api(request, _as_of_date=None):
 				if _as_of_date:
 					_kpi_base = _kpi_base.filter(enddateofmonth__lte=_as_of_date)
 				latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
-		if latest:
+		rows = []
+		if _snap_multi_month and _snap_period_months:
+			# Aggregate per-property across all months in the selected period
+			from django.db.models import Avg as _SnapAvg, Sum as _SnapSum
+			rows = list(_snap_filtered.values(
+				'property_number', 'property_name',
+			).annotate(
+				exposure=_SnapAvg('exposure'),
+				delinquency=_SnapAvg('delinquency'),
+				renewel_conversion=_SnapAvg('renewel_conversion'),
+				expirations=_SnapSum('expirations'),
+				renewed=_SnapSum('renewed'),
+				service_request=_SnapSum('service_request'),
+				average_turn_time=_SnapAvg('average_turn_time'),
+				total_rental_income=_SnapSum('total_rental_income'),
+				total_operating_expense=_SnapSum('total_operating_expense'),
+			))
+			if not latest:
+				latest = date.today()  # fallback for downstream code that needs a date
+		elif latest:
 			rows = list(kpi_qs.filter(enddateofmonth=latest).values(
 				'property_number', 'property_name', 'exposure', 'delinquency',
 				'renewel_conversion', 'expirations', 'renewed',
 				'service_request', 'average_turn_time', 'total_rental_income',
+				'total_operating_expense',
 			))
-			exp, deli, rc, sr, att, rev = [], [], [], [], [], []
-			# Build property name -> code map for enrichment
-			_name_to_code = {}
-			# Build property_number -> property_name map for renewal lookup
-			_prop_map = {}
-			# Get total_units from snapshot for exposure totals
-			_prop_total_units = {}
+		# Initialize maps up-front so downstream blocks (exposure PIT, scorecard
+		# filtering, etc.) don't blow up with UnboundLocalError when the user's
+		# RLS scope yields no KPI rows (e.g. spbusinessmanagers with no
+		# assigned properties).
+		_name_to_code = {}
+		_prop_map = {}
+		_prop_total_units = {}
+		_prop_occupied_units = {}
+		_prop_occupancy_pct = {}
+		if rows:
+			exp, deli, rc, sr, att, rev, opex = [], [], [], [], [], [], []
 			try:
 				_snap_date_for_units = latest
 				with connection.cursor() as _tu_cur:
 					_tu_cur.execute("""
-						SELECT community_name, total_units FROM web_ai.olympus_lease_trend_analysis
+						SELECT community_name, total_units, occupied_units, percentage_occupacy
+						FROM web_ai.olympus_lease_trend_analysis
 						WHERE snapshot_date = (
 							SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
 							WHERE snapshot_date <= %s)
 						AND LOWER(equity_partner) NOT LIKE '%%livcor%%'
 					""", [_snap_date_for_units])
-					for _tn, _tu in _tu_cur.fetchall():
+					for _tn, _tu, _ou, _occ in _tu_cur.fetchall():
 						if _tn:
 							_prop_total_units[_tn] = int(_tu or 0)
+							_prop_occupied_units[_tn] = int(_ou or 0)
+							_prop_occupancy_pct[_tn] = round(float(_occ or 0), 1)
+				# Fallback: fill missing properties from SOT unit_count
+				if _snap_active:
+					with connection.cursor() as _sot_cur:
+						_sot_codes = list(_snap_active.codes)
+						if _sot_codes:
+							_sot_ph = ','.join(['%s'] * len(_sot_codes))
+							_sot_cur.execute(f"""
+								SELECT community_name, unit_count
+								FROM web_ai.vw_property_source_of_truth
+								WHERE property_code IN ({_sot_ph})
+								AND is_current_flag = 'Y'
+								AND unit_count IS NOT NULL AND unit_count > 0
+							""", _sot_codes)
+							for _sn, _su in _sot_cur.fetchall():
+								_sn = (_sn or '').strip()
+								if _sn and _sn not in _prop_total_units:
+									_prop_total_units[_sn] = int(_su)
 			except Exception:
 				pass
+			_snap_recap_map = _snap_active.recap_map if _snap_active else {}
 			for r in rows:
 				name = r['property_name']
-				pcode = r['property_number']
+				pcode = _snap_recap_map.get(r['property_number'], r['property_number'])
 				if not name:
 					continue
 				_name_to_code[name] = pcode
@@ -17905,86 +19373,85 @@ def property_snapshots_api(request, _as_of_date=None):
 				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
+				if r['total_operating_expense'] is not None:
+					_opex_val = round(float(r['total_operating_expense']), 0)
+					_opex_units = _prop_total_units.get(name, 0)
+					_opex_occ = _prop_occupancy_pct.get(name, 0)
+					_opex_per_unit = round(_opex_val / _opex_units) if _opex_units else None
+					opex.append({'name': name, 'code': pcode, 'value': _opex_val,
+								'total_units': _opex_units, 'expense_per_unit': _opex_per_unit,
+								'occupancy': _opex_occ})
 
 			# No fill block — if a property isn't in the KPI data for a given month,
 			# it shouldn't appear with fabricated zero values. Only real data shows.
+
+			# Set expense + revenue snapshots early — before renewal conversion section
+			# which has its own error handling and can fail without affecting these.
+			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
+			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
+			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
+			if rev:
+				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
+			if opex:
+				snap['expense'] = {'label': 'Monthly Expense', 'unit': '', 'prefix': '$', 'rows': opex}
 
 			# ── Renewal conversion: use KPI table for current month, fact_lease_report for historical ──
 			try:
 				_kpi_month = latest.month
 				_kpi_year = latest.year
 				_snap_is_current_month = (_kpi_year == date.today().year and _kpi_month == date.today().month)
-				# Exclude properties acquired or sold DURING the KPI month (current month only)
-				# Historical months: if a property has KPI data, it should show regardless
-				_snap_excl = set()
-				if _snap_is_current_month:
-					try:
-						from django.db import connection as _excl_conn
-						_month_start = latest.replace(day=1)
-						with _excl_conn.cursor() as _excl_cur:
-							_excl_cur.execute(
-								"SELECT property_code, acquisition_date, original_sold_date "
-								"FROM web_ai.vw_property_source_of_truth WHERE property_code IS NOT NULL"
+				# ── Build master property list from SOT (authoritative) ──
+				# Same rules as occupancy / total units: all active properties
+				# appear even if they have 0 expirations for the period.
+				_rc_master = {}  # property_code -> community_name
+				if _snap_active:
+					for _d in _snap_active.details:
+						_rc_master[_d['code']] = _d['name']
+				# Exclude properties acquired or managed in the As-of month —
+				# they don't have a full month of data for ranking.
+				_rc_month_start = date(_kpi_year, _kpi_month, 1)
+				if _kpi_month == 12:
+					_rc_month_end = date(_kpi_year + 1, 1, 1)
+				else:
+					_rc_month_end = date(_kpi_year, _kpi_month + 1, 1)
+				try:
+					_rc_acq_ph = ','.join(['%s'] * len(_rc_master))
+					with connection.cursor() as _acq_cur:
+						_acq_cur.execute(f"""
+							SELECT property_code, acquisition_date, management_date
+							FROM web_ai.vw_property_source_of_truth
+							WHERE property_code IN ({_rc_acq_ph})
+							AND (
+								(acquisition_date >= %s AND acquisition_date < %s)
+								OR (acquisition_date IS NULL AND management_date >= %s AND management_date < %s)
 							)
-							for _pc, _acq, _sold in _excl_cur.fetchall():
-								_pc = int(_pc)
-								# Exclude if acquired during this month
-								if _acq and _month_start <= _acq <= latest:
-									_snap_excl.add(_pc)
-								# Exclude if sold during this month
-								if _sold and _month_start <= _sold <= latest:
-									_snap_excl.add(_pc)
-					except Exception:
-						pass
-				# Get property codes for the current KPI rows
-				_prop_rows = list(kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number', 'renewel_conversion'))
-				_prop_code_map = {}  # property_number -> (property_name, renewel_conversion)
-				for _pr in _prop_rows:
-					if _pr['property_name'] and _pr['property_number']:
-						_pn = int(_pr['property_number'])
-						if _pn in _snap_excl:
-							continue  # exclude properties acquired/sold during KPI month
-						_prop_code_map[_pn] = (_pr['property_name'], float(_pr['renewel_conversion'] or 0))
-				if _prop_code_map and _snap_is_current_month:
-					# Current month: use KPI table, then confirm/override with FLER decisions
-					# Build FLER lookup first (has real-time resident decisions)
-					_fler_by_code = {}
-					try:
-						_fler_ph = ','.join(['%s'] * len(_prop_code_map))
-						with connection.cursor() as _fler_cur:
-							_fler_cur.execute(f"""
-								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
-									COUNT(*) AS total_exp,
-									COUNT(*) FILTER (WHERE decision = 'Renewed') AS renewed
-								FROM web_ai.fact_lease_expiration_renewal
-								WHERE lease_end_date >= %s AND lease_end_date <= %s
-								AND import_type = 'Current'
-								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_fler_ph})
-								GROUP BY prop_code
-							""", [latest.replace(day=1), latest] + list(_prop_code_map.keys()))
-							for _fc, _fe, _fr in _fler_cur.fetchall():
-								_fler_by_code[int(_fc)] = (int(_fe), int(_fr))
-					except Exception:
-						pass
-					for _pc, (_pname, _rc_val) in _prop_code_map.items():
-						_kpi_r = kpi_qs.filter(enddateofmonth=latest, property_number=_pc).values('expirations', 'renewed').order_by('enddateofmonth')[:1]
-						_kpi_r = _kpi_r[0] if _kpi_r else None
-						_exp = int(_kpi_r['expirations'] or 0) if _kpi_r and _kpi_r.get('expirations') else 0
-						_ren = int(_kpi_r['renewed'] or 0) if _kpi_r and _kpi_r.get('renewed') else 0
-						# FLER confirmation: if KPI shows 0 renewed but FLER has data, use FLER
-						_fler = _fler_by_code.get(_pc)
-						if _fler and _fler[0] > 0:
-							if _ren == 0 and _fler[1] > 0:
-								# KPI missed renewals — use FLER
-								_exp, _ren = _fler
-							elif _fler[0] > _exp:
-								# FLER has more expirations (more complete) — use FLER
-								_exp, _ren = _fler
-						_conv = round(_ren / _exp * 100, 2) if _exp > 0 else 0.0
-						rc.append({'name': _pname, 'code': _pc, 'value': _conv, 'expirations': _exp, 'renewed': _ren})
-				elif _prop_code_map:
+						""", list(_rc_master.keys()) + [_rc_month_start, _rc_month_end, _rc_month_start, _rc_month_end])
+						_rc_new_in_month = set()
+						for _acq_r in _acq_cur.fetchall():
+							_rc_new_in_month.add(int(_acq_r[0]))
+					if _rc_new_in_month:
+						# NOTE: acquisition exclusion disabled — will revisit with same-store filter
+						print(f'[RENEWAL_CONV_SNAP] New in {_kpi_month}/{_kpi_year} (not excluded): {_rc_new_in_month}')
+					else:
+						print(f'[RENEWAL_CONV_SNAP] No acquisitions to exclude for {_kpi_month}/{_kpi_year}')
+				except Exception as _acq_exc:
+					import traceback; traceback.print_exc()
+					print(f'[RENEWAL_CONV_SNAP] Acquisition exclusion failed: {_acq_exc}')
+				# Expand codes with old recap codes for data queries —
+				# report data may be under the old property code.
+				_rc_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+				_rc_expanded = list(_rc_master.keys())
+				_rc_old_to_new = {}  # old_code -> new_code
+				for _new_c in list(_rc_master.keys()):
+					_old_c = _rc_recap_rev.get(_new_c)
+					if _old_c and _old_c not in _rc_master:
+						_rc_expanded.append(_old_c)
+						_rc_old_to_new[_old_c] = _new_c
+				print(f'[RENEWAL_CONV_SNAP] SOT={len(_rc_master)}, expanded={len(_rc_expanded)}, recap_mappings={_rc_old_to_new}')
+				if _rc_master:
 					from django.db import connection as _rc_conn
-					_rc_ph = ','.join(['%s'] * len(_prop_code_map))
+					_rc_ph = ','.join(['%s'] * len(_rc_expanded))
 					_rc_sql = f"""
 						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
 							   COUNT(*) AS total_exp,
@@ -17995,10 +19462,15 @@ def property_snapshots_api(request, _as_of_date=None):
 							       AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
 							   ) AS total_renewed
 						FROM web_ai.fact_lease_report lr
-						LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-							AND ler.import_type = 'Current'
-							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+						LEFT JOIN LATERAL (
+							SELECT ler2.*
+							FROM web_ai.fact_lease_expiration_renewal ler2
+							WHERE ler2.site_id_property_unit_number = lr.site_id_property_unit_number
+								AND ler2.lease_end_date = lr."ScheduledLeaseEnd"::date
+							ORDER BY CASE ler2.import_type WHEN 'Current' THEN 0 ELSE 1 END,
+								ler2.insert_date DESC
+							LIMIT 1
+						) ler ON true
 						LEFT JOIN LATERAL (
 							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
 							FROM web_ai.vw_fact_lease fl2
@@ -18013,18 +19485,76 @@ def property_snapshots_api(request, _as_of_date=None):
 							AND fl.occupancy_status IN ('Current resident', 'Former resident')
 							AND (
 								(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-								OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+								OR (lr."ActualLeaseEnd" IS NULL)
 							)
 						GROUP BY prop_code
 					"""
-					_rc_params = list(_prop_code_map.keys()) + [_kpi_month, _kpi_year]
+					_rc_params = _rc_expanded + [_kpi_month, _kpi_year]
 					with _rc_conn.cursor() as _rc_cur:
 						_rc_cur.execute(_rc_sql, _rc_params)
-						_rc_by_prop = {r[0]: (r[1], r[2]) for r in _rc_cur.fetchall()}
-					for _pc, (_pname, _rc_val) in _prop_code_map.items():
+						_rc_by_prop = {}
+						for _r in _rc_cur.fetchall():
+							_rcode = _rc_old_to_new.get(_r[0], _r[0])
+							_rc_by_prop[_rcode] = (_r[1], _r[2])
+					# KPI confirmation: FLR misses renewals when FLER records
+					# don't exist. Cross-check with KPI table and use its values
+					# when FLR shows 0 renewed but KPI has data.
+					_hist_kpi = {}
+					try:
+						_hist_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+							investor__icontains='livcor'
+						).filter(
+							enddateofmonth__year=_kpi_year,
+							enddateofmonth__month=_kpi_month,
+							property_number__in=_rc_expanded,
+						)
+						for _hk in _hist_kpi_qs.values('property_number', 'expirations', 'renewed'):
+							_hk_code = _rc_old_to_new.get(int(_hk['property_number']), int(_hk['property_number']))
+							_hist_kpi[_hk_code] = (int(_hk['expirations'] or 0), int(_hk['renewed'] or 0))
+					except Exception:
+						pass
+					# ── FLER fallback: for properties missing from fact_lease_report,
+					# query fact_lease_expiration_renewal directly ──
+					_fler_fallback = {}
+					try:
+						_fler_missing = [pc for pc in _rc_expanded if pc not in _rc_by_prop]
+						if _fler_missing:
+							_fler_ph = ','.join(['%s'] * len(_fler_missing))
+							with _rc_conn.cursor() as _fler_cur:
+								_fler_cur.execute(f"""
+									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+										   COUNT(*) AS total_exp,
+										   COUNT(*) FILTER (WHERE decision = 'Renewed') AS total_renewed
+									FROM web_ai.fact_lease_expiration_renewal
+									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_fler_ph})
+									  AND EXTRACT(MONTH FROM lease_end_date) = %s
+									  AND EXTRACT(YEAR FROM lease_end_date) = %s
+									  AND import_type = 'Current'
+									GROUP BY prop_code
+								""", _fler_missing + [_kpi_month, _kpi_year])
+								for _fr in _fler_cur.fetchall():
+									_fc = _rc_old_to_new.get(_fr[0], _fr[0])
+									_fler_fallback[_fc] = (int(_fr[1]), int(_fr[2]))
+							if _fler_fallback:
+								print(f'[RENEWAL_CONV_SNAP] FLER fallback filled {len(_fler_fallback)} properties: {_fler_fallback}')
+					except Exception as _fler_exc:
+						print(f'[RENEWAL_CONV_SNAP] FLER fallback error: {_fler_exc}')
+					for _pc, _pname in _rc_master.items():
 						_sched = _rc_by_prop.get(_pc, (0, 0))
 						_sched_exp, _sched_ren = _sched
-						# Compute conv % from scheduled data (not KPI table)
+						# KPI confirmation: if FLR shows 0 renewed but KPI has data
+						_hkpi = _hist_kpi.get(_pc)
+						if _hkpi and _hkpi[1] > 0 and _sched_ren == 0:
+							_sched_ren = _hkpi[1]
+							if _hkpi[0] > _sched_exp:
+								_sched_exp = _hkpi[0]
+						elif _hkpi and _sched_exp == 0 and _hkpi[0] > 0:
+							_sched_exp, _sched_ren = _hkpi
+						# FLER fallback: if still 0 expirations, use expiration_renewal table
+						if _sched_exp == 0:
+							_fler = _fler_fallback.get(_pc)
+							if _fler and _fler[0] > 0:
+								_sched_exp, _sched_ren = _fler
 						_conv_pct = round(_sched_ren / _sched_exp * 100, 2) if _sched_exp > 0 else 0.0
 						_rc_row = {
 							'name': _pname,
@@ -18050,45 +19580,14 @@ def property_snapshots_api(request, _as_of_date=None):
 
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
 			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			# Fill in active properties missing from renewal conversion (0% / no expirations)
+			_rc_names_seen = set(r['name'] for r in rc)
+			_rc_fill = _snap_active.names if _snap_active else _name_to_code
+			if _rc_fill:
+				for _fc, _fn in (_rc_fill.items() if _snap_active else [(v, k) for k, v in _rc_fill.items()]):
+					if _fn and _fn not in _rc_names_seen:
+						rc.append({'name': _fn, 'code': str(_fc), 'value': 0.0, 'expirations': 0, 'renewed': 0})
 			snap['renewal_conversion'] = {'label': 'Renewal Conversion', 'unit': '%', 'rows': rc}
-			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
-			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
-			if rev:
-				snap['revenue'] = {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': rev}
-
-			# Current month: KPI has no revenue yet — pull from income_statement_actual (MTD)
-			# Bridge through vw_property_source_of_truth to handle code/name mismatches
-			if _viewing_current_month and not rev and _name_to_code:
-				try:
-					_today = date.today()
-					with connection.cursor() as _rev_cur:
-						_rev_cur.execute("""
-							SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
-							FROM web_ai.income_statement_actual i
-							JOIN web_ai.vw_property_source_of_truth s
-								ON s.property_code::text = i.property_code
-								AND s.is_current_flag = 'Y'
-							WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-							AND i.account_name = 'Total Operating Revenue'
-							AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
-							GROUP BY s.community_name, s.property_code
-						""", [_today.year, _today.month])
-						_rev_rows = []
-						_rev_seen = set()
-						for _rn, _rc, _ra in _rev_cur.fetchall():
-							if _rn and _rn in _name_to_code:
-								_rev_seen.add(_rn)
-								_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra or 0))})
-						# Backfill current month properties with no ISA data yet ($0)
-						for _rn, _rc in _name_to_code.items():
-							if _rn not in _rev_seen:
-								_rev_rows.append({'name': _rn, 'code': _rc, 'value': 0})
-						if _rev_rows:
-							snap['revenue'] = {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
-				except Exception as _rev_exc:
-					print(f'Current month revenue from ISA failed: {_rev_exc}')
-
-			# (Current month backfill is applied at the end of the function, after all overrides)
 	except Exception:
 		pass
 
@@ -18336,6 +19835,8 @@ def property_snapshots_api(request, _as_of_date=None):
 			_pit_exp_sql = """
 				WITH unit_status AS (
 					SELECT d.property_name, d.property_number,
+						d.site_id_property_unit_number AS sid,
+						fl.lease_end_date AS current_lease_end,
 						CASE
 							WHEN fl.move_in_date IS NOT NULL
 								 AND fl.move_in_date <= %s
@@ -18363,18 +19864,41 @@ def property_snapshots_api(request, _as_of_date=None):
 				)
 				SELECT property_name, property_number,
 					COUNT(*) AS total,
-					COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed,
-					COUNT(*) FILTER (WHERE pit_status = 'Vacant') AS vacant,
-					COUNT(*) FILTER (WHERE pit_status = 'NTV') AS ntv,
-					COUNT(*) FILTER (WHERE pit_status = 'Expiring') AS expiring
+					0 AS _placeholder,
+					COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.move_in_date > %s
+						)
+					) AS vacant,
+					COUNT(*) FILTER (WHERE pit_status = 'NTV'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.move_in_date > %s
+						)
+					) AS ntv,
+					COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+						AND NOT EXISTS (
+							SELECT 1 FROM web_ai.vw_fact_lease _fl
+							WHERE _fl.site_id_property_unit_number = sid
+							  AND _fl.lease_end_date > current_lease_end
+							  AND _fl.lease_start_date BETWEEN lease_end_date - INTERVAL '30 days'
+							                              AND lease_end_date + INTERVAL '30 days'
+						)
+					) AS expiring
 				FROM unit_status
 				GROUP BY property_name, property_number
 			"""
-			_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end, _exp_as_of, _exp_as_of, _exp_as_of]
+			_pit_params = [_exp_as_of, _exp_as_of, _exp_as_of, _exp_as_of, _exp_end,
+			               _exp_as_of, _exp_as_of, _exp_as_of,
+			               _exp_as_of, _exp_as_of]
 			with connection.cursor() as _pit_cur:
 				_pit_cur.execute(_pit_exp_sql, _pit_params)
 				exp_rows = []
 				for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
+					_exp = _vac + _ntv_c + _expiring  # compute from filtered counts
 					if _pn and _tot and _tot > 0:
 						# Only include properties active in the portfolio (and state-filtered)
 						if _pn not in _name_to_code:
@@ -18384,6 +19908,20 @@ def property_snapshots_api(request, _as_of_date=None):
 							'name': _pn, 'code': _name_to_code[_pn], 'value': exp_pct,
 							'vacant': int(_vac), 'ntv': int(_ntv_c), 'expiring': int(_expiring),
 							'total': int(_tot),
+						})
+			# Fill in active properties missing from PIT (0% exposure)
+			# Only fill properties that have real unit counts; skip those with no units.
+			_pit_names_seen = set(r['name'] for r in exp_rows)
+			_pit_fill = _snap_active.names if _snap_active else _name_to_code
+			if _pit_fill:
+				for _fill_code, _fill_name in (_pit_fill.items() if _snap_active else [(v, k) for k, v in _pit_fill.items()]):
+					if _fill_name and _fill_name not in _pit_names_seen:
+						_pit_fill_total = _prop_total_units.get(_fill_name, 0)
+						if not _pit_fill_total:
+							continue
+						exp_rows.append({
+							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
+							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _pit_fill_total,
 						})
 			# Only use PIT if it returns at least as many properties as the KPI data
 			# Otherwise the KPI-based exposure (already in snap) is more complete
@@ -18415,6 +19953,10 @@ def property_snapshots_api(request, _as_of_date=None):
 			_find_exact_column(drill_cols, 'move_out'),
 			_find_column_by_keywords(drill_cols, ['move', 'out', 'date']),
 			_find_column_by_keywords(drill_cols, ['move', 'out']),
+		] if c), None)
+		lease_end_col = next((c for c in [
+			_find_exact_column(drill_cols, 'Lease End'),
+			_find_column_by_keywords(drill_cols, ['lease', 'end']),
 		] if c), None)
 
 		inv_col_exp = _find_exact_column(drill_cols, 'equity_partner') or _find_column_by_keywords(drill_cols, ['equity', 'partner']) or _find_column_by_keywords(drill_cols, ['investor'])
@@ -18468,41 +20010,69 @@ def property_snapshots_api(request, _as_of_date=None):
 				rls_clauses_exp.append(f"TRIM({pident_exp}::text) IN ({ph})")
 				rls_params_exp.extend(comm_list)
 			where_exp = (' WHERE ' + ' AND '.join(rls_clauses_exp)) if rls_clauses_exp else ''
+			# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
+			# Expiring uses NOT EXISTS against vw_fact_lease to exclude units
+			# where a renewal or replacement lease has been signed.
+			_le_ident = _quote_ident(lease_end_col) if lease_end_col else None
+			_expiring_clause = ''
+			_expiring_params = []
+			if _le_ident:
+				_expiring_clause = f""",
+					COUNT(*) FILTER (
+						WHERE {tident} IS NULL
+						  AND {_le_ident}::date > %s
+						  AND {_le_ident}::date <= %s
+						  AND NOT EXISTS (
+						      SELECT 1 FROM web_ai.vw_fact_lease _fl
+						      WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+						        AND _fl.lease_end_date > dt.{_le_ident}::date
+						        AND _fl.lease_start_date BETWEEN dt.{_le_ident}::date - INTERVAL '30 days'
+						                                    AND dt.{_le_ident}::date + INTERVAL '30 days'
+						  )
+					) AS expiring"""
+				_expiring_params = [_exp_base.strftime('%Y-%m-%d'), cutoff]
+			_ntv_date_clause = ''
+			_ntv_date_params = []
+			if _le_ident:
+				_ntv_date_clause = f" AND {_le_ident}::date <= %s"
+				_ntv_date_params = [cutoff]
 			exp_sql = f"""
 				SELECT
 					{pident_exp} AS property_name,
 					COUNT(*) AS total_units,
 					COUNT(*) FILTER (
 						WHERE {tident} IN (%s, %s)
-						  AND {mident}::date <= %s
-					) AS vacant_not_leased,
+					) AS vacant,
 					COUNT(*) FILTER (
-						WHERE {tident} = %s
-						  AND {mident}::date <= %s
-					) AS ntv_not_leased
-				FROM {TOTAL_UNIT_DRILL_VIEW}
+						WHERE {tident} = %s{_ntv_date_clause}
+					) AS ntv{_expiring_clause}
+				FROM {TOTAL_UNIT_DRILL_VIEW} dt
 				{where_exp}
 				GROUP BY {pident_exp}
 				ORDER BY {pident_exp}
 			"""
 			exp_params = [
-				VACANT_NOT_LEASED_STATUSES[0], VACANT_NOT_LEASED_STATUSES[1], cutoff,
-				NTV_NOT_LEASED_STATUS, cutoff,
-			] + rls_params_exp
+				VACANT_NOT_LEASED_STATUSES[0], VACANT_NOT_LEASED_STATUSES[1],
+				NTV_NOT_LEASED_STATUS,
+			] + _ntv_date_params + _expiring_params + rls_params_exp
 			with connection.cursor() as cur:
 				cur.execute(exp_sql, exp_params)
 				# Build name->code map from KPI rows for exposure enrichment
+				# Map old recap codes to new via recap_map
 				_exp_name_code = {}
+				_exp_recap_map = _snap_active.recap_map if _snap_active else {}
 				try:
 					for _kr in kpi_qs.filter(enddateofmonth=latest).values('property_name', 'property_number'):
 						if _kr['property_name']:
-							_exp_name_code[_kr['property_name']] = _kr['property_number']
+							_exp_name_code[_kr['property_name']] = _exp_recap_map.get(_kr['property_number'], _kr['property_number'])
 				except Exception:
 					pass
 				# Build set of valid property names from KPI data for the selected period
 				_kpi_names = set(_name_to_code.keys()) if _name_to_code else None
 				exp_rows = []
-				for name, total, vacant, ntv in cur.fetchall():
+				for _row in cur.fetchall():
+					name, total, vacant, ntv = _row[0], _row[1], _row[2], _row[3]
+					expiring = _row[4] if len(_row) > 4 else 0
 					if not name or not total:
 						continue
 					if not _viewing_current_month and name in _sold_names:
@@ -18510,142 +20080,552 @@ def property_snapshots_api(request, _as_of_date=None):
 					# Only include properties that are in the KPI data for the selected period
 					if _kpi_names and name not in _kpi_names:
 						continue
-					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
+					exp_pct = round((((vacant or 0) + (ntv or 0) + (expiring or 0)) / total) * 100, 2)
 					exp_rows.append({
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
-						'vacant': int(vacant or 0), 'ntv': int(ntv or 0), 'total': int(total),
+						'vacant': int(vacant or 0), 'ntv': int(ntv or 0),
+						'expiring': int(expiring or 0), 'total': int(total),
 					})
+			# Fill in active properties that had no rows in the drill-through (0% exposure)
+			# Only fill properties that have real unit counts (from snapshot); skip those
+			# with no units in the system to avoid padding the recap with zeros.
+			_exp_names_seen = set(r['name'] for r in exp_rows)
+			_fill_source = _snap_active.names if _snap_active else _name_to_code
+			if _fill_source:
+				for _fill_code, _fill_name in (_fill_source.items() if _snap_active else [(v, k) for k, v in _fill_source.items()]):
+					if _fill_name and _fill_name not in _exp_names_seen:
+						_fill_total = _prop_total_units.get(_fill_name, 0)
+						if not _fill_total:
+							continue
+						exp_rows.append({
+							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
+							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _fill_total,
+						})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception as _exp_exc:
 		import traceback
 		print(f'[SNAPSHOT] Exposure query failed: {_exp_exc}')
 		traceback.print_exc()
 
-	# ── Occupancy from OlympusLeaseTrendAnalysis (lightweight) ──
+	# ── Occupancy: current month from drill-through, historical from PIT ──
+	# Same data sources as Total Units — occupancy is computed from unit statuses.
+	_occ_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+	# Expand codes with old recap codes for PIT queries — historical data may be
+	# under the old code (e.g., Coronado on Briarwood: new=139, old=711)
+	_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+	_pit_expanded_codes = list(_occ_active_codes)
+	for _new_c in _occ_active_codes:
+		_old_c = _recap_rev.get(_new_c)
+		if _old_c and _old_c not in _pit_expanded_codes:
+			_pit_expanded_codes.append(_old_c)
 	try:
-		occ_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			occ_qs = occ_qs.exclude(property_number__in=_sold_codes)
-		if allowed_property_numbers is not None:
-			occ_qs = occ_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else occ_qs.none()
-		elif allowed_property_names is not None:
-			occ_qs = occ_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else occ_qs.none()
-		if _state_prop_nums is not None:
-			occ_qs = occ_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else occ_qs.none()
-		if inv_list:
-			occ_qs = occ_qs.filter(investor__in=inv_list)
-		if mgr_list:
-			occ_qs = occ_qs.filter(regional_area_manager__in=mgr_list)
-		if comm_list:
-			occ_qs = occ_qs.filter(property_name__in=comm_list)
-		# Use the physical month close date (matching KPI period) for consistency
-		# Respect ?as_of= param so occupancy snapshot matches the overview date
-		_occ_kpi_date = None
-		if _snap_as_of:
-			try:
-				_occ_kpi_date = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-			except (ValueError, TypeError):
-				pass
-		if not _occ_kpi_date:
-			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
-				investor__icontains='livcor'
-			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
-		# Use the physical month close date (matching KPI period) for consistency.
-		# If _as_of_date is provided use it directly; otherwise look it up.
-		# Current month: use today's date so we get the latest snapshot (not last month with revenue)
+		occ_rows = []
 		if _viewing_current_month:
-			_occ_kpi_date = date.today()
-		elif _as_of_date:
-			_occ_kpi_date = _as_of_date
+			# ── Current month: compute from drill-through unit statuses ──
+			_occ_sql = (
+				"SELECT d.community_name, MIN(d.property_code) AS code,"
+				"  COUNT(*) AS total,"
+				"  COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'"
+				"    AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')"
+				"  ) AS occupied"
+				" FROM web_ai.total_unit_occupancy_drill_through d"
+				" LEFT JOIN web_ai.vw_property_source_of_truth sot"
+				"   ON sot.community_name = d.community_name"
+				" WHERE d.community_name IS NOT NULL"
+				"   AND TRIM(d.community_name::text) <> ''"
+				"   AND d.equity_partner NOT ILIKE '%%Livcor%%'"
+				"   AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
+				"   AND (sot.original_sold_date IS NULL)"
+			)
+			_occ_params = []
+			if comm_list:
+				_occ_comm_ph = ','.join(['%s'] * len(comm_list))
+				_occ_sql += f" AND d.community_name IN ({_occ_comm_ph})"
+				_occ_params.extend(comm_list)
+			if _state_prop_nums is not None:
+				if _state_prop_nums:
+					_occ_st_ph = ','.join(['%s'] * len(_state_prop_nums))
+					_occ_sql += f" AND d.property_code IN ({_occ_st_ph})"
+					_occ_params.extend(_state_prop_nums)
+				else:
+					_occ_sql += " AND 1=0"
+			_occ_sql += " GROUP BY d.community_name"
+			with connection.cursor() as _occ_cur:
+				_occ_cur.execute(_occ_sql, _occ_params)
+				for _on, _oc, _ot, _oo in _occ_cur.fetchall():
+					if _ot and _ot > 0:
+						occ_rows.append({
+							'name': _on,
+							'code': int(_oc) if _oc else 0,
+							'value': round(_oo / _ot * 100, 2),
+							'occupied': int(_oo),
+							'total': int(_ot),
+							'vacant': int(_ot - _oo),
+						})
 		else:
-			_occ_kpi_date = OlympusLeaseKpisTrendMonthly.objects.exclude(
-				investor__icontains='livcor'
-			).filter(total_rental_income__isnull=False).aggregate(latest=Max('enddateofmonth'))['latest']
-		if _occ_kpi_date:
-			occ_latest = occ_qs.filter(snapshotdate__lte=_occ_kpi_date).aggregate(latest=Max('snapshotdate'))['latest']
-		else:
-			occ_latest = occ_qs.aggregate(latest=Max('snapshotdate'))['latest']
-		if occ_latest:
-			occ_rows_raw = list(occ_qs.filter(snapshotdate=occ_latest).values(
-				'property_number', 'property_name', 'total_units', 'occupied_units',
-			))
-			occ_rows = []
-			_occ_zero_alerts = []  # Properties with 0 occupied — data issue
-			for r in occ_rows_raw:
-				name = r['property_name']
-				pcode = r['property_number']
-				total = r['total_units'] or 0
-				occupied = r['occupied_units'] or 0
-				if name and total > 0:
-					# Current month: if 0 occupied, fall back to last known occupied count
-					if _viewing_current_month and occupied == 0:
-						try:
-							_prev_snap = occ_qs.filter(
-								property_number=pcode,
-								snapshotdate__lt=occ_latest,
-								occupied_units__gt=0,
-							).order_by('-snapshotdate').values('occupied_units', 'total_units', 'snapshotdate')[:1]
-							if _prev_snap:
-								_prev = _prev_snap[0]
-								occupied = int(_prev['occupied_units'])
-								total = int(_prev['total_units'] or total)
-								_occ_zero_alerts.append({
-									'name': name, 'code': pcode,
-									'fallback_date': _prev['snapshotdate'].strftime('%m/%d/%Y'),
-									'occupied': occupied, 'total': total,
-								})
-						except Exception:
-							pass
+			# ── Historical: SOT is the authority for the property list (same as Total Units).
+			# PIT aggregation provides occupancy data. Properties without PIT data
+			# still appear with SOT unit_count and 0 occupancy.
+			_pit_date = _as_of_date or date.today()
+
+			# Step 1: Get SOT active properties with unit_count
+			_sot_occ_map = {}  # name -> {code, units}
+			if _occ_active_codes:
+				_sot_ph = ','.join(['%s'] * len(_occ_active_codes))
+				with connection.cursor() as _sot_cur:
+					_sot_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_sot_ph})
+					""", _occ_active_codes)
+					for _sn, _sc, _su in _sot_cur.fetchall():
+						_sn = (_sn or '').strip()
+						if _sn and _sn not in _sot_occ_map:
+							_sot_occ_map[_sn] = {'code': int(_sc) if _sc else 0, 'units': int(_su or 0)}
+
+			# Step 2: Get PIT occupancy data
+			_pit_occ_map = {}  # name -> {total, occupied}
+			_occ_pit_sql = """
+				SELECT d.property_name, MIN(d.property_number) AS code,
+					COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE
+						fl.move_in_date IS NOT NULL
+						AND fl.move_in_date <= %s
+						AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+					) AS occupied
+				FROM web_ai.unit_level_details d
+				LEFT JOIN LATERAL (
+					SELECT fl2.move_in_date, fl2.moved_out_date
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+					  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+					  AND fl2.move_in_date IS NOT NULL
+					  AND fl2.move_in_date <= %s
+					  AND fl2.lease_start_date <= %s
+					ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
+					LIMIT 1
+				) fl ON true
+				WHERE d.property_name IS NOT NULL
+				  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+				  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
+			"""
+			_pit_params = [_pit_date, _pit_date, _pit_date, _pit_date]
+			if _pit_expanded_codes:
+				_pit_ph = ','.join(['%s'] * len(_pit_expanded_codes))
+				_occ_pit_sql += f" AND d.property_number IN ({_pit_ph})"
+				_pit_params.extend(_pit_expanded_codes)
+			if comm_list:
+				_pit_comm_ph = ','.join(['%s'] * len(comm_list))
+				_occ_pit_sql += f" AND d.property_name IN ({_pit_comm_ph})"
+				_pit_params.extend(comm_list)
+			_occ_pit_sql += " GROUP BY d.property_name"
+			_pit_occ_by_code = {}  # code -> PIT data
+			with connection.cursor() as _pit_cur:
+				_pit_cur.execute(_occ_pit_sql, _pit_params)
+				for _pn, _pc, _pt, _po in _pit_cur.fetchall():
+					_pn = (_pn or '').strip()
+					_pc_int = int(_pc) if _pc else 0
+					if _pn:
+						_pit_occ_map[_pn] = {'code': _pc_int, 'total': int(_pt), 'occupied': int(_po)}
+					if _pc_int:
+						_pit_occ_by_code[_pc_int] = {'code': _pc_int, 'total': int(_pt), 'occupied': int(_po)}
+
+			# Step 3: Build rows — SOT list is authoritative, PIT data merged on top.
+			# Match by: 1) exact name, 2) SOT code, 3) old recap code.
+			# Handles name mismatches (e.g. "The Everett" vs "The Everett at Ally Village")
+			# and recap code switches (e.g. code 711 → 139 for Coronado on Briarwood).
+			_occ_seen = set()
+			for _name, _sot in _sot_occ_map.items():
+				if comm_list and _name not in comm_list:
+					continue
+				if _name in _occ_seen:
+					continue
+				_occ_seen.add(_name)
+				# Try exact name match first
+				_pit = _pit_occ_map.get(_name)
+				# Fallback: match by SOT code
+				if not _pit:
+					_pit = _pit_occ_by_code.get(_sot['code'])
+				# Fallback: match by old recap code
+				if not _pit and _sot['code'] in _recap_rev:
+					_pit = _pit_occ_by_code.get(_recap_rev[_sot['code']])
+				if _pit and _pit['total'] > 0:
 					occ_rows.append({
-						'name': name,
-						'code': pcode,
-						'value': round(occupied / total * 100, 2),
-						'occupied': int(occupied),
-						'total': int(total),
-						'vacant': int(total - occupied),
+						'name': _name,
+						'code': _pit['code'] or _sot['code'],
+						'value': round(_pit['occupied'] / _pit['total'] * 100, 2),
+						'occupied': _pit['occupied'],
+						'total': _pit['total'],
+						'vacant': _pit['total'] - _pit['occupied'],
 					})
-			snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
-			# Send email alert for 0-occupied properties (current month only)
-			if _viewing_current_month and _occ_zero_alerts:
+				elif _sot['units'] > 0:
+					# No PIT data — show SOT unit count with 0 occupancy
+					occ_rows.append({
+						'name': _name,
+						'code': _sot['code'],
+						'value': 0,
+						'occupied': 0,
+						'total': _sot['units'],
+						'vacant': _sot['units'],
+					})
+		snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
+	except Exception as _occ_exc:
+		print(f'[SNAPSHOT] Occupancy failed: {_occ_exc}')
+		import traceback
+		traceback.print_exc()
+
+	# ── Total Units: current month from drill-through, historical from SOT ──
+	# Both paths use vw_property_source_of_truth (via get_active_properties_for_period)
+	# as the authority for which properties are active and their unit counts.
+	# Current month: drill-through for live unit counts.
+	# Historical months: SOT unit_count field.
+	if _viewing_current_month:
+		try:
+			_tu_sql = (
+				"SELECT d.community_name, MIN(d.property_code) AS property_code, COUNT(*) AS unit_count"
+				" FROM web_ai.total_unit_occupancy_drill_through d"
+				" LEFT JOIN web_ai.vw_property_source_of_truth sot"
+				"   ON sot.community_name = d.community_name"
+				" WHERE d.community_name IS NOT NULL"
+				"   AND TRIM(d.community_name::text) <> ''"
+				"   AND d.equity_partner NOT ILIKE '%%Livcor%%'"
+				"   AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
+				"   AND (sot.original_sold_date IS NULL)"
+			)
+			_tu_params = []
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_tu_rls_ph = ','.join(['%s'] * len(allowed_property_names))
+					_tu_sql += f" AND d.community_name IN ({_tu_rls_ph})"
+					_tu_params.extend(allowed_property_names)
+				else:
+					_tu_sql += " AND 1=0"
+			if comm_list:
+				_tu_comm_ph = ','.join(['%s'] * len(comm_list))
+				_tu_sql += f" AND d.community_name IN ({_tu_comm_ph})"
+				_tu_params.extend(comm_list)
+			if _state_prop_nums is not None:
+				if _state_prop_nums:
+					_tu_st_ph = ','.join(['%s'] * len(_state_prop_nums))
+					_tu_sql += f" AND d.property_code IN ({_tu_st_ph})"
+					_tu_params.extend(_state_prop_nums)
+				else:
+					_tu_sql += " AND 1=0"
+			_tu_sql += " GROUP BY d.community_name ORDER BY d.community_name"
+			with connection.cursor() as _tu_cur:
+				_tu_cur.execute(_tu_sql, _tu_params)
+				_tu_rows = []
+				for _tu_name, _tu_code, _tu_count in _tu_cur.fetchall():
+					_tu_rows.append({
+						'name': _tu_name,
+						'code': int(_tu_code) if _tu_code else 0,
+						'value': int(_tu_count),
+					})
+				_tu_rows.sort(key=lambda r: r['value'], reverse=True)
+				snap['total_units'] = {
+					'label': 'Total Units',
+					'unit': '',
+					'prefix': '',
+					'rows': _tu_rows,
+				}
+		except Exception as _tu_exc:
+			print(f'[SNAPSHOT] Total units drill-through failed: {_tu_exc}')
+	else:
+		# ── Historical: use SOT unit_count via get_active_properties_for_period ──
+		try:
+			_hist_ref = _as_of_date or date.today()
+			_hist_active = _snap_active  # already computed above
+			if _hist_active and _hist_active.codes:
+				_hist_codes = list(_hist_active.codes)
+				_hist_ph = ','.join(['%s'] * len(_hist_codes))
+				with connection.cursor() as _hist_cur:
+					_hist_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_hist_ph})
+						ORDER BY community_name
+					""", _hist_codes)
+					_hist_rows = []
+					_hist_seen = set()
+					for _hn, _hc, _hu in _hist_cur.fetchall():
+						_hn = (_hn or '').strip()
+						if not _hn or _hn in _hist_seen:
+							continue
+						_hist_seen.add(_hn)
+						_hist_rows.append({
+							'name': _hn,
+							'code': int(_hc) if _hc else 0,
+							'value': int(_hu or 0),
+						})
+					_hist_rows.sort(key=lambda r: r['value'], reverse=True)
+					snap['total_units'] = {
+						'label': 'Total Units',
+						'unit': '',
+						'prefix': '',
+						'rows': _hist_rows,
+					}
+		except Exception as _hist_exc:
+			print(f'[SNAPSHOT] Total units SOT (historical) failed: {_hist_exc}')
+
+	# ── Revenue: SOT property list + KPI/ISA revenue data ──
+	# Same pattern as Total Units and Occupancy — SOT determines active properties,
+	# revenue data is layered on top. Properties without revenue show $0.
+	_rev_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+	_rev_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+	_rev_expanded = list(_rev_active_codes)
+	for _rnc in _rev_active_codes:
+		_roc = _rev_recap_rev.get(_rnc)
+		if _roc and _roc not in _rev_expanded:
+			_rev_expanded.append(_roc)
+	try:
+		# Step 1: Get SOT active properties
+		_rev_sot_map = {}  # name -> {code}
+		if _rev_active_codes:
+			_rev_sot_ph = ','.join(['%s'] * len(_rev_active_codes))
+			with connection.cursor() as _rsot_cur:
+				_rsot_cur.execute(f"""
+					SELECT community_name, property_code
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IN ({_rev_sot_ph})
+				""", _rev_active_codes)
+				for _rsn, _rsc in _rsot_cur.fetchall():
+					_rsn = (_rsn or '').strip()
+					if _rsn and _rsn not in _rev_sot_map:
+						_rev_sot_map[_rsn] = {'code': int(_rsc) if _rsc else 0}
+
+		# Step 2: Get revenue data
+		_rev_data_map = {}  # name -> revenue
+		_rev_data_by_code = {}  # code -> {name, revenue}
+		_rental_income_map = {}  # name -> Total Rental Income
+		_rental_income_by_code = {}  # code -> Total Rental Income
+		if _viewing_current_month:
+			# Current month: ISA (Total Operating Revenue)
+			_rtd = date.today()
+			with connection.cursor() as _rev_cur:
+				# NOTE: Financial JOINs via SOT (is_current_flag='Y') are current-state
+				# only. Correct for recent periods but not historically accurate for
+				# deep lookbacks — properties sold since the target period would be
+				# excluded. Migrate to vw_property_timeline if historical accuracy
+				# is needed. See: Z:\app\Theresa\Property Identity - Known Weaknesses
+				_rev_cur.execute("""
+					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+					GROUP BY s.community_name, s.property_code
+				""", [_rtd.year, _rtd.month])
+				for _rn, _rc, _ra in _rev_cur.fetchall():
+					_rn = (_rn or '').strip()
+					_rc_int = int(_rc) if _rc else 0
+					if _rn:
+						_rev_data_map[_rn] = round(float(_ra or 0))
+					if _rc_int:
+						_rev_data_by_code[_rc_int] = {'name': _rn, 'revenue': round(float(_ra or 0))}
+			# Also fetch Total Rental Income per property
+			with connection.cursor() as _tri_cur:
+				_tri_cur.execute("""
+					SELECT s.community_name, s.property_code, SUM(i.amount) as rental_income
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Rental Income'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+					GROUP BY s.community_name, s.property_code
+				""", [_rtd.year, _rtd.month])
+				for _rn, _rc, _ra in _tri_cur.fetchall():
+					_rn = (_rn or '').strip()
+					_rc_int = int(_rc) if _rc else 0
+					if _rn:
+						_rental_income_map[_rn] = round(float(_ra or 0))
+					if _rc_int:
+						_rental_income_by_code[_rc_int] = round(float(_ra or 0))
+		else:
+			# Historical: KPI table total_rental_income with expanded recap codes
+			_rev_kpi_date = _as_of_date or latest
+			if _rev_kpi_date and _rev_expanded:
+				_rev_exp_ph = ','.join(['%s'] * len(_rev_expanded))
+				with connection.cursor() as _rev_cur:
+					_rev_cur.execute(f"""
+						SELECT community_name, property_code, total_rental_income
+						FROM web_ai.olympus_lease_kpis_trend_monthly
+						WHERE enddateofmonth = %s
+						AND property_code IN ({_rev_exp_ph})
+						AND total_rental_income IS NOT NULL
+					""", [_rev_kpi_date] + _rev_expanded)
+					for _rn, _rc, _ra in _rev_cur.fetchall():
+						_rn = (_rn or '').strip()
+						_rc_int = int(_rc) if _rc else 0
+						if _rn:
+							_rev_data_map[_rn] = round(float(_ra or 0))
+						if _rc_int:
+							_rev_data_by_code[_rc_int] = {'name': _rn, 'revenue': round(float(_ra or 0))}
+
+		# Step 3: Build revenue rows — SOT is authoritative, revenue merged on top
+		_rev_rows = []
+		for _rname, _rsot in _rev_sot_map.items():
+			if comm_list and _rname not in comm_list:
+				continue
+			# Match by name, then SOT code, then old recap code
+			_r_val = _rev_data_map.get(_rname)
+			if _r_val is None:
+				_r_by_code = _rev_data_by_code.get(_rsot['code'])
+				if _r_by_code:
+					_r_val = _r_by_code['revenue']
+			if _r_val is None and _rsot['code'] in _rev_recap_rev:
+				_r_by_old = _rev_data_by_code.get(_rev_recap_rev[_rsot['code']])
+				if _r_by_old:
+					_r_val = _r_by_old['revenue']
+			# Match rental income the same way
+			_ri_val = _rental_income_map.get(_rname)
+			if _ri_val is None:
+				_ri_val = _rental_income_by_code.get(_rsot['code'])
+			if _ri_val is None and _rsot['code'] in _rev_recap_rev:
+				_ri_val = _rental_income_by_code.get(_rev_recap_rev[_rsot['code']])
+			_rev_rows.append({
+				'name': _rname,
+				'code': _rsot['code'],
+				'value': _r_val if _r_val is not None else 0,
+				'rental_income': _ri_val if _ri_val is not None else 0,
+			})
+		_rev_rows.sort(key=lambda r: r['value'], reverse=True)
+		_rev_label = 'Monthly Revenue (MTD)' if _viewing_current_month else 'Monthly Revenue'
+		snap['revenue'] = {'label': _rev_label, 'unit': '', 'prefix': '$', 'rows': _rev_rows}
+		print(f'[SNAPSHOT] Revenue (SOT-based) OK: {len(_rev_rows)} properties, ${sum(r["value"] for r in _rev_rows):,.0f}')
+	except Exception as _rev_exc:
+		print(f'[SNAPSHOT] Revenue (SOT-based) failed: {_rev_exc}')
+		import traceback
+		traceback.print_exc()
+
+	# ── Expense: SOT property list + KPI/ISA expense data (same pattern as revenue) ──
+	# Always run to ensure ALL active properties appear (not just those with KPI data).
+	if True:
+		_exp_active_codes = list(_snap_active.codes) if _snap_active else (_snap_active_codes or [])
+		_exp_recap_rev = _snap_active.recap_reverse if _snap_active else {}
+		_exp_expanded = list(_exp_active_codes)
+		for _enc in _exp_active_codes:
+			_eoc = _exp_recap_rev.get(_enc)
+			if _eoc and _eoc not in _exp_expanded:
+				_exp_expanded.append(_eoc)
+		try:
+			_exp_sot_map = {}
+			if _exp_active_codes:
+				_exp_sot_ph = ','.join(['%s'] * len(_exp_active_codes))
+				with connection.cursor() as _esot_cur:
+					_esot_cur.execute(f"""
+						SELECT community_name, property_code
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_exp_sot_ph})
+					""", _exp_active_codes)
+					for _esn, _esc in _esot_cur.fetchall():
+						_esn = (_esn or '').strip()
+						if _esn and _esn not in _exp_sot_map:
+							_exp_sot_map[_esn] = {'code': int(_esc) if _esc else 0}
+
+			_exp_data_map = {}
+			_exp_data_by_code = {}
+			if _viewing_current_month:
+				_etd = date.today()
+				with connection.cursor() as _exp_cur:
+					_exp_cur.execute("""
+						SELECT s.community_name, s.property_code, SUM(i.amount) as expense
+						FROM web_ai.income_statement_actual i
+						JOIN web_ai.vw_property_source_of_truth s
+							ON s.property_code::text = i.property_code
+							AND s.is_current_flag = 'Y'
+						WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+						AND i.category = 'Expense' AND i.is_summary_line = false
+						AND i.amount IS NOT NULL AND i.amount != 0
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+						GROUP BY s.community_name, s.property_code
+					""", [_etd.year, _etd.month])
+					for _en, _ec, _ea in _exp_cur.fetchall():
+						_en = (_en or '').strip()
+						_ec_int = int(_ec) if _ec else 0
+						_ea_val = round(abs(float(_ea or 0)))
+						if _en:
+							_exp_data_map[_en] = _ea_val
+						if _ec_int:
+							_exp_data_by_code[_ec_int] = {'name': _en, 'expense': _ea_val}
+			else:
+				_exp_kpi_date = _as_of_date or latest
+				if _exp_kpi_date and _exp_expanded:
+					_exp_exp_ph = ','.join(['%s'] * len(_exp_expanded))
+					with connection.cursor() as _exp_cur:
+						_exp_cur.execute(f"""
+							SELECT community_name, property_code, total_operating_expense
+							FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth = %s
+							AND property_code IN ({_exp_exp_ph})
+							AND total_operating_expense IS NOT NULL
+						""", [_exp_kpi_date] + _exp_expanded)
+						for _en, _ec, _ea in _exp_cur.fetchall():
+							_en = (_en or '').strip()
+							_ec_int = int(_ec) if _ec else 0
+							if _en:
+								_exp_data_map[_en] = round(float(_ea or 0))
+							if _ec_int:
+								_exp_data_by_code[_ec_int] = {'name': _en, 'expense': round(float(_ea or 0))}
+
+			_exp_rows = []
+			for _ename, _esot in _exp_sot_map.items():
+				if comm_list and _ename not in comm_list:
+					continue
+				_e_val = _exp_data_map.get(_ename)
+				if _e_val is None:
+					_e_by_code = _exp_data_by_code.get(_esot['code'])
+					if _e_by_code:
+						_e_val = _e_by_code['expense']
+				if _e_val is None and _esot['code'] in _exp_recap_rev:
+					_e_by_old = _exp_data_by_code.get(_exp_recap_rev[_esot['code']])
+					if _e_by_old:
+						_e_val = _e_by_old['expense']
+				# Include ALL active properties — $0 for those without expense data
+				_e_val = _e_val if _e_val is not None else 0
 				try:
-					from .graph_api import create_draft
-					_alert_lines = []
-					for _a in _occ_zero_alerts:
-						_alert_lines.append(
-							f"<tr><td style='padding:4px 8px;'>{_a['code']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['name']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['occupied']} / {_a['total']}</td>"
-							f"<td style='padding:4px 8px;'>{_a['fallback_date']}</td></tr>"
-						)
-					_alert_body = (
-						"<p>The following properties reported <b>0 occupied units</b> in today's snapshot. "
-						"The last known occupancy was used as a fallback. Please investigate the data source.</p>"
-						"<table border='1' cellpadding='0' cellspacing='0' style='border-collapse:collapse;font-size:13px;'>"
-						"<tr style='background:#f5f5f5;font-weight:600;'>"
-						"<td style='padding:4px 8px;'>Code</td><td style='padding:4px 8px;'>Community</td>"
-						"<td style='padding:4px 8px;'>Fallback Occ</td><td style='padding:4px 8px;'>As Of</td></tr>"
-						+ ''.join(_alert_lines) + "</table>"
-					)
-					create_draft(
-						'theresa.morgan@olympusproperty.com',
-						f'Data Alert: {len(_occ_zero_alerts)} properties with 0% occupancy — fallback used',
-						_alert_body,
-					)
-				except Exception as _email_exc:
-					print(f'[SNAPSHOT] Occupancy alert email failed: {_email_exc}')
-	except Exception:
-		pass
+					_e_units = _prop_total_units.get(_ename, 0)
+				except NameError:
+					_e_units = 0
+				try:
+					_e_occ = _prop_occupancy_pct.get(_ename, 0)
+				except NameError:
+					_e_occ = 0
+				_e_per_unit = round(_e_val / _e_units) if _e_units and _e_val else None
+				_exp_rows.append({
+					'name': _ename,
+					'code': _esot['code'],
+					'value': _e_val,
+					'total_units': _e_units,
+					'expense_per_unit': _e_per_unit,
+					'occupancy': _e_occ,
+				})
+			_exp_rows.sort(key=lambda r: r['value'], reverse=True)
+			if _exp_rows:
+				_exp_label = 'Monthly Expense (MTD)' if _viewing_current_month else 'Monthly Expense'
+				snap['expense'] = {'label': _exp_label, 'unit': '', 'prefix': '$', 'rows': _exp_rows}
+				print(f'[SNAPSHOT] Expense (SOT-based) OK: {len(_exp_rows)} properties, ${sum(r["value"] for r in _exp_rows):,.0f}')
+		except Exception as _exp_exc:
+			print(f'[SNAPSHOT] Expense (SOT-based) failed: {_exp_exc}')
 
 	# ── Financial KPIs from FinanceKpiScorecard ──
 	try:
 		fin_qs = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			fin_qs = fin_qs.exclude(property_code__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		# Use canonical active-property set for consistent filtering
+		if _snap_active_codes:
+			fin_qs = fin_qs.filter(property_code__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			fin_qs = fin_qs.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else fin_qs.none()
 		elif allowed_property_names is not None:
 			fin_qs = fin_qs.filter(community_name__in=allowed_property_names) if allowed_property_names else fin_qs.none()
-		if _state_prop_nums is not None:
+		if _state_prop_nums is not None and not _snap_active_codes:
 			fin_qs = fin_qs.filter(property_code__in=_state_prop_nums) if _state_prop_nums else fin_qs.none()
 		if inv_list:
 			fin_qs = fin_qs.filter(equity_partner__in=inv_list)
@@ -18679,7 +20659,7 @@ def property_snapshots_api(request, _as_of_date=None):
 			# Query fields without the problematic noi_as_%_of_revenue column
 			# (the % in that db_column name breaks psycopg3 parameter parsing)
 			fin_rows = list(fin_qs.filter(month_end_date=fin_latest).values(
-				'community_name', 'executed_rent_yoy', 'in_place_rent_per_sqft',
+				'community_name', 'property_code', 'executed_rent_yoy', 'in_place_rent_per_sqft',
 				'yoy_operating_revenue', 'yoy_operating_expense',
 			))
 			# Community names have number prefixes (e.g. "119-Olympus Waterford");
@@ -18688,28 +20668,109 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 
-			er, ipr, yor, ye = [], [], [], []
-			_seen_er, _seen_ipr, _seen_yor, _seen_ye = set(), set(), set(), set()
+			ipr, yor, ye = [], [], []
+			_seen_ipr, _seen_yor, _seen_ye = set(), set(), set()
+			def _extract_comm_code(c):
+				"""Extract numeric code prefix from community_name like '119-Olympus Waterford'."""
+				m = _fin_re.match(r'^(\d+)-', c) if c else None
+				return m.group(1) if m else ''
+			# Build authoritative name->code from active property set
+			_active_name_to_code = {}
+			if _snap_active:
+				for _ac, _an in _snap_active.names.items():
+					_active_name_to_code[_an] = _ac
 			for fr in fin_rows:
 				fname = _strip_comm_prefix(fr['community_name'])
+				_fcode = _active_name_to_code.get(fname) or _name_to_code.get(fname) or ''
+				if _fcode:
+					_fcode = str(_fcode)
+				else:
+					_fcode = _extract_comm_code(fr['community_name'])
 				if not fname:
 					continue
-				if fr['executed_rent_yoy'] is not None and fname not in _seen_er:
-					_seen_er.add(fname)
-					er.append({'name': fname, 'value': round(float(fr['executed_rent_yoy']), 2)})
 				if fr['in_place_rent_per_sqft'] is not None and fname not in _seen_ipr:
 					_seen_ipr.add(fname)
-					ipr.append({'name': fname, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
+					ipr.append({'name': fname, 'code': _fcode, 'value': round(float(fr['in_place_rent_per_sqft']), 2)})
 				if fr['yoy_operating_revenue'] is not None and fname not in _seen_yor:
 					_seen_yor.add(fname)
 					yor.append({'name': fname, 'value': round(float(fr['yoy_operating_revenue']), 2)})
-				if fr['yoy_operating_expense'] is not None and fname not in _seen_ye:
-					_seen_ye.add(fname)
-					ye.append({'name': fname, 'value': round(float(fr['yoy_operating_expense']), 2)})
+				# NOTE: yoy_operating_expense from finance_kpi_scorecard contains dollar
+				# amounts, not YoY percentages.  Skip it here so the fallback path
+				# (OlympusLeaseKpisTrendMonthly) calculates the real YoY % correctly.
+			# Filter ALL scorecard rows to page's active property set (_name_to_code from KPI rows)
+			_active_set = set(_name_to_code.keys())
+			er = [r for r in er if r['name'] in _active_set]
+			ipr = [r for r in ipr if r['name'] in _active_set]
+			yor = [r for r in yor if r['name'] in _active_set]
+			ye = [r for r in ye if r['name'] in _active_set]
 			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er}
 			snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr}
+
 			snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': yor}
 			snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': ye}
+
+			# Enrich yoy_operating_revenue & yoy_expense with dollar amounts from KPI model
+			# and recompute YoY % (scorecard values are unreliable — contain dollar amounts, not %)
+			try:
+				_enrich_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+				# Use the page's selected KPI month (latest), not the global latest
+				# If that month has no revenue, fall back to the most recent month that does
+				_enrich_kpi_date = latest  # latest = page's selected KPI enddateofmonth
+				_has_rev = _enrich_kpi_qs.filter(
+					enddateofmonth=_enrich_kpi_date, total_rental_income__isnull=False, total_rental_income__gt=0,
+					property_name__in=_active_set,
+				).exists() if _enrich_kpi_date else False
+				if not _has_rev:
+					_enrich_kpi_date = _enrich_kpi_qs.filter(
+						total_rental_income__isnull=False, total_rental_income__gt=0,
+						property_name__in=_active_set,
+						enddateofmonth__lte=(_as_of_date or date.today()),
+					).aggregate(latest=Max('enddateofmonth'))['latest']
+				if _enrich_kpi_date:
+					import calendar as _enrich_cal
+					_enrich_py_date = date(
+						_enrich_kpi_date.year - 1, _enrich_kpi_date.month,
+						_enrich_cal.monthrange(_enrich_kpi_date.year - 1, _enrich_kpi_date.month)[1]
+					)
+					_enrich_curr = {
+						r['property_name']: r
+						for r in _enrich_kpi_qs.filter(enddateofmonth=_enrich_kpi_date, property_name__in=_active_set)
+						.values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					_enrich_prior = {
+						r['property_name']: r
+						for r in _enrich_kpi_qs.filter(enddateofmonth=_enrich_py_date, property_name__in=_active_set)
+						.values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					# Enrich existing rows
+					_yor_names = {r['name'] for r in yor}
+					_ye_names = {r['name'] for r in ye}
+					for r in yor:
+						_c = float((_enrich_curr.get(r['name']) or {}).get('total_rental_income') or 0)
+						_p = float((_enrich_prior.get(r['name']) or {}).get('total_rental_income') or 0)
+						r['revenue'] = _c
+						r['prior_revenue'] = _p
+						r['value'] = round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None
+					for r in ye:
+						_c = float((_enrich_curr.get(r['name']) or {}).get('total_operating_expense') or 0)
+						_p = float((_enrich_prior.get(r['name']) or {}).get('total_operating_expense') or 0)
+						r['expense'] = _c
+						r['prior_expense'] = _p
+						r['value'] = round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None
+					# Add active properties missing from scorecard (e.g. recap code mismatches)
+					for _name in _active_set:
+						if _name not in _yor_names:
+							_c = float((_enrich_curr.get(_name) or {}).get('total_rental_income') or 0)
+							_p = float((_enrich_prior.get(_name) or {}).get('total_rental_income') or 0)
+							yor.append({'name': _name, 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'revenue': _c, 'prior_revenue': _p})
+						if _name not in _ye_names:
+							_c = float((_enrich_curr.get(_name) or {}).get('total_operating_expense') or 0)
+							_p = float((_enrich_prior.get(_name) or {}).get('total_operating_expense') or 0)
+							ye.append({'name': _name, 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'expense': _c, 'prior_expense': _p})
+			except Exception as _enrich_exc:
+				print(f'[SNAPSHOT] YoY Revenue/Expense enrichment failed: {_enrich_exc}')
 
 			# Fetch noi_as_%_of_revenue via raw SQL (% in column name breaks ORM)
 			noi = []
@@ -18719,140 +20780,145 @@ def property_snapshots_api(request, _as_of_date=None):
 				_noi_params = []
 				_noi_where.append("month_end_date = %s")
 				_noi_params.append(fin_latest)
+				# Quality filter: exclude extreme outliers (same as card query)
+				_noi_where.append('"noi_as_%%_of_revenue" BETWEEN -100 AND 100')
 				if comm_list:
 					_noi_where.append("community_name IN %s")
 					_noi_params.append(tuple(comm_list))
 				with connection.cursor() as cur:
 					cur.execute(
-						'SELECT community_name, "noi_as_%%_of_revenue" FROM web_ai.finance_kpi_scorecard WHERE '
+						'SELECT community_name, "noi_as_%%_of_revenue", property_code FROM web_ai.finance_kpi_scorecard WHERE '
 						+ ' AND '.join(_noi_where),
 						_noi_params,
 					)
 					for row in cur.fetchall():
 						fname = _strip_comm_prefix(row[0])
+						_noi_code = str(int(row[2])) if row[2] is not None else _extract_comm_code(row[0])
 						if fname and row[1] is not None and fname not in _seen_noi:
 							_seen_noi.add(fname)
-							noi.append({'name': fname, 'value': round(float(row[1]), 2)})
+							noi.append({'name': fname, 'code': _noi_code, 'value': round(float(row[1]), 2)})
 			except Exception:
 				pass
 			snap['noi_percent_revenue'] = {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': noi}
 	except Exception:
 		pass
 
-	# ── Fallback: compute Executed Rent YoY from OlympusLeaseTrendAnalysis ──
-	# If the scorecard had no per-property executed_rent_yoy values, compute
-	# YoY change in effective_rent from the trend analysis table.
-	if not snap.get('executed_rent_yoy', {}).get('rows'):
-		try:
-			ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				ert_qs = ert_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
-				ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
-			elif allowed_property_names is not None:
-				ert_qs = ert_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ert_qs.none()
-			if inv_list:
-				ert_qs = ert_qs.filter(investor__in=inv_list)
-			if mgr_list:
-				ert_qs = ert_qs.filter(regional_area_manager__in=mgr_list)
-			if comm_list:
-				ert_qs = ert_qs.filter(property_name__in=comm_list)
-
-			# Respect as_of
-			if _snap_as_of:
-				try:
-					_ert_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					curr_latest = ert_qs.filter(snapshotdate__lte=_ert_as_of).aggregate(latest=Max('snapshotdate'))['latest']
-				except (ValueError, TypeError):
-					curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			else:
-				curr_latest = ert_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
-			curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
-			if curr_latest:
-				prior_target = curr_latest.replace(year=curr_latest.year - 1)
-				# Find closest snapshot to the prior year date
-				prior_date = (
-					ert_qs.filter(snapshotdate__lte=prior_target)
-					.aggregate(latest=Max('snapshotdate'))['latest']
-				)
-				if prior_date:
-					curr_rows = {
-						r['property_name']: float(r['effective_rent'] or 0)
-						for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent')
-						if r['property_name'] and r['effective_rent']
-					}
-					prior_rows = {
-						r['property_name']: float(r['effective_rent'] or 0)
-						for r in ert_qs.filter(snapshotdate=prior_date).values('property_name', 'effective_rent')
-						if r['property_name'] and r['effective_rent']
-					}
-					er_yoy = []
-					for name, curr_val in curr_rows.items():
-						prior_val = prior_rows.get(name)
-						if prior_val and prior_val > 0 and curr_val > 0:
-							yoy_pct = ((curr_val - prior_val) / prior_val) * 100
-							er_yoy.append({'name': name, 'value': round(yoy_pct, 2)})
-					if er_yoy:
-						snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_yoy}
-		except Exception as exc:
-			import traceback
-			print(f'Executed Rent YoY fallback failed: {exc}')
-			traceback.print_exc()
-
-	# ── Enrich executed_rent_yoy rows with curr_rent + dollar_change ──
+	# ── Executed Rent YoY: single source of truth from OlympusLeaseTrendAnalysis ──
+	# All values (current rent, prior rent, YoY$, YoY%) derived from the same table
+	# so they are internally consistent and verifiable.
 	try:
-		if snap.get('executed_rent_yoy', {}).get('rows'):
-			_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				_er_qs = _er_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
-				_er_qs = _er_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _er_qs.none()
-			elif allowed_property_names is not None:
-				_er_qs = _er_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _er_qs.none()
-			if _snap_as_of:
-				try:
-					_er_as_of2 = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					_er_latest = _er_qs.filter(snapshotdate__lte=_er_as_of2).aggregate(latest=Max('snapshotdate'))['latest']
-				except (ValueError, TypeError):
-					_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			else:
-				_er_latest = _er_qs.aggregate(latest=Max('snapshotdate'))['latest']
-			_er_base = _er_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else _er_qs
-			_er_latest = _er_base.aggregate(latest=Max('snapshotdate'))['latest']
-			if _er_latest:
-				_er_prior_target = _er_latest.replace(year=_er_latest.year - 1)
-				_er_prior_date = _er_qs.filter(snapshotdate__lte=_er_prior_target).aggregate(latest=Max('snapshotdate'))['latest']
-				_er_curr = {
+		ert_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		# Use canonical active-property set for consistent filtering
+		# Include recap reverse codes so recapped properties' historical data is captured
+		_ert_codes = set(_snap_active_codes) if _snap_active_codes else set()
+		if _snap_active and _ert_codes:
+			for _new_code in list(_ert_codes):
+				_old = _snap_active.recap_reverse.get(_new_code)
+				if _old:
+					_ert_codes.add(_old)
+		if _ert_codes:
+			ert_qs = ert_qs.filter(property_number__in=list(_ert_codes))
+		elif allowed_property_numbers is not None:
+			ert_qs = ert_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ert_qs.none()
+		elif allowed_property_names is not None:
+			ert_qs = ert_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ert_qs.none()
+		if inv_list:
+			ert_qs = ert_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			ert_qs = ert_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			ert_qs = ert_qs.filter(property_name__in=comm_list)
+
+		# Determine current snapshot date (respects as_of / period_month filters)
+		_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
+		curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
+
+		if curr_latest:
+			prior_target = curr_latest.replace(year=curr_latest.year - 1)
+			prior_date = ert_qs.filter(snapshotdate__lte=prior_target).aggregate(latest=Max('snapshotdate'))['latest']
+
+			# Current rent per community
+			curr_rows = {
+				r['property_name']: {'rent': round(float(r['effective_rent']), 2), 'code': str(r.get('property_number', ''))}
+				for r in ert_qs.filter(snapshotdate=curr_latest).values('property_name', 'effective_rent', 'property_number')
+				if r['property_name'] and r['effective_rent'] and float(r['effective_rent']) > 0
+			}
+			# Prior rent per community
+			prior_rows = {}
+			if prior_date:
+				prior_rows = {
 					r['property_name']: round(float(r['effective_rent']), 2)
-					for r in _er_qs.filter(snapshotdate=_er_latest).values('property_name', 'effective_rent')
-					if r['property_name'] and r['effective_rent']
+					for r in ert_qs.filter(snapshotdate=prior_date).values('property_name', 'effective_rent')
+					if r['property_name'] and r['effective_rent'] and float(r['effective_rent']) > 0
 				}
-				_er_prior = {}
-				if _er_prior_date:
-					_er_prior = {
-						r['property_name']: round(float(r['effective_rent']), 2)
-						for r in _er_qs.filter(snapshotdate=_er_prior_date).values('property_name', 'effective_rent')
-						if r['property_name'] and r['effective_rent']
-					}
-				for row in snap['executed_rent_yoy']['rows']:
-					curr_r = _er_curr.get(row['name'])
-					prior_r = _er_prior.get(row['name'])
-					if curr_r is not None:
-						row['curr_rent'] = curr_r
-					if curr_r is not None and prior_r is not None:
-						row['dollar_change'] = round(curr_r - prior_r, 2)
-						row['prior_rent'] = prior_r
-	except Exception:
-		pass
+
+			er_rows = []
+			for name, curr_data in curr_rows.items():
+				curr_val = curr_data['rent']
+				prior_val = prior_rows.get(name)
+				row = {
+					'name': name,
+					'code': curr_data['code'],
+					'curr_rent': curr_val,
+				}
+				if prior_val is not None and prior_val > 0:
+					yoy_pct = round(((curr_val - prior_val) / prior_val) * 100, 2)
+					row['prior_rent'] = prior_val
+					row['dollar_change'] = round(curr_val - prior_val, 2)
+					row['value'] = yoy_pct
+				else:
+					row['value'] = None
+				er_rows.append(row)
+
+			# Include active properties from KPI monthly table that have no trend analysis data
+			# (e.g. newly acquired properties not yet in OlympusLeaseTrendAnalysis)
+			_er_names = {r['name'] for r in er_rows}
+			try:
+				_kpi_active_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__icontains='livcor')
+				if _snap_active_codes:
+					_kpi_active_qs = _kpi_active_qs.filter(property_number__in=_snap_active_codes)
+				elif allowed_property_numbers is not None:
+					_kpi_active_qs = _kpi_active_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _kpi_active_qs.none()
+				elif allowed_property_names is not None:
+					_kpi_active_qs = _kpi_active_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _kpi_active_qs.none()
+				if inv_list:
+					_kpi_active_qs = _kpi_active_qs.filter(investor__in=inv_list)
+				if mgr_list:
+					_kpi_active_qs = _kpi_active_qs.filter(regional_area_manager__in=mgr_list)
+				if comm_list:
+					_kpi_active_qs = _kpi_active_qs.filter(property_name__in=comm_list)
+				_kpi_base = _kpi_active_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else _kpi_active_qs
+				_kpi_latest = _kpi_base.aggregate(latest=Max('enddateofmonth'))['latest']
+				if _kpi_latest:
+					for _kp in _kpi_active_qs.filter(enddateofmonth=_kpi_latest).values('property_name', 'property_number'):
+						_kp_name = _kp['property_name']
+						if _kp_name and _kp_name not in _er_names:
+							_kp_code = str(int(_kp['property_number'])) if _kp.get('property_number') else ''
+							er_rows.append({'name': _kp_name, 'code': _kp_code, 'value': None})
+							_er_names.add(_kp_name)
+			except Exception:
+				pass
+
+			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_rows}
+	except Exception as exc:
+		import traceback
+		print(f'Executed Rent YoY (trend analysis) failed: {exc}')
+		traceback.print_exc()
 
 	# ── Fallback: In-Place Rent/SqFt from OlympusLeaseTrendAnalysis ──
 	if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
 		try:
 			ipr_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				ipr_qs = ipr_qs.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
+			# Include recap reverse codes for recapped properties
+			_ipr_codes = set(_snap_active_codes) if _snap_active_codes else set()
+			if _snap_active and _ipr_codes:
+				for _new_code in list(_ipr_codes):
+					_old = _snap_active.recap_reverse.get(_new_code)
+					if _old:
+						_ipr_codes.add(_old)
+			if _ipr_codes:
+				ipr_qs = ipr_qs.filter(property_number__in=list(_ipr_codes))
+			elif allowed_property_numbers is not None:
 				ipr_qs = ipr_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else ipr_qs.none()
 			elif allowed_property_names is not None:
 				ipr_qs = ipr_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else ipr_qs.none()
@@ -18875,15 +20941,221 @@ def property_snapshots_api(request, _as_of_date=None):
 			ipr_latest = _ipr_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if ipr_latest:
 				ipr_rows = []
-				for r in ipr_qs.filter(snapshotdate=ipr_latest).values('property_name', 'avg_amount_per_sqft'):
+				for r in ipr_qs.filter(snapshotdate=ipr_latest).values('property_name', 'property_number', 'avg_amount_per_sqft'):
 					name = r['property_name']
 					val = r['avg_amount_per_sqft']
+					pcode = ''
+					if _snap_active and name:
+						# Look up code from active property set by name (authoritative)
+						for _ac, _an in _snap_active.names.items():
+							if _an == name:
+								pcode = _ac
+								break
+					if not pcode:
+						pcode = r.get('property_number', '')
 					if name and val and float(val) > 0:
-						ipr_rows.append({'name': name, 'value': round(float(val), 2)})
+						ipr_rows.append({'name': name, 'code': pcode, 'value': round(float(val), 2)})
 				if ipr_rows:
 					snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr_rows}
 		except Exception as exc:
 			print(f'In-Place Rent/SqFt fallback failed: {exc}')
+
+	# ── Gap-fill: compute In-Place Rent/SqFt from unit drill-through for missing properties ──
+	# The scorecard and trend analysis may not have rent/sqft for new properties yet,
+	# but total_unit_occupancy_drill_through often has unit-level rent and sqft data.
+	# This backfills any active property that's missing from the scorecard results.
+	try:
+		_ipr_existing = set()
+		if snap.get('in_place_rent_per_sqft', {}).get('rows'):
+			_ipr_existing = {r['name'] for r in snap['in_place_rent_per_sqft']['rows']}
+		# Get all active property names from the occupancy snapshot (same source as the 77-property list)
+		_ipr_active_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+		if _snap_active_codes:
+			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
+			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _ipr_active_qs.none()
+		elif allowed_property_names is not None:
+			_ipr_active_qs = _ipr_active_qs.filter(property_name__in=allowed_property_names) if allowed_property_names else _ipr_active_qs.none()
+		if _state_prop_nums is not None and not _snap_active_codes:
+			_ipr_active_qs = _ipr_active_qs.filter(property_number__in=_state_prop_nums) if _state_prop_nums else _ipr_active_qs.none()
+		if inv_list:
+			_ipr_active_qs = _ipr_active_qs.filter(investor__in=inv_list)
+		if mgr_list:
+			_ipr_active_qs = _ipr_active_qs.filter(regional_area_manager__in=mgr_list)
+		if comm_list:
+			_ipr_active_qs = _ipr_active_qs.filter(property_name__in=comm_list)
+		_ipr_active_latest = _ipr_active_qs.filter(snapshotdate__lte=_as_of_date).aggregate(latest=Max('snapshotdate'))['latest'] if _as_of_date else _ipr_active_qs.aggregate(latest=Max('snapshotdate'))['latest']
+		if _ipr_active_latest:
+			_ipr_all_names = set(
+				_ipr_active_qs.filter(snapshotdate=_ipr_active_latest)
+				.values_list('property_name', flat=True).distinct()
+			)
+			_ipr_missing = _ipr_all_names - _ipr_existing
+			if _ipr_missing:
+				# Look up property codes for missing properties
+				_ipr_code_map = {}
+				try:
+					_ipr_code_ph = ','.join(['%s'] * len(_ipr_missing))
+					with connection.cursor() as _ipr_code_cur:
+						_ipr_code_cur.execute(f"""
+							SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
+							WHERE community_name IN ({_ipr_code_ph}) AND property_code IS NOT NULL
+						""", list(_ipr_missing))
+						for _cr in _ipr_code_cur.fetchall():
+							_ipr_code_map[_cr[0]] = str(_cr[1])
+				except Exception:
+					pass
+				# Compute avg rent/sqft per property from unit drill-through
+				_ipr_placeholders = ','.join(['%s'] * len(_ipr_missing))
+				with connection.cursor() as _ipr_cur:
+					_ipr_cur.execute(f"""
+						SELECT d.community_name,
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
+						                      THEN d."Effective Rent"::numeric / du.sqft END), 2) AS avg_rps
+						FROM web_ai.total_unit_occupancy_drill_through d
+						LEFT JOIN analytics.dim_unit du
+						    ON du.site_id_property_unit_number = d.site_id_property_unit_number
+						WHERE d.community_name IN ({_ipr_placeholders})
+						  AND d."Effective Rent" IS NOT NULL
+						  AND d."Effective Rent"::numeric BETWEEN -10000 AND 10000
+						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
+						GROUP BY d.community_name
+					""", list(_ipr_missing))
+					_ipr_backfill = []
+					for _br in _ipr_cur.fetchall():
+						if _br[0] and _br[1] and float(_br[1]) > 0:
+							_ipr_backfill.append({'name': _br[0], 'code': _ipr_code_map.get(_br[0], ''), 'value': round(float(_br[1]), 2)})
+					if _ipr_backfill:
+						if not snap.get('in_place_rent_per_sqft', {}).get('rows'):
+							snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': []}
+						snap['in_place_rent_per_sqft']['rows'].extend(_ipr_backfill)
+	except Exception as _ipr_gf_exc:
+		print(f'[SNAPSHOT] In-Place Rent/SqFt gap-fill failed: {_ipr_gf_exc}')
+
+	# ── Enrich In-Place Rent/SqFt rows with eff_rent, gross_rent, eff/sqft, gross/sqft ──
+	# Current month: live drill-through + fact_lease LATERAL
+	# Historical month: eff_rent from trend analysis (per-property), gross from fact_lease at that date
+	try:
+		_ipr_rows = snap.get('in_place_rent_per_sqft', {}).get('rows', [])
+		if _ipr_rows:
+			_ipr_names = [r['name'] for r in _ipr_rows]
+			_ipr_ph = ','.join(['%s'] * len(_ipr_names))
+			_enr_map = {}
+
+			if not _is_historical_month:
+				# ── CURRENT MONTH: eff from drill-through, gross from vw_fact_lease_all_units ──
+				with connection.cursor() as _enr_cur:
+					_enr_cur.execute(f"""
+						SELECT d.community_name,
+						       ROUND(AVG(CASE WHEN d."Effective Rent"::numeric BETWEEN -10000 AND 10000
+						                      THEN d."Effective Rent"::numeric END), 2) AS avg_eff,
+						       ROUND(AVG(CASE WHEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) BETWEEN -10000 AND 10000
+						                      THEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) END), 2) AS avg_gross,
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND d."Effective Rent"::numeric BETWEEN -10000 AND 10000
+						                      THEN d."Effective Rent"::numeric / du.sqft END), 2) AS avg_eff_sqft,
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) BETWEEN -10000 AND 10000
+						                      THEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) / du.sqft END), 2) AS avg_gross_sqft
+						FROM web_ai.total_unit_occupancy_drill_through d
+						LEFT JOIN analytics.dim_unit du
+						    ON du.site_id_property_unit_number = d.site_id_property_unit_number
+						LEFT JOIN LATERAL (
+						    SELECT a.lease_rent
+						    FROM web_ai.vw_fact_lease_all_units a
+						    WHERE a.site_id_property_unit_number = d.site_id_property_unit_number
+						    ORDER BY a.insert_date DESC
+						    LIMIT 1
+						) au ON true
+						WHERE d.community_name IN ({_ipr_ph})
+						  AND d."Effective Rent" IS NOT NULL
+						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
+						GROUP BY d.community_name
+					""", _ipr_names)
+					for _er in _enr_cur.fetchall():
+						_enr_map[_er[0]] = {
+							'eff_rent': float(_er[1]) if _er[1] else None,
+							'gross_rent': float(_er[2]) if _er[2] else None,
+							'eff_sqft': float(_er[3]) if _er[3] else None,
+							'gross_sqft': float(_er[4]) if _er[4] else None,
+						}
+			else:
+				# ── HISTORICAL MONTH: eff from trend analysis, gross from fact_lease ──
+				_enr_hist_date = _as_of_date
+				# Eff rent per property from trend analysis
+				_enr_ta_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+				_enr_ta_base = _enr_ta_qs.filter(snapshotdate__lte=_enr_hist_date) if _enr_hist_date else _enr_ta_qs
+				_enr_ta_latest = _enr_ta_base.aggregate(latest=Max('snapshotdate'))['latest']
+				if _enr_ta_latest:
+					for r in _enr_ta_qs.filter(snapshotdate=_enr_ta_latest).values('property_name', 'effective_rent', 'avg_amount_per_sqft'):
+						if r['property_name'] in _ipr_names:
+							_enr_map.setdefault(r['property_name'], {})
+							if r['effective_rent']:
+								_enr_map[r['property_name']]['eff_rent'] = round(float(r['effective_rent']), 2)
+							if r['avg_amount_per_sqft']:
+								_enr_map[r['property_name']]['eff_sqft'] = round(float(r['avg_amount_per_sqft']), 2)
+
+				# Gross rent per property from vw_fact_lease_all_units (correct monthly values)
+				if _enr_hist_date:
+					with connection.cursor() as _enr_hc:
+						_enr_hc.execute(f"""
+							SELECT du.property_name,
+							       ROUND(AVG(CASE WHEN au.lease_rent::numeric BETWEEN -10000 AND 10000
+							                      THEN au.lease_rent::numeric END), 2) AS avg_gross,
+							       ROUND(AVG(CASE WHEN du.sqft > 0 AND au.lease_rent::numeric BETWEEN -10000 AND 10000
+							                      THEN au.lease_rent::numeric / du.sqft END), 2) AS avg_gross_sqft
+							FROM analytics.dim_unit du
+							JOIN LATERAL (
+							    SELECT a.lease_rent
+							    FROM web_ai.vw_fact_lease_all_units a
+							    WHERE a.site_id_property_unit_number = du.site_id_property_unit_number
+							      AND a.lease_rent IS NOT NULL
+							    ORDER BY a.insert_date DESC
+							    LIMIT 1
+							) au ON true
+							WHERE du.property_name IN ({_ipr_ph})
+							GROUP BY du.property_name
+						""", _ipr_names)
+						for _gh in _enr_hc.fetchall():
+							if _gh[0]:
+								_enr_map.setdefault(_gh[0], {})
+								if _gh[1]:
+									_enr_map[_gh[0]]['gross_rent'] = float(_gh[1])
+								if _gh[2]:
+									_enr_map[_gh[0]]['gross_sqft'] = float(_gh[2])
+
+			for _row in _ipr_rows:
+				_enr = _enr_map.get(_row['name'], {})
+				_row['eff_rent'] = _enr.get('eff_rent')
+				_row['gross_rent'] = _enr.get('gross_rent')
+				_row['eff_sqft'] = _enr.get('eff_sqft')
+				_row['gross_sqft'] = _enr.get('gross_sqft')
+				# Override main value with eff_sqft so ranking card matches property page
+				if _enr.get('eff_sqft') is not None:
+					_row['value'] = _enr['eff_sqft']
+	except Exception as _enr_exc:
+		print(f'[SNAPSHOT] In-Place Rent/SqFt enrichment failed: {_enr_exc}')
+		import traceback; traceback.print_exc()
+
+	# ── Identify recoded properties (sold then re-acquired on same date = just a code change) ──
+	# Their prior-year data may be unreliable during the transition window.
+	_recoded_codes = set()
+	try:
+		with connection.cursor() as _rc_cur:
+			# FRAGILE: Recap detection via SOT view. Only works when old and new
+			# codes differ (SOT has one row per property_id). Would miss a recap
+			# that reuses the same property_code. See: Z:\app\Theresa\Property
+			# Identity - Known Weaknesses - 2026-04-17.md
+			_rc_cur.execute("""
+				SELECT old.property_code
+				FROM web_ai.vw_property_source_of_truth old
+				JOIN web_ai.vw_property_source_of_truth new
+				  ON old.property_code = new.property_code
+				  AND old.original_sold_date = new.acquisition_date
+				  AND old.is_current_flag = 'N'
+				  AND new.is_current_flag = 'Y'
+			""")
+			_recoded_codes = {int(r[0]) for r in _rc_cur.fetchall()}
+	except Exception:
+		pass
 
 	# ── Fallback: YoY Revenue, YoY Expense, NOI% from OlympusLeaseKpisTrendMonthly ──
 	_need_rev = not snap.get('yoy_operating_revenue', {}).get('rows')
@@ -18903,21 +21175,15 @@ def property_snapshots_api(request, _as_of_date=None):
 			if comm_list:
 				fin_qs = fin_qs.filter(property_name__in=comm_list)
 
-			# Respect as_of
-			curr_month = None
-			if _snap_as_of:
-				try:
-					curr_month = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					if not fin_qs.filter(enddateofmonth=curr_month).exists():
-						curr_month = fin_qs.filter(enddateofmonth__lte=curr_month).aggregate(latest=Max('enddateofmonth'))['latest']
-				except (ValueError, TypeError):
-					pass
-			if not curr_month:
-				curr_month = fin_qs.aggregate(latest=Max('enddateofmonth'))['latest']
+			# Respect as_of — use _as_of_date to cap the month range
 			_fin_fb_base = fin_qs.filter(enddateofmonth__lte=_as_of_date) if _as_of_date else fin_qs
 			curr_month = _fin_fb_base.aggregate(latest=Max('enddateofmonth'))['latest']
 			if curr_month:
-				prior_month = curr_month.replace(year=curr_month.year - 1)
+				import calendar as _fb_cal
+				prior_month = date(
+					curr_month.year - 1, curr_month.month,
+					_fb_cal.monthrange(curr_month.year - 1, curr_month.month)[1]
+				)
 				# Find closest prior year month
 				prior_actual = (
 					fin_qs.filter(enddateofmonth__lte=prior_month)
@@ -18926,7 +21192,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				curr_data = {
 					r['property_name']: r
 					for r in fin_qs.filter(enddateofmonth=curr_month).values(
-						'property_name', 'total_rental_income', 'total_operating_expense',
+						'property_name', 'property_number', 'total_rental_income', 'total_operating_expense',
 					)
 					if r['property_name']
 				}
@@ -18942,23 +21208,143 @@ def property_snapshots_api(request, _as_of_date=None):
 					}
 
 				rev_rows, exp_rows, noi_rows = [], [], []
+				_yor_curr_total = len(curr_data)
+				_yor_prior_total = len(prior_data)
 				for name, curr in curr_data.items():
 					prior = prior_data.get(name, {})
+					_fb_code = str(int(curr['property_number'])) if curr.get('property_number') else ''
 					c_rev = float(curr.get('total_rental_income') or 0)
 					c_exp = float(curr.get('total_operating_expense') or 0)
 					p_rev = float(prior.get('total_rental_income') or 0)
 					p_exp = float(prior.get('total_operating_expense') or 0)
 
-					if _need_rev and p_rev > 0 and c_rev > 0:
-						rev_rows.append({'name': name, 'value': round(((c_rev - p_rev) / p_rev) * 100, 2)})
-					if _need_exp and p_exp > 0 and c_exp > 0:
-						exp_rows.append({'name': name, 'value': round(((c_exp - p_exp) / p_exp) * 100, 2)})
+					if _need_rev and c_rev > 0:
+						_yoy_val = round(((c_rev - p_rev) / p_rev) * 100, 2) if p_rev > 0 else None
+						rev_rows.append({'name': name, 'value': _yoy_val, 'revenue': c_rev, 'prior_revenue': p_rev})
+					if _need_exp and c_exp > 0:
+						_is_transition = (
+							int(curr.get('property_number') or 0) in _recoded_codes
+							and p_exp > 0 and p_exp < c_exp * 0.2
+						)
+						if _is_transition:
+							exp_rows.append({'name': name, 'code': _fb_code, 'value': 'N/A', 'expense': c_exp, 'prior_expense': p_exp, 'transition': True})
+						else:
+							_exp_yoy_val = round(((c_exp - p_exp) / p_exp) * 100, 2) if p_exp > 0 else None
+							exp_rows.append({'name': name, 'code': _fb_code, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
-						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
+						# Quality filter: skip extreme outliers (same as scorecard)
+						if -100 <= noi_pct <= 100:
+							noi_rows.append({'name': name, 'code': _fb_code, 'value': round(noi_pct, 2)})
+
+				# ── YoY Revenue ranking: if current month has no revenue, use last complete month ──
+				if _need_rev and not rev_rows:
+					try:
+						_rev_rank_month = (
+							_fin_fb_base.filter(total_rental_income__isnull=False, total_rental_income__gt=0)
+							.exclude(enddateofmonth=curr_month)
+							.aggregate(latest=Max('enddateofmonth'))
+						)['latest']
+						if _rev_rank_month:
+							import calendar as _rr_cal
+							_rev_rank_py = date(
+								_rev_rank_month.year - 1, _rev_rank_month.month,
+								_rr_cal.monthrange(_rev_rank_month.year - 1, _rev_rank_month.month)[1]
+							)
+							_rev_rank_py_actual = (
+								fin_qs.filter(enddateofmonth__lte=_rev_rank_py)
+								.aggregate(latest=Max('enddateofmonth'))
+							)['latest']
+							_rr_curr = {
+								r['property_name']: float(r['total_rental_income'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_rev_rank_month).values(
+									'property_name', 'total_rental_income')
+								if r['property_name']
+							}
+							_rr_prior = {}
+							if _rev_rank_py_actual:
+								_rr_prior = {
+									r['property_name']: float(r['total_rental_income'] or 0)
+									for r in fin_qs.filter(enddateofmonth=_rev_rank_py_actual).values(
+										'property_name', 'total_rental_income')
+									if r['property_name']
+								}
+							for _rn, _rc in _rr_curr.items():
+								_rp = _rr_prior.get(_rn, 0)
+								if _rc > 0:
+									_yoy_val = round((_rc - _rp) / _rp * 100, 2) if _rp > 0 else None
+									rev_rows.append({'name': _rn, 'value': _yoy_val, 'revenue': _rc, 'prior_revenue': _rp})
+							_yor_curr_total = len(_rr_curr)
+							_yor_prior_total = len(_rr_prior)
+					except Exception as _rr_exc:
+						print(f'[DASHBOARD] YoY Revenue ranking fallback failed: {_rr_exc}')
+
+				# ── YoY Expense ranking: if current month has no expense, use last complete month ──
+				# Use the PAGE's active property set (curr_data.keys()) and look back for their expense.
+				if _need_exp and not exp_rows:
+					try:
+						_active_names = set(curr_data.keys())
+						_exp_rank_month = (
+							_fin_fb_base.filter(
+								total_operating_expense__isnull=False, total_operating_expense__gt=0,
+								property_name__in=_active_names,
+							)
+							.exclude(enddateofmonth=curr_month)
+							.aggregate(latest=Max('enddateofmonth'))
+						)['latest']
+						if _exp_rank_month:
+							import calendar as _er_cal
+							_exp_rank_py = date(
+								_exp_rank_month.year - 1, _exp_rank_month.month,
+								_er_cal.monthrange(_exp_rank_month.year - 1, _exp_rank_month.month)[1]
+							)
+							_exp_rank_py_actual = (
+								fin_qs.filter(enddateofmonth__lte=_exp_rank_py)
+								.aggregate(latest=Max('enddateofmonth'))
+							)['latest']
+							# Look up expense for the PAGE's active properties in the last complete month
+							_ee_curr_raw = {
+								r['property_name']: r
+								for r in fin_qs.filter(
+									enddateofmonth=_exp_rank_month,
+									property_name__in=_active_names,
+								).values('property_name', 'property_number', 'total_operating_expense')
+								if r['property_name']
+							}
+							_ee_curr = {k: float(v['total_operating_expense'] or 0) for k, v in _ee_curr_raw.items()}
+							_ee_code = {k: str(int(v['property_number'])) if v.get('property_number') else '' for k, v in _ee_curr_raw.items()}
+							_ee_prior = {}
+							if _exp_rank_py_actual:
+								_ee_prior = {
+									r['property_name']: float(r['total_operating_expense'] or 0)
+									for r in fin_qs.filter(
+										enddateofmonth=_exp_rank_py_actual,
+										property_name__in=_active_names,
+									).values('property_name', 'total_operating_expense')
+									if r['property_name']
+								}
+							# Build code map from curr_data as fallback
+							_code_map = {n: str(int(d['property_number'])) if d.get('property_number') else '' for n, d in curr_data.items()}
+							# Iterate over ALL active properties — include those with $0 expense
+							for _en in _active_names:
+								_ec = _ee_curr.get(_en, 0)
+								_ep = _ee_prior.get(_en, 0)
+								_en_code_str = _ee_code.get(_en) or _code_map.get(_en, '')
+								_en_code_int = int(_en_code_str) if _en_code_str else 0
+								_is_transition = (
+									_en_code_int in _recoded_codes
+									and _ep > 0 and _ec > 0 and _ep < _ec * 0.2
+								)
+								if _is_transition:
+									exp_rows.append({'name': _en, 'code': _en_code_str, 'value': 'N/A', 'expense': _ec, 'prior_expense': _ep, 'transition': True})
+								else:
+									_yoy_val = round((_ec - _ep) / _ep * 100, 2) if (_ec > 0 and _ep > 0) else None
+									exp_rows.append({'name': _en, 'code': _en_code_str, 'value': _yoy_val, 'expense': _ec, 'prior_expense': _ep})
+					except Exception as _er_exc:
+						print(f'[DASHBOARD] YoY Expense ranking fallback failed: {_er_exc}')
 
 				if rev_rows:
-					snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': rev_rows}
+					snap['yoy_operating_revenue'] = {'label': 'YoY Operating Revenue', 'unit': '%', 'rows': rev_rows, 'curr_count': _yor_curr_total, 'prior_count': _yor_prior_total}
 				if exp_rows:
 					snap['yoy_expense'] = {'label': 'YoY Expense', 'unit': '%', 'rows': exp_rows}
 				if noi_rows:
@@ -18968,75 +21354,84 @@ def property_snapshots_api(request, _as_of_date=None):
 			print(f'Financial KPI fallback from monthly table failed: {exc}')
 			traceback.print_exc()
 
-	# ── Trade Out per property from web_ai.fact_lease_trade_out ──
+	# ── Trade Out per property from web_ai.trade_out_drill_through ──
+	# Same source as the card to ensure values match.
 	# Filtered to the as-of month (latest snapshot date)
+	_snap_to_card_avg = None
+	_snap_to_card_pct = None
 	try:
 		from django.db import connection as _to_conn
-		# Use the same as-of date as the page (latest KPI month with revenue)
 		_snap_ref = _as_of_date or latest or date.today()
 		_snap_month_start = _snap_ref.replace(day=1)
 		if _snap_ref.month == 12:
 			_snap_month_end = date(_snap_ref.year + 1, 1, 1)
 		else:
 			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
-
 		_to_rls = [
-			'"Trade_Out_$" IS NOT NULL',
-			'"Current_lease_Lease_Start"::date >= %s',
-			'"Current_lease_Lease_Start"::date < %s',
+			'"Trade Out $" IS NOT NULL',
+			'"Current Lease Start Date" >= %s',
+			'"Current Lease Start Date" < %s',
+			'("Previous Lease Effective Rent")::numeric > 0',
 		]
 		_to_params = [_snap_month_start, _snap_month_end]
-		if allowed_property_names:
-			ph = ','.join(['%s'] * len(allowed_property_names))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(allowed_property_names)
-		elif allowed_property_numbers:
+		# Livcor exclusion
+		_to_rls.append("equity_partner NOT ILIKE '%%livcor%%'")
+		if allowed_property_numbers:
 			ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
+			_to_rls.append(f'property_code::int IN ({ph})')
 			_to_params.extend(allowed_property_numbers)
-		if inv_list:
-			ph = ','.join(['%s'] * len(inv_list))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(inv_list)
-		if comm_list:
-			ph = ','.join(['%s'] * len(comm_list))
-			_to_rls.append(f'"Property_Name" IN ({ph})')
-			_to_params.extend(comm_list)
-		# State filter: restrict trade out to state-filtered property codes
 		if _state_prop_nums is not None and _state_prop_nums:
 			ph = ','.join(['%s'] * len(_state_prop_nums))
-			_to_rls.append(f'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ({ph})')
+			_to_rls.append(f'property_code::int IN ({ph})')
 			_to_params.extend(_state_prop_nums)
 		elif _state_prop_nums is not None:
 			_to_rls.append('1=0')
-		_to_where = (' WHERE ' + ' AND '.join(_to_rls)) if _to_rls else ''
+		if comm_list:
+			ph = ','.join(['%s'] * len(comm_list))
+			_to_rls.append(f'community_name IN ({ph})')
+			_to_params.extend(comm_list)
+		if inv_list:
+			ph = ','.join(['%s'] * len(inv_list))
+			_to_rls.append(f'equity_partner IN ({ph})')
+			_to_params.extend(inv_list)
+		_to_where = ' AND '.join(_to_rls)
 		_to_sql = f"""
-			SELECT "Property_Name" AS property_name,
-				AVG("Trade_Out_$"::numeric) AS avg_trade_out,
-				AVG("Trade_Out_%%"::numeric) AS avg_trade_pct,
+			SELECT property_code::int AS prop_code, community_name,
+				AVG("Trade Out $"::numeric) AS avg_trade_out,
+				AVG("Trade Out %%"::numeric) AS avg_trade_pct,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count
-			FROM web_ai.fact_lease_trade_out
-			{_to_where}
-			GROUP BY "Property_Name"
+				SUM(CASE WHEN "Trade Out $"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count,
+				AVG("Previous Lease Effective Rent"::numeric) AS avg_prev,
+				AVG("Current Lease Effective Rent"::numeric) AS avg_curr
+			FROM web_ai.trade_out_drill_through
+			WHERE {_to_where}
+			GROUP BY property_code::int, community_name
 			HAVING COUNT(*) >= 1
-			ORDER BY "Property_Name"
+			ORDER BY property_code::int
 		"""
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
 			_to_rows = []
-			for _name, _avg, _pct, _cnt, _pos in _cur.fetchall():
-				if _name and _avg is not None:
-					_to_rows.append({
-						'name': _name,
-						'code': _name_to_code.get(_name, ''),
-						'value': round(float(_avg), 2),
-						'pct': round(float(_pct), 2) if _pct is not None else None,
-						'count': int(_cnt),
-						'positive': int(_pos or 0),
-					})
+			for _code, _cname, _avg, _pct, _cnt, _pos, _prev, _curr in _cur.fetchall():
+				_to_rows.append({
+					'name': _cname or '',
+					'code': str(int(_code)) if _code else '',
+					'value': round(float(_avg), 2),
+					'pct': round(float(_pct), 2) if _pct is not None else None,
+					'count': int(_cnt),
+					'positive': int(_pos or 0),
+					'avg_prev_rent': round(float(_prev), 2) if _prev is not None else None,
+					'avg_curr_rent': round(float(_curr), 2) if _curr is not None else None,
+				})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
+			# Save snapshot-derived card values so they can override the card calculation
+			_to_val_rows = [r for r in _to_rows if r.get('value') is not None]
+			if _to_val_rows:
+				_snap_to_card_avg = round(sum(r['value'] for r in _to_val_rows) / len(_to_val_rows), 2)
+				_snap_pr = sum(r.get('avg_prev_rent') or 0 for r in _to_val_rows if r.get('avg_prev_rent') and r.get('avg_prev_rent') > 0 and r.get('avg_curr_rent') is not None)
+				_snap_cr = sum(r.get('avg_curr_rent') or 0 for r in _to_val_rows if r.get('avg_prev_rent') and r.get('avg_prev_rent') > 0 and r.get('avg_curr_rent') is not None)
+				_snap_to_card_pct = round((_snap_cr - _snap_pr) / _snap_pr * 100, 2) if _snap_pr > 0 else None
 	except Exception as _to_exc:
 		print(f'Trade Out snapshot failed: {_to_exc}')
 
@@ -19136,9 +21531,9 @@ def property_snapshots_api(request, _as_of_date=None):
 	try:
 		if 'occupancy' in snap and snap['occupancy'].get('rows'):
 			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _sold_codes and not _viewing_current_month:
-				_oq = _oq.exclude(property_number__in=_sold_codes)
-			if allowed_property_numbers is not None:
+			if _snap_active_codes:
+				_oq = _oq.filter(property_number__in=_snap_active_codes)
+			elif allowed_property_numbers is not None:
 				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
 			elif allowed_property_names is not None:
 				_oq = _oq.filter(property_name__in=allowed_property_names) if allowed_property_names else _oq.none()
@@ -19183,9 +21578,9 @@ def property_snapshots_api(request, _as_of_date=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 		_fq = FinanceKpiScorecard.objects.exclude(equity_partner__icontains='livcor')
-		if _sold_codes and not _viewing_current_month:
-			_fq = _fq.exclude(property_code__in=_sold_codes)
-		if allowed_property_numbers is not None:
+		if _snap_active_codes:
+			_fq = _fq.filter(property_code__in=_snap_active_codes)
+		elif allowed_property_numbers is not None:
 			_fq = _fq.filter(property_code__in=allowed_property_numbers) if allowed_property_numbers else _fq.none()
 		elif allowed_property_names is not None:
 			_fq = _fq.filter(community_name__in=allowed_property_names) if allowed_property_names else _fq.none()
@@ -19290,6 +21685,37 @@ def property_snapshots_api(request, _as_of_date=None):
 	for k, lbl, u in defaults:
 		snap.setdefault(k, {'label': lbl, 'unit': u, 'rows': []})
 
+	# ── Ensure every active property appears in every snapshot card ──
+	# Properties missing from a card get a row with appropriate default fields.
+	_fill_names = _snap_active.names if _snap_active else {}  # code -> name
+	_fill_null_keys = {'trade_out', 'executed_rent_yoy', 'in_place_rent_per_sqft',
+		'yoy_operating_revenue', 'yoy_expense', 'noi_percent_revenue',
+		'avg_turn_time', 'service_requests'}
+	if _fill_names:
+		for snap_key in defaults:
+			k = snap_key[0]
+			if k not in snap or not isinstance(snap[k], dict):
+				continue
+			rows = snap[k].get('rows', [])
+			_seen = set(r.get('name', '') for r in rows)
+			_fill_val = None if k in _fill_null_keys else 0
+			for _fc, _fn in _fill_names.items():
+				if _fn and _fn not in _seen:
+					_row = {'name': _fn, 'code': str(_fc), 'value': _fill_val}
+					if k == 'service_requests':
+						_row.update({'opened': 0, 'closed': 0, 'avg_days': None})
+					elif k == 'delinquency':
+						_row.update({'d0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0})
+					elif k in ('occupancy',):
+						_row.update({'occupied': 0, 'total': 0})
+					elif k == 'exposure':
+						_row.update({'vacant': 0, 'ntv': 0, 'total': 0})
+					elif k == 'renewal_conversion':
+						_row.update({'expirations': 0, 'renewed': 0})
+					elif k == 'trade_out':
+						_row.update({'count': 0, 'positive': 0})
+					rows.append(_row)
+
 	# ── Data reference dates for gear icon "Data As Of" display ──
 	# Each metric has its own try/except so one failure cannot suppress others.
 	_snap_dates = {}
@@ -19307,6 +21733,7 @@ def property_snapshots_api(request, _as_of_date=None):
 			).aggregate(m=Max('enddateofmonth'))['m']
 		if _kd:
 			_snap_dates['renewal_conversion'] = {'date': _kd.strftime('%b %Y'), 'field': 'enddateofmonth', 'table': 'web_ai.olympus_lease_kpis_trend_monthly'}
+			_snap_dates['expense'] = {'date': _kd.strftime('%b %Y'), 'field': 'enddateofmonth', 'table': 'web_ai.olympus_lease_kpis_trend_monthly'}
 	except Exception:
 		_kd = None
 
@@ -19429,6 +21856,11 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception:
 		snap['_excluded_livcor'] = []
 
+	# Cache the result for 30 minutes (rankings data doesn't change frequently)
+	try:
+		_snap_cache.set(_snap_cache_key, snap, 1800)
+	except Exception:
+		pass  # Don't fail the request if caching fails
 	return JsonResponse(snap)
 
 
@@ -20492,7 +22924,11 @@ def demographics_export_csv(request):
 
 def _trade_out_filter_clauses(request):
 	"""Build shared WHERE clauses and params for Trade Out filters (EMP, Aff, terms)."""
-	clauses = ['"Trade_Out_$" IS NOT NULL']
+	clauses = [
+		'"Trade_Out_$" IS NOT NULL',
+		'"Current_lease_Eff_Rent"::numeric > 0',
+		'"Previous_Lease_Eff_Rent"::numeric > 0',
+	]
 	params = []
 	if request.GET.get('exclude_emp') == '1':
 		clauses.append("COALESCE(\"Current_Lease_Lease_Type\", '') != 'EMP'")
@@ -20533,15 +22969,133 @@ def exposure_pit_api(request):
 	exp_end = as_of_date + timedelta(days=56)
 	prop_name = request.GET.get('property_name', '').strip()
 
+	# ── Current month: PIT detail filtered by drill-through exposed units ──
+	# Exposure = Vacant Not Leased + NTV Not Leased + Expiring (not renewed).
+	# The drill-through determines WHICH units are exposed; PIT provides the
+	# rich detail (notice dates, scheduled move-out, lease rent, etc.).
+	if as_of_date >= date.today().replace(day=1):
+		_exp_today = as_of_date.strftime('%Y-%m-%d')
+		_exp_cutoff = exp_end.strftime('%Y-%m-%d')
+		prop_filter = ''
+		# Params: exposed CTE(3) → PIT CASE(5) → LATERAL(1) → ON(1) → optional prop(1)
+		params = [_exp_cutoff, _exp_today, _exp_cutoff,
+		          as_of_date, as_of_date, as_of_date, as_of_date, exp_end,
+		          as_of_date, as_of_date]
+		if prop_name:
+			prop_filter = 'AND d.property_name = %s'
+			params.append(prop_name)
+		sql = f"""
+			WITH exposed AS (
+				SELECT site_id_property_unit_number AS sid
+				FROM web_ai.total_unit_occupancy_drill_through dt_exp
+				WHERE (dt_exp.type IN ('Vacant Not Leased Not Ready','Vacant Not Leased Ready')
+				       OR (dt_exp.type = 'NTV Not Leased'
+				           AND dt_exp."Lease End"::date <= %s)
+				       OR (dt_exp.type IS NULL AND dt_exp."Lease End"::date > %s AND dt_exp."Lease End"::date <= %s
+				           AND NOT EXISTS (
+				               SELECT 1 FROM web_ai.vw_fact_lease _fl
+				               WHERE _fl.site_id_property_unit_number = dt_exp.site_id_property_unit_number
+				                 AND _fl.lease_end_date > dt_exp."Lease End"::date
+				                 AND _fl.lease_start_date BETWEEN dt_exp."Lease End"::date - INTERVAL '30 days'
+				                                             AND dt_exp."Lease End"::date + INTERVAL '30 days'
+				           )))
+				  AND LOWER(COALESCE(dt_exp.equity_partner,'')) NOT LIKE '%%livcor%%'
+			),
+			unit_status AS (
+				SELECT
+					d.property_name, d.property_number, d.unit_number, d.floor_plan,
+					fl.household_name, fl.lease_start_date, fl.lease_end_date,
+					fl.move_in_date, fl.moved_out_date, fl.notice_given_date,
+					fl.scheduled_move_out, fl.lease_rent,
+					CASE
+						WHEN fl.move_in_date IS NOT NULL
+							 AND fl.move_in_date <= %s
+							 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+						THEN CASE
+							WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+							WHEN fl.lease_end_date IS NOT NULL
+								 AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+							ELSE 'Occupied'
+						END
+						ELSE 'Vacant'
+					END AS pit_status
+				FROM web_ai.unit_level_details d
+				INNER JOIN exposed e ON e.sid = d.site_id_property_unit_number
+				LEFT JOIN LATERAL (
+					SELECT fl2.*
+					FROM web_ai.vw_fact_lease fl2
+					WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+					  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+					  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+					ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+				) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+				WHERE 1=1 {prop_filter}
+			)
+			SELECT property_name, property_number, unit_number, floor_plan,
+				   household_name, lease_start_date, lease_end_date,
+				   move_in_date, moved_out_date, notice_given_date,
+				   scheduled_move_out, lease_rent, pit_status
+			FROM unit_status
+			WHERE pit_status IN ('Vacant', 'NTV', 'Expiring')
+			ORDER BY property_name, pit_status, unit_number
+		"""
+		with connection.cursor() as cur:
+			cur.execute(sql, params)
+			units = []
+			for r in cur.fetchall():
+				rent_val = None
+				if r[11]:
+					try:
+						rent_val = round(float(str(r[11]).replace('$','').replace(',','')), 2)
+					except (ValueError, TypeError):
+						pass
+				days_until = None
+				if r[6] and r[12] in ('NTV', 'Expiring'):
+					delta = (r[6] - as_of_date).days
+					if delta > 0:
+						days_until = delta
+				units.append({
+					'property': r[0] or '', 'code': str(r[1] or ''),
+					'unit': r[2] or '', 'floor_plan': r[3] or '',
+					'resident': r[4] or '',
+					'lease_start': r[5].strftime('%m-%d-%Y') if r[5] else '',
+					'lease_end': r[6].strftime('%m-%d-%Y') if r[6] else '',
+					'move_in': r[7].strftime('%m-%d-%Y') if r[7] else '',
+					'move_out': r[8].strftime('%m-%d-%Y') if r[8] else '',
+					'notice_date': r[9].strftime('%m-%d-%Y') if r[9] else '',
+					'scheduled_move_out': r[10].strftime('%m-%d-%Y') if r[10] else '',
+					'rent': rent_val,
+					'status': r[12],
+					'days_until': days_until,
+				})
+		# Total unit counts from drill-through (all units, not just exposed)
+		totals = {}
+		_tot_params = []
+		_tot_where = "LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+		if prop_name:
+			_tot_where += ' AND community_name = %s'
+			_tot_params.append(prop_name)
+		with connection.cursor() as cur:
+			cur.execute(f"SELECT community_name, COUNT(*) FROM web_ai.total_unit_occupancy_drill_through WHERE {_tot_where} GROUP BY community_name", _tot_params)
+			for r in cur.fetchall():
+				totals[r[0]] = int(r[1])
+		return JsonResponse({
+			'units': units, 'totals': totals,
+			'as_of': as_of_date.strftime('%m-%d-%Y'),
+			'exp_end': exp_end.strftime('%m-%d-%Y'),
+			'count': len(units),
+		})
+
+	# ── Historical dates: PIT reconstruction from dim_unit + vw_fact_lease ──
+	# Same exclusions as current month: Vacant not leased, NTV not leased,
+	# Expiring not renewed.  Uses NOT EXISTS against vw_fact_lease history.
 	prop_filter = ''
-	# Params map to SQL %s placeholders in order:
-	# 1: move_in <= as_of, 2: moved_out > as_of, 3: notice <= as_of,
-	# 4: lease_end > as_of, 5: lease_end <= exp_end,
-	# 6: LATERAL move_in <= as_of, 7: ON moved_out > as_of
+	# Params: CTE(7) → optional prop(1) → WHERE NOT EXISTS(2)
 	params = [as_of_date, as_of_date, as_of_date, as_of_date, exp_end, as_of_date, as_of_date]
 	if prop_name:
 		prop_filter = 'AND d.property_name = %s'
 		params.append(prop_name)
+	params.extend([as_of_date, as_of_date])  # for Vacant/NTV NOT EXISTS
 
 	sql = f"""
 		WITH unit_status AS (
@@ -20550,9 +23104,10 @@ def exposure_pit_api(request):
 				d.property_number,
 				d.unit_number,
 				d.floor_plan,
+				d.site_id_property_unit_number AS sid,
 				fl.household_name,
 				fl.lease_start_date,
-				fl.lease_end_date,
+				fl.lease_end_date AS current_lease_end,
 				fl.move_in_date,
 				fl.moved_out_date,
 				fl.notice_given_date,
@@ -20588,11 +23143,18 @@ def exposure_pit_api(request):
 			WHERE 1=1 {prop_filter}
 		)
 		SELECT property_name, property_number, unit_number, floor_plan,
-			   household_name, lease_start_date, lease_end_date,
+			   household_name, lease_start_date, current_lease_end AS lease_end_date,
 			   move_in_date, moved_out_date, notice_given_date,
 			   scheduled_move_out, lease_rent, pit_status
 		FROM unit_status
-		WHERE pit_status IN ('Vacant', 'NTV', 'Expiring')
+		WHERE (pit_status = 'Vacant' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s))
+		   OR (pit_status = 'NTV' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s))
+		   OR (pit_status = 'Expiring' AND NOT EXISTS (
+				SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+					AND _fl.lease_end_date > current_lease_end
+					AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days'))
 		ORDER BY property_name, pit_status, unit_number
 	"""
 
@@ -20828,6 +23390,15 @@ def kpi_trends_api(request):
 	):
 		rev_by_month[rr['enddateofmonth']] = rr['total_revenue']
 
+	# Expense separately — only months with complete data.
+	exp_by_month = {}
+	for er in (
+		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref, total_operating_expense__isnull=False)
+		.values('enddateofmonth')
+		.annotate(total_expense=Sum('total_operating_expense'))
+	):
+		exp_by_month[er['enddateofmonth']] = er['total_expense']
+
 	labels = []
 	series = {
 		'occupancy': [],
@@ -20837,6 +23408,8 @@ def kpi_trends_api(request):
 		'service_requests': [],
 		'avg_turn_time': [],
 		'revenue': [],
+		'expense': [],
+		'trade_out': [],
 	}
 
 	# Get occupancy trend: last snapshot per month from OlympusLeaseTrendAnalysis
@@ -20862,6 +23435,60 @@ def kpi_trends_api(request):
 	except Exception:
 		pass
 
+	# Trade out trend: avg Trade Out $ per month from fact_lease_trade_out
+	to_by_month = {}
+	try:
+		_to_clauses = [
+			'"Trade_Out_$" IS NOT NULL',
+			'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date <= %s',
+		]
+		_to_params = [start, ref]
+		# Restrict to KPI portfolio (exclude LivCor)
+		_to_clauses.append(
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
+			'(SELECT DISTINCT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
+			' WHERE equity_partner NOT ILIKE \'Livcor\')'
+		)
+		# RLS: property access filters
+		if allowed_property_numbers is not None:
+			if allowed_property_numbers:
+				_to_clauses.append(
+					'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+					+ ','.join(['%s'] * len(allowed_property_numbers)) + ')'
+				)
+				_to_params.extend(allowed_property_numbers)
+			else:
+				_to_clauses.append('1=0')
+		# State filter (reuse _sp from above if set)
+		if _st:
+			try:
+				if _sp:
+					_to_clauses.append(
+						'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+						+ ','.join(['%s'] * len(_sp)) + ')'
+					)
+					_to_params.extend(_sp)
+				else:
+					_to_clauses.append('1=0')
+			except NameError:
+				_to_clauses.append('1=0')
+		_to_where = ' WHERE ' + ' AND '.join(_to_clauses)
+		_to_sql = (
+			f'SELECT DATE_TRUNC(\'month\', "Current_lease_Lease_Start"::date) AS mo,'
+			f' AVG("Trade_Out_$"::numeric) AS avg_to'
+			f' FROM web_ai.fact_lease_trade_out{_to_where}'
+			f' GROUP BY 1 ORDER BY 1'
+		)
+		with connection.cursor() as _tc:
+			_tc.execute(_to_sql, _to_params)
+			for _r in _tc.fetchall():
+				if _r[0] and _r[1] is not None:
+					to_by_month[(_r[0].year, _r[0].month)] = round(float(_r[1]), 0)
+	except Exception:
+		pass
+
 	for r in rows:
 		dt = r['enddateofmonth']
 		labels.append(dt.strftime('%b %y'))
@@ -20873,6 +23500,9 @@ def kpi_trends_api(request):
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
 		rev = rev_by_month.get(dt)
 		series['revenue'].append(round(float(rev) / 1_000_000, 1) if rev is not None else None)
+		exp = exp_by_month.get(dt)
+		series['expense'].append(round(float(exp) / 1_000_000, 1) if exp is not None else None)
+		series['trade_out'].append(to_by_month.get((dt.year, dt.month), None))
 
 	# Determine actual "as of" date for display:
 	# For the current month, use the latest available snapshot date (data may be through today only).
@@ -21154,62 +23784,270 @@ def delinquency_detail_api(request):
 
 @login_required
 def rent_sqft_detail_api(request):
-	"""API: return unit-level rent and sqft data for a property (In-Place Rent/SqFt detail)."""
+	"""API: return unit-level rent and sqft data for a property (In-Place Rent/SqFt detail).
+
+	Current month: live drill-through + fact_lease LATERAL.
+	Historical month (as_of param): reconstructs from dim_unit + fact_lease at that date.
+	"""
 	from django.http import JsonResponse
 	from django.db import connection
+	from datetime import date as _date_cls, datetime as _dt_cls
 
 	property_name = request.GET.get('property_name', '').strip()
 	if not property_name:
 		return JsonResponse({'error': 'property_name required'}, status=400)
 
-	sql = """
-		SELECT d.unit, d."Floor Plan", du.sqft,
-		       d."Effective Rent"::numeric AS eff_rent,
-		       d."Market Rent"::numeric AS mkt_rent,
-		       CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
-		            THEN ROUND(d."Effective Rent"::numeric / du.sqft, 2) END AS rent_per_sqft,
-		       COALESCE(d.type, 'Current Resident') AS status,
-		       d."Resident Name",
-		       du.number_of_bedrooms,
-		       d."Lease End"
-		FROM web_ai.total_unit_occupancy_drill_through d
-		LEFT JOIN analytics.dim_unit du
-		    ON du.site_id_property_unit_number = d.site_id_property_unit_number
-		WHERE d.community_name = %s
-		  AND d."Effective Rent" IS NOT NULL
-		ORDER BY d.unit
-	"""
+	# Determine if historical
+	_as_of_str = request.GET.get('as_of', '').strip()
+	_as_of_date = None
+	if _as_of_str:
+		for _fmt in ('%Y-%m-%d', '%m-%d-%Y', '%m/%d/%Y'):
+			try:
+				_as_of_date = _dt_cls.strptime(_as_of_str, _fmt).date()
+				break
+			except ValueError:
+				continue
+	_today = _date_cls.today()
+	_is_current = _as_of_date is None or (_as_of_date.year == _today.year and _as_of_date.month == _today.month)
+
+	# ── Unified approach: dim_unit as base (every unit), fact_lease for active lease ──
+	# Works for both current and historical: finds the lease active at _ref_date.
+	# Provides rent, resident, lease dates all from the same lease record.
+	_ref_date = _as_of_date or _today
+
+	if _is_current:
+		# ── Current month: drill-through for eff/mkt rent + vw_fact_lease_all_units for gross ──
+		sql = """
+			SELECT du.unit_number,
+			       du.floor_plan,
+			       du.sqft,
+			       du.number_of_bedrooms,
+			       d."Effective Rent"::numeric AS eff_rent,
+			       COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) AS gross_rent,
+			       d."Market Rent"::numeric AS mkt_rent,
+			       COALESCE(d.type, 'Current Resident') AS status,
+			       d."Resident Name",
+			       d."Lease Start",
+			       d."Lease End",
+			       CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
+			            THEN ROUND(d."Effective Rent"::numeric / du.sqft, 2) END AS eff_per_sqft,
+			       CASE WHEN du.sqft > 0 AND COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) IS NOT NULL
+			            THEN ROUND(COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) / du.sqft, 2) END AS gross_per_sqft,
+			       d."Resident Name" AS drill_resident
+			FROM web_ai.total_unit_occupancy_drill_through d
+			LEFT JOIN analytics.dim_unit du
+			    ON du.site_id_property_unit_number = d.site_id_property_unit_number
+			LEFT JOIN LATERAL (
+			    SELECT a.lease_rent
+			    FROM web_ai.vw_fact_lease_all_units a
+			    WHERE a.site_id_property_unit_number = d.site_id_property_unit_number
+			    ORDER BY a.insert_date DESC
+			    LIMIT 1
+			) au ON true
+			WHERE d.community_name = %s
+			  AND d."Effective Rent" IS NOT NULL
+			ORDER BY d.unit
+		"""
+		_sql_params = [property_name]
+	else:
+		# ── Historical: dim_unit + fact_lease for rents/resident/status at as_of date ──
+		# Note: unit-level effective rent is not available historically; using
+		# fact_lease.lease_rent for both eff and gross as best available data.
+		sql = """
+			SELECT du.unit_number,
+			       du.floor_plan,
+			       du.sqft,
+			       du.number_of_bedrooms,
+			       fl.lease_rent::numeric AS eff_rent,
+			       fl.lease_rent::numeric AS gross_rent,
+			       fl.market_plus_addl::numeric AS mkt_rent,
+			       CASE WHEN fl.lease_rent IS NOT NULL THEN fl.occupancy_status ELSE 'Vacant' END AS status,
+			       fl.household_name,
+			       fl.lease_start_date,
+			       fl.lease_end_date,
+			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
+			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS eff_per_sqft,
+			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
+			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS gross_per_sqft,
+			       fl.household_name AS drill_resident
+			FROM analytics.dim_unit du
+			LEFT JOIN LATERAL (
+			    SELECT f.lease_rent, f.market_plus_addl, f.household_name,
+			           f.lease_start_date, f.lease_end_date, f.occupancy_status
+			    FROM analytics.fact_lease f
+			    WHERE f.site_id_property_unit_number = du.site_id_property_unit_number
+			      AND f.occupancy_status IN ('Current resident', 'Former resident')
+			      AND f.move_in_date IS NOT NULL
+			      AND f.lease_start_date <= %s
+			      AND (f.lease_end_date >= %s OR f.lease_end_date IS NULL)
+			    ORDER BY f.lease_start_date DESC
+			    LIMIT 1
+			) fl ON true
+			WHERE du.property_name = %s
+			ORDER BY du.unit_number
+		"""
+		_sql_params = [_ref_date, _ref_date, property_name]
+
 	units = []
-	with connection.cursor() as cur:
-		cur.execute(sql, [property_name])
-		for r in cur.fetchall():
-			eff = float(r[3]) if r[3] is not None else None
-			mkt = float(r[4]) if r[4] is not None else None
-			sqft = int(r[2]) if r[2] else None
-			units.append({
-				'unit': r[0] or '',
-				'floor_plan': r[1] or '',
-				'sqft': sqft,
-				'eff_rent': eff,
-				'mkt_rent': mkt,
-				'rent_per_sqft': float(r[5]) if r[5] is not None else None,
-				'status': r[6] or '',
-				'resident': r[7] or '',
-				'beds': r[8] or '',
-				'lease_end': r[9].strftime('%m-%d-%Y') if r[9] and hasattr(r[9], 'strftime') else (str(r[9]) if r[9] else ''),
-			})
-	# Summary: only occupied units (type IS NULL = occupied)
-	occupied = [u for u in units if u['status'] == 'Current Resident']
-	avg_eff = sum(u['eff_rent'] for u in occupied if u['eff_rent']) / len(occupied) if occupied else 0
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, _sql_params)
+			for r in cur.fetchall():
+				# Columns: 0=unit, 1=floor_plan, 2=sqft, 3=beds,
+				# 4=eff_rent, 5=gross_rent, 6=mkt_rent, 7=status,
+				# 8=household_name, 9=lease_start, 10=lease_end,
+				# 11=eff_per_sqft, 12=gross_per_sqft, 13=drill_resident
+				_eff = float(r[4]) if r[4] is not None else None
+				_gross = float(r[5]) if r[5] is not None else None
+				_mkt = float(r[6]) if r[6] is not None else None
+				_sqft = int(r[2]) if r[2] else None
+				_eff_sqft = float(r[11]) if r[11] is not None else None
+				_gross_sqft = float(r[12]) if r[12] is not None else None
+				_ls = r[9]
+				_le = r[10]
+				_resident = r[8] or r[13] or ''
+				units.append({
+					'unit': r[0] or '',
+					'floor_plan': r[1] or '',
+					'sqft': _sqft,
+					'eff_rent': _eff,
+					'gross_rent': _gross,
+					'mkt_rent': _mkt,
+					'rent_per_sqft': _eff_sqft,
+					'gross_rent_per_sqft': _gross_sqft,
+					'status': r[7] or '',
+					'resident': _resident,
+					'beds': r[3] or '',
+					'lease_start': _ls.strftime('%m-%d-%Y') if _ls and hasattr(_ls, 'strftime') else '',
+					'lease_end': _le.strftime('%m-%d-%Y') if _le and hasattr(_le, 'strftime') else '',
+				})
+	except Exception as _rsd_exc:
+		import traceback
+		traceback.print_exc()
+		return JsonResponse({"error": str(_rsd_exc), "units": [], "count": 0})
+	# Summary: only occupied units
+	occupied = [u for u in units if u['status'] and 'current' in u['status'].lower()]
+	# Filter outliers (rent above 10000 or below -10000) from averages
+	valid_occ = [u for u in occupied if u['eff_rent'] and -10000 <= u['eff_rent'] <= 10000]
+	avg_eff = sum(u['eff_rent'] for u in valid_occ) / len(valid_occ) if valid_occ else 0
 	avg_sqft = sum(u['sqft'] for u in occupied if u['sqft']) / len([u for u in occupied if u['sqft']]) if any(u['sqft'] for u in occupied) else 0
-	avg_rps = sum(u['rent_per_sqft'] for u in occupied if u['rent_per_sqft']) / len([u for u in occupied if u['rent_per_sqft']]) if any(u['rent_per_sqft'] for u in occupied) else 0
+	valid_rps = [u for u in occupied if u['rent_per_sqft'] and u['eff_rent'] and -10000 <= u['eff_rent'] <= 10000]
+	avg_rps = sum(u['rent_per_sqft'] for u in valid_rps) / len(valid_rps) if valid_rps else 0
+	valid_gross_occ = [u for u in occupied if u['gross_rent'] and -10000 <= u['gross_rent'] <= 10000]
+	avg_gross = sum(u['gross_rent'] for u in valid_gross_occ) / len(valid_gross_occ) if valid_gross_occ else 0
+	valid_grps = [u for u in occupied if u['gross_rent_per_sqft'] and u['gross_rent'] and -10000 <= u['gross_rent'] <= 10000]
+	avg_grps = sum(u['gross_rent_per_sqft'] for u in valid_grps) / len(valid_grps) if valid_grps else 0
 	return JsonResponse({
 		'units': units,
 		'count': len(units),
 		'occupied_count': len(occupied),
 		'avg_eff_rent': round(avg_eff, 2),
+		'avg_gross_rent': round(avg_gross, 2),
 		'avg_sqft': round(avg_sqft, 0),
 		'avg_rent_per_sqft': round(avg_rps, 2),
+		'avg_gross_rent_per_sqft': round(avg_grps, 2),
+	})
+
+
+@login_required
+def executed_rent_yoy_detail_api(request):
+	"""API: unit-level YoY rent detail for the Executed Rent YoY card."""
+	from django.http import JsonResponse
+	from django.db import connection
+
+	prop_names = request.GET.getlist('property_name')
+	prop_names = [p.strip() for p in prop_names if p.strip()]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	as_of = request.GET.get('as_of', '').strip()
+	as_of_filter = ''
+	as_of_params = []
+	if as_of:
+		as_of_filter = ' AND u."LeaseStartDate" <= %s'
+		as_of_params = [as_of]
+
+	def _money(val):
+		if val is None:
+			return None
+		s = str(val).replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+		try:
+			return round(float(s), 2)
+		except (ValueError, TypeError):
+			return None
+
+	placeholders = ','.join(['%s'] * len(prop_names))
+	sql = f"""
+		WITH new_leases AS (
+		    SELECT DISTINCT ON (u.site_id_property_unit_number)
+		           u.site_id_property_unit_number,
+		           u."Previous Lease Effetive Rent" AS prior_rent,
+		           u."EffRent" AS current_rent,
+		           u."LeaseStartDate" AS lease_start,
+		           COALESCE(u."ActualLeaseEnd", u."ScheduledLeaseEnd") AS lease_end
+		    FROM web_ai.unit_level_drill_through u
+		    WHERE u.site_id_property_unit_number IN (
+		        SELECT DISTINCT site_id_property_unit_number
+		        FROM web_ai.total_unit_occupancy_drill_through
+		        WHERE community_name IN ({placeholders})
+		    )
+		      AND u."RateType" = 'New'
+		      {as_of_filter}
+		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
+		)
+		SELECT d.community_name,
+		       d.unit,
+		       d."Floor Plan",
+		       nl.prior_rent,
+		       nl.current_rent,
+		       nl.lease_start,
+		       nl.lease_end
+		FROM new_leases nl
+		JOIN web_ai.total_unit_occupancy_drill_through d
+		    ON d.site_id_property_unit_number = nl.site_id_property_unit_number
+		WHERE d.community_name IN ({placeholders})
+		ORDER BY d.community_name, d.unit
+	"""
+
+	units = []
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, prop_names + as_of_params + prop_names)
+			for r in cur.fetchall():
+				prior = _money(r[3])
+				current = _money(r[4])
+
+				# Skip rows with invalid/zero rents
+				if current is None or current <= 0:
+					continue
+				if prior is not None and prior <= 0:
+					continue
+
+				yoy_dollar = None
+				yoy_pct = None
+				if prior is not None and current is not None and prior > 0:
+					yoy_dollar = current - prior
+					yoy_pct = round((yoy_dollar / prior) * 100, 2)
+
+				_ls = r[5]
+				_le = r[6]
+				units.append({
+					'community': r[0] or '',
+					'unit': r[1] or '',
+					'floor_plan': r[2] or '',
+					'prior_rent': prior,
+					'current_rent': current,
+					'yoy_dollar': round(yoy_dollar, 2) if yoy_dollar is not None else None,
+					'yoy_pct': yoy_pct,
+					'lease_start': _ls.strftime('%m-%d-%Y') if _ls and hasattr(_ls, 'strftime') else '',
+					'lease_end': _le.strftime('%m-%d-%Y') if _le and hasattr(_le, 'strftime') else '',
+				})
+	except Exception as exc:
+		return JsonResponse({'error': str(exc), 'units': [], 'count': 0}, status=200)
+
+	return JsonResponse({
+		'units': units,
+		'count': len(units),
 	})
 
 
@@ -21308,6 +24146,79 @@ def revenue_breakdown_api(request):
 	)
 	summary_total = sum(float(r.amount or 0) for r in summary_qs)
 
+	# ── Fallback: if no income statement lines, try finance_drill_through ──
+	fallback = False
+	if not lines and not other_lines:
+		from django.db import connection as _conn
+		from calendar import monthrange
+		_eom = date(year, month, monthrange(year, month)[1])
+		_ph = ','.join(['%s'] * len(prop_names))
+		_sql = f"""
+			SELECT community_name, sub_category_name, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date = %s
+			  AND parent_category_name = 'Income'
+			  AND sub_sub_category_name NOT IN ('Total Rental Income', 'Total Operating Revenue')
+			  AND actual IS NOT NULL
+			ORDER BY community_name, sub_category_name, sub_sub_category_name
+		"""
+		def _parse_money(s):
+			"""Parse formatted money string like '$1,177,030.00' or '($64,799.00)' to float."""
+			s = str(s).strip()
+			neg = s.startswith('(') and s.endswith(')')
+			s = s.replace('(', '').replace(')', '').replace('$', '').replace(',', '').strip()
+			try:
+				val = float(s)
+				return -val if neg else val
+			except (ValueError, TypeError):
+				return 0.0
+
+		rental_total = 0
+		other_total = 0
+		with _conn.cursor() as _cur:
+			_cur.execute(_sql, prop_names + [_eom])
+			for _row in _cur.fetchall():
+				subcat = _row[1] or ''
+				account_full = _row[2] or ''
+				amt = _parse_money(_row[3])
+				if not amt:
+					continue
+				# Extract account code from "4010 - Gross Potential Rent" format
+				account_code = account_full.split(' - ')[0].strip() if ' - ' in account_full else ''
+				account_name = account_full.split(' - ', 1)[1].strip() if ' - ' in account_full else account_full
+				entry = {
+					'property': _row[0],
+					'code': '',
+					'account_code': account_code,
+					'account_name': account_name,
+					'subcategory': subcat,
+					'amount': round(amt, 2),
+				}
+				if subcat in ('Operating Revenue', 'Adjustment'):
+					lines.append(entry)
+					rental_total += amt
+				else:
+					other_lines.append(entry)
+					other_total += amt
+
+		total = rental_total
+		# Get summary total from the same table
+		_sum_sql = f"""
+			SELECT actual FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date = %s
+			  AND parent_category_name = 'Income'
+			  AND sub_category_name = 'Rental Income'
+			  AND sub_sub_category_name = 'Total Rental Income'
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_sum_sql, prop_names + [_eom])
+			_srow = _cur.fetchone()
+			summary_total = _parse_money(_srow[0]) if _srow else total
+
+		fallback = bool(lines or other_lines)
+
 	return JsonResponse({
 		'lines': lines,
 		'other_lines': other_lines,
@@ -21317,6 +24228,803 @@ def revenue_breakdown_api(request):
 		'month': f'{month:02d}/{year}',
 		'property_names': prop_names,
 		'count': len(lines),
+		'fallback': fallback,
+	})
+
+
+@login_required
+def revenue_trend_api(request):
+	"""API: return 6-month revenue trend by GL account for a property.
+
+	Returns monthly totals for each account_name under Income category,
+	plus Total Operating Revenue and Total Rental Income summary lines.
+	"""
+	from django.http import JsonResponse
+	from .models import IncomeStatementActual
+	from dateutil.relativedelta import relativedelta
+
+	prop_names = request.GET.getlist('property_name')
+	if not prop_names:
+		prop_names = [request.GET.get('property_name', '').strip()]
+	prop_names = [p for p in prop_names if p]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	# Determine reference month from as_of param
+	_as_of = request.GET.get('as_of', '').strip()
+	ref_date = None
+	if _as_of:
+		try:
+			ref_date = datetime.strptime(_as_of, '%Y-%m-%d').date()
+		except (ValueError, TypeError):
+			pass
+	if not ref_date:
+		ref_date = date.today()
+
+	# Build list of 6 months ending at ref_date's month
+	months = []
+	for i in range(5, -1, -1):
+		dt = ref_date - relativedelta(months=i)
+		months.append((dt.year, dt.month))
+
+	# Fetch all detail lines for 6 months
+	from django.db.models import Q
+	month_filter = Q()
+	for y, m in months:
+		month_filter |= Q(year=y, month=m)
+
+	detail_qs = IncomeStatementActual.objects.filter(
+		month_filter,
+		property_name__in=prop_names,
+		category='Income',
+		is_summary_line=False,
+	).exclude(amount__isnull=True)
+
+	# Build: {account_name: {(year,month): amount}}
+	account_data = {}
+	account_subcats = {}
+	for row in detail_qs:
+		key = row.account_name or ''
+		period = (row.year, row.month)
+		if key not in account_data:
+			account_data[key] = {}
+			account_subcats[key] = row.subcategory or ''
+		account_data[key][period] = account_data[key].get(period, 0) + float(row.amount or 0)
+
+	# Also fetch summary lines for totals
+	summary_qs = IncomeStatementActual.objects.filter(
+		month_filter,
+		property_name__in=prop_names,
+		is_summary_line=True,
+		account_name__in=['Total Operating Revenue', 'Total Rental Income', 'Total Other Income'],
+	).exclude(amount__isnull=True)
+
+	summary_data = {}
+	for row in summary_qs:
+		key = row.account_name or ''
+		period = (row.year, row.month)
+		if key not in summary_data:
+			summary_data[key] = {}
+		summary_data[key][period] = summary_data[key].get(period, 0) + float(row.amount or 0)
+
+	# Format month labels
+	month_labels = [f'{m:02d}/{y}' for y, m in months]
+
+	# ── Fallback to finance_drill_through if no ISA data ──
+	if not account_data:
+		from django.db import connection as _conn
+		from calendar import monthrange
+
+		def _parse_money_trend(s):
+			s = str(s).strip()
+			neg = s.startswith('(') and s.endswith(')')
+			s = s.replace('(', '').replace(')', '').replace('$', '').replace(',', '').strip()
+			try:
+				val = float(s)
+				return -val if neg else val
+			except (ValueError, TypeError):
+				return 0.0
+
+		_ph = ','.join(['%s'] * len(prop_names))
+		_eom_dates = [date(y, m, monthrange(y, m)[1]) for y, m in months]
+		_eom_ph = ','.join(['%s'] * len(_eom_dates))
+		_detail_sql = f"""
+			SELECT community_name, month_end_date, sub_category_name, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date IN ({_eom_ph})
+			  AND parent_category_name = 'Income'
+			  AND sub_sub_category_name NOT IN ('Total Rental Income', 'Total Operating Revenue', 'Total Other Income')
+			  AND actual IS NOT NULL
+			ORDER BY community_name, sub_category_name, sub_sub_category_name
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_detail_sql, prop_names + _eom_dates)
+			for _row in _cur.fetchall():
+				account_full = _row[3] or ''
+				acct_name = account_full.split(' - ', 1)[1].strip() if ' - ' in account_full else account_full
+				subcat = _row[2] or ''
+				amt = _parse_money_trend(_row[4])
+				med = _row[1]
+				period = (med.year, med.month) if hasattr(med, 'year') else (None, None)
+				if acct_name not in account_data:
+					account_data[acct_name] = {}
+					account_subcats[acct_name] = subcat
+				account_data[acct_name][period] = account_data[acct_name].get(period, 0) + amt
+
+		# Summary lines from finance_drill_through
+		_sum_sql = f"""
+			SELECT month_end_date, sub_sub_category_name, actual
+			FROM web_ai.finance_drill_through
+			WHERE community_name IN ({_ph})
+			  AND month_end_date IN ({_eom_ph})
+			  AND parent_category_name IN ('Income', 'Total Operating Revenue')
+			  AND sub_sub_category_name IN ('Total Rental Income', 'Total Other Income', 'Total Operating Revenue')
+			  AND actual IS NOT NULL
+		"""
+		with _conn.cursor() as _cur:
+			_cur.execute(_sum_sql, prop_names + _eom_dates)
+			for _row in _cur.fetchall():
+				med = _row[0]
+				period = (med.year, med.month) if hasattr(med, 'year') else (None, None)
+				name = _row[1] or ''
+				amt = _parse_money_trend(_row[2])
+				if name not in summary_data:
+					summary_data[name] = {}
+				summary_data[name][period] = summary_data[name].get(period, 0) + amt
+
+	# Build account rows
+	rows = []
+	subcat_order = {'Operating Revenue': 0, 'Adjustment': 1}
+	for acct, periods in sorted(account_data.items(), key=lambda x: (subcat_order.get(account_subcats.get(x[0], ''), 9), x[0])):
+		values = [round(periods.get(p, 0)) for p in months]
+		if all(v == 0 for v in values):
+			continue
+		rows.append({
+			'account_name': acct,
+			'subcategory': account_subcats.get(acct, ''),
+			'values': values,
+		})
+
+	# Build summary rows
+	summary_rows = []
+	for name in ['Total Rental Income', 'Total Other Income', 'Total Operating Revenue']:
+		if name in summary_data:
+			values = [round(summary_data[name].get(p, 0)) for p in months]
+			summary_rows.append({'account_name': name, 'values': values})
+
+	return JsonResponse({
+		'months': month_labels,
+		'rows': rows,
+		'summary_rows': summary_rows,
+		'property_names': prop_names,
+	})
+
+
+def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr, kpi_prior, prop_code_to_name):
+	"""Shared helper: fetch GL-level YoY breakdown from analytics.vw_bi_fact_income_budget_statements.
+
+	Args:
+		prop_numbers: list of property_number ints
+		month_end: date for current period (e.g. 2026-03-31)
+		py_month_end: date for prior year (e.g. 2025-03-31)
+		gl_range: SQL pattern for category_name filter (e.g. "category_name ~ '^[4]'" for income, "'^[5-6]'" for expense)
+		kpi_curr: dict {property_name: total $} for current period (from KPI model)
+		kpi_prior: dict {property_name: total $} for prior period
+		prop_code_to_name: dict {property_number: property_name}
+	Returns:
+		list of section dicts, one per property
+	"""
+	import re as _gl_re
+	from collections import OrderedDict
+
+	def _parse_dollar(val):
+		if not val:
+			return 0.0
+		val = val.strip().replace(',', '').replace('$', '').replace(' ', '')
+		if val.startswith('(') and val.endswith(')'):
+			val = '-' + val[1:-1]
+		try:
+			return float(val)
+		except (ValueError, TypeError):
+			return 0.0
+
+	prop_name_list = [prop_code_to_name[c] for c in prop_numbers if c in prop_code_to_name]
+
+	# Query current and prior month from the view in one pass each
+	# Use property_number to map back to KPI name (view names may differ, e.g. "Angelene" vs "Angelene Apartments")
+	curr_map = {}  # {(kpi_prop_name, category_name): amount}
+	prior_map = {}
+	budget_map = {}  # {(kpi_prop_name, category_name): budget_amount}
+	_excluded_sections = (
+		'Operating Expense','Operating Revenue','Income',
+		'Rental Income','Other Income','Capital Expenditures',
+		'Payroll & Benefits','General & Administrative','Management Fee',
+		'Marketing','Contract Services','Repair & Maintenance',
+		'Turnover Expense','Utility Expense','Insurance & Taxes',
+		'Interest Expense','Partnership & Other Expenses'
+	)
+	_section_ph = ','.join(['%s'] * len(_excluded_sections))
+	_gl_sql = f"""
+		SELECT property_number, category_name, income_values, budget_values
+		FROM analytics.vw_bi_fact_income_budget_statements
+		WHERE property_number = ANY(%s) AND month_end_date = %s
+		AND {gl_range}
+		AND (income_values IS NOT NULL AND income_values != '$0.00'
+			 OR budget_values IS NOT NULL AND budget_values != '$0.00')
+		AND category_name !~ '^Total ' AND category_name !~ '^Net '
+		AND category_name NOT IN ({_section_ph})
+		ORDER BY property_number, category_name
+	"""
+	try:
+		with connection.cursor() as cur:
+			cur.execute(_gl_sql, [prop_numbers, month_end] + list(_excluded_sections))
+			for prop_num, cat_name, income_val, budget_val in cur.fetchall():
+				kpi_name = prop_code_to_name.get(prop_num)
+				if kpi_name:
+					_actual = _parse_dollar(income_val)
+					if _actual:
+						curr_map[(kpi_name, cat_name)] = _actual
+					_bgt = _parse_dollar(budget_val)
+					if _bgt:
+						budget_map[(kpi_name, cat_name)] = _bgt
+
+			cur.execute(_gl_sql, [prop_numbers, py_month_end] + list(_excluded_sections))
+			for prop_num, cat_name, income_val, budget_val in cur.fetchall():
+				kpi_name = prop_code_to_name.get(prop_num)
+				if kpi_name:
+					_actual = _parse_dollar(income_val)
+					if _actual:
+						prior_map[(kpi_name, cat_name)] = _actual
+	except Exception as exc:
+		print(f'[YOY GL] Query failed: {exc}')
+
+	# Build sections per property
+	sections = OrderedDict()
+	all_keys = set(curr_map.keys()) | set(prior_map.keys()) | set(budget_map.keys())
+	for prop_name, cat_name in sorted(all_keys):
+		if prop_name not in sections:
+			sections[prop_name] = []
+		c = curr_map.get((prop_name, cat_name), 0)
+		p = prior_map.get((prop_name, cat_name), 0)
+		b = budget_map.get((prop_name, cat_name), 0)
+
+		# ── YoY % ──
+		# Formula: (Current − Prior) / ABS(Prior)
+		# If Prior = 0 → None (displays "—")
+		# Loss accounts: sign reflects business meaning (less negative = positive = improvement)
+		# Suppress outliers > 1000%
+		if abs(p) >= 1:
+			raw_pct = round((c - p) / abs(p) * 100, 2)
+			yoy_pct = raw_pct if abs(raw_pct) <= 1000 else None
+		else:
+			yoy_pct = None
+
+		# Extract GL code from category_name (e.g. "5510 - Payroll" → "5510")
+		code_match = _gl_re.match(r'^([\d.]+)\s*-\s*(.+)$', cat_name)
+		account_code = code_match.group(1) if code_match else ''
+		account_name = code_match.group(2).strip() if code_match else cat_name
+
+		# Budget variance: (Actual − Budget) / ABS(Budget)
+		if abs(b) >= 1:
+			_bv_pct = round((c - b) / abs(b) * 100, 2)
+			budget_var_pct = _bv_pct if abs(_bv_pct) <= 1000 else None
+		else:
+			budget_var_pct = None
+
+		sections[prop_name].append({
+			'account_code': account_code,
+			'account': account_name,
+			'subcategory': '',
+			'current': round(c, 2),
+			'prior': round(p, 2),
+			'budget': round(b, 2),
+			'budget_var_pct': budget_var_pct,
+			'yoy_pct': yoy_pct,
+		})
+
+	result = []
+	for prop_name in prop_name_list:
+		lines = sections.get(prop_name, [])
+		curr_total = kpi_curr.get(prop_name, 0) or sum(l['current'] for l in lines)
+		prior_total = kpi_prior.get(prop_name, 0) or sum(l['prior'] for l in lines)
+		yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
+
+		# ── % of Total: Current / SUM(Current for all rows) ──
+		sum_curr = sum(l['current'] for l in lines)
+		for l in lines:
+			l['pct_of_total'] = round(l['current'] / sum_curr * 100, 1) if sum_curr else None
+
+		# ── Contribution: (Current − Prior) / SUM(Current − Prior for all rows) ──
+		# SUM(Contribution) must equal ~100%
+		total_change = sum(l['current'] - l['prior'] for l in lines)
+		for l in lines:
+			line_change = l['current'] - l['prior']
+			l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
+
+		has_prior = any(l['prior'] != 0 for l in lines)
+		budget_total = sum(l['budget'] for l in lines)
+		budget_var_total = round((curr_total - budget_total) / abs(budget_total) * 100, 2) if budget_total else None
+		result.append({
+			'property': prop_name,
+			'lines': lines,
+			'curr_total': round(curr_total, 2),
+			'prior_total': round(prior_total, 2),
+			'budget_total': round(budget_total, 2),
+			'budget_var_total': budget_var_total,
+			'yoy_total': yoy_total,
+			'has_prior_detail': has_prior,
+		})
+	return result
+
+
+@login_required
+def yoy_revenue_breakdown_api(request):
+	"""API: return YoY revenue breakdown — current vs prior year by GL account for selected properties."""
+	from django.http import JsonResponse
+	from .models import OlympusLeaseKpisTrendMonthly
+	from django.db.models import Sum, Max
+	import calendar as _yrcal
+
+	prop_names = request.GET.getlist('property_name')
+	if not prop_names:
+		prop_names = [request.GET.get('property_name', '').strip()]
+	prop_names = [p for p in prop_names if p]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	_as_of = request.GET.get('as_of', '').strip()
+	year, month = None, None
+	if _as_of:
+		try:
+			_dt = datetime.strptime(_as_of, '%Y-%m-%d').date()
+			year, month = _dt.year, _dt.month
+		except (ValueError, TypeError):
+			pass
+
+	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+	if year and month:
+		_target_end = date(year, month, _yrcal.monthrange(year, month)[1])
+		_is_current_rev_month = (_target_end.year == date.today().year and _target_end.month == date.today().month)
+		if not _is_current_rev_month:
+			if not kpi_qs.filter(enddateofmonth=_target_end, total_rental_income__isnull=False, total_rental_income__gt=0).exists():
+				_target_end = kpi_qs.filter(total_rental_income__isnull=False, total_rental_income__gt=0).aggregate(latest=Max('enddateofmonth'))['latest']
+				if _target_end:
+					year, month = _target_end.year, _target_end.month
+	if not year:
+		_latest = kpi_qs.filter(total_rental_income__isnull=False, total_rental_income__gt=0).aggregate(latest=Max('enddateofmonth'))['latest']
+		if _latest:
+			year, month = _latest.year, _latest.month
+		else:
+			return JsonResponse({'sections': [], 'month': '', 'prior_month': ''})
+
+	py_year = year - 1
+	_kpi_month_end = date(year, month, _yrcal.monthrange(year, month)[1])
+	_kpi_py_end = date(py_year, month, _yrcal.monthrange(py_year, month)[1])
+
+	# Map property names to codes + KPI totals
+	_name_to_code = {}
+	_kpi_curr = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_month_end, property_name__in=prop_names).values('property_name', 'property_number', 'total_rental_income'):
+		if r['property_name']:
+			_name_to_code[r['property_name']] = r['property_number']
+			_kpi_curr[r['property_name']] = float(r['total_rental_income'] or 0)
+
+	# Fallback: if KPI didn't map properties (current month), get codes from SOT
+	_is_current_rev_month = (_kpi_month_end.year == date.today().year and _kpi_month_end.month == date.today().month)
+	_unmapped = [n for n in prop_names if n not in _name_to_code]
+	if _unmapped and _is_current_rev_month:
+		try:
+			_um_ph = ','.join(['%s'] * len(_unmapped))
+			with connection.cursor() as _sot_cur:
+				_sot_cur.execute(f"""
+					SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
+					WHERE community_name IN ({_um_ph}) AND is_current_flag = 'Y'
+				""", _unmapped)
+				for _sn, _sc in _sot_cur.fetchall():
+					if _sn and _sc:
+						_name_to_code[_sn] = int(_sc)
+		except Exception:
+			pass
+
+	_kpi_prior = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_py_end, property_name__in=prop_names).values('property_name', 'total_rental_income'):
+		if r['property_name']:
+			_kpi_prior[r['property_name']] = float(r['total_rental_income'] or 0)
+
+	prop_numbers = [_name_to_code[n] for n in prop_names if n in _name_to_code]
+	code_to_name = {v: k for k, v in _name_to_code.items()}
+
+	# GL accounts 4xxx = Income (revenue)
+	sections = _yoy_gl_breakdown(
+		prop_numbers, _kpi_month_end, _kpi_py_end,
+		"category_name ~ '^[4]'",
+		_kpi_curr, _kpi_prior, code_to_name,
+	)
+
+	# If current month and GL view has no data, fall back to IncomeStatementActual
+	_all_curr_zero = _is_current_rev_month and all(
+		all(l.get('current', 0) == 0 for l in s.get('lines', []))
+		for s in sections
+	) if sections else _is_current_rev_month
+	if _all_curr_zero:
+		from .models import IncomeStatementActual
+		_isa_sections = []
+		# Prior year from analytics view (more reliable for older data)
+		_analytics_prior = {}
+		_expanded_numbers = list(prop_numbers)
+		_expanded_code_to_name = dict(code_to_name)
+		try:
+			with connection.cursor() as _rc:
+				_rc.execute("""
+					SELECT property_code, recap FROM web_ai.vw_property_source_of_truth
+					WHERE recap IS NOT NULL AND recap != '' AND property_code IS NOT NULL
+				""")
+				_recap_fwd = {}
+				for _nc, _oc in _rc.fetchall():
+					try: _recap_fwd[int(_nc)] = int(_oc)
+					except: pass
+			for pn in list(prop_numbers):
+				old = _recap_fwd.get(pn)
+				if old and old not in _expanded_numbers:
+					_expanded_numbers.append(old)
+					_expanded_code_to_name[old] = code_to_name.get(pn, '')
+		except Exception:
+			pass
+		if _expanded_numbers:
+			try:
+				_excluded_sections = (
+					'Operating Expense','Operating Revenue','Income',
+					'Rental Income','Other Income','Capital Expenditures',
+					'Payroll & Benefits','General & Administrative','Management Fee',
+					'Marketing','Contract Services','Repair & Maintenance',
+					'Turnover Expense','Utility Expense','Insurance & Taxes',
+					'Interest Expense','Partnership & Other Expenses'
+				)
+				_sec_ph = ','.join(['%s'] * len(_excluded_sections))
+				with connection.cursor() as _apc:
+					_apc.execute(f"""
+						SELECT property_number, category_name, income_values
+						FROM analytics.vw_bi_fact_income_budget_statements
+						WHERE property_number = ANY(%s) AND month_end_date = %s
+						AND category_name ~ '^[4]'
+						AND (income_values IS NOT NULL AND income_values != '$0.00')
+						AND category_name !~ '^Total ' AND category_name !~ '^Net '
+						AND category_name NOT IN ({_sec_ph})
+					""", [_expanded_numbers, _kpi_py_end] + list(_excluded_sections))
+					for _pn, _cn, _iv in _apc.fetchall():
+						_kn = _expanded_code_to_name.get(_pn)
+						if _kn and _iv:
+							_acct = _cn.split(' - ', 1)[1].strip() if ' - ' in _cn else _cn
+							_v = _iv.strip().replace(',','').replace('$','').replace(' ','')
+							if _v.startswith('(') and _v.endswith(')'): _v = '-' + _v[1:-1]
+							try: _analytics_prior[(_kn, _acct)] = _analytics_prior.get((_kn, _acct), 0) + float(_v)
+							except: pass
+			except Exception:
+				pass
+		for pname in prop_names:
+			_isa_curr_qs = IncomeStatementActual.objects.filter(
+				property_name=pname, year=year, month=month,
+				category='Income', is_summary_line=False,
+			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
+			_isa_prior_map = {}
+			for (pn, cn), amt in _analytics_prior.items():
+				if pn == pname:
+					_isa_prior_map[cn] = amt
+			if not _isa_prior_map:
+				_isa_prior_qs = IncomeStatementActual.objects.filter(
+					property_name=pname, year=py_year, month=month,
+					category='Income', is_summary_line=False,
+				).exclude(amount__isnull=True).exclude(amount=0)
+				for r in _isa_prior_qs:
+					_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
+			lines = []
+			curr_total = 0
+			_curr_acct_names = set()
+			for r in _isa_curr_qs:
+				amt = float(r.amount or 0)
+				curr_total += amt
+				_curr_acct_names.add(r.account_name)
+				prior = _isa_prior_map.get(r.account_name, 0)
+				yoy_pct = round((amt - prior) / abs(prior) * 100, 2) if abs(prior) >= 500 else None
+				lines.append({
+					'account_code': r.account_code or '',
+					'account': r.account_name or '',
+					'current': round(amt),
+					'prior': round(prior),
+					'budget': 0,
+					'yoy_pct': yoy_pct,
+					'budget_var_pct': None,
+					'pct_of_total': None,
+					'contribution': None,
+				})
+			# Add prior-year accounts with no current activity
+			for acct_name, prior_amt in sorted(_isa_prior_map.items()):
+				if acct_name not in _curr_acct_names:
+					# Suppress YoY % for MTD — account may not have posted yet
+					yoy_pct = None if _is_current_rev_month else (-100.0 if prior_amt > 0 else (100.0 if prior_amt < 0 else None))
+					lines.append({
+						'account_code': '',
+						'account': acct_name,
+						'current': 0,
+						'prior': round(prior_amt),
+						'budget': 0,
+						'yoy_pct': yoy_pct,
+						'budget_var_pct': None,
+						'pct_of_total': None,
+						'contribution': None,
+					})
+			prior_total = sum(v for v in _isa_prior_map.values())
+			total_change = curr_total - prior_total
+			if curr_total:
+				for l in lines:
+					l['pct_of_total'] = round(l['current'] / curr_total * 100, 1) if l['current'] else None
+					line_change = l['current'] - l['prior']
+					l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
+			yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
+			_isa_sections.append({
+				'property': pname,
+				'curr_total': round(curr_total),
+				'prior_total': round(prior_total),
+				'yoy_total': yoy_total,
+				'lines': lines,
+			})
+		if _isa_sections and any(s['lines'] for s in _isa_sections):
+			sections = _isa_sections
+
+	return JsonResponse({
+		'sections': sections,
+		'month': f'{month:02d}/{year}',
+		'prior_month': f'{month:02d}/{py_year}',
+		'count': sum(len(s['lines']) for s in sections),
+		'is_mtd': _is_current_rev_month,
+	})
+
+
+@login_required
+def yoy_expense_breakdown_api(request):
+	"""API: return YoY expense breakdown — current vs prior year by GL account for selected properties."""
+	from django.http import JsonResponse
+	from .models import OlympusLeaseKpisTrendMonthly
+	from django.db.models import Sum, Max
+	import calendar as _yecal
+
+	prop_names = request.GET.getlist('property_name')
+	if not prop_names:
+		prop_names = [request.GET.get('property_name', '').strip()]
+	prop_names = [p for p in prop_names if p]
+	if not prop_names:
+		return JsonResponse({'error': 'property_name required'}, status=400)
+
+	_as_of = request.GET.get('as_of', '').strip()
+	year, month = None, None
+	if _as_of:
+		try:
+			_dt = datetime.strptime(_as_of, '%Y-%m-%d').date()
+			year, month = _dt.year, _dt.month
+		except (ValueError, TypeError):
+			pass
+
+	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
+	_is_current_expense_month = False
+	if year and month:
+		_target_end = date(year, month, _yecal.monthrange(year, month)[1])
+		# For current month, use the requested month even if KPI doesn't have finalized data
+		# — the GL view (vw_bi_fact_income_budget_statements) has current month MTD data
+		_is_current_expense_month = (_target_end.year == date.today().year and _target_end.month == date.today().month)
+		if not _is_current_expense_month:
+			if not kpi_qs.filter(enddateofmonth=_target_end, total_operating_expense__isnull=False, total_operating_expense__gt=0).exists():
+				_target_end = kpi_qs.filter(total_operating_expense__isnull=False, total_operating_expense__gt=0).aggregate(latest=Max('enddateofmonth'))['latest']
+				if _target_end:
+					year, month = _target_end.year, _target_end.month
+	if not year:
+		_latest = kpi_qs.filter(total_operating_expense__isnull=False, total_operating_expense__gt=0).aggregate(latest=Max('enddateofmonth'))['latest']
+		if _latest:
+			year, month = _latest.year, _latest.month
+		else:
+			return JsonResponse({'sections': [], 'month': '', 'prior_month': ''})
+
+	py_year = year - 1
+	_kpi_month_end = date(year, month, _yecal.monthrange(year, month)[1])
+	_kpi_py_end = date(py_year, month, _yecal.monthrange(py_year, month)[1])
+
+	# Map property names to codes + KPI totals
+	_name_to_code = {}
+	_kpi_curr = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_month_end, property_name__in=prop_names).values('property_name', 'property_number', 'total_operating_expense'):
+		if r['property_name']:
+			_name_to_code[r['property_name']] = r['property_number']
+			_kpi_curr[r['property_name']] = float(r['total_operating_expense'] or 0)
+
+	# Fallback: if KPI didn't map properties (current month), get codes from SOT
+	_unmapped = [n for n in prop_names if n not in _name_to_code]
+	if _unmapped and _is_current_expense_month:
+		try:
+			_um_ph = ','.join(['%s'] * len(_unmapped))
+			with connection.cursor() as _sot_cur:
+				_sot_cur.execute(f"""
+					SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
+					WHERE community_name IN ({_um_ph}) AND is_current_flag = 'Y'
+				""", _unmapped)
+				for _sn, _sc in _sot_cur.fetchall():
+					if _sn and _sc:
+						_name_to_code[_sn] = int(_sc)
+		except Exception:
+			pass
+
+	_kpi_prior = {}
+	for r in kpi_qs.filter(enddateofmonth=_kpi_py_end, property_name__in=prop_names).values('property_name', 'total_operating_expense'):
+		if r['property_name']:
+			_kpi_prior[r['property_name']] = float(r['total_operating_expense'] or 0)
+
+	prop_numbers = [_name_to_code[n] for n in prop_names if n in _name_to_code]
+	code_to_name = {v: k for k, v in _name_to_code.items()}
+
+	# GL accounts 5xxx-6xxx = Operating Expense
+	sections = _yoy_gl_breakdown(
+		prop_numbers, _kpi_month_end, _kpi_py_end,
+		"category_name ~ '^[5-6]'",
+		_kpi_curr, _kpi_prior, code_to_name,
+	)
+
+	# If current month and analytics view has no current-month data ($0 for all), fall back to ISA
+	_all_curr_zero = _is_current_expense_month and all(
+		all(l.get('current', 0) == 0 for l in s.get('lines', []))
+		for s in sections
+	) if sections else _is_current_expense_month
+	if _all_curr_zero:
+		from .models import IncomeStatementActual
+		_isa_sections = []
+		# Get prior year from analytics view (ISA may not go back that far)
+		# Include recap codes so old property codes (e.g. 711 for Coronado) are found
+		_analytics_prior = {}  # {(prop_name, account_name): amount}
+		_expanded_numbers = list(prop_numbers)
+		_expanded_code_to_name = dict(code_to_name)
+		try:
+			with connection.cursor() as _rc:
+				_rc.execute("""
+					SELECT property_code, recap FROM web_ai.vw_property_source_of_truth
+					WHERE recap IS NOT NULL AND recap != '' AND property_code IS NOT NULL
+				""")
+				_recap_fwd = {}  # new_code -> old_code
+				for _nc, _oc in _rc.fetchall():
+					try: _recap_fwd[int(_nc)] = int(_oc)
+					except: pass
+			for pn in list(prop_numbers):
+				old = _recap_fwd.get(pn)
+				if old and old not in _expanded_numbers:
+					_expanded_numbers.append(old)
+					_expanded_code_to_name[old] = code_to_name.get(pn, '')
+		except Exception:
+			pass
+		if _expanded_numbers:
+			try:
+				_excluded_sections = (
+					'Operating Expense','Operating Revenue','Income',
+					'Rental Income','Other Income','Capital Expenditures',
+					'Payroll & Benefits','General & Administrative','Management Fee',
+					'Marketing','Contract Services','Repair & Maintenance',
+					'Turnover Expense','Utility Expense','Insurance & Taxes',
+					'Interest Expense','Partnership & Other Expenses'
+				)
+				_sec_ph = ','.join(['%s'] * len(_excluded_sections))
+				with connection.cursor() as _apc:
+					_apc.execute(f"""
+						SELECT property_number, category_name, income_values
+						FROM analytics.vw_bi_fact_income_budget_statements
+						WHERE property_number = ANY(%s) AND month_end_date = %s
+						AND category_name ~ '^[5-6]'
+						AND (income_values IS NOT NULL AND income_values != '$0.00')
+						AND category_name !~ '^Total ' AND category_name !~ '^Net '
+						AND category_name NOT IN ({_sec_ph})
+					""", [_expanded_numbers, _kpi_py_end] + list(_excluded_sections))
+					for _pn, _cn, _iv in _apc.fetchall():
+						_kn = _expanded_code_to_name.get(_pn)
+						if _kn and _iv:
+							# Extract account name from "5530 - Payroll - Admin Bonus" format
+							_acct = _cn.split(' - ', 1)[1].strip() if ' - ' in _cn else _cn
+							_v = _iv.strip().replace(',','').replace('$','').replace(' ','')
+							if _v.startswith('(') and _v.endswith(')'): _v = '-' + _v[1:-1]
+							try: _analytics_prior[(_kn, _acct)] = _analytics_prior.get((_kn, _acct), 0) + float(_v)
+							except: pass
+			except Exception:
+				pass
+		for pname in prop_names:
+			_isa_curr_qs = IncomeStatementActual.objects.filter(
+				property_name=pname, year=year, month=month,
+				category='Expense', is_summary_line=False,
+			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
+			# Build prior map from analytics view
+			_isa_prior_map = {}
+			for (pn, cn), amt in _analytics_prior.items():
+				if pn == pname:
+					_isa_prior_map[cn] = amt
+			# Also try ISA prior if analytics didn't have it
+			if not _isa_prior_map:
+				_isa_prior_qs = IncomeStatementActual.objects.filter(
+					property_name=pname, year=py_year, month=month,
+					category='Expense', is_summary_line=False,
+				).exclude(amount__isnull=True).exclude(amount=0)
+				for r in _isa_prior_qs:
+					_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
+			# Budget from BudgetLineItem if available
+			_budget_map = {}
+			try:
+				from .models import BudgetLineItem
+				for b in BudgetLineItem.objects.filter(
+					property_name=pname, year=year, month=month,
+					category='Expense', is_summary_line=False,
+				).exclude(amount__isnull=True).exclude(amount=0):
+					_budget_map[b.account_name] = _budget_map.get(b.account_name, 0) + float(b.amount or 0)
+			except Exception:
+				pass
+			lines = []
+			curr_total = 0
+			for r in _isa_curr_qs:
+				amt = float(r.amount or 0)
+				curr_total += amt
+				prior = _isa_prior_map.get(r.account_name, 0)
+				budget = _budget_map.get(r.account_name, 0)
+				yoy_pct = round((amt - prior) / abs(prior) * 100, 2) if prior else None
+				budget_var_pct = round((amt - budget) / abs(budget) * 100, 1) if budget else None
+				lines.append({
+					'account_code': r.account_code or '',
+					'account': r.account_name or '',
+					'current': round(amt),
+					'prior': round(prior),
+					'budget': round(budget),
+					'yoy_pct': yoy_pct,
+					'budget_var_pct': budget_var_pct,
+					'pct_of_total': None,
+					'contribution': None,
+				})
+			# Add prior-year lines that don't exist in current month
+			_curr_names = set(r.account_name for r in _isa_curr_qs)
+			for acct_name, prior_amt in _isa_prior_map.items():
+				if acct_name not in _curr_names:
+					budget = _budget_map.get(acct_name, 0)
+					lines.append({
+						'account_code': '',
+						'account': acct_name,
+						'current': 0,
+						'prior': round(prior_amt),
+						'budget': round(budget),
+						'yoy_pct': None if _is_current_expense_month else (-100.0 if prior_amt > 0 else None),
+						'budget_var_pct': None,
+						'pct_of_total': None,
+						'contribution': None,
+					})
+			# Compute pct_of_total and contribution
+			prior_total = sum(v for v in _isa_prior_map.values())
+			total_change = curr_total - prior_total
+			if curr_total:
+				for l in lines:
+					l['pct_of_total'] = round(l['current'] / curr_total * 100, 1) if l['current'] else None
+					line_change = l['current'] - l['prior']
+					l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
+			yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
+			budget_total = sum(v for v in _budget_map.values())
+			budget_var_total = round((curr_total - budget_total) / abs(budget_total) * 100, 1) if budget_total else None
+			_isa_sections.append({
+				'property': pname,
+				'kpi_total': round(curr_total),
+				'kpi_prior': round(prior_total),
+				'curr_total': round(curr_total),
+				'prior_total': round(prior_total),
+				'budget_total': round(budget_total),
+				'yoy_total': yoy_total,
+				'budget_var_total': budget_var_total,
+				'lines': lines,
+			})
+		if _isa_sections and any(s['lines'] for s in _isa_sections):
+			sections = _isa_sections
+
+	return JsonResponse({
+		'sections': sections,
+		'month': f'{month:02d}/{year}',
+		'prior_month': f'{month:02d}/{py_year}',
+		'count': sum(len(s['lines']) for s in sections),
+		'is_mtd': _is_current_expense_month,
 	})
 
 
@@ -21347,7 +25055,6 @@ def unit_detail_api(request):
 		try:
 			_as_of_date = datetime.strptime(_as_of_str, '%Y-%m-%d').date()
 			# Use PIT if the as-of date is before the current month
-			from datetime import timedelta
 			_today = date.today()
 			_this_month_start = _today.replace(day=1)
 			if _as_of_date < _this_month_start:
@@ -21355,26 +25062,51 @@ def unit_detail_api(request):
 		except (ValueError, TypeError):
 			pass
 
+	# ── Validate against SOT active property set for the selected period ──
+	# Only return data for properties that are active as of the selected date.
+	from .property_utils import get_active_properties_for_period
+	allowed_property_numbers, allowed_property_names_rls = _get_user_property_access(request)
+	_ref_date = _as_of_date or date.today()
+	_active = get_active_properties_for_period(
+		_ref_date,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names_rls,
+		exclude_livcor=True,
+	)
+	_active_names = _active.name_set() if _active else set()
+	if not all_props and prop_names:
+		# Filter requested names to only those that are active
+		prop_names = [p for p in prop_names if p in _active_names]
+		if not prop_names:
+			return JsonResponse({'count': 0, 'units': [], 'status_counts': {}, 'message': 'No active properties found for the selected period.'})
+
 	if _use_pit and _as_of_date:
 		return _unit_detail_pit(request, prop_names, all_props, _as_of_date)
 
 	# ── Live mode: use the drill-through view ──
-	clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"]
+	# Join to SOT to exclude sold properties (same rule as Total Units popup)
+	clauses = [
+		"d.equity_partner NOT ILIKE '%%Livcor%%'",
+		"d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'",
+		"(sot.original_sold_date IS NULL)",
+	]
 	params = []
 	if not all_props and prop_names:
 		ph = ','.join(['%s'] * len(prop_names))
-		clauses.append(f'community_name IN ({ph})')
+		clauses.append(f'd.community_name IN ({ph})')
 		params.extend(prop_names)
 
 	where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
 	sql = f"""
-		SELECT community_name, property_code, unit, "Floor Plan", type,
-			"Lease Start", "Lease End", "Move In", move_out_date,
-			"Effective Rent", "Market Rent", "Leased/Not Leased",
-			"Resident Name", "Lease Term"
-		FROM web_ai.total_unit_occupancy_drill_through
+		SELECT d.community_name, d.property_code, d.unit, d."Floor Plan", d.type,
+			d."Lease Start", d."Lease End", d."Move In", d.move_out_date,
+			d."Effective Rent", d."Market Rent", d."Leased/Not Leased",
+			d."Resident Name", d."Lease Term"
+		FROM web_ai.total_unit_occupancy_drill_through d
+		LEFT JOIN web_ai.vw_property_source_of_truth sot
+			ON sot.community_name = d.community_name
 		{where}
-		ORDER BY community_name, unit
+		ORDER BY d.community_name, d.unit
 	"""
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
@@ -21431,12 +25163,42 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 	from django.http import JsonResponse
 	from django.db import connection
 
+	# Build property filter — try name match first, with code fallback for
+	# properties whose name differs between SOT and unit_level_details
+	# (e.g. "The Everett" in SOT vs "The Everett at Ally Village" in unit_level_details).
+	from .property_utils import get_active_properties_for_period
+	_pit_active = get_active_properties_for_period(as_of_date, exclude_livcor=True)
+	_pit_recap_rev = _pit_active.recap_reverse if _pit_active else {}
+
+	# Build a set of codes for the requested property names (SOT code + old recap code)
+	_pit_name_codes = {}  # name -> [codes to try]
+	for _pn in (prop_names if not all_props else []):
+		_codes_for_name = []
+		for _c, _n in _pit_active.names.items():
+			if _n == _pn:
+				_codes_for_name.append(_c)
+				_old = _pit_recap_rev.get(_c)
+				if _old:
+					_codes_for_name.append(_old)
+		_pit_name_codes[_pn] = _codes_for_name
+
 	prop_clause = ''
-	params = [as_of_date, as_of_date]
+	params = [as_of_date, as_of_date, as_of_date]
 	if not all_props and prop_names:
-		ph = ','.join(['%s'] * len(prop_names))
-		prop_clause = f'AND d.property_name IN ({ph})'
-		params.extend(prop_names)
+		# Include both name match and code match for robustness
+		_all_codes = []
+		for _codes in _pit_name_codes.values():
+			_all_codes.extend(_codes)
+		if _all_codes:
+			_name_ph = ','.join(['%s'] * len(prop_names))
+			_code_ph = ','.join(['%s'] * len(_all_codes))
+			prop_clause = f'AND (d.property_name IN ({_name_ph}) OR d.property_number IN ({_code_ph}))'
+			params.extend(prop_names)
+			params.extend(_all_codes)
+		else:
+			ph = ','.join(['%s'] * len(prop_names))
+			prop_clause = f'AND d.property_name IN ({ph})'
+			params.extend(prop_names)
 
 	sql = f"""
 		SELECT
@@ -21467,10 +25229,13 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 			  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
 			  AND fl2.move_in_date IS NOT NULL
 			  AND fl2.move_in_date <= %s
-			ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC
+			  AND fl2.lease_start_date <= %s
+			ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
 			LIMIT 1
 		) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
 		WHERE 1=1 {prop_clause}
+		  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+		  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
 		ORDER BY d.property_name, d.unit_number
 	"""
 
@@ -21483,11 +25248,25 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 		except (ValueError, TypeError):
 			return None
 
+	# Build code -> SOT name mapping for name remapping
+	_pit_code_to_sot_name = {}
+	if _pit_active:
+		for _c, _n in _pit_active.names.items():
+			_pit_code_to_sot_name[_c] = _n
+			# Also map old recap codes to the SOT name
+			_old = _pit_recap_rev.get(_c)
+			if _old:
+				_pit_code_to_sot_name[_old] = _n
+
 	units = []
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
 		for r in cur.fetchall():
 			prop_name = r[0] or ''
+			# Remap to SOT name if unit_level_details uses a different name
+			_pit_code_val = int(r[1]) if r[1] else 0
+			if _pit_code_val and _pit_code_val in _pit_code_to_sot_name:
+				prop_name = _pit_code_to_sot_name[_pit_code_val]
 			unit_num = r[2] or ''
 			floor_plan = r[3] or ''
 			resident = r[4] or ''
@@ -21553,9 +25332,16 @@ def _unit_detail_pit(request, prop_names, all_props, as_of_date):
 
 @login_required
 def trade_out_snapshot_data(request):
-	"""API: return per-property Trade Out snapshot with optional filters."""
+	"""API: return per-property Trade Out snapshot with optional filters.
+
+	Uses the same canonical active-property set (vw_property_source_of_truth)
+	as Total Units / Occupancy / Renewal Conv.  Properties with no trade-out
+	data for the month appear with value=0.
+	"""
 	from django.http import JsonResponse
 	from django.db import connection
+	from .property_utils import get_active_properties_for_period
+	import calendar as _cal
 
 	month_param = request.GET.get('month', '').strip()
 	if month_param:
@@ -21576,115 +25362,143 @@ def trade_out_snapshot_data(request):
 	else:
 		month_end = date(month_start.year, month_start.month + 1, 1)
 
+	# ── Canonical active-property set (same as KPI cards) ──
+	_kpi_month_end = date(month_start.year, month_start.month, _cal.monthrange(month_start.year, month_start.month)[1])
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	_state_filter = request.GET.get('state', '').strip().upper() or None
+	_active_props = get_active_properties_for_period(
+		_kpi_month_end,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter,
+	)
+	_to_code_set = set(_active_props.codes) if _active_props else set()
+	for _new_c in list(_to_code_set):
+		_old_c = _active_props.recap_reverse.get(_new_c)
+		if _old_c:
+			_to_code_set.add(_old_c)
+	_active_codes = sorted(_to_code_set)
+
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
 	date_clauses = ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s']
 
-	# Restrict to properties in the KPI portfolio for this month
-	import calendar as _cal
-	_kpi_month_end = date(month_start.year, month_start.month, _cal.monthrange(month_start.year, month_start.month)[1])
-	portfolio_clause = (
-		'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
-		'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
-	)
+	# Restrict to canonical active properties
+	if _active_codes:
+		portfolio_clause = (
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+			+ ','.join(['%s'] * len(_active_codes)) + ')'
+		)
+	else:
+		portfolio_clause = '1=0'
 	all_clauses = filter_clauses + date_clauses + [portfolio_clause]
 	where = ' WHERE ' + ' AND '.join(all_clauses)
-	params = filter_params + [month_start, month_end, _kpi_month_end]
-
-	# Build name-to-code lookup from KPI for this specific month
-	_to_name_code = {}
-	try:
-		with connection.cursor() as _nc:
-			_nc.execute(
-				"SELECT property_code, community_name FROM web_ai.olympus_lease_kpis_trend_monthly "
-				"WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor' AND community_name IS NOT NULL",
-				[_kpi_month_end]
-			)
-			for _pn, _pname in _nc.fetchall():
-				_to_name_code[_pname] = _pn
-	except Exception:
-		pass
-	# Also build from Trade Out property names (they may differ from KPI names)
-	try:
-		with connection.cursor() as _nc:
-			_nc.execute(
-				"SELECT DISTINCT SPLIT_PART(site_id_property_unit_number, '-', 2)::int, \"Property_Name\" "
-				"FROM web_ai.fact_lease_trade_out WHERE \"Property_Name\" IS NOT NULL"
-			)
-			for _pn, _pname in _nc.fetchall():
-				if _pname and _pname not in _to_name_code:
-					_to_name_code[_pname] = _pn
-	except Exception:
-		pass
+	params = filter_params + [month_start, month_end] + _active_codes
 
 	sql = f"""
 		SELECT "Property_Name",
 			AVG("Trade_Out_$"::numeric),
 			AVG("Trade_Out_%%"::numeric),
 			COUNT(*),
-			SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)
+			SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END),
+			SPLIT_PART(MIN(site_id_property_unit_number), '-', 2)::int AS prop_code,
+			AVG("Previous_Lease_Eff_Rent"::numeric),
+			AVG("Current_lease_Eff_Rent"::numeric)
 		FROM web_ai.fact_lease_trade_out
 		{where}
 		GROUP BY "Property_Name"
 		HAVING COUNT(*) >= 1
 		ORDER BY "Property_Name"
 	"""
+	# Collect ALL property codes present in the filtered data (handles combined
+	# communities like Encantada, Cedar Park + Canyon Falls where one trade-out
+	# name spans multiple property codes).
+	_seen_codes = set()
+	with connection.cursor() as cur:
+		cur.execute(
+			f'SELECT DISTINCT SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int'
+			f' FROM web_ai.fact_lease_trade_out{where}',
+			params,
+		)
+		_seen_codes = {r[0] for r in cur.fetchall()}
+	# Also map recap old→new so the new code is marked as seen
+	for _old_mapped, _new_pid in _active_props.recap_map.items():
+		if _old_mapped in _seen_codes:
+			_seen_codes.add(_new_pid)
+
+	# Build old→new recap lookup so we display current property codes
+	_recap_fwd = _active_props.recap_map if _active_props else {}  # old → new
+
+	rows = []
 	with connection.cursor() as cur:
 		cur.execute(sql, params)
-		rows = []
-		for name, avg_to, avg_pct, cnt, pos in cur.fetchall():
+		for name, avg_to, avg_pct, cnt, pos, pcode, avg_prev, avg_curr in cur.fetchall():
 			if name and avg_to is not None:
+				# Map old recap code to current code
+				display_code = _recap_fwd.get(pcode, pcode) if pcode else ''
 				rows.append({
 					'name': name,
-					'code': _to_name_code.get(name, ''),
+					'code': display_code or '',
 					'value': round(float(avg_to), 2),
 					'pct': round(float(avg_pct), 2) if avg_pct is not None else None,
 					'count': int(cnt),
 					'positive': int(pos or 0),
+					'avg_prev_rent': round(float(avg_prev), 2) if avg_prev is not None else None,
+					'avg_curr_rent': round(float(avg_curr), 2) if avg_curr is not None else None,
 				})
-	# Reconciliation: compare Trade Out community list vs KPI community list
+
+	# ── Backfill active properties that had no trade-out data this month ──
+	for code in sorted(_active_props.codes):
+		if code not in _seen_codes:
+			rows.append({
+				'name': _active_props.names.get(code, f'Property {code}'),
+				'code': code,
+				'value': 0,
+				'pct': None,
+				'count': 0,
+				'positive': 0,
+				'avg_prev_rent': None,
+				'avg_curr_rent': None,
+			})
+	rows.sort(key=lambda r: (r.get('name') or '').lower())
+
+	# ── Reconciliation note: detect combined communities ──
 	_recon = {}
 	try:
-		# KPI communities for this month
-		_kpi_communities = set()
-		_kpi_code_name = {}
-		with connection.cursor() as _rc:
-			_rc.execute(
-				"SELECT property_code, community_name FROM web_ai.olympus_lease_kpis_trend_monthly "
-				"WHERE enddateofmonth = %s AND equity_partner NOT ILIKE 'Livcor'",
-				[_kpi_month_end]
-			)
-			for _pc, _cn in _rc.fetchall():
-				_kpi_communities.add(_cn)
-				_kpi_code_name[_pc] = _cn
-
-		# Trade Out code-to-name map
-		_to_code_name = {}
-		with connection.cursor() as _rc:
-			_rc.execute(
-				'SELECT DISTINCT SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int, "Property_Name" '
-				'FROM web_ai.fact_lease_trade_out WHERE "Property_Name" IS NOT NULL '
-				'AND "Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s',
-				[month_start, month_end]
-			)
-			for _pc, _pn in _rc.fetchall():
-				_to_code_name[_pc] = _pn
-
-		# Find combined communities (multiple KPI codes → same TO name)
+		# Map trade-out Property_Name → set of property codes from the raw data
 		_to_name_codes = {}
-		for _pc, _pn in _to_code_name.items():
-			if _pc in _kpi_code_name:
-				_to_name_codes.setdefault(_pn, []).append({'code': _pc, 'kpi_name': _kpi_code_name[_pc]})
+		with connection.cursor() as cur:
+			cur.execute(
+				f'SELECT DISTINCT "Property_Name",'
+				f' SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int'
+				f' FROM web_ai.fact_lease_trade_out{where}',
+				params,
+			)
+			for _pn, _pc in cur.fetchall():
+				if _pn:
+					_to_name_codes.setdefault(_pn, set()).add(_pc)
+		# A "combined" community maps 2+ SOT codes to one trade-out name
+		_sot_names = _active_props.names  # code → community_name
 		_combined = []
-		for _to_n, _entries in _to_name_codes.items():
-			if len(_entries) > 1:
-				_combined.append({'trade_out_name': _to_n, 'kpi_names': [e['kpi_name'] for e in _entries], 'codes': [e['code'] for e in _entries]})
-
+		for _to_name, _codes in _to_name_codes.items():
+			_sot_matches = []
+			for _c in _codes:
+				# Check if this code is a SOT code or maps to one via recap
+				_sot_code = _c if _c in _active_props.codes else _active_props.recap_map.get(_c)
+				if _sot_code and _sot_code in _sot_names:
+					_sot_matches.append({'code': _sot_code, 'kpi_name': _sot_names[_sot_code]})
+			if len(_sot_matches) > 1:
+				_combined.append({
+					'trade_out_name': _to_name,
+					'kpi_names': [m['kpi_name'] for m in _sot_matches],
+					'codes': [m['code'] for m in _sot_matches],
+				})
+		_sot_count = len(_active_props) if _active_props else len(rows)
 		_recon = {
-			'kpi_count': len(_kpi_communities),
+			'kpi_count': _sot_count,
 			'to_count': len(rows),
 			'combined': _combined,
-			'diff_explained': len(_kpi_communities) - len(rows) == sum(len(c['kpi_names']) - 1 for c in _combined),
+			'diff_explained': _sot_count - len(rows) == sum(len(c['kpi_names']) - 1 for c in _combined),
 		}
 	except Exception:
 		pass
@@ -21694,9 +25508,14 @@ def trade_out_snapshot_data(request):
 
 @login_required
 def trade_out_card_data(request):
-	"""API: return Trade Out card values with optional filters (EMP, Aff, terms)."""
+	"""API: return Trade Out card values with optional filters (EMP, Aff, terms).
+
+	Uses the same canonical active-property set as the KPI cards.
+	"""
 	from django.http import JsonResponse
 	from django.db import connection
+	from .property_utils import get_active_properties_for_period
+	import calendar as _cal2
 
 	# Determine as-of month
 	month_param = request.GET.get('month', '').strip()
@@ -21718,60 +25537,107 @@ def trade_out_card_data(request):
 	else:
 		month_end = date(month_start.year, month_start.month + 1, 1)
 
+	# ── Canonical active-property set (same as KPI cards) ──
+	_kpi_me2 = date(month_start.year, month_start.month, _cal2.monthrange(month_start.year, month_start.month)[1])
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	_state_filter = request.GET.get('state', '').strip().upper() or None
+	_active_props = get_active_properties_for_period(
+		_kpi_me2,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter,
+	)
+	_to_code_set = set(_active_props.codes) if _active_props else set()
+	for _new_c in list(_to_code_set):
+		_old_c = _active_props.recap_reverse.get(_new_c)
+		if _old_c:
+			_to_code_set.add(_old_c)
+	_active_codes = sorted(_to_code_set)
+
 	# Build filter clauses
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
 	date_clauses = ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s']
 
-	# Restrict to properties in the KPI portfolio for this month
-	import calendar as _cal2
-	_kpi_me2 = date(month_start.year, month_start.month, _cal2.monthrange(month_start.year, month_start.month)[1])
-	portfolio_clause2 = (
-		'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
-		'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-		' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
-	)
+	# Restrict to canonical active properties
+	if _active_codes:
+		portfolio_clause2 = (
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+			+ ','.join(['%s'] * len(_active_codes)) + ')'
+		)
+	else:
+		portfolio_clause2 = '1=0'
 	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses + [portfolio_clause2])
-	date_params = [month_start, month_end, _kpi_me2]
+	date_params = [month_start, month_end] + _active_codes
 
 	_TO = 'web_ai.fact_lease_trade_out'
 	result = {}
 
 	with connection.cursor() as cur:
-		# Overall avg, count, positive
+		# Main card = SUM(community avg curr) − SUM(community avg prev)
 		cur.execute(
-			f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
-			f' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
-			f' FROM {_TO}{where}',
+			f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos) FROM ('
+			f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+			f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
+			f'         COUNT(*) AS cnt,'
+			f'         SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS pos'
+			f'  FROM {_TO}{where}'
+			f'  GROUP BY "Property_Name"'
+			f') sub',
 			filter_params + date_params
 		)
 		row = cur.fetchone()
-		if row and row[0] is not None:
-			result['avg'] = round(float(row[0]), 2)
-			result['count'] = int(row[1] or 0)
-			result['positive'] = int(row[2] or 0)
+		if row and row[0] is not None and row[1] is not None:
+			_sp = float(row[0])
+			_sc = float(row[1])
+			# Count communities from subquery (add COUNT(*) to get num groups)
+			# Re-query for community count
+			cur.execute(
+				f'SELECT COUNT(*) FROM ('
+				f'  SELECT 1 FROM {_TO}{where} GROUP BY "Property_Name"'
+				f') sub',
+				filter_params + date_params
+			)
+			_num_comm = cur.fetchone()[0] or 1
+			result['avg'] = round((_sc - _sp) / _num_comm, 2)
+			result['count'] = int(row[2] or 0)
+			result['positive'] = int(row[3] or 0)
+			result['wtd_pct'] = round((_sc - _sp) / _sp * 100, 2) if _sp > 0 else None
 		else:
 			result['avg'] = None
 			result['count'] = 0
 			result['positive'] = 0
+			result['wtd_pct'] = None
 
-		# New vs Renewal breakdown
+		# New vs Renewal breakdown (same sum-of-community-avgs)
 		nv_where = where + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
 		cur.execute(
-			f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*)'
-			f' FROM {_TO}{nv_where} GROUP BY "Current_Lease_Rate_Type"',
+			f'SELECT rate_type, SUM(avg_prev), SUM(avg_curr), SUM(cnt) FROM ('
+			f'  SELECT "Current_Lease_Rate_Type" AS rate_type,'
+			f'         AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+			f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
+			f'         COUNT(*) AS cnt'
+			f'  FROM {_TO}{nv_where}'
+			f'  GROUP BY "Property_Name", "Current_Lease_Rate_Type"'
+			f') sub GROUP BY rate_type',
 			filter_params + date_params
 		)
 		result['new_avg'] = None
 		result['renewal_avg'] = None
-		for ltype, avg, cnt in (cur.fetchall() or []):
+		result['new_count'] = 0
+		result['renewal_count'] = 0
+		for ltype, sum_pr, sum_cr, cnt in (cur.fetchall() or []):
 			if not ltype:
 				continue
+			diff = round(float(sum_cr) - float(sum_pr), 2) if sum_pr is not None and sum_cr is not None else None
 			if 'renew' in str(ltype).lower():
-				result['renewal_avg'] = round(float(avg), 2) if avg is not None else None
+				result['renewal_avg'] = diff
+				result['renewal_count'] = int(cnt or 0)
 			else:
-				result['new_avg'] = round(float(avg), 2) if avg is not None else None
+				result['new_avg'] = diff
+				result['new_count'] = int(cnt or 0)
 
-		# YoY: same month prior year with same filters
+		# YoY: weighted % for prior year, diff = current % − prior %
 		try:
 			py_start = date(month_start.year - 1, month_start.month, 1)
 			py_end = date(month_end.year - 1, month_end.month, 1)
@@ -21779,29 +25645,25 @@ def trade_out_card_data(request):
 			from datetime import timedelta as _tdd
 			py_start = month_start - _tdd(days=365)
 			py_end = month_end - _tdd(days=365)
-		# Prior year portfolio clause (same month, prior year)
-		_py_kpi_me = date(py_start.year, py_start.month, _cal2.monthrange(py_start.year, py_start.month)[1])
-		py_portfolio = (
-			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
-			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
-		)
-		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', py_portfolio])
+		py_where = ' WHERE ' + ' AND '.join(filter_clauses + ['"Current_lease_Lease_Start"::date >= %s', '"Current_lease_Lease_Start"::date < %s', portfolio_clause2, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'])
 		cur.execute(
-			f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO}{where}',
-			filter_params + date_params
+			f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
+			f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+			f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
+			f'  FROM {_TO}{py_where}'
+			f'  GROUP BY "Property_Name"'
+			f') sub',
+			filter_params + [py_start, py_end] + _active_codes
 		)
 		r = cur.fetchone()
-		curr_avg = float(r[0]) if r and r[0] is not None else None
-		cur.execute(
-			f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO}{py_where}',
-			filter_params + [py_start, py_end, _py_kpi_me]
-		)
-		r = cur.fetchone()
-		py_avg = float(r[0]) if r and r[0] is not None else None
-		if curr_avg is not None and py_avg is not None:
-			result['yoy_diff'] = round(curr_avg - py_avg, 2)
-			result['py_avg'] = round(py_avg, 2)
+		_api_py_pct = None
+		if r and r[0] is not None and r[1] is not None:
+			_api_py_prev = float(r[0])
+			_api_py_curr = float(r[1])
+			_api_py_pct = round((_api_py_curr - _api_py_prev) / _api_py_prev * 100, 2) if _api_py_prev > 0 else None
+		if result.get('wtd_pct') is not None and _api_py_pct is not None:
+			result['yoy_diff'] = round(result['wtd_pct'] - _api_py_pct, 2)
+			result['py_avg'] = _api_py_pct
 		else:
 			result['yoy_diff'] = None
 			result['py_avg'] = None
@@ -21815,6 +25677,8 @@ def trade_out_all_leases(request):
 	"""API: return all lease-level trade out data (all properties) for the as-of month with filters."""
 	from django.http import JsonResponse
 	from django.db import connection
+	from .property_utils import get_active_properties_for_period
+	import calendar as _cal_al
 
 	month_param = request.GET.get('month', '').strip()
 	if month_param:
@@ -21835,12 +25699,39 @@ def trade_out_all_leases(request):
 	else:
 		month_end = date(month_start.year, month_start.month + 1, 1)
 
+	# ── Canonical active-property set ──
+	_kpi_me_al = date(month_start.year, month_start.month, _cal_al.monthrange(month_start.year, month_start.month)[1])
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	_state_filter = request.GET.get('state', '').strip().upper() or None
+	_active_props = get_active_properties_for_period(
+		_kpi_me_al,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter,
+	)
+	_to_code_set = set(_active_props.codes) if _active_props else set()
+	for _new_c in list(_to_code_set):
+		_old_c = _active_props.recap_reverse.get(_new_c)
+		if _old_c:
+			_to_code_set.add(_old_c)
+	_active_codes = sorted(_to_code_set)
+
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
+	if _active_codes:
+		_al_portfolio = (
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+			+ ','.join(['%s'] * len(_active_codes)) + ')'
+		)
+	else:
+		_al_portfolio = '1=0'
 	all_clauses = filter_clauses + [
 		'"Current_lease_Lease_Start" >= %s',
 		'"Current_lease_Lease_Start" < %s',
+		_al_portfolio,
+		'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
 	]
-	all_params = filter_params + [month_start, month_end]
+	all_params = filter_params + [month_start, month_end] + _active_codes
 	where = ' WHERE ' + ' AND '.join(all_clauses)
 	sql = f"""
 		SELECT "Property_Name", "Unit", "Floor_Plan", "Current_Lease_Rate_Type",
@@ -21896,9 +25787,11 @@ def trade_out_export_excel(request):
 	"""Export trade out lease data to Excel."""
 	from django.http import HttpResponse
 	from django.db import connection
+	from .property_utils import get_active_properties_for_period
 	import openpyxl
 	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 	from io import BytesIO
+	import calendar as _cal_ex
 
 	month_param = request.GET.get('month', '').strip()
 	if month_param:
@@ -21919,46 +25812,69 @@ def trade_out_export_excel(request):
 	else:
 		month_end = date(month_start.year, month_start.month + 1, 1)
 
+	# ── Canonical active-property set ──
+	_kpi_me_ex = date(month_start.year, month_start.month, _cal_ex.monthrange(month_start.year, month_start.month)[1])
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	_state_filter = request.GET.get('state', '').strip().upper() or None
+	_active_props = get_active_properties_for_period(
+		_kpi_me_ex,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter,
+	)
+	_to_code_set = set(_active_props.codes) if _active_props else set()
+	for _new_c in list(_to_code_set):
+		_old_c = _active_props.recap_reverse.get(_new_c)
+		if _old_c:
+			_to_code_set.add(_old_c)
+	_active_codes = sorted(_to_code_set)
+
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
-	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
-	all_params = filter_params + [month_start, month_end]
+	if _active_codes:
+		_ex_portfolio = (
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+			+ ','.join(['%s'] * len(_active_codes)) + ')'
+		)
+	else:
+		_ex_portfolio = '1=0'
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s', _ex_portfolio, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)']
+	all_params = filter_params + [month_start, month_end] + _active_codes
 	prop_name = request.GET.get('property_name', '').strip()
 	if prop_name:
 		all_clauses.append('"Property_Name" = %s')
 		all_params.append(prop_name)
 	where = ' WHERE ' + ' AND '.join(all_clauses)
 
-	sql = f"""
-		SELECT "Property_Name", "Unit", "Floor_Plan", "Current_Lease_Rate_Type",
-			"Current_lease_Lease_Start", "Current_lease_Lease_End",
-			"Current_lease_Term", "Previous_Lease_Term",
-			"Current_lease_Eff_Rent"::numeric, "Previous_Lease_Eff_Rent"::numeric,
-			"Current_lease_Gross_Rent"::numeric, "Previous_Lease_Gross_Rent"::numeric,
-			"Current_lease_Conc"::numeric, "Previous_Lease_Conc"::numeric,
-			"Trade_Out_$"::numeric, "Trade_Out_%%"::numeric,
-			"Vacant_Days", "Current_Lease_Lease_Type", "Unit_Type"
+	# ── Community summary (matches the modal view) ──
+	summary_sql = f"""
+		SELECT "Property_Name",
+			SPLIT_PART(MIN(site_id_property_unit_number), '-', 2)::int AS prop_code,
+			AVG("Previous_Lease_Eff_Rent"::numeric),
+			AVG("Current_lease_Eff_Rent"::numeric),
+			AVG("Trade_Out_$"::numeric),
+			COUNT(*)
 		FROM web_ai.fact_lease_trade_out
 		{where}
-		ORDER BY "Property_Name", "Current_Lease_Rate_Type", "Unit"
+		GROUP BY "Property_Name"
+		HAVING COUNT(*) >= 1
+		ORDER BY "Property_Name"
 	"""
 	with connection.cursor() as cur:
-		cur.execute(sql, all_params)
-		rows = cur.fetchall()
+		cur.execute(summary_sql, all_params)
+		summary_rows = cur.fetchall()
 
 	wb = openpyxl.Workbook()
 	ws = wb.active
-	ws.title = 'Trade Out'
+	ws.title = 'Trade Out by Community'
 
-	headers = ['Property', 'Unit', 'Floor Plan', 'Type', 'Lease Start', 'Lease End',
-		'Curr Term', 'Prev Term', 'Curr Eff Rent', 'Prev Eff Rent',
-		'Curr Gross Rent', 'Prev Gross Rent', 'Curr Concession', 'Prev Concession',
-		'Trade Out $', 'Trade Out %', 'Vacant Days', 'Lease Type', 'Unit Type']
+	headers = ['Code', 'Community', 'Avg Prev Rent', 'Avg Curr Rent', 'Avg Trade Out $']
 
 	hdr_font = Font(bold=True, color='FFFFFF', size=11)
 	hdr_fill = PatternFill(start_color='273B56', end_color='273B56', fill_type='solid')
-	thin_border = Border(bottom=Side(style='thin', color='E5E7EB'))
 	money_fmt = '#,##0.00'
-	pct_fmt = '0.0'
+	green_bold = Font(color='22915A', bold=True)
+	red_bold = Font(color='D44040', bold=True)
 
 	for c, h in enumerate(headers, 1):
 		cell = ws.cell(row=1, column=c, value=h)
@@ -21966,34 +25882,22 @@ def trade_out_export_excel(request):
 		cell.fill = hdr_fill
 		cell.alignment = Alignment(horizontal='center')
 
-	for i, r in enumerate(rows, 2):
-		ws.cell(row=i, column=1, value=r[0])
-		ws.cell(row=i, column=2, value=r[1])
-		ws.cell(row=i, column=3, value=r[2])
-		ws.cell(row=i, column=4, value=r[3])
-		ws.cell(row=i, column=5, value=r[4]).number_format = 'MM/DD/YYYY'
-		ws.cell(row=i, column=6, value=r[5]).number_format = 'MM/DD/YYYY'
-		ws.cell(row=i, column=7, value=r[6])
-		ws.cell(row=i, column=8, value=r[7])
-		c9 = ws.cell(row=i, column=9, value=float(r[8]) if r[8] else None); c9.number_format = money_fmt
-		c10 = ws.cell(row=i, column=10, value=float(r[9]) if r[9] else None); c10.number_format = money_fmt
-		c11 = ws.cell(row=i, column=11, value=float(r[10]) if r[10] else None); c11.number_format = money_fmt
-		c12 = ws.cell(row=i, column=12, value=float(r[11]) if r[11] else None); c12.number_format = money_fmt
-		c13 = ws.cell(row=i, column=13, value=float(r[12]) if r[12] else None); c13.number_format = money_fmt
-		c14 = ws.cell(row=i, column=14, value=float(r[13]) if r[13] else None); c14.number_format = money_fmt
-		to_cell = ws.cell(row=i, column=15, value=float(r[14]) if r[14] else None); to_cell.number_format = money_fmt
-		if r[14] and float(r[14]) > 0:
-			to_cell.font = Font(color='22915A', bold=True)
-		elif r[14] and float(r[14]) < 0:
-			to_cell.font = Font(color='D44040', bold=True)
-		ws.cell(row=i, column=16, value=float(r[15]) if r[15] else None).number_format = pct_fmt
-		ws.cell(row=i, column=17, value=r[16])
-		ws.cell(row=i, column=18, value=r[17])
-		ws.cell(row=i, column=19, value=r[18])
+	for i, (name, code, prev_r, curr_r, avg_to, cnt) in enumerate(summary_rows, 2):
+		ws.cell(row=i, column=1, value=code)
+		ws.cell(row=i, column=2, value=name)
+		ws.cell(row=i, column=3, value=float(prev_r) if prev_r else None).number_format = money_fmt
+		ws.cell(row=i, column=4, value=float(curr_r) if curr_r else None).number_format = money_fmt
+		to_val = float(avg_to) if avg_to else None
+		to_cell = ws.cell(row=i, column=5, value=to_val)
+		to_cell.number_format = money_fmt
+		if to_val is not None and to_val > 0:
+			to_cell.font = green_bold
+		elif to_val is not None and to_val < 0:
+			to_cell.font = red_bold
 
 	for col in ws.columns:
 		max_len = max(len(str(cell.value or '')) for cell in col)
-		ws.column_dimensions[col[0].column_letter].width = min(max_len + 3, 25)
+		ws.column_dimensions[col[0].column_letter].width = min(max_len + 3, 30)
 
 	ws.auto_filter.ref = ws.dimensions
 	ws.freeze_panes = 'A2'
@@ -22010,10 +25914,15 @@ def trade_out_export_excel(request):
 
 @login_required
 def trade_out_email_outlook(request):
-	"""Generate .eml file that opens as an Outlook draft with HTML trade out summary."""
+	"""Generate .eml file that opens as an Outlook draft with HTML trade out summary.
+
+	Matches the Trade Out Analysis by Community modal (Code, Community,
+	Avg Prev Rent, Avg Curr Rent, Avg Trade Out $).
+	"""
 	from django.http import HttpResponse
 	from django.db import connection
-	import uuid
+	from .property_utils import get_active_properties_for_period
+	import uuid, calendar as _cal_em
 
 	month_param = request.GET.get('month', '').strip()
 	if month_param:
@@ -22034,65 +25943,107 @@ def trade_out_email_outlook(request):
 	else:
 		month_end = date(month_start.year, month_start.month + 1, 1)
 
+	# ── Canonical active-property set ──
+	_kpi_me_em = date(month_start.year, month_start.month, _cal_em.monthrange(month_start.year, month_start.month)[1])
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	_state_filter = request.GET.get('state', '').strip().upper() or None
+	_active_props = get_active_properties_for_period(
+		_kpi_me_em,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter,
+	)
+	_to_code_set = set(_active_props.codes) if _active_props else set()
+	for _new_c in list(_to_code_set):
+		_old_c = _active_props.recap_reverse.get(_new_c)
+		if _old_c:
+			_to_code_set.add(_old_c)
+	_active_codes = sorted(_to_code_set)
+
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
 	date_clauses = ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
-	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses)
-	params = filter_params + [month_start, month_end]
+	if _active_codes:
+		portfolio_clause = (
+			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+			+ ','.join(['%s'] * len(_active_codes)) + ')'
+		)
+	else:
+		portfolio_clause = '1=0'
+	where = ' WHERE ' + ' AND '.join(filter_clauses + date_clauses + [portfolio_clause, '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)'])
+	params = filter_params + [month_start, month_end] + _active_codes
 
+	# Renewal-only summary for header
+	ren_where = where + " AND \"Current_Lease_Rate_Type\" ILIKE '%%renew%%'"
 	with connection.cursor() as cur:
-		cur.execute(f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*), SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) FROM web_ai.fact_lease_trade_out{where}', params)
+		cur.execute(f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*), SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) FROM web_ai.fact_lease_trade_out{ren_where}', params)
 		s = cur.fetchone()
-		cur.execute(f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*) FROM web_ai.fact_lease_trade_out{where} AND "Current_Lease_Rate_Type" IS NOT NULL GROUP BY "Current_Lease_Rate_Type"', params)
+		# New vs Renewal breakdown
+		nv_where = where + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
+		cur.execute(f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*) FROM web_ai.fact_lease_trade_out{nv_where} GROUP BY "Current_Lease_Rate_Type"', params)
 		breakdown = cur.fetchall()
-		cur.execute(f'SELECT "Property_Name", AVG("Trade_Out_$"::numeric), COUNT(*), SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) FROM web_ai.fact_lease_trade_out{where} GROUP BY "Property_Name" ORDER BY "Property_Name"', params)
+		# Community summary with rent columns
+		cur.execute(f"""SELECT "Property_Name",
+			SPLIT_PART(MIN(site_id_property_unit_number), '-', 2)::int,
+			AVG("Previous_Lease_Eff_Rent"::numeric),
+			AVG("Current_lease_Eff_Rent"::numeric),
+			AVG("Trade_Out_$"::numeric),
+			COUNT(*)
+			FROM web_ai.fact_lease_trade_out{where}
+			GROUP BY "Property_Name" ORDER BY "Property_Name" """, params)
 		props = cur.fetchall()
 
 	avg_to = round(float(s[0]), 2) if s[0] else 0
 	count = int(s[1] or 0)
 	positive = int(s[2] or 0)
 	new_avg = ren_avg = None
+	new_cnt = ren_cnt = 0
 	for ltype, avg, cnt in breakdown:
 		if 'renew' in str(ltype).lower():
 			ren_avg = round(float(avg), 2)
+			ren_cnt = int(cnt or 0)
 		else:
 			new_avg = round(float(avg), 2)
+			new_cnt = int(cnt or 0)
 
 	month_label = month_start.strftime('%B %Y')
 	sign = '+' if avg_to >= 0 else '-'
 	color = '#22915A' if avg_to >= 0 else '#D44040'
 
-	h = f"""<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:700px;">
+	h = f"""<p>&nbsp;</p><p>&nbsp;</p><div style="font-family:Calibri,Arial,sans-serif;max-width:750px;">
 	<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
 		<h2 style="margin:0;font-size:18px;">Trade Out Analysis &mdash; {month_label}</h2>
-		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">Olympus Property Portfolio</p>
+		<p style="margin:4px 0 0;font-size:12px;opacity:.8;">Olympus Property Portfolio (Renewal Trade Out)</p>
 	</div>
 	<div style="padding:16px 20px;background:#fff;border:1px solid #E5E7EB;">
 		<div style="font-size:28px;font-weight:700;color:{color};">{sign}${abs(avg_to):,.0f}</div>
-		<div style="font-size:12px;color:#6D6A63;margin-top:4px;">{positive:,} of {count:,} leases positive</div>"""
+		<div style="font-size:12px;color:#6D6A63;margin-top:4px;">{positive:,} of {count:,} renewal leases positive</div>"""
 	if new_avg is not None:
 		nc = '#22915A' if new_avg >= 0 else '#D44040'
 		ns = '+' if new_avg >= 0 else '-'
-		h += f'<span style="font-size:12px;margin-right:12px;">New: <strong style="color:{nc};">{ns}${abs(round(new_avg)):,}</strong></span>'
+		h += f'<span style="font-size:12px;margin-right:12px;">New: <strong style="color:{nc};">{ns}${abs(round(new_avg)):,}</strong> ({new_cnt:,})</span>'
 	if ren_avg is not None:
 		rc = '#22915A' if ren_avg >= 0 else '#D44040'
 		rs = '+' if ren_avg >= 0 else '-'
-		h += f'<span style="font-size:12px;">Renewal: <strong style="color:{rc};">{rs}${abs(round(ren_avg)):,}</strong></span>'
+		h += f'<span style="font-size:12px;">Renewal: <strong style="color:{rc};">{rs}${abs(round(ren_avg)):,}</strong> ({ren_cnt:,})</span>'
 	h += '</div>'
 
 	h += """<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">
 	<tr style="background:#F1F5F9;">
-		<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">#</th>
+		<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Code</th>
 		<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Community</th>
-		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Avg Trade Out</th>
-		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Leases</th>
-		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Positive</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Avg Prev Rent</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Avg Curr Rent</th>
+		<th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E5E7EB;">Avg Trade Out $</th>
 	</tr>"""
-	for i, (name, avg, cnt, pos) in enumerate(props, 1):
+	for i, (name, code, prev_r, curr_r, avg, cnt) in enumerate(props, 1):
 		avg_f = float(avg) if avg else 0
 		tc = '#22915A' if avg_f >= 0 else '#D44040'
 		sgn = '+' if avg_f >= 0 else '-'
 		bg = '#fff' if i % 2 else '#F9FAFB'
-		h += f'<tr style="background:{bg};"><td style="padding:5px 8px;">{i}</td><td style="padding:5px 8px;">{name}</td><td style="padding:5px 8px;text-align:right;color:{tc};font-weight:600;">{sgn}${abs(avg_f):,.2f}</td><td style="padding:5px 8px;text-align:right;">{int(cnt)}</td><td style="padding:5px 8px;text-align:right;">{int(pos or 0)}</td></tr>'
+		pr = f'${float(prev_r):,.2f}' if prev_r else '—'
+		cr = f'${float(curr_r):,.2f}' if curr_r else '—'
+		h += f'<tr style="background:{bg};"><td style="padding:5px 8px;">{code}</td><td style="padding:5px 8px;">{name}</td><td style="padding:5px 8px;text-align:right;">{pr}</td><td style="padding:5px 8px;text-align:right;">{cr}</td><td style="padding:5px 8px;text-align:right;color:{tc};font-weight:600;">{sgn}${abs(avg_f):,.2f}</td></tr>'
 	h += '</table>'
 	h += '<div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property</div></div>'
 
@@ -22144,7 +26095,7 @@ def trade_out_email_outlook_leases(request):
 	prop_name = request.GET.get('property_name', '').strip()
 
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
-	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s']
+	all_clauses = filter_clauses + ['"Current_lease_Lease_Start" >= %s', '"Current_lease_Lease_Start" < %s', '("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)']
 	all_params = filter_params + [month_start, month_end]
 	if prop_name:
 		all_clauses.append('"Property_Name" = %s')
@@ -22266,6 +26217,7 @@ def trade_out_lease_detail(request):
 		'"Property_Name" = %s',
 		'"Current_lease_Lease_Start" >= %s',
 		'"Current_lease_Lease_Start" < %s',
+		'("Previous_Lease_Eff_Rent" IS NULL OR "Previous_Lease_Eff_Rent"::numeric != 0)',
 	]
 	all_params = filter_params + [property_name, month_start, month_end]
 	where = ' WHERE ' + ' AND '.join(all_clauses)
@@ -22434,9 +26386,9 @@ def renewal_conversion_unit_detail(request):
 			SELECT ler2.*
 			FROM web_ai.fact_lease_expiration_renewal ler2
 			WHERE ler2.site_id_property_unit_number = lr.site_id_property_unit_number
-				AND ler2.import_type = 'Current'
 				AND ler2.lease_end_date = lr."ScheduledLeaseEnd"::date
-			ORDER BY ler2.insert_date DESC
+			ORDER BY CASE ler2.import_type WHEN 'Current' THEN 0 ELSE 1 END,
+				ler2.insert_date DESC
 			LIMIT 1
 		) ler ON true
 		LEFT JOIN LATERAL (
@@ -24830,12 +28782,15 @@ _PORTFOLIO_EXCEL_PATH = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real 
 def _get_disposed_property_codes():
 	"""Return a set of property code strings for disposed (sold) properties from the Portfolio Excel.
 
-	A code is only treated as disposed if ALL rows with that code have a Disposition Date.
+	A code is only treated as disposed if ALL rows with that code have a Disposition Date
+	AND the Recap column is not marked (i.e. not 'X').
 	If a code appears again with no Disposition Date (recapitalized / reused), it is active.
+	Recapitalized properties (Recap = 'X') are kept even if they have a Disposition Date.
 	"""
 	import openpyxl as _openpyxl
 	disposed = set()
 	active = set()
+	recaped = set()
 	try:
 		wb = _openpyxl.load_workbook(_PORTFOLIO_EXCEL_PATH, read_only=True, data_only=True)
 		try:
@@ -24850,6 +28805,9 @@ def _get_disposed_property_codes():
 					pass
 				if not code:
 					continue
+				recap = str(row[24] or '').strip().upper()
+				if recap == 'X':
+					recaped.add(code)
 				if row[26]:  # Disposition Date present — disposed entry
 					disposed.add(code)
 				else:  # No Disposition Date — active entry
@@ -24858,8 +28816,8 @@ def _get_disposed_property_codes():
 			wb.close()
 	except Exception:
 		logger.warning('_get_disposed_property_codes: failed to load Portfolio Excel', exc_info=True)
-	# A code with any active row is not disposed (handles recapitalized properties)
-	return disposed - active
+	# A code with any active row is not disposed; recaped properties are never disposed
+	return disposed - active - recaped
 
 
 def _load_property_excel_data():
@@ -24903,8 +28861,15 @@ def _load_property_excel_data():
 
 
 def _build_activity_feed():
-	"""Build the Recent Activity feed from fact_lease_report + service requests."""
+	"""Build the Recent Activity feed from fact_lease_report + service requests.
+
+	Each item includes a severity (1=highest) so consumers can sort by urgency,
+	and a link to the relevant drillthrough page filtered by property.
+	"""
 	from .models import ServiceRequestDrillThrough
+	from urllib.parse import quote
+
+	# Severity order: delinquency (1) > pending service (2) > move-outs (3) > renewals (4) > move-ins (5)
 	feed = []
 	try:
 		act_today  = date.today()
@@ -24930,22 +28895,22 @@ def _build_activity_feed():
 			_ac.execute(_mi_sql, [act_back7, act_today])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}", 'time': 'Last 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+				feed.append({'type': 'move_in', 'severity': 5, 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} moved in at {pn}", 'time': 'Last 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)', 'link': f'/drillthrough/occupancy/?property={quote(pn)}'})
 		# 1b) Move-ins next 7 days
 		with connection.cursor() as _ac:
 			_ac.execute(_mi_sql, [_tomorrow, act_fwd7])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_in', 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} will move in at {pn}", 'time': 'Next 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)'})
+				feed.append({'type': 'move_in', 'severity': 5, 'text': f"{cnt} new resident{'s' if cnt != 1 else ''} will move in at {pn}", 'time': 'Next 7 days', 'icon_color': '#5DADE2', 'icon_bg': 'rgba(46,134,193,.18)', 'link': f'/drillthrough/occupancy/?property={quote(pn)}'})
 
 		# 2a) Service requests completed last 7 days
 		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=act_back7, created_date__lte=act_today, status='Complete').exclude(equity_partner__iexact='Livcor').values('community_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
 			pn, cnt = row['community_name'] or 'Unknown Property', row['cnt']
-			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}", 'time': 'Last 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+			feed.append({'type': 'service', 'severity': 3, 'text': f"{cnt} service request{'s' if cnt != 1 else ''} completed at {pn}", 'time': 'Last 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)', 'link': f'/drillthrough/service-request/?property={quote(pn)}'})
 		# 2b) Service requests pending next 7 days
 		for row in ServiceRequestDrillThrough.objects.filter(created_date__gte=_tomorrow, created_date__lte=act_fwd7).exclude(status='Complete').exclude(equity_partner__iexact='Livcor').values('community_name').annotate(cnt=Count('request_number')).order_by('-cnt')[:5]:
 			pn, cnt = row['community_name'] or 'Unknown Property', row['cnt']
-			feed.append({'type': 'service', 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)'})
+			feed.append({'type': 'service', 'severity': 2, 'text': f"{cnt} service request{'s' if cnt != 1 else ''} pending at {pn}", 'time': 'Next 7 days', 'icon_color': '#E8B74A', 'icon_bg': 'rgba(232,183,74,.15)', 'link': f'/drillthrough/service-request/?property={quote(pn)}'})
 
 		_mo_sql = '''
 			SELECT dip.community_name AS property_name,
@@ -24965,13 +28930,13 @@ def _build_activity_feed():
 			_ac.execute(_mo_sql, [act_back7, act_today])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}", 'time': 'Last 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+				feed.append({'type': 'move_out', 'severity': 3, 'text': f"{cnt} unit{'s' if cnt != 1 else ''} vacated at {pn}", 'time': 'Last 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)', 'link': f'/insights/move-out-analysis/?property={quote(pn)}'})
 		# 3b) Move-outs next 7 days
 		with connection.cursor() as _ac:
 			_ac.execute(_mo_sql, [_tomorrow, act_fwd7])
 			for pn, cnt in _ac.fetchall():
 				if not pn: continue
-				feed.append({'type': 'move_out', 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)'})
+				feed.append({'type': 'move_out', 'severity': 3, 'text': f"{cnt} unit{'s' if cnt != 1 else ''} will vacate at {pn}", 'time': 'Next 7 days', 'icon_color': '#F87171', 'icon_bg': 'rgba(220,38,38,.12)', 'link': f'/insights/move-out-analysis/?property={quote(pn)}'})
 	except Exception:
 		pass
 
@@ -24999,10 +28964,12 @@ def _build_activity_feed():
 				if cnt > 0:
 					feed.append({
 						'type': 'renewal',
+						'severity': 4,
 						'text': f"{cnt} lease{'s' if cnt != 1 else ''} renewed at {pn}",
 						'time': _latest_kpi.strftime('%b %Y'),
 						'icon_color': '#10B981',
 						'icon_bg': 'rgba(16,185,129,.15)',
+						'link': f'/drillthrough/renewal-tracking/?property_name={quote(pn)}',
 					})
 	except Exception:
 		pass
@@ -25027,24 +28994,325 @@ def _build_activity_feed():
 				amt_str = f'${amt/1_000:.1f}K' if amt < 1_000_000 else f'${amt/1_000_000:.1f}M'
 				feed.append({
 					'type': 'delinquency',
+					'severity': 1,
 					'text': f"{amt_str} past due at {pn}",
 					'time': 'Current',
 					'icon_color': '#F59E0B',
 					'icon_bg': 'rgba(245,158,11,.15)',
+					'link': f'/drillthrough/delinquency/?property={quote(pn)}',
 				})
 	except Exception:
 		pass
 
+	# Sort by severity (1=most urgent first), then alphabetically within tier
+	feed.sort(key=lambda x: (x['severity'], x['text']))
 	return feed
 
 
 @login_required
 def activity_feed_api(request):
 	"""JSON endpoint for auto-refreshing the Recent Activity feed."""
-	import random
 	feed = _build_activity_feed()
-	random.shuffle(feed)
-	return JsonResponse({'items': feed})
+	return JsonResponse({'items': feed[:10]})
+
+
+def _build_revenue_occupancy_forecast(as_of_date=None):
+	"""Build a 6-month forward forecast for revenue and occupancy.
+
+	Decision-based model — confirmed lease decisions flow through directly,
+	undecided leases split using historical calendar-month stay rates:
+
+	  For each future month:
+	  1. Confirmed renewed + MTM → stay.
+	  2. Confirmed vacating/moved out/transferring → leave.
+	  3. Undecided → apply same-calendar-month historical stay rate.
+	  4. Move-ins from same-calendar-month historical average.
+	  5. No cap on move-outs — confirmed decisions are the signal.
+	  6. Revenue = three buckets:
+	     - Renewals → actual signed new_rent by calendar month
+	     - New move-ins → actual signed EffRent by calendar month
+	     - Non-expiring units → most recent month's actual rev/unit
+
+	Near-term months (1-2 mo) are mostly decided and highly accurate.
+	Further months have more undecided and degrade gracefully — the model
+	self-corrects on each page load as residents make decisions.
+
+	Returns dict with 'labels', 'occupancy', 'revenue', 'units_occupied', 'units_total'
+	or empty dict on failure.
+	"""
+	from datetime import datetime
+	try:
+		# ── Current baseline ──
+		today = as_of_date or date.today()
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT SUM(total_units), SUM(occupied_units),
+				       AVG(effective_rent), AVG(market_rent)
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (
+					SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date <= %s
+				) AND equity_partner NOT ILIKE 'Livcor'
+			''', [today])
+			row = c.fetchone()
+			if not row or not row[0]:
+				return {}
+			total_units = int(row[0])
+			occupied_now = int(row[1])
+			avg_eff_rent = float(row[2])
+			avg_mkt_rent = float(row[3])
+		first_of_next = date(today.year, today.month + 1, 1) if today.month < 12 else date(today.year + 1, 1, 1)
+		_end_m = first_of_next.month + 6
+		_end_y = first_of_next.year
+		if _end_m > 12:
+			_end_y += 1
+			_end_m -= 12
+		end_date = date(_end_y, _end_m, 1)
+
+		# ── Lease expirations by month with unit-level decisions ──
+		monthly_exp = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT
+					DATE_TRUNC('month', e.lease_end_date)::date AS exp_month,
+					COUNT(*) AS total,
+					SUM(CASE WHEN e.decision = 'Renewed' THEN 1 ELSE 0 END) AS renewed,
+					SUM(CASE WHEN e.decision IN ('Vacating','Moved out','Transferring') THEN 1 ELSE 0 END) AS leaving,
+					SUM(CASE WHEN e.decision = 'MTM' THEN 1 ELSE 0 END) AS mtm,
+					SUM(CASE WHEN e.decision = 'Unknown' OR e.decision IS NULL THEN 1 ELSE 0 END) AS undecided,
+					COALESCE(SUM(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0), 0) AS total_current_rent,
+					COALESCE(SUM(e.new_rent::numeric) FILTER (
+						WHERE e.decision = 'Renewed' AND e.new_rent::numeric > 0
+					), 0) AS total_renewal_rent,
+					AVG(e.actual_rent::numeric) FILTER (WHERE e.actual_rent::numeric > 0) AS avg_current_rent
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.import_type = %s
+				  AND e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+				ORDER BY 1
+			''', ['History' if as_of_date else 'Current', first_of_next, end_date])
+			for row in c.fetchall():
+				monthly_exp[row[0]] = {
+					'total': row[1], 'renewed': row[2], 'leaving': row[3],
+					'mtm': row[4], 'undecided': row[5],
+					'total_current_rent': float(row[6]),
+					'total_renewal_rent': float(row[7]),
+					'avg_current_rent': float(row[8]) if row[8] else avg_eff_rent,
+				}
+
+		# ── Historical renewal rates by calendar month (decided units only) ──
+		hist_renewal = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM e.lease_end_date)::int AS mo,
+				       COUNT(*) FILTER (WHERE e.decision IN (
+				           'Renewed','Vacating','Moved out','Transferring','MTM'
+				       )) AS decided,
+				       COUNT(*) FILTER (WHERE e.decision IN ('Renewed','MTM')) AS stayed
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, decided, stayed in c.fetchall():
+				hist_renewal[int(mo)] = (stayed / decided) if decided > 0 else 0.50
+
+		# ── Historical move-out volumes by calendar month (reality cap) ──
+		hist_move_outs = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT cal_mo, AVG(cnt)::int FROM (
+					SELECT EXTRACT(MONTH FROM flr."ActualMoveOutDate")::int AS cal_mo,
+					       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+					FROM web_ai.vw_bi_fact_lease_report flr
+					JOIN web_ai.vw_property_source_of_truth sot
+					  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+					WHERE flr."ActualMoveOutDate" >= %s AND flr."ActualMoveOutDate" < %s
+					  AND sot.is_current_flag = 'Y'
+					  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+					GROUP BY DATE_TRUNC('month', flr."ActualMoveOutDate"), 1
+				) sub GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_outs[int(mo)] = avg
+
+		# ── Historical move-in volumes by calendar month ──
+		hist_move_ins = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT cal_mo, AVG(cnt)::int FROM (
+					SELECT EXTRACT(MONTH FROM flr."ActualMoveInDate")::int AS cal_mo,
+					       COUNT(DISTINCT flr."site_id_property_unit_number") AS cnt
+					FROM web_ai.vw_bi_fact_lease_report flr
+					JOIN web_ai.vw_property_source_of_truth sot
+					  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+					WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" < %s
+					  AND sot.is_current_flag = 'Y'
+					  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+					GROUP BY DATE_TRUNC('month', flr."ActualMoveInDate"), 1
+				) sub GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_ins[int(mo)] = avg
+
+		# ── Actual signed renewal rents by calendar month ──
+		hist_renewal_rent = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM e.lease_end_date)::int AS mo,
+				       AVG(e.new_rent::numeric) FILTER (WHERE e.new_rent::numeric > 0)
+				FROM web_ai.fact_lease_expiration_renewal e
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(e.site_id_property_unit_number, '-', 2)::int
+				WHERE e.decision = 'Renewed'
+				  AND e.lease_end_date >= %s AND e.lease_end_date < %s
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_renewal_rent[int(mo)] = float(avg)
+		_fallback_renewal_rent = (sum(hist_renewal_rent.values()) / len(hist_renewal_rent)) if hist_renewal_rent else avg_eff_rent
+
+		# ── Actual signed move-in EffRent by calendar month ──
+		hist_move_in_rent = {}
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT EXTRACT(MONTH FROM flr."ActualMoveInDate")::int AS mo,
+				       AVG(flr."EffRent"::numeric)
+				FROM web_ai.vw_bi_fact_lease_report flr
+				JOIN web_ai.vw_property_source_of_truth sot
+				  ON sot.property_code = SPLIT_PART(flr."site_id_property_unit_number", '-', 2)::int
+				WHERE flr."ActualMoveInDate" >= %s AND flr."ActualMoveInDate" < %s
+				  AND flr."EffRent"::numeric > 0
+				  AND sot.is_current_flag = 'Y'
+				  AND (sot.equity_partner IS NULL OR sot.equity_partner NOT ILIKE 'Livcor')
+				GROUP BY 1
+			''', [date(today.year - 1, 4, 1), date(today.year, 4, 1)])
+			for mo, avg in c.fetchall():
+				hist_move_in_rent[int(mo)] = float(avg)
+		_fallback_move_in_rent = (sum(hist_move_in_rent.values()) / len(hist_move_in_rent)) if hist_move_in_rent else avg_eff_rent
+
+		# ── Base portfolio rent: actual total from current occupied units ──
+		# Sum of effective_rent * occupied_units across all properties
+		base_total_rent = avg_eff_rent * occupied_now  # fallback
+		with connection.cursor() as c:
+			c.execute('''
+				SELECT SUM(effective_rent * occupied_units)
+				FROM web_ai.olympus_lease_trend_analysis
+				WHERE snapshot_date = (
+					SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date <= %s
+				) AND equity_partner NOT ILIKE 'Livcor'
+			''', [today])
+			row = c.fetchone()
+			if row and row[0]:
+				base_total_rent = float(row[0])
+
+		# ── Build month-by-month forecast ──
+		labels = []
+		occ_forecast = []
+		rev_forecast = []
+		units_occupied_forecast = []
+
+		current_occupied = occupied_now
+		_fallback_ins = 660
+
+		cur = first_of_next
+		for i in range(6):
+			mo_label = datetime(cur.year, cur.month, 1).strftime('%b-%y')
+			labels.append(mo_label)
+			cal_month = cur.month
+			mo_key = cur
+
+			exp = monthly_exp.get(mo_key, {
+				'total': 0, 'renewed': 0, 'leaving': 0, 'mtm': 0, 'undecided': 0,
+				'total_current_rent': 0, 'total_renewal_rent': 0,
+				'avg_current_rent': avg_eff_rent,
+			})
+
+			# ── Decisions ──
+			# Confirmed decisions flow through directly.
+			# Undecided units split using same-calendar-month historical stay rate.
+			# No cap — the confirmed + historical split is the projection.
+			stay_rate = hist_renewal.get(cal_month, 0.50)
+			confirmed_stay = exp['renewed'] + exp['mtm']
+			confirmed_leave = exp['leaving']
+			projected_stay = round(exp['undecided'] * stay_rate)
+			projected_leave = exp['undecided'] - projected_stay
+
+			total_leave = confirmed_leave + projected_leave
+			total_stay = confirmed_stay + projected_stay
+
+			# Move-ins from historical seasonal average
+			move_ins = hist_move_ins.get(cal_month, _fallback_ins)
+
+			# ── Occupancy ──
+			net_change = move_ins - total_leave
+			current_occupied = max(0, min(total_units, current_occupied + net_change))
+			occ_pct = round(current_occupied / total_units * 100, 1) if total_units else 0
+
+			# ── Revenue: start with actual portfolio rent, adjust for turnover ──
+			# Use actual rent sums from the lease data — not averages * counts
+			mo_move_in_rent = hist_move_in_rent.get(cal_month, _fallback_move_in_rent)
+
+			# Remove ALL expiring units' actual rent from the base
+			all_expiring_rent = exp['total_current_rent']
+
+			# Add back stayers: confirmed renewals at actual signed new rent,
+			# MTM + projected-stay undecided at historical renewal rent
+			rent_stayers = exp['total_renewal_rent'] + \
+			               (exp['mtm'] + projected_stay) * hist_renewal_rent.get(cal_month, _fallback_renewal_rent)
+
+			# Add move-ins at historical move-in EffRent
+			rent_move_ins = move_ins * mo_move_in_rent
+
+			base_total_rent = base_total_rent - all_expiring_rent + rent_stayers + rent_move_ins
+			rev_m = round(base_total_rent / 1_000_000, 2)
+
+			occ_forecast.append(occ_pct)
+			rev_forecast.append(rev_m)
+			units_occupied_forecast.append(current_occupied)
+
+			# Advance to next month
+			if cur.month == 12:
+				cur = date(cur.year + 1, 1, 1)
+			else:
+				cur = date(cur.year, cur.month + 1, 1)
+
+		return {
+			'labels': labels,
+			'occupancy': occ_forecast,
+			'revenue': rev_forecast,
+			'units_occupied': units_occupied_forecast,
+			'units_total': total_units,
+		}
+	except Exception as exc:
+		print(f'[FORECAST] failed: {exc}')
+		import traceback; traceback.print_exc()
+		return {}
+
+
+@login_required
+def home_redirect(request):
+	"""Root URL dispatcher: route users based on their group.
+
+	spbusinessmanagers → /dashboard/
+	everyone else      → overview page (default landing)
+	"""
+	group_slugs = _get_user_group_slugs(request)
+	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
+	if 'spbusinessmanagers' in group_slugs and not (group_slugs & full_access_groups):
+		from django.shortcuts import redirect
+		return redirect('/dashboard/')
+	return overview_page(request)
 
 
 @login_required
@@ -25067,28 +29335,11 @@ def overview_page(request):
 		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
 
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+	from .property_utils import get_active_properties_for_period
 
 	# ── Build base querysets – exclude Livcor (no data) ──
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-
-	# ── Recap mapping: old property_number → new property_number ──
-	# e.g. 711 → 139 (Coronado on Briarwood was recapped)
-	_recap_map = {}  # old_mapped_id → new_property_id
-	_recap_names = {}  # new_property_id → property_name
-	try:
-		with connection.cursor() as _cur:
-			_cur.execute(
-				"SELECT property_id, property_mapped_id, property_name "
-				"FROM web_ai.map_recap_finincials_property "
-				"WHERE property_id != property_mapped_id"
-			)
-			for _pid, _mapped, _pname in _cur.fetchall():
-				if _pid and _mapped and int(_pid) != int(_mapped):
-					_recap_map[int(_mapped)] = int(_pid)
-					_recap_names[int(_pid)] = _pname
-	except Exception as _rc_exc:
-		print(f'[OVERVIEW] recap mapping failed: {_rc_exc}')
 
 	if allowed_property_numbers is not None:
 		if allowed_property_numbers:
@@ -25105,7 +29356,7 @@ def overview_page(request):
 			snap_qs = snap_qs.none()
 			kpi_qs  = kpi_qs.none()
 
-	# ── State filter: restrict to properties in the selected state ──
+	# ── State filter ──
 	_state_filter = request.GET.get('state', '').strip().upper()
 	_state_property_numbers = None
 	if _state_filter:
@@ -25197,8 +29448,30 @@ def overview_page(request):
 		_display_snap_date = latest_snap_date  # Latest daily snapshot
 	else:
 		_display_snap_date = latest_kpi_date or latest_snap_date
-	# This ensures occupancy aligns with the period shown in the header ("As of MM/DD/YYYY")
-	# Find the closest snapshot to the month-end date (may not have exact date)
+	# ── Canonical active-property set (shared utility) ──
+	# This is the single source of truth for which properties are active as of
+	# the selected period.  It gates snap_qs/kpi_qs so sold properties, newly
+	# acquired properties, and recap-mapped properties are handled consistently.
+	_active_props = get_active_properties_for_period(
+		_selected_as_of,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_state_filter or None,
+	)
+	_recap_map = _active_props.recap_map
+	_recap_names = {code: name for code, name in _active_props.names.items()}
+	if _active_props:
+		snap_qs = snap_qs.filter(property_number__in=_active_props.codes)
+		# Expand KPI codes with old recap codes so properties under old codes are included
+		_kpi_card_codes = list(_active_props.codes)
+		_kpi_card_recap = _active_props.recap_reverse or {}
+		for _nc in list(_kpi_card_codes):
+			_oc = _kpi_card_recap.get(_nc)
+			if _oc and _oc not in _kpi_card_codes:
+				_kpi_card_codes.append(_oc)
+		kpi_qs  = kpi_qs.filter(property_number__in=_kpi_card_codes)
+	# Re-derive display snap date after narrowing to active properties
 	if _display_snap_date:
 		_closest = snap_qs.filter(snapshotdate__lte=_display_snap_date).aggregate(latest=Max('snapshotdate'))['latest']
 		_display_snap_date = _closest or latest_snap_date
@@ -25207,24 +29480,40 @@ def overview_page(request):
 	current_kpi  = kpi_qs.filter(enddateofmonth=latest_kpi_date)  if latest_kpi_date  else kpi_qs.none()
 
 	# ── KPI cards ──
-	# For current month: use the absolute latest snapshot for units/properties count
-	# (not _display_snap_date which may be a day behind)
-	if _is_current_month_selected and latest_snap_date:
-		_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
-	else:
-		_count_snap = current_snap
-	snap_agg = _count_snap.aggregate(
-		total_units=Sum('total_units'),
-		total_properties=Count('property_number', distinct=True),
-	)
-	total_units      = snap_agg.get('total_units') or 0
-	total_properties = snap_agg.get('total_properties') or 0
+	# Total units & property count come from the SOT view for the canonical
+	# active-property set.  Lease-trend data misses recapped properties whose
+	# data is still under old codes and properties with no lease-trend rows.
+	total_units = 0
+	total_properties = len(_active_props) if _active_props else 0
+	if _active_props:
+		try:
+			with connection.cursor() as _tu_cur:
+				_tu_ph = ','.join(['%s'] * len(_active_props.codes))
+				_tu_cur.execute(
+					f"SELECT COALESCE(SUM(unit_count::int), 0) "
+					f"FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND property_code::int IN ({_tu_ph})",
+					list(_active_props.codes),
+				)
+				total_units = _tu_cur.fetchone()[0] or 0
+		except Exception as _tu_exc:
+			print(f'[OVERVIEW] SOT total_units query failed: {_tu_exc}')
+			# Fallback to lease-trend sum if SOT query fails
+			if _is_current_month_selected and latest_snap_date:
+				_count_snap = snap_qs.filter(snapshotdate=latest_snap_date)
+			else:
+				_count_snap = current_snap
+			total_units = _count_snap.aggregate(tu=Sum('total_units'))['tu'] or 0
 	_snap_prop_numbers = set(current_snap.values_list('property_number', flat=True))
 	# Occupancy: average of per-property percentage (exclude new/empty properties)
+	# Unit-weighted occupancy: occupied / total * 100 (matches Property Overview)
 	occ_agg = current_snap.filter(percentage_occupacy__gt=0).aggregate(
-		avg_occ_pct=Avg('percentage_occupacy')
+		sum_occupied=Sum('occupied_units'),
+		sum_total=Sum('total_units'),
 	)
-	avg_occ = round(occ_agg.get('avg_occ_pct') or 0, 1)
+	_occ_occupied = occ_agg.get('sum_occupied') or 0
+	_occ_total = occ_agg.get('sum_total') or 0
+	avg_occ = round(_occ_occupied / _occ_total * 100, 1) if _occ_total > 0 else 0
 
 	rev_agg       = current_kpi.aggregate(total=Sum('total_rental_income'))
 	total_revenue  = rev_agg.get('total') or 0
@@ -25249,20 +29538,155 @@ def overview_page(request):
 			print(f'[OVERVIEW] Current month revenue from ISA failed: {_rev_exc}')
 	total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
 
+	# ── YoY Revenue: use the same property set shown on the page vs prior year ──
+	# Uses recap mapping so recapped properties compare correctly (old code → new code)
+	_rev_yoy = None
+	try:
+		if latest_kpi_date and total_revenue:
+			_rev_py_date_target = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+			# Find actual prior year KPI month
+			_rev_py_date = (
+				kpi_qs.filter(
+					enddateofmonth__year=_rev_py_date_target.year,
+					enddateofmonth__month=_rev_py_date_target.month,
+					total_rental_income__isnull=False,
+				).aggregate(latest=Max('enddateofmonth'))
+			)['latest']
+			if _rev_py_date:
+				# Use the SAME property set as the page: current_kpi properties
+				_rev_curr_props = set(
+					current_kpi.values_list('property_number', flat=True).distinct()
+				)
+				# Build lookup including recap-mapped old codes → current codes
+				_rev_reverse_recap = {}
+				for _old, _new in _recap_map.items():
+					_rev_reverse_recap[_new] = _old
+				# For prior year query, include both current codes and their old recap codes
+				_rev_py_codes = set(_rev_curr_props)
+				for _cp in _rev_curr_props:
+					if _cp in _rev_reverse_recap:
+						_rev_py_codes.add(_rev_reverse_recap[_cp])
+				if _rev_py_codes:
+					_rev_py_total = (
+						kpi_qs.filter(
+							enddateofmonth=_rev_py_date,
+							property_number__in=_rev_py_codes,
+							total_rental_income__isnull=False,
+						).aggregate(total=Sum('total_rental_income'))
+					)['total'] or 0
+					if _rev_py_total > 0:
+						_rev_yoy_pct = round((total_revenue - _rev_py_total) / _rev_py_total * 100, 1)
+						_rev_curr_str = f"${total_revenue_m}M"
+						_rev_py_m = round(_rev_py_total / 1_000_000, 2)
+						_rev_py_str = f"${_rev_py_m}M"
+						_rev_yoy = {
+							'pct': abs(_rev_yoy_pct),
+							'up': _rev_yoy_pct >= 0,
+							'curr': _rev_curr_str,
+							'prior': _rev_py_str,
+							'curr_props': len(_rev_curr_props),
+						}
+	except Exception as _rev_yoy_exc:
+		print(f'[OVERVIEW] YoY revenue failed: {_rev_yoy_exc}')
+
+	# ── YoY Expense: same property set, total_operating_expense ──
+	_exp_yoy = None
+	try:
+		# Expand active codes to include old recap codes so expense under old codes is captured
+		_exp_card_codes = set(_active_props.codes) if _active_props else set()
+		if _active_props:
+			for _ecc in list(_exp_card_codes):
+				_ecc_old = _active_props.recap_reverse.get(_ecc)
+				if _ecc_old:
+					_exp_card_codes.add(_ecc_old)
+		_exp_card_qs = kpi_qs.filter(enddateofmonth=latest_kpi_date, property_number__in=_exp_card_codes) if _exp_card_codes else current_kpi
+		exp_agg = _exp_card_qs.aggregate(total=Sum('total_operating_expense'))
+		total_expense = float(exp_agg.get('total') or 0)
+		# Current month fallback: pull from ISA if KPI has no expense yet
+		if not total_expense and _is_current_month_selected:
+			try:
+				_exp_isa_params = [_today.year, _today.month]
+				_exp_isa_where = """
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Expense'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+				"""
+				if _active_props and _active_props.codes:
+					_exp_isa_codes = list(_active_props.codes)
+					_exp_isa_ph = ','.join(['%s'] * len(_exp_isa_codes))
+					_exp_isa_where += f" AND s.property_code::int IN ({_exp_isa_ph})"
+					_exp_isa_params.extend(_exp_isa_codes)
+				with connection.cursor() as _exp_card_cur:
+					_exp_card_cur.execute(f"""
+						SELECT COALESCE(SUM(prop_expense), 0) FROM (
+							SELECT SUM(i.amount) as prop_expense
+							FROM web_ai.income_statement_actual i
+							JOIN web_ai.vw_property_source_of_truth s
+								ON s.property_code::text = i.property_code
+								AND s.is_current_flag = 'Y'
+							{_exp_isa_where}
+							GROUP BY s.property_code
+							HAVING SUM(i.amount) > 0
+						) _pos_exp
+					""", _exp_isa_params)
+					_exp_mtd = _exp_card_cur.fetchone()
+					if _exp_mtd and _exp_mtd[0]:
+						total_expense = float(_exp_mtd[0])
+			except Exception as _exp_exc:
+				print(f'[OVERVIEW] Current month expense from ISA failed: {_exp_exc}')
+		total_expense_m = round(total_expense / 1_000_000, 2) if total_expense else 0
+
+		if latest_kpi_date and total_expense:
+			_exp_py_date_target = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+			_exp_py_date = (
+				kpi_qs.filter(
+					enddateofmonth__year=_exp_py_date_target.year,
+					enddateofmonth__month=_exp_py_date_target.month,
+					total_operating_expense__isnull=False,
+				).aggregate(latest=Max('enddateofmonth'))
+			)['latest']
+			if _exp_py_date:
+				_exp_curr_props = set(
+					current_kpi.values_list('property_number', flat=True).distinct()
+				)
+				_exp_reverse_recap = {}
+				for _old, _new in _recap_map.items():
+					_exp_reverse_recap[_new] = _old
+				_exp_py_codes = set(_exp_curr_props)
+				for _cp in _exp_curr_props:
+					if _cp in _exp_reverse_recap:
+						_exp_py_codes.add(_exp_reverse_recap[_cp])
+				if _exp_py_codes:
+					_exp_py_total = (
+						kpi_qs.filter(
+							enddateofmonth=_exp_py_date,
+							property_number__in=_exp_py_codes,
+							total_operating_expense__isnull=False,
+						).aggregate(total=Sum('total_operating_expense'))
+					)['total'] or 0
+					if _exp_py_total > 0:
+						_exp_yoy_pct = round((total_expense - _exp_py_total) / _exp_py_total * 100, 1)
+						_exp_curr_str = f"${total_expense_m}M"
+						_exp_py_m = round(_exp_py_total / 1_000_000, 2)
+						_exp_py_str = f"${_exp_py_m}M"
+						_exp_yoy = {
+							'pct': abs(_exp_yoy_pct),
+							'up': _exp_yoy_pct >= 0,
+							'curr': _exp_curr_str,
+							'prior': _exp_py_str,
+							'curr_props': len(_exp_curr_props),
+						}
+	except Exception as _exp_yoy_exc:
+		total_expense_m = 0
+		print(f'[OVERVIEW] YoY expense failed: {_exp_yoy_exc}')
+
 	# Secondary health KPIs (latest complete month)
 	# exposure/delinquency are stored as decimal fractions (0.089 = 8.9%)
 	health_agg = current_kpi.aggregate(
-		avg_exposure=Avg('exposure'),
+		avg_exposure=Avg('exposure', filter=Q(exposure__gte=0, exposure__lte=1)),
 		total_service_req=Sum('service_request'),
 	)
-	# Avg turn time: weighted pooled average (same method as Property Dashboard)
-	# Accumulate numerator (avg_turn * count) and denominator (count) per property
-	# For a single month this equals simple AVG, but matches the dashboard's multi-period method
-	_ov_turn_num = 0.0
-	_ov_turn_den = 0
-	for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
-		_ov_turn_num += float(_tr['average_turn_time'])
-		_ov_turn_den += 1
 	# Delinquency: filter out extreme outliers (valid range 0–1 as fraction)
 	del_agg = current_kpi.filter(
 		delinquency__gte=0, delinquency__lte=1
@@ -25270,33 +29694,69 @@ def overview_page(request):
 	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
 	total_service   = int(health_agg.get('total_service_req') or 0)
-	avg_turn        = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
+	avg_turn        = 0
 	_ov_turn_is_mtd = False
 	_ov_turn_unit_count = 0
 
-	# For current month: use live MTD turn time from fact_turnover_history
-	if _is_current_month_selected:
-		try:
+	# Avg turn time: always use drill-through view (same source as snapshot modal)
+	# so card and popup agree for both current and historical months
+	try:
+		if _is_current_month_selected:
+			_ov_att_start = _today.replace(day=1)
+			_ov_att_end = _today
+		elif latest_kpi_date:
+			_ov_att_start = latest_kpi_date.replace(day=1)
+			_ov_att_end = latest_kpi_date
+		else:
+			_ov_att_start = None
+			_ov_att_end = None
+		if _ov_att_start and _ov_att_end:
+			# Get sum of community averages and unit count from drill-through
 			with connection.cursor() as _ov_turn_cur:
 				_ov_turn_cur.execute("""
-					SELECT AVG(turnover_days), COUNT(*)
-					FROM analytics.fact_turnover_history
-					WHERE is_current_turn = 1
-					AND move_in_date >= DATE_TRUNC('month', CURRENT_DATE)
-					AND site_id_property_unit_number NOT LIKE ANY(
-						SELECT '%%' || property_code::text || '%%'
-						FROM web_ai.vw_property_source_of_truth
-						WHERE LOWER(equity_partner) IN ('livcor', 'blackstone/livcor')
-						AND property_code IS NOT NULL
-					)
-				""")
+					SELECT SUM(community_avg), COUNT(*), SUM(unit_count)::int
+					FROM (
+						SELECT community_name,
+							AVG(turn_days) AS community_avg,
+							COUNT(*) AS unit_count
+						FROM (
+							SELECT community_name, unit,
+								MAX(turn_time_measure_second::numeric) AS turn_days
+							FROM web_ai.avg_turn_time_drill_through
+							WHERE turn_time_measure_second IS NOT NULL
+							AND "Make Ready Date" >= %s
+							AND "Make Ready Date" <= %s
+							AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'
+							GROUP BY community_name, unit
+						) u
+						GROUP BY community_name
+					) c
+				""", [
+					datetime(_ov_att_start.year, _ov_att_start.month, _ov_att_start.day, 0, 0, 0),
+					datetime(_ov_att_end.year, _ov_att_end.month, _ov_att_end.day, 23, 59, 59),
+				])
 				_ov_turn_row = _ov_turn_cur.fetchone()
-				if _ov_turn_row and _ov_turn_row[0] is not None:
-					avg_turn = round(float(_ov_turn_row[0]), 1)
-					_ov_turn_unit_count = int(_ov_turn_row[1])
+				_ov_turn_sum = float(_ov_turn_row[0]) if _ov_turn_row and _ov_turn_row[0] is not None else 0
+				_ov_turn_units = int(_ov_turn_row[2]) if _ov_turn_row and _ov_turn_row[2] is not None else 0
+
+			# Use active property count from get_active_properties_for_period()
+			# (properties with no turns count as 0, matching snapshot footer)
+			_ov_active_count = len(_active_props.names) if _active_props else 0
+			_ov_turn_denom = max(_ov_active_count, 1)
+			if _ov_turn_sum > 0:
+				avg_turn = round(_ov_turn_sum / _ov_turn_denom, 1)
+				_ov_turn_unit_count = _ov_turn_units
+				if _is_current_month_selected:
 					_ov_turn_is_mtd = True
-		except Exception as _ov_turn_exc:
-			print(f'[OVERVIEW_TURN_MTD] Live turn time failed: {_ov_turn_exc}')
+	except Exception as _ov_turn_exc:
+		print(f'[OVERVIEW_TURN] Drill-through turn time failed: {_ov_turn_exc}')
+		# Fall back to KPI monthly table
+		_ov_turn_num = 0.0
+		_ov_turn_den = 0
+		for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
+			_ov_turn_num += float(_tr['average_turn_time'])
+			_ov_turn_den += 1
+		avg_turn = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
 
 	# Expirations/renewed: use KPI table for current month, fact_lease_report for historical
 	rc_expirations = 0
@@ -25318,11 +29778,13 @@ def overview_page(request):
 			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
 				_rc_excl.add(_pn)
 	_rc_prop_codes = []
+	_rc_ph = ''
+	if latest_kpi_date:
+		_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
+		_rc_ph = ','.join(['%s'] * len(_rc_prop_codes)) if _rc_prop_codes else ''
 	try:
 		if latest_kpi_date and not _is_current_month_selected:
-			_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
 			if _rc_prop_codes:
-				_rc_ph = ','.join(['%s'] * len(_rc_prop_codes))
 				_rc_sql = f"""
 					SELECT COUNT(*) AS total_exp,
 					       COUNT(*) FILTER (
@@ -25369,46 +29831,51 @@ def overview_page(request):
 	avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
 
 	# ── Prior-year renewal conversion using same fact_lease_report formula ──
+	# Cached per-month: PY values are static once the month rolls over.
 	rc_py_rate = None
 	try:
 		if latest_kpi_date and _rc_prop_codes:
 			_rc_py_month = latest_kpi_date.month
 			_rc_py_year = latest_kpi_date.year - 1
-			_rc_py_sql = f"""
-				SELECT COUNT(*) AS total_exp,
-				       COUNT(*) FILTER (
-				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-				           AND lr."ActualLeaseEnd" IS NOT NULL
-				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-				       ) AS total_renewed
-				FROM web_ai.fact_lease_report lr
-				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-					AND ler.import_type = 'Current'
-					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-				LEFT JOIN LATERAL (
-					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-					FROM web_ai.vw_fact_lease fl2
-					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-					LIMIT 1
-				) fl ON true
-				WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
-					AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-					AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-					AND fl.occupancy_status IN ('Current resident', 'Former resident')
-					AND (
-						(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-						OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-					)
-			"""
-			with connection.cursor() as _rc_py_cur:
-				_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
-				_rc_py_row = _rc_py_cur.fetchone()
-				if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
-					rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
+			_rc_py_cache_key = f'overview_rc_py_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			rc_py_rate = _ov_cache.get(_rc_py_cache_key)
+			if rc_py_rate is None:
+				_rc_py_sql = f"""
+					SELECT COUNT(*) AS total_exp,
+					       COUNT(*) FILTER (
+					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
+					           AND lr."ActualLeaseEnd" IS NOT NULL
+					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
+					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
+					       ) AS total_renewed
+					FROM web_ai.fact_lease_report lr
+					LEFT JOIN web_ai.fact_lease_expiration_renewal ler
+						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
+						AND ler.import_type = 'Current'
+						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
+					LEFT JOIN LATERAL (
+						SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
+						FROM web_ai.vw_fact_lease fl2
+						WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
+							AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
+						ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
+						LIMIT 1
+					) fl ON true
+					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
+						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
+						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
+						AND fl.occupancy_status IN ('Current resident', 'Former resident')
+						AND (
+							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
+							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+						)
+				"""
+				with connection.cursor() as _rc_py_cur:
+					_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
+					_rc_py_row = _rc_py_cur.fetchone()
+					if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
+						rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
+						_ov_cache.set(_rc_py_cache_key, rc_py_rate, None)  # No expiry — key rotates monthly
 	except Exception as _rc_py_exc:
 		print(f'[OVERVIEW] Prior-year renewal conversion failed: {_rc_py_exc}')
 
@@ -25476,54 +29943,11 @@ def overview_page(request):
 				delinquency_total_dollars = f'${_amt/1_000_000:.1f}M' if _amt >= 1_000_000 else f'${_amt/1_000:.1f}K'
 	except Exception:
 		pass
-	try:
-		if _skip_live_enrichment:
-			raise Exception('Skip')
-		_sr_clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", 'days_open IS NOT NULL', "status NOT IN ('Complete', 'Canceled')"]
-		_sr_params = []
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_sr_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_sr_params.extend(allowed_property_names)
-			else:
-				_sr_clauses.append('1=0')
-		elif allowed_property_numbers is not None:
-			if allowed_property_numbers:
-				_sr_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
-				_sr_params.extend(str(n) for n in allowed_property_numbers)
-			else:
-				_sr_clauses.append('1=0')
-		_sr_w = ' WHERE ' + ' AND '.join(_sr_clauses)
-		with connection.cursor() as _cur:
-			_cur.execute(f'SELECT ROUND(AVG(days_open::numeric), 1) FROM web_ai.service_request_drill_through{_sr_w}', _sr_params)
-			_row = _cur.fetchone()
-			if _row and _row[0] is not None:
-				service_avg_days = float(_row[0])
-		# For current month: override service request count with live drill-through data
-		# Uses same logic as drillthrough page: exclude Livcor + Canceled, current month up to today
-		if _is_current_month_selected:
-			_sr_month_start = _today.replace(day=1)
-			_sr_count_clauses = [
-				"(equity_partner IS NULL OR (equity_partner::text NOT ILIKE '%%BLACKSTONE/LIVCOR%%' AND equity_partner::text NOT ILIKE '%%LIVCOR%%'))",
-				"(status IS NULL OR status::text NOT ILIKE 'Canceled')",
-				"created_date >= %s",
-				"created_date <= %s",
-			]
-			_sr_count_params = [_sr_month_start, _today]
-			if allowed_property_names is not None and allowed_property_names:
-				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_sr_count_params.extend(allowed_property_names)
-			elif allowed_property_numbers is not None and allowed_property_numbers:
-				_sr_count_clauses.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
-				_sr_count_params.extend(str(n) for n in allowed_property_numbers)
-			_sr_count_w = ' WHERE ' + ' AND '.join(_sr_count_clauses)
-			with connection.cursor() as _cur:
-				_cur.execute(f'SELECT COUNT(*) FROM (SELECT DISTINCT * FROM web_ai.service_request_drill_through{_sr_count_w}) sr', _sr_count_params)
-				_sr_live = _cur.fetchone()
-				if _sr_live and _sr_live[0] is not None:
-					total_service = int(_sr_live[0])
-	except Exception:
-		pass
+	# Service request count + avg days: initial value from KPI table.
+	# JS will overwrite with the snapshot module totals once they load,
+	# guaranteeing the card always matches the property summary modal.
+	# (No separate drill-through query needed here.)
+	pass
 	try:
 		if _skip_live_enrichment:
 			raise Exception('Skip')
@@ -25563,6 +29987,7 @@ def overview_page(request):
 	trade_out_py_avg     = None
 	trade_out_yoy_diff   = None
 	trade_out_pct_positive = None
+	trade_out_wtd_pct      = None
 	try:
 		# Determine the as-of month for filtering (match the page "As of" date)
 		_to_ref = latest_kpi_date or latest_snap_date or date.today()
@@ -25572,66 +29997,86 @@ def overview_page(request):
 		else:
 			_to_month_end = _to_ref.replace(month=_to_ref.month + 1, day=1)
 
+		# Use the same canonical active-property set as Total Units / Occupancy / Renewal Conv.
+		# Expand with old recap codes so leases filed under the pre-recap code are included.
+		_to_code_set = set(_active_props.codes) if _active_props else set()
+		for _new_code in list(_to_code_set):
+			_old_code = _active_props.recap_reverse.get(_new_code)
+			if _old_code:
+				_to_code_set.add(_old_code)
+		_to_active_codes = sorted(_to_code_set)
 		_to_clauses = [
 			'"Trade_Out_$" IS NOT NULL',
+			'"Current_lease_Eff_Rent"::numeric > 0',
+			'"Previous_Lease_Eff_Rent"::numeric > 0',
 			'"Current_lease_Lease_Start"::date >= %s',
 			'"Current_lease_Lease_Start"::date < %s',
-			# Restrict to properties in the KPI portfolio for this month
-			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
-			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')',
 		]
-		_to_params = [_to_month_start, _to_month_end, _to_ref]
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_to_params.extend(allowed_property_names)
-			else:
-				_to_clauses.append('1=0')
-		elif allowed_property_numbers is not None:
-			if allowed_property_numbers:
-				_to_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_numbers)) + ')')
-				_to_params.extend(str(n) for n in allowed_property_numbers)
-			else:
-				_to_clauses.append('1=0')
+		_to_params = [_to_month_start, _to_month_end]
+		if _to_active_codes:
+			_to_clauses.append(
+				'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+				+ ','.join(['%s'] * len(_to_active_codes)) + ')'
+			)
+			_to_params.extend(_to_active_codes)
+		else:
+			_to_clauses.append('1=0')
 		_to_w = ' WHERE ' + ' AND '.join(_to_clauses)
 
-		# Overall avg, count, positive count
+		# Main card = AVG of per-community avg trade out $
+		# Weighted % = Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT AVG("Trade_Out_$"::numeric), COUNT(*),'
-				f' SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END)'
-				f' FROM {_TO_TABLE}{_to_w}',
+				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos), COUNT(*) FROM ('
+				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
+				f'         COUNT(*) AS cnt,'
+				f'         SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS pos'
+				f'  FROM {_TO_TABLE}{_to_w}'
+				f'  GROUP BY "Property_Name"'
+				f') sub',
 				_to_params
 			)
 			_row = _cur.fetchone()
-			if _row and _row[0] is not None:
-				avg_trade_out      = round(float(_row[0]), 2)
-				trade_out_count    = int(_row[1] or 0)
-				trade_out_positive = int(_row[2] or 0)
+			if _row and _row[0] is not None and _row[1] is not None:
+				_sum_prev = float(_row[0])
+				_sum_curr = float(_row[1])
+				_num_communities = int(_row[4] or 1)
+				avg_trade_out      = round((_sum_curr - _sum_prev) / _num_communities, 2)
+				trade_out_count    = int(_row[2] or 0)
+				trade_out_positive = int(_row[3] or 0)
 				if trade_out_count:
 					trade_out_pct_positive = round(trade_out_positive / trade_out_count * 100, 1)
+				# Weighted Trade Out % = Σ(New - Old) / Σ(Old) × 100
+				trade_out_wtd_pct = round((_sum_curr - _sum_prev) / _sum_prev * 100, 2) if _sum_prev > 0 else None
+		print(f'[TRADE_OUT] ref={_to_ref}, range={_to_month_start} to {_to_month_end}, SOT={len(_active_props.codes) if _active_props else 0}, expanded={len(_to_active_codes)}, trade_out={avg_trade_out}, count={trade_out_count}')
 
-		# New vs Renewal breakdown
+		# New vs Renewal breakdown (same sum-of-community-avgs approach)
 		_nv_w = _to_w + ' AND "Current_Lease_Rate_Type" IS NOT NULL'
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT "Current_Lease_Rate_Type", AVG("Trade_Out_$"::numeric), COUNT(*)'
-				f' FROM {_TO_TABLE}{_nv_w}'
-				f' GROUP BY "Current_Lease_Rate_Type"',
+				f'SELECT rate_type, SUM(avg_prev), SUM(avg_curr), SUM(cnt) FROM ('
+				f'  SELECT "Current_Lease_Rate_Type" AS rate_type,'
+				f'         AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
+				f'         COUNT(*) AS cnt'
+				f'  FROM {_TO_TABLE}{_nv_w}'
+				f'  GROUP BY "Property_Name", "Current_Lease_Rate_Type"'
+				f') sub GROUP BY rate_type',
 				_to_params
 			)
-			for _ltype, _avg, _cnt in (_cur.fetchall() or []):
+			for _ltype, _sum_pr, _sum_cr, _cnt in (_cur.fetchall() or []):
 				if not _ltype:
 					continue
+				_diff = round(float(_sum_cr) - float(_sum_pr), 2) if _sum_pr is not None and _sum_cr is not None else None
 				if 'renew' in str(_ltype).lower():
-					trade_out_renewal_avg   = round(float(_avg), 2) if _avg is not None else None
+					trade_out_renewal_avg   = _diff
 					trade_out_renewal_count = int(_cnt or 0)
 				else:
-					trade_out_new_avg   = round(float(_avg), 2) if _avg is not None else None
+					trade_out_new_avg   = _diff
 					trade_out_new_count = int(_cnt or 0)
 
-		# YoY: same month prior year
+		# YoY: weighted % for prior year, diff = current % − prior %
 		try:
 			_py_month_start = _to_month_start.replace(year=_to_month_start.year - 1)
 			_py_month_end = _to_month_end.replace(year=_to_month_end.year - 1)
@@ -25639,41 +30084,38 @@ def overview_page(request):
 			from datetime import timedelta as _tdd
 			_py_month_start = _to_month_start - _tdd(days=365)
 			_py_month_end = _to_month_end - _tdd(days=365)
-		_yoy_clauses = ['"Trade_Out_$" IS NOT NULL']
-		_yoy_prop_params = []
-		if allowed_property_names is not None:
-			if allowed_property_names:
-				_yoy_clauses.append('"Property_Name" IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
-				_yoy_prop_params.extend(allowed_property_names)
-			else:
-				_yoy_clauses.append('1=0')
+		_yoy_clauses = ['"Trade_Out_$" IS NOT NULL', '"Current_lease_Eff_Rent"::numeric > 0', '"Previous_Lease_Eff_Rent"::numeric > 0']
+		if _to_active_codes:
+			_yoy_clauses.append(
+				'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
+				+ ','.join(['%s'] * len(_to_active_codes)) + ')'
+			)
+		else:
+			_yoy_clauses.append('1=0')
 		_yoy_date_clause = '"Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s'
-		_yoy_portfolio = (
-			'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN '
-			'(SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly '
-			' WHERE enddateofmonth = %s AND equity_partner NOT ILIKE \'Livcor\')'
-		)
-		_yoy_w_curr = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause, _yoy_portfolio])
-		_yoy_w_py = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause, _yoy_portfolio])
-		import calendar as _yoy_cal
-		_py_kpi_end = date(_py_month_start.year, _py_month_start.month, _yoy_cal.monthrange(_py_month_start.year, _py_month_start.month)[1])
+		_yoy_w_py   = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
+		_yoy_code_params = list(_to_active_codes)
+		# Prior year weighted %
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO_TABLE}{_yoy_w_curr}',
-				_yoy_prop_params + [_to_month_start, _to_month_end, _to_ref]
+				f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
+				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
+				f'  FROM {_TO_TABLE}{_yoy_w_py}'
+				f'  GROUP BY "Property_Name"'
+				f') sub',
+				_yoy_code_params + [_py_month_start, _py_month_end]
 			)
 			_r = _cur.fetchone()
-			_curr_to = float(_r[0]) if _r and _r[0] is not None else None
-		with connection.cursor() as _cur:
-			_cur.execute(
-				f'SELECT AVG("Trade_Out_$"::numeric) FROM {_TO_TABLE}{_yoy_w_py}',
-				_yoy_prop_params + [_py_month_start, _py_month_end, _py_kpi_end]
-			)
-			_r = _cur.fetchone()
-			_py_to = float(_r[0]) if _r and _r[0] is not None else None
-		if _curr_to is not None and _py_to is not None:
-			trade_out_py_avg   = round(_py_to, 2)
-			trade_out_yoy_diff = round(_curr_to - _py_to, 2)
+			if _r and _r[0] is not None and _r[1] is not None:
+				_py_prev = float(_r[0])
+				_py_curr = float(_r[1])
+				_py_wtd_pct = round((_py_curr - _py_prev) / _py_prev * 100, 2) if _py_prev > 0 else None
+			else:
+				_py_wtd_pct = None
+		if trade_out_wtd_pct is not None and _py_wtd_pct is not None:
+			trade_out_py_avg   = _py_wtd_pct
+			trade_out_yoy_diff = round(trade_out_wtd_pct - _py_wtd_pct, 2)
 	except Exception:
 		pass
 
@@ -25750,6 +30192,34 @@ def overview_page(request):
 	except Exception as _rev_exc:
 		print(f'[OVERVIEW] revenue trend failed: {_rev_exc}')
 
+	# ── Current month: pull rental income from ISA (same metric, not Total Operating Revenue) ──
+	# The KPI table has NULL rental income for the current month until month-end close.
+	# ISA "Total Rental Income" matches KPI closely (within $0-0.7M).
+	if _is_current_month_selected:
+		try:
+			with connection.cursor() as _rev_isa_cur:
+				_rev_isa_cur.execute("""
+					SELECT COALESCE(SUM(i.amount), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Rental Income'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+				""", [_today.year, _today.month])
+				_isa_rental = _rev_isa_cur.fetchone()
+				if _isa_rental and _isa_rental[0] and float(_isa_rental[0]) > 0:
+					_cur_rev_label = _current_month_end.strftime('%b-%y')
+					_cur_rev_m = round(float(_isa_rental[0]) / 1_000_000, 2)
+					if rev_labels and rev_labels[-1] == _cur_rev_label:
+						rev_data[-1] = _cur_rev_m
+					else:
+						rev_labels.append(_cur_rev_label)
+						rev_data.append(_cur_rev_m)
+		except Exception as _rev_isa_exc:
+			print(f'[OVERVIEW] Current month rental income from ISA failed: {_rev_isa_exc}')
+
 	# ── Occupancy trend: recap-aware raw SQL ──
 	occ_labels, occ_data = [], []
 	try:
@@ -25777,11 +30247,145 @@ def overview_page(request):
 	except Exception as _occ_exc:
 		print(f'[OVERVIEW] occupancy trend failed: {_occ_exc}')
 
+	# ── Current month: replace/append with live occupancy from drill-through ──
+	# The snapshot table may not have current month data or it may be stale.
+	# Use the avg_occ we already computed from the drill-through.
+	if _is_current_month_selected and avg_occ > 0:
+		_cur_label = _current_month_end.strftime('%b-%y')
+		if occ_labels and occ_labels[-1] == _cur_label:
+			# Replace the last point with live data
+			occ_data[-1] = avg_occ
+		else:
+			# Append current month as a new point
+			occ_labels.append(_cur_label)
+			occ_data.append(avg_occ)
+
+	# ── Rent analysis trend: effective rent, gross rent, vacancy cost, concessions ──
+	rent_labels, eff_rent_data, gross_rent_data, vac_cost_data, conc_data = [], [], [], [], []
+	try:
+		with connection.cursor() as _cur:
+			# Effective rent + vacancy cost from lease trend (last snapshot per month)
+			_cur.execute(f"""
+				WITH last_snap AS (
+					SELECT EXTRACT(YEAR FROM a.snapshot_date)::int  AS yr,
+					       EXTRACT(MONTH FROM a.snapshot_date)::int AS mo,
+					       MAX(a.snapshot_date) AS snap
+					FROM web_ai.olympus_lease_trend_analysis a
+					LEFT JOIN web_ai.map_recap_finincials_property b
+					    ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
+					WHERE a.snapshot_date >= %s AND a.snapshot_date <= %s
+					  AND a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_occ_rls_filter}
+					GROUP BY 1, 2
+				)
+				SELECT ls.yr, ls.mo,
+				       AVG(a.effective_rent)                AS avg_eff,
+				       SUM(a.vacant_units_without_down_admin) * AVG(a.market_rent) AS vac_cost
+				FROM last_snap ls
+				JOIN web_ai.olympus_lease_trend_analysis a ON a.snapshot_date = ls.snap
+				LEFT JOIN web_ai.map_recap_finincials_property b
+				    ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
+				WHERE a.percentage_occupacy > 0
+				  AND a.equity_partner NOT ILIKE 'Livcor'
+				  {_occ_rls_filter}
+				GROUP BY ls.yr, ls.mo
+				ORDER BY ls.yr, ls.mo
+			""", _trend_rls_params_occ + _trend_rls_params_occ[2:])
+			for _yr, _mo, _eff, _vc in _cur.fetchall():
+				try:
+					rent_labels.append(datetime(int(_yr), int(_mo), 1).strftime('%b-%y'))
+				except Exception:
+					rent_labels.append(f"{_mo}-{_yr}")
+				eff_rent_data.append(round(_eff or 0, 0))
+				vac_cost_data.append(round((_vc or 0) / 1_000_000, 2))
+
+			# Gross rent from fact_lease (avg lease_rent of active leases each month)
+			_gross_rls = ''
+			_gross_params = [twelve_ago, _ref_aligned]
+			if allowed_property_numbers:
+				_g_ph = ','.join(['%s'] * len(allowed_property_numbers))
+				_gross_rls = f'AND du.property_number IN ({_g_ph})'
+				_gross_params.extend(allowed_property_numbers)
+			_cur.execute(f"""
+				WITH months AS (
+					SELECT generate_series(
+						DATE_TRUNC('month', %s::date),
+						DATE_TRUNC('month', %s::date),
+						INTERVAL '1 month'
+					)::date AS month_start
+				)
+				SELECT EXTRACT(YEAR FROM m.month_start)::int AS yr,
+				       EXTRACT(MONTH FROM m.month_start)::int AS mo,
+				       AVG(f.lease_rent::numeric) AS avg_gross
+				FROM months m
+				JOIN analytics.fact_lease f
+				    ON f.lease_start_date <= (m.month_start + INTERVAL '1 month' - INTERVAL '1 day')
+				   AND (f.lease_end_date >= m.month_start OR f.lease_end_date IS NULL)
+				   AND f.occupancy_status = 'Current resident'
+				   AND f.lease_rent IS NOT NULL
+				   AND f.lease_rent::numeric > 0 AND f.lease_rent::numeric < 10000
+				LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = f.site_id_property_unit_number
+				WHERE du.property_number NOT IN (SELECT DISTINCT property_code FROM web_ai.olympus_lease_trend_analysis WHERE equity_partner ILIKE 'Livcor')
+				  {_gross_rls}
+				GROUP BY 1, 2
+				ORDER BY 1, 2
+			""", _gross_params)
+			_gross_lookup = {(int(r[0]), int(r[1])): r[2] for r in _cur.fetchall()}
+			# Align gross rent to the same months as rent_labels
+			for lbl in rent_labels:
+				try:
+					_dt = datetime.strptime(lbl, '%b-%y')
+					_gv = _gross_lookup.get((_dt.year, _dt.month))
+					gross_rent_data.append(round(float(_gv or 0), 0))
+				except Exception:
+					gross_rent_data.append(0)
+	except Exception as _rent_exc:
+		print(f'[OVERVIEW] rent analysis trend failed: {_rent_exc}')
+
+	# Concessions from IncomeStatementActual (account codes 4330*)
+	_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+	try:
+		_conc_qs = (
+			IncomeStatementActual.objects
+			.filter(account_code__in=_conc_codes, is_summary_line=False)
+			.filter(year__gte=twelve_ago.year)
+		)
+		if allowed_property_numbers:
+			_conc_qs = _conc_qs.filter(property_code__in=allowed_property_numbers)
+		_conc_rows = (
+			_conc_qs
+			.values('year', 'month')
+			.annotate(total=Sum('amount'))
+			.order_by('year', 'month')
+		)
+		# Build a lookup: (yr, mo) → abs concessions in $M
+		_conc_lookup = {}
+		for r in _conc_rows:
+			_conc_lookup[(r['year'], r['month'])] = round(abs(float(r['total'] or 0)) / 1_000_000, 2)
+		# Align concession data to rent_labels months
+		for lbl in rent_labels:
+			try:
+				_dt = datetime.strptime(lbl, '%b-%y')
+				conc_data.append(_conc_lookup.get((_dt.year, _dt.month), 0))
+			except Exception:
+				conc_data.append(0)
+	except Exception as _conc_exc:
+		print(f'[OVERVIEW] concessions trend failed: {_conc_exc}')
+		conc_data = [0] * len(rent_labels)
+
 	# ── State breakdown via vw_property_source_of_truth + recap-aware join ──
+	# Follows the same history-vs-current rules as the KPI cards:
+	#   Current month  → latest snapshot for units/occ, ISA for revenue
+	#   Historical     → period snapshot for units/occ, KPI for revenue
+	#   Active props   → not sold as of the selected period
 	regional_data = []
 	try:
+		# Use latest_snap_date for current month (matches KPI card _count_snap logic)
+		_reg_snap_date = latest_snap_date if _is_current_month_selected else _display_snap_date
 		_rls_prop_filter = ''
-		_rls_params = [_display_snap_date, latest_kpi_date]
+		_extra_filters = ''
+		_rls_params = []
 		if allowed_property_numbers is not None and allowed_property_numbers:
 			_ph = ','.join(['%s'] * len(allowed_property_numbers))
 			_rls_prop_filter = f'AND sot.property_code IN ({_ph})'
@@ -25790,6 +30394,46 @@ def overview_page(request):
 			_ph = ','.join(['%s'] * len(allowed_property_names))
 			_rls_prop_filter = f'AND sot.community_name IN ({_ph})'
 			_rls_params.extend(allowed_property_names)
+		# Apply page-level state filter
+		if _state_property_numbers is not None and _state_property_numbers:
+			_st_ph = ','.join(['%s'] * len(_state_property_numbers))
+			_extra_filters += f' AND sot.property_code IN ({_st_ph})'
+			_rls_params.extend(_state_property_numbers)
+		elif _state_property_numbers is not None:
+			# State selected but no matching properties — force empty result
+			_extra_filters += ' AND 1=0'
+		# Active properties: include properties not yet sold as of selected period
+		_sold_filter = 'AND sot.original_sold_date IS NULL'
+		_sold_params = []
+		if _selected_as_of and not _is_current_month_selected:
+			_sold_filter = 'AND (sot.original_sold_date IS NULL OR sot.original_sold_date > %s)'
+			_sold_params = [_selected_as_of]
+		# Current month: use ISA for revenue (KPI has NULL); historical: use KPI
+		if _is_current_month_selected:
+			_rev_cte = """rev AS (
+				SELECT s2.property_code::int AS true_property_code,
+				       SUM(i.amount) AS total_rental_income
+				FROM web_ai.income_statement_actual i
+				JOIN web_ai.vw_property_source_of_truth s2
+					ON s2.property_code::text = i.property_code
+					AND s2.is_current_flag = 'Y'
+				WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+				AND i.account_name = 'Total Operating Revenue'
+				AND LOWER(COALESCE(s2.equity_partner,'')) NOT LIKE '%%livcor%%'
+				GROUP BY s2.property_code
+			),"""
+			_rev_params = [_today.year, _today.month]
+		else:
+			_rev_cte = """rev AS (
+				SELECT
+					COALESCE(b.property_id, a.property_code) AS true_property_code,
+					a.total_rental_income
+				FROM web_ai.olympus_lease_kpis_trend_monthly a
+				LEFT JOIN web_ai.map_recap_finincials_property b
+					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
+				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
+			),"""
+			_rev_params = [latest_kpi_date]
 		_map_sql = f"""
 			WITH snap AS (
 				SELECT
@@ -25800,10 +30444,11 @@ def overview_page(request):
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.snapshot_date = %s AND a.equity_partner NOT ILIKE 'Livcor'
 			),
+			{_rev_cte}
 			kpi AS (
 				SELECT
 					COALESCE(b.property_id, a.property_code) AS true_property_code,
-					a.total_rental_income, a.delinquency, a.exposure
+					a.delinquency, a.exposure
 				FROM web_ai.olympus_lease_kpis_trend_monthly a
 				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
@@ -25826,26 +30471,29 @@ def overview_page(request):
 			SELECT
 				sot.state,
 				COUNT(DISTINCT sot.property_code)                                                             AS property_count,
-				SUM(COALESCE(s.total_units, sot.unit_count))                                                  AS total_units,
+				SUM(s.total_units)                                                                            AS total_units,
 				ROUND(AVG(CASE WHEN s.percentage_occupacy > 0 THEN s.percentage_occupacy END)::numeric, 1)   AS avg_occupancy,
-				ROUND(SUM(k.total_rental_income) / 1000000.0, 2)                                             AS revenue_m,
+				ROUND(SUM(r.total_rental_income) / 1000000.0, 2)                                             AS revenue_m,
 				ROUND(AVG(CASE WHEN k.delinquency BETWEEN 0 AND 1 THEN k.delinquency * 100 END)::numeric, 2) AS avg_delinquency,
 				ROUND(AVG(CASE WHEN k.exposure    BETWEEN 0 AND 1 THEN k.exposure    * 100 END)::numeric, 2) AS avg_exposure,
 				ROUND(AVG(c.avg_concession)::numeric, 0)                                                     AS avg_concessions
 			FROM web_ai.vw_property_source_of_truth sot
-			LEFT JOIN snap        s ON s.true_property_code = sot.property_code
+			INNER JOIN snap       s ON s.true_property_code = sot.property_code
+			LEFT JOIN rev         r ON r.true_property_code = sot.property_code
 			LEFT JOIN kpi         k ON k.true_property_code = sot.property_code
 			LEFT JOIN concessions c ON c.true_property_code = sot.property_code
 			WHERE sot.property_code IS NOT NULL
-				AND sot.original_sold_date IS NULL
+				{_sold_filter}
 				AND sot.equity_partner NOT ILIKE 'Livcor'
 				AND sot.state IS NOT NULL AND TRIM(sot.state) != ''
 				{_rls_prop_filter}
+				{_extra_filters}
 			GROUP BY sot.state
-			ORDER BY SUM(COALESCE(s.total_units, sot.unit_count)) DESC NULLS LAST
+			ORDER BY SUM(s.total_units) DESC NULLS LAST
 		"""
+		_all_params = [_reg_snap_date] + _rev_params + [latest_kpi_date] + _sold_params + _rls_params
 		with connection.cursor() as _cur:
-			_cur.execute(_map_sql, _rls_params)
+			_cur.execute(_map_sql, _all_params)
 			for _state, _props, _units, _occ, _rev, _delq, _expo, _con in _cur.fetchall():
 				regional_data.append({
 					'name':        (_state or '').strip(),
@@ -25860,35 +30508,94 @@ def overview_page(request):
 	except Exception as _map_exc:
 		print(f'[OVERVIEW] heat map data failed: {_map_exc}')
 
-	# ── Recent Activity feed ──
-	activity_feed = _build_activity_feed()
+	# ── Recent Activity feed ── (removed from template; API endpoint still available)
+
+	# ── 6-month revenue & occupancy forecast ──
+	forecast_data = _build_revenue_occupancy_forecast()
+
+	# ── Forecast accuracy tracker ──
+	# Save current forecast to DB table. On next load, compare saved predictions
+	# against actuals for months that have since closed.
+	forecast_accuracy = []
+	try:
+		# Load earliest saved forecast per label from DB (oldest prediction = fairest comparison)
+		with connection.cursor() as _btc:
+			_btc.execute('''
+				SELECT DISTINCT ON (label) label, occupancy, revenue, forecast_date
+				FROM web_ai.forecast_history
+				ORDER BY label, forecast_date
+			''')
+			_fc_months = {r[0]: {'occ': float(r[1]), 'rev': float(r[2]), 'saved': r[3].isoformat()} for r in _btc.fetchall()}
+
+		# Compare saved predictions against actuals
+		if _fc_months:
+			with connection.cursor() as _btc:
+				_btc.execute('''
+					SELECT DATE_TRUNC('month', snapshot_date)::date AS mo,
+					       ROUND(SUM(occupied_units)::numeric / NULLIF(SUM(total_units), 0) * 100, 1) AS occ
+					FROM web_ai.olympus_lease_trend_analysis
+					WHERE snapshot_date >= %s AND snapshot_date < %s
+					  AND equity_partner NOT ILIKE 'Livcor'
+					GROUP BY 1 ORDER BY 1
+				''', [date(_today.year - 1, _today.month, 1), _today.replace(day=1)])
+				_act_occ = {r[0].strftime('%b-%y'): float(r[1]) for r in _btc.fetchall()}
+
+			with connection.cursor() as _btc:
+				_btc.execute('''
+					SELECT DATE_TRUNC('month', k.enddateofmonth)::date AS mo,
+					       ROUND(SUM(k.total_rental_income) / 1000000.0, 2) AS rev
+					FROM web_ai.olympus_lease_kpis_trend_monthly k
+					WHERE k.enddateofmonth >= %s AND k.enddateofmonth < %s
+					  AND k.total_rental_income IS NOT NULL
+					  AND k.equity_partner NOT ILIKE 'Livcor'
+					GROUP BY 1 ORDER BY 1
+				''', [date(_today.year - 1, _today.month, 1), _today.replace(day=1)])
+				_act_rev = {r[0].strftime('%b-%y'): float(r[1]) for r in _btc.fetchall()}
+
+			for lbl in sorted(_fc_months.keys()):
+				if lbl in _act_occ:
+					fc = _fc_months[lbl]
+					act_rev = _act_rev.get(lbl)
+					forecast_accuracy.append({
+						'month': lbl,
+						'fc_occ': fc['occ'],
+						'act_occ': _act_occ[lbl],
+						'occ_err': round(fc['occ'] - _act_occ[lbl], 1),
+						'fc_rev': fc['rev'],
+						'act_rev': act_rev,
+						'rev_err': round(fc['rev'] - act_rev, 2) if act_rev else None,
+					})
+			# Keep only the 3 most recent
+			forecast_accuracy = forecast_accuracy[-3:]
+
+		# Save current forecast to DB (upsert today's predictions)
+		if forecast_data and forecast_data.get('labels'):
+			with connection.cursor() as _btc:
+				for i, lbl in enumerate(forecast_data['labels']):
+					_btc.execute('''
+						INSERT INTO web_ai.forecast_history (forecast_date, label, occupancy, revenue)
+						VALUES (%s, %s, %s, %s)
+						ON CONFLICT (forecast_date, label)
+						DO UPDATE SET occupancy = EXCLUDED.occupancy, revenue = EXCLUDED.revenue
+					''', [_today, lbl, forecast_data['occupancy'][i], forecast_data['revenue'][i]])
+				# Prune entries older than 6 months
+				_cutoff = date(_today.year, _today.month - 6, 1) if _today.month > 6 else date(_today.year - 1, _today.month + 6, 1)
+				_btc.execute('DELETE FROM web_ai.forecast_history WHERE forecast_date < %s', [_cutoff])
+	except Exception:
+		pass
 
 	# ── Property list & unit count ──
-	# When a historical as-of date is selected, build from the snapshot so
-	# Communities/Units counts match the selected period.
-	# For the current month, use the live drill-through view.
+	# Both current and historical months use vw_property_source_of_truth
+	# (via get_active_properties_for_period) as the single source of truth
+	# for which properties are active and their unit counts.
+	# Current month: unit counts from drill-through (live).
+	# Historical months: unit counts from SOT unit_count field.
 	property_list = []
 	property_list_with_units = []  # [{name, units, code}, ...]
 	portfolio_unit_count = 0
-	_use_snapshot_for_props = bool(_selected_as_of and _selected_as_of < date.today().replace(day=1))
 	try:
-		if _use_snapshot_for_props and _display_snap_date:
-			# ── Historical: build from snapshot ──
-			_snap_rows = list(
-				current_snap.filter(property_name__isnull=False)
-				.exclude(property_name='')
-				.values('property_name', 'property_number', 'total_units')
-				.order_by('property_name')
-			)
-			for _sr in _snap_rows:
-				_pn = _sr['property_name']
-				_pc = _sr['property_number']
-				_tu = int(_sr['total_units'] or 0)
-				property_list.append(_pn)
-				property_list_with_units.append({'name': _pn, 'units': _tu, 'code': _pc or ''})
-				portfolio_unit_count += _tu
-		else:
-			# ── Current: build from live drill-through view, excluding Livcor and sold properties ──
+		if _is_current_month_selected:
+			# ── Current month: SOT for the property list, drill-through for unit counts ──
 			_occ_view = 'web_ai.total_unit_occupancy_drill_through'
 			_plist_sql = (
 				"SELECT d.community_name, COUNT(*) as unit_count FROM " + _occ_view + " d"
@@ -25910,12 +30617,16 @@ def overview_page(request):
 			elif _state_filter:
 				_plist_sql += ' AND 1=0'
 			_plist_sql += ' GROUP BY d.community_name ORDER BY d.community_name'
-			# Build name->code map for enrichment
 			_comm_name_code = {}
 			try:
-				_comm_code_sql = "SELECT d.community_name, MIN(d.property_code) FROM web_ai.total_unit_occupancy_drill_through d LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL) GROUP BY d.community_name"
 				with connection.cursor() as _cc:
-					_cc.execute(_comm_code_sql)
+					_cc.execute(
+						"SELECT d.community_name, MIN(d.property_code)"
+						" FROM web_ai.total_unit_occupancy_drill_through d"
+						" LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name"
+						" WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL)"
+						" GROUP BY d.community_name"
+					)
 					for _cn, _pc in _cc.fetchall():
 						if _cn and _pc:
 							_comm_name_code[_cn.strip()] = _pc
@@ -25927,28 +30638,28 @@ def overview_page(request):
 					property_list.append(r[0])
 					property_list_with_units.append({'name': r[0], 'units': int(r[1]), 'code': _comm_name_code.get(r[0].strip(), '')})
 					portfolio_unit_count += int(r[1])
-		# Add recapped properties from snapshot
-		_plist_name_set = set(property_list)
-		for _old_num, _new_num in _recap_map.items():
-			_recap_name = _recap_names.get(_new_num)
-			if not _recap_name or _recap_name in _plist_name_set:
-				continue
-			if _old_num not in _snap_prop_numbers:
-				continue
-			try:
-				with connection.cursor() as _rc:
-					_rc.execute(
-						"SELECT total_units FROM web_ai.olympus_lease_trend_analysis "
-						"WHERE property_code = %s AND snapshot_date = %s LIMIT 1",
-						[_old_num, _display_snap_date]
-					)
-					_rc_row = _rc.fetchone()
-					if _rc_row and _rc_row[0]:
-						property_list.append(_recap_name)
-						property_list_with_units.append({'name': _recap_name, 'units': int(_rc_row[0]), 'code': _new_num})
-						portfolio_unit_count += int(_rc_row[0])
-			except Exception:
-				pass
+		else:
+			# ── Historical: use SOT (get_active_properties_for_period) for property list + unit_count ──
+			_sot_codes = _active_props.code_list() if _active_props else []
+			if _sot_codes:
+				_sot_ph = ','.join(['%s'] * len(_sot_codes))
+				with connection.cursor() as _sot_cur:
+					_sot_cur.execute(f"""
+						SELECT community_name, property_code, unit_count
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_sot_ph})
+						ORDER BY community_name
+					""", _sot_codes)
+					_seen_names = set()
+					for _sn, _sc, _su in _sot_cur.fetchall():
+						_sn = (_sn or '').strip()
+						if not _sn or _sn in _seen_names:
+							continue
+						_seen_names.add(_sn)
+						_su = int(_su or 0)
+						property_list.append(_sn)
+						property_list_with_units.append({'name': _sn, 'units': _su, 'code': _sc or ''})
+						portfolio_unit_count += _su
 		property_list_with_units.sort(key=lambda x: x['name'].lower())
 		property_list.sort(key=str.lower)
 	except Exception as _ov_exc:
@@ -25956,6 +30667,128 @@ def overview_page(request):
 		property_list = []
 		property_list_with_units = []
 		portfolio_unit_count = 0
+
+	# ── Override total_units/total_properties from the property list ──
+	# The property list is built from the SOT (get_active_properties_for_period)
+	# which is the single source of truth. The snapshot table may not have all
+	# active properties. Use portfolio_unit_count for both current and historical.
+	if portfolio_unit_count > 0:
+		total_units = portfolio_unit_count
+		total_properties = len(property_list)
+
+	# ── Override avg_occ from the same source as the occupancy popup ──
+	# Current month: drill-through unit statuses. Historical: PIT reconstruction.
+	try:
+		if _is_current_month_selected:
+			with connection.cursor() as _oa_cur:
+				_oa_cur.execute("""
+					SELECT
+						COUNT(*) AS total,
+						COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'
+							AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')
+						) AS occupied
+					FROM web_ai.total_unit_occupancy_drill_through d
+					LEFT JOIN web_ai.vw_property_source_of_truth sot
+						ON sot.community_name = d.community_name
+					WHERE d.community_name IS NOT NULL
+						AND d.equity_partner NOT ILIKE '%%Livcor%%'
+						AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'
+						AND (sot.original_sold_date IS NULL)
+				""")
+				_oa_row = _oa_cur.fetchone()
+				if _oa_row and _oa_row[0] > 0:
+					avg_occ = round(_oa_row[1] / _oa_row[0] * 100, 1)
+		else:
+			_oa_date = _selected_as_of or date.today()
+			_oa_codes = list(_active_props.codes) if _active_props else []
+			# Expand with old recap codes (same as occupancy popup)
+			_oa_recap_rev = _active_props.recap_reverse if _active_props else {}
+			_oa_expanded = list(_oa_codes)
+			for _oa_nc in _oa_codes:
+				_oa_oc = _oa_recap_rev.get(_oa_nc)
+				if _oa_oc and _oa_oc not in _oa_expanded:
+					_oa_expanded.append(_oa_oc)
+			if _oa_expanded:
+				_oa_ph = ','.join(['%s'] * len(_oa_expanded))
+				with connection.cursor() as _oa_cur:
+					_oa_cur.execute(f"""
+						SELECT
+							COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE
+								fl.move_in_date IS NOT NULL
+								AND fl.move_in_date <= %s
+								AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+							) AS occupied
+						FROM web_ai.unit_level_details d
+						LEFT JOIN LATERAL (
+							SELECT fl2.move_in_date, fl2.moved_out_date
+							FROM web_ai.vw_fact_lease fl2
+							WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+							  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+							  AND fl2.move_in_date IS NOT NULL
+							  AND fl2.move_in_date <= %s
+							  AND fl2.lease_start_date <= %s
+							ORDER BY fl2.lease_start_date DESC, fl2.move_in_date DESC
+							LIMIT 1
+						) fl ON true
+						WHERE d.property_number IN ({_oa_ph})
+						  AND COALESCE(d.floor_plan,'') NOT ILIKE '%%retail%%'
+						  AND COALESCE(d.unit_number,'') NOT ILIKE '%%retail%%'
+					""", [_oa_date, _oa_date, _oa_date, _oa_date] + _oa_expanded)
+					_oa_row = _oa_cur.fetchone()
+					if _oa_row and _oa_row[0] > 0:
+						avg_occ = round(_oa_row[1] / _oa_row[0] * 100, 1)
+	except Exception as _oa_exc:
+		print(f'[OVERVIEW] Occupancy override failed: {_oa_exc}')
+
+	# ── Override total_revenue from SOT-based active property set ──
+	# Same approach as Total Units and Occupancy — use SOT to determine which
+	# properties are active, then sum revenue from KPI (historical) or ISA (current).
+	try:
+		_rv_codes = list(_active_props.codes) if _active_props else []
+		_rv_recap_rev = _active_props.recap_reverse if _active_props else {}
+		_rv_expanded = list(_rv_codes)
+		for _rvnc in _rv_codes:
+			_rvoc = _rv_recap_rev.get(_rvnc)
+			if _rvoc and _rvoc not in _rv_expanded:
+				_rv_expanded.append(_rvoc)
+		if _is_current_month_selected:
+			# Current month: ISA
+			with connection.cursor() as _rv_cur:
+				_rv_cur.execute("""
+					SELECT COALESCE(SUM(i.amount), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN web_ai.vw_property_source_of_truth s
+						ON s.property_code::text = i.property_code
+						AND s.is_current_flag = 'Y'
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					AND i.account_name = 'Total Operating Revenue'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+					AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+				""", [_today.year, _today.month])
+				_rv_row = _rv_cur.fetchone()
+				if _rv_row and _rv_row[0]:
+					total_revenue = float(_rv_row[0])
+					total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
+		elif _rv_expanded:
+			# Historical: KPI table with expanded recap codes
+			_rv_date = _selected_as_of or latest_kpi_date
+			if _rv_date:
+				_rv_ph = ','.join(['%s'] * len(_rv_expanded))
+				with connection.cursor() as _rv_cur:
+					_rv_cur.execute(f"""
+						SELECT COALESCE(SUM(total_rental_income), 0)
+						FROM web_ai.olympus_lease_kpis_trend_monthly
+						WHERE enddateofmonth = %s
+						AND property_code IN ({_rv_ph})
+						AND total_rental_income IS NOT NULL
+					""", [_rv_date] + _rv_expanded)
+					_rv_row = _rv_cur.fetchone()
+					if _rv_row and _rv_row[0]:
+						total_revenue = float(_rv_row[0])
+						total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
+	except Exception as _rv_exc:
+		print(f'[OVERVIEW] Revenue override failed: {_rv_exc}')
 
 	# ── LOCKED: Exposure card = same source as popup module ──
 	# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
@@ -25966,8 +30799,11 @@ def overview_page(request):
 	try:
 		if _is_current_month_selected:
 			# ── Current month: live drill-through (matches popup) ──
+			# Include all Vacant types, all NTV types, and Expiring
+			# (occupied units whose lease ends within 8-week window).
 			from datetime import timedelta as _exp_td
 			_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
+			_exp_today = date.today().strftime('%Y-%m-%d')
 			_kpi_prop_names = set(
 				current_kpi.values_list('property_name', flat=True).distinct()
 			)
@@ -25977,39 +30813,53 @@ def overview_page(request):
 					       COUNT(*) AS total_units,
 					       COUNT(*) FILTER (
 					           WHERE type IN (%s, %s)
-					           AND move_out_date::date <= %s
-					       ) AS vacant_not_leased,
+					       ) AS vacant,
 					       COUNT(*) FILTER (
 					           WHERE type = %s
-					           AND move_out_date::date <= %s
-					       ) AS ntv_not_leased
-					FROM web_ai.total_unit_occupancy_drill_through
+					       ) AS ntv,
+					       COUNT(*) FILTER (
+					           WHERE type IS NULL
+					           AND "Lease End"::date > %s
+					           AND "Lease End"::date <= %s
+					           AND NOT EXISTS (
+					               SELECT 1 FROM web_ai.vw_fact_lease _fl
+					               WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+					                 AND _fl.lease_end_date > dt."Lease End"::date
+					                 AND _fl.lease_start_date BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+					                                             AND dt."Lease End"::date + INTERVAL '30 days'
+					           )
+					       ) AS expiring
+					FROM web_ai.total_unit_occupancy_drill_through dt
 					WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 					GROUP BY community_name
-				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready', _exp_cutoff,
-				      'NTV Not Leased', _exp_cutoff])
+				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
+				      'NTV Not Leased',
+				      _exp_today, _exp_cutoff])
 				_exp_total = 0
 				_exp_exposed = 0
-				for _name, _units, _vac, _ntv in _ov_exp_cur.fetchall():
+				for _name, _units, _vac, _ntv, _expiring in _ov_exp_cur.fetchall():
 					if not _name or not _units:
 						continue
 					if _kpi_prop_names and _name not in _kpi_prop_names:
 						continue
 					_exp_total += _units
-					_exp_exposed += (_vac or 0) + (_ntv or 0)
+					_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
 				if _exp_total > 0:
 					live_exposure = round(_exp_exposed / _exp_total * 100, 2)
 					exposure_unit_count = _exp_exposed
 					exposure_total_units = _exp_total
 		else:
 			# ── Historical month: PIT reconstruction (matches popup) ──
+			# Same exclusions as current month: Vacant not leased, NTV not leased,
+			# Expiring not renewed.  Uses NOT EXISTS against vw_fact_lease.
 			from datetime import timedelta as _exp_td
 			_ov_exp_date = _selected_as_of or latest_kpi_date or _today
 			_ov_exp_end = _ov_exp_date + _exp_td(days=56)
 			with connection.cursor() as _ov_exp_cur:
 				_ov_exp_cur.execute("""
 					WITH unit_status AS (
-						SELECT d.property_name,
+						SELECT d.site_id_property_unit_number AS sid,
+							fl.lease_end_date AS current_lease_end,
 							CASE
 								WHEN fl.move_in_date IS NOT NULL
 									 AND fl.move_in_date <= %s
@@ -26036,10 +30886,19 @@ def overview_page(request):
 						)
 					)
 					SELECT COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+						COUNT(*) FILTER (WHERE pit_status = 'Vacant'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+						) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
+						) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
+							AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
+								AND _fl.lease_end_date > current_lease_end
+								AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
+						) AS exposed
 					FROM unit_status
 				""", [_ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_date, _ov_exp_end,
-				      _ov_exp_date, _ov_exp_date, _ov_exp_date])
+				      _ov_exp_date, _ov_exp_date, _ov_exp_date,
+				      _ov_exp_date, _ov_exp_date])
 				_ov_exp_r = _ov_exp_cur.fetchone()
 				if _ov_exp_r and _ov_exp_r[0] and _ov_exp_r[0] > 0:
 					live_exposure = round(float(_ov_exp_r[1]) / float(_ov_exp_r[0]) * 100, 2)
@@ -26047,6 +30906,57 @@ def overview_page(request):
 					exposure_total_units = int(_ov_exp_r[0])
 	except Exception as _ov_exp_exc:
 		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
+
+	# ── Prior-year exposure using same PIT reconstruction (cached monthly) ──
+	exp_py_rate = None
+	try:
+		if latest_kpi_date:
+			from datetime import timedelta as _exp_py_td
+			_exp_py_cache_key = f'overview_exp_py_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			exp_py_rate = _ov_cache.get(_exp_py_cache_key)
+			if exp_py_rate is None:
+				_exp_py_date = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+				_exp_py_end = _exp_py_date + _exp_py_td(days=56)
+				with connection.cursor() as _exp_py_cur:
+					_exp_py_cur.execute("""
+						WITH unit_status AS (
+							SELECT d.property_name,
+								CASE
+									WHEN fl.move_in_date IS NOT NULL
+										 AND fl.move_in_date <= %s
+										 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
+									THEN CASE
+										WHEN fl.notice_given_date IS NOT NULL AND fl.notice_given_date <= %s THEN 'NTV'
+										WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
+										ELSE 'Occupied'
+									END
+									ELSE 'Vacant'
+								END AS pit_status
+							FROM web_ai.unit_level_details d
+							LEFT JOIN LATERAL (
+								SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
+								FROM web_ai.vw_fact_lease fl2
+								WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
+								  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
+								  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
+								ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
+							) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
+							WHERE d.property_number IN (
+								SELECT property_code FROM web_ai.olympus_lease_kpis_trend_monthly
+								WHERE enddateofmonth = %s AND equity_partner NOT ILIKE '%%Livcor%%'
+							)
+						)
+						SELECT COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE pit_status IN ('Vacant','NTV','Expiring')) AS exposed
+						FROM unit_status
+					""", [_exp_py_date, _exp_py_date, _exp_py_date, _exp_py_date, _exp_py_end,
+					      _exp_py_date, _exp_py_date, _exp_py_date])
+					_exp_py_row = _exp_py_cur.fetchone()
+					if _exp_py_row and _exp_py_row[0] and _exp_py_row[0] > 0:
+						exp_py_rate = round(float(_exp_py_row[1]) / float(_exp_py_row[0]) * 100, 2)
+						_ov_cache.set(_exp_py_cache_key, exp_py_rate, None)
+	except Exception as _exp_py_exc:
+		print(f'[OVERVIEW] Prior-year exposure failed: {_exp_py_exc}')
 
 	# ── Year-over-Year for Portfolio Health cards ──
 	health_yoy = {}
@@ -26113,7 +31023,7 @@ def overview_page(request):
 						return None
 
 				# Exposure: use live_exposure for current (pp diff, up = bad)
-				health_yoy['exposure'] = _pp_yoy(live_exposure, py_exposure_pct)
+				health_yoy['exposure'] = _pp_yoy(live_exposure, exp_py_rate) if exp_py_rate is not None else _pp_yoy(live_exposure, py_exposure_pct)
 				# Delinquency: pp diff, up = bad
 				health_yoy['delinquency'] = _pp_yoy(avg_delinquency, py_delinquency_pct)
 				# Service requests: relative % change, up = bad
@@ -26125,6 +31035,12 @@ def overview_page(request):
 	except Exception as _yoy_exc:
 		print('Overview health YoY failed:', _yoy_exc)
 		health_yoy = {}
+
+	# Attach revenue YoY (computed earlier, outside health_yoy try block)
+	if _rev_yoy:
+		health_yoy['revenue'] = _rev_yoy
+	if _exp_yoy:
+		health_yoy['expense'] = _exp_yoy
 
 	# ── Same-store KPI computation ──
 	# For the snapshot month, exclude properties acquired or sold during that month.
@@ -26219,19 +31135,21 @@ def overview_page(request):
 			avg_turn_time=Avg('average_turn_time'),
 		)
 		ss_del = ss_kpi.filter(delinquency__gte=0, delinquency__lte=1).aggregate(avg_del=Avg('delinquency'))
+		# Renewal conversion: placeholder — will be overridden by snapshot
+		# data after property_snapshots_api is called (line ~29650+).
 		ss_rc = ss_kpi.aggregate(
 			avg_rc=Avg('renewel_conversion'),
 			total_exp=Sum('expirations'),
 			total_ren=Sum('renewed'),
 		)
+		ss_avg_rc = round((ss_rc.get('avg_rc') or 0) * 100, 1)
+		ss_rc_exp = int(ss_rc.get('total_exp') or 0)
+		ss_rc_ren = int(ss_rc.get('total_ren') or 0)
 
 		ss_avg_exposure = round((ss_health.get('avg_exposure') or 0) * 100, 2)
 		ss_avg_delinquency = round((ss_del.get('avg_del') or 0) * 100, 2)
 		ss_total_service = int(ss_health.get('total_service_req') or 0)
 		ss_avg_turn = round(ss_health.get('avg_turn_time') or 0, 1)
-		ss_avg_rc = round((ss_rc.get('avg_rc') or 0) * 100, 1)
-		ss_rc_exp = int(ss_rc.get('total_exp') or 0)
-		ss_rc_ren = int(ss_rc.get('total_ren') or 0)
 
 		# Same-store trade out (overall + new vs renewal breakdown)
 		ss_avg_trade_out = None
@@ -26362,60 +31280,100 @@ def overview_page(request):
 		print(f'[OVERVIEW] same-store KPI computation failed: {_ss_kpi_exc}')
 		ss_data = {}
 
-	def _build_revenue_by_property(kpi_qs):
-		"""Build revenue-by-property data for the house icon modal."""
+	def _build_revenue_by_property_sot():
+		"""Build revenue-by-property using SOT as the authority for active properties.
+		Current month: ISA (Total Operating Revenue).
+		Historical: KPI table with expanded recap codes.
+		All SOT-active properties appear; those without revenue show $0.
+		"""
 		try:
-			rows = list(kpi_qs.filter(total_rental_income__isnull=False).values(
-				'property_number', 'property_name', 'total_rental_income'
-			).order_by('-total_rental_income'))
-			return {
-				'label': 'Monthly Revenue',
-				'unit': '',
-				'prefix': '$',
-				'rows': [{'name': r['property_name'], 'code': r['property_number'], 'value': round(float(r['total_rental_income']))} for r in rows if r['property_name'] and r['total_rental_income']],
-			}
-		except Exception:
-			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
+			_rb_codes = list(_active_props.codes) if _active_props else []
+			_rb_recap_rev = _active_props.recap_reverse if _active_props else {}
+			_rb_expanded = list(_rb_codes)
+			for _rbnc in _rb_codes:
+				_rboc = _rb_recap_rev.get(_rbnc)
+				if _rboc and _rboc not in _rb_expanded:
+					_rb_expanded.append(_rboc)
 
-	def _build_current_month_revenue_by_property():
-		"""Current month revenue from income_statement_actual (MTD) when KPI has no revenue."""
-		try:
-			_rev_rows = []
-			_rev_seen = set()
-			with connection.cursor() as _rev_cur:
-				_rev_cur.execute("""
-					SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
-					FROM web_ai.income_statement_actual i
-					JOIN web_ai.vw_property_source_of_truth s
-						ON s.property_code::text = i.property_code
-						AND s.is_current_flag = 'Y'
-					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-					AND i.account_name = 'Total Operating Revenue'
-					AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
-					GROUP BY s.community_name, s.property_code
-					ORDER BY SUM(i.amount) DESC
-				""", [_today.year, _today.month])
-				for _rn, _rc, _ra in _rev_cur.fetchall():
-					if _rn and _ra is not None:
-						_rev_seen.add(_rn)
-						_rev_rows.append({'name': _rn, 'code': int(_rc), 'value': round(float(_ra))})
-			# Filter to only current KPI properties (remove extras from ISA/SOT)
-			_kpi_names = set(current_kpi.values_list('property_name', flat=True).distinct())
-			_rev_rows = [r for r in _rev_rows if r['name'] in _kpi_names]
-			_rev_seen = {r['name'] for r in _rev_rows}
-			# Backfill active KPI properties with $0 if missing from ISA
-			for _kr in current_kpi.values('property_name', 'property_number').distinct():
-				if _kr['property_name'] and _kr['property_name'] not in _rev_seen:
-					_rev_rows.append({'name': _kr['property_name'], 'code': _kr['property_number'], 'value': 0})
-			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': _rev_rows}
-		except Exception:
-			return {'label': 'Monthly Revenue (MTD)', 'unit': '', 'prefix': '$', 'rows': []}
+			# SOT property list
+			_rb_sot = {}  # name -> code
+			if _rb_codes:
+				_rb_ph = ','.join(['%s'] * len(_rb_codes))
+				with connection.cursor() as _rbc:
+					_rbc.execute(f"""
+						SELECT community_name, property_code
+						FROM web_ai.vw_property_source_of_truth
+						WHERE property_code IN ({_rb_ph})
+					""", _rb_codes)
+					for _rbn, _rbc_code in _rbc.fetchall():
+						_rbn = (_rbn or '').strip()
+						if _rbn and _rbn not in _rb_sot:
+							_rb_sot[_rbn] = int(_rbc_code) if _rbc_code else 0
+
+			# Revenue data
+			_rb_rev_by_name = {}
+			_rb_rev_by_code = {}
+			if _is_current_month_selected:
+				with connection.cursor() as _rbc:
+					_rbc.execute("""
+						SELECT s.community_name, s.property_code, SUM(i.amount) as revenue
+						FROM web_ai.income_statement_actual i
+						JOIN web_ai.vw_property_source_of_truth s
+							ON s.property_code::text = i.property_code AND s.is_current_flag = 'Y'
+						WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+						AND i.account_name = 'Total Operating Revenue'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT LIKE '%%livcor%%'
+						AND LOWER(COALESCE(s.equity_partner,'')) NOT IN ('bx')
+						GROUP BY s.community_name, s.property_code
+					""", [_today.year, _today.month])
+					for _rn, _rc, _ra in _rbc.fetchall():
+						_rn = (_rn or '').strip()
+						_rc_int = int(_rc) if _rc else 0
+						if _rn:
+							_rb_rev_by_name[_rn] = round(float(_ra or 0))
+						if _rc_int:
+							_rb_rev_by_code[_rc_int] = round(float(_ra or 0))
+			else:
+				_rb_date = _selected_as_of or latest_kpi_date
+				if _rb_date and _rb_expanded:
+					_rb_exp_ph = ','.join(['%s'] * len(_rb_expanded))
+					with connection.cursor() as _rbc:
+						_rbc.execute(f"""
+							SELECT community_name, property_code, total_rental_income
+							FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth = %s AND property_code IN ({_rb_exp_ph})
+							AND total_rental_income IS NOT NULL
+						""", [_rb_date] + _rb_expanded)
+						for _rn, _rc, _ra in _rbc.fetchall():
+							_rn = (_rn or '').strip()
+							_rc_int = int(_rc) if _rc else 0
+							if _rn:
+								_rb_rev_by_name[_rn] = round(float(_ra or 0))
+							if _rc_int:
+								_rb_rev_by_code[_rc_int] = round(float(_ra or 0))
+
+			# Merge: SOT is authoritative
+			_rb_rows = []
+			for _rname, _rcode in _rb_sot.items():
+				_rv = _rb_rev_by_name.get(_rname)
+				if _rv is None:
+					_rv = _rb_rev_by_code.get(_rcode)
+				if _rv is None and _rcode in _rb_recap_rev:
+					_rv = _rb_rev_by_code.get(_rb_recap_rev[_rcode])
+				_rb_rows.append({'name': _rname, 'code': _rcode, 'value': _rv if _rv is not None else 0})
+			_rb_rows.sort(key=lambda r: r['value'], reverse=True)
+			_rb_label = 'Monthly Revenue (MTD)' if _is_current_month_selected else 'Monthly Revenue'
+			return {'label': _rb_label, 'unit': '', 'prefix': '$', 'rows': _rb_rows}
+		except Exception as _rb_exc:
+			print(f'[OVERVIEW] Revenue by property (SOT) failed: {_rb_exc}')
+			return {'label': 'Monthly Revenue', 'unit': '', 'prefix': '$', 'rows': []}
 
 	context = {
 		'total_units':       total_units,
 		'total_properties':  total_properties,
 		'avg_occupancy':     avg_occ,
 		'total_revenue_m':   total_revenue_m,
+		'total_expense_m':   total_expense_m,
 		'avg_exposure':      live_exposure,
 		'avg_delinquency':   avg_delinquency,
 		'total_service':     total_service,
@@ -26424,10 +31382,11 @@ def overview_page(request):
 		'avg_renewal_conversion': avg_renewal_conversion,
 		'rc_expirations':         rc_expirations,
 		'rc_renewed':             rc_renewed,
-		'avg_trade_out':            avg_trade_out,
+		'avg_trade_out':            locals().get('_snap_to_card_avg') or avg_trade_out,
 		'trade_out_count':          trade_out_count,
 		'trade_out_positive':       trade_out_positive,
 		'trade_out_pct_positive':   trade_out_pct_positive,
+		'trade_out_wtd_pct':        locals().get('_snap_to_card_pct') or trade_out_wtd_pct,
 		'trade_out_new_avg':        trade_out_new_avg,
 		'trade_out_renewal_avg':    trade_out_renewal_avg,
 		'trade_out_new_count':      trade_out_new_count,
@@ -26441,6 +31400,9 @@ def overview_page(request):
 		'turn_unit_count':           turn_unit_count,
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),
 		'occupancy_trend_json': json.dumps({'labels': occ_labels, 'data': occ_data}),
+		'forecast_json':        json.dumps(forecast_data),
+		'forecast_accuracy':    forecast_accuracy,
+		'rent_analysis_json':   json.dumps({'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data}),
 		'regional_json':        json.dumps(regional_data),
 		'same_store_json':      json.dumps(ss_data),
 		'period_display':       _current_month_end.strftime('%b-%Y') if _is_current_month_selected else ((latest_kpi_date or latest_snap_date).strftime('%b-%Y') if (latest_kpi_date or latest_snap_date) else ''),
@@ -26450,18 +31412,17 @@ def overview_page(request):
 		'is_current_month': _is_current_month_selected,
 		'turn_is_mtd': _ov_turn_is_mtd,
 		'turn_unit_count_mtd': _ov_turn_unit_count,
-		'activity_feed':        activity_feed,
 		'property_list':        property_list,
 		'property_list_with_units': property_list_with_units,
 		'portfolio_unit_count': portfolio_unit_count,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
-		'revenue_by_property_json': json.dumps(
-			(lambda _r: _r if _r.get('rows') or not _is_current_month_selected else _build_current_month_revenue_by_property())
-			(_build_revenue_by_property(current_kpi))
-		),
+		'revenue_by_property_json': json.dumps(_build_revenue_by_property_sot()),
 		'as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in _available_as_of],
 		'selected_as_of': _selected_as_of.strftime('%Y-%m-%d') if _selected_as_of else '',
 		'state_filter': _state_filter,
+		# Drillthrough date range: current month = 1st to today, historical = full month
+		'drill_start_date': _date_cls(_selected_as_of.year, _selected_as_of.month, 1).isoformat() if _selected_as_of else '',
+		'drill_end_date': _today.isoformat() if _is_current_month_selected else (_selected_as_of.isoformat() if _selected_as_of else ''),
 	}
 	# Fetch user signature for email builders (eml files)
 	try:
@@ -26470,10 +31431,52 @@ def overview_page(request):
 		context['user_signature_html'] = _user_sig or ''
 	except Exception:
 		context['user_signature_html'] = ''
-	# Snapshot data loads async via AJAX — page renders immediately, rankings fill in after.
-	context['snapshot_data_json'] = '{}'
-	context['snapshot_as_of'] = (_today if _is_current_month_selected else latest_kpi_date).strftime('%Y-%m-%d') if (_today if _is_current_month_selected else latest_kpi_date) else ''
-	# Cache the context for 30 minutes (overview data doesn't change frequently)
+	# Precompute snapshot data server-side to avoid slow AJAX roundtrip.
+	# The overview page is cached for 30 min so this only runs once.
+	_snap_as_of_date = _today if _is_current_month_selected else latest_kpi_date
+	context['snapshot_as_of'] = _snap_as_of_date.strftime('%Y-%m-%d') if _snap_as_of_date else ''
+	try:
+		_snap_response = property_snapshots_api(request, _as_of_date=_snap_as_of_date)
+		_snap_json_str = _snap_response.content.decode('utf-8') if hasattr(_snap_response, 'content') else '{}'
+		context['snapshot_data_json'] = _snap_json_str
+		# Override renewal conversion card values from snapshot popup totals
+		# so card and popup always agree (single source of truth).
+		try:
+			import json as _snap_json
+			_snap_parsed = _snap_json.loads(_snap_json_str)
+			_snap_rc_rows = (_snap_parsed.get('renewal_conversion') or {}).get('rows', [])
+			if _snap_rc_rows:
+				_snap_rc_exp = sum(int(r.get('expirations', 0) or 0) for r in _snap_rc_rows)
+				_snap_rc_ren = sum(int(r.get('renewed', 0) or 0) for r in _snap_rc_rows)
+				if _snap_rc_exp > 0:
+					avg_renewal_conversion = round(_snap_rc_ren / _snap_rc_exp * 100, 1)
+					rc_expirations = _snap_rc_exp
+					rc_renewed = _snap_rc_ren
+					context['avg_renewal_conversion'] = avg_renewal_conversion
+					context['rc_expirations'] = rc_expirations
+					context['rc_renewed'] = rc_renewed
+		except Exception:
+			pass
+		# Override avg turn time card from snapshot popup totals
+		# so card and popup always agree (single source of truth).
+		try:
+			_snap_att_rows = (_snap_parsed.get('avg_turn_time') or {}).get('rows', [])
+			if _snap_att_rows:
+				_snap_att_sum = sum(float(r.get('value', 0) or 0) for r in _snap_att_rows)
+				_snap_att_count = len(_snap_att_rows)
+				if _snap_att_count > 0:
+					context['avg_turn'] = round(_snap_att_sum / _snap_att_count, 1)
+					_snap_att_units = sum(1 for r in _snap_att_rows if float(r.get('value', 0) or 0) > 0)
+					# Unit count: keep the drill-through count if available
+					if _ov_turn_unit_count:
+						context['turn_unit_count_mtd'] = _ov_turn_unit_count
+		except Exception:
+			pass
+	except Exception as _snap_exc:
+		print(f'[OVERVIEW] Inline snapshot precompute failed: {_snap_exc}')
+		context['snapshot_data_json'] = '{}'
+	# Cache for 30 minutes. Warmed on deploy and via cron every 25 min.
+	# Users can force-refresh with ?rebuild=1.
 	_ov_cache.set(_ov_cache_key, context, 1800)
 	return render(request, 'dashboard/overview.html', context)
 
@@ -27910,6 +32913,20 @@ def _ai_chat_inner(request):
 			'deploy status', 'deployment status', 'is the deploy done',
 			'did the deploy finish', 'deploy done', 'is it deployed',
 		])
+		_wants_check_teams_chat = any(w in _msg_lower for w in [
+			'check your teams', 'check teams chat', 'check your chat', 'go check teams',
+			'read your teams', 'read your chat', 'look at your teams', 'look at teams',
+			'any messages for you', 'anything in your chat', 'check your messages',
+			'teams inbox', 'your teams chat', 'olly chat', 'olly teams',
+		])
+		_wants_monitor = any(w in _msg_lower for w in [
+			'monitor this', 'monitor that', 'watch this', 'watch that', 'keep an eye',
+			'track this', 'track that', 'monitor a site', 'monitor the site',
+			'watch a site', 'watch the site', 'monitor a page', 'watch a page',
+			'let me know when', 'alert me when', 'notify me when', 'tell me when',
+			'check if', 'check when', 'look for when', 'watch for when',
+			'monitor for', 'watch for', 'keep checking', 'keep watching',
+		])
 		_wants_web_search = any(w in _msg_lower for w in [
 			'search the web', 'search online', 'look up online', 'look it up',
 			'search for', 'google', 'find online', 'what is the latest',
@@ -28023,6 +33040,27 @@ def _ai_chat_inner(request):
 			f"- Supported imports: balance sheet, income statement, budget.\n"
 			f"- The import runs in the background. User can ask 'import status' to check progress.\n"
 			f"- NEVER say you cannot import or upload files — you have this capability.\n\n"
+
+			f"OLLY-AI TEAMS CHAT — YOU HAVE THIS CAPABILITY:\n"
+			f"- You have a persistent Teams chat called 'Olly - AI' for async communication with the user.\n"
+			f"- When the user says 'check your Teams' or 'check your chat', you read all recent messages from that chat and respond.\n"
+			f"- You relay your response BOTH in the web app AND back into the Teams chat so both sides see it.\n"
+			f"- The user can paste URLs, leave you messages, or have conversations with you through Teams.\n"
+			f"- NEVER say you can't use Teams or send Teams messages — the system does this for you automatically.\n\n"
+
+			f"SITE MONITORING — YOU HAVE THIS CAPABILITY (BUILT INTO THE SYSTEM):\n"
+			f"- You CAN monitor websites. This is a REAL feature that has been coded and deployed.\n"
+			f"- The backend has OllyMonitorJob model, a scheduled management command, and Graph API Teams integration.\n"
+			f"- When the user asks you to monitor a site, you walk them through setup:\n"
+			f"  1. Confirm what they want to watch for (the condition)\n"
+			f"  2. Ask how often to check (e.g. every 2 hours)\n"
+			f"  3. Tell them to paste the URL in the Olly-AI Teams chat\n"
+			f"- The system automatically creates the monitor job and a scheduled task fetches the page on interval.\n"
+			f"- Each check posts a timestamped update to the Teams chat.\n"
+			f"- When the condition is met, you notify the user and ask: 'Keep monitoring or stop?'\n"
+			f"- DO NOT say you cannot monitor websites. DO NOT say this is outside your capabilities.\n"
+			f"- DO NOT suggest alternatives like calendar reminders or contacting IT.\n"
+			f"- This is YOUR feature. You set it up conversationally. The backend handles the rest.\n\n"
 
 			f"PORTFOLIO SNAPSHOT ({snap_date}):\n"
 			f"- {total_props} properties | {total_units:,} units | {avg_occ}% occupancy\n"
@@ -28501,6 +33539,100 @@ def _ai_chat_inner(request):
 				portfolio_context += _teams_ctx
 			except Exception:
 				pass
+
+		# ── Olly Teams chat: "check your teams" ────────────────────────────
+		if _wants_check_teams_chat and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat, get_chat_messages, get_olly_chat_unread
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id:
+					_recent_msgs = get_chat_messages(_olly_chat_id, count=20)
+					_unread_msgs = get_olly_chat_unread(_cu_email, since_minutes=480)
+					_chat_lines = ['OLLY-AI TEAMS CHAT — recent messages:']
+					for _m in _recent_msgs[-15:]:
+						_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					if _unread_msgs:
+						_chat_lines.append(f'\n{len(_unread_msgs)} message(s) from the user in the last 8 hours that may need a response:')
+						for _m in _unread_msgs:
+							_chat_lines.append(f'  [{_m["created"]}] {_m["from"]}: {_m["body"][:300]}')
+					portfolio_context += '\n'.join(_chat_lines) + '\n'
+					portfolio_context += (
+						'INSTRUCTIONS: You just checked your "Olly - AI" Teams chat. '
+						'Summarize what the user has said to you there and respond to any questions or requests. '
+						'If there are URLs pasted that look like monitor requests, acknowledge them. '
+						'If there are no new messages from the user, let them know the chat is quiet. '
+						f'The chat ID is: {_olly_chat_id}\n'
+						'IMPORTANT: After summarizing, reply to any pending messages by telling the user '
+						'what you found. You can also send a reply directly to the Teams chat — just say '
+						'"I\'ll reply in our Teams chat" and the system will handle it.\n'
+					)
+				else:
+					portfolio_context += (
+						'OLLY-AI TEAMS CHAT: Could not find or create the chat. '
+						'Tell the user there was an issue setting up the Olly-AI Teams chat.\n'
+					)
+			except Exception as _tc_exc:
+				print(f'[OLLY] Check Teams chat error: {_tc_exc}')
+
+		# ── Monitor site intent ─────────────────────────────────────────────
+		print(f'[OLLY DEBUG] _wants_monitor={_wants_monitor} _wants_check_teams_chat={_wants_check_teams_chat} _cu_email={_cu_email} msg={_msg_lower[:80]}')
+		if _wants_monitor and _cu_email:
+			try:
+				from dashboard.graph_api import find_or_create_olly_chat
+				from dashboard.models import OllyMonitorJob
+				# Check for active monitors
+				_active_monitors = list(OllyMonitorJob.objects.filter(
+					user=request.user, status__in=['active', 'pending_url']
+				).values('id', 'url', 'condition', 'interval_minutes', 'status', 'check_count', 'last_checked_at'))
+				_monitor_ctx = 'SITE MONITORING CAPABILITY:\n'
+				if _active_monitors:
+					_monitor_ctx += f'Active monitors ({len(_active_monitors)}):\n'
+					for _mon in _active_monitors:
+						_monitor_ctx += f'  - #{_mon["id"]}: {_mon["condition"][:60]} | URL: {_mon["url"] or "(waiting)"} | checked {_mon["check_count"]}x | every {_mon["interval_minutes"]}min | status: {_mon["status"]}\n'
+				_monitor_ctx += (
+					'\nINSTRUCTIONS: The user wants you to monitor a website. '
+					'Walk them through setup conversationally:\n'
+					'1. Confirm what they want you to watch for (the condition).\n'
+					'2. Ask: "How often should I check? (e.g. every 2 hours, every 30 minutes)"\n'
+					'3. Say: "Great! Paste the URL in our Teams chat and I\'ll start monitoring."\n'
+					'   — The system will create/find the "Olly - AI" Teams chat automatically.\n'
+					'4. Once they confirm, tell them you\'ll check at the interval they chose and '
+					'   post an update in the Teams chat each time: what you found and the time.\n'
+					'5. When the condition is met, you\'ll message them immediately and ask if they '
+					'   want to keep monitoring or stop.\n'
+					'\nDo NOT ask for login credentials — you will fetch the page directly.\n'
+					'Be conversational and friendly. Use short responses.\n'
+				)
+				portfolio_context += _monitor_ctx
+
+				# If user provided enough info, create the job
+				_olly_chat_id = find_or_create_olly_chat(_cu_email)
+				if _olly_chat_id and not _active_monitors:
+					# Extract interval if mentioned
+					import re as _re_mon
+					_interval_match = _re_mon.search(r'every\s+(\d+)\s*(hour|hr|minute|min)', _msg_lower)
+					_interval = 120  # default 2 hours
+					if _interval_match:
+						_val = int(_interval_match.group(1))
+						_unit = _interval_match.group(2)
+						_interval = _val * 60 if 'hour' in _unit or 'hr' in _unit else _val
+
+					_job = OllyMonitorJob.objects.create(
+						user=request.user,
+						condition=user_message,
+						interval_minutes=_interval,
+						status='pending_url',
+						teams_chat_id=_olly_chat_id,
+					)
+					from dashboard.graph_api import send_chat_message
+					send_chat_message(_olly_chat_id, (
+						f'📋 <b>New Monitor Job #{_job.pk}</b><br><br>'
+						f'<b>Watching for:</b> {_job.condition}<br>'
+						f'<b>Check interval:</b> every {_job.interval_minutes} minutes<br><br>'
+						f'Paste the URL here and I\'ll start monitoring!'
+					))
+			except Exception as _mon_exc:
+				print(f'[OLLY] Monitor intent error: {_mon_exc}')
 
 		# Project Tracker — OlyDev SharePoint list
 		if _wants_projects:
@@ -29090,7 +34222,7 @@ def _ai_chat_inner(request):
 			'action plan', 'root cause', 'investigate',
 			'full breakdown', 'executive summary',
 		])
-		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or any(w in _msg_lower for w in [
+		_is_complex = _is_deep or _wants_web_search or _wants_script_writing or _wants_check_teams_chat or _wants_monitor or any(w in _msg_lower for w in [
 			'email', 'draft', 'report', 'write a',
 			'compare all', 'across all', 'every property', 'all properties',
 			'income statement', 'full budget',
@@ -29121,6 +34253,20 @@ def _ai_chat_inner(request):
 	except Exception as e:
 		reply = f'Error communicating with AI: {e}'
 		_output_tokens = 0
+
+	# ── Post-response: relay Olly's reply to Teams chat if she checked it ──
+	if _wants_check_teams_chat and _cu_email and reply and not reply.startswith('Error'):
+		try:
+			from dashboard.graph_api import find_or_create_olly_chat, send_chat_message
+			import re as _re_html
+			_olly_chat_id = find_or_create_olly_chat(_cu_email)
+			if _olly_chat_id:
+				# Convert markdown-ish reply to simple HTML for Teams
+				_teams_reply = reply.replace('\n', '<br>')
+				_teams_reply = _re_html.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', _teams_reply)
+				send_chat_message(_olly_chat_id, f'💬 <b>Olly checked in:</b><br><br>{_teams_reply}')
+		except Exception as _relay_exc:
+			print(f'[OLLY] Teams relay error: {_relay_exc}')
 
 	# ── Save conversation to Olly's memory ──
 	try:
@@ -31461,7 +36607,7 @@ def expense_properties_api(request):
 @login_required
 def expense_portal(request):
     """Expense Portal page."""
-    from .models import ExpenseUserRole
+    from .models import ExpenseUserRole, ExpenseCategory
     context = {}
     _apply_sso_context(context, request)
     try:
@@ -31484,6 +36630,48 @@ def expense_portal(request):
     })
     from django.conf import settings as _settings
     context['google_maps_key'] = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '')
+
+    # Pre-fetch static lookups (properties + categories) and embed in template.
+    # Eliminates 2 API round-trips on every page load.
+    from django.db import connection
+    raw_props = []
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
+                FROM web_ai.vw_property_source_of_truth
+                WHERE original_sold_date IS NULL
+                ORDER BY community_name
+            """)
+            for pn, name, street, city, state, zipcode in cur.fetchall():
+                addr = f"{street}, {city}, {state} {zipcode}" if street else ''
+                raw_props.append({'code': pn, 'name': name or '', 'address': addr})
+    except Exception:
+        try:
+            from .models import PropertyMaster
+            db_props = PropertyMaster.objects.all().order_by('property_number')
+            raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+        except Exception:
+            raw_props = []
+    # Sort by code (matches the JS sort the template used to do client-side)
+    raw_props.sort(key=lambda p: p['code'] if p['code'] is not None else 0)
+    context['expense_properties'] = [f"{p['code']} - {p['name']}" for p in raw_props]
+    context['expense_property_locations'] = [
+        {'label': f"{p['code']} - {p['name']}", 'address': p['address']}
+        for p in raw_props if p['address']
+    ]
+
+    # Categories
+    try:
+        cats = list(ExpenseCategory.objects.filter(is_active=True).order_by('sort_order').values_list('name', flat=True))
+    except Exception:
+        cats = []
+    if not cats:
+        cats = ['Travel & Transportation', 'Meals & Entertainment', 'Office Supplies',
+                'Marketing & Advertising', 'Maintenance & Repairs', 'Professional Services',
+                'Technology & Software', 'Other']
+    context['expense_categories'] = cats
+
     return render(request, 'dashboard/expenses.html', context)
 
 @login_required
@@ -32036,7 +37224,7 @@ def _load_acquisitions_db():
 					estimated_value, est_per_unit, cost_basis, cost_basis_per_unit,
 					net_equity, recap, recap_price, disposition_date, sale_price,
 					sale_price_per_unit, em, irr, js_name
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				ORDER BY property_name
 			""")
 			prop_cols = [desc[0] for desc in cursor.description]
@@ -32073,7 +37261,7 @@ def _load_acquisitions_db():
 		name = (r['property_name'] or '').strip()
 		loans = loan_by_name.get(name, [])
 		lender = (r['lender'] or '').strip() or ((loans[0]['agency'] or '').strip() if loans else '')
-		loan_mat = _ds(loans[0]['maturity_date']) if loans else ''
+		loan_mat = _ds(max((l['maturity_date'] for l in loans if l['maturity_date']), default=None)) if loans else ''
 		current_debt = sum(_f(l['current_loan_balance']) for l in loans) if loans else _f(r['current_total_loan_balance'])
 		TP.append([
 			name,
@@ -32102,7 +37290,9 @@ def _load_acquisitions_db():
 			try:
 				rv = float(rate_str)
 				if rv < 1:
-					rate_str = f"{rv * 100:.3f}".rstrip('0').rstrip('.') + '%'
+					rate_str = f"{rv * 100:.2f}%"
+				else:
+					rate_str = f"{rv:.2f}%"
 			except ValueError:
 				pass
 		TL.append([
@@ -32875,6 +38065,7 @@ def acquisitions_dashboard(request):
 			_cur.execute("""
 				SELECT name, city, state, units, price, stage, target, type, note
 				FROM web_ai.acquisition_pipeline
+				WHERE COALESCE(stage, '') != 'closed'
 				ORDER BY price DESC
 			""")
 			_cols = [d[0] for d in _cur.description]
@@ -34503,9 +39694,18 @@ def critical_incident_email_report(request):
             h += '</tr>'
         h += '</table>'
 
-        # Detailed summaries below table
+        # Detailed summaries below table — same order as the table (by days)
+        # Build property order from all_inc (already sorted by days)
+        seen_props = []
+        _seen_set = set()
+        for row in all_inc:
+            pname = row['prop']['name']
+            if pname not in _seen_set:
+                _seen_set.add(pname)
+                seen_props.append(row['prop'])
+
         h += '<ul style="list-style-type:disc;padding-left:20px;">'
-        for prop in prop_list:
+        for prop in seen_props:
             h += f'<li style="margin-top:16px;margin-bottom:0;"><strong style="font-style:italic;">{prop["name"]}</strong>'
             for inc in prop['incidents']:
                 h += '<ul style="list-style-type:circle;margin:2px 0 0 20px;">'
@@ -35432,6 +40632,25 @@ def _expense_role_name(user):
     return r.role if r else 'employee'
 
 
+def _get_delegator_scopes(user):
+    """Return additional property numbers this user can see via active delegations."""
+    from .models import ExpenseDelegation, ExpenseUserRole
+    today = timezone.now().date()
+    delegator_ids = ExpenseDelegation.objects.filter(
+        delegate=user, is_active=True, start_date__lte=today, end_date__gte=today
+    ).values_list('delegator_id', flat=True)
+    if not delegator_ids:
+        return []
+    # Get all property scopes from delegators' roles
+    delegator_roles = ExpenseUserRole.objects.filter(user_id__in=delegator_ids)
+    extra_props = []
+    for dr in delegator_roles:
+        if dr.role == 'finance_admin' or not dr.scoped_property_numbers:
+            return None  # None means "all properties" — a delegator has global access
+        extra_props.extend(dr.scoped_property_numbers or [])
+    return extra_props
+
+
 def _scoped_expense_qs(user, role_obj=None):
     """Return Expense queryset scoped to what this user can see."""
     from .models import Expense
@@ -35443,7 +40662,12 @@ def _scoped_expense_qs(user, role_obj=None):
     if role == 'manager':
         if role_obj.all_properties:
             return Expense.objects.all()
-        scoped = role_obj.scoped_property_numbers or []
+        scoped = list(role_obj.scoped_property_numbers or [])
+        # Include delegated scopes
+        delegated = _get_delegator_scopes(user)
+        if delegated is None:
+            return Expense.objects.all()
+        scoped.extend(delegated)
         return Expense.objects.filter(
             Q(submitted_by=user) | Q(property_number__in=scoped)
         )
@@ -35461,7 +40685,12 @@ def _scoped_report_qs(user, role_obj=None):
     if role == 'manager':
         if role_obj.all_properties:
             return ExpenseReport.objects.all()
-        scoped = role_obj.scoped_property_numbers or []
+        scoped = list(role_obj.scoped_property_numbers or [])
+        # Include delegated scopes
+        delegated = _get_delegator_scopes(user)
+        if delegated is None:
+            return ExpenseReport.objects.all()
+        scoped.extend(delegated)
         scoped_report_ids = Expense.objects.filter(
             property_number__in=scoped
         ).values_list('report_id', flat=True).distinct()
@@ -35499,6 +40728,7 @@ def _serialize_expense(exp, user=None):
             'id': a.id,
             'filename': a.original_filename,
             'url': a.file.url if a.file else None,
+            'content_type': a.content_type or '',
             'uploaded_at': a.uploaded_at.isoformat(),
         }
         for a in exp.attachments.all()
@@ -35576,6 +40806,7 @@ def _serialize_report(rpt, user=None):
         'id': rpt.id,
         'report_number': rpt.report_number,
         'title': rpt.title,
+        'purpose': rpt.purpose or '',
         'status': rpt.status,
         'submitted_by': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
         'submitted_by_id': rpt.submitted_by_id,
@@ -35615,8 +40846,21 @@ def expense_list_api(request):
     if request.method == 'GET':
         qs = _scoped_expense_qs(request.user, role_obj).select_related(
             'submitted_by', 'reviewed_by'
-        ).prefetch_related('attachments', 'db_comments__author').order_by('-created_at')
-        return JsonResponse({'expenses': [_serialize_expense(e) for e in qs]})
+        ).prefetch_related('attachments', 'db_comments__author', 'audit_entries__actor').order_by('-created_at')
+
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        page_size = int(request.GET.get('page_size', 50))
+        total = qs.count()
+        start = (page - 1) * page_size
+        expenses = list(qs[start:start + page_size])
+        return JsonResponse({
+            'expenses': [_serialize_expense(e) for e in expenses],
+            'page': page,
+            'page_size': page_size,
+            'total': total,
+            'has_more': start + page_size < total,
+        })
 
     # POST — create new expense
     try:
@@ -35668,7 +40912,7 @@ def expense_detail_api(request, pk):
     qs = _scoped_expense_qs(request.user, role_obj)
     try:
         exp = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
-            'attachments', 'db_comments__author'
+            'attachments', 'db_comments__author', 'audit_entries__actor'
         ).get(pk=pk)
     except Expense.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
@@ -35972,8 +41216,25 @@ def report_list_api(request):
     if request.method == 'GET':
         qs = _scoped_report_qs(request.user, role_obj).select_related(
             'submitted_by', 'reviewed_by'
-        ).prefetch_related('expenses__attachments', 'expenses__db_comments__author', 'db_comments__author').order_by('-created_at')
-        return JsonResponse({'reports': [_serialize_report(r) for r in qs]})
+        ).prefetch_related(
+            'expenses__attachments', 'expenses__db_comments__author',
+            'expenses__audit_entries__actor', 'expenses__submitted_by', 'expenses__reviewed_by',
+            'db_comments__author', 'audit_entries__actor',
+        ).order_by('-created_at')
+
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        page_size = int(request.GET.get('page_size', 50))
+        total = qs.count()
+        start = (page - 1) * page_size
+        reports = list(qs[start:start + page_size])
+        return JsonResponse({
+            'reports': [_serialize_report(r) for r in reports],
+            'page': page,
+            'page_size': page_size,
+            'total': total,
+            'has_more': start + page_size < total,
+        })
 
     try:
         data = json.loads(request.body)
@@ -35985,6 +41246,7 @@ def report_list_api(request):
             report_number=_next_report_number(),
             submitted_by=request.user,
             title=data.get('title', ''),
+            purpose=data.get('purpose', ''),
         )
         # Attach any existing draft expenses
         expense_ids = data.get('expense_ids', [])
@@ -36007,7 +41269,9 @@ def report_detail_api(request, pk):
     qs = _scoped_report_qs(request.user, role_obj)
     try:
         rpt = qs.select_related('submitted_by', 'reviewed_by').prefetch_related(
-            'expenses__attachments', 'expenses__db_comments__author', 'db_comments__author'
+            'expenses__attachments', 'expenses__db_comments__author',
+            'expenses__audit_entries__actor', 'expenses__submitted_by', 'expenses__reviewed_by',
+            'db_comments__author', 'audit_entries__actor',
         ).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
@@ -36033,6 +41297,8 @@ def report_detail_api(request, pk):
 
     if 'title' in data:
         rpt.title = data['title']
+    if 'purpose' in data:
+        rpt.purpose = data['purpose']
     rpt.save()
     return JsonResponse({'report': _serialize_report(rpt)})
 
@@ -36493,6 +41759,8 @@ def expense_mark_paid_api(request, pk):
     paid_date = data.get('paid_date')
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     exp.status = 'paid'
     exp.paid_date = paid_date
     exp.paid_reference = data.get('paid_reference', '')
@@ -36523,6 +41791,8 @@ def report_mark_paid_api(request, pk):
     paid_date = data.get('paid_date')
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     rpt.status = 'paid'
     rpt.paid_date = paid_date
     rpt.paid_reference = data.get('paid_reference', '')
@@ -36664,6 +41934,65 @@ def expense_receipt_scan_api(request):
                 extracted['date'] = raw_date
             break
 
+    # Category: auto-detect from OCR text and vendor
+    text_lower = full_text.lower()
+    vendor_lower = extracted.get('vendor', '').lower()
+    category_keywords = {
+        'Travel & Transportation': [
+            'airline', 'airlines', 'southwest', 'american airlines', 'united airlines',
+            'delta', 'frontier', 'spirit', 'jetblue', 'flight', 'boarding pass',
+            'uber', 'lyft', 'taxi', 'cab fare', 'rental car', 'hertz', 'enterprise',
+            'avis', 'budget rent', 'parking', 'garage', 'toll', 'gas station',
+            'shell', 'chevron', 'exxon', 'bp ', 'fuel', 'gasoline', 'hotel',
+            'marriott', 'hilton', 'hyatt', 'hampton', 'holiday inn', 'airbnb',
+            'motel', 'lodging', 'boarding', 'amtrak', 'train', 'greyhound',
+        ],
+        'Meals & Entertainment': [
+            'restaurant', 'cafe', 'coffee', 'starbucks', 'mcdonald', 'chick-fil-a',
+            'chipotle', 'subway', 'wendy', 'burger', 'pizza', 'taco', 'diner',
+            'grill', 'bar ', 'pub ', 'brewery', 'catering', 'doordash', 'grubhub',
+            'uber eats', 'postmates', 'lunch', 'dinner', 'breakfast', 'bakery',
+            'food', 'kitchen', 'bistro', 'steakhouse', 'sushi', 'buffet',
+        ],
+        'Office Supplies': [
+            'staples', 'office depot', 'officemax', 'paper', 'toner', 'ink ',
+            'printer', 'pens', 'folders', 'binder', 'envelopes', 'stamps',
+            'usps', 'fedex', 'ups store', 'shipping', 'postage', 'office supply',
+        ],
+        'Marketing & Advertising': [
+            'facebook ads', 'google ads', 'meta ads', 'advertising', 'marketing',
+            'billboard', 'signage', 'promo', 'print shop', 'banner', 'flyer',
+            'brochure', 'social media', 'canva', 'mailchimp', 'ad campaign',
+        ],
+        'Maintenance & Repairs': [
+            'home depot', 'lowes', 'lowe\'s', 'ace hardware', 'menards',
+            'plumbing', 'electric', 'hvac', 'roofing', 'paint', 'lumber',
+            'repair', 'maintenance', 'contractor', 'handyman', 'appliance',
+            'parts', 'supply house', 'ferguson', 'grainger',
+        ],
+        'Professional Services': [
+            'attorney', 'law firm', 'legal', 'accounting', 'cpa ', 'consultant',
+            'advisory', 'appraisal', 'inspection', 'surveyor', 'audit',
+            'notary', 'title company', 'escrow', 'insurance',
+        ],
+        'Technology & Software': [
+            'microsoft', 'adobe', 'google workspace', 'zoom', 'slack',
+            'software', 'subscription', 'saas', 'cloud', 'aws ', 'azure',
+            'dropbox', 'license', 'app store', 'apple.com', 'domain',
+            'hosting', 'godaddy', 'computer', 'laptop', 'monitor',
+        ],
+    }
+    detected_category = ''
+    for category, keywords in category_keywords.items():
+        for kw in keywords:
+            if kw in text_lower or kw in vendor_lower:
+                detected_category = category
+                break
+        if detected_category:
+            break
+    if detected_category:
+        extracted['category'] = detected_category
+
     return JsonResponse({'extracted': extracted})
 
 
@@ -36741,9 +42070,9 @@ def expense_payroll_export_api(request):
 
     # Collect report line items
     if report_pks:
-        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('items')
+        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('expenses')
         for rpt in rpts:
-            for item in rpt.items.all():
+            for item in rpt.expenses.all():
                 rows.append({
                     'name': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
                     'email': rpt.submitted_by.email,
@@ -36808,6 +42137,8 @@ def expense_batch_mark_paid_api(request):
 
     if not paid_date:
         return JsonResponse({'error': 'paid_date is required'}, status=400)
+    if isinstance(paid_date, str):
+        paid_date = date.fromisoformat(paid_date)
     if not expense_pks and not report_pks:
         return JsonResponse({'error': 'No items selected'}, status=400)
 
@@ -36900,40 +42231,104 @@ def expense_template_detail_api(request, pk):
 @login_required
 @require_http_methods(['POST'])
 def expense_send_reminders_api(request):
-    from .models import Expense, ExpenseUserRole
+    """Send approval digest emails to all managers/finance admins with pending items."""
+    from collections import defaultdict
+    from .models import Expense, ExpenseReport, ExpenseUserRole
     from .expense_email import _send, SITE_URL
     if _expense_role_name(request.user) != 'finance_admin':
         return JsonResponse({'error': 'Forbidden'}, status=403)
-    cutoff = timezone.now() - timezone.timedelta(days=3)
-    old_pending = (
-        Expense.objects.filter(status='pending', submitted_at__lte=cutoff)
+
+    pending_exps = list(
+        Expense.objects.filter(status='pending')
         .select_related('submitted_by')
-        .order_by('submitted_by_id', '-submitted_at')
+        .order_by('-submitted_at')
     )
-    managers = ExpenseUserRole.objects.filter(
+    pending_rpts = list(
+        ExpenseReport.objects.filter(status='pending')
+        .select_related('submitted_by')
+        .order_by('-submitted_at')
+    )
+
+    if not pending_exps and not pending_rpts:
+        return JsonResponse({'emails_sent': 0, 'message': 'No pending items'})
+
+    approvers = ExpenseUserRole.objects.filter(
         role__in=['manager', 'finance_admin']
     ).select_related('user')
-    mgr_exps = {}
-    for exp in old_pending:
-        for mgr_role in managers:
-            if (mgr_role.all_properties or mgr_role.role == 'finance_admin' or
-                    (exp.property_number and exp.property_number in (mgr_role.scoped_property_numbers or []))):
-                mgr_exps.setdefault(mgr_role.user, []).append(exp)
+
+    digest = defaultdict(lambda: {'expenses': [], 'reports': []})
+
+    for approver in approvers:
+        email = approver.user.email
+        name = approver.user.get_full_name() or email
+        is_global = approver.role == 'finance_admin' or not approver.scoped_property_numbers
+
+        for exp in pending_exps:
+            if is_global or (exp.property_number in (approver.scoped_property_numbers or [])):
+                digest[(email, name)]['expenses'].append(exp)
+        for rpt in pending_rpts:
+            if is_global:
+                digest[(email, name)]['reports'].append(rpt)
+
     sent = 0
-    for mgr_user, exps in mgr_exps.items():
-        lines = '\n'.join(
-            f'  - {e.expense_number} | {e.submitted_by.get_full_name() or e.submitted_by.email}'
-            f' | ${float(e.amount):,.2f} | submitted {e.submitted_at.date() if e.submitted_at else "unknown"}'
-            for e in exps
+    for (email, name), items in digest.items():
+        exp_list = items['expenses']
+        rpt_list = items['reports']
+        item_count = len(exp_list) + len(rpt_list)
+        if item_count == 0:
+            continue
+
+        total_amount = (
+            sum(float(e.amount or 0) for e in exp_list) +
+            sum(float(r.total_amount or 0) for r in rpt_list)
         )
-        subject = f'[Olympus Expenses] {len(exps)} expense(s) awaiting your approval'
-        body = (
-            f'The following expenses have been pending for more than 3 days:\n\n'
-            f'{lines}\n\n'
-            f'Review at: {SITE_URL}/expenses/\n'
+
+        lines = [
+            f'Hi {name.split()[0] if name else "there"},',
+            '',
+            f'You have {item_count} expense item{"s" if item_count != 1 else ""} '
+            f'totaling ${total_amount:,.2f} awaiting your approval.',
+            '',
+        ]
+
+        if rpt_list:
+            lines.append(f'--- Reports ({len(rpt_list)}) ---')
+            for r in rpt_list:
+                submitter = r.submitted_by.get_full_name() or r.submitted_by.email
+                days = (timezone.now() - r.submitted_at).days if r.submitted_at else 0
+                age = f'{days}d ago' if days > 0 else 'today'
+                lines.append(
+                    f'  {r.report_number}  |  {submitter}  |  '
+                    f'${float(r.total_amount or 0):,.2f}  |  {age}'
+                )
+            lines.append('')
+
+        if exp_list:
+            lines.append(f'--- Expenses ({len(exp_list)}) ---')
+            for e in exp_list:
+                submitter = e.submitted_by.get_full_name() or e.submitted_by.email
+                prop = e.property_name or f'Prop {e.property_number}'
+                days = (timezone.now() - e.submitted_at).days if e.submitted_at else 0
+                age = f'{days}d ago' if days > 0 else 'today'
+                lines.append(
+                    f'  {e.expense_number}  |  {submitter}  |  '
+                    f'${float(e.amount or 0):,.2f}  |  {prop}  |  {age}'
+                )
+            lines.append('')
+
+        lines += [
+            f'Review and approve at: {SITE_URL}/expenses/',
+            '',
+            '\u2014 Olympus Expense System',
+        ]
+
+        subject = (
+            f'[Olympus Expenses] {item_count} item{"s" if item_count != 1 else ""} '
+            f'awaiting your approval (${total_amount:,.2f})'
         )
-        _send(subject, body, [mgr_user.email])
+        _send(subject, '\n'.join(lines), [email])
         sent += 1
+
     return JsonResponse({'emails_sent': sent})
 
 
@@ -37176,6 +42571,221 @@ def expense_export_mapping_detail_api(request, pk):
     return JsonResponse({'id': m.id, 'gl_account_id': m.gl_account_id, 'property_number': m.property_number})
 
 
+# ── Expense Policy (read-only for all logged-in users) ────────────────
+@login_required
+@require_http_methods(['GET'])
+def expense_policy_api(request):
+    """Return policy thresholds for the employee-facing policy reference."""
+    from .models import ExpenseApprovalSettings
+    s, _ = ExpenseApprovalSettings.objects.get_or_create(key='default')
+    return JsonResponse({
+        'require_receipt_above': float(s.require_receipt_above),
+        'auto_approve_limit': float(s.auto_approve_limit),
+    })
+
+
+# ── One-Click Expense Action (from email) ──────────────────────────────
+@login_required
+def expense_action_token_api(request, token):
+    """Handle one-click approve/reject from email links."""
+    from .models import ExpenseActionToken, Expense, ExpenseReport, ExpenseAuditLog
+
+    try:
+        tok = ExpenseActionToken.objects.get(token=token)
+    except ExpenseActionToken.DoesNotExist:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Invalid or expired link</h2>'
+            '<p>This approval link is no longer valid. Please review in the <a href="/expenses/">Expense Portal</a>.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    if tok.used:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Already processed</h2>'
+            f'<p>This {tok.entity_type} has already been {tok.action}d.</p>'
+            '<p><a href="/expenses/">Go to Expense Portal</a></p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    if timezone.now() > tok.expires_at:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Link expired</h2>'
+            '<p>This link has expired. Please review in the <a href="/expenses/">Expense Portal</a>.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    # Verify the logged-in user matches the token user
+    if request.user != tok.user:
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            f'<h2>Wrong account</h2>'
+            f'<p>This link was sent to {tok.user.email}. Please log in with that account.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+    try:
+        if tok.entity_type == 'expense':
+            obj = Expense.objects.get(pk=tok.entity_pk)
+            ref = obj.expense_number
+        else:
+            obj = ExpenseReport.objects.select_related('submitted_by').get(pk=tok.entity_pk)
+            ref = obj.report_number
+
+        if obj.status != 'pending':
+            return HttpResponse(
+                f'<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+                f'<h2>Already {obj.status}</h2>'
+                f'<p>{ref} is no longer pending — it has been {obj.status}.</p>'
+                f'<p><a href="/expenses/">Go to Expense Portal</a></p>'
+                f'</body></html>',
+                content_type='text/html',
+            )
+
+        if tok.action == 'approve':
+            obj.status = 'approved'
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            obj.save()
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}),
+                actor=request.user,
+                action='approved',
+                note='Approved via email one-click',
+            )
+            # Send approval notification
+            from .expense_email import notify_approved
+            notify_approved(obj)
+        else:
+            obj.status = 'rejected'
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            obj.approver_note = 'Rejected via email (no note provided)'
+            obj.save()
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}),
+                actor=request.user,
+                action='rejected',
+                note='Rejected via email one-click',
+            )
+            from .expense_email import notify_rejected
+            notify_rejected(obj)
+
+        tok.used = True
+        tok.save()
+
+        action_label = 'Approved' if tok.action == 'approve' else 'Rejected'
+        color = '#1E6B3E' if tok.action == 'approve' else '#CC3D3D'
+
+        return HttpResponse(
+            f'<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            f'<div style="display:inline-block;padding:20px 40px;border-radius:12px;background:{color};color:#fff;font-size:24px;font-weight:bold;margin-bottom:20px">{action_label}</div>'
+            f'<h2>{ref}</h2>'
+            f'<p>{ref} has been {action_label.lower()} successfully.</p>'
+            f'<p style="margin-top:20px"><a href="/expenses/" style="color:#1C2C4A;font-weight:bold">Go to Expense Portal</a></p>'
+            f'</body></html>',
+            content_type='text/html',
+        )
+
+    except (Expense.DoesNotExist, ExpenseReport.DoesNotExist):
+        return HttpResponse(
+            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+            '<h2>Item not found</h2>'
+            '<p>The expense or report could not be found.</p>'
+            '</body></html>',
+            content_type='text/html',
+        )
+
+
+# ── Expense Delegation (Out of Office) ─────────────────────────────────
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_delegation_api(request):
+    """List or create approval delegations."""
+    from .models import ExpenseDelegation, ExpenseUserRole
+    from django.contrib.auth.models import User
+
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Only managers can delegate'}, status=403)
+
+    if request.method == 'GET':
+        delegations = ExpenseDelegation.objects.filter(
+            delegator=request.user
+        ).select_related('delegate').order_by('-start_date')
+        return JsonResponse({'delegations': [
+            {
+                'id': d.id,
+                'delegate_name': d.delegate.get_full_name() or d.delegate.email,
+                'delegate_email': d.delegate.email,
+                'start_date': d.start_date.isoformat(),
+                'end_date': d.end_date.isoformat(),
+                'reason': d.reason,
+                'is_active': d.is_active,
+            }
+            for d in delegations
+        ]})
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    delegate_email = data.get('delegate_email', '').strip()
+    start_date = data.get('start_date', '')
+    end_date = data.get('end_date', '')
+    reason = data.get('reason', '')
+
+    if not delegate_email or not start_date or not end_date:
+        return JsonResponse({'error': 'delegate_email, start_date, and end_date are required'}, status=400)
+
+    try:
+        delegate_user = User.objects.get(email__iexact=delegate_email)
+    except User.DoesNotExist:
+        return JsonResponse({'error': f'User {delegate_email} not found'}, status=404)
+
+    if delegate_user == request.user:
+        return JsonResponse({'error': 'Cannot delegate to yourself'}, status=400)
+
+    # Verify delegate has manager or finance_admin role
+    delegate_role = _expense_role_name(delegate_user)
+    if delegate_role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': f'{delegate_email} is not a manager or finance admin'}, status=400)
+
+    d = ExpenseDelegation.objects.create(
+        delegator=request.user,
+        delegate=delegate_user,
+        start_date=start_date,
+        end_date=end_date,
+        reason=reason,
+    )
+    return JsonResponse({
+        'id': d.id,
+        'delegate_name': delegate_user.get_full_name() or delegate_user.email,
+        'start_date': d.start_date.isoformat(),
+        'end_date': d.end_date.isoformat(),
+    }, status=201)
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def expense_delegation_detail_api(request, pk):
+    """Cancel/delete a delegation."""
+    from .models import ExpenseDelegation
+    try:
+        d = ExpenseDelegation.objects.get(pk=pk, delegator=request.user)
+    except ExpenseDelegation.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    d.delete()
+    return JsonResponse({'status': 'deleted'})
+
+
 # ── Expense Admin: Approval Settings ──────────────────────────────────
 @login_required
 @require_http_methods(['GET', 'PUT'])
@@ -37208,46 +42818,175 @@ def expense_approval_settings_api(request):
 
 
 @login_required
+def rent_analysis_drill_api(request):
+	"""Property-level drill-through for vacancy cost or concessions for a given month."""
+	from django.db import connection
+	from .models import IncomeStatementActual
+	metric = request.GET.get('metric', '')  # 'vacancy' or 'concessions'
+	month_str = request.GET.get('month', '')  # 'Oct-25' format
+	if not metric or not month_str:
+		return JsonResponse({'error': 'metric and month are required'}, status=400)
+	try:
+		dt = datetime.strptime(month_str, '%b-%y')
+		yr, mo = dt.year, dt.month
+	except (ValueError, TypeError):
+		return JsonResponse({'error': 'Invalid month format, expected Mon-YY'}, status=400)
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	if metric == 'vacancy':
+		# Per-property vacancy from the last snapshot of the requested month
+		with connection.cursor() as cur:
+			_rls = ''
+			_params = [yr, mo]
+			if allowed_property_numbers:
+				_ph = ','.join(['%s'] * len(allowed_property_numbers))
+				_rls = f'AND a.property_code IN ({_ph})'
+				_params.extend(allowed_property_numbers)
+			cur.execute(f"""
+				WITH last_snap AS (
+					SELECT MAX(a.snapshot_date) AS snap
+					FROM web_ai.olympus_lease_trend_analysis a
+					WHERE EXTRACT(YEAR FROM a.snapshot_date) = %s
+					  AND EXTRACT(MONTH FROM a.snapshot_date) = %s
+					  AND a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_rls}
+				)
+				SELECT a.community_name,
+				       a.property_code,
+				       a.total_units,
+				       a.occupied_units,
+				       a.vacant_units_without_down_admin AS vacant_units,
+				       a.market_rent,
+				       a.effective_rent,
+				       COALESCE(a.vacant_units_without_down_admin, 0) * COALESCE(a.market_rent, 0) AS vacancy_cost
+				FROM web_ai.olympus_lease_trend_analysis a, last_snap ls
+				WHERE a.snapshot_date = ls.snap
+				  AND a.percentage_occupacy > 0
+				  AND a.equity_partner NOT ILIKE 'Livcor'
+				  AND a.vacant_units_without_down_admin > 0
+				  {_rls}
+				ORDER BY vacancy_cost DESC
+			""", _params + (_params[2:] if len(_params) > 2 else []))
+			rows = []
+			total_vac_cost = 0
+			total_vacant = 0
+			for r in cur.fetchall():
+				vc = float(r[7] or 0)
+				total_vac_cost += vc
+				total_vacant += (r[4] or 0)
+				rows.append({
+					'property': r[0], 'code': r[1], 'total_units': r[2],
+					'occupied': r[3], 'vacant': r[4], 'market_rent': round(float(r[5] or 0), 0),
+					'effective_rent': round(float(r[6] or 0), 0),
+					'vacancy_cost': round(vc, 0),
+				})
+		return JsonResponse({
+			'metric': 'vacancy', 'month': month_str,
+			'total_vacancy_cost': round(total_vac_cost, 0),
+			'total_vacant_units': total_vacant,
+			'property_count': len(rows),
+			'properties': rows,
+		})
+
+	elif metric == 'concessions':
+		# Per-property concession amounts from IncomeStatementActual
+		_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+		_qs = IncomeStatementActual.objects.filter(
+			account_code__in=_conc_codes, is_summary_line=False,
+			year=yr, month=mo,
+		)
+		if allowed_property_numbers:
+			_qs = _qs.filter(property_code__in=allowed_property_numbers)
+
+		# Property-level totals
+		from django.db.models import Sum
+		prop_totals = (
+			_qs.values('property_code', 'property_name')
+			.annotate(total=Sum('amount'))
+			.order_by('total')  # most negative first (biggest concessions)
+		)
+		rows = []
+		grand_total = 0
+		for r in prop_totals:
+			amt = abs(float(r['total'] or 0))
+			grand_total += amt
+			rows.append({
+				'property': r['property_name'], 'code': r['property_code'],
+				'total_concessions': round(amt, 0),
+			})
+
+		# Account-level breakdown (for detail)
+		acct_totals = (
+			_qs.values('property_code', 'property_name', 'account_code', 'account_name')
+			.annotate(total=Sum('amount'))
+			.order_by('property_code', 'total')
+		)
+		acct_detail = {}
+		for r in acct_totals:
+			code = r['property_code']
+			if code not in acct_detail:
+				acct_detail[code] = []
+			acct_detail[code].append({
+				'account_code': r['account_code'],
+				'account_name': r['account_name'],
+				'amount': round(abs(float(r['total'] or 0)), 0),
+			})
+
+		return JsonResponse({
+			'metric': 'concessions', 'month': month_str,
+			'total_concessions': round(grand_total, 0),
+			'property_count': len(rows),
+			'properties': rows,
+			'account_detail': acct_detail,
+		})
+
+	return JsonResponse({'error': 'metric must be vacancy or concessions'}, status=400)
+
+
+@login_required
 def overview_trends_api(request):
 	"""Return revenue + occupancy trend data for a requested number of trailing months."""
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
+	from .property_utils import get_active_properties_for_period, month_end
 	months = max(1, min(60, int(request.GET.get('months', 12))))
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	kpi_qs  = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
-	if allowed_property_numbers is not None:
-		if allowed_property_numbers:
-			snap_qs = snap_qs.filter(property_number__in=allowed_property_numbers)
-			kpi_qs  = kpi_qs.filter(property_number__in=allowed_property_numbers)
-		else:
-			snap_qs = snap_qs.none()
-			kpi_qs  = kpi_qs.none()
-	elif allowed_property_names is not None:
-		if allowed_property_names:
-			snap_qs = snap_qs.filter(property_name__in=allowed_property_names)
-			kpi_qs  = kpi_qs.filter(property_name__in=allowed_property_names)
-		else:
-			snap_qs = snap_qs.none()
-			kpi_qs  = kpi_qs.none()
 
 	# State filter
 	_st = request.GET.get('state', '').strip().upper()
-	if _st:
+
+	# Resolve as_of for active-property filtering
+	_as_of = request.GET.get('as_of', '').strip()
+	_as_of_date_for_props = None
+	if _as_of:
 		try:
-			with connection.cursor() as _sc:
-				_sc.execute("SELECT property_code FROM web_ai.vw_property_source_of_truth WHERE UPPER(state)=%s AND property_code IS NOT NULL", [_st])
-				_sp = [int(r[0]) for r in _sc.fetchall()]
-			if _sp:
-				snap_qs = snap_qs.filter(property_number__in=_sp)
-				kpi_qs = kpi_qs.filter(property_number__in=_sp)
-			else:
-				snap_qs = snap_qs.none(); kpi_qs = kpi_qs.none()
-		except Exception:
+			_as_of_date_for_props = datetime.strptime(_as_of, '%Y-%m-%d').date()
+		except (ValueError, TypeError):
 			pass
+	if not _as_of_date_for_props:
+		_today_t = date.today()
+		_as_of_date_for_props = month_end(_today_t.year, _today_t.month)
+
+	# Use shared utility for canonical active-property set
+	_active_trends = get_active_properties_for_period(
+		_as_of_date_for_props,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		exclude_livcor=True,
+		state_filter=_st or None,
+	)
+	if _active_trends:
+		snap_qs = snap_qs.filter(property_number__in=_active_trends.codes)
+		kpi_qs  = kpi_qs.filter(property_number__in=_active_trends.codes)
+	elif allowed_property_numbers is not None or allowed_property_names is not None:
+		snap_qs = snap_qs.none()
+		kpi_qs  = kpi_qs.none()
 
 	# Respect as_of param so trends align with the selected overview date
-	_as_of = request.GET.get('as_of', '').strip()
 	if _as_of:
 		try:
 			_as_of_date = datetime.strptime(_as_of, '%Y-%m-%d').date()
@@ -37307,9 +43046,116 @@ def overview_trends_api(request):
 				occ_labels.append(f"{r['mo']}-{r['yr']}")
 			occ_data.append(round(r['avg_occ_val'] or 0, 1))
 
+	# ── Rent analysis trend (effective rent, gross rent, vacancy cost, concessions) ──
+	from .models import IncomeStatementActual as _RentISA
+	rent_labels, eff_rent_data, gross_rent_data, vac_cost_data, conc_data = [], [], [], [], []
+	if aligned_end and latest_snap_date:
+		try:
+			from django.db import connection as _conn
+			_prop_filter = ''
+			_rent_params = [start_date2, ref2]
+			if _active_trends:
+				_pph = ','.join(['%s'] * len(_active_trends.codes))
+				_prop_filter = f'AND a.property_code IN ({_pph})'
+				_rent_params.extend(_active_trends.codes)
+			with _conn.cursor() as _cur:
+				_cur.execute(f"""
+					WITH last_snap AS (
+						SELECT EXTRACT(YEAR FROM a.snapshot_date)::int  AS yr,
+						       EXTRACT(MONTH FROM a.snapshot_date)::int AS mo,
+						       MAX(a.snapshot_date) AS snap
+						FROM web_ai.olympus_lease_trend_analysis a
+						WHERE a.snapshot_date >= %s AND a.snapshot_date <= %s
+						  AND a.percentage_occupacy > 0
+						  AND a.equity_partner NOT ILIKE 'Livcor'
+						  {_prop_filter}
+						GROUP BY 1, 2
+					)
+					SELECT ls.yr, ls.mo,
+					       AVG(a.effective_rent) AS avg_eff,
+					       SUM(a.vacant_units_without_down_admin) * AVG(a.market_rent) AS vac_cost
+					FROM last_snap ls
+					JOIN web_ai.olympus_lease_trend_analysis a ON a.snapshot_date = ls.snap
+					WHERE a.percentage_occupacy > 0
+					  AND a.equity_partner NOT ILIKE 'Livcor'
+					  {_prop_filter}
+					GROUP BY ls.yr, ls.mo
+					ORDER BY ls.yr, ls.mo
+				""", _rent_params + (_rent_params[2:] if len(_rent_params) > 2 else []))
+				for _yr, _mo, _eff, _vc in _cur.fetchall():
+					try:
+						rent_labels.append(datetime(int(_yr), int(_mo), 1).strftime('%b-%y'))
+					except Exception:
+						rent_labels.append(f"{_mo}-{_yr}")
+					eff_rent_data.append(round(_eff or 0, 0))
+					vac_cost_data.append(round((_vc or 0) / 1_000_000, 2))
+
+				# Gross rent from fact_lease
+				_gross_rls = ''
+				_gross_params = [start_date2, ref2]
+				if _active_trends:
+					_gross_rls = f'AND du.property_number IN ({_pph})'
+					_gross_params.extend(_active_trends.codes)
+				_cur.execute(f"""
+					WITH months AS (
+						SELECT generate_series(
+							DATE_TRUNC('month', %s::date),
+							DATE_TRUNC('month', %s::date),
+							INTERVAL '1 month'
+						)::date AS month_start
+					)
+					SELECT EXTRACT(YEAR FROM m.month_start)::int AS yr,
+					       EXTRACT(MONTH FROM m.month_start)::int AS mo,
+					       AVG(f.lease_rent::numeric) AS avg_gross
+					FROM months m
+					JOIN analytics.fact_lease f
+					    ON f.lease_start_date <= (m.month_start + INTERVAL '1 month' - INTERVAL '1 day')
+					   AND (f.lease_end_date >= m.month_start OR f.lease_end_date IS NULL)
+					   AND f.occupancy_status = 'Current resident'
+					   AND f.lease_rent IS NOT NULL
+					   AND f.lease_rent::numeric > 0 AND f.lease_rent::numeric < 10000
+					LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = f.site_id_property_unit_number
+					WHERE du.property_number NOT IN (SELECT DISTINCT property_code FROM web_ai.olympus_lease_trend_analysis WHERE equity_partner ILIKE 'Livcor')
+					  {_gross_rls}
+					GROUP BY 1, 2
+					ORDER BY 1, 2
+				""", _gross_params)
+				_gross_lookup = {(int(r[0]), int(r[1])): r[2] for r in _cur.fetchall()}
+				for lbl in rent_labels:
+					try:
+						_dt = datetime.strptime(lbl, '%b-%y')
+						_gv = _gross_lookup.get((_dt.year, _dt.month))
+						gross_rent_data.append(round(float(_gv or 0), 0))
+					except Exception:
+						gross_rent_data.append(0)
+		except Exception as _rent_exc:
+			print(f'[OVERVIEW API] rent analysis trend failed: {_rent_exc}')
+
+		# Concessions
+		_conc_codes = ['4330', '4330.01', '4332', '4333', '4334', '4334.02', '4335']
+		try:
+			_conc_qs = _RentISA.objects.filter(
+				account_code__in=_conc_codes, is_summary_line=False,
+				year__gte=start_date2.year,
+			)
+			if _active_trends:
+				_conc_qs = _conc_qs.filter(property_code__in=_active_trends.codes)
+			_conc_lookup = {}
+			for r in _conc_qs.values('year', 'month').annotate(total=Sum('amount')).order_by('year', 'month'):
+				_conc_lookup[(r['year'], r['month'])] = round(abs(float(r['total'] or 0)) / 1_000_000, 2)
+			for lbl in rent_labels:
+				try:
+					_dt = datetime.strptime(lbl, '%b-%y')
+					conc_data.append(_conc_lookup.get((_dt.year, _dt.month), 0))
+				except Exception:
+					conc_data.append(0)
+		except Exception:
+			conc_data = [0] * len(rent_labels)
+
 	return JsonResponse({
 		'revenue_trend':   {'labels': rev_labels,  'data': rev_data},
 		'occupancy_trend': {'labels': occ_labels,  'data': occ_data},
+		'rent_analysis':   {'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data},
 		'months': months,
 	})
 
@@ -38155,7 +44001,7 @@ def renewal_pipeline(request):
 
 	# ── Common SQL fragments ──
 	_prop_join = """
-		JOIN web_ai.real_estate_owned_managed_property_stage p
+		JOIN analytics.dim_real_estate_owned_managed_property_stage p
 		  ON p.property_id = SPLIT_PART(r.site_id_property_unit_number, '-', 2)::integer
 		  AND p.type = 'Owned/Managed'
 	"""
@@ -38953,7 +44799,7 @@ def capex_tracker(request):
 	livcor_clause = """
 		AND i.property_name NOT IN (
 			SELECT ps.property_name
-			FROM web_ai.real_estate_owned_managed_property_stage ps
+			FROM analytics.dim_real_estate_owned_managed_property_stage ps
 			WHERE ps.equity_partner ILIKE '%%livcor%%'
 		)
 	"""
@@ -38993,7 +44839,7 @@ def capex_tracker(request):
 			                  AND make_date(i2.year::int, i2.month::int, 1) <= %s
 			                  AND i2.property_name NOT IN (
 			                      SELECT ps.property_name
-			                      FROM web_ai.real_estate_owned_managed_property_stage ps
+			                      FROM analytics.dim_real_estate_owned_managed_property_stage ps
 			                      WHERE ps.equity_partner ILIKE '%%livcor%%'
 			                  )
 			                GROUP BY i2.property_name
@@ -39199,7 +45045,7 @@ def lease_audit(request):
 		with connection.cursor() as cur:
 			cur.execute("""
 				SELECT DISTINCT property_id, property_name
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				WHERE property_name IS NOT NULL
 			""")
 			for r in cur.fetchall():
@@ -39242,7 +45088,7 @@ def lease_audit(request):
 				       fl.notice_given_date,
 				       fl.lease_term
 				FROM web_ai.fact_lease fl
-				JOIN web_ai.real_estate_owned_managed_property_stage p
+				JOIN analytics.dim_real_estate_owned_managed_property_stage p
 				  ON p.property_id = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 				  AND p.type = 'Owned/Managed'
 				WHERE fl.occupancy_status = 'Current resident'
@@ -39429,7 +45275,7 @@ def investor_asset_summary(request):
 				       purchase_price, estimated_value, cost_basis, net_equity,
 				       going_in_cap_rate, acquisition_date, equity_partner,
 				       current_total_loan_balance, lender, irr, em
-				FROM web_ai.real_estate_owned_managed_property_stage
+				FROM analytics.dim_real_estate_owned_managed_property_stage
 				WHERE type = 'Owned/Managed'
 				  AND disposition_date IS NULL
 				  AND (equity_partner IS NULL
@@ -41546,6 +47392,86 @@ def meeting_stop(request):
 
 
 # ---------------------------------------------------------------------------
+# Automation Recorder — Olly opens a browser and captures user actions
+# ---------------------------------------------------------------------------
+
+@csrf_exempt
+def automation_record_start(request):
+	"""Start a recording session. Opens a visible browser for the user to interact with."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+	site_key = body.get('site_key', 'generic')
+	url = body.get('url', '')
+
+	import uuid as _ur
+	session_id = str(_ur.uuid4())
+
+	from django.core.cache import cache as _rc
+	_rc.set(f'olly_record_session_{request.user.id}', session_id, timeout=7200)
+	_rc.set(f'olly_last_script_site_{request.user.id}', site_key, timeout=7200)
+
+	from dashboard.selenium_recorder import start_record_async
+	start_record_async(session_id, site_key, url or None)
+
+	return JsonResponse({'session_id': session_id, 'status': 'recording', 'site_key': site_key})
+
+
+@csrf_exempt
+def automation_record_stop(request):
+	"""Stop an active recording and return the generated script."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		body = json.loads(request.body or '{}')
+	except Exception:
+		body = {}
+
+	from django.core.cache import cache as _rc2
+	session_id = (body.get('session_id')
+		or _rc2.get(f'olly_record_session_{request.user.id}'))
+	if not session_id:
+		return JsonResponse({'error': 'No active recording session'}, status=400)
+
+	from dashboard.selenium_recorder import stop_record
+	script = stop_record(session_id)
+	if script is None:
+		return JsonResponse({'error': 'Session not found'}, status=404)
+
+	# Cache the script for verify flow
+	_rc2.set(f'olly_last_script_{request.user.id}', script, timeout=3600)
+
+	return JsonResponse({'session_id': session_id, 'status': 'stopped', 'script': script})
+
+
+@csrf_exempt
+def automation_record_status(request):
+	"""Check if a recording session is active."""
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Not authenticated'}, status=401)
+	from django.core.cache import cache as _rc3
+	session_id = (request.GET.get('session_id')
+		or _rc3.get(f'olly_record_session_{request.user.id}'))
+	if not session_id:
+		return JsonResponse({'status': 'no_session'})
+	from dashboard.selenium_recorder import record_sessions
+	session = record_sessions.get(session_id, {})
+	return JsonResponse({
+		'session_id': session_id,
+		'status': session.get('status', 'unknown'),
+		'site_key': session.get('site_key', ''),
+		'has_script': session.get('script') is not None,
+	})
+
+
+# ---------------------------------------------------------------------------
 # Automation Verifier — Olly runs the script herself step by step
 # ---------------------------------------------------------------------------
 
@@ -41887,3 +47813,94 @@ def move_in_gifts_history_api(request):
         r['batch_date'] = str(r['batch_date']) if r['batch_date'] else ''
 
     return JsonResponse({'results': results, 'page': page, 'total_pages': total_pages, 'total': total})
+
+
+def terms_page(request):
+    """Public terms of service page (no login required)."""
+    return render(request, 'dashboard/terms.html')
+
+
+@csrf_exempt
+def scheduler_notify(request):
+    """API endpoint for the master scheduler to send Teams notifications.
+
+    POST /api/scheduler-notify/
+    {
+        "task_name": "Balance Sheet - DB Import",
+        "status": "failed",        # "failed" or "success"
+        "error": "optional error details",
+        "secret": "olly-scheduler-2026"
+    }
+
+    Sends an urgent Teams message to all developer users with active
+    Olly bot conversations.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    # Simple shared secret to prevent unauthorized calls
+    if data.get('secret') != 'olly-scheduler-2026':
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    task_name = data.get('task_name', 'Unknown Task')
+    status = data.get('status', 'failed')
+    error_detail = data.get('error', '')
+
+    from dashboard.teams_bot import send_proactive_message
+    from dashboard.models import OllyBotConversation
+    from django.contrib.auth.models import Group
+
+    # Find developer users with active bot conversations
+    dev_aad_ids = set()
+    try:
+        dev_group = Group.objects.get(name='spdeveloper')
+        dev_users = dev_group.user_set.all()
+        # Map developer emails to AAD IDs via bot conversations
+        for conv in OllyBotConversation.objects.all():
+            dev_aad_ids.add(conv.user_aad_id)
+    except Group.DoesNotExist:
+        # Fall back to all bot conversation users
+        for conv in OllyBotConversation.objects.all():
+            dev_aad_ids.add(conv.user_aad_id)
+
+    if not dev_aad_ids:
+        return JsonResponse({'error': 'No users with active bot conversations'}, status=404)
+
+    # Build the message
+    if status == 'failed':
+        html_msg = (
+            f'<span style="color:red"><b>URGENT: Scheduled Task Failed</b></span><br><br>'
+            f'<b>Task:</b> {task_name}<br>'
+            f'<b>Status:</b> <span style="color:red">FAILED</span><br>'
+            f'<b>Time:</b> {datetime.now().strftime("%m/%d/%Y %I:%M %p")}<br>'
+        )
+        if error_detail:
+            html_msg += f'<br><b>Error:</b><br><pre>{error_detail[:500]}</pre>'
+        html_msg += f'<br>Check logs at <code>Z:\\app\\scheduler\\logs\\</code>'
+    else:
+        html_msg = (
+            f'<b>Scheduled Task Completed</b><br><br>'
+            f'<b>Task:</b> {task_name}<br>'
+            f'<b>Status:</b> SUCCESS<br>'
+            f'<b>Time:</b> {datetime.now().strftime("%m/%d/%Y %I:%M %p")}<br>'
+        )
+
+    # Send to all developer users — urgent for failures
+    msg_importance = 'urgent' if status == 'failed' else 'normal'
+    sent_count = 0
+    for aad_id in dev_aad_ids:
+        success = send_proactive_message(user_aad_id=aad_id, message=html_msg, html=html_msg, importance=msg_importance)
+        if success:
+            sent_count += 1
+
+    return JsonResponse({
+        'sent': sent_count,
+        'total_users': len(dev_aad_ids),
+        'task': task_name,
+        'status': status,
+    })

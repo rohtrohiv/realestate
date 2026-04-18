@@ -105,7 +105,19 @@ _SHARED_CHILD_PREFIXES = (
 )
 
 
-def _is_path_allowed(path: str, group_slugs: set, user_email: str = '') -> bool:
+def _get_allowed_prefixes_cached(group_slugs: set, request=None) -> frozenset:
+    """Return allowed prefixes, using request-level cache to avoid duplicate DB hits."""
+    if request is not None:
+        cached = getattr(request, '_allowed_prefixes', None)
+        if cached is not None:
+            return cached
+    result = _get_allowed_prefixes(group_slugs)
+    if request is not None:
+        request._allowed_prefixes = result
+    return result
+
+
+def _is_path_allowed(path: str, group_slugs: set, user_email: str = '', request=None) -> bool:
     """Return True if path is accessible for the given groups and user."""
     # System paths always pass through
     if path in _SYSTEM_EXACT:
@@ -124,8 +136,8 @@ def _is_path_allowed(path: str, group_slugs: set, user_email: str = '') -> bool:
     if override == 'deny':
         return False
 
-    # ── Group-level policy (read directly from DB) ──
-    allowed_prefixes = _get_allowed_prefixes(group_slugs)
+    # ── Group-level policy (read directly from DB, cached on request) ──
+    allowed_prefixes = _get_allowed_prefixes_cached(group_slugs, request)
     for prefix in allowed_prefixes:
         p = prefix if prefix.endswith('/') else prefix + '/'
         if norm.startswith(p):
@@ -177,7 +189,11 @@ class IdleTimeoutMiddleware:
                 from django.shortcuts import redirect
                 from django.conf import settings as _s
                 return redirect(_s.LOGIN_URL)
-            else:
+            elif (now_ts - last_activity) > 60:
+                # Throttle session writes: only update if >60s since last activity.
+                # This avoids a DB write on every single request while still
+                # tracking idle timeout with sufficient precision (60s granularity
+                # vs 1800s timeout = 3.3% margin).
                 request.session['last_activity'] = now_ts
 
         return self.get_response(request)
@@ -207,7 +223,7 @@ class AccessControlMiddleware:
             if not is_full_access:
                 path = request.path_info
                 user_email = getattr(request.user, 'email', '') or ''
-                if not _is_path_allowed(path, group_slugs, user_email):
+                if not _is_path_allowed(path, group_slugs, user_email, request=request):
                     from django.shortcuts import render
                     logger.info(
                         "AccessControlMiddleware: blocked %s %s from %s",
