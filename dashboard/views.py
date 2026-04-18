@@ -18982,7 +18982,7 @@ def dashboard(request):
 		context['user_signature_html'] = _db_get_sig(request.user.email) or '' if request.user.email else ''
 	except Exception:
 		context['user_signature_html'] = ''
-	_db_cache.set(_db_cache_key, context, 1800)  # 30 min cache
+	_db_cache.set(_db_cache_key, context, 150)  # ~2.5 min bridge cache (was 30 min)
 	return render(request, 'dashboard/dashboard.html', context)
 
 
@@ -19773,8 +19773,8 @@ def property_snapshots_api(request, _as_of_date=None):
 					'd61_90': round(float(_d6090 or 0), 2),
 					'd90_plus': round(float(_d90p or 0), 2),
 				})
-			# Add any KPI properties missing from delinquency data (with $0)
-			if _del_rows and _name_to_code:
+			# Add any active properties missing from delinquency data (with $0)
+			if _name_to_code:
 				_del_names = {r['name'] for r in _del_rows}
 				for _kpi_name, _kpi_code in _name_to_code.items():
 					if _kpi_name not in _del_names:
@@ -19782,6 +19782,48 @@ def property_snapshots_api(request, _as_of_date=None):
 							'name': _kpi_name, 'code': _kpi_code, 'value': 0,
 							'count': 0, 'd0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0,
 						})
+
+			# ── Enrich with collections data for the same fiscal period ──
+			# Look up per-property latest collected_amount from management_fee_collected
+			# so the snapshot modal can show Collections | Delinq Balance | Delinq %
+			_del_coll_map = {}  # property_code -> collected_amount
+			try:
+				_del_codes = list({r['code'] for r in _del_rows if r['code']})
+				if _del_codes:
+					# Determine fiscal period from the delinquency data's period
+					# (already resolved above as _del_period_sql result)
+					_del_fp_for_coll = None
+					if _as_of_date:
+						_del_fp_for_coll = f'{_as_of_date.month:02d}{_as_of_date.year}'
+					else:
+						_del_fp_for_coll = f'{date.today().month:02d}{date.today().year}'
+					_dc_ph = ','.join(['%s'] * len(_del_codes))
+					with connection.cursor() as _dc_cur:
+						_dc_cur.execute(f'''
+							SELECT c.property_code, c.collected_amount
+							FROM web_ai.management_fee_collected c
+							INNER JOIN (
+								SELECT property_code, MAX(report_date) AS max_date
+								FROM web_ai.management_fee_collected
+								WHERE fiscal_period = %s
+								GROUP BY property_code
+							) latest ON c.property_code = latest.property_code
+							       AND c.report_date = latest.max_date
+							       AND c.fiscal_period = %s
+							WHERE c.property_code IN ({_dc_ph})
+						''', [_del_fp_for_coll, _del_fp_for_coll] + _del_codes)
+						for _dc_code, _dc_amt in _dc_cur.fetchall():
+							if _dc_amt is not None:
+								_del_coll_map[int(_dc_code)] = round(float(_dc_amt), 2)
+			except Exception as _dc_exc:
+				logger.warning(f'[SNAPSHOT] Collections lookup for delinquency failed: {_dc_exc}')
+
+			# Attach collections and delinq_pct to each row
+			for _dr in _del_rows:
+				_dr_coll = _del_coll_map.get(_dr['code'], 0)
+				_dr['collections'] = _dr_coll
+				_dr['delinq_pct'] = round((_dr['value'] / _dr_coll) * 100, 2) if _dr_coll > 0 else 0
+
 			if _del_rows:
 				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:

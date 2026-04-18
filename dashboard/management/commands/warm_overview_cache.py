@@ -2,6 +2,10 @@
 Pre-warm the Portfolio Overview page cache so the first user after a deploy
 or cache expiry does not pay the cold-cache penalty (10+ heavy queries).
 
+NOTE: The full-page cache TTL has been reduced to ~2.5 min as a bridge while
+migrating to query-level caching.  This warmer will be removed once Layer 2
+(KPI card caching) is in place.  Cron interval should be ~2 min to match.
+
 Usage:
     # Warm the default (full-access, no state filter) cache
     python manage.py warm_overview_cache
@@ -9,8 +13,8 @@ Usage:
     # Warm with specific state filters
     python manage.py warm_overview_cache --states TX FL
 
-    # Run via cron every 25 minutes (cache TTL is 30 min)
-    */25 * * * * cd /app && python manage.py warm_overview_cache
+    # Run via cron every 2 minutes (cache TTL is ~2.5 min)
+    */2 * * * * cd /app && python manage.py warm_overview_cache
 """
 
 import time
