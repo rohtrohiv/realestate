@@ -3541,6 +3541,8 @@ function renderOvSnapshotTable(rows) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Units <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'revenue') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total Operating Revenue <span class="ov-sort-arrow">&#9660;</span></th>';
+  } else if (_ovSnapCurrentKey === 'noi_percent_revenue') {
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% of Rev <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   }

@@ -21233,7 +21233,9 @@ def property_snapshots_api(request, _as_of_date=None):
 							exp_rows.append({'name': name, 'code': _fb_code, 'value': _exp_yoy_val, 'expense': c_exp, 'prior_expense': p_exp})
 					if _need_noi and c_rev > 0:
 						noi_pct = ((c_rev - c_exp) / c_rev) * 100
-						noi_rows.append({'name': name, 'value': round(noi_pct, 2)})
+						# Quality filter: skip extreme outliers (same as scorecard)
+						if -100 <= noi_pct <= 100:
+							noi_rows.append({'name': name, 'code': _fb_code, 'value': round(noi_pct, 2)})
 
 				# ── YoY Revenue ranking: if current month has no revenue, use last complete month ──
 				if _need_rev and not rev_rows:
