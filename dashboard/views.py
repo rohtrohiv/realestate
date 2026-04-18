@@ -20674,10 +20674,18 @@ def property_snapshots_api(request, _as_of_date=None):
 				"""Extract numeric code prefix from community_name like '119-Olympus Waterford'."""
 				m = _fin_re.match(r'^(\d+)-', c) if c else None
 				return m.group(1) if m else ''
+			# Build authoritative name->code from active property set
+			_active_name_to_code = {}
+			if _snap_active:
+				for _ac, _an in _snap_active.names.items():
+					_active_name_to_code[_an] = _ac
 			for fr in fin_rows:
 				fname = _strip_comm_prefix(fr['community_name'])
-				_fcode_raw = fr.get('property_code')
-				_fcode = str(int(_fcode_raw)) if _fcode_raw is not None else _extract_comm_code(fr['community_name'])
+				_fcode = _active_name_to_code.get(fname) or _name_to_code.get(fname) or ''
+				if _fcode:
+					_fcode = str(_fcode)
+				else:
+					_fcode = _extract_comm_code(fr['community_name'])
 				if not fname:
 					continue
 				if fr['in_place_rent_per_sqft'] is not None and fname not in _seen_ipr:
@@ -20933,11 +20941,20 @@ def property_snapshots_api(request, _as_of_date=None):
 			ipr_latest = _ipr_base.aggregate(latest=Max('snapshotdate'))['latest']
 			if ipr_latest:
 				ipr_rows = []
-				for r in ipr_qs.filter(snapshotdate=ipr_latest).values('property_name', 'avg_amount_per_sqft'):
+				for r in ipr_qs.filter(snapshotdate=ipr_latest).values('property_name', 'property_number', 'avg_amount_per_sqft'):
 					name = r['property_name']
 					val = r['avg_amount_per_sqft']
+					pcode = ''
+					if _snap_active and name:
+						# Look up code from active property set by name (authoritative)
+						for _ac, _an in _snap_active.names.items():
+							if _an == name:
+								pcode = _ac
+								break
+					if not pcode:
+						pcode = r.get('property_number', '')
 					if name and val and float(val) > 0:
-						ipr_rows.append({'name': name, 'value': round(float(val), 2)})
+						ipr_rows.append({'name': name, 'code': pcode, 'value': round(float(val), 2)})
 				if ipr_rows:
 					snap['in_place_rent_per_sqft'] = {'label': 'In-Place Rent / Sq.Ft.', 'unit': '', 'prefix': '$', 'rows': ipr_rows}
 		except Exception as exc:
@@ -21026,35 +21043,28 @@ def property_snapshots_api(request, _as_of_date=None):
 			_enr_map = {}
 
 			if not _is_historical_month:
-				# ── CURRENT MONTH: live drill-through + fact_lease ──
+				# ── CURRENT MONTH: eff from drill-through, gross from vw_fact_lease_all_units ──
 				with connection.cursor() as _enr_cur:
 					_enr_cur.execute(f"""
 						SELECT d.community_name,
 						       ROUND(AVG(CASE WHEN d."Effective Rent"::numeric BETWEEN -10000 AND 10000
 						                      THEN d."Effective Rent"::numeric END), 2) AS avg_eff,
-						       ROUND(AVG(CASE WHEN fl.lease_rent IS NOT NULL AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
-						                      THEN fl.lease_rent::numeric END), 2) AS avg_gross,
+						       ROUND(AVG(CASE WHEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) BETWEEN -10000 AND 10000
+						                      THEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) END), 2) AS avg_gross,
 						       ROUND(AVG(CASE WHEN du.sqft > 0 AND d."Effective Rent"::numeric BETWEEN -10000 AND 10000
 						                      THEN d."Effective Rent"::numeric / du.sqft END), 2) AS avg_eff_sqft,
-						       ROUND(AVG(CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
-						                      THEN fl.lease_rent::numeric / du.sqft END), 2) AS avg_gross_sqft
+						       ROUND(AVG(CASE WHEN du.sqft > 0 AND COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) BETWEEN -10000 AND 10000
+						                      THEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) / du.sqft END), 2) AS avg_gross_sqft
 						FROM web_ai.total_unit_occupancy_drill_through d
 						LEFT JOIN analytics.dim_unit du
 						    ON du.site_id_property_unit_number = d.site_id_property_unit_number
 						LEFT JOIN LATERAL (
-						    SELECT f.lease_rent
-						    FROM analytics.fact_lease f
-						    WHERE f.site_id_property_unit_number = d.site_id_property_unit_number
-						      AND f.occupancy_status = 'Current resident'
-						      AND (
-						          (f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL))
-						          OR f.is_current_lease = 1
-						      )
-						    ORDER BY
-						      CASE WHEN f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL) THEN 0 ELSE 1 END,
-						      f.lease_start_date DESC
+						    SELECT a.lease_rent
+						    FROM web_ai.vw_fact_lease_all_units a
+						    WHERE a.site_id_property_unit_number = d.site_id_property_unit_number
+						    ORDER BY a.insert_date DESC
 						    LIMIT 1
-						) fl ON true
+						) au ON true
 						WHERE d.community_name IN ({_ipr_ph})
 						  AND d."Effective Rent" IS NOT NULL
 						  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
@@ -21083,34 +21093,27 @@ def property_snapshots_api(request, _as_of_date=None):
 							if r['avg_amount_per_sqft']:
 								_enr_map[r['property_name']]['eff_sqft'] = round(float(r['avg_amount_per_sqft']), 2)
 
-				# Gross rent per property from fact_lease at historical date
-				# Same query as the KPI card uses — joins through drill-through for consistent unit set
+				# Gross rent per property from vw_fact_lease_all_units (correct monthly values)
 				if _enr_hist_date:
 					with connection.cursor() as _enr_hc:
 						_enr_hc.execute(f"""
-							WITH hist_lease AS (
-							    SELECT DISTINCT ON (site_id_property_unit_number)
-							           site_id_property_unit_number, lease_rent
-							    FROM analytics.fact_lease
-							    WHERE lease_start_date <= %s
-							      AND (lease_end_date >= %s OR lease_end_date IS NULL)
-							      AND occupancy_status = 'Current resident'
-							      AND lease_rent IS NOT NULL
-							    ORDER BY site_id_property_unit_number, lease_start_date DESC
-							)
-							SELECT d.community_name,
-							       ROUND(AVG(CASE WHEN hl.lease_rent::numeric BETWEEN -10000 AND 10000
-							                      THEN hl.lease_rent::numeric END), 2) AS avg_gross,
-							       ROUND(AVG(CASE WHEN du.sqft > 0 AND hl.lease_rent::numeric BETWEEN -10000 AND 10000
-							                      THEN hl.lease_rent::numeric / du.sqft END), 2) AS avg_gross_sqft
-							FROM web_ai.total_unit_occupancy_drill_through d
-							JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
-							JOIN hist_lease hl ON hl.site_id_property_unit_number = d.site_id_property_unit_number
-							WHERE d."Effective Rent" IS NOT NULL
-							  AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
-							  AND d.community_name IN ({_ipr_ph})
-							GROUP BY d.community_name
-						""", [_enr_hist_date, _enr_hist_date] + _ipr_names)
+							SELECT du.property_name,
+							       ROUND(AVG(CASE WHEN au.lease_rent::numeric BETWEEN -10000 AND 10000
+							                      THEN au.lease_rent::numeric END), 2) AS avg_gross,
+							       ROUND(AVG(CASE WHEN du.sqft > 0 AND au.lease_rent::numeric BETWEEN -10000 AND 10000
+							                      THEN au.lease_rent::numeric / du.sqft END), 2) AS avg_gross_sqft
+							FROM analytics.dim_unit du
+							JOIN LATERAL (
+							    SELECT a.lease_rent
+							    FROM web_ai.vw_fact_lease_all_units a
+							    WHERE a.site_id_property_unit_number = du.site_id_property_unit_number
+							      AND a.lease_rent IS NOT NULL
+							    ORDER BY a.insert_date DESC
+							    LIMIT 1
+							) au ON true
+							WHERE du.property_name IN ({_ipr_ph})
+							GROUP BY du.property_name
+						""", _ipr_names)
 						for _gh in _enr_hc.fetchall():
 							if _gh[0]:
 								_enr_map.setdefault(_gh[0], {})
@@ -23805,113 +23808,128 @@ def rent_sqft_detail_api(request):
 	_today = _date_cls.today()
 	_is_current = _as_of_date is None or (_as_of_date.year == _today.year and _as_of_date.month == _today.month)
 
-	units = []
+	# ── Unified approach: dim_unit as base (every unit), fact_lease for active lease ──
+	# Works for both current and historical: finds the lease active at _ref_date.
+	# Provides rent, resident, lease dates all from the same lease record.
+	_ref_date = _as_of_date or _today
+
 	if _is_current:
-		# ── CURRENT MONTH: live drill-through + fact_lease ──
+		# ── Current month: drill-through for eff/mkt rent + vw_fact_lease_all_units for gross ──
 		sql = """
-			SELECT d.unit, d."Floor Plan", du.sqft,
+			SELECT du.unit_number,
+			       du.floor_plan,
+			       du.sqft,
+			       du.number_of_bedrooms,
 			       d."Effective Rent"::numeric AS eff_rent,
+			       COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) AS gross_rent,
 			       d."Market Rent"::numeric AS mkt_rent,
-			       CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
-			            THEN ROUND(d."Effective Rent"::numeric / du.sqft, 2) END AS rent_per_sqft,
 			       COALESCE(d.type, 'Current Resident') AS status,
 			       d."Resident Name",
-			       du.number_of_bedrooms,
+			       d."Lease Start",
 			       d."Lease End",
-			       fl.lease_rent::numeric AS gross_rent,
-			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
-			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS gross_rent_per_sqft
+			       CASE WHEN du.sqft > 0 AND d."Effective Rent" IS NOT NULL
+			            THEN ROUND(d."Effective Rent"::numeric / du.sqft, 2) END AS eff_per_sqft,
+			       CASE WHEN du.sqft > 0 AND COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) IS NOT NULL
+			            THEN ROUND(COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) / du.sqft, 2) END AS gross_per_sqft,
+			       d."Resident Name" AS drill_resident
 			FROM web_ai.total_unit_occupancy_drill_through d
 			LEFT JOIN analytics.dim_unit du
 			    ON du.site_id_property_unit_number = d.site_id_property_unit_number
 			LEFT JOIN LATERAL (
-			    SELECT f.lease_rent
-			    FROM analytics.fact_lease f
-			    WHERE f.site_id_property_unit_number = d.site_id_property_unit_number
-			      AND f.occupancy_status = 'Current resident'
-			      AND (
-			          (f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL))
-			          OR f.is_current_lease = 1
-			      )
-			    ORDER BY
-			      CASE WHEN f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL) THEN 0 ELSE 1 END,
-			      f.lease_start_date DESC
+			    SELECT a.lease_rent
+			    FROM web_ai.vw_fact_lease_all_units a
+			    WHERE a.site_id_property_unit_number = d.site_id_property_unit_number
+			    ORDER BY a.insert_date DESC
 			    LIMIT 1
-			) fl ON true
+			) au ON true
 			WHERE d.community_name = %s
 			  AND d."Effective Rent" IS NOT NULL
 			ORDER BY d.unit
 		"""
-		with connection.cursor() as cur:
-			cur.execute(sql, [property_name])
-			for r in cur.fetchall():
-				eff = float(r[3]) if r[3] is not None else None
-				mkt = float(r[4]) if r[4] is not None else None
-				sqft = int(r[2]) if r[2] else None
-				gross = float(r[10]) if r[10] is not None else None
-				gross_rps = float(r[11]) if r[11] is not None else None
-				units.append({
-					'unit': r[0] or '',
-					'floor_plan': r[1] or '',
-					'sqft': sqft,
-					'eff_rent': eff,
-					'gross_rent': gross,
-					'mkt_rent': mkt,
-					'rent_per_sqft': float(r[5]) if r[5] is not None else None,
-					'gross_rent_per_sqft': gross_rps,
-					'status': r[6] or '',
-					'resident': r[7] or '',
-					'beds': r[8] or '',
-					'lease_end': r[9].strftime('%m-%d-%Y') if r[9] and hasattr(r[9], 'strftime') else (str(r[9]) if r[9] else ''),
-				})
+		_sql_params = [property_name]
 	else:
-		# ── HISTORICAL MONTH: reconstruct from dim_unit + fact_lease ──
-		hist_sql = """
-			SELECT du.unit_number, du.floor_plan, du.sqft, du.number_of_bedrooms,
-			       fl.lease_rent::numeric AS gross_rent,
-			       fl.market_plus_addl::numeric AS mkt_rent,
-			       CASE WHEN fl.lease_rent IS NOT NULL THEN 'Current Resident' ELSE 'Vacant' END AS status,
+		# ── Historical: dim_unit + fact_lease for resident/status + vw_fact_lease_all_units for rents ──
+		sql = """
+			SELECT du.unit_number,
+			       du.floor_plan,
+			       du.sqft,
+			       du.number_of_bedrooms,
+			       au.effective_rent::numeric AS eff_rent,
+			       au.lease_rent::numeric AS gross_rent,
+			       au.market_rent::numeric AS mkt_rent,
+			       CASE WHEN fl.lease_rent IS NOT NULL THEN fl.occupancy_status ELSE 'Vacant' END AS status,
 			       fl.household_name,
+			       fl.lease_start_date,
 			       fl.lease_end_date,
-			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
-			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS gross_rent_per_sqft
+			       CASE WHEN du.sqft > 0 AND au.effective_rent IS NOT NULL
+			            THEN ROUND(au.effective_rent::numeric / du.sqft, 2) END AS eff_per_sqft,
+			       CASE WHEN du.sqft > 0 AND au.lease_rent IS NOT NULL
+			            THEN ROUND(au.lease_rent::numeric / du.sqft, 2) END AS gross_per_sqft,
+			       fl.household_name AS drill_resident
 			FROM analytics.dim_unit du
 			LEFT JOIN LATERAL (
-			    SELECT f.lease_rent, f.market_plus_addl, f.household_name, f.lease_end_date
+			    SELECT f.lease_rent, f.household_name,
+			           f.lease_start_date, f.lease_end_date, f.occupancy_status
 			    FROM analytics.fact_lease f
 			    WHERE f.site_id_property_unit_number = du.site_id_property_unit_number
-			      AND f.occupancy_status = 'Current resident'
+			      AND f.occupancy_status IN ('Current resident', 'Former resident')
+			      AND f.move_in_date IS NOT NULL
 			      AND f.lease_start_date <= %s
 			      AND (f.lease_end_date >= %s OR f.lease_end_date IS NULL)
 			    ORDER BY f.lease_start_date DESC
 			    LIMIT 1
 			) fl ON true
+			LEFT JOIN LATERAL (
+			    SELECT a.effective_rent, a.lease_rent, a.market_rent
+			    FROM web_ai.vw_fact_lease_all_units a
+			    WHERE a.site_id_property_unit_number = du.site_id_property_unit_number
+			    ORDER BY a.insert_date DESC
+			    LIMIT 1
+			) au ON true
 			WHERE du.property_name = %s
 			ORDER BY du.unit_number
 		"""
+		_sql_params = [_ref_date, _ref_date, property_name]
+
+	units = []
+	try:
 		with connection.cursor() as cur:
-			cur.execute(hist_sql, [_as_of_date, _as_of_date, property_name])
+			cur.execute(sql, _sql_params)
 			for r in cur.fetchall():
-				gross = float(r[4]) if r[4] is not None else None
-				mkt = float(r[5]) if r[5] is not None else None
-				sqft = int(r[2]) if r[2] else None
-				gross_rps = float(r[9]) if r[9] is not None else None
+				# Columns: 0=unit, 1=floor_plan, 2=sqft, 3=beds,
+				# 4=eff_rent, 5=gross_rent, 6=mkt_rent, 7=status,
+				# 8=household_name, 9=lease_start, 10=lease_end,
+				# 11=eff_per_sqft, 12=gross_per_sqft, 13=drill_resident
+				_eff = float(r[4]) if r[4] is not None else None
+				_gross = float(r[5]) if r[5] is not None else None
+				_mkt = float(r[6]) if r[6] is not None else None
+				_sqft = int(r[2]) if r[2] else None
+				_eff_sqft = float(r[11]) if r[11] is not None else None
+				_gross_sqft = float(r[12]) if r[12] is not None else None
+				_ls = r[9]
+				_le = r[10]
+				_resident = r[8] or r[13] or ''
 				units.append({
 					'unit': r[0] or '',
 					'floor_plan': r[1] or '',
-					'sqft': sqft,
-					'eff_rent': None,  # Not available historically
-					'gross_rent': gross,
-					'mkt_rent': mkt,
-					'rent_per_sqft': None,  # Not available historically
-					'gross_rent_per_sqft': gross_rps,
-					'status': r[6] or '',
-					'resident': r[7] or '',
+					'sqft': _sqft,
+					'eff_rent': _eff,
+					'gross_rent': _gross,
+					'mkt_rent': _mkt,
+					'rent_per_sqft': _eff_sqft,
+					'gross_rent_per_sqft': _gross_sqft,
+					'status': r[7] or '',
+					'resident': _resident,
 					'beds': r[3] or '',
-					'lease_end': r[8].strftime('%m-%d-%Y') if r[8] and hasattr(r[8], 'strftime') else (str(r[8]) if r[8] else ''),
+					'lease_start': _ls.strftime('%m-%d-%Y') if _ls and hasattr(_ls, 'strftime') else '',
+					'lease_end': _le.strftime('%m-%d-%Y') if _le and hasattr(_le, 'strftime') else '',
 				})
-	# Summary: only occupied units (type IS NULL = occupied)
-	occupied = [u for u in units if u['status'] == 'Current Resident']
+	except Exception as _rsd_exc:
+		import traceback
+		traceback.print_exc()
+		return JsonResponse({"error": str(_rsd_exc), "units": [], "count": 0})
+	# Summary: only occupied units
+	occupied = [u for u in units if u['status'] and 'current' in u['status'].lower()]
 	# Filter outliers (rent above 10000 or below -10000) from averages
 	valid_occ = [u for u in occupied if u['eff_rent'] and -10000 <= u['eff_rent'] <= 10000]
 	avg_eff = sum(u['eff_rent'] for u in valid_occ) / len(valid_occ) if valid_occ else 0
@@ -23963,19 +23981,20 @@ def executed_rent_yoy_detail_api(request):
 
 	placeholders = ','.join(['%s'] * len(prop_names))
 	sql = f"""
-		WITH target_units AS (
-		    SELECT DISTINCT site_id_property_unit_number
-		    FROM web_ai.total_unit_occupancy_drill_through
-		    WHERE community_name IN ({placeholders})
-		),
-		new_leases AS (
+		WITH new_leases AS (
 		    SELECT DISTINCT ON (u.site_id_property_unit_number)
 		           u.site_id_property_unit_number,
-		           u."Previous Lease Effetive Rent" AS prior_rent
+		           u."Previous Lease Effetive Rent" AS prior_rent,
+		           u."EffRent" AS current_rent,
+		           u."LeaseStartDate" AS lease_start,
+		           COALESCE(u."ActualLeaseEnd", u."ScheduledLeaseEnd") AS lease_end
 		    FROM web_ai.unit_level_drill_through u
-		    JOIN target_units tu
-		        ON tu.site_id_property_unit_number = u.site_id_property_unit_number
-		    WHERE u."RateType" = 'New'
+		    WHERE u.site_id_property_unit_number IN (
+		        SELECT DISTINCT site_id_property_unit_number
+		        FROM web_ai.total_unit_occupancy_drill_through
+		        WHERE community_name IN ({placeholders})
+		    )
+		      AND u."RateType" = 'New'
 		      {as_of_filter}
 		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
 		)
@@ -23983,10 +24002,12 @@ def executed_rent_yoy_detail_api(request):
 		       d.unit,
 		       d."Floor Plan",
 		       nl.prior_rent,
-		       d."Effective Rent" AS current_rent
-		FROM web_ai.total_unit_occupancy_drill_through d
-		JOIN new_leases nl
-		    ON nl.site_id_property_unit_number = d.site_id_property_unit_number
+		       nl.current_rent,
+		       nl.lease_start,
+		       nl.lease_end
+		FROM new_leases nl
+		JOIN web_ai.total_unit_occupancy_drill_through d
+		    ON d.site_id_property_unit_number = nl.site_id_property_unit_number
 		WHERE d.community_name IN ({placeholders})
 		ORDER BY d.community_name, d.unit
 	"""
@@ -24011,6 +24032,8 @@ def executed_rent_yoy_detail_api(request):
 					yoy_dollar = current - prior
 					yoy_pct = round((yoy_dollar / prior) * 100, 2)
 
+				_ls = r[5]
+				_le = r[6]
 				units.append({
 					'community': r[0] or '',
 					'unit': r[1] or '',
@@ -24019,6 +24042,8 @@ def executed_rent_yoy_detail_api(request):
 					'current_rent': current,
 					'yoy_dollar': round(yoy_dollar, 2) if yoy_dollar is not None else None,
 					'yoy_pct': yoy_pct,
+					'lease_start': _ls.strftime('%m-%d-%Y') if _ls and hasattr(_ls, 'strftime') else '',
+					'lease_end': _le.strftime('%m-%d-%Y') if _le and hasattr(_le, 'strftime') else '',
 				})
 	except Exception as exc:
 		return JsonResponse({'error': str(exc), 'units': [], 'count': 0}, status=200)
