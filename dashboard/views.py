@@ -19732,8 +19732,14 @@ def property_snapshots_api(request, _as_of_date=None):
 		print(f'Service request monthly override failed: {_sr_exc}')
 
 	# ── Override delinquency with SUM(total_delinquent) from drill-through ──
+	# Exclude applicants — only current residents and prior residents count toward
+	# the delinquency KPI. NTV (Notice to Vacate) and Misc. Income are retained.
 	try:
-		_del_where = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", 'total_delinquent::numeric > 0']
+		_del_where = [
+			"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
+			'total_delinquent::numeric > 0',
+			"delinquency_status NOT IN ('Applicant', 'Former applicant')",
+		]
 		_del_params = []
 		if allowed_property_names is not None:
 			if allowed_property_names:
@@ -23777,7 +23783,8 @@ def delinquency_detail_api(request):
 		""", [prop_name, _fiscal_period])
 		closest = cur.fetchone()[0]
 
-		# Get delinquent units aggregated at unit level from the SAME view
+		# Get delinquent units aggregated at unit level from the SAME view.
+		# Exclude applicants — only current / prior residents count toward delinquency.
 		cur.execute("""
 			SELECT unit_number,
 				MAX("Unit_Number/Name") AS name,
@@ -23790,6 +23797,7 @@ def delinquency_detail_api(request):
 			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			  AND total_delinquent IS NOT NULL
+			  AND delinquency_status NOT IN ('Applicant', 'Former applicant')
 			GROUP BY unit_number
 			ORDER BY SUM(total_delinquent::numeric) DESC
 		""", [prop_name, _fiscal_period])
@@ -29844,7 +29852,12 @@ def overview_page(request):
 	try:
 		if _skip_live_enrichment:
 			raise Exception('Skip')
-		_del_clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", 'total_delinquent IS NOT NULL']
+		# Exclude applicants — delinquency KPI only counts current / prior residents
+		_del_clauses = [
+			"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
+			'total_delinquent IS NOT NULL',
+			"delinquency_status NOT IN ('Applicant', 'Former applicant')",
+		]
 		_del_params = []
 		if allowed_property_names is not None:
 			if allowed_property_names:
@@ -29904,9 +29917,11 @@ def overview_page(request):
 			# Use _active_props.names (not bare RLS vars) so the numerator matches
 			# the denominator's property set — including state filter if applied.
 			if _delinquency_balance_raw is None and _collections_total:
+				# Exclude applicants — delinquency KPI only counts current / prior residents
 				_hist_del_clauses = [
 					"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
 					'total_delinquent IS NOT NULL',
+					"delinquency_status NOT IN ('Applicant', 'Former applicant')",
 					'"Fiscal As Of month Year" = %s',
 				]
 				_hist_del_params = [_del_fp]
