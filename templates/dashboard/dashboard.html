@@ -6141,6 +6141,8 @@ function _dbRenderDetail(key, data, propName) {
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Current Rent</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">YoY $</th>';
         tbl += '<th style="text-align:right;padding:4px 8px;border-bottom:2px solid #E5E7EB;">YoY %</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease Start</th>';
+        tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Lease End</th>';
         tbl += '</tr></thead><tbody>';
         units.forEach(function(u) {
             var yoyColor = u.yoy_dollar != null ? (u.yoy_dollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
@@ -6152,6 +6154,8 @@ function _dbRenderDetail(key, data, propName) {
             tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;">' + (u.current_rent != null ? '$' + u.current_rent.toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;font-weight:600;color:' + yoyColor + ';">' + (u.yoy_dollar != null ? (u.yoy_dollar >= 0 ? '+' : '') + '$' + Math.abs(u.yoy_dollar).toLocaleString(undefined,{minimumFractionDigits:2}) : '\u2014') + '</td>';
             tbl += '<td style="padding:3px 8px;text-align:right;color:' + yoyColor + ';">' + (u.yoy_pct != null ? (u.yoy_pct >= 0 ? '+' : '') + u.yoy_pct.toFixed(2) + '%' : '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;white-space:nowrap;">' + (u.lease_start || '\u2014') + '</td>';
+            tbl += '<td style="padding:3px 8px;white-space:nowrap;">' + (u.lease_end || '\u2014') + '</td>';
             tbl += '</tr>';
         });
         tbl += '</tbody></table>';
@@ -6172,7 +6176,7 @@ function _dbRenderDetail(key, data, propName) {
         if (data.avg_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Eff Rent/SqFt:</span> <strong style="color:#2E86C1;">$' + data.avg_rent_per_sqft.toFixed(2) + '</strong></div>';
         if (data.avg_gross_rent_per_sqft) sumHtml += '<div><span style="color:#6D6A63;">Gross Rent/SqFt:</span> <strong style="color:#8E44AD;">$' + data.avg_gross_rent_per_sqft.toFixed(2) + '</strong></div>';
         sumHtml += '</div>';
-        var sc = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040','Vacant Leased Ready':'#D47820','Vacant Not Leased Ready':'#D44040'};
+        var sc = {'Current Resident':'#22915A','Current resident':'#22915A','Former resident':'#D47820','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant':'#D44040','Vacant Leased Ready':'#D47820','Vacant Not Leased Ready':'#D44040'};
         var _rsSort = {col: null, asc: true};
         var _rsCols = [
             {key:'unit',      label:'Unit',      align:'left',   fmt:function(u){return '<td style="padding:3px 8px;font-weight:500;">'+(u.unit||'')+'</td>';}},
@@ -6184,6 +6188,8 @@ function _dbRenderDetail(key, data, propName) {
             {key:'mkt_rent',  label:'Mkt Rent',   align:'right',  fmt:function(u){return '<td style="padding:3px 8px;text-align:right;">'+(u.mkt_rent!=null?'$'+u.mkt_rent.toLocaleString(undefined,{minimumFractionDigits:2}):'\u2014')+'</td>';}},
             {key:'rent_per_sqft',label:'Eff/SqFt', align:'right', fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#2E86C1;">'+(u.rent_per_sqft!=null?'$'+u.rent_per_sqft.toFixed(2):'\u2014')+'</td>';}},
             {key:'gross_rent_per_sqft',label:'Gross/SqFt',align:'right', fmt:function(u){return '<td style="padding:3px 8px;text-align:right;font-weight:600;color:#8E44AD;">'+(u.gross_rent_per_sqft!=null?'$'+u.gross_rent_per_sqft.toFixed(2):'\u2014')+'</td>';}},
+            {key:'lease_start',label:'Lease Start',align:'left',   fmt:function(u){return '<td style="padding:3px 8px;white-space:nowrap;">'+(u.lease_start||'\u2014')+'</td>';}},
+            {key:'lease_end',  label:'Lease End',  align:'left',   fmt:function(u){return '<td style="padding:3px 8px;white-space:nowrap;">'+(u.lease_end||'\u2014')+'</td>';}},
             {key:'status',    label:'Status',     align:'left',   fmt:function(u){return '<td style="padding:3px 8px;color:'+(sc[u.status]||'#374151')+';font-weight:600;font-size:11px;">'+(u.status||'')+'</td>';}},
             {key:'resident',  label:'Resident',   align:'left',   fmt:function(u){return '<td style="padding:3px 8px;color:#6D6A63;">'+(u.resident||'')+'</td>';}}
         ];
